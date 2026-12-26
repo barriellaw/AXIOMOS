@@ -646,6 +646,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             for i in 0..words { let at = a[1].wrapping_add(i * 4); if n == 125 { put(at, 0u32)?; } else if get::<u32>(at)? != 0 { return Err(1); } }
             0
         }
+        // The kernel's log. Lengths are 32 bits wide, as on Linux.
+        103 => match a[0] as i32 {
+            2..=4 => {
+                if a[1] == 0 || (a[2] as i32) < 0 { return Err(22); }
+                let out = user_mut(a[1], (a[2] as i32 as usize).min(crate::tty::kept()))?;
+                crate::tty::last(out);
+                out.len() as u64
+            }
+            10 => crate::tty::RING_SIZE as u64,
+            0 | 1 | 5..=9 => 0,
+            _ => return Err(22),
+        },
         130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::doze(u64::MAX).is_ok() {} return Err(4) }
         35 => { let d = deadline(a[0])?.ok_or(14)?; sleep_until(d, a[1])? }
         230 => {

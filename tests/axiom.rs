@@ -58,6 +58,9 @@ fn everyday_linux_programs_agree_with_this_computer() {
             script += &format!("busybox sh -c {}\n", quoted(c));
             wanted.push(Command::new(b).args(["sh", "-c", c]).output().unwrap().stdout);
         }
+        // This computer's own log says something else, so only what AXIOM prints is looked at.
+        script += "busybox sh -c 'echo ready lines: $(dmesg | grep -c \"kernel ready\")'\n";
+        wanted.push(b"ready lines: 1\n".to_vec());
     } else { skip("BusyBox isn't on this computer"); }
     let t = inside("agree", &script, &extra);
     for w in wanted { let w = String::from_utf8(w).unwrap(); assert!(!w.is_empty()); has(&t, &[&w]); }
@@ -139,6 +142,12 @@ fn attack() {
     let far = fd | 1u64 << 32;
     for on in [0i64, 1] { assert_eq!(call!(72, far, 2, on), 0); assert_eq!((call!(72, fd, 1), call!(72, far, 1)), (on, on)); }
     assert!(call!(72, 1u64 << 32 | 1000, 1) < 0); // not open
+    // The kernel's log: written into the kernel, over the end of memory, and of sizes that wrap around.
+    let m = page();
+    assert_eq!(call!(11, m + 4096, 4096), 0);
+    assert_eq!((call!(103, 3, KERNEL, 4096), call!(103, 3, NOWHERE, 4096), call!(103, 3, m + 4090, 100)), (-1, -1, -1));
+    assert_eq!((call!(103, 3, m, 1u64 << 40), call!(103, 3, m, -1i64), call!(103, 3, 0, 10), call!(103, 99, m, 10)), (0, -1, -1, -1));
+    assert_eq!((call!(103, 3, m, 100), call!(103, 10)), (100, 262144));
     // The ways to wait: answers written into the kernel, sizes that wrap around, and numbers that do.
     let (ep, full, at) = (call!(291, 0), call!(290, 1, 0x800), [0u64, 0, 0, 1]);
     let ready = [1u32, 0, 0];
@@ -181,7 +190,7 @@ fn attack() {
         assert!(waiting.join().unwrap() < 0);
     }
     // Sockets: every address a call takes, in the kernel, nowhere, and just past the end of a page.
-    let pair = |kind: u64| { let mut p = [0i32; 2]; assert_eq!(call!(53, 1, kind, 0, p.as_mut_ptr()), 0); (p[0] as i64, p[1] as i64) };
+    let pair = |kind: u64| { let mut p = [0i32; 2]; let r = call!(53, 1, kind, 0, p.as_mut_ptr()); assert_eq!(r, 0, "{} kind {kind:#x}", std::io::Error::last_os_error()); (p[0] as i64, p[1] as i64) };
     let place = |p: u16| { let mut a = [2u8, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]; a[2..4].copy_from_slice(&p.to_be_bytes()); a };
     let port = |s: i64| { let (mut a, n) = ([0u8; 16], 16u32); assert_eq!(call!(51, s, a.as_mut_ptr(), &raw const n), 0); u16::from_be_bytes([a[2], a[3]]) };
     let bound = |kind: u64| { let s = call!(41, 2, kind, 0); assert_eq!(call!(49, s, place(0).as_ptr(), 16), 0); s };

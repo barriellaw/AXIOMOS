@@ -103,11 +103,25 @@ pub struct Log;
 /// outside, so a program that makes the kernel complain without end must not go on for ever.
 pub static SENT: Global<usize> = Global::new(0);
 const SENT_MAX: usize = 16 << 20;
+/// The end of the log, for programs such as `dmesg`, and how many bytes ever went in. The log is written before
+/// there is memory to ask for and while the kernel is stopping, so nothing here may ask for any or fail.
+static RING: Global<([u8; RING_SIZE], usize)> = Global::new(([0; RING_SIZE], 0));
+pub const RING_SIZE: usize = 256 << 10;
+/// How much of the log is still there.
+pub fn kept() -> usize { RING.get().1.min(RING_SIZE) }
+/// Fills `out` with the last bytes of the log. It may not be longer than what is `kept`.
+pub fn last(out: &mut [u8]) {
+    let (ring, end) = RING.get();
+    let from = *end - out.len();
+    for (i, b) in out.iter_mut().enumerate() { *b = ring[(from + i) % RING_SIZE]; }
+}
 impl core::fmt::Write for Log {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let (ring, end) = RING.get();
+        for b in s.bytes() { ring[*end % RING_SIZE] = b; *end += 1; }
         let before = core::mem::replace(SENT.get(), SENT.get().saturating_add(s.len()));
         if before < SENT_MAX || *crate::SCRIPTED.get() { for b in s.bytes() { serial(b) } }
-        if before < SENT_MAX && *SENT.get() >= SENT_MAX && !*crate::SCRIPTED.get() { for b in b"\n[axiom] this log is full; the rest is left out\n" { serial(*b) } }
+        if before < SENT_MAX && *SENT.get() >= SENT_MAX && !*crate::SCRIPTED.get() { for b in b"\n[axiom] this log is full; dmesg inside AXIOM shows what comes after\n" { serial(*b) } }
         Ok(())
     }
 }

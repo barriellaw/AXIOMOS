@@ -170,6 +170,23 @@ fn attack() {
     assert_eq!((call!(316, -100i64, KERNEL, -100i64, c"/tmp/s1".as_ptr(), 2), call!(316, -100i64, c"/tmp/s1".as_ptr(), -100i64, NOWHERE, 2)), (-1, -1));
     for (a, b) in [(c"/proc/self/fd/0", c"/proc/self/fd/1"), (c"/proc/self", c"/proc/1"), (c"/proc/version", c"/tmp/s1"), (c"/", c"/tmp"), (c"/tmp", c"/")] { call!(316, -100i64, a.as_ptr(), -100i64, b.as_ptr(), 2); }
     assert!(fs::read("/proc/self/stat").is_ok() && fs::metadata("/tmp").unwrap().is_dir());
+    // The kernel fills /proc anew at every look. A mapped file that takes its place must not lose its pages to others.
+    std::os::unix::fs::symlink("/", "/tmp/top").unwrap();
+    let f = call!(2, c"/tmp/mine".as_ptr(), 0o1102, 0o600);
+    assert_eq!(call!(77, f, 64 * 4096), 0);
+    let m = call!(9, 0, 64 * 4096, 3, 1, f, 0);
+    let mine = unsafe { std::slice::from_raw_parts_mut(m as *mut u8, 64 * 4096) };
+    mine.fill(0xAA);
+    let ren = |a: &std::ffi::CStr, b: &std::ffi::CStr, flags: i64| call!(316, -100i64, a.as_ptr(), -100i64, b.as_ptr(), flags);
+    assert_eq!((ren(c"/tmp/mine", c"/proc", 2), ren(c"/tmp/mine", c"/tmp/top/proc", 2), ren(c"/tmp/top/proc", c"/tmp/away", 0), ren(c"/tmp/mine", c"/proc/mine", 0)), (-1, -1, -1, -1));
+    // Emptied through the link, where nothing fills it again, it could be removed and replaced.
+    fn empty(d: &Path) { for e in fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if e.file_type().is_ok_and(|t| t.is_dir()) { empty(&p); let _ = fs::remove_dir(&p); } else { let _ = fs::remove_file(&p); } } }
+    empty(Path::new("/tmp/top/proc"));
+    assert_eq!((call!(84, c"/tmp/top/proc".as_ptr()), ren(c"/tmp/mine", c"/tmp/top/proc", 0)), (-1, -1));
+    assert!(fs::read("/proc/version").is_ok());
+    // Let go of at once: every program started further down would copy it.
+    { let other = vec![0x55u8; 64 << 20]; assert!(mine.iter().all(|b| *b == 0xAA) && other[other.len() - 1] == 0x55, "a mapped file's pages went to someone else"); }
+    assert_eq!((call!(11, m, 64 * 4096), call!(3, f)), (0, 0));
     // Clearing pieces of a file: sizes that wrap, that are below 0, and that go far past the end, mapped and not.
     for mapped in [false, true] {
         let f = call!(2, c"/tmp/holes".as_ptr(), 0o1102, 0o600);
@@ -379,6 +396,25 @@ fn attack() {
     let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
     // How a new process ends that does this.
     let ends = |f: &dyn Fn()| { let p = call!(57); if p == 0 { f(); call!(231, 0); } let mut s = 0i32; assert_eq!(call!(61, p, &raw mut s, 0, 0), p); s & 127 };
+    // Listings kept open until the kernel has no room for more. Names just over 2048 bytes take twice their size there.
+    // The last of the memory goes in small steps, each followed by a large listing, so that one of them comes out short.
+    assert_eq!(ends(&|| {
+        for (dir, n) in [("/tmp/large", 10_000), ("/tmp/small", 400)] {
+            fs::create_dir(dir).unwrap();
+            std::env::set_current_dir(dir).unwrap();
+            for i in 0..n { fs::write(format!("{i:02049}"), "").unwrap(); }
+        }
+        let mut b = vec![0u8; 65536];
+        let mut list = |dir: &std::ffi::CStr| { let d = call!(2, dir.as_ptr(), 0o200000, 0); (d, call!(217, d, b.as_mut_ptr(), 65536) > 0) };
+        let free = || fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(4).unwrap().parse::<u64>().unwrap() >> 10;
+        while free() > 120 { assert!(list(c"/tmp/large").1); }
+        let mut refused = 0;
+        while list(c"/tmp/small").1 { let (d, all) = list(c"/tmp/large"); refused += !all as u32; call!(3, d); }
+        assert!(refused > 5, "{refused}");
+        for d in 3..1024 { call!(3, d); }
+        std::env::set_current_dir("/").unwrap();
+        for dir in ["/tmp/large", "/tmp/small"] { fs::remove_dir_all(dir).unwrap(); }
+    }), 0);
     let f = memory(8192);
     assert!(call!(9, KERNEL, 4096, 3, 0x11, f, 0) < 0 && call!(9, NOWHERE, 4096, 3, 0x11, f, 0) < 0 && call!(9, 0, u64::MAX, 3, 1, f, 0) < 0 && call!(9, 0, 4096, 3, 1, f, 1) < 0);
     assert!(call!(77, f, -1i64) < 0 && call!(77, f, 1u64 << 50) < 0 && call!(18, f, page(), 8, i64::MAX - 4) < 0);

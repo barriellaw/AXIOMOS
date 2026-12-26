@@ -198,8 +198,8 @@ impl Node {
     pub fn names(&self) -> Result<Vec<String>, i32> {
         let k = self.kind.borrow();
         let Kind::Dir(m) = &*k else { return Err(20) };
-        let need: usize = m.keys().map(|k| k.len() + 48).sum();
-        if mem::usage().0 < need as u64 + (16 << 20) { return Err(12); }
+        let need = mem::heap_cost(m.len() * size_of::<String>()) + m.keys().map(|k| mem::heap_cost(k.len())).sum::<u64>();
+        if mem::usage().0 < need + (16 << 20) { return Err(12); }
         Ok(m.keys().cloned().collect())
     }
     pub fn full_mode(&self) -> u32 {
@@ -309,8 +309,10 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8]
     }
 }
 
+/// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
+/// into a folder would free its pages while programs still have them mapped.
 fn refresh_proc() {
-    let p = mkdirs("/proc");
+    let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
     let file = |s: String| Node::new(Kind::File(Data::Own(s.into_bytes())), 0o444);
     let (free, total) = crate::mem::usage();
     let up = arch::now_ns() / 10_000_000;
@@ -343,7 +345,8 @@ fn refresh_proc() {
         m.insert(format!("{}", pr.pid), Node::new(Kind::Dir(d), 0o555));
     }
     if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }
-    *p.kind.borrow_mut() = Kind::Dir(m);
+    let old = p.kind.replace(Kind::Dir(m));
+    scrap(Node::new(old, 0));
 }
 
 // ---- open files ----

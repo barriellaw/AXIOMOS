@@ -499,6 +499,8 @@ fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
 fn rename(from: &str, to: &str, flags: u32) -> Res {
     if flags > 2 { return Err(22); }
     let ((fd, fnm, from), (td, tn, to)) = (fs::place(from)?, fs::place(to)?);
+    // What is in /proc is made anew at every look, so anything moved there would be gone.
+    for p in [&from, &to] { if p == "/proc" { return Err(16); } if p.starts_with("/proc/") { return Err(18); } }
     // No path is looked up after this: that would make everything in /proc anew.
     let n = fd.get(&fnm).ok_or(2)?;
     let old = td.get(&tn);
@@ -520,8 +522,9 @@ fn rename(from: &str, to: &str, flags: u32) -> Res {
     Ok(0)
 }
 fn unlink(path: &str, dir: bool) -> Res {
-    let (d, name) = fs::parent(path)?;
+    let (d, name, real) = fs::place(path)?;
     let n = d.get(&name).ok_or(2)?;
+    if dir && real == "/proc" { return Err(16); }
     match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
     d.take(&name);
     Ok(0)

@@ -99,7 +99,7 @@ fn sigreturn(f: &mut Frame) -> Res {
     Ok(0)
 }
 
-fn file(fd: u64) -> Result<OpenRef, i32> { cur().files().borrow().get(fd as u32 as usize).and_then(|f| f.as_ref()).map(|f| f.file.clone()).ok_or(9) }
+pub fn file(fd: u64) -> Result<OpenRef, i32> { cur().files().borrow().get(fd as u32 as usize).and_then(|f| f.as_ref()).map(|f| f.file.clone()).ok_or(9) }
 pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     let files = cur().files();
     let mut v = files.borrow_mut();
@@ -197,7 +197,7 @@ pub fn iovec(a: u64, n: u64) -> Result<Vec<(u64, usize)>, i32> {
 }
 fn writev(o: &OpenRef, a: u64, n: u64) -> Res {
     let (mut t, v) = (0, iovec(a, n)?);
-    if matches!(o.what, What::Sock(_)) { return Ok(sock::send(o, &v, None, 0)? as u64); }
+    if matches!(o.what, What::Sock(_)) { return Ok(sock::send(o, &v, None, Vec::new(), 0)? as u64); }
     for (b, l) in v {
         if l == 0 { continue; }
         match o.write(None, user(b, l)?) { Ok(w) => { t += w as u64; if w < l { break; } } Err(e) => { if t == 0 { return Err(e); } break; } }
@@ -369,12 +369,15 @@ fn futex_key(a: u64) -> u64 {
     s.lookup(a).map_or(a, |p| p | EVERYONE)
 }
 pub fn futex_wake(a: u64, n: u32) -> u64 {
+    // Higher up, a number could be taken for the name of somebody else's futex.
+    if a >= mem::USER_TOP { return 0; }
     let (me, a) = (cur().space(), futex_key(a));
     let mut k = 0;
     for t in task::tasks().iter() { if k < n && t.futex.get() == a && (a & EVERYONE != 0 || Rc::ptr_eq(&t.space(), &me)) { t.futex.set(0); t.wake_at.set(0); k += 1; } }
     k as u64
 }
 fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
+    if a >= mem::USER_TOP { return Err(14); }
     match op & 0x7F {
         0 | 9 => {
             if get::<u32>(a)? != v { return Err(11); }
@@ -519,7 +522,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &text(x)?) };
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
-        1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &[(a[1], a[2] as usize)], None, 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
+        1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &[(a[1], a[2] as usize)], None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
         2 => open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)?,
         257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
         85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,

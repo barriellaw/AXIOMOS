@@ -117,15 +117,13 @@ impl Save {
                 return Err(28);
             }
         }
-        // Try again when there is memory for it. The disk isn't to blame.
-        if fresh.iter().any(|(_, n)| matches!(&*n.kind.borrow(), Kind::File(d) if d.bytes().is_none())) { (self.done, self.seen) = (0, 0); return Err(12); }
         let disk = self.disk;
         let written = (|| -> Result<Log, i32> {
             let mut w = Writer::new(log, |at, b: &[u8]| blk::write(disk, at, b));
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
                 let (mode, time, p) = (n.mode.get(), n.mtime.get(), p.as_bytes());
-                match &*n.kind.borrow() { Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes().ok_or(12)?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
+                match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes().ok_or(5)?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
             }
             let end = w.finish()?;
             blk::flush(disk)?;

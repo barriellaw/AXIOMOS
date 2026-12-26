@@ -27,6 +27,7 @@ fn changed() { *CHANGES.get() += 1; }
 pub struct Pages { frames: BTreeMap<u64, u64>, len: u64 }
 const PAGES_MAX: u64 = 1 << 40;
 impl Pages {
+    pub fn len(&self) -> u64 { self.len }
     pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len } }
     fn page(&mut self, n: u64) -> Option<u64> {
         if let Some(p) = self.frames.get(&n) { return Some(*p); }
@@ -62,6 +63,14 @@ impl Pages {
         self.len = self.len.max(off + done as u64);
         Ok(done)
     }
+    /// The whole file, a page at a time.
+    pub fn pieces(&self) -> impl Iterator<Item = &[u8]> + Clone {
+        static NOTHING: [u8; 4096] = [0; 4096];
+        (0..self.len.div_ceil(4096)).map(|n| {
+            let b = self.frames.get(&n).map_or(&NOTHING[..], |p| unsafe { core::slice::from_raw_parts(mem::p2v(*p), 4096) });
+            &b[..(self.len - n * 4096).min(4096) as usize]
+        })
+    }
     fn cut(&mut self, len: u64) -> Result<(), i32> {
         if len > PAGES_MAX { return Err(27); }
         if len < self.len {
@@ -87,6 +96,18 @@ impl Data {
         })
     }
 }
+/// Makes a file's bytes longer, or says no: running out of memory here would stop the whole machine. While it
+/// grows, the old bytes and the new ones are both there.
+fn grow(v: &mut Vec<u8>, len: usize) -> Result<(), i32> {
+    if len > v.capacity() {
+        if len as u64 > mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
+        // Twice the room if there is enough, so that a file written bit by bit isn't copied every time.
+        let room = [len.max(v.capacity() * 2), len].into_iter().find(|n| !mem::tight(*n)).ok_or(28)?;
+        v.reserve_exact(room - v.len());
+    }
+    v.resize(len, 0);
+    Ok(())
+}
 impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
@@ -108,14 +129,14 @@ impl Node {
         out[..n].copy_from_slice(&b[off as usize..][..n]);
         n
     }
-    fn change<T>(&self, own: impl FnOnce(&mut Vec<u8>) -> T, shared: impl FnOnce(&mut Pages) -> T) -> Option<T> {
+    fn change<T>(&self, own: impl FnOnce(&mut Vec<u8>) -> Result<T, i32>, shared: impl FnOnce(&mut Pages) -> Result<T, i32>) -> Result<T, i32> {
         let mut k = self.kind.borrow_mut();
-        let Kind::File(d) = &mut *k else { return None };
-        if let Data::Disk(s) = d { *d = Data::Own(s.to_vec()); }
+        let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
+        if let Data::Disk(s) = d { if mem::tight(s.len()) { return Err(28); } *d = Data::Own(s.to_vec()); }
         self.mtime.set(unix_ns() / 1_000_000_000);
         self.ver.set(self.ver.get() + 1);
         changed();
-        match d { Data::Own(v) => Some(own(v)), Data::Shared(p) => Some(shared(p)), Data::Disk(_) => None }
+        match d { Data::Own(v) => own(v), Data::Shared(p) => shared(p), Data::Disk(_) => Err(5) }
     }
     /// Turns the file into pages that programs can share. That isn't a change to what is in it.
     pub fn share(&self) -> bool {
@@ -135,23 +156,19 @@ impl Node {
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
         let end = (off as usize).checked_add(data.len()).ok_or(27)?;
         self.change(|v| {
-            if end > v.len() {
-                // Refuse politely rather than run the whole machine out of memory.
-                if end as u64 > crate::mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
-                v.resize(end, 0);
-            }
+            if end > v.len() { grow(v, end)?; }
             v[off as usize..end].copy_from_slice(data);
             Ok(data.len())
-        }, |p| p.write(off, data)).unwrap_or(Err(21))
+        }, |p| p.write(off, data))
     }
     pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         self.change(|v| {
-            if n > crate::mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
-            v.resize(n as usize, 0);
-            v.shrink_to_fit();
+            if n > v.len() as u64 { return grow(v, n as usize); }
+            v.truncate(n as usize);
+            if !mem::tight(n as usize) { v.shrink_to_fit(); }
             Ok(())
-        }, |p| p.cut(n)).unwrap_or(Err(if self.is_dir() { 21 } else { 22 }))
+        }, |p| p.cut(n))
     }
     pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }

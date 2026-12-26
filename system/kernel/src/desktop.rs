@@ -309,6 +309,8 @@ impl Desk {
             Do::Files(p) => { let items = list(&p); self.open(if p == "/programs" { "Programs" } else { "Files" }, 620, 470, Body::Files { path: p, items, sel: 0, top: 0 }); }
             Do::Notes(p) => {
                 let path = if p.is_empty() { "/home/notes.txt".into() } else { p };
+                // Each line takes more room here than in the file. An empty window would be worse: saving it would lose the file.
+                if let Ok(n) = fs::lookup(&path) && (n.len() > 4 << 20 || crate::mem::tight(n.len() as usize * 64)) { return message("Notes can't open this file", &format!("{path} is too big. Notes opens files of up to 4 MB, when enough memory is free.")); }
                 let t = fs::lookup(&path).map(|n| String::from_utf8_lossy(&n.to_vec()).replace('\t', "    ").replace('\r', "")).unwrap_or_default();
                 let lines = t.strip_suffix('\n').unwrap_or(&t).split('\n').map(|s| s.to_string()).collect();
                 self.open("Notes", 640, 440, Body::Notes { path, lines, x: 0, y: 0, top: 0, saved: true });

@@ -382,7 +382,98 @@ fn shared_locks() {
     println!("nobody waits: {}", call!(202, a, 1, 9));
 }
 
+fn rights(files: &[i64]) -> Vec<u8> {
+    let mut v = [&(16 + 4 * files.len() as u64).to_le_bytes()[..], &1u32.to_le_bytes(), &1u32.to_le_bytes()].concat();
+    for f in files { v.extend((*f as i32).to_le_bytes()); }
+    v.resize(v.len().next_multiple_of(8), 0);
+    v
+}
+/// One message: its bytes, its files, how much control data came, and the flags.
+fn take(fd: i64, n: usize, room: usize, flags: u64) -> (String, Vec<i64>, u64, i32) {
+    let (mut b, mut c) = (vec![0u8; n], vec![0u8; room]);
+    let (r, used, f) = message(fd, &mut [&mut b], &mut c, flags);
+    let long = if room >= 16 && c[12] == 1 { u64::from_le_bytes(c[..8].try_into().unwrap()) as usize } else { 0 };
+    (shown(r, &b), c.get(16..long).unwrap_or(&[]).chunks_exact(4).map(|f| i32::from_le_bytes(f.try_into().unwrap()) as i64).collect(), used, f)
+}
+fn told(m: &(String, Vec<i64>, u64, i32)) -> String { format!("{} with {} ({} {})", m.0, m.1.len(), m.2, m.3) }
+fn passing() {
+    let (x, y) = pair(STREAM);
+    let (r, w) = { let mut p = [0i32; 2]; call!(293, p.as_mut_ptr(), LATER); (p[0] as i64, p[1] as i64) };
+    let p = call!(57);
+    if p == 0 { let m = take(y, 9, 99, 0); println!("a child got: {}", told(&m)); put(m.1[0], "from the child"); call!(231, 0); }
+    println!("sent: {}", send_message(x, &["pipe"], &rights(&[w]), None));
+    call!(61, p, 0, 0, 0);
+    println!("through the pipe: {}", get(r, 20));
+    let send = |s: &str, files: &[i64]| send_message(x, &[s], &rights(files), None);
+    (send("A", &[w]), put(x, "B"));
+    println!("then plain: {} {}", told(&take(y, 9, 99, 0)), told(&take(y, 9, 99, 0)));
+    (put(x, "P"), send("A", &[w, r]), send("C", &[r]));
+    println!("plain first: {} {}", told(&take(y, 9, 99, 0)), told(&take(y, 9, 99, 0)));
+    send("long", &[w]);
+    println!("in two parts: {} {}", told(&take(y, 2, 99, 0)), told(&take(y, 9, 99, 0)));
+    send("look", &[w]);
+    println!("looked at: {} {}", told(&take(y, 9, 99, 2)), told(&take(y, 9, 99, 0)));
+    for room in [0, 15, 16, 19, 20, 24, 27, 28, 32] { send("x", &[w, w, w]); println!("room for {room}: {}", told(&take(y, 9, room, 0))); }
+    println!("not open: {}, too many: {}, all: {} {}", send("x", &[w, 999]), send("x", &[w; 254]), send("x", &[w; 253]), { let m = take(y, 9, 2000, 0); let t = told(&m); m.1.iter().for_each(|f| close(*f)); t });
+    println!("nothing but files: {} {}", send("", &[w]), recv(y, 9, 0x40));
+    send("x", &[w]);
+    let plain = take(y, 9, 99, 0).1[0];
+    send("x", &[w]);
+    println!("closed when a program starts: {} {}", call!(72, plain, 1), call!(72, take(y, 9, 99, 0x4000_0000).1[0], 1));
+    let file = call!(2, c"offset".as_ptr(), 0o102, 0o600);
+    (put(file, "one two"), call!(8, file, 0, 0), send("x", &[file]));
+    println!("the same place in a file: {} {}", get(take(y, 9, 99, 0).1[0], 4), get(file, 9));
+
+    // A pipe's writing end that is only in a message is still open. When the message is lost, so is the end.
+    let lost = |how: &dyn Fn(i64, i64)| {
+        let (mut p, (x, y)) = ([0i32; 2], pair(STREAM));
+        call!(293, p.as_mut_ptr(), LATER);
+        send_message(x, &["x"], &rights(&[p[1] as i64]), None);
+        close(p[1] as i64);
+        let before = poll(p[0] as i64);
+        how(x, y);
+        format!("{before} {}", poll(p[0] as i64))
+    };
+    println!("read without asking: {}", lost(&|_, y| { get(y, 9); }));
+    println!("no room: {}", lost(&|_, y| { take(y, 9, 0, 0); }));
+    println!("closed: {}, only the sender: {}", lost(&|x, y| { close(x); close(y); }), lost(&|x, _| close(x)));
+    println!("sent again: {}", lost(&|x, y| { let f = take(y, 9, 99, 0).1; send_message(x, &["x"], &rights(&f), None); close(f[0]); close(y); }));
+
+    for kind in [DATAGRAM, PACKET] {
+        let (x, y) = pair(kind);
+        println!("a whole message: {} {} {}", send_message(x, &["message"], &rights(&[w]), None), send_message(x, &[""], &rights(&[w, w]), None), send_message(x, &["n"], &[], None));
+        println!("  {} {} {}", told(&take(y, 3, 99, 0)), told(&take(y, 9, 99, 0)), told(&take(y, 9, 99, 0)));
+    }
+    let l = server(STREAM, "passing", 5);
+    let (c, (a, b)) = (client(STREAM, "passing"), pair(STREAM));
+    send_message(c, &["before it is accepted"], &rights(&[a]), None);
+    let got = take(accept(l), 30, 99, 0);
+    println!("a socket: {} {} {}", told(&got), put(got.1[0], "through"), get(b, 9));
+    let on = 1u32;
+    let (x, y) = pair(STREAM);
+    let mut control = [0u8; 99];
+    println!("who sent it: {} {}", call!(54, y, 1, 16, &raw const on, 4), send_message(x, &["me"], &rights(&[w]), None));
+    let m = message(y, &mut [&mut [0u8; 9]], &mut control, 0);
+    println!("  {m:?} {} {:?} {:?}", i32::from_le_bytes(control[16..20].try_into().unwrap()) == std::process::id() as i32, &control[..16], &control[32..48]);
+    let wrong = |c: &[u8]| send_message(x, &["x"], c, None);
+    println!("wrong: {} {} {} {}", wrong(&[0; 16]), wrong(&[&99u64.to_le_bytes()[..], &rights(&[w])[8..]].concat()), wrong(&[&rights(&[w])[..12], &[9; 4], &[0; 8]].concat()), wrong(&[1; 15]));
+}
+
+/// For the test of saving: files whose bytes are in shared pages, moved to a place that is kept. One is mostly holes.
+fn keep() {
+    for (name, len) in [("shared", 10_000u64), ("sparse", 3 << 20)] {
+        let (new, kept) = (format!("/tmp/{name}\0"), format!("/home/{name}\0"));
+        let f = call!(2, new.as_ptr(), 0o102, 0o600);
+        assert_eq!(call!(77, f, len), 0);
+        let m = call!(9, 0, len, 3, 1, f, 0);
+        assert!(m > 0);
+        unsafe { (*(m as *mut [u8; 5]) = *b"first", *((m + len as i64 - 4) as *mut [u8; 4]) = *b"last") };
+        assert_eq!(call!(82, new.as_ptr(), kept.as_ptr()), 0);
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).is_some_and(|a| a == "keep") { return keep(); }
     let at = std::env::temp_dir().join(format!("locals-{}", std::process::id()));
     std::fs::create_dir(&at).unwrap();
     std::env::set_current_dir(&at).unwrap();
@@ -395,5 +486,6 @@ fn main() {
     named_pipes();
     shared_memory();
     shared_locks();
+    passing();
     std::fs::remove_dir_all(&at).unwrap();
 }

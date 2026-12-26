@@ -296,11 +296,75 @@ fn attack() {
     assert_eq!(call!(77, g, 0), 0);
     call!(1, y, c"late".as_ptr(), 4);
     waiting.join().unwrap();
+    // Numbers that look like what the kernel calls a futex in shared memory.
+    for p in 0..64u64 { assert!(call!(202, 1 << 63 | p << 12, 1, i32::MAX, 0, 0, 0) < 0); }
+    assert!(call!(202, 1u64 << 63, 0, 0, 0, 0, 0) < 0);
+    // Files made longer until memory is low, at once and bit by bit. The old bytes and the new ones need room.
+    for bits in [false, true] {
+        let name = c"/tmp/attack-long".as_ptr();
+        let (g, mut len, piece) = (call!(2, name, 0o102, 0o600), 50u64 << 20, vec![1u8; 16 << 20]);
+        if bits { while call!(1, g, piece.as_ptr(), piece.len()) > 0 {} } else { while call!(77, g, len) == 0 { len += len / 4; } }
+        assert_eq!(call!(77, g, 5), 0);
+        (call!(3, g), call!(87, name));
+    }
     // More shared memory than there is, by touching it and by writing it.
     assert_ne!(ends(&|| { let m = call!(9, 0, 4u64 << 30, 3, 0x21, -1i64, 0); for i in 0..1 << 20 { unsafe { *((m + i * 4096) as *mut u8) = 1 } } }), 0);
     let f = memory(0);
     while call!(1, f, vec![1u8; 1 << 20].as_ptr(), 1 << 20) > 0 {}
     call!(3, f);
+    // Passing files: control data in strange places, and lengths in it that lie.
+    let pass = |to: i64, files: &[i64]| {
+        let control = [&(16 + 4 * files.len() as u64).to_le_bytes()[..], &[1, 0, 0, 0, 1, 0, 0, 0], &files.iter().flat_map(|f| (*f as i32).to_le_bytes()).collect::<Vec<_>>()].concat();
+        let piece = [c"x".as_ptr() as u64, 1];
+        let m = [0, 0, piece.as_ptr() as u64, 1, control.as_ptr() as u64, control.len() as u64, 0];
+        if call!(46, to, m.as_ptr(), 0x4040) < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { 1 }
+    };
+    let ((x, y), edge) = (pair(1 | 0x800), page() as u64 + 8192 - 4);
+    call!(11, edge + 4, 4096);
+    let b = page();
+    for at in [KERNEL, NOWHERE, 8, edge] { for len in [20u64, 24, 4096, u64::MAX] {
+        let piece = [b as u64, 1];
+        let m = [0, 0, piece.as_ptr() as u64, 1, at, len, 0];
+        assert!(call!(46, x, m.as_ptr(), 0) < 0);
+        assert_eq!(pass(x, &[x]), 1);
+        assert!(call!(47, y, m.as_ptr(), 0) < 0);
+        assert_eq!(call!(0, y, b, 8), 1);
+    } }
+    for head in [[u64::MAX, 0x1_0000_0001], [15, 0x1_0000_0001], [0, 0x1_0000_0001], [1 << 32 | 20, 0x1_0000_0001]] {
+        let piece = [b as u64, 1];
+        let m = [0, 0, piece.as_ptr() as u64, 1, head.as_ptr() as u64, 16, 0];
+        assert!(call!(46, x, m.as_ptr(), 0) < 0);
+    }
+    // Sockets inside themselves, inside each other, and in a row that is longer than the kernel's stack.
+    assert_eq!(pass(x, &[y]), -109);
+    let ((a, b), (c, d)) = (pair(1), pair(1));
+    assert_eq!((pass(a, &[d]), pass(c, &[b]), pass(x, &[b])), (1, -109, -109));
+    let l = call!(41, 1, 1, 0);
+    let at = *b"\x01\0\0a row";
+    assert!(call!(49, l, at.as_ptr(), 8) == 0 && call!(50, l, 5) == 0);
+    let e = call!(41, 1, 1, 0);
+    assert_eq!(call!(42, e, at.as_ptr(), 8), 0);
+    assert_eq!((pass(e, &[l]), pass(e, &[x]), pass(a, &[l])), (-109, 1, -109));
+    let ((mut last, mut inner), mut taken) = (pair(1), 0);
+    for _ in 0..400 { let (p, q) = pair(1); if pass(p, &[inner]) == 1 { taken += 1; } (call!(3, last), call!(3, inner)); (last, inner) = (p, q); }
+    assert!(taken <= 200, "{taken}"); // every other one starts afresh
+    // More files on their way than AXIOM allows, and more than a program can have open.
+    let ((p, q), f) = (pair(1 | 0x800), memory(8));
+    let many = [f; 250];
+    let sent = (0..8).filter(|_| pass(p, &many) == 1).count();
+    assert!(sent == 4 && pass(p, &many) == -109, "{sent}");
+    (call!(3, p), call!(3, q));
+    let (p, q) = pair(1 | 0x800);
+    assert_eq!(pass(p, &many), 1);
+    let mut full = vec![];
+    loop { let n = call!(32, f); if n < 0 { break; } full.push(n); }
+    for n in full.drain(..3) { call!(3, n); }
+    let (room, piece) = ([0u8; 2000], [page() as u64, 8]);
+    let mut m = [0, 0, piece.as_ptr() as u64, 1, room.as_ptr() as u64, 2000, 0];
+    assert_eq!((call!(47, q, m.as_mut_ptr(), 0), m[5], m[6]), (1, 32, 8));
+    for n in 0..3 { call!(3, i32::from_le_bytes(room[16 + n * 4..][..4].try_into().unwrap())); }
+    for n in full { call!(3, n); }
+    for n in [x, y, a, b, c, d, l, e, p, q, last, inner, f] { call!(3, n); }
     // Everything a program had comes back when it is gone, however it was shared.
     let free = || { let t = fs::read_to_string("/proc/meminfo").unwrap(); t.lines().find_map(|l| l.strip_prefix("MemFree:")).unwrap().trim_end_matches("kB").trim().parse::<i64>().unwrap() };
     let round = || for _ in 0..4 { ends(&|| {
@@ -312,6 +376,8 @@ fn attack() {
             let (x, y) = pair(1);
             call!(1, x, a + 12288, 4096);
             call!(1, y, a + 12288, 4096);
+            // Lost with the message, and with a connection that nobody accepted.
+            if i % 4 == 0 { let (p, q) = pair(1); (pass(y, &[f, p, x]), pass(p, &[f]), call!(3, p), call!(3, q)); }
         }
         ends(&|| {});
     }); };
@@ -536,6 +602,18 @@ fn files_survive_power_off() {
     has(&t, &["one\nthree\n"]);
     let sums: Vec<&str> = t.lines().filter_map(|l| l.split_once("  ").filter(|(s, _)| s.len() == 32).map(|(s, _)| s)).collect();
     assert!(sums.len() == 2 && sums[0] == sums[1], "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// A file that programs shared is kept in pages, which the save disk gets one by one.
+#[test]
+fn shared_files_survive_power_off() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("shared", 8192);
+    let t = inside_with("shared1", "/programs/locals keep\necho kept $?\n", &[("/programs/locals", Path::new(axiom_host::LOCALS))], Some(&data));
+    has(&t, &["kept 0", "script finished with 0"]);
+    let t = inside_with("shared2", "for f in shared sparse; do busybox head -c 5 /home/$f; busybox tail -c 4 /home/$f; busybox tr -d '\\0' < /home/$f | busybox wc -c; busybox wc -c < /home/$f; done\n".replace("for f", "busybox sh -c \"for f").replace("done\n", "done\"\n").replace("$f", "\\$f").as_str(), &[], Some(&data));
+    has(&t, &["firstlast9\n10000\nfirstlast9\n3145728\n"]);
     let _ = fs::remove_file(data);
 }
 

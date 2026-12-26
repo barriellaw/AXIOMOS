@@ -11,7 +11,26 @@ use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, mem::{s
 pub enum Kind { Stream = 1, Datagram = 2, Packet = 5 }
 /// What a socket is called: a path, or bytes that start with a zero and are in no folder.
 type Name = Vec<u8>;
-struct Msg { data: VecDeque<u8>, from: Option<Name>, pid: i32 }
+struct Msg { data: VecDeque<u8>, from: Option<Name>, pid: i32, files: Cargo }
+/// Open files on their way in a message. Sockets among them know that they are.
+#[derive(Default)]
+struct Cargo(Vec<OpenRef>);
+/// How many files are on their way in all of AXIOM.
+static AFLOAT: Global<usize> = Global::new(0);
+impl Cargo {
+    fn new(files: Vec<OpenRef>) -> Cargo {
+        *AFLOAT.get() += files.len();
+        for s in sockets(&files) { s.afloat.set(s.afloat.get() + 1); }
+        Cargo(files)
+    }
+    fn unload(&mut self) -> Vec<OpenRef> {
+        *AFLOAT.get() -= self.0.len();
+        for s in sockets(&self.0) { s.afloat.set(s.afloat.get() - 1); }
+        core::mem::take(&mut self.0)
+    }
+}
+impl Drop for Cargo { fn drop(&mut self) { self.unload(); } }
+fn sockets(files: &[OpenRef]) -> impl Iterator<Item = &Rc<Sock>> { files.iter().filter_map(|f| of(f).ok()) }
 pub struct Sock {
     kind: Kind,
     name: RefCell<Option<Name>>,
@@ -28,15 +47,20 @@ pub struct Sock {
     patience: [Cell<u64>; 2],
     /// Whether the sender's number comes with each message.
     who: Cell<bool>,
+    /// How many times it is on its way in a message, and the listener it waits in to be accepted.
+    afloat: Cell<u32>, home: RefCell<Weak<Sock>>,
 }
 const MOST: usize = 212_992;
 /// What a message costs besides its bytes, so that many empty ones don't fill the memory.
 const COST: usize = 256;
 const PEEK: u32 = 2;
 const CUT: u32 = 0x20;
+const CONTROL_CUT: u32 = 8;
 const NOW: u32 = 0x40;
 const ALL: u32 = 0x100;
 const QUIET: u32 = 0x4000;
+const PASS_CLOEXEC: u32 = 0x4000_0000;
+const FILES_MOST: usize = 253;
 const CLOEXEC: u64 = 0o2000000;
 const LATER: u64 = 0o4000;
 
@@ -55,7 +79,7 @@ impl Sock {
         Ok(Rc::new(Sock { kind, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
             inbox: RefCell::new(VecDeque::new()), held: Cell::new(0), deaf: Cell::new(false), mute: Cell::new(false), closed: Cell::new(false), err: Cell::new(0),
             backlog: Cell::new(None), pending: RefCell::new(VecDeque::new()), pid: Cell::new(0), wrote: Cell::new(0), room: Cell::new(0),
-            patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false) }))
+            patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false), afloat: Cell::new(0), home: RefCell::new(Weak::new()) }))
     }
     fn peer(&self) -> Option<Rc<Sock>> { self.peer.borrow().upgrade().filter(|p| !p.closed.get()) }
     fn stirred(&self) { up(&self.wrote); up(&self.room); }
@@ -63,12 +87,21 @@ impl Sock {
     /// Whether a whole message of this length can go in. An empty queue takes any that is allowed at all.
     fn takes(&self, len: usize) -> bool { self.held.get() == 0 || self.held.get() + len + COST <= MOST }
     fn news(&self) -> bool { !self.inbox.borrow().is_empty() || self.deaf.get() || self.err.get() != 0 }
-    fn push(&self, data: Vec<u8>, from: &Sock) {
+    /// Whether a socket is in this one's queue, or in that of a connection it hasn't accepted.
+    fn carries(&self) -> bool { self.inbox.borrow().iter().any(|m| sockets(&m.files.0).next().is_some()) || self.pending.borrow().iter().any(|p| p.carries()) }
+    /// Two sockets inside each other would never go away, and a long row of them would need more stack than the
+    /// kernel has when it does. So a socket that has sockets in it can't be sent, nor one to a socket that is on its way.
+    fn may_take(self: &Rc<Sock>, files: &[OpenRef]) -> Result<(), i32> {
+        let home = self.home.borrow().upgrade().unwrap_or_else(|| self.clone());
+        let bad = |s: &Rc<Sock>| home.afloat.get() > 0 || self.afloat.get() > 0 || Rc::ptr_eq(s, &home) || Rc::ptr_eq(s, self) || s.carries();
+        if !files.is_empty() && *AFLOAT.get() + files.len() > 1024 || sockets(files).any(bad) { Err(109) } else { Ok(()) }
+    }
+    fn push(&self, data: Vec<u8>, files: Vec<OpenRef>, from: &Sock) {
         let (mut q, pid) = (self.inbox.borrow_mut(), me());
         self.held.set(self.held.get() + data.len());
         match q.back_mut() {
-            Some(m) if self.kind == Kind::Stream && m.pid == pid && m.data.len() < 65536 => m.data.extend(data),
-            _ => { self.held.set(self.held.get() + COST); q.push_back(Msg { data: data.into(), from: from.name.borrow().clone(), pid }); }
+            Some(m) if self.kind == Kind::Stream && m.pid == pid && m.data.len() < 65536 && files.is_empty() && m.files.0.is_empty() => m.data.extend(data),
+            _ => { self.held.set(self.held.get() + COST); q.push_back(Msg { data: data.into(), from: from.name.borrow().clone(), pid, files: Cargo::new(files) }); }
         }
         up(&self.wrote);
     }
@@ -257,6 +290,7 @@ pub fn connect(o: &OpenRef, a: u64, len: u64) -> Res {
         (x.linked.set(true), x.peer_pid.set(pid));
     }
     e.who.set(l.who.get());
+    *e.home.borrow_mut() = Rc::downgrade(&l);
     l.pending.borrow_mut().push_back(e);
     (up(&l.wrote), s.stirred());
     Ok(0)
@@ -270,6 +304,7 @@ pub fn accept(o: &OpenRef, a: u64, lenp: u64, flags: u64) -> Res {
     address_room(a, lenp)?;
     if sys::fds_left() == 0 { return Err(24); }
     let e = s.pending.borrow_mut().pop_front().ok_or(22)?;
+    *e.home.borrow_mut() = Weak::new();
     if a != 0 { give_address(a, lenp, e.peer_name.borrow().as_ref())?; }
     sys::add_fd(open(e, flags), flags & CLOEXEC != 0, 0)
 }
@@ -289,7 +324,7 @@ pub fn name(o: &OpenRef, a: u64, lenp: u64, other: bool) -> Res {
     Ok(0)
 }
 
-pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, flags: u32) -> Result<usize, i32> {
+pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, flags: u32) -> Result<usize, i32> {
     let (s, len, now, patience) = (of(o)?, total(v), flags & NOW != 0, of(o)?.patience[1].get());
     if flags & 1 != 0 { return Err(95); } // urgent bytes
     if s.kind == Kind::Stream && to.is_some() { return Err(if s.linked.get() { 106 } else { 95 }); }
@@ -303,7 +338,8 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, flags: u32) -> Result<usiz
             if p.free() < want { hold(o, now, patience, || s.mute.get() || p.closed.get() || p.free() >= want)?; continue; }
             let n = (len - done).min(p.free());
             if mem::tight(n * 2) { return Err(105); }
-            p.push(copy_in(v, done, n)?, s);
+            p.may_take(&files)?;
+            p.push(copy_in(v, done, n)?, core::mem::take(&mut files), s);
             done += n;
         })();
         return match r {
@@ -327,13 +363,14 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, flags: u32) -> Result<usiz
         if s.kind == Kind::Datagram && p.peer().is_some_and(|q| !Rc::ptr_eq(&q, s)) { return Err(1); }
         if !p.takes(len) { hold(o, now, patience, || s.mute.get() || p.closed.get() || p.deaf.get() || p.takes(len))?; continue; }
         if mem::tight(len * 2) { return Err(105); }
-        p.push(copy_in(v, 0, len)?, s);
+        p.may_take(&files)?;
+        p.push(copy_in(v, 0, len)?, files, s);
         return Ok(len);
     }
 }
 
 #[derive(Default)]
-pub struct Got { pub n: usize, full: usize, from: Option<Name>, pid: i32 }
+pub struct Got { pub n: usize, full: usize, from: Option<Name>, pid: i32, files: Vec<OpenRef> }
 /// `check` looks at the other places an answer goes to, after the waiting and before anything is used up.
 pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i32>) -> Result<Got, i32> {
     let (s, want, peek, mut got) = (of(o)?, total(v), flags & PEEK != 0, Got::default());
@@ -342,14 +379,17 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
     if s.kind == Kind::Stream && !s.linked.get() { return Err(22); }
     if s.kind == Kind::Packet && !s.linked.get() { return Err(107); }
     let copy = |at: usize, most: usize| s.inbox.borrow().get(at).map(|m| (m.data.range(..most.min(m.data.len())).copied().collect::<Vec<u8>>(), m.data.len(), m.from.clone(), m.pid));
+    // Looking at a message gives copies of its files. Whoever doesn't ask for them loses them.
+    let files = |at: usize| s.inbox.borrow_mut().get_mut(at).map_or(Vec::new(), |m| if peek { m.files.0.clone() } else { m.files.unload() });
     if s.kind != Kind::Stream {
         loop {
             if s.err.get() != 0 { return Err(s.err.take()); }
             if let Some((b, full, from, pid)) = copy(0, want) {
                 check()?;
                 copy_out(v, 0, &b)?;
+                let files = files(0);
                 if !peek { s.used(b.len(), true); }
-                return Ok(Got { n: b.len(), full, from, pid });
+                return Ok(Got { n: b.len(), full, from, pid, files });
             }
             if s.deaf.get() { return Ok(got); }
             wait()?;
@@ -369,8 +409,10 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
         match check().and_then(|_| copy_out(v, got.n, &b)) { Err(_) if got.n > 0 => break, r => r? }
         got.pid = pid;
         got.n += b.len();
+        got.files = files(at);
         if peek { at += 1; } else { s.used(b.len(), false); }
-        if got.n == want || b.len() < full { break; }
+        // Bytes after files belong to another message.
+        if got.n == want || b.len() < full || !got.files.is_empty() { break; }
     }
     got.full = got.n;
     got.from = s.peer_name.borrow().clone();
@@ -378,7 +420,7 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
 }
 pub fn sendto(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, alen: u64) -> Res {
     let to = if a == 0 || alen as u32 == 0 { None } else { Some(address(a, alen)?.ok_or(22)?) };
-    Ok(send(o, &[(buf, len as usize)], to, flags as u32)? as u64)
+    Ok(send(o, &[(buf, len as usize)], to, Vec::new(), flags as u32)? as u64)
 }
 pub fn recvfrom(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, lenp: u64) -> Res {
     let g = recv(o, &[(buf, len as usize)], flags as u32, &|| address_room(a, lenp))?;
@@ -387,21 +429,58 @@ pub fn recvfrom(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, lenp: u64) 
 }
 /// The header of `sendmsg` and `recvmsg`: name, its length, pieces, how many, control data, its length, flags.
 fn header(a: u64) -> Result<([u64; 7], Vec<(u64, usize)>), i32> { let h: [u64; 7] = get(a)?; if h[3] > 1024 { return Err(90); } Ok((h, sys::iovec(h[2], h[3])?)) }
+/// The files in a message's control data.
+fn passed(a: u64, len: u64) -> Result<Vec<OpenRef>, i32> {
+    if len > 65536 { return Err(105); }
+    let (b, mut at, mut files) = (user(a, len as usize)?, 0, Vec::new());
+    while b.len() - at >= 16 {
+        let n = |o: usize| u32::from_le_bytes(b[at + o..][..4].try_into().unwrap());
+        let (len, level, what) = (u64::from_le_bytes(b[at..][..8].try_into().unwrap()), n(8), n(12));
+        if len < 16 || len > (b.len() - at) as u64 { return Err(22); }
+        let len = len as usize;
+        match (level, what) {
+            (1, 1) => for i in 0..(len - 16) / 4 { if files.len() == FILES_MOST { return Err(22); } files.push(sys::file(n(16 + i * 4) as u64)?); },
+            // Who sends it. The kernel knows that better.
+            (1, 2) if len == 28 => {}
+            (1, _) => return Err(22),
+            _ => {}
+        }
+        at = (at + len.next_multiple_of(8)).min(b.len());
+    }
+    Ok(files)
+}
 pub fn sendmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     of(o)?;
     let (h, v) = header(m)?;
     let to = if h[0] == 0 || h[1] as u32 == 0 { None } else { Some(address(h[0], h[1])?.ok_or(22)?) };
-    Ok(send(o, &v, to, flags as u32)? as u64)
+    let files = if h[4] == 0 || h[5] == 0 { Vec::new() } else { passed(h[4], h[5])? };
+    Ok(send(o, &v, to, files, flags as u32)? as u64)
 }
 pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     of(o)?;
     let (h, v) = header(m)?;
     let (name, name_room) = (h[0], if h[0] == 0 { 0 } else if (h[1] as i32) < 0 { return Err(22) } else { (h[1] as u32).min(110) as usize });
-    let g = recv(o, &v, flags as u32, &|| { user_mut(m, 56)?; user_mut(name, name_room).map(|_| ()) })?;
+    // Never more than who sent it (32 bytes) and the most files there can be.
+    let (control, room) = (h[4], if h[4] == 0 { 0 } else { h[5].min(1064) as usize });
+    let g = recv(o, &v, flags as u32, &|| { user_mut(m, 56)?; user_mut(control, room)?; user_mut(name, name_room).map(|_| ()) })?;
     let named = match &g.from { Some(n) if name != 0 => give(name, name_room, Some(n))?, _ => 0 };
     put(m + 8, named)?;
-    put(m + 40, 0u64)?;
-    put(m + 48, if g.full > g.n { CUT } else { 0 })?;
+    let (out, mut at, mut short) = (user_mut(control, room)?, 0, 0);
+    let mut item = |what: u32, data: &[u8], at: &mut usize| {
+        let head = [&(16 + data.len() as u64).to_le_bytes()[..], &1u32.to_le_bytes(), &what.to_le_bytes(), data].concat();
+        out[*at..*at + head.len()].copy_from_slice(&head);
+        *at = (*at + head.len().next_multiple_of(8)).min(out.len());
+    };
+    if of(o)?.who.get() { if room >= 28 { item(2, &[g.pid.to_le_bytes(), [0; 4], [0; 4]].concat(), &mut at) } else { short = CONTROL_CUT } }
+    let fits = (room - at).saturating_sub(16) / 4;
+    let mut fds = Vec::new();
+    for f in &g.files {
+        if fds.len() == fits * 4 { short = CONTROL_CUT; break; }
+        match sys::add_fd(f.clone(), flags as u32 & PASS_CLOEXEC != 0, 0) { Ok(n) => fds.extend((n as u32).to_le_bytes()), Err(_) => { short = CONTROL_CUT; break } }
+    }
+    if !fds.is_empty() { item(1, &fds, &mut at); }
+    put(m + 40, at as u64)?;
+    put(m + 48, if g.full > g.n { CUT } else { 0 } | short)?;
     Ok(if flags as u32 & CUT != 0 { g.full } else { g.n } as u64)
 }
 

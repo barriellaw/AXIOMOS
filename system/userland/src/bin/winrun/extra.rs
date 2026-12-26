@@ -148,18 +148,9 @@ api! {
     GetQueuedCompletionStatus(p: usize, n: *mut u32, key: *mut usize, o: *mut usize, ms: u32) -> i32 { match port_take(p, ms) { Some(x) => { give(key, x.0); give(o, x.1); give(n, x.2); 1 } None => { give(o, 0); 0 } } }
     GetQueuedCompletionStatusEx(p: usize, e: usize, max: u32, got: *mut u32, ms: u32, a: i32) -> i32 { let mut k = 0; while k < max { match port_take(p, if k == 0 { ms } else { 0 }) { Some(x) => { wr(e + k as usize * 32, (x.0, x.1, 0usize, x.2 as usize)); k += 1; } None => break } } give(got, k); (k > 0) as i32 }
 
-    // Networking isn't there yet: programs are told so, and can carry on without it.
-    WSAStartup(v: u32, d: usize) -> i32 { std::ptr::write_bytes(d as *mut u8, 0, 408); wr(d, [0x0202u16, 0x0202]); 0 }
-    WSAGetLastError() -> i32 { 10050 }
+    // Signing in to other computers: every way of doing it declines.
     InitSecurityInterfaceA() -> usize { security() }
     InitSecurityInterfaceW() -> usize { security() }
-    WSAEnumProtocolsW(p: usize, b: usize, n: *mut u32) -> i32 { 0 }
-    socket(a: i32, t: i32, p: i32) -> usize { usize::MAX }
-    WSASocketW(a: i32, t: i32, p: i32, i: usize, g: u32, f: u32) -> usize { usize::MAX }
-    getaddrinfo(n: A, s: A, h: usize, r: *mut usize) -> i32 { give(r, 0); 11001 }
-    GetAddrInfoW(n: W, s: W, h: usize, r: *mut usize) -> i32 { give(r, 0); 11001 }
-    WSASetLastError(e: i32) {}
-    WSACleanup() -> i32 { 0 }
     RegOpenKeyW(k: usize, s: W, r: *mut usize) -> u32 { give(r, 0); 2 }
     RegEnumKeyExW(k: usize, i: u32, n: usize, l: usize, r: usize, c: usize, d: usize, t: usize) -> u32 { 259 }
     RegEnumValueW(k: usize, i: u32, n: usize, l: usize, r: usize, t: usize, d: usize, e: usize) -> u32 { 259 }
@@ -174,6 +165,6 @@ extern "win64" fn no() -> usize { set_error(120); 0 }
 fn more() -> Vec<(&'static str, usize)> {
     let mut v = Vec::new();
     for n in ["SetProcessPriorityBoost", "LockFile", "UnlockFile", "HeapCompact", "AreFileApisANSI", "SetThreadLocale", "AddVectoredContinueHandler", "RemoveVectoredContinueHandler", "SetInformationJobObject", "Wow64RevertWow64FsRedirection", "DelayLoadFailureHook"] { v.push((n, yes as *const () as usize)); }
-    for n in ["WerSetFlags", "WerGetFlags", "EventRegister", "EventUnregister", "EventWriteTransfer", "IsTextUnicode", "CreateJobObjectW", "AssignProcessToJobObject", "IsProcessInJob", "QueryInformationJobObject", "SetThreadContext", "Wow64DisableWow64FsRedirection", "Process32First", "Process32Next", "Process32FirstW", "Process32NextW", "CopyFileExW"] { v.push((n, no as *const () as usize)); }
+    for n in ["WerSetFlags", "WerGetFlags", "EventRegister", "EventUnregister", "EventWriteTransfer", "IsTextUnicode", "CreateJobObjectW", "AssignProcessToJobObject", "IsProcessInJob", "QueryInformationJobObject", "SetThreadContext", "Wow64DisableWow64FsRedirection", "Process32First", "Process32Next", "Process32FirstW", "Process32NextW", "CopyFileExW", "Module32First", "Module32Next", "WaitNamedPipeA", "CertOpenStore", "CertEnumCertificatesInStore", "CertCloseStore", "CertFreeCertificateContext", "CertGetEnhancedKeyUsage", "CertGetIntendedKeyUsage", "CertGetNameStringA"] { v.push((n, no as *const () as usize)); }
     v
 }

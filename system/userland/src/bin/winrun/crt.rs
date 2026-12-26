@@ -87,6 +87,48 @@ variadic!(v_printf => printf_); variadic!(v_wprintf => wprintf_); variadic!(v_fp
 variadic!(v_sprintf => sprintf_); variadic!(v_snprintf => snprintf_); variadic!(v_sprintf_s => sprintf_s_); variadic!(v_wsprintf_w => wsprintf_w_);
 variadic!(v_snwprintf => snwprintf_); variadic!(v_sscanf => sscanf_); variadic!(v_scanf => scanf_); variadic!(v_open => open_); variadic!(v_wopen => wopen_);
 
+/// One character of UTF-8, as its size and its value. The errors are those `mbrtowc` has: -1 for wrong, -2 for not all there.
+unsafe fn one_char(s: A, n: usize) -> Result<(usize, char), usize> {
+    let b = unsafe { std::slice::from_raw_parts(s, n.min(4)) };
+    let k = match b.first() { None => return Err(usize::MAX - 1), Some(0..0x80) => 1, Some(0xC2..0xE0) => 2, Some(0xE0..0xF0) => 3, Some(0xF0..0xF5) => 4, _ => return Err(usize::MAX) };
+    match std::str::from_utf8(&b[..k.min(b.len())]) { Ok(t) => Ok((k, t.chars().next().unwrap())), Err(e) if b.len() < k && e.error_len().is_none() => Err(usize::MAX - 1), Err(_) => Err(usize::MAX) }
+}
+/// Copies text for the functions that check the room: 34 if there is too little, or as much as fits when `n` allows that.
+unsafe fn checked<T: Copy>(got: *mut usize, d: *mut T, room: usize, mut t: Vec<T>, n: usize) -> i32 {
+    unsafe {
+        let end = t.pop().unwrap();
+        if n != usize::MAX { t.truncate(n); }
+        if d.is_null() { give(got, t.len() + 1); return 0; }
+        if room == 0 { return 22; }
+        let all = t.len() < room;
+        if !all && n != usize::MAX { *d = end; give(got, 0); return 34; }
+        t.truncate(room - 1);
+        std::ptr::copy_nonoverlapping(t.as_ptr(), d, t.len());
+        *d.add(t.len()) = end;
+        give(got, t.len() + 1);
+        if all { 0 } else { 80 }
+    }
+}
+/// What `_stat64` tells about a file.
+unsafe fn about(m: std::io::Result<std::fs::Metadata>, p: usize) -> i32 {
+    use std::os::unix::fs::MetadataExt;
+    let m = match m { Ok(m) => m, Err(e) => { set_errno(e.raw_os_error().unwrap_or(2)); return -1 } };
+    let kind = match m.mode() >> 12 { 4 => 0x4000 | 0o111, 2 => 0x2000, 1 => 0x1000, _ => 0x8000 };
+    unsafe {
+        std::ptr::write_bytes(p as *mut u8, 0, 56);
+        (wr(p + 6, (kind | m.mode() & 0o700 | (m.mode() & 0o700) >> 3 | (m.mode() & 0o700) >> 6) as u16), wr(p + 8, 1u16), wr(p + 24, m.len()));
+        (wr(p + 32, m.atime()), wr(p + 40, m.mtime()), wr(p + 48, m.ctime()));
+    }
+    0
+}
+/// What the C library's search tells about a file, from what Windows' own search says.
+unsafe fn found(h: usize, w: usize, p: usize) {
+    unsafe {
+        let t = |o: usize| rd::<u64>(w + o) as i64 / 10_000_000 - 11_644_473_600;
+        (wr(p, rd::<u32>(w)), wr(p + 8, t(4)), wr(p + 16, t(12)), wr(p + 24, t(20)), wr(p + 32, rd::<u32>(w + 32)));
+        std::ptr::copy_nonoverlapping((w + 44) as *const u8, (p + 36) as *mut u8, 260);
+    }
+}
 fn open_fd(p: &str, f: i32) -> i32 {
     let l = f as u32 & 3 | if f & 8 != 0 { 0o2000 } else { 0 } | if f & 0x100 != 0 { 0o100 } else { 0 } | if f & 0x200 != 0 { 0o1000 } else { 0 } | if f & 0x400 != 0 { 0o200 } else { 0 };
     let p = userland::cstr(&path_in(p));
@@ -227,6 +269,7 @@ api! {
     _wcsdup(s: W) -> usize { let l = wlen(s) + 1; let p = alloc(l * 2, false); std::ptr::copy_nonoverlapping(s, p as *mut u16, l); p }
     _strlwr(s: *mut u8) -> *mut u8 { std::slice::from_raw_parts_mut(s, alen(s)).make_ascii_lowercase(); s }
     _strupr(s: *mut u8) -> *mut u8 { std::slice::from_raw_parts_mut(s, alen(s)).make_ascii_uppercase(); s }
+    strerror_s(b: *mut u8, n: usize, e: i32) -> i32 { if b.is_null() || n == 0 { return 22; } fit(&astr(strerror(e) as A), b, n); 0 }
     strerror(n: i32) -> usize { let s = std::io::Error::from_raw_os_error(n).to_string(); SCRATCH.with(|p| { fit(s.split(" (os").next().unwrap(), *p as _, 256); *p }) }
     toupper(c: i32) -> i32 { if (97..=122).contains(&c) { c - 32 } else { c } }
     tolower(c: i32) -> i32 { if (65..=90).contains(&c) { c + 32 } else { c } }
@@ -268,6 +311,8 @@ api! {
     rand() -> i32 { let s = CELLS[11].load(SeqCst).wrapping_mul(214_013).wrapping_add(2_531_011) & 0xFFFF_FFFF; CELLS[11].store(s, SeqCst); (s >> 16 & 0x7FFF) as i32 }
     srand(s: u32) { CELLS[11].store(s as usize, SeqCst) }
     rand_s(p: *mut u32) -> i32 { kernel::ProcessPrng(p as *mut u8, 4); 0 }
+    _byteswap_ushort(n: u16) -> u16 { n.swap_bytes() }
+    _byteswap_ulong(n: u32) -> u32 { n.swap_bytes() }
     qsort(p: *mut u8, n: usize, w: usize, f: usize) { sort(p, n, w, f) }
     bsearch(k: *const u8, p: *const u8, n: usize, w: usize, f: usize) -> usize { let f: extern "win64" fn(*const u8, *const u8) -> i32 = std::mem::transmute(f); let (mut lo, mut hi) = (0, n); while lo < hi { let m = (lo + hi) / 2; let q = p.add(m * w); match f(k, q) { 0 => return q as usize, c if c < 0 => hi = m, _ => lo = m + 1 } } 0 }
     sin(x: f64) -> f64 { x.sin() }
@@ -317,6 +362,28 @@ api! {
     __iob_func() -> usize { std_stream(0) }
     fopen(n: A, m: A) -> usize { open(&astr(n), &astr(m)) }
     _wfopen(n: W, m: W) -> usize { open(&wstr(n), &wstr(m)) }
+    _fsopen(n: A, m: A, share: i32) -> usize { open(&astr(n), &astr(m)) }
+    freopen_s(o: *mut usize, n: A, m: A, f: usize) -> i32 {
+        // The stream stays the same and gets another file.
+        let new = open(&astr(n), &astr(m));
+        if new == 0 { *o = 0; return *_errno(); }
+        let s = STREAMS.lock().unwrap().remove(&new).unwrap();
+        release(new);
+        *o = f;
+        let old = on(f, -1, |t| { t.flush(); let old = t.fd; (t.fd, t.text, t.inp, t.at, t.eof, t.err) = (s.fd, s.text, vec![], 0, false, false); old });
+        // The first three keep their numbers, because other programs are started with them.
+        if (0..3).contains(&old) { syscall(33, [s.fd as u64, old as u64, 0, 0, 0, 0]); syscall(3, [s.fd as u64, 0, 0, 0, 0, 0]); on(f, (), |t| t.fd = old); } else if old >= 0 { syscall(3, [old as u64, 0, 0, 0, 0, 0]); }
+        0
+    }
+    _fdopen(d: i32, m: A) -> usize { if syscall(72, [d as u64, 1, 0, 0, 0, 0]) < 0 { set_errno(9); return 0; } let p = alloc(48, true); STREAMS.lock().unwrap().insert(p, stream(d, !astr(m).contains('b'), false)); p }
+    _sopen_s(d: *mut i32, n: A, f: i32, share: i32, mode: i32) -> i32 { *d = open_fd(&astr(n), f); if *d < 0 { *_errno() } else { 0 } }
+    _chsize_s(d: i32, n: i64) -> i32 { let r = syscall(77, [d as u64, n as u64, 0, 0, 0, 0]); if r < 0 { set_errno(-r as i32); -r as i32 } else { 0 } }
+    _stat64(p: A, o: usize) -> i32 { about(std::fs::metadata(path_in(&astr(p))), o) }
+    _fstat64(d: i32, o: usize) -> i32 { about(std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(if d < 0 { set_errno(9); return -1 } else { d })).metadata(), o) }
+    _fullpath(b: *mut u8, p: A, n: usize) -> usize { let s = windows_path(&absolute(&unix_path(&astr(p)))); let (b, n) = if b.is_null() { (alloc(s.len() + 1, true) as *mut u8, s.len() + 1) } else { (b, n) }; if s.len() >= n { set_errno(34); return 0; } fit(&s, b, n); b as usize }
+    _findfirst64i32(p: A, o: usize) -> usize { let mut w = [0u64; 40]; let h = kernel::FindFirstFileA(p, w.as_mut_ptr() as usize); if h == usize::MAX { set_errno(2); } else { found(h, w.as_ptr() as usize, o); } h }
+    _findnext64i32(h: usize, o: usize) -> i32 { let mut w = [0u64; 40]; if kernel::FindNextFileA(h, w.as_mut_ptr() as usize) == 0 { set_errno(2); return -1; } found(h, w.as_ptr() as usize, o); 0 }
+    _findclose(h: usize) -> i32 { kernel::FindClose(h) - 1 }
     fopen_s(f: *mut usize, n: A, m: A) -> i32 { *f = open(&astr(n), &astr(m)); if *f == 0 { *_errno() } else { 0 } }
     _wfopen_s(f: *mut usize, n: W, m: W) -> i32 { *f = open(&wstr(n), &wstr(m)); if *f == 0 { *_errno() } else { 0 } }
     fclose(f: usize) -> i32 { let Some(mut s) = STREAMS.lock().unwrap().remove(&f) else { return -1 }; s.flush(); if s.fd > 2 { drop(std::fs::File::from_raw_fd(s.fd)); release(f); } 0 }
@@ -436,6 +503,11 @@ api! {
     setlocale(c: i32, l: A) -> A { c"C".as_ptr() as A }
     ___lc_codepage_func() -> u32 { 65001 }
     ___mb_cur_max_func() -> i32 { 1 }
+    mbstowcs_s(got: *mut usize, d: *mut u16, room: usize, s: A, n: usize) -> i32 { checked(got, d, room, wide(&astr(s)), n) }
+    wcstombs_s(got: *mut usize, d: *mut u8, room: usize, s: W, n: usize) -> i32 { checked(got, d, room, userland::cstr(&wstr(s)), n) }
+    mbrtowc(d: *mut u16, s: A, n: usize, state: usize) -> usize { if s.is_null() { return 0; } match one_char(s, n) { Ok((k, c)) => { give(d, u16::try_from(c as u32).unwrap_or(0xFFFD)); if c == '\0' { 0 } else { k } } Err(e) => { if e == usize::MAX { set_errno(42); } e } } }
+    mbrlen(s: A, n: usize, state: usize) -> usize { mbrtowc(std::ptr::null_mut(), s, n, state) }
+    wcrtomb(d: *mut u8, c: u16, state: usize) -> usize { if d.is_null() { return 1; } match char::from_u32(c as u32) { Some(c) => { let mut b = [0; 4]; let t = c.encode_utf8(&mut b); std::ptr::copy_nonoverlapping(t.as_ptr(), d, t.len()); t.len() } None => { set_errno(42); usize::MAX } } }
     mbstowcs(d: *mut u16, s: A, n: usize) -> usize { let w = wide(&astr(s)); if d.is_null() { return w.len() - 1; } let k = w.len().min(n); std::ptr::copy_nonoverlapping(w.as_ptr(), d, k); k.min(w.len() - 1) }
     wcstombs(d: *mut u8, s: W, n: usize) -> usize { let b = userland::cstr(&wstr(s)); if d.is_null() { return b.len() - 1; } let k = b.len().min(n); std::ptr::copy_nonoverlapping(b.as_ptr(), d, k); k.min(b.len() - 1) }
 

@@ -21,6 +21,37 @@ fn internet_sockets_work_as_they_do_on_linux() {
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 
+/// Windows sockets, by name and by number. There is no Windows here to compare with, so these lines follow
+/// from Microsoft's description of each function.
+#[test]
+fn windows_sockets_work_as_microsoft_describes_them() {
+    if !ready() { return; }
+    let t = inside("winsock", "echo start\n/programs/sockets.exe\necho code $?\n", &[("/programs/sockets.exe", Path::new(axiom_host::SOCKETS))]);
+    has(&t, &[r#"start
+before it starts: 0, version 202
+turned around: 3412, a listener: 0, nothing to accept: (0, 0, 0, 0)
+connecting without waiting: -10035, then (1, 0, 1, 0), error 0
+accepted: true, sent: 5, nothing yet: -10035
+received: 5 "hello"
+sent from two places: 0 12, can be read: (2, 1, 1, 0)
+received in two places: 0 12 "in two parts"
+waited long enough: -10060
+nobody there: -10061
+the same without waiting: -10035, then (1, 0, 0, 1), error 10061
+closed: 0, closed again: -10038, in use: -10048
+events: 0 0, nothing: (258, 0, 0, 0)
+connecting: -10035
+someone wants in: (0, 8, 0, 0), connected: (0, 18, 0, 0), once: (258, 0, 0, 0)
+what it accepted: -10035
+bytes: (0, 1, 0, 0), once: (258, 0, 0, 0), some read: 2, the rest: (0, 1, 0, 0)
+4 more, then the end: (0, 32, 0, 0), 0
+nobody there: (0, 16, 10061, 0), no event: 0, then (1, 0, 0, 1), error 10061, once: 0
+a message cut short: -10040 "too"
+localhost: 0 "127.0.0.1" port 80, family 2, kind 1, last: true
+code 5
+"#]);
+}
+
 /// A web server on this computer. It counts who connects.
 fn web(big: Arc<Vec<u8>>) -> (u16, Arc<AtomicU32>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();

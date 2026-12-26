@@ -1,5 +1,5 @@
 //! AXIOM's versions of the Windows system functions (kernel32, ntdll, advapi32 and friends).
-use crate::{EXE, MODULES, api, base::*, crt, fmt, function, module, pe, tls_callbacks};
+use crate::{EXE, MODULES, api, base::*, crt, fmt, function, module, net, pe, tls_callbacks};
 use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::Write, os::{fd::{AsRawFd, FromRawFd}, unix::{fs::MetadataExt, process::{CommandExt, ExitStatusExt}}},
     sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use userland::{console_mode, console_size, raw_console, set_console, syscall};
@@ -56,11 +56,22 @@ fn wait(hs: &[H], all: bool, ms: u32) -> u32 {
     // Children and timers announce nothing, so those are looked at every few moments.
     let poll = objs.iter().any(|o| matches!(**o, Obj::Process { .. } | Obj::Timer(_)));
     let mut g = CHANGED.0.lock().unwrap();
+    let mut answered = false;
     loop {
+        // Sockets announce nothing either, but it can be seen when they have news.
+        let sockets = net::watched(&objs);
+        // An answer that isn't news comes at once, and would come again and again.
+        if sockets && !net::look() && answered { std::thread::sleep(Duration::from_millis(1)); }
         if all { if objs.iter().all(|o| take(o, true)) { for o in &objs { take(o, false); } return 0; } }
         else if let Some(i) = objs.iter().position(|o| take(o, false)) { return i as u32; }
         let left = end.map(|e| e.saturating_duration_since(Instant::now()));
         if left == Some(Duration::ZERO) { return 258; }
+        if sockets {
+            drop(g);
+            answered = net::doze(left.unwrap_or(Duration::MAX).min(Duration::from_millis(3)));
+            g = CHANGED.0.lock().unwrap();
+            continue;
+        }
         let nap = if poll { Some(left.unwrap_or(Duration::MAX).min(Duration::from_millis(3))) } else { left };
         g = match nap { Some(d) => CHANGED.1.wait_timeout(g, d).unwrap().0, None => CHANGED.1.wait(g).unwrap() };
     }
@@ -646,6 +657,7 @@ api! {
     RemoveDirectoryW(p: W) -> i32 { ok(fs::remove_dir(path_in(&wstr(p)))) }
     RemoveDirectoryA(p: A) -> i32 { ok(fs::remove_dir(path_in(&astr(p)))) }
     MoveFileExW(a: W, b: W, f: u32) -> i32 { let (a, b) = (path_in(&wstr(a)), path_in(&wstr(b))); if f & 1 == 0 && fs::metadata(&b).is_ok() { set_error(183); return 0; } ok(fs::rename(a, b)) }
+    MoveFileExA(a: A, b: A, f: u32) -> i32 { MoveFileExW(wide(&astr(a)).as_ptr(), wide(&astr(b)).as_ptr(), f) }
     MoveFileW(a: W, b: W) -> i32 { MoveFileExW(a, b, 0) }
     MoveFileA(a: A, b: A) -> i32 { MoveFileExW(wide(&astr(a)).as_ptr(), wide(&astr(b)).as_ptr(), 0) }
     CopyFileW(a: W, b: W, new: i32) -> i32 { let (a, b) = (path_in(&wstr(a)), path_in(&wstr(b))); if new != 0 && fs::metadata(&b).is_ok() { set_error(80); return 0; } ok(fs::copy(a, b)) }

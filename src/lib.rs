@@ -16,6 +16,8 @@ pub const WAITS: &str = env!("AXIOM_WAITS");
 pub const LOCALS: &str = env!("AXIOM_LOCALS");
 /// The same for how they talk over the Internet.
 pub const NETS: &str = env!("AXIOM_NETS");
+/// The Windows program that uses sockets, for the tests.
+pub const SOCKETS: &str = env!("AXIOM_SOCKETS");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.

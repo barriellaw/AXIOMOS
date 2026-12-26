@@ -7,13 +7,14 @@ mod extra;
 mod fmt;
 mod gui;
 mod kernel;
+mod net;
 mod seh;
 use base::*;
 use std::{collections::HashMap, sync::{LazyLock, Mutex, OnceLock}};
 
-pub static API: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| [kernel::table(), crt::table(), gui::table(), seh::table(), extra::table()].concat().into_iter().collect());
+pub static API: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| [kernel::table(), crt::table(), gui::table(), seh::table(), extra::table(), net::table()].concat().into_iter().collect());
 /// Libraries whose functions live in this program.
-const BUILT_IN: &[&str] = &["kernel32", "kernelbase", "ntdll", "user32", "gdi32", "msvcrt", "ucrtbase", "vcruntime140", "vcruntime140_1", "advapi32", "shell32", "bcrypt", "bcryptprimitives", "userenv", "winmm", "psapi", "ole32", "comctl32", "shlwapi", "version", "secur32", "ws2_32", "crypt32", "iphlpapi", "powrprof", "comdlg32", "oleaut32", "rpcrt4", "wer", "dbghelp", "setupapi", "uxtheme", "dwmapi", "imm32"];
+const BUILT_IN: &[&str] = &["kernel32", "kernelbase", "ntdll", "user32", "gdi32", "msvcrt", "ucrtbase", "vcruntime140", "vcruntime140_1", "advapi32", "shell32", "bcrypt", "bcryptprimitives", "userenv", "winmm", "psapi", "ole32", "comctl32", "shlwapi", "version", "secur32", "ws2_32", "wsock32", "crypt32", "iphlpapi", "powrprof", "comdlg32", "oleaut32", "rpcrt4", "wer", "dbghelp", "setupapi", "uxtheme", "dwmapi", "imm32"];
 
 pub struct Module { pub base: usize, pub size: usize, pub name: String, pub path: String }
 pub static MODULES: Mutex<Vec<Module>> = Mutex::new(Vec::new());
@@ -49,7 +50,12 @@ fn directory(b: usize, n: usize) -> (usize, usize) { unsafe { let d = b + pe(b) 
 
 /// Finds a function by name or `#number`.
 pub fn function(m: usize, name: &str) -> usize {
-    if m >= 0x7FFE_0000_0000 { return API.get(name).copied().unwrap_or(0); }
+    if m >= 0x7FFE_0000_0000 {
+        // A number means something else in every library.
+        let sockets = ["ws2_32", "wsock32"].iter().any(|d| known(d).is_some_and(|i| m == 0x7FFE_0000_0000 + (i << 16)));
+        let name = name.strip_prefix('#').filter(|_| sockets).and_then(|n| net::NUMBERS.iter().find(|x| Ok(x.0) == n.parse())).map_or(name, |x| x.1);
+        return API.get(name).copied().unwrap_or(0);
+    }
     let (e, size) = directory(m, 0);
     if e == 0 { return 0; }
     unsafe {

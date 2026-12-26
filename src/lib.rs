@@ -14,7 +14,7 @@ pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> {
     image::add_tree(&mut files, &Path::new(ROOT).join("programs"), "/programs")?;
     files.retain(|at, _| !at.starts_with("/programs/outside/"));
     for (at, from) in extra {
-        if from.is_dir() { image::add_tree(&mut files, from, at)?; }
+        if from.is_dir() { image::add_folder(&mut files, from, at)?; }
         else { files.insert(at.to_string(), std::fs::read(from).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))?); }
     }
     image::add_libraries(&mut files);

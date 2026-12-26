@@ -35,7 +35,6 @@ fn main() {
     match run(w) { Ok(code) => std::process::exit(code), Err(e) => { eprintln!("AXIOM couldn't be opened: {e}"); std::process::exit(1) } }
 }
 fn run(w: Want) -> io::Result<i32> {
-    let disk = w.disk.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("axiom-os-{}.img", std::process::id())));
     let mut add = Vec::new();
     for p in &w.add {
         let p = p.canonicalize().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))?;
@@ -43,11 +42,17 @@ fn run(w: Want) -> io::Result<i32> {
         add.push((format!("/programs/{}", name.to_string_lossy()), p.clone()));
     }
     if let Some(s) = &w.script { std::fs::File::open(s).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", s.display())))?; }
-    axiom_host::make_disk(&disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
-    if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
-    let done = match &w.script { Some(s) => script(&disk, s), None => window(&disk, &w.log) };
-    let _ = std::fs::remove_file(&disk);
+    // The disk may hold private files, so it goes in a new folder only this person can open.
+    let own = std::env::temp_dir().join(format!("axiom-os-{}-{}", std::process::id(), std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos())));
+    if w.disk.is_none() { std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&own)?; }
+    let done = open(&w, &w.disk.clone().unwrap_or(own.join("axiom.img")), &add);
+    if w.disk.is_none() { let _ = std::fs::remove_dir_all(&own); }
     done
+}
+fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
+    axiom_host::make_disk(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
+    if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
+    match &w.script { Some(s) => script(disk, s), None => window(disk, &w.log) }
 }
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
 fn window(disk: &Path, log: &Option<Option<PathBuf>>) -> io::Result<i32> {

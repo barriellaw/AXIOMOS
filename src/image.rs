@@ -134,6 +134,22 @@ pub fn add_tree(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Adds a folder someone named. Links in it are followed only to files in that same folder, so a
+/// folder from elsewhere can't bring in other files of this computer. Says which it left out.
+pub fn add_folder(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
+    fn walk(files: &mut Files, root: &Path, dir: &Path, at: &str) -> io::Result<()> {
+        for e in fs::read_dir(dir)? {
+            let (e, kind) = { let e = e?; let k = e.file_type()?; (e, k) };
+            let name = format!("{at}/{}", e.file_name().to_string_lossy());
+            if kind.is_dir() { walk(files, root, &e.path(), &name)?; }
+            else if kind.is_file() || kind.is_symlink() && e.path().canonicalize().is_ok_and(|p| p.is_file() && p.starts_with(root)) { files.insert(name, fs::read(e.path())?); }
+            else { eprintln!("Left out {}: it isn't a file in that folder.", e.path().display()); }
+        }
+        Ok(())
+    }
+    walk(files, &dir.canonicalize()?, dir, at)
+}
+
 /// The shared libraries a Linux program asks for, found the way Linux finds them.
 fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
     let u = |o: usize, n: usize| b.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
@@ -154,19 +170,53 @@ fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
 /// Brings along the system libraries the programs on the disk need, copied from this computer.
 pub fn add_libraries(files: &mut Files) {
     const PLACES: [&str; 4] = ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64"];
+    // A program decides what it asks for, so only libraries in the usual places are handed out.
+    let allowed: Vec<PathBuf> = PLACES.iter().filter_map(|p| Path::new(p).canonicalize().ok()).collect();
+    let library = |p: &Path| p.canonicalize().is_ok_and(|p| p.is_file() && allowed.iter().any(|a| p.starts_with(a)));
     let mut todo: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     while let Some((at, data)) = todo.pop() {
         let Some((interp, names, paths)) = needed(&data) else { continue };
         let dir = at.rsplit_once('/').map_or("", |d| d.0);
-        for name in interp.into_iter().chain(names) {
+        for name in interp.into_iter().chain(names.into_iter().filter(|n| !n.contains('/'))) {
             let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
             let beside = paths.iter().map(|p| p.replace("$ORIGIN", dir).replace("${ORIGIN}", dir)).any(|p| files.contains_key(&format!("{}/{name}", p.trim_end_matches('/'))));
             if beside { continue; }
-            let Some(found) = places.iter().find(|p| p.is_file()) else { continue };
+            let Some(found) = places.iter().find(|p| library(p)) else { continue };
             // The dynamic loader looks in /lib/x86_64-linux-gnu by default.
             let to = if name.starts_with('/') { name.clone() } else { format!("/lib/x86_64-linux-gnu/{name}") };
             if files.contains_key(&to) { continue; }
-            if let Ok(b) = fs::read(found) { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
+            if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_what_was_offered_goes_on_the_disk() {
+        let d = std::env::temp_dir().join(format!("axiom-image-{}", std::process::id()));
+        fs::create_dir_all(d.join("in/sub")).unwrap();
+        fs::write(d.join("secret"), "private").unwrap();
+        fs::write(d.join("in/sub/a"), "a").unwrap();
+        for (to, at) in [("sub/a", "good"), ("../secret", "bad"), ("..", "up"), (".", "round")] { std::os::unix::fs::symlink(to, d.join("in").join(at)).unwrap(); }
+        let mut files = Files::new();
+        add_folder(&mut files, &d.join("in"), "/x").unwrap();
+        assert_eq!(files.keys().collect::<Vec<_>>(), ["/x/good", "/x/sub/a"]);
+        // A program that asks for a file of this computer as if it were a library.
+        let mut b = vec![0u8; 512];
+        b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        (b[18], b[32], b[56]) = (62, 64, 3);
+        let mut seg = |i: usize, kind: u8, at: u64, size: u64| { let p = 64 + i * 56; b[p] = kind; for (o, v) in [(8, at), (16, at), (32, size)] { b[p + o..p + o + 8].copy_from_slice(&v.to_le_bytes()); } };
+        seg(0, 1, 0, 512); seg(1, 2, 240, 48); seg(2, 3, 300, 64);
+        for (i, v) in [5u64, 300, 1, 100, 0, 0].iter().enumerate() { b[240 + i * 8..248 + i * 8].copy_from_slice(&v.to_le_bytes()); }
+        b[300..311].copy_from_slice(b"/etc/passwd");
+        let up = b"../../../etc/passwd";
+        b[400..400 + up.len()].copy_from_slice(up);
+        assert_eq!(needed(&b), Some((Some("/etc/passwd".into()), vec!["../../../etc/passwd".into()], vec![])));
+        let mut files = Files::from([("/programs/p".into(), b)]);
+        add_libraries(&mut files);
+        assert_eq!(files.len(), 1);
+        fs::remove_dir_all(d).unwrap();
     }
 }

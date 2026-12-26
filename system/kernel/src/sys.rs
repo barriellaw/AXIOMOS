@@ -781,8 +781,20 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Who the program is. There is one user, so doing nothing is right.
         105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
         76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }
-        77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; nd.truncate(a[1])?; 0 }
-        285 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if a[1] & !1 != 0 { pretend(p, n); } if a[1] & 1 == 0 && a[2] + a[3] > nd.len() { nd.truncate(a[2] + a[3])?; } 0 }
+        77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } nd.truncate(a[1])?; 0 }
+        285 => {
+            let (o, mode, off, len) = (file(a[0])?, a[1] as u32, a[2] as i64, a[3] as i64);
+            if off < 0 || len <= 0 { return Err(22); }
+            if !matches!(mode, 0 | 1 | 3 | 0x10 | 0x11) { return Err(95); }
+            if o.flags.get() & 3 == 0 { return Err(9); }
+            let What::Node(nd) = &o.what else { return Err(if matches!(o.what, What::Dev(_) | What::Tty(_)) { 19 } else { 29 }) };
+            let end = off.checked_add(len).ok_or(27)? as u64;
+            // Longer first: when there is no room for that, nothing has changed.
+            if mode & 1 == 0 && end > nd.len() { nd.truncate(end)?; }
+            // Mode 1 asks to set room aside, and AXIOM has none to set aside. The rest clear.
+            if mode > 1 { nd.zero(off as u64, end)?; }
+            0
+        }
         217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
         79 => { let c = p.cwd.borrow().clone(); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(c.as_bytes()); m[c.len()] = 0; c.len() as u64 + 1 }
         80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }

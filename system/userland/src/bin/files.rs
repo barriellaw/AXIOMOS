@@ -1,7 +1,7 @@
 //! Asks for things that change files and folders, and prints what became of them. Nothing in it knows about
 //! AXIOM. A test runs it on this computer too and compares, so it prints no times and no paths. It works in
 //! the empty folder it is given. `files swap A B` only swaps two names, for a test that then turns AXIOM off.
-use std::{ffi::CString, fs};
+use std::{ffi::CString, fs, os::fd::AsRawFd};
 
 unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn __errno_location() -> *mut i32; }
 /// The answer, or the error's number below 0.
@@ -42,9 +42,49 @@ fn renames() {
     println!("in the end: {} {} {}", see("."), see("a"), see("a/in"));
 }
 
+fn room() {
+    let fill = |fd: i64| { call!(77, fd, 0); call!(18, fd, b"abcdefghij".as_ptr(), 10, 0); };
+    let show = |name: &str| fs::read(name).unwrap().iter().map(|b| if *b == 0 { '.' } else { *b as char }).collect::<String>();
+    // The same with a file whose bytes a program has in its memory, which AXIOM keeps in another way.
+    for shared in [false, true] {
+        let name = if shared { "mapped" } else { "plain" };
+        let f = fs::File::options().read(true).write(true).create(true).open(name).unwrap();
+        let fd = f.as_raw_fd() as i64;
+        fill(fd);
+        let m = if shared { call!(9, 0, 4096, 3, 1, fd, 0) } else { 0 };
+        println!("{name}:");
+        for mode in [0u64, 1, 3, 0x10, 0x11] {
+            for (off, len) in [(3u64, 4u64), (8, 4), (12, 4), (0, 10)] {
+                fill(fd);
+                let r = call!(285, fd, mode, off, len);
+                if off == 3 { println!("clear {mode:#x}: {r}, {} bytes, {}", fs::metadata(name).unwrap().len(), show(name)); }
+                else { println!("  {off} and {len}: {r}, {}", show(name)); }
+                if m > 0 && fs::metadata(name).unwrap().len() >= 10 { assert_eq!(unsafe { std::slice::from_raw_parts(m as *const u8, 10) }, &fs::read(name).unwrap()[..10]); }
+            }
+        }
+        fill(fd);
+        println!("across pages: {} {}", call!(285, fd, 0, 0, 20_000), { call!(18, fd, [b'x'; 20_000].as_ptr(), 20_000, 0) });
+        let r = call!(285, fd, 3, 4000, 9000);
+        let b = fs::read(name).unwrap();
+        println!("{r}, cleared {} from {:?} to {:?}", b.iter().filter(|b| **b == 0).count(), b.iter().position(|b| *b == 0), b.iter().rposition(|b| *b == 0));
+        println!("far past the end: {}, {} bytes", call!(285, fd, 3, 10_000, 1u64 << 40), fs::metadata(name).unwrap().len());
+        fill(fd);
+    }
+    let f = fs::File::options().read(true).write(true).open("plain").unwrap();
+    let fd = f.as_raw_fd() as i64;
+    println!("wrong places: {} {} {} {}", call!(285, fd, 0, -1i64, 4), call!(285, fd, 0, 0, 0), call!(285, fd, 0, 0, -1i64), call!(285, fd, 3, i64::MAX, 4));
+    // Which error it is depends on the file system. That nothing says yes does not.
+    println!("taking a piece out: refused {}, {}", call!(285, fd, 8, 1, 3) < 0, show("plain"));
+    println!("modes that don't exist: {} {}", call!(285, fd, 2, 0, 4), call!(285, fd, 0x1000, 0, 4));
+    let r = fs::File::open("plain").unwrap();
+    let ro = r.as_raw_fd() as i64;
+    println!("open for reading only: {} {} {}, {}, {}", call!(285, ro, 0, 0, 20), call!(285, ro, 3, 0, 4), call!(285, ro, 0x10, 0, 4), call!(77, ro, 2), show("plain"));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
     std::env::set_current_dir(&a[1]).unwrap();
     renames();
+    room();
 }

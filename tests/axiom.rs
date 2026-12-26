@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
@@ -161,6 +161,19 @@ fn attack() {
     assert_eq!((call!(316, -100i64, KERNEL, -100i64, c"/tmp/s1".as_ptr(), 2), call!(316, -100i64, c"/tmp/s1".as_ptr(), -100i64, NOWHERE, 2)), (-1, -1));
     for (a, b) in [(c"/proc/self/fd/0", c"/proc/self/fd/1"), (c"/proc/self", c"/proc/1"), (c"/proc/version", c"/tmp/s1"), (c"/", c"/tmp"), (c"/tmp", c"/")] { call!(316, -100i64, a.as_ptr(), -100i64, b.as_ptr(), 2); }
     assert!(fs::read("/proc/self/stat").is_ok() && fs::metadata("/tmp").unwrap().is_dir());
+    // Clearing pieces of a file: sizes that wrap, that are below 0, and that go far past the end, mapped and not.
+    for mapped in [false, true] {
+        let f = call!(2, c"/tmp/holes".as_ptr(), 0o1102, 0o600);
+        assert!(f >= 0 && call!(77, f, 10_000) == 0);
+        let m = if mapped { call!(9, 0, 12288, 3, 1, f, 0) } else { 0 };
+        for mode in [0u64, 1, 3, 0x10, 0x11] { for (off, len) in [(i64::MAX, 1), (i64::MAX, i64::MAX), (1, i64::MAX), (-1, 1), (0, -1), (i64::MIN, i64::MIN), (0, 0)] { assert_eq!(call!(285, f, mode, off, len), -1); } }
+        for mode in [3u64, 0x11] { assert_eq!((call!(285, f, mode, 5, i64::MAX - 5), call!(285, f, mode, i64::MAX - 5, 5)), (0, 0)); }
+        for mode in [0u64, 0x10] { assert_eq!(call!(285, f, mode, 0, i64::MAX), -1); }
+        for mode in [2u64, 4, 8, 0x20, 0x40, 0xFFFF_FFFF] { assert_eq!(call!(285, f, mode, 0, 4096), -1); }
+        assert_eq!((fs::metadata("/tmp/holes").unwrap().len(), call!(77, f, -1i64)), (10_000, -1));
+        if mapped { assert_eq!(call!(11, m, 12288), 0); }
+        call!(3, f);
+    }
     // The kernel's log: written into the kernel, over the end of memory, and of sizes that wrap around.
     let m = page();
     assert_eq!(call!(11, m + 4096, 4096), 0);

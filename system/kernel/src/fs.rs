@@ -71,6 +71,13 @@ impl Pages {
             &b[..(self.len - n * 4096).min(4096) as usize]
         })
     }
+    /// Pages that are missing read as zeros already.
+    fn zero(&mut self, from: u64, to: u64) {
+        for (n, p) in self.frames.range(from / 4096..to.div_ceil(4096)) {
+            let (a, b) = (from.saturating_sub(n * 4096), (to - n * 4096).min(4096));
+            unsafe { core::ptr::write_bytes(mem::p2v(*p).add(a as usize), 0, (b - a) as usize) };
+        }
+    }
     fn cut(&mut self, len: u64) -> Result<(), i32> {
         if len > PAGES_MAX { return Err(27); }
         if len < self.len {
@@ -169,6 +176,12 @@ impl Node {
             if !mem::tight(n as usize) { v.shrink_to_fit(); }
             Ok(())
         }, |p| p.cut(n))
+    }
+    /// Fills a piece of the file with zeros, up to where the file ends.
+    pub fn zero(&self, from: u64, to: u64) -> Result<(), i32> {
+        let to = to.min(self.len());
+        if from >= to { return Ok(()); }
+        self.change(|v| { v[from as usize..to as usize].fill(0); Ok(()) }, |p| { p.zero(from, to); Ok(()) })
     }
     pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }

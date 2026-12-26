@@ -178,7 +178,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         Some(d) => What::Dev(d),
         None => What::Node(core::mem::replace(&mut node, fs::root())),
     };
-    add_fd(Rc::new(Open { what, path: core::mem::take(&mut real), off: Cell::new(0), flags: Cell::new(flags & !0o1700) }), flags & 0o2000000 != 0, 0)
+    add_fd(Open::new(what, core::mem::take(&mut real), 0, flags & !0o1700), flags & 0o2000000 != 0, 0)
 }
 
 struct Meta { ino: u64, mode: u32, size: u64, mtime: u64, rdev: u64 }
@@ -320,7 +320,7 @@ fn mask_while_waiting(a: u64, size: u64) -> Result<(), i32> {
 }
 /// A new open file that has no name. In `flags`, 0o2000000 closes it on exec.
 fn unnamed(what: What, path: &str, flags: u64) -> Res {
-    add_fd(Rc::new(Open { what, path: path.into(), off: Cell::new(0), flags: Cell::new(2 | flags as u32 & fs::NONBLOCK) }), flags & 0o2000000 != 0, 0)
+    add_fd(Open::new(what, path.into(), 0, 2 | flags as u32 & fs::NONBLOCK), flags & 0o2000000 != 0, 0)
 }
 fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
     if n > 1024 { return Err(22); }
@@ -909,7 +909,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             a[0]
         }
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
-        319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
+        319 => add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), "memfd".into(), 0, 2), a[1] & 1 != 0, 0)?,
         324 => { decline(p, n); return Err(38) }
         41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }
         41 => sock::socket(a[0], a[1], a[2])?,

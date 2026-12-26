@@ -229,7 +229,8 @@ fn find(n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
 // ---- the calls ----
 fn kind(k: u64) -> Result<Kind, i32> { Ok(match k & 15 { 1 => Kind::Stream, 2 | 3 => Kind::Datagram, 5 => Kind::Packet, _ => return Err(94) }) }
 fn open(s: Rc<Sock>, flags: u64) -> OpenRef {
-    Rc::new(Open { path: format!("socket:[{}]", Rc::as_ptr(&s) as u64 >> 4 & 0xFFFF_FFFF), what: What::Sock(s), off: Cell::new(0), flags: Cell::new(2 | (flags & LATER) as u32) })
+    let path = format!("socket:[{}]", Rc::as_ptr(&s) as u64 >> 4 & 0xFFFF_FFFF);
+    Open::new(What::Sock(s), path, 0, 2 | (flags & LATER) as u32)
 }
 fn made(family: u64, k: u64, protocol: u64) -> Result<Rc<Sock>, i32> {
     if !matches!(family as u32, 1 | 2) { return Err(97); }

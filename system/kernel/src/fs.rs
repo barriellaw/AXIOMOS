@@ -354,11 +354,11 @@ impl Drop for Open {
         match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), _ => {} }
     }
 }
-pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Rc::new(Open { what: What::Tty(t.clone()), path: "/dev/tty".into(), off: Cell::new(0), flags: Cell::new(2) }) }
+pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
 pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
     let p = Rc::new(Pipe::default());
     p.enter(true, true);
-    let o = |what, f| Rc::new(Open { what, path: "pipe".into(), off: Cell::new(0), flags: Cell::new(f) });
+    let o = |what, f| Open::new(what, "pipe".into(), 0, f);
     (o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1))
 }
 /// Opens a named pipe. Unless it is opened for both, it waits until someone has opened the other side.
@@ -368,7 +368,7 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
     p.enter(r, w);
     let what = match (r, w) { (true, true) => What::PipeRW(p.clone()), (true, _) => What::PipeR(p.clone()), _ => What::PipeW(p.clone()) };
     // Made before waiting, so that giving up lowers the counts again.
-    let o = Rc::new(Open { what, path, off: Cell::new(u64::MAX), flags: Cell::new(flags & !0o1700) });
+    let o = Open::new(what, path, u64::MAX, flags & !0o1700);
     let (there, came) = if r { (&p.writers, &p.came[1]) } else { (&p.readers, &p.came[0]) };
     if there.get() == 0 {
         let before = came.get();
@@ -394,6 +394,7 @@ pub fn random(out: &mut [u8]) {
 }
 
 impl Open {
+    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags) }) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }

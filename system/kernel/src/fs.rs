@@ -2,7 +2,7 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, mem, task, tty::Tty};
+use crate::{arch::{self, Global}, mem, task, tty::Tty, wait::{Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
@@ -218,8 +218,13 @@ fn refresh_proc() {
 }
 
 // ---- open files ----
-pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32> }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Cell<u64>) }
+/// `wrote` and `room` go up with everything that may let a reader or a writer go on; see `Open::arrivals`.
+pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32>, pub wrote: Cell<u64>, pub room: Cell<u64> }
+/// A number that is added to by writing and taken by reading, all of it or `single`, one at a time.
+pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
+const EVENT_MAX: u64 = u64::MAX - 1;
+fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -227,12 +232,12 @@ pub const APPEND: u32 = 0o2000;
 
 impl Drop for Open {
     fn drop(&mut self) {
-        match &self.what { What::PipeR(p) => p.readers.set(p.readers.get() - 1), What::PipeW(p) => p.writers.set(p.writers.get() - 1), _ => {} }
+        match &self.what { What::PipeR(p) => { p.readers.set(p.readers.get() - 1); up(&p.room); } What::PipeW(p) => { p.writers.set(p.writers.get() - 1); up(&p.wrote); } _ => {} }
     }
 }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Rc::new(Open { what: What::Tty(t.clone()), path: "/dev/tty".into(), off: Cell::new(0), flags: Cell::new(2) }) }
 pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
-    let p = Rc::new(Pipe { buf: RefCell::new(VecDeque::new()), readers: Cell::new(1), writers: Cell::new(1) });
+    let p = Rc::new(Pipe { buf: RefCell::new(VecDeque::new()), readers: Cell::new(1), writers: Cell::new(1), wrote: Cell::new(0), room: Cell::new(0) });
     let o = |what, f| Rc::new(Open { what, path: "pipe".into(), off: Cell::new(0), flags: Cell::new(f) });
     (o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1))
 }
@@ -255,10 +260,12 @@ pub fn random(out: &mut [u8]) {
 
 impl Open {
     pub fn readable(&self) -> bool {
-        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) => !p.buf.borrow().is_empty() || p.writers.get() == 0, What::Event(n) => n.get() > 0, What::PipeW(_) => false, _ => true }
+        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) => !p.buf.borrow().is_empty() || p.writers.get() == 0, What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
-        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::PipeR(_) => false, _ => true }
+        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX,
+            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0, What::Tty(t) => t.closed.get(), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
@@ -289,9 +296,34 @@ impl Open {
                 let mut b = p.buf.borrow_mut();
                 let n = out.len().min(b.len());
                 for (o, v) in out.iter_mut().zip(b.drain(..n)) { *o = v; }
+                up(&p.room);
                 n
             }
-            What::Event(n) => { if out.len() < 8 { return Err(22); } self.wait(|| n.get() > 0)?; mem::still(out, true)?; out[..8].copy_from_slice(&n.replace(0).to_le_bytes()); 8 }
+            What::Event(_) | What::Timer(_) if out.len() < 8 => return Err(22),
+            What::Event(e) => {
+                self.wait(|| e.n.get() > 0)?;
+                mem::still(out, true)?;
+                let n = if e.single { 1 } else { e.n.get() };
+                e.n.set(e.n.get() - n);
+                up(&e.room);
+                out[..8].copy_from_slice(&n.to_le_bytes());
+                8
+            }
+            What::Timer(t) => { self.wait(|| t.due() > 0)?; mem::still(out, true)?; out[..8].copy_from_slice(&t.take().to_le_bytes()); 8 }
+            What::Signals(_) if out.len() < 128 => return Err(22),
+            What::Signals(s) => {
+                self.wait(|| self.readable())?;
+                mem::still(out, true)?;
+                let mut n = 0;
+                for o in out.as_chunks_mut::<128>().0 {
+                    let Some(sig) = task::cur().take(s.get()) else { break };
+                    o.fill(0);
+                    o[..4].copy_from_slice(&sig.to_le_bytes());
+                    n += 128;
+                }
+                n
+            }
+            What::Epoll(_) => return Err(22),
             What::PipeW(_) => return Err(9),
         })
     }
@@ -322,11 +354,20 @@ impl Open {
                     }
                     let n = room.min(data.len() - done);
                     p.buf.borrow_mut().extend(&data[done..done + n]);
+                    up(&p.wrote);
                     done += n;
                 }
                 Ok(done)
             }
-            What::Event(n) => { n.set(n.get() + u64::from_le_bytes(data.try_into().map_err(|_| 22)?)); Ok(8) }
+            What::Event(e) => {
+                let v = u64::from_le_bytes(*data.first_chunk().ok_or(22)?);
+                if v > EVENT_MAX { return Err(22); }
+                self.wait(|| v <= EVENT_MAX - e.n.get())?;
+                e.n.set(e.n.get() + v);
+                up(&e.wrote);
+                Ok(8)
+            }
+            What::Epoll(_) | What::Timer(_) | What::Signals(_) => Err(22),
             What::PipeR(_) => Err(9),
         }
     }

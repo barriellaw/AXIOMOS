@@ -48,7 +48,7 @@ fn main() {
     put(dirs[0].join("loader.efi"), "EFI/BOOT/BOOTX64.EFI");
     put(dirs[1].join("kernel"), "axiom/kernel.elf");
     for p in ["shell", "winrun", "dosrun"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
-    put(dirs[2].join("hello-linux"), "programs/hello-linux");
+    for p in ["hello-linux", "waits"] { put(dirs[2].join(p), &format!("programs/{p}")); }
     for p in ["hello-windows", "clicker"] { put(dirs[3].join(format!("{p}.exe")), &format!("programs/{p}.exe")); }
     let mut links = String::new();
     // BusyBox is a well-known bundle of Linux commands. When this computer has it, AXIOM

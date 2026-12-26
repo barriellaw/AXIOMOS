@@ -87,7 +87,7 @@ impl Task {
         *self.proc.files.borrow_mut() = Some(f.clone());
         *self.files.borrow_mut() = f;
     }
-    pub fn raise(&self, sig: i32) { self.pending.set(self.pending.get() | 1 << (sig - 1)); }
+    pub fn raise(&self, sig: i32) { *SIGNALS.get() += 1; self.pending.set(self.pending.get() | 1 << (sig - 1)); }
     /// Signals waiting that this thread is willing to take now.
     pub fn deliverable(&self) -> u64 {
         let all = (self.pending.get() | self.proc.pending.get()) & (!self.mask.get() | 1 << 8 | 1 << 18);
@@ -103,6 +103,15 @@ impl Task {
             } else { out |= 1 << (s - 1); }
         }
         out
+    }
+    /// Waiting signals among `which`, blocked or not, and taking the first of them.
+    pub fn waiting(&self, which: u64) -> u64 { (self.pending.get() | self.proc.pending.get()) & which }
+    pub fn take(&self, which: u64) -> Option<u32> {
+        let from = if self.pending.get() & which != 0 { &self.pending } else { &self.proc.pending };
+        let n = (from.get() & which).trailing_zeros();
+        if n == 64 { return None; }
+        from.set(from.get() & !(1 << n));
+        Some(n + 1)
     }
     pub fn fx(&self) -> &'static mut [u8; 512] { unsafe { &mut (*self.fx.get()).0 } }
     /// Resets floating point to its power-on state (a new program starts clean).
@@ -192,7 +201,10 @@ pub fn block() -> Result<(), i32> {
     if t.killed.get().is_some() || t.deliverable() != 0 { Err(4) } else { Ok(()) }
 }
 
-pub fn signal_proc(p: &Proc, sig: i32) { if sig > 0 { p.pending.set(p.pending.get() | 1 << (sig - 1)); } }
+static SIGNALS: Global<u64> = Global::new(0);
+/// How many signals were ever sent, to anyone.
+pub fn signals() -> u64 { *SIGNALS.get() }
+pub fn signal_proc(p: &Proc, sig: i32) { if sig > 0 { *SIGNALS.get() += 1; p.pending.set(p.pending.get() | 1 << (sig - 1)); } }
 pub fn signal_group(pgid: i32, sig: i32) { for p in PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()) { signal_proc(p, sig); } }
 
 /// Rings every alarm whose time has come. However many rings were missed, a program gets one.

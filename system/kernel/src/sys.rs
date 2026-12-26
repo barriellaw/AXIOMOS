@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, task::{self, Action, Fd, cur}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -234,7 +234,7 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
             let mut r = 0u16;
             if fd >= 0 {
                 match file(fd as u64) {
-                    Ok(o) => { if o.readable() { r |= ev & 0x41; } if o.writable() { r |= ev & 0x104; } if o.hung_up() { r |= 0x10; } }
+                    Ok(o) => r = o.ready() as u16 & (ev & (wait::IN | wait::OUT) as u16 | (wait::ERROR | wait::HUNG_UP) as u16),
                     Err(_) => r = 0x20,
                 }
             }
@@ -244,6 +244,37 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
         if hits > 0 || until.is_some_and(|u| arch::now_ns() >= u) { return Ok(hits); }
         task::block()?;
     }
+}
+fn epoll_wait(ep: u64, a: u64, max: u64, until: Option<u64>) -> Res {
+    let o = file(ep)?;
+    let What::Epoll(e) = &o.what else { return Err(22) };
+    let max = max as u32 as u64;
+    if max == 0 || max > i32::MAX as u64 / 12 { return Err(22); }
+    if a.checked_add(max * 12).is_none_or(|e| e > mem::USER_TOP) { return Err(14); }
+    loop {
+        let hits = e.look(max as usize);
+        if !hits.is_empty() {
+            for (h, to) in hits.iter().zip(user_mut(a, hits.len() * 12)?.chunks_mut(12)) { to[..4].copy_from_slice(&h.bits.to_le_bytes()); to[4..].copy_from_slice(&h.data.to_le_bytes()); }
+            e.took(&hits);
+            return Ok(hits.len() as u64);
+        }
+        if until.is_some_and(|u| arch::now_ns() >= u) { return Ok(0); }
+        task::block()?;
+    }
+}
+fn after_ms(ms: u64) -> Option<u64> { (ms as i32 >= 0).then(|| arch::now_ns() + ms as u32 as u64 * 1_000_000) }
+/// A signal mask that holds while the program waits. `leave` puts the old one back.
+fn mask_while_waiting(a: u64, size: u64) -> Result<(), i32> {
+    if a == 0 { return Ok(()); }
+    if size != 8 { return Err(22); }
+    let (t, m) = (cur(), get(a)?);
+    t.saved_mask.set(Some(t.mask.get()));
+    t.mask.set(m);
+    Ok(())
+}
+/// A new open file that has no name. In `flags`, 0o2000000 closes it on exec.
+fn unnamed(what: What, path: &str, flags: u64) -> Res {
+    add_fd(Rc::new(Open { what, path: path.into(), off: Cell::new(0), flags: Cell::new(2 | flags as u32 & fs::NONBLOCK) }), flags & 0o2000000 != 0, 0)
 }
 fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
     if n > 1024 { return Err(22); }
@@ -471,7 +502,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             put(a[4], s)?;
             0
         }
-        7 => poll(a[0], a[1], if (a[2] as i32) < 0 { None } else { Some(arch::now_ns() + a[2] as u32 as u64 * 1_000_000) })?,
+        7 => poll(a[0], a[1], after_ms(a[2]))?,
         271 => { let d = deadline(a[2])?; if a[3] != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[3])?); } poll(a[0], a[1], d)? }
         23 => { let d = if a[4] == 0 { None } else { let [s, u]: [u64; 2] = get(a[4])?; Some(arch::now_ns() + s * 1_000_000_000 + u * 1000) }; select(a[0], [a[1], a[2], a[3]], d)? }
         270 => {
@@ -731,12 +762,59 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         204 => { if a[1] < 8 { return Err(22); } put(a[2], 1u64)?; 8 }
         218 => { t.clear_tid.set(a[0]); t.tid as u64 }
         273 => 0,
-        284 | 290 => { let fl = if n == 290 { a[1] as u32 } else { 0 }; add_fd(Rc::new(Open { what: What::Event(Cell::new(a[0])), path: "event".into(), off: Cell::new(0), flags: Cell::new(2 | fl & fs::NONBLOCK) }), fl & 0o2000000 != 0, 0)? }
+        // Flags these don't know are refused; 0o2004000 is "don't wait" and "close on exec".
+        284 | 290 => {
+            let fl = if n == 290 { a[1] } else { 0 };
+            if fl & !0o2004001 != 0 { return Err(22); }
+            unnamed(What::Event(Event { n: Cell::new(a[0] as u32 as u64), single: fl & 1 != 0, wrote: Cell::new(0), room: Cell::new(0) }), "event", fl)?
+        }
+        213 | 291 => {
+            if n == 213 && a[0] as i32 <= 0 || n == 291 && a[0] & !0o2000000 != 0 { return Err(22); }
+            unnamed(What::Epoll(Epoll::default()), "epoll", if n == 291 { a[0] } else { 0 })?
+        }
+        233 => {
+            // Three packed fields read as one: what to wait for, then the program's own 8 bytes.
+            let ev: [u32; 3] = if a[1] == 2 { [0; 3] } else { get(a[3])? };
+            let (ep, o) = (file(a[0])?, file(a[2])?);
+            let What::Epoll(e) = &ep.what else { return Err(22) };
+            e.control(&ep, a[1], a[2] as i32, &o, ev[0], ev[1] as u64 | (ev[2] as u64) << 32)?;
+            0
+        }
+        232 => epoll_wait(a[0], a[1], a[2], after_ms(a[3]))?,
+        281 => { let d = after_ms(a[3]); mask_while_waiting(a[4], a[5])?; epoll_wait(a[0], a[1], a[2], d)? }
+        441 => { let d = deadline(a[3])?; mask_while_waiting(a[4], a[5])?; epoll_wait(a[0], a[1], a[2], d)? }
+        283 => {
+            if !matches!(a[0], 0 | 1 | 7) || a[1] & !0o2004000 != 0 { return Err(22); }
+            unnamed(What::Timer(Timer::new(a[0] == 0)), "timer", a[1])?
+        }
+        286 | 287 => {
+            let o = file(a[0])?;
+            let What::Timer(tm) = &o.what else { return Err(22) };
+            let (every, left) = tm.left();
+            let old = [split_ns(every), split_ns(left)];
+            if n == 287 { put(a[1], old)?; return Ok(0); }
+            if a[1] & !3 != 0 { return Err(22); }
+            let [every, first]: [[u64; 2]; 2] = get(a[2])?;
+            let (every, first) = (span(every, 1_000_000_000)?, span(first, 1_000_000_000)?);
+            if a[3] != 0 { put(a[3], old)?; }
+            tm.set(first, every, a[1] & 1 != 0);
+            0
+        }
+        282 | 289 => {
+            let fl = if n == 289 { a[3] } else { 0 };
+            if a[2] != 8 || fl & !0o2004000 != 0 { return Err(22); }
+            let which = get::<u64>(a[1])? & !(1 << 8 | 1 << 18); // these two can't be caught in any way
+            if a[0] as i32 == -1 { return unnamed(What::Signals(Cell::new(which)), "signals", fl); }
+            let o = file(a[0])?;
+            let What::Signals(s) = &o.what else { return Err(22) };
+            s.set(which);
+            a[0]
+        }
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Own(Vec::new())), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
         324 => { decline(&p.name(), n); return Err(38) }
         // Known, and politely declined: programs fall back to something else.
-        40 | 326 | 334 | 435 | 434 | 41 | 53 | 232 | 233 | 291 | 281 | 213 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 283 | 425 | 437 | 452 | 206 | 282 | 289 => { decline(&p.name(), n); return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }) }
+        40 | 326 | 334 | 435 | 434 | 41 | 53 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(&p.name(), n); return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,

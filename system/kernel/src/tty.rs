@@ -14,6 +14,8 @@ pub enum Screen { Serial, Window(RefCell<Term>) }
 pub struct Tty {
     pub flags: Cell<[u32; 4]>, pub cc: Cell<[u8; 19]>,
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
+    /// Goes up whenever there may be something new to read; see `Open::arrivals`.
+    pub arrived: Cell<u64>,
     line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u8>>, eof: Cell<bool>, pub screen: Screen,
 }
 impl Tty {
@@ -21,7 +23,7 @@ impl Tty {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), line: RefCell::default(), ready: RefCell::default(), eof: Cell::new(false), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), eof: Cell::new(false), screen })
     }
     fn out(&self, b: &[u8]) {
         self.dirty.set(true);
@@ -49,8 +51,10 @@ impl Tty {
         }
         n
     }
+    pub fn close(&self) { self.closed.set(true); self.arrived.set(self.arrived.get() + 1); }
     /// Keys arriving from the keyboard.
     pub fn input(&self, keys: &[u8]) {
+        self.arrived.set(self.arrived.get() + 1);
         let ([i, _, _, l], cc) = (self.flags.get(), self.cc.get());
         for &k in keys {
             let k = if k == b'\r' && i & ICRNL != 0 { b'\n' } else { k };

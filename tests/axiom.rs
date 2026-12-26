@@ -20,6 +20,17 @@ fn linux_windows_and_dos_programs_run() {
         "Hello from a DOS program!", "Nice to meet you, Ada.", "Adding up 1 to 100 gives 5050.", "code 3", "Nice to meet you, Grace.", "exe code 3", "script finished with 0", "disk 0 reads"]);
 }
 
+/// The same program runs on this computer's Linux and inside AXIOM and has to see the same things.
+#[test]
+fn waiting_works_as_it_does_on_linux() {
+    if !ready() { return; }
+    let here = Command::new(Path::new(axiom_host::SYSTEM).join("programs/waits")).output().unwrap();
+    let here = String::from_utf8(here.stdout).unwrap();
+    has(&here, &["wrong: -22 -22\n"]);
+    let t = inside("waits", "echo start\n/programs/waits\necho code $?\n", &[]);
+    has(&t, &[&format!("start\n{here}code 0\n")]);
+}
+
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
 fn everyday_linux_programs_agree_with_this_computer() {
@@ -119,6 +130,36 @@ fn attack() {
     let far = fd | 1u64 << 32;
     for on in [0i64, 1] { assert_eq!(call!(72, far, 2, on), 0); assert_eq!((call!(72, fd, 1), call!(72, far, 1)), (on, on)); }
     assert!(call!(72, 1u64 << 32 | 1000, 1) < 0); // not open
+    // The ways to wait: answers written into the kernel, sizes that wrap around, and numbers that do.
+    let (ep, full, at) = (call!(291, 0), call!(290, 1, 0x800), [0u64, 0, 0, 1]);
+    let ready = [1u32, 0, 0];
+    assert_eq!(call!(233, ep, 1, full, ready.as_ptr()), 0);
+    assert!(call!(232, ep, KERNEL, 1, 0) < 0 && call!(232, ep, NOWHERE, 1, 0) < 0 && call!(232, ep, page(), i32::MAX, 0) < 0 && call!(232, ep, page(), u64::MAX / 12 + 2, 0) < 0);
+    assert!(call!(233, ep, 3, full, KERNEL) < 0 && call!(281, ep, page(), 1, 0, KERNEL, 8) < 0 && call!(441, ep, page(), 1, KERNEL, 0, 0) < 0);
+    assert!(call!(282, -1i64, KERNEL, 8) < 0 && call!(38, 0, KERNEL, 0) < 0 && call!(38, 0, at.as_ptr(), KERNEL) < 0 && call!(36, 0, KERNEL) < 0);
+    let timer = call!(283, 1, 0x800);
+    assert!(call!(286, timer, 0, KERNEL, 0) < 0 && call!(286, timer, 0, at.as_ptr(), KERNEL) < 0 && call!(287, timer, KERNEL) < 0);
+    assert_eq!(call!(286, timer, 1, at.as_ptr(), 0), 0);
+    assert!(call!(0, timer, KERNEL, 8) < 0 && call!(0, full, KERNEL, 8) < 0);
+    let most = u64::MAX - 1;
+    assert!(call!(1, full, &raw const most, 8) < 0);
+    // Lists inside lists inside lists, until following them would need more stack than the kernel has.
+    let first = call!(291, 0);
+    let (mut last, mut taken, mut all) = (first, 0, vec![first]);
+    for _ in 0..900 { let next = call!(291, 0); if call!(233, last, 1, next, ready.as_ptr()) == 0 { taken += 1; } last = next; all.push(next); }
+    call!(233, last, 1, full, ready.as_ptr());
+    call!(232, first, page(), 1, 0);
+    assert!(call!(233, first, 1, first, ready.as_ptr()) < 0);
+    for fd in all { call!(3, fd); }
+    assert!(taken <= 450, "{taken}"); // every other one starts afresh
+    // An answer meant for memory that another thread gives back while it's awaited.
+    let (ep, late, m) = (call!(291, 0), call!(290, 0, 0x800), page());
+    call!(233, ep, 1, late, ready.as_ptr());
+    let waiting = std::thread::spawn(move || call!(232, ep, m, 8, -1i64));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(call!(11, m, 8192), 0);
+    call!(1, late, [1u64].as_ptr(), 8);
+    assert!(waiting.join().unwrap() < 0 && call!(232, ep, page(), 8, 0) == 1);
     // Waiting for input into memory, and for room to send memory, that another thread gives back.
     for sending in [false, true] {
         let (mut from, mut to) = std::io::pipe().unwrap();
@@ -212,17 +253,17 @@ fn a_second_disk_keeps_what_is_written() {
 fn ask() {
     if !Path::new("/axiom/winrun").exists() { return; }
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
-    // epoll twice, which AXIOM knows and refuses, and a call no system has.
-    for n in [213, 213, 9999] { assert!(unsafe { syscall(n, 1u64) } < 0); }
+    // Watching folders twice, which AXIOM knows and refuses, and a call no system has.
+    for n in [253, 253, 9999] { assert!(unsafe { syscall(n, 1u64) } < 0); }
 }
 #[test]
 fn what_a_program_misses_is_written_down() {
     if !ready() { return; }
     let t = inside("ask", "/programs/ask --ignored --exact ask\n", &[("/programs/ask", &std::env::current_exe().unwrap())]);
-    has(&t, &["ask asked for unknown system call 9999", "ask was refused system call 213\n", "script finished with 0"]);
-    assert_eq!(t.matches("was refused system call 213").count(), 1);
+    has(&t, &["ask asked for unknown system call 9999", "ask was refused system call 253\n", "script finished with 0"]);
+    assert_eq!(t.matches("was refused system call 253").count(), 1);
     let all = fs::read_to_string(Path::new(axiom_host::ROOT).join("target/axiom-missing.txt")).unwrap();
-    has(&all, &["213 epoll_create", "asked by: ask"]);
+    has(&all, &["253 inotify_init", "asked by: ask"]);
 }
 
 /// Uses the desktop with the mouse: opens a Windows program, draws in it, turns AXIOM off.

@@ -20,6 +20,7 @@ mod task;
 mod term;
 mod tty;
 mod virtio;
+mod wait;
 use alloc::{string::ToString, vec, vec::Vec};
 use arch::Global;
 use bootinfo::*;

@@ -265,7 +265,7 @@ impl Desk {
         let Some(i) = self.wins.iter().position(|w| w.id == id) else { return };
         let w = self.wins.remove(i);
         if let Body::Term { tty, proc, .. } = &w.body {
-            tty.closed.set(true);
+            tty.close();
             if let Some(p) = proc { for q in task::procs() { if q.sid.get() == p.pid || q.pid == p.pid { task::signal_proc(&q, 9); } } }
         }
         self.dirty = true;

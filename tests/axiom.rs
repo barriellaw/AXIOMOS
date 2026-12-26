@@ -39,9 +39,18 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
+}
+/// When files have filled the memory, deleting them has to work, and listing them comes before that.
+#[test]
+fn a_full_memory_can_be_emptied() {
+    if !ready() || !tools() { return; }
+    let t = inside("full", "busybox sh -c 'mkdir /tmp/big; cd /tmp/big; i=0; while head -c 4000000 /dev/zero > f$i 2> /dev/null; do i=$((i + 1)); done; echo stopped; ls | wc -l; echo listed; cd /; rm -r /tmp/big; echo gone $?; ls -d /tmp/big'\necho again > /tmp/again\ncat /tmp/again\n", &[]);
+    has(&t, &["stopped\n", "listed\ngone 0\n", "/tmp/big: No such file or directory", "again\n", "script finished with 0"]);
+    let many: u32 = t.split_once("stopped\n").unwrap().1.lines().next().unwrap().trim().parse().unwrap();
+    assert!(many > 100, "{t}");
 }
 #[test]
 fn local_sockets_work_as_they_do_on_linux() {
@@ -174,6 +183,12 @@ fn attack() {
         if mapped { assert_eq!(call!(11, m, 12288), 0); }
         call!(3, f);
     }
+    // Listing a folder into the kernel, from places far past its end, and into too little room.
+    let d = call!(2, c"/tmp".as_ptr(), 0o200000, 0);
+    assert_eq!((call!(217, d, KERNEL, 4096), call!(217, d, NOWHERE, 4096), call!(217, d, page(), 10)), (-1, -1, -1));
+    for at in [i64::MAX, 1 << 32, 100_000] { assert_eq!((call!(8, d, at, 0), call!(217, d, page(), 4096)), (at, 0)); }
+    assert!(call!(8, d, 1, 0) == 1 && call!(217, d, page(), 4096) > 0 && call!(8, d, 0, 0) == 0 && call!(217, d, page(), 4096) > 0);
+    call!(3, d);
     // The kernel's log: written into the kernel, over the end of memory, and of sizes that wrap around.
     let m = page();
     assert_eq!(call!(11, m + 4096, 4096), 0);
@@ -469,6 +484,8 @@ fn attack() {
             let f = memory(4 * 4096);
             let a = shared(f, 4 * 4096);
             for p in 0..4 { unsafe { *((a + p * 4096) as *mut u64) = i } }
+            let d = call!(2, c"/programs".as_ptr(), 0o200000, 0);
+            assert!(call!(217, d, a, 4096) > 0 && call!(3, d) == 0);
             (call!(10, a, 4096, 0), call!(28, a + 4096, 4096, 4), call!(11, a + 8192, 4096));
             let (x, y) = pair(1);
             call!(1, x, a + 12288, 4096);

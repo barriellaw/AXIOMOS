@@ -193,6 +193,15 @@ impl Node {
     pub fn list(&self) -> Vec<(String, NodeRef)> {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }
+    /// The names in a folder. It says no only when the kernel's own last 16 MB would go: `mem::tight` stops files from
+    /// growing before that, and then people have to be able to list what they want to delete.
+    pub fn names(&self) -> Result<Vec<String>, i32> {
+        let k = self.kind.borrow();
+        let Kind::Dir(m) = &*k else { return Err(20) };
+        let need: usize = m.keys().map(|k| k.len() + 48).sum();
+        if mem::usage().0 < need as u64 + (16 << 20) { return Err(12); }
+        Ok(m.keys().cloned().collect())
+    }
     pub fn full_mode(&self) -> u32 {
         self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000, Kind::Fifo(_) => 0o010000 }
     }
@@ -359,7 +368,7 @@ pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
 pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>) }
-pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32> }
+pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
 pub const APPEND: u32 = 0o2000;
@@ -409,7 +418,7 @@ pub fn random(out: &mut [u8]) {
 }
 
 impl Open {
-    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags) }) }
+    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }

@@ -208,14 +208,16 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
     let What::Node(n) = &o.what else { return Err(20) };
     if !n.is_dir() { return Err(20); }
     let out = user_mut(buf, len)?;
-    let mut list = Vec::from([(".".to_string(), n.clone()), ("..".to_string(), n.clone())]);
-    list.extend(n.list());
-    let mut p = 0;
     let mut i = o.off.get();
-    for (name, e) in list.iter().skip(i as usize) {
-        let l = (19 + name.len() + 1 + 7) & !7;
-        if p + l > len { if p == 0 { return Err(22); } break; }
+    if i == 0 || o.names.borrow().is_empty() { *o.names.borrow_mut() = Vec::new(); *o.names.borrow_mut() = n.names()?; }
+    let names = o.names.borrow();
+    let mut p = 0;
+    while let Some(name) = match i { 0 => Some("."), 1 => Some(".."), _ => names.get(i as usize - 2).map(|s| &s[..]) } {
         i += 1;
+        // Gone since the listing began. The rest is still to come, and an empty answer would mean that it isn't.
+        let Some(e) = (if i <= 2 { Some(n.clone()) } else { n.get(name) }) else { continue };
+        let l = (19 + name.len() + 1 + 7) & !7;
+        if p + l > len { if p == 0 { return Err(22); } i -= 1; break; }
         out[p..p + 8].copy_from_slice(&e.ino.to_le_bytes());
         out[p + 8..p + 16].copy_from_slice(&i.to_le_bytes());
         out[p + 16..p + 18].copy_from_slice(&(l as u16).to_le_bytes());

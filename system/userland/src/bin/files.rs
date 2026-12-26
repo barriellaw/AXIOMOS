@@ -81,10 +81,54 @@ fn room() {
     println!("open for reading only: {} {} {}, {}, {}", call!(285, ro, 0, 0, 20), call!(285, ro, 3, 0, 4), call!(285, ro, 0x10, 0, 4), call!(77, ro, 2), show("plain"));
 }
 
+/// The names one call gives, each with the place after it.
+fn names(fd: i64, size: usize) -> Vec<(String, i64)> {
+    let mut b = vec![0u8; size];
+    let n = call!(217, fd, b.as_mut_ptr(), size);
+    assert!(n >= 0, "{n}");
+    let (mut at, mut v) = (0, vec![]);
+    while at < n as usize {
+        let name = std::ffi::CStr::from_bytes_until_nul(&b[at + 19..]).unwrap().to_str().unwrap();
+        v.push((name.to_string(), i64::from_le_bytes(b[at + 8..at + 16].try_into().unwrap())));
+        at += u16::from_le_bytes([b[at + 16], b[at + 17]]) as usize;
+    }
+    v
+}
+fn listing() {
+    fs::create_dir("many").unwrap();
+    for i in 0..3000 { fs::write(format!("many/{i}"), "").unwrap(); }
+    let d = fs::File::open("many").unwrap();
+    let fd = d.as_raw_fd() as i64;
+    let mut seen = 0;
+    loop {
+        let v = names(fd, 1000);
+        if v.is_empty() { break; }
+        for (n, _) in v { if n != "." && n != ".." { fs::remove_file(format!("many/{n}")).unwrap(); seen += 1; } }
+    }
+    println!("deleted while listing: {} left", 3000 - seen);
+    for i in 0..5 { fs::write(format!("many/{i}"), "").unwrap(); }
+    println!("at the end: {}, from the start again: {}", names(fd, 1000).len(), { call!(8, fd, 0, 0); names(fd, 1000).len() });
+    // Going back to a place gives what came after it the first time.
+    call!(8, fd, 0, 0);
+    let all = names(fd, 1000);
+    call!(8, fd, all[2].1, 0);
+    let rest: Vec<_> = names(fd, 1000).into_iter().map(|n| n.0).collect();
+    println!("from the third on: {}", rest == all[3..].iter().map(|n| n.0.clone()).collect::<Vec<_>>());
+    let anew = (0..5).all(|i| { let d = fs::File::open("many").unwrap(); let fd = d.as_raw_fd() as i64; call!(8, fd, all[i].1, 0); names(fd, 1000).len() == all.len() - 1 - i });
+    println!("the same places, opened anew: {anew}");
+    // Everything that was still to come is gone.
+    call!(8, fd, 0, 0);
+    let some = names(fd, 80).len();
+    for i in 0..5 { fs::remove_file(format!("many/{i}")).unwrap(); }
+    // Linux may have read ahead, so names that are gone can still come, but an end does.
+    println!("a few: {}, then the end: {}", some > 0, { names(fd, 1000); names(fd, 1000).len() });
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
     std::env::set_current_dir(&a[1]).unwrap();
     renames();
     room();
+    listing();
 }

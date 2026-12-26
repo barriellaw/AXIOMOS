@@ -619,6 +619,17 @@ fn attack() {
         assert_eq!((call!(62, next, 9), call!(61, next, 0, 0, 0), call!(62, first, 9), call!(61, first, 0, 0, 0)), (0, next, 0, first));
         assert_eq!((get(f, false), call!(3, f)), (0, 0));
     }
+    // What tells about window events takes nothing and gives nothing. Windows as large as they may be, until there is no memory
+    // for another, and one that wants to grow by then.
+    let f = call!(0xA00F);
+    for at in [KERNEL, NOWHERE] { assert!(matches!(why(call!(0, f, at, 8)), -14 | -22)); }
+    assert_eq!(call!(3, f), 0);
+    let small = call!(0xA000, c"small".as_ptr(), 10, 10, 0, 0, 0);
+    let mut large = vec![];
+    let refused = loop { let w = call!(0xA000, c"large".as_ptr(), 4096, 4096, 0, 0, 0); if w < 0 { break why(w); } large.push(w); };
+    assert_eq!((refused, why(call!(0xA009, small, 4096, 4096))), (-12, -12));
+    for w in large { call!(0xA003, w); }
+    assert_eq!((call!(0xA009, small, 4096, 4096), call!(0xA003, small)), (0, 0));
     // Everything a program had comes back when it is gone, however it was shared.
     let free = || { let t = fs::read_to_string("/proc/meminfo").unwrap(); t.lines().find_map(|l| l.strip_prefix("MemFree:")).unwrap().trim_end_matches("kB").trim().parse::<i64>().unwrap() };
     let round = || for _ in 0..4 { ends(&|| {
@@ -983,6 +994,27 @@ fn a_program_is_asked_to_close() {
     d.off("turning off after ending a stuck program");
     let t = inside_with("close2", "cat /home/asked /home/ended\n", &[], Some(&data));
     has(&t, &["\nasked\nended 137\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// The one in sight is meant, not one of the same program that is out of sight.
+#[test]
+fn alt_f4_closes_the_window_in_sight() {
+    if !ready() { return; }
+    let t = inside("waitwin", "/axiom/stuck wait\n", &[("/axiom/stuck", Path::new(axiom_host::STUCK))]);
+    has(&t, &["nothing happened: 0, reading: -22, writing: -22\n"]);
+    let data = save_disk("two", 1024);
+    let stuck = fs::read(axiom_host::STUCK).unwrap();
+    let mut d = desk_with("two", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck two /home/closed\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    let (x, y) = d.r.find([0, 255, 0]);
+    d.r.click(x as u32 + 300 - 50, y as u32 - 17, 1);
+    while d.r.colour(x + 150, y + 100) == [0, 255, 0] { d.r.wait("the green window to go"); }
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after closing one of two");
+    has(&inside_with("two2", "cat /home/closed\n", &[], Some(&data)), &["\nred"]);
     let _ = fs::remove_file(data);
 }
 

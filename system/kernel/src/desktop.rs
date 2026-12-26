@@ -36,7 +36,7 @@ enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64) }
 /// What goes on once a text is saved.
 #[derive(Clone, Copy, PartialEq)]
 enum After { Nothing, Close, Stop(bool) }
-struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, bare: bool }
+struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64 }
 #[derive(Clone, PartialEq)]
 enum Do { Terminal, Files(String), Notes(String), Monitor, About, Run(String), Restart, Off }
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
@@ -87,9 +87,10 @@ pub fn win_create(title: &str, w: i32, h: i32, owner: u64, x: i32, y: i32) -> Re
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return Err(22); }
     let d = desk();
     if d.wins.len() > 60 { return Err(24); }
+    if mem::tight((w * h * 4) as usize) { return Err(12); }
     let at = if owner != 0 { mine(owner).map(|o| (o.x + x, o.y + y)) } else { None };
     let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, events: VecDeque::new(), asked: 0 });
-    if let Some((x, y)) = at { let (sw, sh) = (d.w, d.h - BAR); let n = d.wins.last_mut().unwrap(); (n.bare, n.x, n.y) = (true, x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0))); }
+    if let Some((x, y)) = at { let (sw, sh) = (d.w, d.h - BAR); let n = d.wins.last_mut().unwrap(); (n.bare, n.owner, n.x, n.y) = (true, owner, x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0))); }
     Ok(id)
 }
 fn mine(id: u64) -> Option<&'static mut Win> {
@@ -103,12 +104,18 @@ pub fn win_paint(id: u64, px: &[u8]) -> Result<(), i32> {
     desk().dirty = true;
     Ok(())
 }
+/// Everything a program's window is told goes through here. Programs that wait with epoll are woken by the count.
+fn tell(events: &mut VecDeque<[u32; 6]>, e: [u32; 6]) { events.push_back(e); *SEEN.get() += 1; }
+static SEEN: Global<u64> = Global::new(0);
+pub fn events_seen() -> u64 { *SEEN.get() }
+pub fn has_event(pid: i32) -> bool { desk().wins.iter().any(|w| matches!(&w.body, Body::Program { pid: p, events, .. } if *p == pid && !events.is_empty())) }
 pub fn win_event(pid: i32) -> Option<[u32; 6]> {
     desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events, asked } if *p == pid => { let e = events.pop_front(); if e.is_some_and(|e| e[1] == 5) { *asked = 0; } e } _ => None })
 }
 pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return Err(22); }
     let n = mine(id).ok_or(9)?;
+    if mem::tight((w * h * 4) as usize) { return Err(12); }
     (n.w, n.h, n.face) = (w, h, Canvas::new(w, h));
     desk().dirty = true;
     Ok(())
@@ -302,7 +309,7 @@ impl Desk {
         let k = (id % 7) as i32 * 26;
         let x = ((self.w - w) / 2 + k - 60).clamp(0, (self.w - w).max(0));
         let y = ((self.h - BAR - h) / 2 + k - 50).clamp(TITLE + 4, (self.h - BAR - h - 4).max(TITLE + 4));
-        self.wins.push(Win { id, title: title.into(), x, y, w, h, body, hidden: false, face: Canvas::new(w, h), stale: true, bare: false });
+        self.wins.push(Win { id, title: title.into(), x, y, w, h, body, hidden: false, face: Canvas::new(w, h), stale: true, bare: false, owner: 0 });
         self.dirty = true;
         id
     }
@@ -317,16 +324,14 @@ impl Desk {
     }
     /// Closes a window because a person wants that. One with something to lose asks first, and a program decides itself.
     fn ask_close(&mut self, id: u64) {
+        // A menu isn't what they mean, but the window it belongs to. A menu's owner can be a menu too.
+        let mut id = id;
+        while let Some(o) = self.wins.iter().find(|w| w.id == id && w.bare).map(|w| w.owner).filter(|o| self.wins.iter().any(|w| w.id == *o)) { id = o; }
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
         match &mut w.body {
             Body::Ask { buttons, .. } => { let last = buttons.len() - 1; self.answer(id, last) }
             Body::Notes { path, text, .. } if text.changed => { let t = format!("{} has changes that aren't saved.", short(path)); self.ask("Notes", &t, &["Save", "Don't save", "Cancel"], 0, Some(id), Then::Close(id)) }
-            Body::Program { pid, .. } => {
-                // A menu isn't what they mean, but the window it belongs to.
-                let pid = *pid;
-                if let Some(w) = self.wins.iter_mut().rev().find(|w| if w.bare { false } else { w.id == id || matches!(w.body, Body::Program { pid: p, .. } if p == pid) })
-                    && let Body::Program { events, asked, .. } = &mut w.body && *asked == 0 { *asked = arch::now_ns(); events.push_back([w.id as u32, 5, 0, 0, 0, 0]); }
-            }
+            Body::Program { events, asked, .. } => if *asked == 0 { *asked = arch::now_ns(); tell(events, [id as u32, 5, 0, 0, 0, 0]); },
             _ => self.close(id),
         }
     }
@@ -493,7 +498,7 @@ impl Desk {
             return;
         }
         // A click beside an open program menu only closes the menu.
-        if let Some(w) = self.wins.last_mut() && w.bare && !(x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) && let Body::Program { events, .. } = &mut w.body { events.push_back([w.id as u32, 8, (x - w.x) as u32, (y - w.y) as u32, 0, 0]); return; }
+        if let Some(w) = self.wins.last_mut() && w.bare && !(x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) && let Body::Program { events, .. } = &mut w.body { tell(events, [w.id as u32, 8, (x - w.x) as u32, (y - w.y) as u32, 0, 0]); return; }
         let hit = self.wins.iter().rev().find(|w| !w.hidden && x >= w.x - 4 && x < w.x + w.w + 4 && y >= w.y - TITLE && y < w.y + w.h + 4).map(|w| w.id);
         let Some(id) = hit else {
             for (_, i) in ICONS { let (ix, iy) = (24, 24 + i * 92); if x >= ix - 10 && x < ix + 68 && y >= iy - 6 && y < iy + 76 && double { self.queue.push(icon_do(i)); } }
@@ -515,7 +520,7 @@ impl Desk {
         self.drag = Drag::Inside(id);
         let (ww, hh) = (w.w, w.h);
         match &mut w.body {
-            Body::Program { events, .. } => events.push_back([id as u32, 3, lx as u32, ly as u32, if right { 2 } else { 1 }, double as u32]),
+            Body::Program { events, .. } => tell(events, [id as u32, 3, lx as u32, ly as u32, if right { 2 } else { 1 }, double as u32]),
             Body::Message { .. } => if lx > ww - 104 && ly > hh - 50 { self.close(id) },
             Body::Ask { buttons: labels, .. } => if (hh - 46..hh - 16).contains(&ly) && let Some(n) = buttons(ww, labels).iter().position(|(x, w)| (*x..x + w).contains(&lx)) { self.answer(id, n) },
             Body::Files { items, sel, top, .. } => {
@@ -597,7 +602,7 @@ impl Desk {
                     if let Some(w) = top && let Body::Program { events, .. } = &mut w.body && (inside.is_some() || my >= w.y) {
                         let e = [w.id as u32, 2, (mx - w.x) as u32, (my - w.y) as u32, b as u32, 0];
                         // Only the latest position matters to a program that is behind.
-                        match events.back_mut() { Some(l) if l[1] == 2 => *l = e, _ => if events.len() < 256 { events.push_back(e) } }
+                        match events.back_mut() { Some(l) if l[1] == 2 => { *l = e; *SEEN.get() += 1; } _ => if events.len() < 256 { tell(events, e) } }
                     }
                 }
             }
@@ -606,7 +611,7 @@ impl Desk {
         if b & 2 != 0 && was & 2 == 0 { self.click(true); }
         if was & 3 != 0 && b & 3 == 0 {
             if let Drag::Inside(id) = self.drag && let Some(w) = self.wins.iter_mut().find(|w| w.id == id) && let Body::Program { events, .. } = &mut w.body {
-                events.push_back([id as u32, 4, (mx - w.x) as u32, (my - w.y) as u32, if was & 2 != 0 { 2 } else { 1 }, 0]);
+                tell(events, [id as u32, 4, (mx - w.x) as u32, (my - w.y) as u32, if was & 2 != 0 { 2 } else { 1 }, 0]);
             }
             self.drag = Drag::No;
         }
@@ -617,7 +622,7 @@ impl Desk {
                 Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { *scroll = (*scroll as i32 - wheel * 3).clamp(0, t.borrow().back.len() as i32) as usize },
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
                 Body::Notes { text, .. } => text.go((text.y as i32 + wheel * 3).max(0) as usize),
-                Body::Program { events, .. } => events.push_back([w.id as u32, 7, wheel as u32, 0, 0, 0]),
+                Body::Program { events, .. } => tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]),
                 _ => {}
             }
         }
@@ -631,7 +636,7 @@ impl Desk {
         let Some(id) = self.focused() else { return };
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
-            if events.len() < 256 { events.push_back([id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
+            if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
             return;
         }
         if !k.down { return; }

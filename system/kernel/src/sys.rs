@@ -1128,6 +1128,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA006 => crate::power(a[0] == 1),
         0xA007 => { desktop::message(&text(a[0])?, &text(a[1])?); 0 }
         0xA008 => desktop::screen_size(),
+        0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,
         0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
         _ => { log!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }
     })

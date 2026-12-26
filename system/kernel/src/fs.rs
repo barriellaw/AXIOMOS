@@ -404,7 +404,7 @@ impl Pipe {
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What happens to the windows of the program with this number. */ Windows(i32) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -460,11 +460,11 @@ impl Open {
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
-            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
         match &self.what { What::PipeW(p) | What::PipeRW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
-            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
+            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
@@ -523,7 +523,7 @@ impl Open {
                 n
             }
             // `sys` takes sockets to `sock` itself, which wants the program's addresses.
-            What::Epoll(_) | What::Sock(_) => return Err(22),
+            What::Epoll(_) | What::Sock(_) | What::Windows(_) => return Err(22),
             What::PipeW(_) => return Err(9),
         })
     }
@@ -567,7 +567,7 @@ impl Open {
                 up(&e.wrote);
                 Ok(8)
             }
-            What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Sock(_) => Err(22),
+            What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Sock(_) | What::Windows(_) => Err(22),
             What::PipeR(_) => Err(9),
         }
     }

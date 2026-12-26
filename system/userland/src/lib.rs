@@ -17,6 +17,8 @@ pub const EXPLAIN: u64 = 0xA005;
 pub const POWER: u64 = 0xA006;
 pub const MESSAGE: u64 = 0xA007;
 pub const SCREEN: u64 = 0xA008;
+/// Gives a file that can be read exactly when `WIN_EVENT` has something, to be waited for together with others.
+pub const WIN_WAIT: u64 = 0xA00F;
 
 pub fn cstr(s: &str) -> Vec<u8> { s.bytes().filter(|b| *b != 0).chain([0]).collect() }
 /// Why AXIOM can't run a file, or nothing if it can.

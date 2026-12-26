@@ -122,6 +122,7 @@ impl Open {
             What::Timer(t) => (t.fired(), 0),
             What::Signals(_) => (crate::task::signals(), 0),
             What::Sock(s) => s.arrivals(),
+            What::Windows(_) => (crate::desktop::events_seen(), 0),
             What::Node(_) | What::Dev(_) => (0, 0),
         }
     }

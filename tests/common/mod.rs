@@ -74,12 +74,18 @@ impl Remote {
         for i in 0..times * 2 { self.events(&format!("{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":\"left\"}}}}", i % 2 == 0)); }
     }
     /// The colour of one spot on the 1280 by 800 screen.
-    pub fn colour(&mut self, x: usize, y: usize) -> [u8; 3] {
+    pub fn colour(&mut self, x: usize, y: usize) -> [u8; 3] { let i = (y * 1280 + x) * 3; let p = self.picture(); [p[i], p[i + 1], p[i + 2]] }
+    /// Waits for a colour and says where it is first, from the top.
+    pub fn find(&mut self, c: [u8; 3]) -> (usize, usize) {
+        loop { if let Some(i) = self.picture().chunks(3).position(|p| p == c) { return (i % 1280, i / 1280); } self.wait(&format!("the colour {c:?}")); }
+    }
+    /// The whole screen, three bytes for each spot.
+    pub fn picture(&mut self) -> Vec<u8> {
         let _ = fs::remove_file(&self.shot);
         self.say(&format!("{{\"execute\":\"screendump\",\"arguments\":{{\"filename\":\"{}\"}}}}", self.shot.display()));
         loop {
             let b = fs::read(&self.shot).unwrap_or_default();
-            if b.len() > 1280 * 800 * 3 { let i = b.len() - 1280 * 800 * 3 + (y * 1280 + x) * 3; return [b[i], b[i + 1], b[i + 2]]; }
+            if b.len() > 1280 * 800 * 3 { return b[b.len() - 1280 * 800 * 3..].to_vec(); }
             self.wait("a picture of the screen");
         }
     }

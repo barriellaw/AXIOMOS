@@ -30,6 +30,8 @@ impl Proc {
         let p = if exe.starts_with("/axiom/") && exe.ends_with("run") { arg(1) } else if exe.ends_with("busybox") { arg(0) } else { exe.clone() };
         p.rsplit('/').next().unwrap_or("").to_string()
     }
+    /// The name for the log. A program chooses its own, so it could be long or look like more lines.
+    pub fn plain_name(&self) -> String { self.name().chars().filter(|c| !c.is_control()).take(64).collect() }
     pub fn rss(&self) -> u64 { self.space.borrow().as_ref().map(|s| s.borrow().resident()).unwrap_or(0) }
     pub fn maps(&self) -> String {
         let mut o = String::new();
@@ -284,7 +286,7 @@ pub fn fault(f: &Frame, sig: i32, what: &str) {
     let a = t.proc.actions.borrow()[sig as usize];
     if a.handler > 1 && t.mask.get() & 1 << (sig - 1) == 0 { t.raise(sig); return; }
     let addr = if f.vec == 14 { arch::read_cr2() } else { 0 };
-    log!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
+    log!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.plain_name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
     let story = format!("{} {what} and was closed. AXIOM and your other programs are fine.", t.proc.name());
     if let Some(tty) = &*t.proc.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
     *t.proc.story.borrow_mut() = story;

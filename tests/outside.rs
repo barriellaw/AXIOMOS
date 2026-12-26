@@ -34,7 +34,7 @@ fn a_program_that_misbehaves_is_named() {
 
 #[test]
 fn the_report_groups_what_was_asked_for() {
-    let text = "[axiom] node asked for unknown system call 425\n@@start es\n[asked for GetThing, not there]\n@@end\nhalf a line[axiom] curl was refused system call 283\n[axiom] python3 was refused system call 283\nold.exe needs the Windows function Beep (from kernel32), which AXIOM doesn't have yet.\n[axiom] node asked for unknown system call 425\n";
+    let text = "[axiom] node asked for unknown system call 425\n@@start es\n[asked for GetThing, not there]\n@@end\nhalf a line[axiom] curl was refused system call 283\n[axiom] python3 was refused system call 283\n[axiom] git was told yes to system call 73, which does nothing\nold.exe needs the Windows function Beep (from kernel32), which AXIOM doesn't have yet.\n[axiom] node asked for unknown system call 425\n";
     assert_eq!(report(&asked_for(text)), "AXIOM was asked for these and doesn't have them:
 
   Linux system calls AXIOM doesn't know
@@ -42,6 +42,9 @@ fn the_report_groups_what_was_asked_for() {
 
   Linux system calls AXIOM knows and refuses
     283 timerfd_create                       asked by: curl, python3
+
+  Linux system calls AXIOM says yes to without doing them
+     73 flock                                asked by: git
 
   Windows functions
     Beep (from kernel32)                     asked by: old.exe

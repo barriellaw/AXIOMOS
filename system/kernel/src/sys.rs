@@ -709,17 +709,19 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 2 => { fs.borrow_mut()[i].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
                 3 => o.flags.get() as u64,
                 4 => { let k = fs::NONBLOCK | fs::APPEND; o.flags.set(o.flags.get() & !k | a[2] as u32 & k); 0 }
-                5..=7 | 36..=38 => 0,
+                5..=7 | 36..=38 => { pretend(p, n); 0 }
                 1031 | 1032 => 65536,
                 _ => return Err(22),
             }
         }
         74 | 75 | 306 => { file(a[0])?; crate::save::now()?; 0 }
         162 => { let _ = crate::save::now(); 0 }
-        73 | 221 | 203 | 160 | 157 | 141 | 140 | 105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
+        73 | 221 | 203 | 160 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
+        // Who the program is. There is one user, so doing nothing is right.
+        105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
         76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }
         77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; nd.truncate(a[1])?; 0 }
-        285 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if a[1] & 1 == 0 && a[2] + a[3] > nd.len() { nd.truncate(a[2] + a[3])?; } 0 }
+        285 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if a[1] & !1 != 0 { pretend(p, n); } if a[1] & 1 == 0 && a[2] + a[3] > nd.len() { nd.truncate(a[2] + a[3])?; } 0 }
         217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
         79 => { let c = p.cwd.borrow().clone(); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(c.as_bytes()); m[c.len()] = 0; c.len() as u64 + 1 }
         80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }
@@ -756,15 +758,15 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32); 0 }
         91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32); } 0 }
         268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32); 0 }
-        92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; 0 }
-        93 => { file(a[0])?; 0 }
-        260 => 0,
+        92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; pretend(p, n); 0 }
+        93 => { file(a[0])?; pretend(p, n); 0 }
         95 => p.umask.replace(a[0] as u32 & 0o777) as u64,
         96 => { if a[0] != 0 { let v = fs::unix_ns(); put(a[0], [v / 1_000_000_000, v % 1_000_000_000 / 1000])?; } 0 }
         201 => { let v = fs::unix_ns() / 1_000_000_000; if a[0] != 0 { put(a[0], v)?; } v }
         228 => { put(a[1], split_ns(clock(a[0])))?; 0 }
         229 => { if a[1] != 0 { put(a[1], [0u64, 1])?; } 0 }
         97 | 302 => {
+            if n == 302 && a[2] != 0 { pretend(p, n); }
             let out = if n == 97 { a[1] } else { a[3] };
             let which = if n == 97 { a[0] } else { a[1] };
             if out != 0 { put(out, match which { 3 => [8 << 20, u64::MAX], 7 => [1024, 1024], _ => [u64::MAX, u64::MAX] })?; }
@@ -783,7 +785,6 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
         112 => { p.sid.set(p.pid); p.pgid.set(p.pid); p.pid as u64 }
         124 => p.sid.get() as u64,
-        115 => 0,
         118 | 120 => { for x in &a[..3] { put(*x, 0u32)?; } 0 }
         131 => {
             let (sp, sz) = t.altstack.get();
@@ -810,7 +811,6 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         202 => futex(a[0], a[1], a[2] as u32, a[3], a[4])?,
         204 => { if a[1] < 8 { return Err(22); } put(a[2], 1u64)?; 8 }
         218 => { t.clear_tid.set(a[0]); t.tid as u64 }
-        273 => 0,
         // Flags these don't know are refused; 0o2004000 is "don't wait" and "close on exec".
         284 | 290 => {
             let fl = if n == 290 { a[1] } else { 0 };
@@ -861,8 +861,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
-        324 => { decline(&p.name(), n); return Err(38) }
-        41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(&p.name(), n); return Err(97) }
+        324 => { decline(p, n); return Err(38) }
+        41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }
         41 => sock::socket(a[0], a[1], a[2])?,
         53 => sock::pair(a[0], a[1], a[2], a[3])?,
         42 => sock::connect(&file(a[0])?, a[1], a[2])?,
@@ -879,7 +879,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         54 => sock::set_option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
-        40 | 326 | 334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(&p.name(), n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
+        40 | 326 | 334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,
@@ -908,20 +908,26 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA007 => { desktop::message(&text(a[0])?, &text(a[1])?); 0 }
         0xA008 => desktop::screen_size(),
         0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
-        _ => { log!("[axiom] {} asked for unknown system call {n}", p.name()); return Err(38) }
+        _ => { log!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }
     })
 }
-/// Which program was politely declined what, each once. Printed when a script ends and not as it
-/// happens: the log would land in the middle of what the program prints.
+/// Which program was politely declined what, and which was told yes when nothing was done, each once.
+/// Printed when a script ends and not as it happens: the log would land in the middle of what the
+/// program prints. Two lists, so that neither can crowd out the other.
 static DECLINED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
-fn decline(name: &str, n: u64) {
-    let d = DECLINED.get();
-    if !*crate::SCRIPTED.get() || d.len() >= 256 { return; }
-    // A program chooses its own name, so the length has to be limited too.
-    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
-    if !d.iter().any(|(a, b)| *a == name && *b == n) { d.push((name, n)); }
+static PRETENDED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
+fn note(list: &arch::Global<Vec<(String, u64)>>, p: &task::Proc, n: u64) {
+    if !*crate::SCRIPTED.get() || list.get().len() >= 256 { return; }
+    let name = p.plain_name();
+    if !list.get().iter().any(|(a, b)| *a == name && *b == n) { list.get().push((name, n)); }
 }
-pub fn log_declined() { for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); } }
+fn decline(p: &task::Proc, n: u64) { note(&DECLINED, p, n); }
+/// For every arm that answers yes without doing what was asked.
+fn pretend(p: &task::Proc, n: u64) { note(&PRETENDED, p, n); }
+pub fn log_declined() {
+    for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); }
+    for (name, n) in PRETENDED.get().iter() { log!("[axiom] {name} was told yes to system call {n}, which does nothing"); }
+}
 impl mem::Space {
     /// Kernel address of a byte in this (possibly not active) space, bringing it in if needed.
     pub fn poke(&mut self, a: u64) -> Option<*mut u8> { if self.fault(a, true, false) != mem::Fault::Ready { return None; } self.lookup(a).map(|p| mem::p2v(p)) }

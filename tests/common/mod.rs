@@ -202,6 +202,7 @@ fn built(spec: u32) -> bool {
 pub type Found = BTreeSet<[String; 3]>;
 const UNKNOWN: &str = "Linux system calls AXIOM doesn't know";
 const REFUSED: &str = "Linux system calls AXIOM knows and refuses";
+const PRETENDED: &str = "Linux system calls AXIOM says yes to without doing them";
 /// Picks the lines about missing things out of what AXIOM printed.
 pub fn asked_for(text: &str) -> Found {
     let names: BTreeMap<u64, &str> = include_str!("calls.txt").lines().filter_map(|l| { let (n, name) = l.split_once(' ')?; Some((n.parse().ok()?, name)) }).collect();
@@ -215,6 +216,7 @@ pub fn asked_for(text: &str) -> Found {
         else if l == "@@end" { program = "a program".into(); }
         else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" asked for unknown system call ")) { add(UNKNOWN, call(n), who); }
         else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" was refused system call ")) { add(REFUSED, call(n), who); }
+        else if let Some((who, n)) = kernel.and_then(|k| k.strip_suffix(", which does nothing")?.split_once(" was told yes to system call ")) { add(PRETENDED, call(n), who); }
         else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" asked for unknown 32-bit system call ")) { add("32-bit Linux system calls", n.into(), who); }
         else if let Some((who, what)) = l.split_once(" needs the Windows function ") { add("Windows functions", what.split(", which AXIOM").next().unwrap().into(), who); }
         else if let Some(what) = l.strip_prefix("[asked for ").and_then(|l| l.strip_suffix(", not there]")) { add("Windows functions looked up while running", what.into(), &program); }

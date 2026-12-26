@@ -70,6 +70,7 @@ fn put_back(e: Entry) {
     let n = match &old { Some(o) if e.kind == FOLDER && o.is_dir() => o.clone(), _ => { let n = Node::new(kind, 0); up.take(name); up.insert(name, n.clone()); if let Some(o) = old { drop(o); } n } };
     n.mode.set(e.mode);
     n.mtime.set(e.mtime.saturating_mul(1_000_000_000)); // a damaged disk can say anything
+    n.ctime.set(n.mtime.get());
 }
 
 /// Finds the save disk and puts back what is on it. The tree must be as the start-up disk has it.

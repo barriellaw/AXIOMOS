@@ -148,9 +148,10 @@ pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
 pub fn fds_left() -> usize { 1024 - cur().files().borrow().iter().flatten().count() }
 pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); shut([old.ok_or(9)?]); Ok(0) }
 /// Every number that stops meaning a file comes through here, after it left the table. The program loses all its ranges
-/// of the file, even if it has other numbers for it: Linux does that, and programs know it.
+/// of the file, even if it has other numbers for it: Linux does that, and programs know it. A number that was opened only
+/// to name the file (`O_PATH`) doesn't count.
 pub fn shut(gone: impl IntoIterator<Item = Fd>) {
-    for f in gone { if let What::Node(n) = &f.file.what && cur().proc.locked.borrow().iter().any(|w| w.as_ptr() == Rc::as_ptr(n)) { hold(n, |l, who| l.release(who)); } }
+    for f in gone { if let What::Node(n) = &f.file.what && f.file.flags.get() & 0o10000000 == 0 && cur().proc.locked.borrow().iter().any(|w| w.as_ptr() == Rc::as_ptr(n)) { hold(n, |l, who| l.release(who)); } }
 }
 /// Changes which ranges of a file the program has, and keeps its list of such files right.
 fn hold<T>(n: &NodeRef, f: impl FnOnce(&mut lock::Locks, Owner) -> T) -> T {
@@ -197,9 +198,10 @@ fn range_lock(fd: u64, o: &OpenRef, cmd: u64, a: u64) -> Res {
     if own { n.locks(set)?; } else { hold(n, |l, _| set(l))?; }
     Ok(0)
 }
-/// The program that this one waits for now, if one of its threads waits for a range.
+/// The program that this one waits for now, if one of its threads waits for a range. A wait of an open file isn't the
+/// program's: what the program holds can still be let go of.
 fn waits_for(pid: i32) -> Option<i32> {
-    task::tasks().iter().filter(|t| t.proc.pid == pid).find_map(|t| match t.wants.borrow().as_ref().and_then(|(n, r)| n.locks(|l| l.blocker(r)))?.owner { Owner::Proc(p) => Some(p), Owner::Open(_) => None })
+    task::tasks().iter().filter(|t| t.proc.pid == pid).find_map(|t| match t.wants.borrow().as_ref().filter(|(_, r)| matches!(r.owner, Owner::Proc(_))).and_then(|(n, r)| n.locks(|l| l.blocker(r)))?.owner { Owner::Proc(p) => Some(p), Owner::Open(_) => None })
 }
 fn text(a: u64) -> Result<String, i32> { Ok(String::from_utf8_lossy(&mem::cstr(a)?).into_owned()) }
 pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
@@ -235,10 +237,10 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     add_fd(Open::new(what, core::mem::take(&mut real), 0, flags & !0o1700), flags & 0o2000000 != 0, 0)
 }
 
-struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: n.len(), mtime: n.mtime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
+struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: n.len(), mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
-    let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, rdev };
+    let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
     match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
@@ -246,7 +248,7 @@ fn put_stat(a: u64, m: Meta) -> Res {
     (s[0], s[1], s[2]) = (1, m.ino, m.links as u64);
     s[3] = m.mode as u64;
     (s[5], s[6], s[7], s[8]) = (m.rdev, m.size, 4096, m.size.div_ceil(512));
-    for i in [9, 11, 13] { [s[i], s[i + 1]] = split_ns(m.mtime); }
+    for (i, t) in [(9, m.mtime), (11, m.mtime), (13, m.ctime)] { [s[i], s[i + 1]] = split_ns(t); }
     put(a, s)?;
     Ok(0)
 }
@@ -287,6 +289,7 @@ fn set_times(dir: u64, path: u64, times: u64, unit: i64, flags: u64) -> Res {
 /// Whether a program may do something with a file. There is one person, who may do everything but run what isn't meant to be run.
 fn may(dir: u64, path: u64, how: u64, flags: u64) -> Res {
     if how as u32 & !7 != 0 || flags & !0x1300 != 0 { return Err(22); }
+    if path == 0 { return Err(14); }
     let m = meta_at(dir, path, flags)?.mode;
     if how & 1 != 0 && m & 0o170000 != 0o040000 && m & 0o111 == 0 { return Err(13); }
     Ok(0)
@@ -713,8 +716,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let mut s = [0u32; 64];
             (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, m.links, m.mode);
             (s[8], s[10], s[11], s[12]) = (m.ino as u32, m.size as u32, (m.size >> 32) as u32, m.size.div_ceil(512) as u32);
-            let [secs, ns] = split_ns(m.mtime);
-            for i in [16, 20, 24, 28] { (s[i], s[i + 1], s[i + 2]) = (secs as u32, (secs >> 32) as u32, ns as u32); }
+            for (i, t) in [(16, m.mtime), (20, m.mtime), (24, m.ctime), (28, m.mtime)] { let [secs, ns] = split_ns(t); (s[i], s[i + 1], s[i + 2]) = (secs as u32, (secs >> 32) as u32, ns as u32); }
             (s[32], s[33], s[35]) = ((m.rdev >> 8) as u32, (m.rdev & 0xFF) as u32, 1);
             put(a[4], s)?;
             0

@@ -171,6 +171,20 @@ fn times() {
     println!("a folder: {}", when("."));
 }
 
+/// When something about a file last changed. No program can choose that, so git and backups trust it more than the other time.
+fn changed() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let at = |p: &str| { let m = fs::symlink_metadata(p).unwrap(); m.ctime() * 1_000_000_000 + m.ctime_nsec() };
+    let moved = |what: &str, f: &dyn Fn()| { let was = at("ch"); std::thread::sleep(std::time::Duration::from_millis(20)); f(); println!("changed by {what}: {}", at("ch") > was); };
+    fs::write("ch", "one").unwrap();
+    moved("setting its time", &|| { call!(280, HERE, c"ch".as_ptr(), [1000i64, 0, 1000, 0].as_ptr(), 0); });
+    println!("its time: {}", fs::metadata("ch").unwrap().mtime());
+    moved("its rights", &|| fs::set_permissions("ch", fs::Permissions::from_mode(0o600)).unwrap());
+    moved("another name", &|| fs::hard_link("ch", "ch2").unwrap());
+    moved("one name less", &|| fs::remove_file("ch2").unwrap());
+    moved("writing", &|| fs::write("ch", "two").unwrap());
+    moved("reading", &|| { fs::read("ch").unwrap(); });
+}
 fn links() {
     let n = |p: &str| about(p).0;
     for (p, t) in [("l1", "one"), ("m", "two")] { fs::write(p, t).unwrap(); }
@@ -209,6 +223,7 @@ fn access() {
     std::os::unix::fs::symlink("may", "mayl").unwrap();
     let (c, f, empty) = (CString::new("mayl").unwrap(), fs::File::open("may").unwrap(), CString::new("").unwrap());
     let ask = |flags: u64| call!(439, HERE, c.as_ptr(), 1, flags);
+    println!("no name at all: {} {} {}", call!(21, 0, 0), call!(269, HERE, 0, 0), call!(439, HERE, 0, 0, 0));
     println!("a link: {}, itself: {}, as who runs it: {}, strange flags: {} {}", ask(0), ask(0x100), ask(0x200), ask(1), ask(0x400));
     println!("an open file: {} {}, without the flag: {}", call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 1, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0));
 }
@@ -288,6 +303,7 @@ fn ranges() {
     again("put a copy over another", &|| { let n = open("lk", 0); call!(33, go[0], n); call!(3, n); });
     again("the same with 292", &|| { let n = open("lk", 0); call!(292, go[0], n, 0); call!(3, n); });
     again("closed many", &|| { let n = open("lk", 0); call!(436, n, n + 5, 0); });
+    again("closed one that only names it", &|| { call!(3, open("lk", 0o10000000)); });
     again("closed another file", &|| { call!(3, open("may", 0)); });
     range(f, 6, 2, 0, 0);
     // Another process has the same numbers, but not the locks.
@@ -308,6 +324,19 @@ fn ranges() {
     let w = child(|| { let n = open("lk", RW); range(n, 6, 1, 1, 1); tell(go); range(n, 7, 1, 0, 1) });
     (hear(go), moment());
     println!("in a circle: {}, {}, then {}", range(f, 7, 1, 1, 1), range(f, 6, 2, 0, 1), ended(w));
+    range(f, 6, 2, 0, 0);
+    // What waits in the other program is one of its open files, and the program itself goes on. That is no circle.
+    range(f, 6, 1, 0, 1);
+    let w = child(|| {
+        let n = open("lk", RW);
+        range(n, 6, 1, 1, 1);
+        let waits = std::thread::spawn(|| range(open("lk", RW), 38, 1, 0, 1));
+        (moment(), tell(go), moment(), moment());
+        range(n, 6, 2, 1, 1);
+        waits.join().unwrap()
+    });
+    hear(go);
+    println!("only half a circle: {}, {}, then {}", range(f, 7, 1, 1, 1), range(f, 6, 2, 0, 1), ended(w));
     range(f, 6, 2, 0, 0);
     let (r, w) = (open("lk", 0), open("lk", 1));
     println!("open for reading only: {} {} {}, for writing only: {} {} {}", range(r, 6, 1, 0, 1), range(r, 6, 0, 0, 1), range(r, 6, 2, 0, 1), range(w, 6, 1, 0, 1), range(w, 6, 0, 0, 1), range(w, 6, 2, 0, 1));
@@ -417,6 +446,12 @@ fn copying() {
     call!(8, i, 0, 0);
     let n = call!(40, p[1], i, 0, 200_000);
     println!("into a full pipe: {} {}, then {}", n > 0 && n < 200_000, place(i) == n, call!(40, p[1], i, 0, 200_000));
+    // The same from a place the program keeps itself.
+    let (p, mut at) = (pipe(), 1000i64);
+    call!(72, p[1], 4, 0o4000);
+    let n = call!(40, p[1], i, &raw mut at, 200_000);
+    let mut got = vec![0u8; n as usize];
+    println!("from a place into a full pipe: {} {}, {}", n < 200_000, at == 1000 + n, call!(0, p[0], got.as_mut_ptr(), n) == n && got == text[1000..][..n as usize]);
     call!(436, 3, 1000, 0);
 }
 
@@ -429,6 +464,7 @@ fn main() {
     room();
     listing();
     times();
+    changed();
     links();
     access();
     whole_locks();

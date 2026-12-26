@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
+use crate::{log, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -22,8 +22,15 @@ enum Body {
     Monitor { sel: i32, last: u64 },
     About,
     Message { lines: Vec<String> },
-    Program { pid: i32, events: VecDeque<[u32; 6]> },
+    /// `asked`: when it was told that the person wants it closed. 0: it wasn't, or it has read that.
+    Program { pid: i32, events: VecDeque<[u32; 6]>, asked: u64 },
+    /// A question. `from` is the window it is about, which waits for the answer. Enter gives the marked button and
+    /// Escape the last one.
+    Ask { lines: Vec<String>, buttons: Vec<String>, mark: usize, from: Option<u64>, then: Then },
 }
+/// What the answer is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Then { Close(u64), Stop(bool), Stuck(u64) }
 struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, bare: bool }
 #[derive(Clone, PartialEq)]
 enum Do { Terminal, Files(String), Notes(String), Monitor, About, Run(String), Restart, Off }
@@ -76,7 +83,7 @@ pub fn win_create(title: &str, w: i32, h: i32, owner: u64, x: i32, y: i32) -> Re
     let d = desk();
     if d.wins.len() > 60 { return Err(24); }
     let at = if owner != 0 { mine(owner).map(|o| (o.x + x, o.y + y)) } else { None };
-    let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, events: VecDeque::new() });
+    let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, events: VecDeque::new(), asked: 0 });
     if let Some((x, y)) = at { let (sw, sh) = (d.w, d.h - BAR); let n = d.wins.last_mut().unwrap(); (n.bare, n.x, n.y) = (true, x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0))); }
     Ok(id)
 }
@@ -92,7 +99,7 @@ pub fn win_paint(id: u64, px: &[u8]) -> Result<(), i32> {
     Ok(())
 }
 pub fn win_event(pid: i32) -> Option<[u32; 6]> {
-    desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events } if *p == pid => events.pop_front(), _ => None })
+    desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events, asked } if *p == pid => { let e = events.pop_front(); if e.is_some_and(|e| e[1] == 5) { *asked = 0; } e } _ => None })
 }
 pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return Err(22); }
@@ -149,6 +156,15 @@ fn button(g: &mut Canvas, x: i32, y: i32, w: i32, label: &str, main: bool) {
     g.round(x, y, w, 30, 8, if main { ACCENT } else { RAISED }, 255);
     g.centered(&UI, x, y + 5, w, label, if main { 0xFFFFFF } else { TEXT });
 }
+/// Where the buttons of a question go: the place and the width of each.
+fn buttons(w: i32, labels: &[String]) -> Vec<(i32, i32)> {
+    let mut x = w - 20;
+    let mut v: Vec<(i32, i32)> = labels.iter().rev().map(|l| { let b = (UI.width(l) + 32).max(84); x -= b + 10; (x + 10, b) }).collect();
+    v.reverse();
+    v
+}
+/// A file's name for a sentence, not too long to fit.
+fn short(path: &str) -> String { let n = fs::split(path).1; if n.chars().count() > 40 { n.chars().take(37).chain("...".chars()).collect() } else { n.into() } }
 const ICONS: [(&str, i32); 5] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4)];
 fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), _ => Do::Monitor } }
 
@@ -163,6 +179,11 @@ impl Win {
                 g.fill(0, 0, w, h, PANEL);
                 for (i, l) in lines.iter().enumerate() { g.text(&UI, 24, 20 + i as i32 * 22, l, TEXT); }
                 button(g, w - 104, h - 46, 84, "OK", true);
+            }
+            Body::Ask { lines, buttons: labels, mark, .. } => {
+                g.fill(0, 0, w, h, PANEL);
+                for (i, l) in lines.iter().enumerate() { g.text(&UI, 24, 20 + i as i32 * 22, l, TEXT); }
+                for (i, ((x, bw), l)) in buttons(w, labels).into_iter().zip(labels.iter()).enumerate() { button(g, x, h - 46, bw, l, i == *mark); }
             }
             Body::Files { path, items, sel, top } => {
                 g.fill(0, 0, w, h, PANEL);
@@ -272,7 +293,64 @@ impl Desk {
         }
         self.dirty = true;
     }
+    /// Closes a window because a person wants that. One with something to lose asks first, and a program decides itself.
+    fn ask_close(&mut self, id: u64) {
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        match &mut w.body {
+            Body::Ask { buttons, .. } => { let last = buttons.len() - 1; self.answer(id, last) }
+            Body::Notes { path, saved: false, .. } => { let t = format!("{} has changes that aren't saved.", short(path)); self.ask("Notes", &t, &["Save", "Don't save", "Cancel"], 0, Some(id), Then::Close(id)) }
+            Body::Program { pid, .. } => {
+                // A menu isn't what they mean, but the window it belongs to.
+                let pid = *pid;
+                if let Some(w) = self.wins.iter_mut().rev().find(|w| if w.bare { false } else { w.id == id || matches!(w.body, Body::Program { pid: p, .. } if p == pid) })
+                    && let Body::Program { events, asked, .. } = &mut w.body && *asked == 0 { *asked = arch::now_ns(); events.push_back([w.id as u32, 5, 0, 0, 0, 0]); }
+            }
+            _ => self.close(id),
+        }
+    }
+    /// Opens a question in place of an older one about the same thing.
+    fn ask(&mut self, title: &str, text: &str, labels: &[&str], mark: usize, from: Option<u64>, then: Then) {
+        log!("[axiom] question: {text}");
+        self.wins.retain(|w| !matches!(w.body, Body::Ask { from: f, .. } if f == from));
+        let lines = wrap(&UI, text, 400);
+        let h = 84 + lines.len() as i32 * 22;
+        let id = self.open(title, 450, h, Body::Ask { lines, buttons: labels.iter().map(|l| l.to_string()).collect(), mark, from, then });
+        self.raise(id);
+    }
+    fn answer(&mut self, id: u64, n: usize) {
+        let Some(Body::Ask { then, .. }) = self.wins.iter().find(|w| w.id == id).map(|w| &w.body) else { return };
+        let then = *then;
+        self.close(id);
+        match (then, n) {
+            (Then::Close(w), 0) => { self.save(w); self.close(w) }
+            (Then::Close(w), 1) => self.close(w),
+            (Then::Stop(restart), 0) => { for id in self.unsaved() { self.save(id); } self.stop(restart) }
+            (Then::Stop(restart), 1) => self.stop(restart),
+            (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
+                if n == 0 { if let Some(p) = task::proc(*pid) { task::signal_proc(&p, 9); } } else { *asked = arch::now_ns(); }
+            },
+            _ => {}
+        }
+    }
+    /// The windows with text that isn't in a file yet.
+    fn unsaved(&self) -> Vec<u64> { self.wins.iter().filter(|w| matches!(w.body, Body::Notes { saved: false, .. })).map(|w| w.id).collect() }
+    fn ask_stop(&mut self, restart: bool) {
+        let mut names: Vec<String> = self.wins.iter().filter_map(|w| match &w.body { Body::Notes { path, saved: false, .. } => Some(short(path)), _ => None }).collect();
+        if names.is_empty() { return self.stop(restart); }
+        if names.len() > 6 { let more = names.len() - 5; names.truncate(5); names.push(format!("and {more} more")); }
+        self.ask(if restart { "Restart" } else { "Turn off" }, &format!("Notes has changes that aren't saved: {}.", names.join(", ")), &["Save all", if restart { "Restart anyway" } else { "Turn off anyway" }, "Cancel"], 0, None, Then::Stop(restart));
+    }
+    fn stop(&mut self, restart: bool) { if crate::save::may_stop() { crate::power(restart) } }
+    /// Brings a window to the front. A question and the window it is about come together, the question on top.
     fn raise(&mut self, id: u64) {
+        let from = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Ask { from, .. } => from, _ => None });
+        for id in from { self.lift(id); }
+        self.lift(id);
+        if let Some(q) = self.question(id) { self.lift(q); }
+    }
+    /// The question about this window that waits for an answer.
+    fn question(&self, id: u64) -> Option<u64> { self.wins.iter().find(|w| matches!(w.body, Body::Ask { from: Some(f), .. } if f == id)).map(|w| w.id) }
+    fn lift(&mut self, id: u64) {
         if let Some(i) = self.wins.iter().position(|w| w.id == id) {
             if let Some(l) = self.wins.last_mut() { l.stale = true; }
             let mut w = self.wins.remove(i);
@@ -320,7 +398,7 @@ impl Desk {
             Do::Monitor => { self.open("Monitor", 480, 420, Body::Monitor { sel: 0, last: 0 }); }
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
             Do::Run(p) => self.run(&p),
-            Do::Restart | Do::Off => if crate::save::may_stop() { crate::power(matches!(d, Do::Restart)) },
+            Do::Restart | Do::Off => self.ask_stop(matches!(d, Do::Restart)),
         }
     }
     fn menu_items(&self) -> Vec<(String, Do)> {
@@ -353,7 +431,7 @@ impl Desk {
             for (i, id) in self.by_age().into_iter().enumerate() {
                 let (bx, bw) = self.task_x(i);
                 if x >= bx && x < bx + bw {
-                    if self.focused() == Some(id) { if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) { w.hidden = true; } if let Some(w) = self.wins.iter_mut().rev().find(|w| !w.hidden) { w.stale = true; } } else { self.raise(id); }
+                    if self.focused() == Some(id) { if let Some(w) = self.wins.iter_mut().find(|w| w.id == id && !matches!(w.body, Body::Ask { .. })) { w.hidden = true; } if let Some(w) = self.wins.iter_mut().rev().find(|w| !w.hidden) { w.stale = true; } } else { self.raise(id); }
                 }
             }
             return;
@@ -366,21 +444,24 @@ impl Desk {
             return;
         };
         self.raise(id);
+        // A window with a question waits for the answer.
+        if self.question(id).is_some() { return; }
         let w = self.wins.last_mut().unwrap();
         let (lx, ly) = (x - w.x, y - w.y);
         if ly < 0 {
-            if lx >= w.w - 34 { if let Body::Program { events, .. } = &mut w.body { events.push_back([w.id as u32, 5, 0, 0, 0, 0]); } else { self.close(id); } }
-            else if lx >= w.w - 66 { w.hidden = true; }
+            if lx >= w.w - 34 { self.ask_close(id); }
+            else if lx >= w.w - 66 && !matches!(w.body, Body::Ask { .. }) { w.hidden = true; }
             else { self.drag = Drag::Move(id, lx, ly); }
             return;
         }
-        let sizable = !matches!(w.body, Body::Program { .. } | Body::Message { .. } | Body::About);
+        let sizable = !matches!(w.body, Body::Program { .. } | Body::Message { .. } | Body::Ask { .. } | Body::About);
         if sizable && lx > w.w - 14 && ly > w.h - 14 { self.drag = Drag::Size(id, w.w - lx, w.h - ly); return; }
         self.drag = Drag::Inside(id);
         let (ww, hh) = (w.w, w.h);
         match &mut w.body {
             Body::Program { events, .. } => events.push_back([id as u32, 3, lx as u32, ly as u32, if right { 2 } else { 1 }, double as u32]),
             Body::Message { .. } => if lx > ww - 104 && ly > hh - 50 { self.close(id) },
+            Body::Ask { buttons: labels, .. } => if (hh - 46..hh - 16).contains(&ly) && let Some(n) = buttons(ww, labels).iter().position(|(x, w)| (*x..x + w).contains(&lx)) { self.answer(id, n) },
             Body::Files { items, sel, top, .. } => {
                 let rows = ((hh - 130) / 34).max(1);
                 if ly >= 42 && ly < 42 + rows * 34 { let i = *top + ((ly - 42) / 34) as usize; if i < items.len() { *sel = i; if double { self.enter(id); } } }
@@ -465,7 +546,7 @@ impl Desk {
     fn key(&mut self, k: Key) {
         if k.down { self.dirty = true; }
         if k.down && k.alt && k.code == 0x0F { if let Some(w) = self.wins.first() { let id = w.id; self.raise(id); } return; }
-        if k.down && k.alt && k.code == 0x3E { if let Some(id) = self.focused() { self.close(id); } return; }
+        if k.down && k.alt && k.code == 0x3E { if let Some(id) = self.focused() { self.ask_close(id); } return; }
         if k.down && k.ctrl && k.alt && k.code == 0x14 { self.queue.push(Do::Terminal); return; }
         if k.down && self.menu.is_some() { self.menu = None; return; }
         let Some(id) = self.focused() else { return };
@@ -498,6 +579,10 @@ impl Desk {
                 }
             }
             Body::Message { .. } => if matches!(k.ch, b'\r' | 27 | b' ') { self.close(id) },
+            Body::Ask { buttons, mark, .. } => {
+                let (n, m) = (buttons.len(), *mark);
+                match (k.code, k.ch) { (_, b'\r') => self.answer(id, m), (_, 27) => self.answer(id, n - 1), (ps2::LEFT, _) => *mark = (m + n - 1) % n, (ps2::RIGHT, _) => *mark = (m + 1) % n, (_, b'\t') => *mark = (m + if k.shift { n - 1 } else { 1 }) % n, _ => {} }
+            }
             Body::Files { items, sel, path, .. } => {
                 *sel = step(*sel, items.len().saturating_sub(1), 10, 10);
                 if k.ch == b'\r' { self.enter(id) } else if k.ch == 0x7F && path != "/" { *sel = 0; self.enter(id) }
@@ -539,8 +624,7 @@ impl Desk {
             let (cx, cy) = (w.x + w.w - 18, w.y - TITLE / 2);
             g.round(cx - 11, cy - 11, 22, 22, 11, if on { RED } else { EDGE }, if on { 210 } else { 160 });
             for t in 0..1 { g.line(cx - 4, cy - 4 + t, cx + 3, cy + 3 + t, 0xFFFFFF); g.line(cx + 3, cy - 4 + t, cx - 4, cy + 3 + t, 0xFFFFFF); }
-            g.round(cx - 43, cy - 11, 22, 22, 11, EDGE, 190);
-            g.fill(cx - 37, cy, 10, 2, TEXT);
+            if !matches!(w.body, Body::Ask { .. }) { g.round(cx - 43, cy - 11, 22, 22, 11, EDGE, 190); g.fill(cx - 37, cy, 10, 2, TEXT); }
             g.blit_rounded(&w.face, w.x, w.y, 9);
             g.outline(w.x - 1, w.y - TITLE, w.w + 2, w.h + TITLE + 1, 10, if on { 0x4A5C8C } else { EDGE }, 255);
         }
@@ -614,6 +698,12 @@ pub fn tick() {
         if w.stale && !w.hidden { d.dirty = true; }
     }
     if again { let gone: Vec<u64> = d.wins.iter().filter(|w| matches!(&w.body, Body::Term { proc: None, ended: true, .. }) && w.title == "Terminal").map(|w| w.id).collect(); for id in gone { d.close(id); } }
+    // A program that doesn't even read that it should close is stuck. One that reads it later isn't, and then the question goes.
+    let waits = |d: &Desk, id: u64| d.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { asked, .. } if asked != 0));
+    let over: Vec<u64> = d.wins.iter().filter(|w| match w.body { Body::Ask { then: Then::Stuck(id), .. } => !waits(d, id), Body::Ask { from: Some(id), .. } => !d.wins.iter().any(|w| w.id == id), _ => false }).map(|w| w.id).collect();
+    for id in over { d.close(id); }
+    let stuck: Vec<(u64, String)> = d.wins.iter().filter(|w| matches!(w.body, Body::Program { asked, .. } if asked != 0 && now > asked + 5_000_000_000) && d.question(w.id).is_none()).map(|w| (w.id, w.title.clone())).collect();
+    for (id, title) in stuck { d.ask(&title, &format!("{} isn't answering.", if title.is_empty() { "The program" } else { &title }), &["Close it anyway", "Wait"], 1, Some(id), Then::Stuck(id)); }
     let mut i = 0;
     while i < d.quiet.len() {
         let Some(code) = d.quiet[i].0.exited.get() else { i += 1; continue };

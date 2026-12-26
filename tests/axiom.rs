@@ -709,10 +709,12 @@ fn calls_can_be_traced() {
 /// AXIOM's desktop with only the built-in programs, so that everything is where a test expects it.
 /// Without a save disk a message about that would cover the windows the tests click.
 struct Desk { c: Child, r: Remote, out: PathBuf, files: Vec<PathBuf> }
-fn desk(name: &str, data: &Path) -> Desk {
+fn desk(name: &str, data: &Path) -> Desk { desk_with(name, data, &[]) }
+fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk {
     let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
+    for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
     let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
@@ -732,18 +734,28 @@ impl Desk {
         std::thread::sleep(Duration::from_millis(200));
         self.r.click(75, 720 - 32 * line, 1);
     }
-    /// Opens Terminal and types a line in it. The keys have QEMU's names.
+    /// Opens Terminal and types a line in it.
     fn terminal(&mut self, keys: &str) {
         self.menu(12);
         std::thread::sleep(Duration::from_millis(1000));
-        for k in keys.split(' ').chain(["ret"]) {
-            let (shift, k) = k.split_once('+').map_or((false, k), |(_, k)| (true, k));
+        self.keys(keys);
+        self.keys("ret");
+    }
+    /// Presses keys, which have QEMU's names: `a`, `shift+a`, `alt+f4`.
+    fn keys(&mut self, keys: &str) {
+        for k in keys.split(' ') {
+            let (with, k) = k.split_once('+').map_or((None, k), |(w, k)| (Some(w), k));
             let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
-            if shift { self.r.events(&key("shift", true)); }
+            if let Some(w) = with { self.r.events(&key(w, true)); }
             self.r.events(&key(k, true));
             self.r.events(&key(k, false));
-            if shift { self.r.events(&key("shift", false)); }
+            if let Some(w) = with { self.r.events(&key(w, false)); }
         }
+    }
+    fn log(&self) -> String { fs::read_to_string(&self.out).unwrap_or_default().replace('\r', "") }
+    /// Waits until the kernel has said something this many times. Questions and messages are in its log.
+    fn said(&mut self, what: &str, times: usize) {
+        while self.log().matches(what).count() < times { assert!(Instant::now() < self.r.end, "never said {times} times: {what}\n{}", self.log()); self.r.wait(what); }
     }
     fn off(self, what: &str) {
         finish(self.c, what, limit(), &self.out);
@@ -766,6 +778,34 @@ fn the_desktop_can_be_used_with_a_mouse() {
     d.menu(0);
     d.off("turning off from the menu");
     has(&inside_with("desk2", "cat /home/new\n", &[], Some(&data)), &["\nkept\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// Alt+F4 and the close button tell a program, which may then ask its own questions. Only one that doesn't even read
+/// that is called stuck.
+#[test]
+fn a_program_is_asked_to_close() {
+    if !ready() { return; }
+    let data = save_disk("close", 1024);
+    let stuck = fs::read(axiom_host::STUCK).unwrap();
+    let mut d = desk_with("close", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck answer /home/asked\n"), ("/axiom/d", b"/axiom/stuck deaf\necho ended $? > /home/ended\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(7000));
+    assert!(!d.log().contains("question:"), "{}", d.log());
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash d");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.keys("alt+f4 alt+f4");
+    d.said("question: Deaf isn't answering.", 1);
+    d.keys("ret");
+    d.said("question: Deaf isn't answering.", 2);
+    d.keys("left ret");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.menu(0);
+    d.off("turning off after ending a stuck program");
+    let t = inside_with("close2", "cat /home/asked /home/ended\n", &[], Some(&data));
+    has(&t, &["\nasked\nended 137\n"]);
     let _ = fs::remove_file(data);
 }
 

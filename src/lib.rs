@@ -18,6 +18,8 @@ pub const FILES: &str = env!("AXIOM_FILES");
 pub const LOCALS: &str = env!("AXIOM_LOCALS");
 /// The same for how they talk over the Internet.
 pub const NETS: &str = env!("AXIOM_NETS");
+/// The program that behaves badly on purpose, for the tests of the desktop.
+pub const STUCK: &str = env!("AXIOM_STUCK");
 /// The Windows program that uses sockets, for the tests.
 pub const SOCKETS: &str = env!("AXIOM_SOCKETS");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");

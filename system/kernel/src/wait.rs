@@ -105,6 +105,8 @@ impl Open {
     pub fn ready(&self) -> u32 {
         let on = |b, bits| if b { bits } else { 0 };
         if let What::Sock(s) = &self.what { return s.ready(); }
+        // A pipe whose writers are gone has hung up. Bytes that are left are another matter.
+        if let What::PipeR(p) = &self.what { return on(!p.buf.borrow().is_empty(), IN) | on(self.hung_up(), HUNG_UP); }
         on(self.readable(), IN) | on(self.writable(), OUT) | on(self.hung_up(), HUNG_UP) | on(matches!(&self.what, What::PipeW(p) if p.readers.get() == 0), ERROR)
     }
     /// Two counts, for what came in and for room that appeared. Reporting an edge depends on them, so whatever
@@ -114,6 +116,7 @@ impl Open {
             What::Tty(t) => (t.arrived.get(), 0),
             What::PipeR(p) => (p.wrote.get(), 0),
             What::PipeW(p) => (0, p.room.get()),
+            What::PipeRW(p) => (p.wrote.get(), p.room.get()),
             What::Event(e) => (e.wrote.get(), e.room.get()),
             What::Epoll(e) => (e.arrivals(), 0),
             What::Timer(t) => (t.fired(), 0),

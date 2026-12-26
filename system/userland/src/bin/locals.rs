@@ -229,6 +229,50 @@ fn messages() {
     println!("listen on datagrams: {} {}", call!(50, d, 1), accept(d));
 }
 
+fn named_pipes() {
+    let (r, w, both) = (0u64, 1u64, 2u64);
+    let name = c"pipe".as_ptr();
+    let open = |how: u64| call!(2, name, how);
+    println!("made: {} {}, again: {}", call!(133, name, 0o010666, 0), call!(259, -100i64, c"other".as_ptr(), 0o010640, 0), call!(133, name, 0o010666, 0));
+    println!("others: {} {} {} {} {}", call!(133, c"file".as_ptr(), 0o644, 0), call!(133, c"dev".as_ptr(), 0o020666, 0x103), call!(133, c"dir".as_ptr(), 0o040777, 0), call!(133, c"sock".as_ptr(), 0o140666, 0), call!(133, c"what".as_ptr(), 0o030000, 0));
+    println!("kinds: {:?}", ["pipe", "other", "file", "sock"].map(|f| format!("{:o}", std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(f).unwrap()))));
+    println!("nobody reads: {}, connect to a name without a socket: {}, cut: {}", open(w | LATER), client(STREAM, "sock"), call!(76, name, 0));
+    let a = open(r | LATER);
+    println!("nobody wrote yet: {} {}", get(a, 9), poll(a));
+    let b = open(w | LATER);
+    println!("a writer: {} {} {} {}", poll(a), get(a, 9), poll(b), put(b, "hello"));
+    println!("wrong way: {} {}, moved to: {}", put(a, "x"), get(b, 1), call!(8, a, 0, 0));
+    close(b);
+    println!("left behind: {} {} {} {}", poll(a), get(a, 9), poll(a), get(a, 9));
+    let b = open(w);
+    println!("another writer: {} {}", poll(a), get(a, 9));
+    close(a);
+    println!("reader gone: {} {} {}", poll(b), put(b, "x"), PIPES.swap(0, SeqCst));
+    close(b);
+    let c = open(both);
+    println!("both ways: {} {} {} {}", poll(c), put(c, "round"), poll(c), get(c, 3));
+    close(c);
+    let c = open(both | LATER);
+    println!("what was left is gone: {}", get(c, 9));
+    close(c);
+    let (waited, got) = waits(move || { let f = call!(2, c"pipe".as_ptr(), r); let s = get(f, 9); close(f); s }, || { let f = open(w); put(f, "quick"); close(f); });
+    println!("waited for a writer: {waited} {got}");
+    let (waited, got) = waits(move || { let f = call!(2, c"pipe".as_ptr(), w); let n = put(f, "sent"); close(f); n }, || { let f = open(r); println!("  read: {}", get(f, 9)); close(f); });
+    println!("waited for a reader: {waited} {got}");
+    let p = call!(57);
+    if p == 0 { open(r); call!(231, 0); }
+    soon();
+    call!(62, p, 9);
+    call!(61, p, 0, 0, 0);
+    println!("a reader that gave up: {}", open(w | LATER));
+    let p = call!(57);
+    if p == 0 { let f = open(w); for i in 0..30_000 { put(f, &format!("line {i}\n")); } call!(231, 0); }
+    let (f, mut n, mut last) = (open(r), 0, Vec::<u8>::new());
+    loop { let mut b = [0u8; 5000]; let k = call!(0, f, b.as_mut_ptr(), 5000); if k <= 0 { break; } n += k; last.extend(&b[..k as usize]); }
+    call!(61, p, 0, 0, 0);
+    println!("from another program: {n} {}", last == (0..30_000).map(|i| format!("line {i}\n")).collect::<String>().into_bytes());
+}
+
 fn main() {
     let at = std::env::temp_dir().join(format!("locals-{}", std::process::id()));
     std::fs::create_dir(&at).unwrap();
@@ -239,5 +283,6 @@ fn main() {
     waiting();
     edges();
     messages();
+    named_pipes();
     std::fs::remove_dir_all(&at).unwrap();
 }

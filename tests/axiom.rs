@@ -204,6 +204,7 @@ fn attack() {
             (call!(3, x), call!(3, y));
         }
         assert!(call!(53, 1, 1, 0, at) < 0 || at == edge);
+        assert!(at == edge || call!(133, at, 0o010666, 0) < 0 && call!(259, -100i64, at, 0o010666, 0) < 0);
     }
     let (x, y) = pair(1 | 0x800);
     let huge = [[page() as u64, u64::MAX / 2], [page() as u64, u64::MAX / 2]];

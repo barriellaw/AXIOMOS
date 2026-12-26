@@ -24,7 +24,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0 | 1 | 19 | 20 | 42..=47 | 61 | 202 | 247 | 288);
+            let restartable = matches!(n, 0..=2 | 19 | 20 | 42..=47 | 61 | 202 | 247 | 257 | 288);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -133,6 +133,8 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
     if matches!(*node.kind.borrow(), Kind::Link(_)) && flags & 0o10000000 == 0 { return Err(40); }
     if matches!(*node.kind.borrow(), Kind::Sock(_)) && flags & 0o10000000 == 0 { return Err(6); }
+    let fifo = match &*node.kind.borrow() { Kind::Fifo(p) if flags & 0o10000000 == 0 => Some(p.clone()), _ => None };
+    if let Some(p) = fifo { return add_fd(fs::open_fifo(&p, real, flags)?, flags & 0o2000000 != 0, 0); }
     if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
     let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
     let what = match dev {
@@ -208,7 +210,7 @@ fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res {
 
 fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
-    if let (What::PipeR(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
+    if let (What::PipeR(p) | What::PipeRW(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
     if let (What::Sock(s), 0x541B) = (&o.what, req) { put(a, s.waiting() as u32)?; return Ok(0); }
     let What::Tty(t) = &o.what else { return Err(25) };
     match req {
@@ -452,6 +454,13 @@ fn unlink(path: &str, dir: bool) -> Res {
     d.take(&name);
     Ok(0)
 }
+/// A new file, named pipe or socket's name. Devices are the kernel's own.
+fn mknod(p: &str, mode: u32) -> Res {
+    if fs::resolve(p, false).is_ok() { return Err(17); }
+    let kind = match mode & 0o170000 { 0 | 0o100000 => Kind::File(Data::Own(Vec::new())), 0o010000 => Kind::Fifo(Default::default()), 0o140000 => Kind::Sock(alloc::rc::Weak::new()), 0o020000 | 0o040000 | 0o060000 => return Err(1), _ => return Err(22) };
+    fs::create(p, Node::new(kind, mode & 0o777 & !cur().proc.umask.get()))?;
+    Ok(0)
+}
 fn mkdir(p: &str, mode: u64) -> Res {
     if fs::resolve(p, false).is_ok() { return Err(17); }
     let d = Node::dir();
@@ -691,6 +700,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         264 | 316 => { let (x, y) = (at(a[0], a[1])?, at(a[2], a[3])?); if n == 316 && a[4] & 1 != 0 && fs::resolve(&y, false).is_ok() { return Err(17); } rename(&x, &y)? }
         83 => mkdir(&at(cwd, a[0])?, a[1])?,
         258 => mkdir(&at(a[0], a[1])?, a[2])?,
+        133 => mknod(&at(cwd, a[0])?, a[1] as u32)?,
+        259 => mknod(&at(a[0], a[1])?, a[2] as u32)?,
         84 => unlink(&at(cwd, a[0])?, true)?,
         87 => unlink(&at(cwd, a[0])?, false)?,
         263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,

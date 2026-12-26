@@ -7,7 +7,7 @@ use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>) }
-pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>) }
+pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
@@ -67,7 +67,7 @@ impl Node {
     pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         if n > crate::mem::usage().0 / 3 { return Err(28); }
-        self.own(|v| { v.resize(n as usize, 0); v.shrink_to_fit(); }).ok_or(21)
+        self.own(|v| { v.resize(n as usize, 0); v.shrink_to_fit(); }).ok_or(if self.is_dir() { 21 } else { 22 })
     }
     pub fn to_vec(&self) -> Vec<u8> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().to_vec(), _ => Vec::new() } }
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(d.bytes()), _ => f(&[]) } }
@@ -80,7 +80,7 @@ impl Node {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }
     pub fn full_mode(&self) -> u32 {
-        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000 }
+        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000, Kind::Fifo(_) => 0o010000 }
     }
 }
 /// Lets go of a whole folder. Simply dropping it would call itself once per folder inside, and
@@ -219,12 +219,26 @@ fn refresh_proc() {
 
 // ---- open files ----
 /// `wrote` and `room` go up with everything that may let a reader or a writer go on; see `Open::arrivals`.
-pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32>, pub wrote: Cell<u64>, pub room: Cell<u64> }
+/// A pipe, or what a named pipe holds. `came` counts every reader and every writer there ever was: one can
+/// come and go in a single turn while another program waits for it.
+#[derive(Default)]
+pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32>, came: [Cell<u64>; 2], pub wrote: Cell<u64>, pub room: Cell<u64> }
+impl Pipe {
+    fn enter(&self, r: bool, w: bool) {
+        if r { self.readers.set(self.readers.get() + 1); up(&self.came[0]); up(&self.room); }
+        if w { self.writers.set(self.writers.get() + 1); up(&self.came[1]); up(&self.wrote); }
+    }
+    fn leave(&self, r: bool, w: bool) {
+        if r { self.readers.set(self.readers.get() - 1); up(&self.room); }
+        if w { self.writers.set(self.writers.get() - 1); up(&self.wrote); }
+        if self.readers.get() + self.writers.get() == 0 { *self.buf.borrow_mut() = VecDeque::new(); }
+    }
+}
 /// A number that is added to by writing and taken by reading, all of it or `single`, one at a time.
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -232,14 +246,30 @@ pub const APPEND: u32 = 0o2000;
 
 impl Drop for Open {
     fn drop(&mut self) {
-        match &self.what { What::PipeR(p) => { p.readers.set(p.readers.get() - 1); up(&p.room); } What::PipeW(p) => { p.writers.set(p.writers.get() - 1); up(&p.wrote); } What::Sock(s) => s.close(), _ => {} }
+        match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), _ => {} }
     }
 }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Rc::new(Open { what: What::Tty(t.clone()), path: "/dev/tty".into(), off: Cell::new(0), flags: Cell::new(2) }) }
 pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
-    let p = Rc::new(Pipe { buf: RefCell::new(VecDeque::new()), readers: Cell::new(1), writers: Cell::new(1), wrote: Cell::new(0), room: Cell::new(0) });
+    let p = Rc::new(Pipe::default());
+    p.enter(true, true);
     let o = |what, f| Rc::new(Open { what, path: "pipe".into(), off: Cell::new(0), flags: Cell::new(f) });
     (o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1))
+}
+/// Opens a named pipe. Unless it is opened for both, it waits until someone has opened the other side.
+pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32> {
+    let (r, w) = (flags & 3 != 1, flags & 3 != 0);
+    if !r && flags & NONBLOCK != 0 && p.readers.get() == 0 { return Err(6); }
+    p.enter(r, w);
+    let what = match (r, w) { (true, true) => What::PipeRW(p.clone()), (true, _) => What::PipeR(p.clone()), _ => What::PipeW(p.clone()) };
+    // Made before waiting, so that giving up lowers the counts again.
+    let o = Rc::new(Open { what, path, off: Cell::new(u64::MAX), flags: Cell::new(flags & !0o1700) });
+    let (there, came) = if r { (&p.writers, &p.came[1]) } else { (&p.readers, &p.came[0]) };
+    if there.get() == 0 {
+        let before = came.get();
+        if flags & NONBLOCK != 0 { o.off.set(before); } else { while came.get() == before { task::block()?; } }
+    }
+    Ok(o)
 }
 const PIPE_MAX: usize = 65536;
 
@@ -260,14 +290,14 @@ pub fn random(out: &mut [u8]) {
 
 impl Open {
     pub fn readable(&self) -> bool {
-        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) => !p.buf.borrow().is_empty() || p.writers.get() == 0, What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
+        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
-        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
+        match &self.what { What::PipeW(p) | What::PipeRW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
             What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
     }
-    pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0, What::Tty(t) => t.closed.get(), _ => false } }
+    pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
     fn wait(&self, ready: impl Fn() -> bool) -> Result<(), i32> {
         while !ready() {
@@ -290,8 +320,8 @@ impl Open {
             What::Dev(Dev::Random) => { random(out); out.len() }
             What::Dev(_) => 0,
             What::Tty(t) => { self.wait(|| t.readable())?; mem::still(out, true)?; t.read(out) }
-            What::PipeR(p) => {
-                self.wait(|| self.readable())?;
+            What::PipeR(p) | What::PipeRW(p) => {
+                self.wait(|| !p.buf.borrow().is_empty() || p.writers.get() == 0)?;
                 mem::still(out, true)?;
                 let mut b = p.buf.borrow_mut();
                 let n = out.len().min(b.len());
@@ -340,7 +370,7 @@ impl Open {
             What::Dev(Dev::Full) => Err(28),
             What::Dev(_) => Ok(data.len()),
             What::Tty(t) => { t.write(data); Ok(data.len()) }
-            What::PipeW(p) => {
+            What::PipeW(p) | What::PipeRW(p) => {
                 let mut done = 0;
                 while done < data.len() {
                     if p.readers.get() == 0 { task::cur().raise(13); return Err(32); }

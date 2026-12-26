@@ -1,0 +1,221 @@
+//! The processor: descriptor tables, traps, the system-call gate, the tick timer.
+//!
+//! The kernel runs with interrupts off everywhere except while idling, on one CPU. That
+//! rule is what makes the plain `Global` cells below sound: nothing can run in between.
+use core::{arch::{asm, global_asm}, cell::UnsafeCell};
+use crate::{mem, task};
+
+pub struct Global<T>(UnsafeCell<T>);
+unsafe impl<T> Sync for Global<T> {}
+impl<T> Global<T> {
+    pub const fn new(v: T) -> Self { Self(UnsafeCell::new(v)) }
+    /// Callers must not keep the reference across a task switch or a call that uses the
+    /// same global again.
+    #[allow(clippy::mut_from_ref)]
+    pub fn get(&self) -> &mut T { unsafe { &mut *self.0.get() } }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Frame {
+    pub r15: u64, pub r14: u64, pub r13: u64, pub r12: u64, pub rbp: u64, pub rbx: u64,
+    pub r11: u64, pub r10: u64, pub r9: u64, pub r8: u64, pub rax: u64, pub rcx: u64,
+    pub rdx: u64, pub rsi: u64, pub rdi: u64,
+    pub vec: u64, pub err: u64,
+    pub rip: u64, pub cs: u64, pub rflags: u64, pub rsp: u64, pub ss: u64,
+}
+pub const UCS: u64 = 0x23;
+pub const UDS: u64 = 0x1b;
+
+global_asm!(r#"
+.macro PUSHALL
+  push rdi; push rsi; push rdx; push rcx; push rax; push r8; push r9; push r10; push r11
+  push rbx; push rbp; push r12; push r13; push r14; push r15
+.endm
+.altmacro
+.macro ISR n
+isr\n:
+  .if (\n == 8) || (\n >= 10 && \n <= 14) || (\n == 17) || (\n == 21) || (\n == 29) || (\n == 30)
+  .else
+    push 0
+  .endif
+  push \n
+  jmp trap_common
+.endm
+.set i, 0
+.rept 33
+  ISR %i
+  .set i, i+1
+.endr
+isr_ignore: iretq
+trap_common:
+  PUSHALL
+  cld
+  mov rdi, rsp
+  call {trap}
+.global trap_return
+trap_return:
+  pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx
+  pop r11; pop r10; pop r9; pop r8; pop rax; pop rcx; pop rdx; pop rsi; pop rdi
+  add rsp, 16
+  iretq
+.global syscall_entry
+syscall_entry:
+  mov [rip + USER_RSP], rsp
+  mov rsp, [rip + KSTACK]
+  push 0x1b
+  push qword ptr [rip + USER_RSP]
+  push r11
+  push 0x23
+  push rcx
+  push 0
+  push 0x80
+  PUSHALL
+  cld
+  mov rdi, rsp
+  call {sys}
+  jmp trap_return
+.global switch_stack
+switch_stack:
+  push rbp; push rbx; push r12; push r13; push r14; push r15
+  mov [rdi], rsp
+  mov rsp, rsi
+  pop r15; pop r14; pop r13; pop r12; pop rbx; pop rbp
+  ret
+.section .rodata
+.balign 8
+.global isr_table
+isr_table:
+.macro ISRREF n
+  .quad isr\n
+.endm
+.set i, 0
+.rept 33
+  ISRREF %i
+  .set i, i+1
+.endr
+  .quad isr_ignore
+.text
+"#, trap = sym trap, sys = sym crate::sys::syscall);
+
+unsafe extern "C" {
+    pub fn trap_return();
+    fn syscall_entry();
+    pub fn switch_stack(save: *mut u64, to: u64);
+    static isr_table: [u64; 34];
+}
+#[unsafe(no_mangle)] static mut USER_RSP: u64 = 0;
+#[unsafe(no_mangle)] static mut KSTACK: u64 = 0;
+
+#[repr(C, packed)]
+struct Tss { _0: u32, rsp: [u64; 3], _1: u64, ist: [u64; 7], _2: u64, _3: u16, iomap: u16 }
+static TSS: Global<Tss> = Global::new(Tss { _0: 0, rsp: [0; 3], _1: 0, ist: [0; 7], _2: 0, _3: 0, iomap: 104 });
+static GDT: Global<[u64; 7]> = Global::new([0, 0x00AF_9A00_0000_FFFF, 0x00CF_9200_0000_FFFF,
+    0x00CF_F200_0000_FFFF, 0x00AF_FA00_0000_FFFF, 0, 0]);
+static IDT: Global<[[u64; 2]; 256]> = Global::new([[0; 2]; 256]);
+#[repr(align(16))] struct Stack(#[allow(dead_code)] [u8; 16384]);
+static FAULT_STACK: Global<Stack> = Global::new(Stack([0; 16384]));
+
+pub fn set_kernel_stack(top: u64) { unsafe { KSTACK = top; } TSS.get().rsp[0] = top; }
+
+pub fn rdmsr(n: u32) -> u64 { let (a, d): (u32, u32); unsafe { asm!("rdmsr", in("ecx") n, out("eax") a, out("edx") d) }; (d as u64) << 32 | a as u64 }
+pub fn wrmsr(n: u32, v: u64) { unsafe { asm!("wrmsr", in("ecx") n, in("eax") v as u32, in("edx") (v >> 32) as u32) } }
+pub fn inb(p: u16) -> u8 { let v; unsafe { asm!("in al, dx", in("dx") p, out("al") v) }; v }
+pub fn outb(p: u16, v: u8) { unsafe { asm!("out dx, al", in("dx") p, in("al") v) } }
+pub fn outw(p: u16, v: u16) { unsafe { asm!("out dx, ax", in("dx") p, in("ax") v) } }
+pub fn rdtsc() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
+pub fn load_cr3(p: u64) { unsafe { asm!("mov cr3, {}", in(reg) p) } }
+pub fn read_cr3() -> u64 { let v; unsafe { asm!("mov {}, cr3", out(reg) v) }; v }
+pub fn read_cr2() -> u64 { let v; unsafe { asm!("mov {}, cr2", out(reg) v) }; v }
+pub fn invlpg(a: u64) { unsafe { asm!("invlpg [{}]", in(reg) a) } }
+pub fn halt_forever() -> ! { loop { unsafe { asm!("cli", "hlt") } } }
+/// Sleep until the next tick. The only place interrupts are ever on inside the kernel.
+pub fn idle() { unsafe { asm!("sti", "hlt", "cli") } }
+
+static CLOCK: Global<(u64, u64)> = Global::new((1, 0)); // ticks per second, start value
+pub fn now_ns() -> u64 { let (hz, t0) = *CLOCK.get(); ((rdtsc() - t0) as u128 * 1_000_000_000 / hz as u128) as u64 }
+
+pub fn init(tsc_hz: u64) {
+    *CLOCK.get() = (tsc_hz.max(1), rdtsc());
+    let tss = TSS.get();
+    tss.ist[0] = FAULT_STACK.get() as *const _ as u64 + 16384;
+    let t = tss as *const _ as u64;
+    let g = GDT.get();
+    g[5] = 103 | (t & 0xFF_FFFF) << 16 | 0x89 << 40 | (t >> 24 & 0xFF) << 56;
+    g[6] = t >> 32;
+    let idt = IDT.get();
+    for (v, e) in idt.iter_mut().enumerate() {
+        let h = unsafe { isr_table[if v < 33 { v } else { 33 }] };
+        let ist = if v == 8 || v == 2 { 1 } else { 0 };
+        let dpl = if v == 3 || v == 4 { 3 } else { 0 };
+        *e = [h & 0xFFFF | 0x08 << 16 | ist << 32 | (0x8E | dpl << 5) << 40 | (h >> 16 & 0xFFFF) << 48, h >> 32];
+    }
+    unsafe {
+        let gp: [u16; 5] = dtr(55, g.as_ptr() as u64);
+        let ip: [u16; 5] = dtr(4095, idt.as_ptr() as u64);
+        asm!("lgdt [{g}]", "lidt [{i}]", "push 0x08", "lea {t}, [rip + 2f]", "push {t}", "retfq", "2:",
+            "mov ax, 0x10", "mov ds, ax", "mov es, ax", "mov ss, ax", "xor eax, eax", "mov fs, ax", "mov gs, ax",
+            "mov ax, 0x28", "ltr ax", g = in(reg) &gp, i = in(reg) &ip, t = out(reg) _, out("rax") _);
+        // SSE on, FXSAVE on, XSAVE deliberately off: programs then stick to registers we save.
+        asm!("mov rax, cr0", "and eax, 0xFFFFFFF3", "or eax, 0x10022", "mov cr0, rax",
+             "mov rax, cr4", "or eax, 0x600", "and eax, 0xFFFAFFFF", "mov cr4, rax", out("rax") _);
+        let smep = core::arch::x86_64::__cpuid_count(7, 0).ebx & 1 << 7 != 0;
+        if smep { asm!("mov rax, cr4", "or eax, 0x100000", "mov cr4, rax", out("rax") _); }
+    }
+    wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
+    wrmsr(0xC000_0081, 0x08 << 32 | 0x10 << 48);
+    wrmsr(0xC000_0082, syscall_entry as *const () as u64);
+    wrmsr(0xC000_0084, 0x40700);
+    // Slot 4 of the memory-type table becomes write-combining, for the screen.
+    wrmsr(0x277, rdmsr(0x277) & !(0xFF << 32) | 1 << 32);
+    outb(0x21, 0xFF);
+    outb(0xA1, 0xFF);
+    // Tick timer: measured against the clock, then set to 1000 per second.
+    let base = rdmsr(0x1B);
+    wrmsr(0x1B, base | 0x800);
+    lapic(0xF0, 0x1FF);
+    lapic(0x3E0, 3);
+    lapic(0x320, 1 << 16);
+    lapic(0x380, u32::MAX);
+    let t = now_ns();
+    while now_ns() - t < 10_000_000 {}
+    let per_ms = (u32::MAX - lapic_read(0x390)) / 10;
+    lapic(0x320, 32 | 1 << 17);
+    lapic(0x380, per_ms.max(100));
+}
+fn dtr(limit: u16, base: u64) -> [u16; 5] { [limit, base as u16, (base >> 16) as u16, (base >> 32) as u16, (base >> 48) as u16] }
+fn lapic(reg: u32, v: u32) {
+    let b = rdmsr(0x1B);
+    if b & 0x400 != 0 { wrmsr(0x800 + (reg >> 4), v as u64) }
+    else { unsafe { (mem::p2v(b & 0xF_FFFF_F000) as usize as *mut u32).byte_add(reg as usize).write_volatile(v) } }
+}
+fn lapic_read(reg: u32) -> u32 {
+    let b = rdmsr(0x1B);
+    if b & 0x400 != 0 { rdmsr(0x800 + (reg >> 4)) as u32 }
+    else { unsafe { (mem::p2v(b & 0xF_FFFF_F000) as usize as *mut u32).byte_add(reg as usize).read_volatile() } }
+}
+
+extern "C" fn trap(f: &mut Frame) {
+    let user = f.cs & 3 == 3;
+    if f.vec == 32 {
+        lapic(0xB0, 0);
+        crate::ps2::poll();
+        if user && task::slice_over() { task::yield_now(false); }
+        if user { task::cur().space().borrow().show_time(); }
+    } else if f.vec == 14 && user && mem::user_fault(read_cr2(), f.err & 2 != 0, f.err & 16 != 0) {
+        return;
+    } else if user {
+        let (sig, what) = match f.vec {
+            0 | 16 | 19 => (8, "did an impossible calculation"),
+            3 | 1 => (5, "hit a debugging stop"),
+            6 => (4, "used an instruction this computer doesn't have"),
+            14 => (11, "touched memory that isn't its own"),
+            _ => (11, "did something it isn't allowed to"),
+        };
+        task::fault(f, sig, what);
+    } else {
+        let cr2 = read_cr2();
+        panic!("trap {} err {:#x} at {:#x} addr {:#x} rsp {:#x}", f.vec, f.err, f.rip, cr2, f.rsp);
+    }
+    if user { crate::sys::leave(f); }
+}

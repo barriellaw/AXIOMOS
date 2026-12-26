@@ -1,0 +1,103 @@
+//! The AXIOM kernel.
+#![no_std]
+#![no_main]
+extern crate alloc;
+mod arch;
+#[path = "../../bootinfo.rs"]
+mod bootinfo;
+mod desktop;
+mod exec;
+mod fs;
+mod gfx;
+mod mem;
+mod ps2;
+mod sys;
+mod task;
+mod term;
+mod tty;
+use alloc::{string::ToString, vec, vec::Vec};
+use arch::Global;
+use bootinfo::*;
+
+core::arch::global_asm!(".global _start", "_start:", "lea rsp, [rip + BOOT_STACK + 65536]", "xor ebp, ebp", "call {m}", m = sym start);
+#[repr(align(16))] struct Boot(#[allow(dead_code)] [u8; 65536]);
+#[unsafe(no_mangle)] static mut BOOT_STACK: Boot = Boot([0; 65536]);
+static INFO: Global<Option<BootInfo>> = Global::new(None);
+static PANICKED: Global<bool> = Global::new(false);
+static SCRIPTED: Global<bool> = Global::new(false);
+static QEMU: Global<bool> = Global::new(false);
+
+/// Settings the virtual computer passes in (used by the tests to run a script).
+fn setting(name: &str) -> Option<Vec<u8>> {
+    let sel = |n: u16| arch::outw(0x510, n);
+    let rd = || arch::inb(0x511);
+    sel(0);
+    if [rd(), rd(), rd(), rd()] != *b"QEMU" { return None; }
+    *QEMU.get() = true;
+    sel(0x19);
+    let n = u32::from_be_bytes([rd(), rd(), rd(), rd()]);
+    for _ in 0..n.min(512) {
+        let size = u32::from_be_bytes([rd(), rd(), rd(), rd()]);
+        let id = u16::from_be_bytes([rd(), rd()]);
+        (rd(), rd());
+        let raw: Vec<u8> = (0..56).map(|_| rd()).collect();
+        if raw.split(|b| *b == 0).next() == Some(name.as_bytes()) { sel(id); return Some((0..size).map(|_| rd()).collect()); }
+    }
+    None
+}
+
+extern "C" fn start(b: *const BootInfo) -> ! {
+    let b = unsafe { *b };
+    arch::init(b.tsc_hz);
+    // The information block sits in the loader's memory: reach everything through the
+    // kernel's own view from here on, because the loader's low mapping goes away.
+    let screen = mem::init(&b);
+    *INFO.get() = Some(b);
+    let files = unsafe { core::slice::from_raw_parts(mem::p2v(b.files) as *const BootFile, b.file_count as usize) };
+    fs::init(b.epoch, files.iter().map(|f| unsafe {
+        let s = |p: u64, n: u64| if n == 0 { &[][..] } else { core::slice::from_raw_parts(mem::p2v(p), n as usize) };
+        (core::str::from_utf8(s(f.path, f.path_len)).unwrap_or("/lost"), s(f.data, f.len))
+    }));
+    ps2::init();
+    log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
+    desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
+    let mut script = None;
+    if let Some(s) = setting("opt/axiom/script") {
+        *SCRIPTED.get() = true;
+        fs::put("/tmp/script", s);
+        let t = tty::Tty::new(tty::Screen::Serial, 80, 25);
+        match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log!("[axiom] script: {e}"); power(false); } }
+    } else { desktop::welcome(); }
+    loop {
+        desktop::tick();
+        let busy = task::run_all();
+        if let Some((p, t)) = &script {
+            while let Some(c) = tty::serial_read() { t.input(&[c]); }
+            if let Some(s) = p.exited.get() { log!("[axiom] script finished with {}", s >> 8); power(false); }
+        }
+        if !busy { arch::idle(); }
+    }
+}
+
+/// Turns the computer off, or restarts it, through its firmware.
+pub fn power(restart: bool) -> ! {
+    if *QEMU.get() && !restart { arch::outw(0x604, 0x2000); }
+    let b = INFO.get().unwrap();
+    arch::load_cr3(b.boot_cr3);
+    unsafe {
+        let rt = *((b.system_table + 88) as *const u64);
+        let f: extern "efiapi" fn(u32, usize, usize, usize) = core::mem::transmute(*((rt + 104) as *const usize));
+        f(if restart { 0 } else { 2 }, 0, 0, 0);
+    }
+    arch::halt_forever()
+}
+
+#[panic_handler]
+fn panic(i: &core::panic::PanicInfo) -> ! {
+    log!("[axiom] KERNEL PANIC: {i}");
+    // A second panic while reporting the first must not start all over again.
+    if core::mem::replace(PANICKED.get(), true) { arch::halt_forever(); }
+    if *SCRIPTED.get() { arch::outw(0x604, 0x2000); }
+    desktop::panic_screen(&i.to_string());
+    arch::halt_forever()
+}

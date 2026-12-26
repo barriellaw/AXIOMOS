@@ -1,1 +1,6 @@
 /.remember
+/target
+/system/*/target
+/system/*/*/target
+/agent-session.jsonl
+/build-activity.log

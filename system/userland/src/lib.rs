@@ -1,0 +1,46 @@
+//! Shared by AXIOM's programs: talking to the kernel directly, and the console's modes.
+use std::arch::asm;
+
+pub fn syscall(n: u64, a: [u64; 6]) -> i64 {
+    let r;
+    unsafe { asm!("syscall", inlateout("rax") n as i64 => r, in("rdi") a[0], in("rsi") a[1], in("rdx") a[2], in("r10") a[3], in("r8") a[4], in("r9") a[5], lateout("rcx") _, lateout("r11") _) };
+    r
+}
+pub const WIN_CREATE: u64 = 0xA000;
+pub const WIN_SIZE: u64 = 0xA009;
+pub const TIME_PAGE: u64 = 0xA00A;
+pub const WIN_PAINT: u64 = 0xA001;
+pub const WIN_EVENT: u64 = 0xA002;
+pub const WIN_CLOSE: u64 = 0xA003;
+pub const WIN_TITLE: u64 = 0xA004;
+pub const EXPLAIN: u64 = 0xA005;
+pub const POWER: u64 = 0xA006;
+pub const MESSAGE: u64 = 0xA007;
+pub const SCREEN: u64 = 0xA008;
+
+pub fn cstr(s: &str) -> Vec<u8> { s.bytes().filter(|b| *b != 0).chain([0]).collect() }
+/// Why AXIOM can't run a file, or nothing if it can.
+pub fn explain(path: &str) -> Option<String> {
+    let (p, mut b) = (cstr(path), vec![0u8; 600]);
+    let n = syscall(EXPLAIN, [p.as_ptr() as u64, b.as_mut_ptr() as u64, 600, 0, 0, 0]);
+    (n > 0).then(|| String::from_utf8_lossy(&b[..n as usize]).into_owned())
+}
+pub fn message(title: &str, text: &str) -> bool { syscall(MESSAGE, [cstr(title).as_ptr() as u64, cstr(text).as_ptr() as u64, 0, 0, 0, 0]) == 0 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Termios { pub i: u32, pub o: u32, pub c: u32, pub l: u32, pub line: u8, pub cc: [u8; 19] }
+pub fn console_mode() -> Option<Termios> { let mut t = Termios::default(); (syscall(16, [0, 0x5401, &mut t as *mut _ as u64, 0, 0, 0]) == 0).then_some(t) }
+pub fn set_console(t: &Termios) { syscall(16, [0, 0x5402, t as *const _ as u64, 0, 0, 0]); }
+/// Keys arrive one at a time, unechoed. Returns the previous mode.
+pub fn raw_console(signals: bool) -> Option<Termios> {
+    let old = console_mode()?;
+    let mut t = old;
+    t.l &= !(2 | 8 | if signals { 0 } else { 1 });
+    t.i &= !0x100;
+    t.cc[6] = 1;
+    t.cc[5] = 0;
+    set_console(&t);
+    Some(old)
+}
+pub fn console_size() -> (u16, u16) { let mut w = [0u16; 4]; if syscall(16, [1, 0x5413, w.as_mut_ptr() as u64, 0, 0, 0]) == 0 && w[1] > 0 { (w[1], w[0]) } else { (80, 25) } }

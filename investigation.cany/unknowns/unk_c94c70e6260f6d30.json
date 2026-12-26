@@ -1,0 +1,14 @@
+{
+  "id": "unk_c94c70e6260f6d30",
+  "revision": 2,
+  "question": "Does AXIOM start on a real PC, not just a virtual one? USB keyboards and mice need a driver this version doesn't have.",
+  "severity": "medium",
+  "domain": "general",
+  "status": "resolved",
+  "probes": [
+    "Start a real PC from a USB stick holding the AXIOM image"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "The person answered: for now AXIOM only needs to start in a virtual computer. Real PCs stay untested."
+}

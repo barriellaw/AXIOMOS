@@ -1,0 +1,748 @@
+//! System calls: the Linux interface, so unmodified Linux programs work, plus a few of
+//! AXIOM's own (0xA000 and up) for windows on the desktop.
+use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
+use core::cell::{Cell, RefCell};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, task::{self, Action, Fd, cur}};
+
+type Res = Result<u64, i32>;
+const RESTART: i32 = 512;
+const AT_CWD: i32 = -100;
+
+pub fn explain(n: i32) -> &'static str {
+    match n { 2 => "There is no file with that name.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
+        13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 28 => "There isn't enough space left.", _ => "The program couldn't be started." }
+}
+
+pub extern "C" fn syscall(f: &mut Frame) {
+    let n = f.rax;
+    let r = call(n, [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9], f);
+    if n == 15 && r.is_ok() { leave(f); return; } // return from a signal: registers are already in place
+    match r {
+        Ok(v) => f.rax = v,
+        Err(RESTART | 4) if cur().killed.get().is_none() => {
+            // Interrupted. Start again afterwards if no handler minds.
+            let t = cur();
+            let d = t.deliverable();
+            let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
+            let restartable = matches!(n, 0 | 1 | 19 | 20 | 61 | 202 | 247);
+            if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; } else { f.rax = -4i64 as u64; }
+        }
+        Err(e) => f.rax = -(e as i64) as u64,
+    }
+    leave(f);
+}
+
+/// Every return to a program passes here: end it or deliver its signals first.
+pub fn leave(f: &mut Frame) {
+    loop {
+        if let Some(s) = cur().killed.get() { task::exit_thread(s); }
+        let t = cur();
+        let d = t.deliverable();
+        if d == 0 {
+            if let Some(m) = t.saved_mask.take() { t.mask.set(m); }
+            return;
+        }
+        let sig = d.trailing_zeros() + 1;
+        let bit = 1u64 << (sig - 1);
+        t.pending.set(t.pending.get() & !bit);
+        t.proc.pending.set(t.proc.pending.get() & !bit);
+        let a = t.proc.actions.borrow()[sig as usize];
+        if a.handler <= 1 { if sig != 19 { task::exit_all(sig as i32); } continue; }
+        if deliver(f, sig as u64, a).is_err() { task::exit_all(11); continue; }
+        return;
+    }
+}
+fn deliver(f: &mut Frame, sig: u64, a: Action) -> Result<(), i32> {
+    let t = cur();
+    if a.handler >= mem::USER_TOP { return Err(14); }
+    let (alt, size) = t.altstack.get();
+    let on_alt = size != 0 && f.rsp > alt && f.rsp <= alt + size;
+    let mut sp = if a.flags & 0x0800_0000 != 0 && size != 0 && !on_alt { alt + size } else { f.rsp - 128 };
+    sp = (sp - 512) & !63;
+    let fp = sp;
+    t.save_fx();
+    user_mut(fp, 512)?.copy_from_slice(&t.fx()[..]);
+    sp -= 128;
+    let info = sp;
+    let m = user_mut(info, 128)?;
+    m.fill(0);
+    m[0] = sig as u8;
+    if f.vec == 14 { m[8] = 1; m[16..24].copy_from_slice(&arch::read_cr2().to_le_bytes()); }
+    sp -= 304;
+    let uc = sp;
+    let mask = t.saved_mask.take().unwrap_or(t.mask.get());
+    let words: [u64; 38] = [0, 0, alt, if size == 0 { 2 } else { on_alt as u64 }, size,
+        f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14, f.r15, f.rdi, f.rsi, f.rbp, f.rbx, f.rdx, f.rax, f.rcx, f.rsp, f.rip, f.rflags,
+        f.cs | UDS << 48, f.err, f.vec, mask, if f.vec == 14 { arch::read_cr2() } else { 0 }, fp, 0, 0, 0, 0, 0, 0, 0, 0, mask];
+    put(uc, words)?;
+    sp -= 8;
+    put(sp, a.restorer)?;
+    if a.flags & 0x4000_0000 == 0 { t.mask.set(t.mask.get() | 1 << (sig - 1)); }
+    t.mask.set(t.mask.get() | a.mask);
+    if a.flags & 0x8000_0000 != 0 { t.proc.actions.borrow_mut()[sig as usize] = Action::default(); }
+    (f.rdi, f.rsi, f.rdx, f.rax, f.rip, f.rsp) = (sig, info, uc, 0, a.handler, sp);
+    f.rflags &= !0x400;
+    Ok(())
+}
+fn sigreturn(f: &mut Frame) -> Res {
+    let t = cur();
+    let w: [u64; 38] = get(f.rsp)?;
+    if w[21] >= mem::USER_TOP { return Err(14); }
+    if w[28] != 0 {
+        t.fx().copy_from_slice(user(w[28], 512)?);
+        t.fx()[26..28].fill(0); // reserved control bits must stay clear
+        t.load_fx();
+    }
+    [f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14, f.r15, f.rdi, f.rsi, f.rbp, f.rbx, f.rdx, f.rax, f.rcx, f.rsp, f.rip] = w[5..22].try_into().unwrap();
+    f.rflags = w[22] & 0xCD5 | 0x202;
+    t.mask.set(w[37]);
+    Ok(0)
+}
+
+fn file(fd: u64) -> Result<OpenRef, i32> { cur().files().borrow().get(fd as u32 as usize).and_then(|f| f.as_ref()).map(|f| f.file.clone()).ok_or(9) }
+fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
+    let files = cur().files();
+    let mut v = files.borrow_mut();
+    let i = (min..v.len()).find(|i| v[*i].is_none()).unwrap_or(v.len().max(min));
+    if i >= 1024 { return Err(24); }
+    if v.len() <= i { v.resize(i + 1, None); }
+    v[i] = Some(Fd { file, cloexec });
+    Ok(i as u64)
+}
+fn text(a: u64) -> Result<String, i32> { Ok(String::from_utf8_lossy(&mem::cstr(a)?).into_owned()) }
+fn path_at(dir: u64, p: &str) -> Result<String, i32> {
+    if p.is_empty() { return Err(2); }
+    if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
+    Ok(fs::normalize(&file(dir)?.path, p))
+}
+fn open(path: &str, flags: u32, mode: u32) -> Res {
+    if let Some(n) = path.strip_prefix("/proc/self/fd/").or(path.strip_prefix("/dev/fd/")).and_then(|n| n.parse().ok()) { return add_fd(file(n)?, flags & 0o2000000 != 0, 0); }
+    let (mut node, mut real) = match fs::resolve(path, flags & 0o400000 == 0) {
+        Ok(_) if flags & 0o300 == 0o300 => return Err(17),
+        Ok(x) => x,
+        Err(2) if flags & 0o100 != 0 => {
+            // Creating through a dangling link creates its target.
+            let n = Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().proc.umask.get());
+            fs::create(path, n)?; fs::resolve(path, true)?
+        }
+        Err(e) => return Err(e),
+    };
+    if node.is_dir() && flags & 3 != 0 { return Err(21); }
+    if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
+    if matches!(*node.kind.borrow(), Kind::Link(_)) && flags & 0o10000000 == 0 { return Err(40); }
+    if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
+    let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
+    let what = match dev {
+        Some(Dev::Tty) => What::Tty(cur().proc.tty.borrow().clone().ok_or(6)?),
+        Some(d) => What::Dev(d),
+        None => What::Node(core::mem::replace(&mut node, fs::root())),
+    };
+    add_fd(Rc::new(Open { what, path: core::mem::take(&mut real), off: Cell::new(0), flags: Cell::new(flags & !0o1700) }), flags & 0o2000000 != 0, 0)
+}
+
+struct Meta { ino: u64, mode: u32, size: u64, mtime: u64, rdev: u64 }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), size: n.len(), mtime: n.mtime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta_open(o: &OpenRef) -> Meta {
+    let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, size: 0, mtime: 0, rdev };
+    match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), _ => special(0o010600, 0) }
+}
+fn put_stat(a: u64, m: Meta) -> Res {
+    let mut s = [0u64; 18];
+    (s[0], s[1], s[2]) = (1, m.ino, 1);
+    s[3] = m.mode as u64;
+    (s[5], s[6], s[7], s[8]) = (m.rdev, m.size, 4096, m.size.div_ceil(512));
+    (s[9], s[11], s[13]) = (m.mtime, m.mtime, m.mtime);
+    put(a, s)?;
+    Ok(0)
+}
+fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
+    let p = if p == 0 { String::new() } else { text(p)? };
+    if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().proc.cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
+    let p = path_at(dir, &p)?;
+    // An open pipe or console seen through its number has no name to look up.
+    if flags & 0x100 == 0 && let Some(o) = p.strip_prefix("/dev/fd/").or(p.strip_prefix("/proc/self/fd/")).and_then(|n| n.parse().ok()).and_then(|n| file(n).ok()) { return Ok(meta_open(&o)); }
+    Ok(meta(&fs::resolve(&p, flags & 0x100 == 0)?.0))
+}
+fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
+    let What::Node(n) = &o.what else { return Err(20) };
+    if !n.is_dir() { return Err(20); }
+    let out = user_mut(buf, len)?;
+    let mut list = Vec::from([(".".to_string(), n.clone()), ("..".to_string(), n.clone())]);
+    list.extend(n.list());
+    let mut p = 0;
+    let mut i = o.off.get();
+    for (name, e) in list.iter().skip(i as usize) {
+        let l = (19 + name.len() + 1 + 7) & !7;
+        if p + l > len { if p == 0 { return Err(22); } break; }
+        i += 1;
+        out[p..p + 8].copy_from_slice(&e.ino.to_le_bytes());
+        out[p + 8..p + 16].copy_from_slice(&i.to_le_bytes());
+        out[p + 16..p + 18].copy_from_slice(&(l as u16).to_le_bytes());
+        out[p + 18] = (e.full_mode() >> 12) as u8;
+        out[p + 19..p + l].fill(0);
+        out[p + 19..p + 19 + name.len()].copy_from_slice(name.as_bytes());
+        p += l;
+    }
+    o.off.set(i);
+    Ok(p as u64)
+}
+fn iovec(a: u64, n: u64) -> Result<Vec<(u64, usize)>, i32> {
+    if n > 1024 { return Err(22); }
+    (0..n).map(|i| get::<[u64; 2]>(a + i * 16).map(|v| (v[0], v[1] as usize))).collect()
+}
+fn writev(o: &OpenRef, a: u64, n: u64) -> Res {
+    let mut t = 0;
+    for (b, l) in iovec(a, n)? {
+        if l == 0 { continue; }
+        match o.write(None, user(b, l)?) { Ok(w) => { t += w as u64; if w < l { break; } } Err(e) => { if t == 0 { return Err(e); } break; } }
+    }
+    Ok(t)
+}
+fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res { Ok(o.read(at, user_mut(buf, len.min(1 << 30) as usize)?)? as u64) }
+
+fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
+    if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
+    if let (What::PipeR(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
+    let What::Tty(t) = &o.what else { return Err(25) };
+    match req {
+        0x5401 => { put(a, t.flags.get())?; user_mut(a + 16, 1)?[0] = 0; user_mut(a + 17, 19)?.copy_from_slice(&t.cc.get()); }
+        0x5402..=0x5404 => { t.flags.set(get(a)?); t.cc.set(get(a + 17)?); if req == 0x5404 { t.flush(); } }
+        0x5413 => { let (r, c) = t.size.get(); put(a, [r, c, c * 9, r * 18])?; }
+        0x5414 => {}
+        0x540F => put(a, t.pgrp.get())?,
+        0x5410 => t.pgrp.set(get(a)?),
+        0x5429 => put(a, cur().proc.sid.get())?,
+        0x541B => put(a, t.pending() as u32)?,
+        0x540E | 0x5422 | 0x540B | 0x5409 | 0x540A => {}
+        _ => return Err(25),
+    }
+    Ok(0)
+}
+
+fn deadline(ts: u64) -> Result<Option<u64>, i32> {
+    if ts == 0 { return Ok(None); }
+    let [s, n]: [u64; 2] = get(ts)?;
+    if n >= 1_000_000_000 || s as i64 <= -1 { return Err(22); }
+    Ok(Some(arch::now_ns().saturating_add(s.saturating_mul(1_000_000_000)).saturating_add(n)))
+}
+fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
+    if n > 1024 { return Err(22); }
+    loop {
+        let mut hits = 0;
+        for i in 0..n {
+            let (fd, ev): (i32, u16) = (get(a + i * 8)?, get(a + i * 8 + 4)?);
+            let mut r = 0u16;
+            if fd >= 0 {
+                match file(fd as u64) {
+                    Ok(o) => { if o.readable() { r |= ev & 0x41; } if o.writable() { r |= ev & 0x104; } if o.hung_up() { r |= 0x10; } }
+                    Err(_) => r = 0x20,
+                }
+            }
+            put(a + i * 8 + 6, r)?;
+            hits += (r != 0) as u64;
+        }
+        if hits > 0 || until.is_some_and(|u| arch::now_ns() >= u) { return Ok(hits); }
+        task::block()?;
+    }
+}
+fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
+    if n > 1024 { return Err(22); }
+    let words = n.div_ceil(64) as usize;
+    let load = |a: u64| -> Result<Vec<u64>, i32> { (0..words).map(|i| if a == 0 { Ok(0) } else { get(a + i as u64 * 8) }).collect() };
+    let want = [load(sets[0])?, load(sets[1])?];
+    loop {
+        let mut out = [alloc::vec![0u64; words], alloc::vec![0u64; words]];
+        let mut hits = 0;
+        for fd in 0..n as usize {
+            for k in 0..2 {
+                if want[k][fd / 64] >> (fd % 64) & 1 == 0 { continue; }
+                let o = file(fd as u64)?;
+                if if k == 0 { o.readable() } else { o.writable() } { out[k][fd / 64] |= 1 << (fd % 64); hits += 1; }
+            }
+        }
+        if hits > 0 || until.is_some_and(|u| arch::now_ns() >= u) {
+            for i in 0..words { for k in 0..3 { if sets[k] != 0 { put(sets[k] + i as u64 * 8, if k < 2 { out[k][i] } else { 0 })?; } } }
+            return Ok(hits);
+        }
+        task::block()?;
+    }
+}
+
+fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
+    if len == 0 || off % 4096 != 0 { return Err(22); }
+    if len > mem::USER_TOP { return Err(12); }
+    let len = mem::up(len);
+    let back = if flags & 0x20 != 0 { Back::Anon } else {
+        let o = file(fd)?;
+        // Shared, writable file mappings would silently lose changes, so say no.
+        if flags & 3 == 1 && prot & 2 != 0 { return Err(19); }
+        match &o.what { What::Node(n) if n.is_file() => Back::File { node: n.clone(), off, len: n.len().saturating_sub(off).min(len) }, What::Dev(Dev::Zero) => Back::Anon, _ => return Err(19) }
+    };
+    let sp = cur().space();
+    let mut s = sp.borrow_mut();
+    let fits = |at: u64| at % 4096 == 0 && at >= 0x10000 && at.checked_add(len).is_some_and(|e| e <= mem::USER_TOP);
+    let at = if flags & 0x10 != 0 { if !fits(a) { return Err(22); } a }
+        else if flags & 0x100000 != 0 { if !fits(a) { return Err(22); } if !s.is_free(a, a + len) { return Err(17); } a }
+        else if a != 0 && fits(mem::down(a)) && s.is_free(mem::down(a), mem::down(a) + len) { mem::down(a) }
+        else { s.gap(len).ok_or(12)? };
+    s.add(at, at + len, prot as u8 & (R | W | X), back);
+    Ok(at)
+}
+fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
+    if olen > mem::USER_TOP || nlen > mem::USER_TOP || old >= mem::USER_TOP { return Err(22); }
+    let (olen, nlen) = (mem::up(olen), mem::up(nlen));
+    if old % 4096 != 0 || nlen == 0 || old + olen > mem::USER_TOP { return Err(22); }
+    let sp = cur().space();
+    let mut s = sp.borrow_mut();
+    let r = s.find(old).cloned().ok_or(14)?;
+    if nlen <= olen { s.remove(old + nlen, old + olen); return Ok(old); }
+    if !matches!(r.back, Back::Anon) { return Err(22); }
+    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, Back::Anon); return Ok(old); }
+    if flags & 1 == 0 { return Err(12); }
+    let at = s.gap(nlen).ok_or(12)?;
+    s.add(at, at + nlen, r.prot, Back::Anon);
+    drop(s);
+    user_mut(at, olen as usize)?.copy_from_slice(user(old, olen as usize)?);
+    sp.borrow_mut().remove(old, old + olen);
+    Ok(at)
+}
+
+pub fn futex_wake(a: u64, n: u32) -> u64 {
+    let me = cur().space();
+    let mut k = 0;
+    for t in task::tasks().iter() { if k < n && t.futex.get() == a && Rc::ptr_eq(&t.space(), &me) { t.futex.set(0); k += 1; } }
+    k as u64
+}
+fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
+    match op & 0x7F {
+        0 | 9 => {
+            if get::<u32>(a)? != v { return Err(11); }
+            let until = if op & 0x7F == 9 && ts != 0 {
+                let [s, n]: [u64; 2] = get(ts)?;
+                let now = if op & 0x100 != 0 { fs::unix_ns() } else { arch::now_ns() };
+                Some(arch::now_ns() + (s * 1_000_000_000 + n).saturating_sub(now))
+            } else { deadline(ts)? };
+            let t = cur();
+            t.futex.set(a);
+            loop {
+                if t.futex.get() == 0 { return Ok(0); }
+                if until.is_some_and(|u| arch::now_ns() >= u) { t.futex.set(0); return Err(110); }
+                if let Err(e) = task::block() { t.futex.set(0); return Err(e); }
+            }
+        }
+        1 | 10 => Ok(futex_wake(a, v)),
+        3 | 4 => { // wake some, wake the rest too: allowed, they just check again
+            let _ = a2;
+            Ok(futex_wake(a, u32::MAX))
+        }
+        _ => Err(38),
+    }
+}
+
+fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
+    let t = cur();
+    if flags & 0x80000 != 0 && tls >= mem::USER_TOP { return Err(1); }
+    let mut nf = *f;
+    nf.rax = 0;
+    if stack != 0 { nf.rsp = stack; }
+    let thread = flags & 0x10000 != 0;
+    let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
+    let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
+    let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc)) };
+    let tid = if thread { task::new_pid() } else { proc.pid };
+    if flags & 0x100000 != 0 { put(ptid, tid)?; }
+    let n = task::add(tid, proc.clone(), space, files, nf);
+    n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
+    n.gs.set(t.gs.get());
+    n.mask.set(t.mask.get());
+    t.save_fx();
+    n.fx().copy_from_slice(&t.fx()[..]);
+    if flags & 0x200000 != 0 { n.clear_tid.set(ctid); }
+    if flags & 0x1000000 != 0 {
+        // Byte by byte, because it may cross into another page. An address that isn't the program's is skipped, as on Linux.
+        for (i, b) in tid.to_le_bytes().into_iter().enumerate() { if let Some(p) = n.space().borrow_mut().poke(ctid.wrapping_add(i as u64)) { unsafe { *p = b } } }
+    }
+    drop(n);
+    if flags & 0x4000 != 0 {
+        proc.parent_waits.set(true);
+        while proc.parent_waits.get() && t.killed.get().is_none() { task::yield_now(true); }
+    }
+    Ok(tid as u64)
+}
+fn wait4(pid: i32, status: u64, opts: u64) -> Res {
+    let me = cur().proc.pid;
+    loop {
+        let kids: Vec<_> = task::procs().into_iter().filter(|p| p.ppid.get() == me && match pid { -1 => true, 0 => p.pgid.get() == cur().proc.pgid.get(), n if n > 0 => p.pid == n, n => p.pgid.get() == -n }).collect();
+        if kids.is_empty() { return Err(10); }
+        if let Some(p) = kids.iter().find(|p| p.exited.get().is_some()) {
+            if status != 0 { put(status, p.exited.get().unwrap())?; }
+            task::reap(p.pid);
+            return Ok(p.pid as u64);
+        }
+        drop(kids);
+        if opts & 1 != 0 { return Ok(0); }
+        task::block()?;
+    }
+}
+fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
+    let list = |mut a: u64| -> Result<Vec<Vec<u8>>, i32> {
+        let mut v = Vec::new();
+        if a == 0 { return Ok(v); }
+        loop { let p: u64 = get(a)?; if p == 0 { return Ok(v); } v.push(mem::cstr(p)?); a += 8; if v.len() > 20000 { return Err(7); } }
+    };
+    exec::exec(path, list(av)?, list(ev)?, f).map(|_| f.rax).map_err(|e| e.0)
+}
+fn rename(from: &str, to: &str) -> Res {
+    let (n, _) = fs::resolve(from, false)?;
+    if n.is_dir() && format!("{to}/").starts_with(&format!("{from}/")) { return if from == to { Ok(0) } else { Err(22) }; }
+    let (td, tn) = fs::parent(to)?;
+    if let Some(old) = td.get(&tn) {
+        if Rc::ptr_eq(&old, &n) { return Ok(0); }
+        if old.is_dir() { if !n.is_dir() { return Err(21); } if !old.list().is_empty() { return Err(39); } } else if n.is_dir() { return Err(20); }
+    }
+    let (fd, fnm) = fs::parent(from)?;
+    fd.take(&fnm);
+    td.insert(&tn, n);
+    Ok(0)
+}
+fn unlink(path: &str, dir: bool) -> Res {
+    let (d, name) = fs::parent(path)?;
+    let n = d.get(&name).ok_or(2)?;
+    match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
+    d.take(&name);
+    Ok(0)
+}
+fn mkdir(p: &str, mode: u64) -> Res {
+    if fs::resolve(p, false).is_ok() { return Err(17); }
+    let d = Node::dir();
+    d.mode.set(mode as u32 & 0o777 & !cur().proc.umask.get());
+    fs::create(p, d)?;
+    Ok(0)
+}
+fn sleep_until(until: u64, rem: u64) -> Res {
+    while arch::now_ns() < until {
+        if let Err(e) = task::block() {
+            if rem != 0 { let l = until.saturating_sub(arch::now_ns()); put(rem, [l / 1_000_000_000, l % 1_000_000_000])?; }
+            return Err(e);
+        }
+    }
+    Ok(0)
+}
+fn clock(id: u64) -> u64 { match id { 0 | 5 => fs::unix_ns(), 2 | 3 => cur().proc.cpu_ns.get(), _ => arch::now_ns() } }
+fn split_ns(n: u64) -> [u64; 2] { [n / 1_000_000_000, n % 1_000_000_000] }
+
+fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
+    let t = cur();
+    let p = &t.proc;
+    let cwd = AT_CWD as u64;
+    let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &text(x)?) };
+    Ok(match n {
+        0 => read(&file(a[0])?, None, a[1], a[2])?,
+        1 => { let o = file(a[0])?; o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
+        2 => open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)?,
+        257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
+        85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,
+        3 => { let fs = t.files(); let old = fs.borrow_mut().get_mut(a[0] as u32 as usize).and_then(|x| x.take()); drop(old.ok_or(9)?); 0 }
+        436 => { let fs = t.files(); for (i, s) in fs.borrow_mut().iter_mut().enumerate() { if i as u64 >= a[0] && i as u64 <= a[1] { if a[2] & 4 != 0 { if let Some(s) = s { s.cloexec = true } } else { *s = None } } } 0 }
+        4 => put_stat(a[1], meta_at(cwd, a[0], 0)?)?,
+        5 => put_stat(a[1], meta_open(&file(a[0])?))?,
+        6 => put_stat(a[1], meta_at(cwd, a[0], 0x100)?)?,
+        262 => put_stat(a[2], meta_at(a[0], a[1], a[3])?)?,
+        332 => {
+            let m = meta_at(a[0], a[1], a[2])?;
+            let mut s = [0u32; 64];
+            (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, 1, m.mode);
+            (s[8], s[10], s[11], s[12]) = (m.ino as u32, m.size as u32, (m.size >> 32) as u32, m.size.div_ceil(512) as u32);
+            for i in [16, 20, 24, 28] { s[i] = m.mtime as u32; }
+            (s[32], s[33], s[35]) = ((m.rdev >> 8) as u32, (m.rdev & 0xFF) as u32, 1);
+            put(a[4], s)?;
+            0
+        }
+        7 => poll(a[0], a[1], if (a[2] as i32) < 0 { None } else { Some(arch::now_ns() + a[2] as u32 as u64 * 1_000_000) })?,
+        271 => { let d = deadline(a[2])?; if a[3] != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[3])?); } poll(a[0], a[1], d)? }
+        23 => { let d = if a[4] == 0 { None } else { let [s, u]: [u64; 2] = get(a[4])?; Some(arch::now_ns() + s * 1_000_000_000 + u * 1000) }; select(a[0], [a[1], a[2], a[3]], d)? }
+        270 => {
+            let d = deadline(a[4])?;
+            if a[5] != 0 { let m: u64 = get(a[5])?; if m != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(m)?); } }
+            select(a[0], [a[1], a[2], a[3]], d)?
+        }
+        8 => {
+            let o = file(a[0])?;
+            let What::Node(nd) = &o.what else { return if matches!(o.what, What::Dev(_)) { Ok(0) } else { Err(29) } };
+            let base = match a[2] { 0 => 0, 1 => o.off.get() as i64, 2 => nd.len() as i64, _ => return Err(22) };
+            let v = base.checked_add(a[1] as i64).filter(|v| *v >= 0).ok_or(22)?;
+            o.off.set(v as u64);
+            v as u64
+        }
+        9 => mmap(a[0], a[1], a[2], a[3], a[4], a[5])?,
+        10 => {
+            if a[0] % 4096 != 0 { return Err(22); }
+            let sp = t.space();
+            let ok = sp.borrow_mut().protect(a[0], a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
+            if ok { 0 } else { return Err(12) }
+        }
+        11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])).filter(|e| *e <= mem::USER_TOP).ok_or(22)?; t.space().borrow_mut().remove(a[0], e); 0 }
+        12 => {
+            let sp = t.space();
+            let mut s = sp.borrow_mut();
+            let (cur, want) = (s.brk, a[0]);
+            if want >= s.brk0 && want < s.brk0 + (16 << 30) && want <= exec::STACK {
+                let (o, n) = (mem::up(cur), mem::up(want));
+                if n > o { if !s.is_free(o, n) { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
+                s.brk = want;
+            }
+            s.brk
+        }
+        13 => {
+            if a[0] == 0 || a[0] > 64 { return Err(22); }
+            let old = p.actions.borrow()[a[0] as usize];
+            if a[2] != 0 { put(a[2], [old.handler, old.flags, old.restorer, old.mask])?; }
+            if a[1] != 0 {
+                if a[0] == 9 || a[0] == 19 { return Err(22); }
+                let [handler, flags, restorer, mask]: [u64; 4] = get(a[1])?;
+                p.actions.borrow_mut()[a[0] as usize] = Action { handler, flags, restorer, mask };
+            }
+            0
+        }
+        14 => {
+            let old = t.mask.get();
+            if a[1] != 0 { let s: u64 = get(a[1])?; t.mask.set(match a[0] { 0 => old | s, 1 => old & !s, 2 => s, _ => return Err(22) }); }
+            if a[2] != 0 { put(a[2], old)?; }
+            0
+        }
+        15 => sigreturn(f)?,
+        16 => ioctl(&file(a[0])?, a[1] & 0xFFFF_FFFF, a[2])?,
+        17 => read(&file(a[0])?, Some(a[3]), a[1], a[2])?,
+        18 => file(a[0])?.write(Some(a[3]), user(a[1], a[2] as usize)?)? as u64,
+        19 => {
+            let o = file(a[0])?;
+            let mut tot = 0;
+            for (b, l) in iovec(a[1], a[2])? {
+                if l == 0 { continue; }
+                if tot > 0 && !o.readable() { break; }
+                let r = read(&o, None, b, l as u64)?;
+                tot += r;
+                if r < l as u64 { break; }
+            }
+            tot
+        }
+        20 => writev(&file(a[0])?, a[1], a[2])?,
+        21 => { fs::lookup(&at(cwd, a[0])?)?; 0 }
+        269 | 439 => { fs::lookup(&at(a[0], a[1])?)?; 0 }
+        22 | 293 => {
+            let fl = if n == 293 { a[1] as u32 } else { 0 };
+            let (r, w) = fs::pipe(fl);
+            let c = fl & 0o2000000 != 0;
+            let fds = [add_fd(r, c, 0)? as u32, add_fd(w, c, 0)? as u32];
+            put(a[0], fds)?;
+            0
+        }
+        24 => { task::yield_now(false); 0 }
+        25 => mremap(a[0], a[1], a[2], a[3])?,
+        26 | 28 => { if n == 28 && a[2] == 4 { let e = a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP); t.space().borrow_mut().discard(mem::down(a[0]), e); } 0 }
+        32 => add_fd(file(a[0])?, false, 0)?,
+        33 | 292 => {
+            let o = file(a[0])?;
+            if a[0] == a[1] { return if n == 33 { Ok(a[1]) } else { Err(22) }; }
+            if a[1] >= 1024 { return Err(9); }
+            let fs = t.files();
+            let mut v = fs.borrow_mut();
+            let i = a[1] as usize;
+            if v.len() <= i { v.resize(i + 1, None); }
+            let old = v[i].replace(Fd { file: o, cloexec: n == 292 && a[2] & 0o2000000 != 0 });
+            drop(v);
+            drop(old);
+            a[1]
+        }
+        34 => { task::block()?; while task::block().is_ok() {} return Err(4) }
+        130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::block().is_ok() {} return Err(4) }
+        35 => { let d = deadline(a[0])?.ok_or(14)?; sleep_until(d, a[1])? }
+        230 => {
+            let [s, ns]: [u64; 2] = get(a[2])?;
+            let v = s.saturating_mul(1_000_000_000).saturating_add(ns);
+            let until = arch::now_ns().saturating_add(if a[1] & 1 != 0 { v.saturating_sub(clock(a[0])) } else { v });
+            sleep_until(until, if a[1] & 1 != 0 { 0 } else { a[3] })?
+        }
+        39 => p.pid as u64,
+        186 => t.tid as u64,
+        110 => p.ppid.get() as u64,
+        56 => clone(f, a[0], a[1], a[2], a[3], a[4])?,
+        57 => clone(f, 17, 0, 0, 0, 0)?,
+        58 => clone(f, 0x4111, 0, 0, 0, 0)?,
+        59 => do_exec(&at(cwd, a[0])?, a[1], a[2], f)?,
+        322 => do_exec(&at(a[0], a[1])?, a[2], a[3], f)?,
+        60 => { t.killed.set(Some((a[0] as i32 & 0xFF) << 8)); 0 }
+        231 => { task::exit_all((a[0] as i32 & 0xFF) << 8); 0 }
+        61 => wait4(a[0] as i32, a[1], a[2])?,
+        62 => {
+            let (id, sig) = (a[0] as i32, a[1] as i32);
+            if !(0..=64).contains(&sig) { return Err(22); }
+            match id {
+                i if i > 0 => { let q = task::proc(i).ok_or(3)?; task::signal_proc(&q, sig) }
+                0 => task::signal_group(p.pgid.get(), sig),
+                -1 => for q in task::procs() { if q.pid != p.pid { task::signal_proc(&q, sig); } },
+                i => task::signal_group(-i, sig),
+            }
+            0
+        }
+        200 | 234 => {
+            let (id, sig) = if n == 200 { (a[0], a[1]) } else { (a[1], a[2]) };
+            let q = task::tasks().iter().find(|q| q.tid as u64 == id).ok_or(3)?;
+            if sig > 64 { return Err(22); }
+            if sig > 0 { q.raise(sig as i32); }
+            0
+        }
+        63 => {
+            let mut u = [0u8; 390];
+            for (i, s) in ["Linux", "axiom", "6.1.0-axiom", "AXIOM OS 0.1", "x86_64", "(none)"].iter().enumerate() { u[i * 65..i * 65 + s.len()].copy_from_slice(s.as_bytes()); }
+            put(a[0], u)?;
+            0
+        }
+        72 => {
+            let o = file(a[0])?;
+            let fs = t.files();
+            match a[1] {
+                0 | 1030 => add_fd(o, a[1] == 1030, a[2] as usize)?,
+                1 => fs.borrow()[a[0] as usize].as_ref().unwrap().cloexec as u64,
+                2 => { fs.borrow_mut()[a[0] as usize].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
+                3 => o.flags.get() as u64,
+                4 => { let k = fs::NONBLOCK | fs::APPEND; o.flags.set(o.flags.get() & !k | a[2] as u32 & k); 0 }
+                5..=7 | 36..=38 => 0,
+                1031 | 1032 => 65536,
+                _ => return Err(22),
+            }
+        }
+        73 | 74 | 75 | 162 | 306 | 221 | 203 | 160 | 157 | 141 | 140 | 105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
+        76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }
+        77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; nd.truncate(a[1])?; 0 }
+        285 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if a[1] & 1 == 0 && a[2] + a[3] > nd.len() { nd.truncate(a[2] + a[3])?; } 0 }
+        217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
+        79 => { let c = p.cwd.borrow().clone(); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(c.as_bytes()); m[c.len()] = 0; c.len() as u64 + 1 }
+        80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }
+        81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *p.cwd.borrow_mut() = o.path.clone(); 0 }
+        82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?)?,
+        264 | 316 => { let (x, y) = (at(a[0], a[1])?, at(a[2], a[3])?); if n == 316 && a[4] & 1 != 0 && fs::resolve(&y, false).is_ok() { return Err(17); } rename(&x, &y)? }
+        83 => mkdir(&at(cwd, a[0])?, a[1])?,
+        258 => mkdir(&at(a[0], a[1])?, a[2])?,
+        84 => unlink(&at(cwd, a[0])?, true)?,
+        87 => unlink(&at(cwd, a[0])?, false)?,
+        263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,
+        86 | 265 => {
+            let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
+            if fs::resolve(&y, false).is_ok() { return Err(17); }
+            let nd = fs::resolve(&x, false)?.0;
+            if nd.is_dir() { return Err(1); }
+            fs::create(&y, nd)?; 0
+        }
+        88 | 266 => {
+            let (to, l) = if n == 88 { (text(a[0])?, at(cwd, a[1])?) } else { (text(a[0])?, at(a[1], a[2])?) };
+            if fs::resolve(&l, false).is_ok() { return Err(17); }
+            fs::create(&l, Node::new(Kind::Link(to), 0o777))?; 0
+        }
+        89 | 267 => {
+            let (pa, b, l) = if n == 89 { (at(cwd, a[0])?, a[1], a[2]) } else { (at(a[0], a[1])?, a[2], a[3]) };
+            let nd = fs::resolve(&pa, false)?.0;
+            let Kind::Link(s) = &*nd.kind.borrow() else { return Err(22) };
+            let k = s.len().min(l as usize);
+            user_mut(b, k)?.copy_from_slice(&s.as_bytes()[..k]);
+            k as u64
+        }
+        90 => { fs::lookup(&at(cwd, a[0])?)?.mode.set(a[1] as u32 & 0o7777); 0 }
+        91 => { if let What::Node(nd) = &file(a[0])?.what { nd.mode.set(a[1] as u32 & 0o7777); } 0 }
+        268 => { fs::lookup(&at(a[0], a[1])?)?.mode.set(a[2] as u32 & 0o7777); 0 }
+        92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; 0 }
+        93 => { file(a[0])?; 0 }
+        260 => 0,
+        95 => p.umask.replace(a[0] as u32 & 0o777) as u64,
+        96 => { if a[0] != 0 { let v = fs::unix_ns(); put(a[0], [v / 1_000_000_000, v % 1_000_000_000 / 1000])?; } 0 }
+        201 => { let v = fs::unix_ns() / 1_000_000_000; if a[0] != 0 { put(a[0], v)?; } v }
+        228 => { put(a[1], split_ns(clock(a[0])))?; 0 }
+        229 => { if a[1] != 0 { put(a[1], [0u64, 1])?; } 0 }
+        97 | 302 => {
+            let out = if n == 97 { a[1] } else { a[3] };
+            let which = if n == 97 { a[0] } else { a[1] };
+            if out != 0 { put(out, match which { 3 => [8 << 20, u64::MAX], 7 => [1024, 1024], _ => [u64::MAX, u64::MAX] })?; }
+            0
+        }
+        98 => { let c = p.cpu_ns.get() / 1000; let mut r = [0u64; 18]; (r[0], r[1]) = (c / 1_000_000, c % 1_000_000); put(a[1], r)?; 0 }
+        99 => {
+            let (free, total) = mem::usage();
+            put(a[0], [arch::now_ns() / 1_000_000_000, 0, 0, 0, total, free, 0, 0, 0, 0, task::procs().len() as u64, 0, 0, 1])?;
+            0
+        }
+        100 => { let c = p.cpu_ns.get() / 10_000_000; if a[0] != 0 { put(a[0], [c, 0, 0, 0])?; } arch::now_ns() / 10_000_000 }
+        102 | 104 | 107 | 108 => 0,
+        109 => { let q = if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }; q.pgid.set(if a[1] == 0 { q.pid } else { a[1] as i32 }); 0 }
+        111 => p.pgid.get() as u64,
+        121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
+        112 => { p.sid.set(p.pid); p.pgid.set(p.pid); p.pid as u64 }
+        124 => p.sid.get() as u64,
+        115 => 0,
+        118 | 120 => { for x in &a[..3] { put(*x, 0u32)?; } 0 }
+        131 => {
+            let (sp, sz) = t.altstack.get();
+            if a[1] != 0 { put(a[1], [sp, if sz == 0 { 2 } else { 0 }, sz])?; }
+            if a[0] != 0 { let v: [u64; 3] = get(a[0])?; t.altstack.set(if v[1] & 2 != 0 { (0, 0) } else { (v[0], v[2]) }); }
+            0
+        }
+        137 | 138 => {
+            let (free, total) = mem::usage();
+            put(a[1], [0x858458F6u64, 4096, total / 4096, free / 4096, free / 4096, 0, 0, 0, 255, 4096, 0, 0, 0, 0, 0])?;
+            0
+        }
+        158 => {
+            if a[0] < 0x2000 && a[1] >= mem::USER_TOP { return Err(1); }
+            match a[0] {
+                0x1002 => { t.fs.set(a[1]); t.set_bases(); }
+                0x1001 => { t.gs.set(a[1]); t.set_bases(); }
+                0x1003 => put(a[1], t.fs.get())?,
+                0x1004 => put(a[1], t.gs.get())?,
+                _ => return Err(22),
+            }
+            0
+        }
+        202 => futex(a[0], a[1], a[2] as u32, a[3], a[4])?,
+        204 => { if a[1] < 8 { return Err(22); } put(a[2], 1u64)?; 8 }
+        218 => { t.clear_tid.set(a[0]); t.tid as u64 }
+        273 => 0,
+        284 | 290 => { let fl = if n == 290 { a[1] as u32 } else { 0 }; add_fd(Rc::new(Open { what: What::Event(Cell::new(a[0])), path: "event".into(), off: Cell::new(0), flags: Cell::new(2 | fl & fs::NONBLOCK) }), fl & 0o2000000 != 0, 0)? }
+        318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
+        319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Own(Vec::new())), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
+        324 => return Err(38),
+        // Known, and politely declined: programs fall back to something else.
+        40 | 326 | 334 | 435 | 434 | 41 | 53 | 232 | 233 | 291 | 281 | 213 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 283 | 425 | 437 | 452 | 206 | 282 | 289 => return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }),
+
+        // ---- AXIOM's own ----
+        0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,
+        0xA001 => { let len = desktop::win_bytes(a[0])?; desktop::win_paint(a[0], user(a[1], len)?)?; 0 }
+        0xA009 => { desktop::win_size(a[0], a[1] as i32, a[2] as i32)?; 0 }
+        // Next event of any of this program's windows, waiting up to a[1] milliseconds.
+        0xA002 => {
+            let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));
+            loop {
+                if let Some(e) = desktop::win_event(p.pid) { put(a[0], e)?; return Ok(1); }
+                if arch::now_ns() >= until { return Ok(0); }
+                task::block()?;
+            }
+        },
+        0xA003 => { desktop::win_close(a[0]); 0 }
+        0xA004 => { desktop::win_title(a[0], &text(a[1])?); 0 }
+        // Why a file can't run, in words; empty when it can.
+        0xA005 => {
+            let path = at(cwd, a[0])?;
+            let s = match fs::lookup(&path) { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => nd.with(|b| exec::identify(&path, b)).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
+            let k = s.len().min(a[2] as usize);
+            user_mut(a[1], k)?.copy_from_slice(&s.as_bytes()[..k]);
+            k as u64
+        }
+        0xA006 => crate::power(a[0] == 1),
+        0xA007 => { desktop::message(&text(a[0])?, &text(a[1])?); 0 }
+        0xA008 => desktop::screen_size(),
+        0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
+        _ => { log!("[axiom] {} asked for unknown system call {n}", p.name()); return Err(38) }
+    })
+}
+impl mem::Space {
+    /// Kernel address of a byte in this (possibly not active) space, bringing it in if needed.
+    pub fn poke(&mut self, a: u64) -> Option<*mut u8> { if !self.fault(a, true, false) { return None; } self.lookup(a).map(|p| mem::p2v(p)) }
+}

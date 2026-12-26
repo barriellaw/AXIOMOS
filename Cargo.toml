@@ -1,0 +1,21 @@
+[package]
+name = "axiom-os"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "AXIOM OS: an operating system written from scratch in Rust"
+build = "build.rs"
+
+# This package is the workshop: it builds AXIOM's parts (system/), packs them into a
+# startable disk image and opens it in a virtual computer. The parts are compiled for
+# other targets, so they are not members of this workspace.
+[workspace]
+exclude = ["system"]
+
+[[bin]]
+name = "axiom-os"
+path = "src/main.rs"
+
+[lib]
+name = "axiom_host"
+path = "src/lib.rs"

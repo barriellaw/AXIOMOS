@@ -1,0 +1,14 @@
+{
+  "id": "unk_591540721dcfc19e",
+  "revision": 3,
+  "question": "How much of 'any program designed for any OS' can AXIOM run? Large apps, macOS and Android programs are not expected to run in this version.",
+  "severity": "high",
+  "domain": "general",
+  "status": "resolved",
+  "probes": [
+    "Run unmodified third-party programs of each kind inside AXIOM and record which work"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Measured by running unmodified programs inside AXIOM. Worked: Linux bash, perl, bc, jq, ripgrep, BusyBox; Windows ripgrep, esbuild (Go), rustup-init (help and version only), sleigh and decompile (C++, including a caught exception), lzfse, a name demangler, sqlite3-editor (help only), and Wine's cmd, findstr, fc, attrib, hostname, whoami, Notepad, Clock, Minesweeper. Did not work: python3 on Linux (AXIOM's disk gets a program's shared libraries but not its other support files, such as Python's standard library), signtool (needs MFC), Wine's WordPad (missing window parts) and Task Manager (exits with an error), pasting between programs, Wine's find (rejects its switch). DOS: only AXIOM's own two samples tried, one of them also as an .exe; no third-party DOS program was available. Refused with a reason: 32-bit Windows, ARM, macOS. Not supported: large apps, installers, networking, sound, Linux programs with windows, macOS, Android. The person's goal is everything except macOS and Android, so most of that goal is still ahead."
+}

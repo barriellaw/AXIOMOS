@@ -1,0 +1,51 @@
+{
+  "revision": 5,
+  "brief": {
+    "question": "Build AXIOM OS: a from-scratch operating system in Rust whose long-term goal is running programs made for any OS.",
+    "purpose": "The person's own project; no original to study.",
+    "targets": [],
+    "constraints": [
+      "Own kernel in Rust, not Linux (decided; person asked for from-scratch)",
+      "Earlier Linux-based plan stays in git history: not restored, not committed over",
+      "No claim of compatibility without a program that actually ran"
+    ],
+    "done_when": "AXIOM boots to a desktop and runs real Linux, Windows and DOS programs, with a plain message for what it can't run."
+  },
+  "plan": [
+    {
+      "title": "Start the computer into AXIOM's own Rust core",
+      "status": "done"
+    },
+    {
+      "title": "Run ordinary Linux programs",
+      "status": "done",
+      "why": "Terminal programs; bash, perl and BusyBox gave the same output as on this computer"
+    },
+    {
+      "title": "Run simple Windows programs",
+      "status": "done",
+      "why": "Real command-line tools plus Notepad, Clock and Minesweeper from Wine ran inside AXIOM"
+    },
+    {
+      "title": "Run old DOS programs",
+      "status": "done",
+      "why": "Only AXIOM's own two DOS samples were available to try"
+    },
+    {
+      "title": "Build the desktop: windows, terminal, files, launcher",
+      "status": "done"
+    },
+    {
+      "title": "Say clearly when a program can't run yet, and why",
+      "status": "done"
+    },
+    {
+      "title": "Test it all by starting AXIOM and looking at the screen",
+      "status": "done"
+    }
+  ],
+  "hypotheses": [],
+  "findings": [],
+  "handoff": "Where we are: AXIOM is an own x86-64 UEFI loader + kernel in Rust (system/loader, system/kernel), Linux system calls as the native interface, winrun (Windows PE -> own Win32) and dosrun (8086 model) as ordinary programs in system/userland. `cargo run` opens QEMU, `cargo test` boots AXIOM headless and uses it; rebuild_check passed 2026-12-26, again after the kernel hardening below.\nHardening done after a security review: program-supplied addresses are checked against mem::USER_TOP in clone (child tid, tls), signal handlers, exec (Elf::fits), mremap, brk; mem.rs also refuses the kernel half itself; fs.rs re-checks a waiting read/write buffer with mem::still; write_at refuses a wrapping position. Test a_hostile_program_cannot_reach_the_kernel runs the ignored test `attack` inside AXIOM; undoing nine of these checks (not the brk one) one at a time made it fail each time. This was not a full audit of every system call.\nNext, in order of value: files that survive power-off (the disk is only read at start; everything lives in RAM), networking, Linux programs with windows, 32-bit programs, vcruntime140/msvcp140 (__CxxFrameHandler3/4 in crt.rs are stubs; statically linked C++ exceptions work through seh.rs), sound.\nKnown gaps: selection, copy and open/save boxes missing in Windows text boxes; clipboard is per program; Wine find.exe and taskmgr.exe fail; no third-party DOS program tried yet; clock shows UTC; single processor, no AVX, no epoll.\nTraps: nested cargo needs RUSTC_BOOTSTRAP and build-std (build.rs does it); samples need /nodefaultlib; `export AXIOM_TRACE=1` prints Windows functions a program looked up in vain and exceptions raised. AXIOM's own syscalls are 0xA000-0xA00A. Any new system call that takes an address must go through mem::user/user_mut/get/put, and call mem::still after waiting. Never use `git add -A`: 31 old tracked documents were already missing from the folder before this work (still in git history) and the person hasn't decided about them. README.md and .gitignore were rewritten at old paths. The person wants decisions made for them, stated so they can change them.",
+  "updated": "2026-12-26T05:11:24Z"
+}

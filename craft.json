@@ -1,0 +1,54 @@
+{
+  "version": 7,
+  "name": "AXIOM OS",
+  "request": "AXIOM OS should be a from Rust scratch operating system. ask me any questions to build the OS. The goal is that any program designed for any OS should be able to work in AXIOM",
+  "target": {
+    "kind": "none"
+  },
+  "stack": "Rust + egui (eframe)",
+  "status": "ready",
+  "note": "Ready: all 2 checks pass.",
+  "created_ms": 1798257856875,
+  "updated_ms": 1798261898286,
+  "checks": [
+    {
+      "round": 1,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "`cargo build --quiet` passed.",
+      "artifacts": [],
+      "at_ms": 1798261889000
+    },
+    {
+      "round": 1,
+      "check": "own-tests",
+      "passed": true,
+      "similarity": null,
+      "note": "`cargo test --quiet` passed.",
+      "artifacts": [],
+      "at_ms": 1798261898257
+    }
+  ],
+  "agent_session": "73790e1e-b575-44d1-93ad-39f60b255510",
+  "agent_session_by": "claude-code",
+  "agent_session_deep": false,
+  "capture_deep": false,
+  "allowed_actions": [],
+  "last_reply": "I'll look at what's already in the folder and load the question tools first.Every tracked file has been deleted from the folder, but git still has them. I'll read them from history without restoring anything, because the deletion may have been deliberate.The saved plan says AXIOM sits on top of Linux with no kernel of its own, and today's request says the opposite. That decides everything else, so I'm asking about it first.Both routes work in principle; the Windows one only needs a linker flag. I'll confirm that, then get a second opinion on the design before writing the core.Next: files, the text console, running programs, and recognising each program's format.Understood: everything except macOS and Android is the goal. Now the part that recognises and starts programs, plus the system calls real Linux programs expect.Now the part you'll actually see: drawing, the terminal, keyboard and mouse, and the desktop.Now the desktop itself.Now the packaging that assembles everything into a startable disk. Then I'll compile the kernel for the first time.No errors on the first compile is suspicious, so I'll check it really built. I'll also look at the lettering.The lettering came out clean; I'll only loosen the spacing a little. Next is AXIOM's own command shell and a small Linux sample, then the first real start-up.One small fix, then the first real boot, using a quick test runner in a scratch folder.AXIOM's own kernel is running and catching its own crashes, less than a second after power-on. I'll make it stop at the first crash instead of looping, then find the cause.The core gets as far as the desktop. The virtual mouse interface was quietly overwriting two registers, so I'll mark them as clobbered.Now the main Windows system functions: files, memory, threads, console, processes and time.Now the C runtime functions most Windows programs lean on, plus basic windows, buttons and drawing for graphical ones.One error in two thousand lines. After fixing it I can try the real `rg.exe` through the translator right here, before putting it inside AXIOM.The DOS side compiles. Next I'll write the Windows samples and a small DOS program.The desktop came up right on its first look. The pointer is drawn wrong and the lettering is a bit tight, so I'll fix those, then try the windows.The only failure is in the test itself: AXIOM turned off so quickly that the test's mouse-release had nowhere to go. I'll make the test accept that, and run the test groups side by side.Everything passes. Next I'll check wider, by running every other real Windows and DOS program I can find on this computer, only inside the isolated virtual machine so nothing here can be touched.There's a good range of real programs here, including a bundler written in Go, Rust's installer, C++ tools, and Wine's Notepad, Clock and Minesweeper. I'm running them all inside AXIOM.Real C++, Rust and C programs already run. Several others stop only because one Windows function is missing, so I'll see how missing functions are handled and add the common ones.Most of these now work, C++ tools included. Next I'll add embedded text and dialog resources, message formatting and the last few start-up pieces, then try the programs that have windows.Now the Windows side of that: embedded resources, menus, dialog boxes, keyboard shortcuts, pictures and a proper text box.Rust's installer, C++ tools and most of the Windows utilities now run. I'll fix the last start-up gap for Go programs and prefer English texts, then look at the window programs.Real Minesweeper and Clock now open and draw inside AXIOM, and the bundler starts up. I'm filling in the last few functions that Notepad and the bundler ask for.Minesweeper is playable, menus included, and the bundler works from start to finish. I spotted wrong dates in the Windows folder listing, so I'll fix that and finish Notepad.Notepad works too. I'll correct the date sum, add a check for it to the sample program so it stays right, and confirm that real C++ errors go through the new exception handling.That tool reports those problems without raising an exception, so the new code is still untested. I'll send a malformed request to a C++ program that I know throws and catches one internally.Confirmed: a real C++ program threw an error inside AXIOM, caught it and answered correctly. Now I'll update the guide to match, then run the project's own build and full tests.The build, every test and the final check pass. I'm recording the results and getting a last review.Good catches. I'll test a DOS .exe, double-click a window program that fails, and press the buttons nobody has pressed yet.I decided: AXIOM is now a working operating system with its own kernel, written from scratch in Rust, and it opens to its own desktop in a virtual computer; its build and all its tests pass.\n\nIt runs many Linux and Windows terminal programs, and small Windows apps too: I typed in Notepad, played Minesweeper and opened Clock (the versions from Wine, a free Windows-compatibility project), but for DOS I could only try my own two small samples.\n\nMost of \"everything except macOS and Android\" is still ahead: big apps, installers, 32-bit programs, internet, sound and Linux programs with windows don't work yet, and AXIOM usually tells you why when something can't run.\n\n**Anything you save inside AXIOM is lost when you turn it off**, so a good next thing to ask is: \"Make AXIOM keep my files after it's turned off.\"\n\nYour earlier plan documents were already missing from the project folder before I started; they are still in its saved history, and I wrote a new introduction page where the old one was.Both files are mine, and both findings look real: a hostile program could write into the kernel's memory. I'll read the code around them and fix it.The review is right, and address checks like these need to hold everywhere. I'm looking at the neighbouring paths for the same mistake before fixing.One more way for a program to crash AXIOM is worth closing now. A read or write that waits keeps its buffer, and another thread could unmap that buffer in the meantime.Confirmed: `wait` is that spot. I'm fixing all of these now.It passes against the fixed kernel. That only means something if the test fails without the fixes, so I'll undo them one at a time in a scratch copy and check that each hole gets caught.All nine were caught, and most of them really did crash the unfixed kernel. Now the full test run on the real project.A security review of AXIOM found two real holes: a harmful or damaged program could have written into the core of the system and crashed or taken over the virtual computer. I fixed both, then found and closed several similar weak spots nearby.\n\nI also added a test that runs a deliberately hostile program inside AXIOM. AXIOM now refuses everything that program tries and keeps running, and when I undid the main fixes one at a time in a separate copy, the test caught it every time. The full build and all the other tests still pass, including the Linux, Windows, DOS and desktop ones.\n\nThis wasn't a complete security check of the whole system, so for now, only run programs you trust in AXIOM. Nothing changes in how you use it.",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false,
+  "app_in_root": true,
+  "start_files": [
+    ".git"
+  ],
+  "approvals": {
+    "web": "allow",
+    "commands": "allow",
+    "outside_files": "ask",
+    "publish": "ask",
+    "delete_outside": "ask",
+    "system": "ask",
+    "other_tools": "ask"
+  }
+}

@@ -1,0 +1,172 @@
+//! Packs files into a startable disk image: one FAT32 partition, as UEFI firmware expects.
+use std::{collections::{BTreeMap, HashSet}, fs, io, path::{Path, PathBuf}};
+
+/// What goes on the disk: path on the disk to contents.
+pub type Files = BTreeMap<String, Vec<u8>>;
+const SECTOR: usize = 512;
+const START: usize = 2048; // first sector of the partition
+const RESERVED: usize = 32;
+
+enum Tree<'a> { Dir(BTreeMap<String, Tree<'a>>), File(&'a [u8]) }
+
+struct Fat { fat: Vec<u32>, data: Vec<u8>, cluster: usize }
+impl Fat {
+    fn store(&mut self, bytes: &[u8]) -> u32 {
+        let first = self.fat.len() as u32;
+        for (i, c) in bytes.chunks(self.cluster).enumerate() {
+            self.data.extend_from_slice(c);
+            self.data.resize(self.data.len().next_multiple_of(self.cluster), 0);
+            let last = (i + 1) * self.cluster >= bytes.len();
+            self.fat.push(if last { 0x0FFF_FFFF } else { first + i as u32 + 1 });
+        }
+        if bytes.is_empty() { 0 } else { first }
+    }
+    fn dir(&mut self, d: &BTreeMap<String, Tree>, parent: Option<u32>) -> u32 {
+        let mut out = Vec::new();
+        if parent.is_none() { out.extend(entry(*b"AXIOM      ", 8, 0, 0)); }
+        // The directory's own number is only known once it is stored, so `.` and `..`
+        // are given placeholders; nothing that reads this disk follows them.
+        else { out.extend(entry(*b".          ", 0x10, 0, 0)); out.extend(entry(*b"..         ", 0x10, parent.unwrap(), 0)); }
+        for (n, (name, t)) in d.iter().enumerate() {
+            let (attr, first, len) = match t { Tree::Dir(d) => (0x10, self.dir(d, Some(0)), 0), Tree::File(b) => (0x20, self.store(b), b.len()) };
+            // Every file gets a generated short name; the real one is in the long entries.
+            // The firmware looks for its two fixed names, so those stay as they are.
+            let short = match name.as_str() { "EFI" => *b"EFI        ", "BOOT" => *b"BOOT       ", "BOOTX64.EFI" => *b"BOOTX64 EFI", _ => { let mut s = *b"AX~00000   "; s[3..8].copy_from_slice(format!("{n:05}").as_bytes()); s } };
+            let sum = short.iter().fold(0u8, |s, c| s.rotate_right(1).wrapping_add(*c));
+            let mut long: Vec<u16> = name.encode_utf16().collect();
+            let parts = long.len().div_ceil(13);
+            if long.len() % 13 != 0 { long.push(0); }
+            long.resize(parts * 13, 0xFFFF);
+            for p in (0..parts).rev() {
+                let mut e = [0u8; 32];
+                e[0] = p as u8 + 1 | if p + 1 == parts { 0x40 } else { 0 };
+                (e[11], e[13]) = (0x0F, sum);
+                for (i, c) in long[p * 13..(p + 1) * 13].iter().enumerate() {
+                    let o = if i < 5 { 1 + i * 2 } else if i < 11 { 14 + (i - 5) * 2 } else { 28 + (i - 11) * 2 };
+                    e[o..o + 2].copy_from_slice(&c.to_le_bytes());
+                }
+                out.extend(e);
+            }
+            out.extend(entry(short, attr, first, len as u32));
+        }
+        self.store(&out)
+    }
+}
+fn entry(name: [u8; 11], attr: u8, first: u32, len: u32) -> [u8; 32] {
+    let mut e = [0u8; 32];
+    e[..11].copy_from_slice(&name);
+    e[11] = attr;
+    e[20..22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+    e[24..26].copy_from_slice(&0x5C21u16.to_le_bytes());
+    e[26..28].copy_from_slice(&(first as u16).to_le_bytes());
+    e[28..32].copy_from_slice(&len.to_le_bytes());
+    e
+}
+
+pub fn build(files: &Files) -> io::Result<Vec<u8>> {
+    let mut root = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for (path, data) in files {
+        // FAT treats A and a as the same name; losing a file silently would be worse than stopping.
+        if !seen.insert(path.to_lowercase()) { return Err(io::Error::other(format!("two files differ only in capital letters: {path}"))); }
+        if data.len() as u64 >= u32::MAX as u64 { return Err(io::Error::other(format!("{path} is too big (4 GB or more)"))); }
+        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        let mut d = &mut root;
+        for p in &parts[..parts.len() - 1] {
+            match d.entry(p.to_string()).or_insert_with(|| Tree::Dir(BTreeMap::new())) { Tree::Dir(n) => d = n, Tree::File(_) => return Err(io::Error::other(format!("{path}: a file is in the way"))) }
+        }
+        d.insert(parts[parts.len() - 1].to_string(), Tree::File(data));
+    }
+    let total: usize = files.values().map(|d| d.len() + 4096).sum();
+    let per = if total < 200 << 20 { 1 } else { 8 };
+    let mut f = Fat { fat: vec![0x0FFF_FFF8, 0x0FFF_FFFF], data: Vec::new(), cluster: per * SECTOR };
+    let first = f.dir(&root, None);
+    // FAT32 needs at least 65525 clusters to be recognised as such.
+    let clusters = (f.fat.len() + 1000).max(66_000);
+    let fat_sectors = (clusters * 4).div_ceil(SECTOR);
+    let sectors = RESERVED + fat_sectors * 2 + clusters * per;
+    let mut img = vec![0u8; (START + sectors) * SECTOR];
+    // Partition table with one EFI system partition.
+    img[446 + 4] = 0xEF;
+    img[446 + 8..446 + 12].copy_from_slice(&(START as u32).to_le_bytes());
+    img[446 + 12..446 + 16].copy_from_slice(&(sectors as u32).to_le_bytes());
+    img[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let p = &mut img[START * SECTOR..];
+    p[..11].copy_from_slice(b"\xEB\x58\x90AXIOM1.0");
+    p[11..13].copy_from_slice(&(SECTOR as u16).to_le_bytes());
+    p[13] = per as u8;
+    p[14..16].copy_from_slice(&(RESERVED as u16).to_le_bytes());
+    (p[16], p[21], p[24], p[26]) = (2, 0xF8, 63, 255);
+    p[28..32].copy_from_slice(&(START as u32).to_le_bytes());
+    p[32..36].copy_from_slice(&(sectors as u32).to_le_bytes());
+    p[36..40].copy_from_slice(&(fat_sectors as u32).to_le_bytes());
+    p[44..48].copy_from_slice(&first.to_le_bytes());
+    (p[48], p[50], p[64], p[66]) = (1, 6, 0x80, 0x29);
+    p[67..71].copy_from_slice(&0xA210_2026u32.to_le_bytes());
+    p[71..90].copy_from_slice(b"AXIOM      FAT32   ");
+    p[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let info = &mut p[SECTOR..SECTOR * 2];
+    info[..4].copy_from_slice(b"RRaA");
+    info[484..488].copy_from_slice(b"rrAa");
+    info[488..496].fill(0xFF);
+    info[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let boot = p[..SECTOR].to_vec();
+    p[6 * SECTOR..7 * SECTOR].copy_from_slice(&boot);
+    for copy in 0..2 {
+        let o = (RESERVED + copy * fat_sectors) * SECTOR;
+        for (i, v) in f.fat.iter().enumerate() { p[o + i * 4..o + i * 4 + 4].copy_from_slice(&v.to_le_bytes()); }
+    }
+    let o = (RESERVED + fat_sectors * 2) * SECTOR;
+    p[o..o + f.data.len()].copy_from_slice(&f.data);
+    Ok(img)
+}
+
+/// Adds every file under `dir` to the disk at `at`.
+pub fn add_tree(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
+    let Ok(list) = fs::read_dir(dir) else { return Ok(()) };
+    for e in list {
+        let e = e?;
+        let name = format!("{at}/{}", e.file_name().to_string_lossy());
+        let meta = fs::metadata(e.path());
+        if meta.as_ref().is_ok_and(|m| m.is_dir()) { add_tree(files, &e.path(), &name)?; }
+        else if meta.is_ok() { files.insert(name, fs::read(e.path())?); }
+    }
+    Ok(())
+}
+
+/// The shared libraries a Linux program asks for, found the way Linux finds them.
+fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
+    let u = |o: usize, n: usize| b.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
+    if !b.starts_with(b"\x7fELF\x02\x01") || u(18, 2)? != 62 { return None; }
+    let (ph, n) = (u(32, 8)? as usize, u(56, 2)? as usize);
+    let seg: Vec<[u64; 4]> = (0..n).filter_map(|i| { let p = ph + i * 56; Some([u(p, 4)?, u(p + 8, 8)?, u(p + 16, 8)?, u(p + 32, 8)?]) }).collect();
+    let file = |va: u64| seg.iter().find(|s| s[0] == 1 && va >= s[2] && va < s[2] + s[3]).map(|s| (va - s[2] + s[1]) as usize);
+    let text = |o: usize| b.get(o..).map(|s| String::from_utf8_lossy(s.split(|c| *c == 0).next().unwrap_or(&[])).into_owned());
+    let interp = seg.iter().find(|s| s[0] == 3).and_then(|s| text(s[1] as usize));
+    let (mut names, mut paths, mut table) = (vec![], vec![], 0);
+    if let Some(d) = seg.iter().find(|s| s[0] == 2) {
+        let e: Vec<(u64, u64)> = (0..d[3] / 16).map_while(|i| { let o = (d[1] + i * 16) as usize; Some((u(o, 8)?, u(o + 8, 8)?)) }).take_while(|e| e.0 != 0).collect();
+        for (k, v) in &e { if *k == 5 { table = file(*v)?; } }
+        for (k, v) in &e { match k { 1 => names.push(text(table + *v as usize)?), 15 | 29 => paths.extend(text(table + *v as usize)?.split(':').map(String::from)), _ => {} } }
+    }
+    Some((interp, names, paths))
+}
+/// Brings along the system libraries the programs on the disk need, copied from this computer.
+pub fn add_libraries(files: &mut Files) {
+    const PLACES: [&str; 4] = ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64"];
+    let mut todo: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    while let Some((at, data)) = todo.pop() {
+        let Some((interp, names, paths)) = needed(&data) else { continue };
+        let dir = at.rsplit_once('/').map_or("", |d| d.0);
+        for name in interp.into_iter().chain(names) {
+            let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
+            let beside = paths.iter().map(|p| p.replace("$ORIGIN", dir).replace("${ORIGIN}", dir)).any(|p| files.contains_key(&format!("{}/{name}", p.trim_end_matches('/'))));
+            if beside { continue; }
+            let Some(found) = places.iter().find(|p| p.is_file()) else { continue };
+            // The dynamic loader looks in /lib/x86_64-linux-gnu by default.
+            let to = if name.starts_with('/') { name.clone() } else { format!("/lib/x86_64-linux-gnu/{name}") };
+            if files.contains_key(&to) { continue; }
+            if let Ok(b) = fs::read(found) { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
+        }
+    }
+}

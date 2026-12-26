@@ -1,0 +1,317 @@
+//! Files. Everything lives in memory: the start-up disk's files are used in place, and
+//! new or changed files last until AXIOM is turned off.
+use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec::Vec};
+use core::cell::{Cell, RefCell};
+use crate::{arch::{self, Global}, mem, task, tty::Tty};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Dev { Null, Zero, Random, Full, Tty }
+pub enum Data { Disk(&'static [u8]), Own(Vec<u8>) }
+pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev) }
+pub struct Node { pub ino: u64, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
+pub type NodeRef = Rc<Node>;
+static NEXT_INO: Global<u64> = Global::new(1);
+static ROOT: Global<Option<NodeRef>> = Global::new(None);
+static EPOCH: Global<u64> = Global::new(0);
+pub fn unix_ns() -> u64 { *EPOCH.get() * 1_000_000_000 + arch::now_ns() }
+
+impl Data { pub fn bytes(&self) -> &[u8] { match self { Data::Disk(d) => d, Data::Own(v) => v } } }
+impl Node {
+    pub fn new(kind: Kind, mode: u32) -> NodeRef {
+        let n = NEXT_INO.get();
+        *n += 1;
+        Rc::new(Node { ino: *n, mode: Cell::new(mode), mtime: Cell::new(unix_ns() / 1_000_000_000), kind: RefCell::new(kind) })
+    }
+    pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
+    pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
+    pub fn is_file(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(_)) }
+    pub fn len(&self) -> u64 {
+        match &*self.kind.borrow() { Kind::File(d) => d.bytes().len() as u64, Kind::Link(s) => s.len() as u64, _ => 0 }
+    }
+    pub fn read_at(&self, off: u64, out: &mut [u8]) -> usize {
+        let k = self.kind.borrow();
+        let Kind::File(d) = &*k else { return 0 };
+        let b = d.bytes();
+        if off >= b.len() as u64 { return 0; }
+        let n = out.len().min(b.len() - off as usize);
+        out[..n].copy_from_slice(&b[off as usize..][..n]);
+        n
+    }
+    fn own<T>(&self, f: impl FnOnce(&mut Vec<u8>) -> T) -> Option<T> {
+        let mut k = self.kind.borrow_mut();
+        let Kind::File(d) = &mut *k else { return None };
+        if let Data::Disk(s) = d { *d = Data::Own(s.to_vec()); }
+        let Data::Own(v) = d else { return None };
+        self.mtime.set(unix_ns() / 1_000_000_000);
+        Some(f(v))
+    }
+    pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
+        let end = (off as usize).checked_add(data.len()).ok_or(27)?;
+        self.own(|v| {
+            if end > v.len() {
+                // Refuse politely rather than run the whole machine out of memory.
+                if end as u64 > crate::mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
+                v.resize(end, 0);
+            }
+            v[off as usize..end].copy_from_slice(data);
+            Ok(data.len())
+        }).unwrap_or(Err(21))
+    }
+    pub fn truncate(&self, n: u64) -> Result<(), i32> {
+        if n > crate::mem::usage().0 / 3 { return Err(28); }
+        self.own(|v| { v.resize(n as usize, 0); v.shrink_to_fit(); }).ok_or(21)
+    }
+    pub fn to_vec(&self) -> Vec<u8> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().to_vec(), _ => Vec::new() } }
+    pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(d.bytes()), _ => f(&[]) } }
+    pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
+    pub fn insert(&self, name: &str, n: NodeRef) -> bool {
+        match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { m.insert(name.to_owned(), n); true } _ => false }
+    }
+    pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => m.remove(name), _ => None } }
+    pub fn list(&self) -> Vec<(String, NodeRef)> {
+        match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
+    }
+    pub fn full_mode(&self) -> u32 {
+        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000 }
+    }
+}
+pub fn root() -> NodeRef { ROOT.get().as_ref().unwrap().clone() }
+
+/// Absolute path with `.` and `..` worked out.
+pub fn normalize(cwd: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let both = [if path.starts_with('/') { "" } else { cwd }, path];
+    for p in both.iter().flat_map(|s| s.split('/')) {
+        match p { "" | "." => {} ".." => { parts.pop(); } p => parts.push(p) }
+    }
+    format!("/{}", parts.join("/"))
+}
+pub fn split(path: &str) -> (&str, &str) {
+    match path.rfind('/') { Some(0) => ("/", &path[1..]), Some(i) => (&path[..i], &path[i + 1..]), None => ("/", path) }
+}
+/// Follows links; returns the node and its real path.
+pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
+    if path == "/proc" || path.starts_with("/proc/") { refresh_proc(); }
+    let mut path = path.to_string();
+    'again: for _ in 0..20 {
+        let mut n = root();
+        let mut done = String::new();
+        let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
+        while let Some(p) = it.next() {
+            if !n.is_dir() { return Err(20); }
+            let next = n.get(p).ok_or(2)?;
+            let link = match &*next.kind.borrow() { Kind::Link(t) if follow || it.peek().is_some() => Some(t.clone()), _ => None };
+            if let Some(t) = link {
+                let base = normalize(&done, &t);
+                let rest: Vec<&str> = it.collect();
+                path = format!("{base}/{}", rest.join("/"));
+                continue 'again;
+            }
+            done = format!("{done}/{p}");
+            n = next;
+        }
+        return Ok((n, if done.is_empty() { "/".into() } else { done }));
+    }
+    Err(40)
+}
+pub fn lookup(path: &str) -> Result<NodeRef, i32> { resolve(path, true).map(|r| r.0) }
+/// The directory that would hold `path`, and the final name.
+pub fn parent(path: &str) -> Result<(NodeRef, String), i32> {
+    let (d, name) = split(path);
+    if name.is_empty() { return Err(17); }
+    let d = lookup(d)?;
+    if !d.is_dir() { return Err(20); }
+    Ok((d, name.to_string()))
+}
+pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
+    let (d, name) = parent(path)?;
+    d.insert(&name, node.clone());
+    Ok(node)
+}
+pub fn mkdirs(path: &str) -> NodeRef {
+    let mut n = root();
+    for p in path.split('/').filter(|p| !p.is_empty()) {
+        n = match n.get(p) { Some(x) => x, None => { let d = Node::dir(); n.insert(p, d.clone()); d } };
+    }
+    n
+}
+pub fn put(path: &str, data: Vec<u8>) { mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Own(data)), 0o644)); }
+
+pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8])>) {
+    *EPOCH.get() = epoch;
+    *ROOT.get() = Some(Node::dir());
+    for d in ["/dev", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root"] { mkdirs(d); }
+    for (path, data) in files {
+        mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Disk(data)), 0o755));
+    }
+    for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty)] {
+        mkdirs("/dev").insert(n, Node::new(Kind::Dev(d), 0o666));
+    }
+    for (n, t) in [("fd", "/proc/self/fd"), ("stdin", "/proc/self/fd/0"), ("stdout", "/proc/self/fd/1"), ("stderr", "/proc/self/fd/2")] {
+        mkdirs("/dev").insert(n, Node::new(Kind::Link(t.into()), 0o777));
+    }
+    put("/etc/passwd", b"root:x:0:0:AXIOM:/home:/bin/sh\n".to_vec());
+    put("/etc/group", b"root:x:0:\n".to_vec());
+    put("/etc/hostname", b"axiom\n".to_vec());
+    put("/etc/os-release", b"NAME=\"AXIOM OS\"\nID=axiom\nVERSION_ID=0.1\nPRETTY_NAME=\"AXIOM OS 0.1\"\n".to_vec());
+    // One line per link: where it is, a space, what it points at.
+    let links = lookup("/axiom/links").map(|n| n.to_vec()).unwrap_or_default();
+    for l in String::from_utf8_lossy(&links).lines() {
+        if let Some((at, to)) = l.split_once(' ') {
+            let d = mkdirs(split(at).0);
+            if d.get(split(at).1).is_none() { d.insert(split(at).1, Node::new(Kind::Link(to.into()), 0o777)); }
+        }
+    }
+}
+
+fn refresh_proc() {
+    let p = mkdirs("/proc");
+    let file = |s: String| Node::new(Kind::File(Data::Own(s.into_bytes())), 0o444);
+    let (free, total) = crate::mem::usage();
+    let up = arch::now_ns() / 10_000_000;
+    let mut m = BTreeMap::new();
+    m.insert("version".into(), file("AXIOM version 0.1.0 (its own kernel, written in Rust)\n".into()));
+    m.insert("uptime".into(), file(format!("{}.{:02} 0.00\n", up / 100, up % 100)));
+    m.insert("loadavg".into(), file(format!("0.00 0.00 0.00 1/{} 1\n", task::procs().len())));
+    m.insert("mounts".into(), file("axiom / ramfs rw 0 0\n".into()));
+    m.insert("filesystems".into(), file("nodev\tramfs\n".into()));
+    m.insert("meminfo".into(), file(format!("MemTotal: {:>12} kB\nMemFree: {:>13} kB\nMemAvailable: {:>8} kB\nBuffers: 0 kB\nCached: 0 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n", total >> 10, free >> 10, free >> 10)));
+    m.insert("stat".into(), file(format!("cpu  0 0 0 {up} 0 0 0 0 0 0\ncpu0 0 0 0 {up} 0 0 0 0 0 0\nbtime {}\n", *EPOCH.get())));
+    m.insert("cpuinfo".into(), file("processor\t: 0\nvendor_id\t: AXIOM\nmodel name\t: x86-64 processor\n\n".into()));
+    for pr in task::procs() {
+        let d = BTreeMap::from_iter([
+            ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
+            ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
+            ("cmdline".into(), file(String::from_utf8_lossy(&pr.cmdline.borrow()).into_owned())),
+            ("comm".into(), file(format!("{}\n", pr.name()))),
+            ("stat".into(), file(format!("{} ({}) {} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
+                pr.pid, pr.name(), if pr.exited.get().is_some() { 'Z' } else { 'S' }, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.cpu_ns.get() / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096))),
+            ("status".into(), file(format!("Name:\t{}\nState:\tS (sleeping)\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
+                pr.name(), pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()))),
+            ("maps".into(), file(pr.maps())),
+            ("fd".into(), {
+                let fd = Node::dir();
+                for (i, f) in pr.open_files() { fd.insert(&format!("{i}"), Node::new(Kind::Link(f), 0o777)); }
+                fd
+            }),
+        ]);
+        m.insert(format!("{}", pr.pid), Node::new(Kind::Dir(d), 0o555));
+    }
+    if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }
+    *p.kind.borrow_mut() = Kind::Dir(m);
+}
+
+// ---- open files ----
+pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32> }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Cell<u64>) }
+pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32> }
+pub type OpenRef = Rc<Open>;
+pub const NONBLOCK: u32 = 0o4000;
+pub const APPEND: u32 = 0o2000;
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        match &self.what { What::PipeR(p) => p.readers.set(p.readers.get() - 1), What::PipeW(p) => p.writers.set(p.writers.get() - 1), _ => {} }
+    }
+}
+pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Rc::new(Open { what: What::Tty(t.clone()), path: "/dev/tty".into(), off: Cell::new(0), flags: Cell::new(2) }) }
+pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
+    let p = Rc::new(Pipe { buf: RefCell::new(VecDeque::new()), readers: Cell::new(1), writers: Cell::new(1) });
+    let o = |what, f| Rc::new(Open { what, path: "pipe".into(), off: Cell::new(0), flags: Cell::new(f) });
+    (o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1))
+}
+const PIPE_MAX: usize = 65536;
+
+static SEED: Global<u64> = Global::new(0x9E37_79B9_7F4A_7C15);
+/// Uses the processor's random generator when it has one, stirred with the clock.
+pub fn random(out: &mut [u8]) {
+    let hw = core::arch::x86_64::__cpuid(1).ecx & 1 << 30 != 0;
+    for c in out.chunks_mut(8) {
+        let mut r = 0u64;
+        if hw { unsafe { core::arch::asm!("rdrand {}", out(reg) r) } }
+        let s = SEED.get();
+        *s = (*s ^ arch::rdtsc()).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        *s ^= *s >> 29;
+        let v = (r ^ *s).to_le_bytes();
+        c.copy_from_slice(&v[..c.len()]);
+    }
+}
+
+impl Open {
+    pub fn readable(&self) -> bool {
+        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) => !p.buf.borrow().is_empty() || p.writers.get() == 0, What::Event(n) => n.get() > 0, What::PipeW(_) => false, _ => true }
+    }
+    pub fn writable(&self) -> bool {
+        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::PipeR(_) => false, _ => true }
+    }
+    pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0, What::Tty(t) => t.closed.get(), _ => false } }
+    /// Waits until ready, unless the file is non-blocking or a signal arrives.
+    fn wait(&self, ready: impl Fn() -> bool) -> Result<(), i32> {
+        while !ready() {
+            if self.flags.get() & NONBLOCK != 0 { return Err(11); }
+            task::block()?;
+        }
+        Ok(())
+    }
+    pub fn read(&self, at: Option<u64>, out: &mut [u8]) -> Result<usize, i32> {
+        if self.flags.get() & 3 == 1 { return Err(9); }
+        if out.is_empty() { return Ok(0); }
+        Ok(match &self.what {
+            What::Node(n) => {
+                if n.is_dir() { return Err(21); }
+                let got = n.read_at(at.unwrap_or(self.off.get()), out);
+                if at.is_none() { self.off.set(self.off.get() + got as u64); }
+                got
+            }
+            What::Dev(Dev::Zero | Dev::Full) => { out.fill(0); out.len() }
+            What::Dev(Dev::Random) => { random(out); out.len() }
+            What::Dev(_) => 0,
+            What::Tty(t) => { self.wait(|| t.readable())?; mem::still(out, true)?; t.read(out) }
+            What::PipeR(p) => {
+                self.wait(|| self.readable())?;
+                mem::still(out, true)?;
+                let mut b = p.buf.borrow_mut();
+                let n = out.len().min(b.len());
+                for (o, v) in out.iter_mut().zip(b.drain(..n)) { *o = v; }
+                n
+            }
+            What::Event(n) => { if out.len() < 8 { return Err(22); } self.wait(|| n.get() > 0)?; mem::still(out, true)?; out[..8].copy_from_slice(&n.replace(0).to_le_bytes()); 8 }
+            What::PipeW(_) => return Err(9),
+        })
+    }
+    pub fn write(&self, at: Option<u64>, data: &[u8]) -> Result<usize, i32> {
+        if self.flags.get() & 3 == 0 { return Err(9); }
+        match &self.what {
+            What::Node(n) => {
+                let off = if self.flags.get() & APPEND != 0 { n.len() } else { at.unwrap_or(self.off.get()) };
+                let w = n.write_at(off, data)?;
+                if at.is_none() { self.off.set(off + w as u64); }
+                Ok(w)
+            }
+            What::Dev(Dev::Full) => Err(28),
+            What::Dev(_) => Ok(data.len()),
+            What::Tty(t) => { t.write(data); Ok(data.len()) }
+            What::PipeW(p) => {
+                let mut done = 0;
+                while done < data.len() {
+                    if p.readers.get() == 0 { task::cur().raise(13); return Err(32); }
+                    let room = PIPE_MAX.saturating_sub(p.buf.borrow().len());
+                    if room == 0 || (data.len() <= 4096 && room < data.len()) {
+                        match self.wait(|| p.readers.get() == 0 || PIPE_MAX - p.buf.borrow().len() >= (data.len() - done).min(4096)) {
+                            Err(_) if done > 0 => return Ok(done),
+                            r => r?,
+                        }
+                        mem::still(data, false)?;
+                        continue;
+                    }
+                    let n = room.min(data.len() - done);
+                    p.buf.borrow_mut().extend(&data[done..done + n]);
+                    done += n;
+                }
+                Ok(done)
+            }
+            What::Event(n) => { n.set(n.get() + u64::from_le_bytes(data.try_into().map_err(|_| 22)?)); Ok(8) }
+            What::PipeR(_) => Err(9),
+        }
+    }
+}

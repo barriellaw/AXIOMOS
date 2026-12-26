@@ -1,0 +1,216 @@
+//! AXIOM's boot loader: started by the computer's UEFI firmware, it reads every file on
+//! the start-up disk into memory, builds the first page tables and jumps to the kernel.
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::{string::String, vec::Vec};
+use core::{alloc::{GlobalAlloc, Layout}, arch::asm, ptr::null_mut};
+
+#[path = "../../bootinfo.rs"]
+mod bootinfo;
+use bootinfo::*;
+
+static mut ST: usize = 0;
+unsafe fn at<T: Copy>(base: usize, off: usize) -> T { unsafe { *((base + off) as *const T) } }
+fn st() -> usize { unsafe { ST } }
+fn bs() -> usize { unsafe { at(st(), 96) } }
+
+macro_rules! efi { ($base:expr, $off:expr, ($($t:ty),*), $($a:expr),*) => {{
+    let b: usize = $base;
+    let f: extern "efiapi" fn($($t),*) -> usize = unsafe { core::mem::transmute(at::<usize>(b, $off)) };
+    f($($a),*)
+}}; }
+
+struct Pool;
+unsafe impl GlobalAlloc for Pool {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let mut p = null_mut();
+        // Pool memory is 8-byte aligned, which covers everything allocated here.
+        if efi!(bs(), 64, (u32, usize, *mut *mut u8), 2, l.size(), &mut p) != 0 { return null_mut(); }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, _: Layout) { efi!(bs(), 72, (*mut u8), p); }
+}
+#[global_allocator]
+static POOL: Pool = Pool;
+
+fn print(s: &str) {
+    let mut w: Vec<u16> = s.encode_utf16().collect();
+    w.extend([13, 10, 0]);
+    let out: usize = unsafe { at(st(), 64) };
+    efi!(out, 8, (usize, *const u16), out, w.as_ptr());
+}
+fn die(s: &str) -> ! {
+    print("AXIOM could not start:");
+    print(s);
+    efi!(bs(), 248, (usize), 10_000_000);
+    loop { unsafe { asm!("hlt") } }
+}
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! { die("the boot loader failed") }
+
+fn pages(n: usize) -> u64 {
+    let mut addr = 0u64;
+    if efi!(bs(), 40, (u32, u32, usize, *mut u64), 0, 2, n, &mut addr) != 0 { die("not enough memory"); }
+    unsafe { core::ptr::write_bytes(addr as *mut u8, 0, n * 4096) };
+    addr
+}
+
+type Guid = [u8; 16];
+const LOADED_IMAGE: Guid = [0xa1,0x31,0x1b,0x5b,0x62,0x95,0xd2,0x11,0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b];
+const FILE_SYSTEM: Guid = [0x22,0x5b,0x4e,0x96,0x59,0x64,0xd2,0x11,0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b];
+const GRAPHICS: Guid = [0xde,0xa9,0x42,0x90,0xdc,0x23,0x38,0x4a,0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a];
+
+fn protocol(handle: usize, guid: &Guid) -> usize {
+    let mut p = 0;
+    if efi!(bs(), 152, (usize, *const Guid, *mut usize), handle, guid, &mut p) != 0 { die("the start-up disk could not be opened"); }
+    p
+}
+
+fn read_dir(dir: usize, path: &str, out: &mut Vec<BootFile>) {
+    let mut info = [0u64; 128];
+    loop {
+        let mut n = 1024usize;
+        if efi!(dir, 32, (usize, *mut usize, *mut u64), dir, &mut n, info.as_mut_ptr()) != 0 || n == 0 { return; }
+        let base = info.as_ptr() as usize;
+        let size: u64 = unsafe { at(base, 8) };
+        let attr: u64 = unsafe { at(base, 72) };
+        let name16 = unsafe { core::slice::from_raw_parts((base + 80) as *const u16, (n - 80) / 2) };
+        let name16 = &name16[..name16.iter().position(|c| *c == 0).unwrap_or(name16.len())];
+        let name = String::from_utf16_lossy(name16);
+        if name == "." || name == ".." || (path.is_empty() && (name.eq_ignore_ascii_case("EFI") || name == "NvVars")) { continue; }
+        let mut z = Vec::from(name16);
+        z.push(0);
+        let mut h = 0usize;
+        if efi!(dir, 8, (usize, *mut usize, *const u16, u64, u64), dir, &mut h, z.as_ptr(), 1, 0) != 0 { continue; }
+        let full = alloc::format!("{path}/{name}");
+        if attr & 0x10 != 0 { read_dir(h, &full, out); }
+        else {
+            let data = if size == 0 { 0 } else { pages((size as usize).div_ceil(4096)) };
+            let mut got = 0;
+            while got < size as usize {
+                let mut n = (size as usize - got).min(4 << 20);
+                if efi!(h, 32, (usize, *mut usize, u64), h, &mut n, data + got as u64) != 0 || n == 0 { die(&full); }
+                got += n;
+            }
+            let p = full.leak();
+            out.push(BootFile { path: p.as_ptr() as u64, path_len: p.len() as u64, data, len: size });
+        }
+        efi!(h, 16, (usize), h);
+    }
+}
+
+fn map(root: u64, va: u64, pa: u64, flags: u64, large: bool) {
+    let mut t = root;
+    let last = if large { 1 } else { 0 };
+    for lvl in (last + 1..4).rev() {
+        let e = unsafe { &mut *((t + (va >> (12 + 9 * lvl) & 511) * 8) as *mut u64) };
+        if *e == 0 { *e = pages(1) | 3; }
+        t = *e & 0x000F_FFFF_FFFF_F000;
+    }
+    let e = unsafe { &mut *((t + (va >> (12 + 9 * last) & 511) * 8) as *mut u64) };
+    *e = pa | flags | if large { 0x80 } else { 0 };
+}
+
+fn screen() -> (u64, u32, u32, u32, u32) {
+    let mut gop = 0usize;
+    if efi!(bs(), 320, (*const Guid, usize, *mut usize), &GRAPHICS, 0, &mut gop) != 0 { die("no display found"); }
+    let mode: usize = unsafe { at(gop, 24) };
+    let (max, cur): (u32, u32) = unsafe { (at(mode, 0), at(mode, 4)) };
+    // Prefer a comfortable size close to 1280x800 when the firmware offers a choice and
+    // the current mode is tiny; otherwise keep what the screen is already using.
+    let info: usize = unsafe { at(mode, 8) };
+    let (cw, ch): (u32, u32) = unsafe { (at(info, 4), at(info, 8)) };
+    if cw < 1024 || ch < 700 {
+        let (mut best, mut pick) = (0u32, cur);
+        for m in 0..max {
+            let (mut sz, mut inf) = (0usize, 0usize);
+            if efi!(gop, 0, (usize, u32, *mut usize, *mut usize), gop, m, &mut sz, &mut inf) != 0 { continue; }
+            let (w, h, f): (u32, u32, u32) = unsafe { (at(inf, 4), at(inf, 8), at(inf, 12)) };
+            if f <= 1 && w <= 1280 && h <= 1024 && w * h > best { best = w * h; pick = m; }
+        }
+        efi!(gop, 8, (usize, u32), gop, pick);
+    }
+    let mode: usize = unsafe { at(gop, 24) };
+    let info: usize = unsafe { at(mode, 8) };
+    unsafe { (at(mode, 24), at(info, 4), at(info, 8), at(info, 32), (at::<u32>(info, 12) == 1) as u32) }
+}
+
+fn epoch() -> u64 {
+    let mut t = [0u8; 16];
+    let rt: usize = unsafe { at(st(), 88) };
+    if efi!(rt, 24, (*mut u8, usize), t.as_mut_ptr(), 0) != 0 { return 0; }
+    let (y, m, d) = (u16::from_le_bytes([t[0], t[1]]) as i64, t[2] as i64, t[3] as i64);
+    let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = y2 * 365 + y2 / 4 - y2 / 100 + y2 / 400 + (m2 * 306 + 5) / 10 + d - 1 - 719468;
+    (days * 86400 + t[4] as i64 * 3600 + t[5] as i64 * 60 + t[6] as i64) as u64
+}
+
+fn rdtsc() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
+
+#[unsafe(no_mangle)]
+extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
+    unsafe { ST = system };
+    efi!(bs(), 256, (usize, u64, usize, usize), 0, 0, 0, 0); // no watchdog
+    print("Starting AXIOM...");
+    let dev: usize = unsafe { at(protocol(image, &LOADED_IMAGE), 24) };
+    let fs = protocol(dev, &FILE_SYSTEM);
+    let mut root = 0usize;
+    if efi!(fs, 8, (usize, *mut usize), fs, &mut root) != 0 { die("the start-up disk could not be read"); }
+    let mut files = Vec::new();
+    read_dir(root, "", &mut files);
+    let Some(k) = files.iter().find(|f| unsafe {
+        core::slice::from_raw_parts(f.path as *const u8, f.path_len as usize) } == b"/axiom/kernel.elf") else { die("the AXIOM kernel is missing") };
+
+    let (fb, width, height, stride, bgr) = screen();
+    let t0 = rdtsc();
+    efi!(bs(), 248, (usize), 20_000);
+    let tsc_hz = (rdtsc() - t0) * 50;
+
+    let mapp = pages(16) as usize;
+    let (mut size, mut key, mut desc) = (0usize, 0usize, 0usize);
+    let get = |size: &mut usize, key: &mut usize, desc: &mut usize| {
+        let mut ver = 0u32;
+        *size = 64 << 10;
+        efi!(bs(), 56, (*mut usize, usize, *mut usize, *mut usize, *mut u32), size, mapp, key, desc, &mut ver)
+    };
+    if get(&mut size, &mut key, &mut desc) != 0 { die("the memory layout is unreadable"); }
+    let mut max_phys = 4u64 << 30;
+    for i in 0..size / desc {
+        let d = mapp + i * desc;
+        let (ty, start, n): (u32, u64, u64) = unsafe { (at(d, 0), at(d, 8), at(d, 24)) };
+        if matches!(ty, 1..=7 | 9 | 10) { max_phys = max_phys.max(start + n * 4096); }
+    }
+    let cr3 = pages(1);
+    let mut p = 0;
+    while p < max_phys { map(cr3, p, p, 3, true); map(cr3, PHYS + p, p, 3 | 1 << 63, true); p += 2 << 20; }
+    let elf = k.data as usize;
+    let (entry, phoff, phnum): (u64, u64, u16) = unsafe { (at(elf, 24), at(elf, 32), at(elf, 56)) };
+    for i in 0..phnum as usize {
+        let ph = elf + phoff as usize + i * 56;
+        let (ty, fl, off, va, fsz, msz): (u32, u32, u64, u64, u64, u64) =
+            unsafe { (at(ph, 0), at(ph, 4), at(ph, 8), at(ph, 16), at(ph, 32), at(ph, 40)) };
+        if ty != 1 || msz == 0 { continue; }
+        let skew = va & 4095;
+        let n = (skew + msz).div_ceil(4096);
+        let mem = pages(n as usize);
+        unsafe { core::ptr::copy_nonoverlapping((elf as u64 + off) as *const u8, (mem + skew) as *mut u8, fsz as usize) };
+        let flags = 1 | if fl & 2 != 0 { 2 } else { 0 } | if fl & 1 == 0 { 1 << 63 } else { 0 };
+        for j in 0..n { map(cr3, va - skew + j * 4096, mem + j * 4096, flags, false); }
+    }
+    let info = pages(1) as *mut BootInfo;
+    let (fptr, fcount) = (files.as_ptr() as u64, files.len() as u64);
+    core::mem::forget(files);
+    let when = epoch();
+    // The memory map must be fresh when boot services end; retry once if it moved.
+    loop {
+        if get(&mut size, &mut key, &mut desc) != 0 { die("the memory layout is unreadable"); }
+        if efi!(bs(), 232, (usize, usize), image, key) == 0 { break; }
+    }
+    unsafe {
+        *info = BootInfo { fb, width, height, stride, bgr, map: mapp as u64, map_len: size as u64, map_desc: desc as u64,
+            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys };
+        asm!("cli", "mov ecx, 0xC0000080", "rdmsr", "or eax, 0x800", "wrmsr", "mov cr3, r8", "jmp r9",
+            in("r8") cr3, in("r9") entry, in("rdi") info, options(noreturn));
+    }
+}

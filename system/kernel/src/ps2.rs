@@ -1,0 +1,113 @@
+//! Keyboard and mouse, plus the virtual computer's absolute pointer when it offers one.
+use crate::arch::{Global, inb, outb};
+use core::arch::asm;
+
+const N: usize = 1024;
+struct Ring { buf: [(u8, bool); N], r: usize, w: usize }
+static RING: Global<Ring> = Global::new(Ring { buf: [(0, false); N], r: 0, w: 0 });
+static VMMOUSE: Global<bool> = Global::new(false);
+
+/// Called from the tick: moves waiting bytes into our own queue.
+pub fn poll() {
+    let q = RING.get();
+    for _ in 0..32 {
+        let s = inb(0x64);
+        if s & 1 == 0 || s == 0xFF { break; }
+        let b = inb(0x60);
+        if (q.w + 1) % N != q.r { q.buf[q.w] = (b, s & 0x20 != 0); q.w = (q.w + 1) % N; }
+    }
+}
+fn next() -> Option<(u8, bool)> { let q = RING.get(); if q.r == q.w { return None; } let v = q.buf[q.r]; q.r = (q.r + 1) % N; Some(v) }
+fn ready() { for _ in 0..100_000 { if inb(0x64) & 2 == 0 { break; } } }
+fn cmd(c: u8) { ready(); outb(0x64, c); }
+fn data(c: u8) { ready(); outb(0x60, c); }
+fn reply() -> u8 { for _ in 0..200_000 { if inb(0x64) & 1 != 0 { return inb(0x60); } } 0 }
+fn mouse(c: u8) { cmd(0xD4); data(c); reply(); }
+
+fn vmware(cmd: u32, arg: u32) -> [u32; 4] {
+    let (mut a, mut b, mut c, mut d) = (0x564D_5868u32, arg as u64, cmd, 0x5658u32);
+    unsafe { asm!("xchg {t}, rbx", "in eax, dx", "xchg {t}, rbx", t = inout(reg) b, inout("eax") a, inout("ecx") c, inout("edx") d,
+        // The interface rewrites these two as well.
+        out("rsi") _, out("rdi") _) };
+    [a, b as u32, c, d]
+}
+pub fn init() {
+    for _ in 0..64 { if inb(0x64) & 1 == 0 { break; } inb(0x60); }
+    cmd(0xAE);
+    cmd(0xA8);
+    cmd(0x20);
+    let c = reply();
+    cmd(0x60);
+    data(c & !0x33 | 0x40);
+    mouse(0xF6);
+    for r in [200, 100, 80] { mouse(0xF3); mouse(r); } // asks for the scroll wheel
+    mouse(0xF2);
+    WHEEL.get().0 = reply() == 3;
+    mouse(0xF4);
+    if vmware(10, 0)[1] == 0x564D_5868 {
+        vmware(41, 0x4541_4552);
+        if vmware(40, 0)[0] & 0xFFFF != 0 { vmware(39, 1); }
+        vmware(41, 0x5342_4152);
+        *VMMOUSE.get() = true;
+    }
+}
+static WHEEL: Global<(bool,)> = Global::new((false,));
+
+#[derive(Clone, Copy, Default)]
+pub struct Key { pub code: u8, pub ch: u8, pub down: bool, pub ctrl: bool, pub alt: bool, pub shift: bool }
+pub enum Event { Key(Key), /** x, y in 0..=65535 or a movement; buttons; wheel */ Mouse { abs: bool, x: i32, y: i32, buttons: u8, wheel: i32 } }
+struct State { ext: bool, shift: bool, ctrl: bool, alt: bool, caps: bool, pkt: [u8; 4], n: usize }
+static STATE: Global<State> = Global::new(State { ext: false, shift: false, ctrl: false, alt: false, caps: false, pkt: [0; 4], n: 0 });
+const PLAIN: &[u8; 58] = b"\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+const SHIFT: &[u8; 58] = b"\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+const PAD: &[u8; 13] = b"789-456+1230.";
+// Codes for keys without a character: the set-1 scan code with the top bit set.
+pub const UP: u8 = 0xC8; pub const DOWN: u8 = 0xD0; pub const LEFT: u8 = 0xCB; pub const RIGHT: u8 = 0xCD;
+pub const HOME: u8 = 0xC7; pub const END: u8 = 0xCF; pub const PGUP: u8 = 0xC9; pub const PGDN: u8 = 0xD1; pub const DEL: u8 = 0xD3; pub const INS: u8 = 0xD2;
+
+pub fn event() -> Option<Event> {
+    poll();
+    if *VMMOUSE.get() {
+        let n = vmware(40, 0)[0];
+        if n >> 16 == 0xFFFF { vmware(41, 0x4541_4552); vmware(41, 0x5342_4152); }
+        else if n & 0xFFFF >= 4 {
+            let [s, x, y, z] = vmware(39, 4);
+            let b = (s >> 5 & 1 | s >> 3 & 2 | s >> 1 & 4) as u8;
+            return Some(Event::Mouse { abs: s >> 16 & 1 == 0, x: x as i32, y: y as i32, buttons: b, wheel: z as i32 });
+        }
+    }
+    let s = STATE.get();
+    while let Some((b, aux)) = next() {
+        if aux {
+            if *VMMOUSE.get() { continue; }
+            if s.n == 0 && b & 8 == 0 { continue; } // out of step: wait for a packet start
+            s.pkt[s.n] = b;
+            s.n += 1;
+            if s.n < if WHEEL.get().0 { 4 } else { 3 } { continue; }
+            s.n = 0;
+            let p = s.pkt;
+            let (x, y) = (p[1] as i32 - ((p[0] as i32) << 4 & 256), p[2] as i32 - ((p[0] as i32) << 3 & 256));
+            return Some(Event::Mouse { abs: false, x, y: -y, buttons: p[0] & 7, wheel: if WHEEL.get().0 { p[3] as i8 as i32 } else { 0 } });
+        }
+        if b == 0xE0 { s.ext = true; continue; }
+        if b == 0xE1 || b == 0xFA { continue; }
+        let (down, c, ext) = (b & 0x80 == 0, b & 0x7F, core::mem::take(&mut s.ext));
+        match c {
+            0x2A | 0x36 => { if !ext { s.shift = down; } }
+            0x1D => s.ctrl = down,
+            0x38 => s.alt = down,
+            0x3A => if down { s.caps = !s.caps },
+            _ => {}
+        }
+        let mut ch = match c {
+            0x1C if ext => b'\r', 0x35 if ext => b'/',
+            _ if ext => 0,
+            0..=57 => { let mut v = if s.shift { SHIFT } else { PLAIN }[c as usize]; if s.caps && v.is_ascii_alphabetic() { v ^= 32; } v }
+            0x47..=0x53 => PAD[c as usize - 0x47],
+            _ => 0,
+        };
+        if s.ctrl && matches!(ch, b'@'..=b'_' | b'a'..=b'z') { ch &= 31; }
+        return Some(Event::Key(Key { code: if ext { c | 0x80 } else { c }, ch, down, ctrl: s.ctrl, alt: s.alt, shift: s.shift }));
+    }
+    None
+}

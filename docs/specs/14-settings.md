@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing to work for one session. 05 (files that last) for a choice to be
-remembered.
+remembered. Stages 1 and 2 of 30 (text) before stage 3 here, so that the new letters can be seen.
 
 ## Why
 
@@ -14,7 +14,7 @@ remembered.
   `ps2::Key::ch` is a single byte, so no letter outside ASCII can be typed. The key beside
   the left Shift on European keyboards (scan code `0x56`) produces nothing.
 - **AXIOM's lettering has no letters outside ASCII.** `GLYPHS` in `system/font/font.rs`
-  holds none, so even pasted text with `é` or `ü` shows gaps.
+  holds none, so even a file with `é` or `ü` in it shows `?` in their place.
 - **There is nowhere to change anything.** `desktop::Do` has `Terminal`, `Files`, `Notes`,
   `Monitor`, `About`, `Run`, `Restart`, `Off`.
 
@@ -23,7 +23,7 @@ remembered.
 - A settings file, a call to apply it, and a Settings window.
 - Local time on the taskbar, for Linux programs, and for Windows programs.
 - Keyboard layouts beyond US, with the third level reached by the right Alt key.
-- The extra glyphs those layouts type.
+- The list of extra letters those layouts type. Spec 30 draws them.
 
 ## Out of scope
 
@@ -50,7 +50,8 @@ clock matches the clock beside it without anyone choosing.
 
 **The Settings window is one of the kernel's own apps** (`docs/EXTENDING.md`, "A desktop
 app"). That section prefers userland programs, but AXIOM has no library for a native
-userland program to draw controls with, and Settings needs kernel state anyway.
+userland program to draw controls with (spec 35 describes one), and Settings needs kernel state
+anyway.
 
 ## Where it goes
 
@@ -62,7 +63,7 @@ userland program to draw controls with, and Settings needs kernel state anyway.
 | `system/kernel/src/mem.rs` | `Space::show_time` also writes the zone offset into the time page |
 | `system/kernel/src/sys.rs` | Arm `0xA00E` |
 | `system/kernel/src/fs.rs` | `fs::init` makes `/etc/axiom`, and `/etc/localtime` as a link once the zone is known |
-| `system/font/font.rs` | Glyphs for the characters in the layout tables |
+| `system/font/font.rs` | Nothing here: spec 30 makes the glyphs and the font format that can hold them |
 | `system/userland/src/lib.rs` | `SETTINGS` constant; `local_offset() -> i32` |
 | `system/userland/src/bin/winrun/kernel.rs` | `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation`, `FileTimeToLocalFileTime`, `GetLocalTime`, `SystemTimeToTzSpecificLocalTime` use the offset |
 | `system/userland/src/bin/winrun/crt.rs` | `localtime`, `_localtime64`, `_tzset`, `_get_timezone` and friends, where present, use it too |
@@ -144,10 +145,11 @@ number of 100-nanosecond units to **add to local time to get UTC** (so one hour 
 
 ### Glyphs
 
-Add to `GLYPHS` every character that appears in a layout table, at least:
+Spec 30 owns the lettering. Adding to `GLYPHS` alone changes nothing on screen: `render` in
+`system/font/font.rs` and `Font::glyph` in `gfx.rs` handle only codes 32 to 126. Its set must hold
+every character that appears in a layout table, at least:
 `£ € § ° ´ ¨ ß ä ö ü Ä Ö Ü é è ê ë á à â ã å í ì î ï ó ò ô õ ú ù û ñ ç Ç Ñ Å Æ Ø æ ø ¡ ¿ « »`.
-A character with no glyph draws as an empty box, not as nothing, so a gap is visible as a
-gap; check how `gfx.rs` handles a missing glyph and change it if it draws nothing.
+A character with no glyph draws as an empty box there. Today it draws as `?`.
 
 ### The Settings window
 
@@ -164,7 +166,7 @@ When spec 05 is not built or there is no save disk, show under the rows:
 1. **The file, the call, the zone reader, the taskbar clock.**
 2. **Linux and Windows programs see local time.** `/etc/localtime`, the time page, the
    `winrun` functions.
-3. **Keyboard: `char` keys, `uk` and `de`, glyphs.**
+3. **Keyboard: `char` keys, `uk` and `de`** (the letters come from spec 30).
 4. **The Settings window, and the remaining layouts.**
 
 ## Done when

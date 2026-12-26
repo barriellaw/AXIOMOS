@@ -23,9 +23,8 @@ AXIOM has consoles (`tty::Tty`) but only the kernel can be the other end: `tty::
 ## Out of scope
 
 - The older BSD names (`/dev/ptyp0`). Nothing current uses them.
-- Stopping and continuing programs from the keyboard (signal 19 and 20 handling in
-  `sys::leave` skips 19 today). That is job control; note it in `docs/STATUS.md` if a program
-  needs it.
+- Stopping and continuing programs from the keyboard (`sys::leave` skips signal 19 today). That
+  is job control: spec 24.
 
 ## Design
 

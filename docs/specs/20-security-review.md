@@ -163,8 +163,9 @@ reserve; that is what it is for.
   - Loop: `clone` threads until an error; expect 11.
   - Loop: map single pages with alternating permissions until an error; expect 12.
   - Loop: `pipe` until an error, in 64 children at once.
-- New test `a_storm_of_calls_is_survived`: script
-  `for s in 1 2 3 ... 20; do /programs/storm $s 10000; done; echo still here`. Assert
+- New test `a_storm_of_calls_is_survived`: the test writes a script of 20 lines,
+  `/programs/storm 1 10000` to `/programs/storm 20 10000`, then `echo still here`. (Scripts run in
+  `/axiom/shell`, which has no loops until spec 25.) Assert
   `still here` and no `KERNEL PANIC`. Keep it under the 50-second limit `finish` allows; lower
   the count rather than raise the limit.
 - When `storm` finds a panic, turn the failing call into a named `attack` step before

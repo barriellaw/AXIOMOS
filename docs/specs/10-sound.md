@@ -30,7 +30,7 @@ Sixth on the owner's list. AXIOM is silent:
   servers built on it. Stage 5 says what it would take. Until then most Linux programs stay
   silent, and that is stated plainly in `docs/STATUS.md`.
 - DirectSound, XAudio2, WASAPI. They sit behind Windows' component system, which AXIOM does
-  not have.
+  not have. Spec 33 describes it; they can follow once both are built.
 - Sound Blaster and AdLib for DOS. Spec 16.
 - MIDI.
 

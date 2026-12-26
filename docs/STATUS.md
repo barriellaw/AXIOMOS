@@ -75,6 +75,20 @@ packages, Windows scripts.
   read whole at every start.
 - Reading a folder while deleting from it can miss names (`getdents` in `sys.rs` counts places in a
   list that shrinks). `rm -r` on a folder of 10,000 files left some behind and had to be repeated.
+  A program that deleted 3000 files as it listed them left 1022.
+- **Two ways to lose a file's contents.** `renameat2` asked to swap two files replaces the second and
+  loses what it held. Notes closes, and AXIOM turns off, without a word about text that isn't saved;
+  and Notes changes tabs, line ends, letters that aren't UTF-8 and the file's mode when it saves.
+  Specs 23 and 28.
+- Calls that say yes and do nothing: punching a hole with `fallocate`, `flock`, `fcntl` locks,
+  `setrlimit`. `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
+- Programs can't be stopped and continued (signals 19 to 22). Spec 24.
+- AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
+- `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all
+  memory is closed with a message that blames it for something else. Spec 26.
+- Letters outside ASCII are drawn as `?`. Spec 30.
+- Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
+  always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
 - No networking, no sound.
 - Linux programs cannot open windows.
 - One processor. No AVX.
@@ -103,10 +117,12 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 5. Sound. `docs/specs/10-sound.md`
 
-Several of these stand on parts that do not exist yet (sockets).
-`docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
+Several of these stand on parts that do not exist yet (sockets). Two small parts stop files from being
+lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
+`docs/specs/28-files-and-notes.md`.
+`docs/ROADMAP.md` gives the full list of 36 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 05 (files that last) and 21
-(testing and diagnosis) are built. The other 17 are not.
+(testing and diagnosis) are built. The other 32 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

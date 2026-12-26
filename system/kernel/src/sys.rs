@@ -600,11 +600,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         72 => {
             let o = file(a[0])?;
-            let fs = t.files();
+            let (fs, i) = (t.files(), a[0] as u32 as usize); // the same narrowing as `file`
             match a[1] {
                 0 | 1030 => add_fd(o, a[1] == 1030, a[2] as usize)?,
-                1 => fs.borrow()[a[0] as usize].as_ref().unwrap().cloexec as u64,
-                2 => { fs.borrow_mut()[a[0] as usize].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
+                1 => fs.borrow()[i].as_ref().unwrap().cloexec as u64,
+                2 => { fs.borrow_mut()[i].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
                 3 => o.flags.get() as u64,
                 4 => { let k = fs::NONBLOCK | fs::APPEND; o.flags.set(o.flags.get() & !k | a[2] as u32 & k); 0 }
                 5..=7 | 36..=38 => 0,

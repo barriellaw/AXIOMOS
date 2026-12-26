@@ -100,7 +100,8 @@ fn trouble_is_explained_and_stays_contained() {
 }
 
 /// Not a test of its own: the next test runs this inside AXIOM. Every step hands AXIOM an address
-/// or a size that reaches into, or wraps around to, the kernel's half of memory.
+/// or a size that reaches into, or wraps around to, the kernel's half of memory, or a file number
+/// too large to be one.
 #[test]
 #[ignore = "runs inside AXIOM, started by a_hostile_program_cannot_reach_the_kernel"]
 fn attack() {
@@ -141,6 +142,11 @@ fn attack() {
     // A file written at a position that wraps around.
     let f = fs::File::create("/tmp/attack").unwrap();
     assert!(call!(18, std::os::fd::AsRawFd::as_raw_fd(&f), c"12345678".as_ptr(), 8, -1i64) < 0);
+    // A file number with bits above the 32 that count. It means the same file as without them.
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&f) as u64;
+    let far = fd | 1u64 << 32;
+    for on in [0i64, 1] { assert_eq!(call!(72, far, 2, on), 0); assert_eq!((call!(72, fd, 1), call!(72, far, 1)), (on, on)); }
+    assert!(call!(72, 1u64 << 32 | 1000, 1) < 0); // not open
     // Waiting for input into memory, and for room to send memory, that another thread gives back.
     for sending in [false, true] {
         let (mut from, mut to) = std::io::pipe().unwrap();

@@ -80,12 +80,13 @@ Random calls find what nobody thought to read for.
 
 ### Things seen while writing this roadmap
 
-Found by reading `sys.rs` on 2026-12-26. None has been confirmed by running it. For each:
+Found by reading `sys.rs` on 2026-12-26. Item 1 was confirmed by running it, and is fixed. The
+others have not been confirmed by running them. For each:
 write the `attack` step first, watch it fail, then fix.
 
 | # | Where | What |
 |---|---|---|
-| 1 | `call`, arm 72 (`fcntl`), commands 1 and 2 | `file(a[0])` looks the file up with the number narrowed to 32 bits (`fd as u32 as usize`), then `fs.borrow()[a[0] as usize]` indexes with the full 64 bits. A file number of `1 << 32` passes the first as file 0 and indexes far past the end in the second, which is a kernel panic. Likely real |
+| 1 | `call`, arm 72 (`fcntl`), commands 1 and 2 | `file(a[0])` looks the file up with the number narrowed to 32 bits (`fd as u32 as usize`), then `fs.borrow()[a[0] as usize]` indexes with the full 64 bits. A file number of `1 << 32` passes the first as file 0 and indexes far past the end in the second, which is a kernel panic. **Fixed 2026-12-26**: both use the narrowed number. The `attack` step is "A file number with bits above the 32 that count" |
 | 2 | Arms 23 (`select`), 202 (`futex`), 285 (`fallocate`), 230 | Unchecked `s * 1_000_000_000 + ...` and `a[2] + a[3]` on program numbers. They wrap rather than panic today; check each wrapped result is harmless, then make them checked anyway |
 | 3 | `fs::Node::write_at` and `truncate` | The limit is "no more than a third of free memory per call". Many files, or many calls, can still take all memory, including the 16 MB `mem::alloc_user` keeps back for the kernel, because file data comes from the kernel's heap and not through `alloc_user`. A kernel allocation that fails ends in a panic |
 | 4 | `task::add`, `sys::clone` | Each thread takes a 40 KB kernel stack (`STACK` in `task.rs`) and each process a `Proc` with a 65-entry action table. Nothing limits how many |
@@ -153,8 +154,8 @@ reserve; that is what it is for.
 ## Tests
 
 - `attack`, new steps (each passes a value, expects an error, and the kernel must survive):
-  - `fcntl(1 << 32, 1)` and `fcntl(1 << 32, 2, 1)`; the same with `(1 << 32) | 5` for a
-    closed number 5.
+  - Done: `fcntl` commands 1 and 2 with `(1 << 32) | n`. Unlike the other steps, an open `n`
+    must succeed, because Linux ignores the upper bits; a closed `n` gets error 9.
   - `select` with a time of `u64::MAX` seconds; `futex` wait with the same; `fallocate` with
     offset and length that sum past `u64::MAX`.
   - `pwrite64` with length `1 << 62`.

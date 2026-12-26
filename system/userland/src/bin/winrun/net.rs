@@ -60,10 +60,13 @@ fn note(s: S, f: u64, e: i32) {
     change(s, |k| if was { (k.joined, k.lost) = (true, e as u32) } else if !k.failed { (k.failed, k.why) = (true, e as u32) });
 }
 fn trouble(s: S, f: u64) { if about(s).stream && let Ok(e @ 1..) = option(f, 1, 4) { note(s, f, e as i32); } }
-/// A call that may wait. Closing the socket meanwhile ends it.
-fn waiting(s: S, f: impl FnOnce() -> Result<i64, i32>) -> Result<i64, i32> {
+/// The errors that end a connection, or say that there won't be one. Others leave it as it is.
+fn ends(e: i32) -> bool { matches!(e, 100 | 101 | 103 | 104 | 110 | 111 | 113) }
+/// A call that may wait. Closing the socket meanwhile ends it. Whoever calls again asks first whether it is still the
+/// same socket: its number may belong to another by then.
+fn waiting(s: S, f: impl FnOnce(&dyn Fn() -> bool) -> Result<i64, i32>) -> Result<i64, i32> {
     let id = change(s, |k| { k.busy += 1; k.id });
-    let r = f();
+    let r = f(&|| change(s, |k| k.id) == id);
     let there = change(s, |k| if Some(k.id) == id { k.busy -= 1; true } else { false }) == Some(true);
     if id.is_some() && !there && r.is_ok_and(|n| n > 0) == false { Err(4) } else { r }
 }
@@ -76,10 +79,10 @@ fn make(family: i32, kind: i32, protocol: i32) -> S {
 /// Windows hands the listener's way of waiting and its event on to what it accepts. Linux doesn't.
 fn take_in(s: S, a: usize, n: *mut i32) -> S {
     let mut slow = true;
-    let r = fd(s).and_then(|f| waiting(s, || {
+    let r = fd(s).and_then(|f| waiting(s, |same| {
         slow = waits(f);
         // To Linux the time limit for receiving is one for this as well.
-        let c = loop { match call(288, [f, a as u64, n as u64, 0x80000, 0, 0]) { Err(11) if slow => {} r => break r } };
+        let c = loop { match call(288, [f, a as u64, n as u64, 0x80000, 0, 0]) { Err(11) if slow && same() => {} r => break r } };
         again(s, ACCEPT);
         if !slow && let Ok(c) = c { later(c as u64, true)?; }
         c
@@ -97,7 +100,7 @@ fn join(s: S, a: usize, n: i32) -> Result<i64, i32> {
     if k.failed { let _ = go(); change(s, |k| (k.failed, k.why) = (false, 0)); }
     if !k.joined { again(s, CONNECT | WRITE); }
     // To Linux the time limit for sending is one for this as well.
-    let r = waiting(s, || loop { match go() { Err(115) if waits(f) => {} r => break r } });
+    let r = waiting(s, |same| loop { match go() { Err(115) if same() && waits(f) => {} r => break r } });
     if r.is_ok() { change(s, |k| k.joined = k.stream); }
     r
 }
@@ -131,13 +134,12 @@ fn put(s: S, v: &[[usize; 2]], flags: i32, to: usize, len: i32) -> Result<i64, i
     let (f, k) = (fd(s)?, about(s));
     if v.iter().any(|p| p[1] > i32::MAX as usize) { return Err(14); }
     if k.mute { return Err(108); }
-    let r = waiting(s, || call(46, [f, h.as_ptr() as u64, message_flags(flags) | 0x4000, 0, 0, 0]));
+    let r = waiting(s, |_| call(46, [f, h.as_ptr() as u64, message_flags(flags) | 0x4000, 0, 0, 0]));
     match r {
-        Err(e @ (4 | 14)) => Err(e),
         Err(11) => { again(s, WRITE); Err(slow(f)) }
         Err(89) if to == 0 => Err(107),
         Ok(0) if k.stream && !joined(s, f) => Err(107),
-        Err(e) if k.stream => {
+        Err(e) if k.stream && (e == 32 || ends(e)) => {
             if e != 32 { note(s, f, e); }
             Err(if !joined(s, f) { 107 } else { match about(s).lost { 0 => e, e => e as i32 } })
         }
@@ -150,12 +152,11 @@ fn get(s: S, v: &[[usize; 2]], flags: i32, from: usize, len: *mut i32) -> Result
     let (f, k) = (fd(s)?, about(s));
     if v.iter().any(|p| p[1] > i32::MAX as usize) { return Err(14); }
     if k.deaf { return Err(108); }
-    let r = waiting(s, || call(47, [f, h.as_mut_ptr() as u64, message_flags(flags), 0, 0, 0]));
+    let r = waiting(s, |_| call(47, [f, h.as_mut_ptr() as u64, message_flags(flags), 0, 0, 0]));
     again(s, READ);
     let n = match r {
         Err(11) => return Err(slow(f)),
-        Err(e @ (4 | 14 | 107)) => return Err(e),
-        Err(e) if k.stream => { note(s, f, e); return Err(if joined(s, f) { e } else { 107 }) }
+        Err(e) if k.stream && ends(e) => { note(s, f, e); return Err(if joined(s, f) { e } else { 107 }) }
         // Windows' word for a message nobody took.
         Err(111) => return Err(104),
         // Linux says once what happened, and after that only that it is over.
@@ -227,7 +228,7 @@ pub fn look() -> bool {
             if option(f, 1, 30) == Ok(1) { new.push((ACCEPT, 0)); }
             // Looking at a message would take the error that is meant for the program.
             else if !k.stream { new.push((READ, 0)); }
-            else { new.push(match peek() { Ok(0) => (CLOSE, match about(w.s).lost { 0 => 0, e => windows(e as i32) }), Ok(_) => (READ, 0), Err(11) => continue, Err(e) => { note(w.s, f, e); (CLOSE, windows(e)) } }); }
+            else { new.push(match peek() { Ok(0) => (CLOSE, match about(w.s).lost { 0 => 0, e => windows(e as i32) }), Ok(_) => (READ, 0), Err(e) if !ends(e) => continue, Err(e) => { note(w.s, f, e); (CLOSE, windows(e)) } }); }
         }
         for (bit, e) in new { if w.armed & bit != 0 { any = true; w.armed &= !bit; w.news |= bit; w.errors[bit.trailing_zeros() as usize] = e; if let Obj::Event { on, .. } = &*w.event { on.store(true, SeqCst); } } }
     }

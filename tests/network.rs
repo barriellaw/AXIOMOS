@@ -61,6 +61,8 @@ someone comes late: 1
 closed under a thread: 0 10004
 closed under a thread: 0 10004
 closed under a thread: 0 10004
+closed while connecting: 0 10004, the next one: -10057
+nothing urgent: true, error 0, then the end: 0, error 0
 accepted with its event: (0, 8, 0, 0), (0, 1, 0, 0)
 nobody is held up: true, 102
 code 5

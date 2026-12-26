@@ -106,6 +106,19 @@ fn connecting() {
 }
 fn r2_wait(a: i64, b: &mut [u8]) -> String { call!(72, a, 4, 2); let r = call!(45, a, b.as_mut_ptr(), b.len(), 0x100, 0, 0); format!("{r} {:?}", String::from_utf8_lossy(b)) }
 
+/// Connections that nobody answers, because too many wait already, and what ends the wait for one.
+fn asking() {
+    let (_l, p) = server(0);
+    let _full = [0; 4].map(|_| { let s = socket(STREAM); later(s); connect(s, p); s });
+    soon();
+    let s = socket(STREAM);
+    let t = thread::spawn(move || connect(s, p));
+    soon();
+    println!("shut while it asks: {}, the one who waits: {}, the error: {}", shut(s, 2), t.join().unwrap(), option(s, 1, 4));
+    let s = socket(STREAM);
+    later(s);
+    println!("the same without waiting: {} {}, then {} error {}, again: {}", connect(s, p), shut(s, 0), poll(s), option(s, 1, 4), connect(s, p));
+}
 fn ending() {
     unsafe { signal(13, broken as *const () as usize); }
     let (c, a) = pair();
@@ -339,5 +352,5 @@ fn wanted(a: &[&str]) {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if !a.is_empty() { return wanted(&a.iter().map(|a| &a[..]).collect::<Vec<_>>()); }
-    beginning(); connecting(); ending(); again(); messages(); options(); edges(); plenty();
+    beginning(); connecting(); asking(); ending(); again(); messages(); options(); edges(); plenty();
 }

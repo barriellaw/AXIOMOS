@@ -60,6 +60,7 @@ unsafe extern "system" {
 extern "system" fn waits(s: usize) -> u32 { unsafe { if accept(s, null_mut(), null_mut()) == NONE { WSAGetLastError() as u32 } else { 1 } } }
 extern "system" fn hears(s: usize) -> u32 { unsafe { if recv(s, [0u8; 4].as_mut_ptr(), 4, 0) < 0 { WSAGetLastError() as u32 } else { 1 } } }
 extern "system" fn late(port: usize) -> u32 { unsafe { Sleep(150); let s = socket(2, 1, 0); connect(s, &Place { family: 2, port: port as u16, ip: [127, 0, 0, 1], zero: [0; 8] }, 16) as u32 } }
+extern "system" fn joins(x: usize) -> u32 { unsafe { if connect(x >> 32, &Place { family: 2, port: x as u16, ip: [127, 0, 0, 1], zero: [0; 8] }, 16) < 0 { WSAGetLastError() as u32 } else { 1 } } }
 extern "system" fn dozes(e: usize) -> u32 { unsafe { WSAWaitForMultipleEvents(1, &e, 0, 600, 0) } }
 struct Out;
 impl Write for Out { fn write_str(&mut self, s: &str) -> fmt::Result { let mut n = 0; unsafe { WriteFile(GetStdHandle(-11i32 as u32), s.as_ptr(), s.len() as u32, &mut n, 0) }; Ok(()) } }
@@ -210,6 +211,25 @@ extern "system" fn start() -> ! {
             GetExitCodeThread(t, &mut c);
             say!("closed under a thread: {w} {c}");
         }
+
+        // Nobody answers, because too many wait already. The next socket may get the number of the closed one, and has nothing to do with it.
+        let l = new(1);
+        listen(l, 0);
+        for _ in 0..4 { let s = socket(2, 1, 0); ioctlsocket(s, 0x8004_667E, &mut on); connect(s, &own(l), 16); }
+        let s = socket(2, 1, 0);
+        setsockopt(s, 0xFFFF, 0x1005, &60, 4);
+        let t = CreateThread(0, 0, joins, s << 32 | own(l).port as usize, 0, null_mut());
+        Sleep(200);
+        closesocket(s);
+        let s = socket(2, 1, 0);
+        let (w, mut code) = (WaitForSingleObject(t, 1000), 0);
+        GetExitCodeThread(t, &mut code);
+        say!("closed while connecting: {w} {code}, the next one: {}", error(send(s, b"x".as_ptr(), 1, 0)));
+        // An error that ends nothing.
+        let (c, a) = pair();
+        let odd = recv(c, b.as_mut_ptr(), 1, 1) < 0;
+        shutdown(a, 1);
+        say!("nothing urgent: {odd}, error {}, then the end: {}, error {}", failed(c), error(recv(c, b.as_mut_ptr(), 9, 0)), failed(c));
 
         // What a listener hands out has its event as well.
         let l = new(1);

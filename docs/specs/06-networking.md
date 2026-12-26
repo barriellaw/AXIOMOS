@@ -2,7 +2,7 @@
 
 **Status:** Built 2026-12-26: packets and TCP (`e18f5a4`), the card, the address and Linux sockets (`dbd04b7`), lies
 from the network (`f09aa70`, `f891e89`), Windows sockets (`3614fdb`), certificates (`fdbc50d`), what two
-reviews found (`9dec755`, `d82d56d`). "Why" describes the code before that. What
+reviews found (`9dec755`, `d82d56d` and the commit after them). "Why" describes the code before that. What
 was tried and the limits are in `docs/STATUS.md`.
 **Needs first:** 01 (devices), 02 (epoll), 03 (the socket layer).
 

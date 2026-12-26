@@ -151,20 +151,24 @@ pub fn connect(o: &OpenRef, s: &Rc<Sock>, a: u64, len: u64) -> Res {
     } else if e.told.get() { return Err(106); }
     else if now && asking(s) { return Err(114); }
     match sock::hold(o, false, s.patience[1].get(), || !asking(s)) { Err(11) => return Err(115), r => r? }
-    // Another thread waited for the same connection, and was told that it failed.
-    if !s.linked.get() { return Err(103); }
+    // Another thread waited for the same connection and was told that it failed, or gave it up.
+    if !s.linked.get() { return Err(match s.err.take() { 0 => 103, n => n }); }
     if s.mute.get() && s.deaf.get() && !e.ended.get() && !e.line.borrow().as_ref().is_some_and(|l| l.conn.borrow().is_open()) {
         // It failed. The socket is as good as new.
-        *e.line.borrow_mut() = None;
-        e.far.set(None);
-        let (a, p) = e.me.get();
-        e.me.set((if e.fixed.get() { a } else { NOBODY }, if e.bound.get() { p } else { 0 }));
-        for c in [&s.linked, &s.mute, &s.deaf] { c.set(false); }
-        stir(s);
+        renew(s);
         return Err(match s.err.take() { 0 => 103, n => n });
     }
     e.told.set(true);
     Ok(0)
+}
+fn renew(s: &Sock) {
+    let e = end(s);
+    e.line.take();
+    e.far.set(None);
+    let (a, p) = e.me.get();
+    e.me.set((if e.fixed.get() { a } else { NOBODY }, if e.bound.get() { p } else { 0 }));
+    for c in [&s.linked, &s.mute, &s.deaf] { c.set(false); }
+    stir(s);
 }
 fn asking(s: &Sock) -> bool { end(s).line.borrow().as_ref().is_some_and(|l| { let c = l.conn.borrow(); !c.is_open() && !c.gone() }) }
 /// Where an accepted socket's other end is.
@@ -180,7 +184,14 @@ pub fn writable(s: &Sock) -> bool {
 }
 pub fn shutdown(s: &Rc<Sock>, hear: bool, speak: bool) -> Res {
     let e = end(s);
-    let nobody = !s.linked.get() && s.backlog.get().is_none() || asking(s);
+    if asking(s) {
+        // It is given up, and whoever waits for it hears so.
+        if let Some(l) = e.line.borrow().clone() { l.conn.borrow_mut().abort(); flush(&l); }
+        s.err.set(104);
+        renew(s);
+        return Ok(0);
+    }
+    let nobody = !s.linked.get() && s.backlog.get().is_none();
     if nobody && e.kind == TCP { return Err(107); }
     if hear { s.deaf.set(true); }
     if speak { s.mute.set(true); }

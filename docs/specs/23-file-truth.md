@@ -24,7 +24,7 @@ What stages 2 to 4 do that this page doesn't say, all as Linux does unless noted
 - An open file may hold 10,000 ranges of its own (36 to 38). When memory is short, no list of locks grows (37).
 - `copy_file_range` wants two files (a folder is 21) and an output that isn't only added to (9; `sendfile` says 22).
   `sendfile` also reads from devices such as `/dev/zero`.
-- Different from Linux: ranges of a folder are refused (22); `flock` with the bit for mandatory locks (32), which Linux
+- Different from Linux: ranges of anything but a file, such as a folder, a pipe or `/dev/null`, are refused (22); `flock` with the bit for mandatory locks (32), which Linux
   accepts and ignores, is 22; with several holders in the way, 5 and 36 name the one that starts first in the file; and a
   time before 1970 becomes 1970.
 - The time a file last changed (`ctime`) is AXIOM's own: programs can't choose it. `git` needs that to notice an edit whose
@@ -34,7 +34,7 @@ Known differences, found by the review and left: a number opened only to name a 
 `utimensat` and `sendfile` (Linux: 9); `utimensat` with an empty name for the current folder is 2; `sendfile` refuses a pipe
 opened for adding, and a local datagram socket when the file is larger than one message; a pipe whose reader leaves
 halfway answers 32 and not how much went; two programs that share one table of files (`clone`) count as two
-holders, and a thread with a table of its own leaves its ranges until the program ends.
+holders; with little memory left, copying answers 12 and doesn't try a smaller piece; and a thread with a table of its own leaves its ranges until the program ends.
 
 **Needs first:** nothing.
 **Needed by:** 32 (Windows file locks use the ones made here).

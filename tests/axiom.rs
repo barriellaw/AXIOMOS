@@ -394,6 +394,69 @@ fn a_cut_off_save_keeps_what_was_there() {
     }); });
 }
 
+/// QEMU writes down every write and flush in order (in the form of Linux's dm-log-writes). Here the
+/// power fails after each one, also with some of the writes since the last flush missing. What
+/// comes back has to be the last thing flushed or the next, never less and never a mixture.
+#[test]
+fn a_power_cut_at_any_write_leaves_a_whole_save() {
+    if !ready() || !tools() { return; }
+    use axiom_host::save;
+    type State = std::collections::BTreeMap<Vec<u8>, Vec<u8>>;
+    let state = |disk: &[u8]| -> State {
+        let mut all = State::new();
+        let get = |at: u64, b: &mut [u8]| { b.copy_from_slice(&disk[at as usize * 512..][..b.len()]); Ok(()) };
+        let f = save::replay(save::Header::newest(disk).expect("no good header"), disk.len() as u64 / 512, get, || 1 << 30, |b| for e in b { if e.kind == save::GONE { all.remove(&e.path); } else { all.insert(e.path, e.data); } });
+        assert!(f.whole);
+        all
+    };
+    let (data, disk, sc, out, log) = (save_disk("order", 256), temp("order.img"), temp("order.sh"), temp("order.txt"), temp("order.log"));
+    let mut now = fs::read(&data).unwrap();
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&sc, "busybox sh -c 'rm /programs/hello-dos.com; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do seq $i 3000 > /home/some; echo $i > /home/new; mv /home/new /home/count; sync; done'\n").unwrap();
+    fs::File::create(&log).unwrap().set_len(64 << 20).unwrap();
+    let file = |k: &str, p: &Path| format!("{k}.driver=raw,{k}.file.driver=file,{k}.file.filename={}", axiom_host::plain(p));
+    let c = axiom_host::scripted(&disk, &sc, None).unwrap().arg("-drive").arg(format!("if=virtio,driver=blklogwrites,{},{}", file("file", &data), file("log", &log)))
+        .arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, "writing down what is written", limit(), &out);
+    let t = fs::read_to_string(&out).unwrap();
+    has(&t, &["0 saves put back", "save disk: made compact"]);
+    // The first sector says how many entries follow. Each has a sector of its own, then its data.
+    let b = fs::read(&log).unwrap();
+    let word = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let (mut at, mut steps) = (512, vec![vec![]]);
+    for _ in 0..word(16) {
+        let (sector, count, flags) = (word(at) as usize, word(at + 8) as usize, word(at + 16));
+        if flags & 1 != 0 { steps.push(vec![]); }
+        if count > 0 { steps.last_mut().unwrap().push((sector * 512, &b[at + 512..][..count * 512])); }
+        at += 512 + count * 512;
+    }
+    let mut x = 0x5EED_0004_0001u64;
+    let count = |s: &State| s.get(&b"/home/count"[..]).map_or(0, |v| String::from_utf8_lossy(v).trim().parse::<u32>().unwrap());
+    let (mut cuts, mut last) = (0, state(&now));
+    for writes in &steps {
+        let mut after = now.clone();
+        for (at, d) in writes { after[*at..at + d.len()].copy_from_slice(d); }
+        let next = state(&after);
+        // A flush makes things last, so what it leaves behind can't be older than what was there.
+        assert!((count(&last)..=count(&last) + 1).contains(&count(&next)), "from save {} to {}:\n{t}", count(&last), count(&next));
+        for n in 0..writes.len() * 40 {
+            let mut cut = now.clone();
+            for (i, (at, d)) in writes.iter().enumerate() { for (j, s) in d.chunks(512).enumerate() {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                // Once everything up to a point, and then whatever the disk happened to do first.
+                if if n < writes.len() { i <= n } else { x >> 20 & 7 != 0 } { cut[at + j * 512..][..512].copy_from_slice(s); }
+            } }
+            let got = state(&cut);
+            assert!(got == last || got == next, "cut {n} of {} writes mixes two saves:\n{t}", writes.len());
+            cuts += 1;
+        }
+        (now, last) = (after, next);
+    }
+    assert!(now == fs::read(&data).unwrap(), "the log isn't all that was written");
+    assert!(cuts > 500 && last[&b"/home/count"[..]] == b"14\n", "{cuts} cuts\n{t}");
+    for f in [data, disk, sc, out, log] { let _ = fs::remove_file(f); }
+}
+
 #[test]
 fn a_full_save_disk_is_explained() {
     if !ready() || !tools() { return; }

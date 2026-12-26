@@ -117,6 +117,23 @@ fn trouble_is_explained_and_stays_contained() {
     has(&t, &["different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Hello from a Linux program!"]);
 }
 
+/// Git keeps its history with links, times, locks and swapped names. The same is asked of it here and in AXIOM.
+#[test]
+fn git_keeps_a_history() {
+    if !ready() { return; }
+    let git = Path::new("/usr/bin/git");
+    if !git.exists() { return skip("There's no git on this computer"); }
+    let script = |git: &str, home: &str| format!("mkdir {home}\ncd {home}\nexport HOME={home}\nexport GIT_CONFIG_NOSYSTEM=1\nexport GIT_PAGER=cat\nexport GIT_CONFIG_COUNT=1\nexport GIT_CONFIG_KEY_0=color.ui\nexport GIT_CONFIG_VALUE_0=never\nexport GIT_AUTHOR_NAME=A\nexport GIT_AUTHOR_EMAIL=a@example.com\nexport GIT_COMMITTER_NAME=A\nexport GIT_COMMITTER_EMAIL=a@example.com
+{git} init -q -b main r\ncd r\necho one > a\n{git} add a\n{git} commit -q -m first\necho commit gave $?\necho two > a\necho new > b\n{git} status --short\n{git} add a b\n{git} commit -q -m second\necho commit gave $?
+{git} log --format=%s\n{git} checkout -q HEAD~1\necho checkout gave $?\ncat a\n{git} status --short\n{git} gc -q\necho gc gave $?\n{git} fsck --no-progress\necho fsck gave $?\n{git} log --format=%s main\necho the end\n");
+    let home = temp("git");
+    let here = Command::new("sh").arg("-c").arg(script("git", &home.display().to_string())).output().unwrap();
+    let _ = fs::remove_dir_all(&home);
+    let here = String::from_utf8(here.stdout).unwrap();
+    assert!(here.contains("fsck gave 0\nsecond\nfirst\nthe end"), "{here}");
+    has(&inside("git", &script("/programs/git", "/home/g"), &[("/programs/git", git)]), &[&here]);
+}
+
 /// Not a test of its own: the next test runs this inside AXIOM. Every step hands AXIOM an address
 /// or a size that reaches into, or wraps around to, the kernel's half of memory, or a file number
 /// too large to be one.

@@ -169,13 +169,14 @@ To tell the device, write the queue's number as a `u16` at
 pub struct Device { /* common, notify, device block pointers */ }
 impl Device {
     pub fn open(d: &pci::Device, want: u64) -> Option<Device>;   // None: says why in the log
-    pub fn config(&self) -> *mut u8;                               // the device's own block
+    pub fn config(&self, off: usize) -> u32;                       // from the device's own block; 0 past its end
     pub fn has(&self, bit: u32) -> bool;                           // a feature both sides agreed on
     pub fn queue(&self, n: u16) -> Option<Queue>;
     pub fn start(&self);                                           // status 15
-    pub fn stop(&self);                                            // reset
+    pub fn stop(&self) -> bool;                                    // reset; false: no answer in a second
 }
 impl Queue {
+    pub fn size(&self) -> usize;
     /// Parts are (physical address, length, device writes). Returns a token, or None when full.
     pub fn send(&mut self, parts: &[(u64, u32, bool)]) -> Option<u16>;
     /// A finished request: its token and how many bytes the device wrote.

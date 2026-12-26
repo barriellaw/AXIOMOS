@@ -69,7 +69,7 @@ Part B:
 |---|---|
 | `system/kernel/src/p9.rs` | **new**. The 9P messages over a virtio queue |
 | `system/kernel/src/share.rs` | **new**. The two-way step |
-| `system/kernel/src/dev.rs` | `share::init()`, `share::poll()` |
+| `system/kernel/src/dev.rs` | `share::init()`, `share::poll()`. Add `dev::poll()`, called in the main loop before `task::run_all()`, if it isn't there yet |
 | `system/kernel/src/fs.rs` | `/share` in `fs::init` when the device is present |
 | `src/lib.rs` | `-virtfs local,path=<repo>/share,mount_tag=share,security_model=none` when `share/` exists |
 | `.gitignore` | `/share/*` except a `README` |

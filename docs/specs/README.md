@@ -1,6 +1,6 @@
 # Specs
 
-One file per part of AXIOM that is not built yet. `docs/ROADMAP.md` lists them, says which
+One file per part of AXIOM, built or not; each one's status line says which. `docs/ROADMAP.md` lists them, says which
 depend on which, and holds the decisions several of them share.
 
 ## Before you build from a spec

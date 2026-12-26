@@ -56,7 +56,7 @@ today needs it.
 | File | Change |
 |---|---|
 | `system/kernel/src/snd.rs` | **new**. Card driver, voices, the mixer |
-| `system/kernel/src/dev.rs` | `snd::init()`, `snd::poll()` |
+| `system/kernel/src/dev.rs` | `snd::init()`, `snd::poll()`. Add `dev::poll()`, called in the main loop before `task::run_all()`, if it isn't there yet |
 | `system/kernel/src/fs.rs` | `Dev::Dsp`; `/dev/dsp` in `fs::init`; `What::Voice(Rc<snd::Voice>)` with arms in `writable`, `write` (read answers 22) |
 | `system/kernel/src/sys.rs` | `open` makes a voice; `ioctl` handles the requests below |
 | `src/lib.rs` | Add `-audiodev <backend>,id=a0` and `-device virtio-sound-pci,audiodev=a0`. Backend: `wav` with a path for tests; for `cargo run`, the first of `pipewire`, `pa`, `alsa`, `sdl` that `qemu-system-x86_64 -audiodev help` lists, else `none` |

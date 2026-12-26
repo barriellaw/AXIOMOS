@@ -37,9 +37,9 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
 
 - The kernel lists the devices on the PCI bus and reads, writes and flushes virtio disks. A test
   checks what it wrote from outside, and again after a restart. Tried with and without KVM.
-- Tried once by hand: a disk that fails reads, writes or flushes gives an error; one that stops
-  answering is given up after 10 seconds; one with only the old virtio layout is left alone.
-  AXIOM started each time.
+- Tried once by hand: with a disk that can't be read, and with disks that only have the old virtio
+  layout, AXIOM says so, starts, and runs a script. A disk that fails writes or flushes gives an
+  error, and one that stops answering is given up after 10 seconds. The kernel carried on.
 - Not shown: that a flush survives this computer losing power.
 
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,

@@ -3,7 +3,7 @@
 **Status:** Not built.
 **Needs first:** 03, all four stages (local sockets, shared memory, passing open files). 23, stage 3
 (file locks that are real).
-**Needed by:** nothing strictly. 33 uses it to talk to a component in another program.
+**Needed by:** nothing yet.
 
 ## Why
 
@@ -37,7 +37,8 @@ writable view of a file. The rest are in the list that leads to `unsupported`.
 ## Out of scope
 
 - Listing processes (`CreateToolhelp32Snapshot`): spec 15 has it for Task Manager.
-- Reading another program's memory. Window messages between programs, except what 33 needs.
+- Reading another program's memory. Window messages between programs. Components in another
+  program, which spec 33 leaves out too.
 - Mail slots, job objects, security descriptors (accepted and ignored).
 
 ## Design

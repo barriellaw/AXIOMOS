@@ -90,7 +90,7 @@ from one.
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
 | 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | Copying between two programs is basic desktop use |
-| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | 05 to remember | medium | The clock is wrong for most people; non-US keyboards type the wrong letters |
+| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | 05 to remember; 30 for stage 3 | medium | The clock is wrong for most people; non-US keyboards type the wrong letters |
 | 15 | [The Windows programs that failed](specs/15-windows-failures.md) | 09 for signtool | medium | Each is a named, repeatable failure |
 | 16 | [DOS completeness](specs/16-dos.md) | 10 for sound | medium, then large | No outside DOS program has been tried |
 | 17 | [Windows scripts](specs/17-windows-scripts.md) | none | small | Many Windows programs start from a `.bat` |

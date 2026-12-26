@@ -80,8 +80,8 @@ packages, Windows scripts.
   loses what it held. Notes closes, and AXIOM turns off, without a word about text that isn't saved;
   and Notes changes tabs, line ends, letters that aren't UTF-8 and the file's mode when it saves.
   Specs 23 and 28.
-- Calls that say yes and do nothing: punching a hole with `fallocate`, `flock`, `fcntl` locks,
-  `setrlimit`. `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
+- Calls that say yes and do nothing: punching a hole with `fallocate`, `flock`, `fcntl` locks (spec
+  23) and `setrlimit` (spec 24). `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all

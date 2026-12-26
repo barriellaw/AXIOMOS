@@ -119,8 +119,10 @@ nanosleep, getrandom, `__sysctl` and `__sysctlbyname` for page size, processor c
 system name and release, readlink, getdirentries, wait4, fork, execve, pipe2, dup2, kill.
 Second group: `thr_new`, `thr_exit`, `_umtx_op`, sockets, kqueue, poll, select.
 
-- `mmap` flags, `open` flags, signal numbers, error numbers above 34, `ioctl` numbers and `stat`
+- `mmap` flags, `open` flags, signal numbers, error numbers, `ioctl` numbers and `stat`
   all differ. Each has a table in `shapes.rs` with the names from both sides in comments.
+- Error 11 and everything above 34 differ. "Try again" is 11 on Linux and 35 on FreeBSD, and
+  "deadlock" is the reverse: mix those two up and every read that doesn't wait goes wrong.
 - `sockaddr` starts with a length byte.
 - `_umtx_op`: wait, wake, mutex and condition kinds, on top of futex.
 - An unknown call answers 78, and with `AXIOM_TRACE` prints

@@ -30,8 +30,8 @@ there at all.
 
 ## Design
 
-**Each top-level part is one text file**, in the form Windows' own `.reg` files use. It can be
-read and mended in Notes, and `reg export` is nearly free. One file for each key was turned
+**Each top-level part is one text file**, close to the form of Windows' own `.reg` files. It can be
+read and mended in Notes, and `reg export` has little to change. One file for each key was turned
 down: programs make thousands of keys, and names hold characters a path can't.
 
 **Changes are added to the end of the file.** A program that writes 50 values shouldn't write
@@ -80,14 +80,17 @@ AXIOM registry 1
 @="the unnamed value"
 "Raw"=hex:01,02
 "List"=hex(7):41,00,00,00
--"Size"
--[Software\\Probe\\Old]
+"Size"=-
+[-Software\\Probe\\Old]
 ```
 
 UTF-8. A key line without values after it makes the key. The last two forms take away a value,
-and a key with everything in it. Lines that make no sense are skipped and kept in place until
-the file is written anew, when they go to `<file>.lost`. A last line without its end is
-ignored.
+and a key with everything in it, as in a `.reg` file. A real `.reg` file differs in its first line
+(`Windows Registry Editor Version 5.00`, then an empty line), in being UTF-16, and in writing the
+top-level key in front of each name with single `\`. `reg export` and `reg import` convert.
+
+Lines that make no sense are skipped and kept in place until the file is written anew, when they
+go to `<file>.lost`. A last line without its end is ignored.
 
 ### Rules
 

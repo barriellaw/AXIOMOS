@@ -74,7 +74,8 @@ The serial line works even then, so `window` in `src/main.rs` always gives it a 
   answer. An error is negative, as the program sees it.
 - An argument that is a path for that call is shown as text, at most 80 characters, with
   control characters shown as `?`. Which argument that is comes from one `match` on the call
-  number: first for 2, 4, 6, 21, 59, 80, 82 to 90; second for 257 to 269, 316, 332, 439.
+  number: first for 2, 4, 6, 21, 59, 80, 82 to 90 and 266; second for 257 to 265,
+  267 to 269, 280, 316, 332, 439. Calls with two paths show the first; an address of 0 stays a number.
 - The path is read before the call runs. It goes through `mem::cstr`; if that fails, print
   the number.
 - A call that never returns (60, 231, a successful 59) prints its line with `= ?` first.

@@ -16,10 +16,14 @@ that "almost runs" usually names what to add.
 3. If the call can wait, wait with `task::block()` and return its error. After waiting, check
    any buffer you still hold with `mem::still`. A new kind of open file needs its own arms in
    `Open::readable`, `writable` and `arrivals`, or epoll programs waiting for it will hang.
+   If the kernel keeps something for a program, however small, limit how much and ask `mem::tight` first.
 4. Return errors as positive Linux numbers in `Err`. (`sys::explain` puts the errors of
    starting a program into words; extend it only for those.)
 5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that
    passes a kernel address and a wrapping size.
+6. If Linux's behaviour has fine points, add lines to a test program that runs on both systems:
+   `waits.rs` for waiting, `locals.rs` for sockets, pipes and shared memory. Names in it have to be
+   different each time it runs, as it may run more than once at a time.
 
 ## One of AXIOM's own system calls
 

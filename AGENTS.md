@@ -27,8 +27,8 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, which only a test uses |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits` and `locals`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
@@ -94,6 +94,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   changes by the version and the count those raise; anything else is lost at power-off.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
   Without it, a program waiting with edge-triggered epoll hangs.
+- A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
+  `free_frame` directly.
+- The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program.
+- A socket may hold open files, sockets included. Whatever puts files in a queue asks `Sock::may_take`, and
+  files are let go only when no queue and no table of files is borrowed.
 - Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
   lines. A program only tests need goes in with `inside`'s extra files.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
@@ -102,7 +107,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
 - A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.
 - The security work so far covered clone, signal handlers, exec, mremap, brk, waiting
-  reads and writes, and `write_at`. It was not an audit of every system call. Treat the kernel
+  reads and writes, `write_at`, local sockets and shared memory. It was not an audit of every system call. Treat the kernel
   as safe for trusted programs only.
 
 **Build**

@@ -143,6 +143,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `linux_windows_and_dos_programs_run` | The samples of each kind run and return the right exit codes; the DOS sample also as an `.exe` |
 | `everyday_linux_programs_agree_with_this_computer` | bash, perl and BusyBox print exactly what they print on this computer |
 | `waiting_works_as_it_does_on_linux` | `waits` (epoll, timers, signals, alarms, sleeping) prints the same on this computer and inside AXIOM |
+| `local_sockets_work_as_they_do_on_linux` | `locals` (sockets, named pipes, shared memory and its locks, passing open files) prints the same on this computer and inside AXIOM |
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
@@ -152,6 +153,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `files_survive_power_off` | Three starts on one save disk: new, changed, renamed, linked and deleted files, modes, a compact copy, and a file that was made bigger |
 | `a_power_cut_at_any_write_leaves_a_whole_save` | QEMU logs every disk write in order. The test cuts the power after each, also with unflushed writes missing |
 | `a_cut_off_save_keeps_what_was_there` | QEMU stopped by force while saving |
+| `shared_files_survive_power_off` | Files whose bytes programs shared, moved to `/home`, one of them mostly holes |
 | `a_damaged_save_disk_is_survived` | Cut short, bytes flipped, random bytes, harmful paths, folders 2,000 deep |
 | `a_full_save_disk_is_explained` | Full: said once, `fsync` fails, and it goes on after a file is deleted |
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |

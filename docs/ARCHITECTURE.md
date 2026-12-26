@@ -59,7 +59,14 @@ compile the same source file through `#[path]`. Change it in one place and both 
 
 - Each program has a `mem::Space`: a page table and a list of `Region`s. Pages are brought in
   on first use by `Space::fault`, from a file or as zeroes.
-- The kernel keeps the last 16 MB of free memory for itself (`alloc_user`).
+- Shared memory: the pages belong to the file (`Data::Shared` in `fs.rs`), and a region points at it
+  (`Back::Shared`). Bit 10 of a page entry, `NOT_OURS`, marks them, so that no program frees them. `fork`
+  leaves them out, and the child brings them in itself. They go when nobody has the file any more.
+- A file becomes shared when a program maps it that way. Only memory files and files in places that
+  aren't kept can be shared for writing: `save` can't see a change made through memory.
+- A futex in shared memory is known by its place in the computer's memory, any other by its address.
+- The kernel keeps the last 16 MB of free memory for itself (`alloc_user`). It can't recover from
+  running out, so whatever it keeps for a program asks `mem::tight` first.
 - QEMU is started with 1024 MB (`src/lib.rs`).
 
 ## Programs and taking turns
@@ -75,6 +82,13 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - epoll (`system/kernel/src/wait.rs`) is a list of open files that is asked again every turn. To
   report edges it compares `Open::arrivals`, two counts that go up when something comes in or room
   appears. timerfd and signalfd are kinds of open file (`fs::What`).
+- A local socket (`system/kernel/src/sock.rs`) is a queue of messages: bytes, open files, and who
+  sent them. Sending puts a message in the other side's queue. A stream joins messages, but never past
+  one that carries files. A name in the file tree (`Kind::Sock`) holds its socket weakly; names
+  without a file are in a table.
+- An open file may sit in a message and nowhere else. A socket that has sockets waiting in it can't be
+  sent, nor can one be sent to a socket that is on its way (`Sock::may_take`). So they can't form a loop
+  that is never freed, or a row that needs more stack than the kernel has when it is.
 - `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
 - A program that does something impossible gets a signal. If it has no handler, only that
   program ends, and `task::fault` tells the console why in plain words.

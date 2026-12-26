@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 34 passed, 2 ignored (`attack` and `ask`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 38 passed, 2 ignored (`attack` and `ask`, which run inside
 AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -17,9 +17,10 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
   sha256sum, awk), and GitHub's `gh --version` (Go).
 - bash, perl, BusyBox, bc, jq, ripgrep, `timeout` and `gh` are compared with this computer's output on every test
   run.
-- Ran once by hand: `rclone cat` (Go), and `node -e` with a timer.
+- Ran once by hand: `rclone cat` (Go), and `node -e` with a timer and starting other programs
+  (`execFileSync` and `spawn`).
 - Did not work: `rclone rcat` writes the file and then fails, because AXIOM can't set a file's time
-  (system call 280). `node` can't start other programs, because it needs local sockets for that.
+  (system call 280).
 - Did not run: python3. The disk gets a program's shared libraries but not its other support
   files, such as Python's standard library.
 
@@ -31,6 +32,24 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
   pipes edge-triggered. `timerfd` and `signalfd` have only been used by `waits`.
 - Limits: every waiting epoll asks all its files each turn, so thousands of files will be slow. A
   signalfd doesn't say who sent the signal. An epoll can hold another, but only one level deep.
+
+**Programs talking to each other**
+
+- Local sockets (streams, datagrams, ordered packets), named pipes, shared memory, locks in shared
+  memory, and passing open files through a socket. A test program, `locals`, prints the same on this
+  computer's Linux and inside AXIOM, with and without KVM.
+- By outside programs, on every test run: a server and a client in perl, and `socat`.
+- Ran once by hand: `dbus-daemon`, answering `dbus-send`, and `node` as above.
+- Did not work: SQLite with a write-ahead log (`journal_mode=wal`). It says "locking protocol", because
+  `fcntl` locks aren't real (spec 23).
+- Limits, sockets: everybody may connect to everybody. The names of sockets and named pipes are gone
+  after turning off. Some ways of passing sockets through sockets that Linux allows are refused with
+  error 109: a socket that already has sockets waiting in it, and anything to a socket that is itself
+  on its way.
+- Limits, memory: a file that is kept between starts, such as one in `/home`, can't be shared for writing
+  (error 19). A shared file moved there from `/tmp` is saved, but what programs write to it through memory
+  afterwards may not be. A page a program already uses stays readable after its file gets shorter; Linux
+  would stop the program.
 
 **Windows, 64-bit**
 
@@ -122,12 +141,11 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 5. Sound. `docs/specs/10-sound.md`
 
-Several of these stand on parts that do not exist yet (sockets). Two small parts stop files from being
-lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
+Two small parts stop files from being lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
 `docs/specs/28-files-and-notes.md`.
 `docs/ROADMAP.md` gives the full list of 36 parts, what each needs first, and what was put
-off and why. Parts 01 (devices), 02 (waiting), 05 (files that last) and 21
-(testing and diagnosis) are built. The other 32 are not.
+off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
+(files that last) and 21 (testing and diagnosis) are built. The other 31 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

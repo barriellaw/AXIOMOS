@@ -1,6 +1,8 @@
 # 03. Local sockets, named pipes and shared memory
 
-**Status:** Not built.
+**Status:** Built 2026-12-26: sockets (`3afda88`), named pipes (`d71caa2`), shared memory (`aa47136`),
+passing open files (`1d3b390`). "Why" and the line numbers describe the code before that. What was tried and the
+limits are in `docs/STATUS.md`.
 **Needs first:** 02 (programs that use sockets wait with epoll).
 **Needed by:** 06 (networking reuses the socket layer), 07 (Linux windows).
 

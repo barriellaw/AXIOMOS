@@ -3,7 +3,7 @@
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
 from looking for things that seem to work and don't. Every item here is **not built**, except
-01, 02, 05 and 21, which are kept in the table because other specs refer to them.
+01, 02, 03, 05 and 21, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
@@ -20,12 +20,10 @@ from one.
 
 | Gap | Where it shows |
 |---|---|
-| No network | `src/lib.rs` passes `-net none`. System calls 41 to 55 answer error 97 or 88 in `sys::call` |
-| No sockets, not even between two programs | Same arms. `fs::Kind` has `File`, `Dir`, `Link`, `Dev` and nothing else |
-| No memory shared between programs | `sys::mmap` answers error 19 for a shared writable file mapping. `Space::fork` copies every page |
+| No network | `src/lib.rs` passes `-net none`. `socket` answers error 97 for every family but 1 (local) |
 | A program cannot watch a folder for changes | `sys::call` declines 253, 254, 294 (inotify). Stage 4 of spec 02 |
 | No pseudo-terminals | `fs::init` makes `null`, `zero`, `random`, `urandom`, `full`, `tty`, `console` and no `ptmx` |
-| Linux programs cannot open windows | Follows from no sockets. `desktop::win_create` is reachable only through AXIOM's own calls |
+| Linux programs cannot open windows | Nothing answers at the other end of an X11 socket. `desktop::win_create` is reachable only through AXIOM's own calls |
 | 32-bit programs are refused | `exec::identify` lines for ELF class 1 and PE machine `0x14C`. The descriptor table in `arch.rs` has no 32-bit code entry |
 | C++ exceptions through the runtime DLLs fail | `__CxxFrameHandler3` and `__CxxFrameHandler4` at `winrun/crt.rs` lines 420 and 421 |
 | No sound | No sound device code. `Beep` in `winrun/gui.rs` has nowhere to send a tone |
@@ -64,7 +62,7 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 02 waiting, 05 files, 21 testing   (built)
+20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 21 testing   (built)
 
 22 tracing ─ ─► makes 23, 24, 32 and 34 easier
 23 file calls ──► 32 Windows sharing ◄── 03
@@ -79,7 +77,7 @@ from one.
 |---|---|---|---|---|
 | 01 | [Devices](specs/01-devices.md) | none | medium | **Built 2026-12-26** |
 | 02 | [Waiting for many things](specs/02-waiting.md) | none | small | **Built 2026-12-26**, except stage 4 |
-| 03 | [Local sockets and shared memory](specs/03-local-sockets.md) | 02 | medium | Windows for Linux programs, and the socket layer networking reuses |
+| 03 | [Local sockets and shared memory](specs/03-local-sockets.md) | 02 | medium | **Built 2026-12-26** |
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | Terminal programs inside windows, `script`, `tmux`, `ssh` |
 | 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
 | 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | Owner's item 2 |
@@ -115,8 +113,8 @@ from one.
 | 36 | [Care of saved files, and giving AXIOM to someone](specs/36-saved-files-and-sharing.md) | 05 | small | No copy exists of the owner's files |
 
 Suggested order, if one agent works alone: 22, 23 and stage 1 of 28 first, because they are cheap and
-23 and 28 stop files from being lost. Then 03 and 06. Stage 3 of 03 and spec 26 change the same functions
-in `mem.rs`; read both before building either.
+23 and 28 stop files from being lost. Then 06. Spec 26 changes the same functions in
+`mem.rs` as stage 3 of 03 did; read both before building it.
 
 ## Decisions that shape several specs
 
@@ -161,7 +159,8 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | 9 | The window has a new size | 29 |
 
    And so are the bits of a page entry the processor leaves to the kernel: 9 "there is a page here"
-   (built), 10 "never free this page here" (03), 11 "copy before writing" (26).
+   (built), 10 "never free this page here"
+   (built), 11 "copy before writing" (26).
 7. **Third-party programs used by tests are never committed.** A test looks for them on this
    computer, prints `SKIPPED: <name>` when one is missing, and the spec says where to get it.
 

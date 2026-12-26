@@ -68,8 +68,6 @@ still ahead.
 
 ## Loose ends in the repository
 
-- `Cargo.toml` says the licence is Apache-2.0, but the `LICENSE` file was removed in commit
-  `961519c`.
 - `craft.json` records the stack as "Rust + egui (eframe)". The code uses neither.
 - The owner prefers that decisions are made and stated plainly, so that they can be changed,
   over being asked about each one.

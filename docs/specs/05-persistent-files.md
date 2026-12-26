@@ -1,13 +1,14 @@
 # 05. Files that survive power-off
 
-**Status:** Not built.
+**Status:** Stages 1 to 3 built 2026-12-26 (`91c2ea3`, `408255b`, `918ebb8`, `59bd6e2`). Stage 4, reading
+files only when they are opened, is not built. Measurements are at the end.
 **Needs first:** 01 (the disk driver).
 **Needed by:** 14 (settings are remembered through this).
 
 ## Why
 
-This is the first item on the owner's list in `docs/STATUS.md`. Everything a person makes in
-AXIOM is gone at power-off:
+Before this was built, it was the first item on the owner's list in `docs/STATUS.md`. Everything a person makes in
+AXIOM was gone at power-off:
 
 - `fs::Data` is `Disk` (the start-up copy, used in place) or `Own` (a `Vec` in memory).
 - System calls 74, 75, 162 and 306 (`fsync`, `fdatasync`, `sync`, `syncfs`) answer 0 and do
@@ -256,3 +257,17 @@ from the menu and finds it again.
 ## Documents to write from
 
 - Spec 01 for the disk calls. The format above is AXIOM's own.
+
+## Measured
+
+On the reference machine with KVM, 2026-12-26. AXIOM stops for this long:
+
+| What is saved | Time |
+|---|---|
+| One changed file of 100 MB | 130 ms |
+| 10,000 new small files | 10 ms |
+| One small change beside 10,000 files | under 10 ms |
+| `fsync` on a 10 MB file, average of 5, two of them with a compact copy of 115 MB | 66 ms |
+
+Building the disk, starting, running one line and turning off takes 558 ms without a save disk,
+544 ms with an empty one and 702 ms with 114 MB on it.

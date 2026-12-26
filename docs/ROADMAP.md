@@ -2,7 +2,7 @@
 
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
 2026-12-26 from the code as it was at commit `7710354`. Every item here is **not built**, except
-01 and 21, which are kept in the table because other specs refer to them.
+01, 05 and 21, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
@@ -19,7 +19,6 @@ from one.
 
 | Gap | Where it shows |
 |---|---|
-| Nothing survives power-off | `fs::Data` is `Disk` (the start-up copy) or `Own` (memory). System calls 74, 75, 162 and 306 answer 0 and do nothing. Nothing uses the disk driver (`blk.rs`) yet, and QEMU runs the start-up disk with `snapshot=on` |
 | No network | `src/lib.rs` passes `-net none`. System calls 41 to 55 answer error 97 or 88 in `sys::call` |
 | No sockets, not even between two programs | Same arms. `fs::Kind` has `File`, `Dir`, `Link`, `Dev` and nothing else |
 | No memory shared between programs | `sys::mmap` answers error 19 for a shared writable file mapping. `Space::fork` copies every page |
@@ -51,7 +50,7 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 21 testing and diagnosis   (built)
+20 security review   (alone)        01 devices, 05 files, 21 testing   (built)
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -60,7 +59,7 @@ from one.
 | 02 | [Waiting for many things](specs/02-waiting.md) | none | small | Most network and window programs use epoll |
 | 03 | [Local sockets and shared memory](specs/03-local-sockets.md) | 02 | medium | Windows for Linux programs, and the socket layer networking reuses |
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | Terminal programs inside windows, `script`, `tmux`, `ssh` |
-| 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | Owner's item 1 |
+| 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
 | 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | Owner's item 2 |
 | 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3 |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
@@ -78,7 +77,7 @@ from one.
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 
-Suggested next three, if one agent works alone: 05, 02, 03.
+Suggested next three, if one agent works alone: 02, 03, 06.
 
 ## Decisions that shape several specs
 

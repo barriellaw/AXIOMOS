@@ -14,5 +14,5 @@ What can't run yet
   and anything that needs the internet or sound.
   macOS and Android programs are planned for later.
 
-AXIOM usually says why when it can't run something. A file that changes inside AXIOM goes
-back to how it was when AXIOM is turned off.
+AXIOM usually says why when it can't run something. A file that you change or delete inside
+AXIOM stays that way, also when a newer one is copied into this folder.

@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 21 passed, 2 ignored (`attack` and `ask`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 32 passed, 2 ignored (`attack` and `ask`, which run inside
 AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -42,14 +42,26 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
   error, and one that stops answering is given up after 10 seconds. The kernel carried on.
 - Not shown: that a flush survives this computer losing power.
 
+**Files that last**
+
+- `cargo run` keeps new, changed, renamed and deleted files in `axiom-data.img`. Tests cover
+  restarts, turning off from the menu, QEMU stopped by force, a power cut at every write, damage,
+  a full disk and a disk that isn't AXIOM's. The save disk tests also passed without KVM.
+- Tried once by hand: a disk that fails writes, and one that fails flushes. `fsync` answers with
+  an error, AXIOM says that saving stopped, and carries on.
+- Limits: files must still fit in memory. A changed file is saved whole. Two names for one file
+  come back as two files. A start-up file that was changed or deleted stays so after a rebuild.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, installer
 packages, Windows scripts.
 
 ## Known gaps
 
-- Files live in memory. The loader reads the disk once at start. The kernel can write to a
-  second disk, but nothing saves files there yet.
+- Files are worked on in memory: the loader reads the start-up disk once, and saved files are
+  read whole at every start.
+- Reading a folder while deleting from it can miss names (`getdents` in `sys.rs` counts places in a
+  list that shrinks). `rm -r` on a folder of 10,000 files left some behind and had to be repeated.
 - No networking, no sound.
 - Linux programs cannot open windows.
 - One processor. No AVX. No epoll.
@@ -68,18 +80,17 @@ packages, Windows scripts.
 
 In the order the last handoff gave, most valuable first. Each has a spec to build from:
 
-1. Files that survive power-off. `docs/specs/05-persistent-files.md`
-2. Networking. `docs/specs/06-networking.md`
-3. Linux programs with windows. `docs/specs/07-linux-windows.md`
-4. 32-bit programs. `docs/specs/08-32-bit.md`
-5. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
+1. Networking. `docs/specs/06-networking.md`
+2. Linux programs with windows. `docs/specs/07-linux-windows.md`
+3. 32-bit programs. `docs/specs/08-32-bit.md`
+4. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
-6. Sound. `docs/specs/10-sound.md`
+5. Sound. `docs/specs/10-sound.md`
 
 Several of these stand on parts that do not exist yet (sockets, epoll).
 `docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
-off and why. Parts 01 (devices) and 21 (testing and diagnosis) are built. The other
-19 are not.
+off and why. Parts 01 (devices), 05 (files that last) and 21 (testing and
+diagnosis) are built. The other 18 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

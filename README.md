@@ -21,7 +21,15 @@ A window opens with AXIOM's desktop. To add a program, copy it into `programs/` 
 | DOS | 16-bit .com and .exe programs, text and 320x200 pictures | Programs that need a 386 or more memory than the first PCs had |
 | macOS, Android | Nothing | Planned for later |
 
-AXIOM usually says why when it can't run a file. Files live in memory, so changes are gone when AXIOM is turned off.
+AXIOM usually says why when it can't run a file. 
+
+## Your files
+
+What you make, change or delete in AXIOM is still so the next time you start it. It is kept in `axiom-data.img`, next to this file. That file isn't encrypted.
+
+- Turn AXIOM off from its own menu. Closing the window is like pulling the plug: changes from the last 30 seconds may be lost.
+- To start over, delete `axiom-data.img`. `cargo run -- --no-data` starts AXIOM once without keeping anything.
+- `cargo run -- --data FILE` keeps the files somewhere else.
 
 ## How it works
 

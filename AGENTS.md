@@ -27,7 +27,7 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux` |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -36,6 +36,8 @@ Deeper reference, read when the task needs it:
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
+| `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
+| `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
 | `.github/workflows/test.yml` | Runs the tests on GitHub for `dev`, `testing` and pull requests |
@@ -49,6 +51,8 @@ target. Only `build.rs` builds them.
 ```
 cargo run                         # build everything, open AXIOM in a QEMU window
 cargo run -- --script FILE        # no window: run a script inside AXIOM, exit with its code
+cargo run -- --data FILE          # keep AXIOM's files here, not in axiom-data.img (scripts keep none without it)
+cargo run -- --no-data            # keep nothing
 cargo run -- --log                # the window, plus the kernel's messages in this terminal
 cargo run -- --add PATH           # also put a file or folder in /programs
 cargo run -- --where ADDRESS      # name the kernel function at an address
@@ -57,6 +61,7 @@ cargo test                        # build, boot AXIOM headless, run every check
 cargo test --test axiom <name>    # one end-to-end test, by function name
 cargo test --test outside         # programs from elsewhere, from .expect files
 cargo test --test processor       # only the 8086 comparison (no QEMU needed)
+cargo test --test saves           # only the save disk's format (no QEMU needed)
 ```
 
 Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-system-x86_64`,
@@ -79,6 +84,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `mem::still`: another thread may have unmapped it.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
+- Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`). `save` finds
+  changes by the version and the count those raise; anything else is lost at power-off.
+- Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
+  of a whole folder with `fs::scrap`.
+- The layout in `save/format.rs` is on people's disks. Raise its version before changing it.
 - Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
 - A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.
 - The security work so far covered clone, signal handlers, exec, mremap, brk, waiting
@@ -148,7 +158,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, and 16-bit DOS `.com` and `.exe` programs.
-Files live in memory and are lost at power-off: the kernel has a disk driver, but nothing saves
-files with it yet. No networking, sound, 32-bit programs, or
+Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. No networking, sound, 32-bit programs, or
 Linux programs with windows. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

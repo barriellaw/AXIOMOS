@@ -67,14 +67,23 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 ## Running
 
 ```
-cargo run                       # QEMU window, desktop
+cargo run                       # QEMU window, desktop; files are kept in axiom-data.img
 cargo run -- --log              # the same, with the kernel's messages in this terminal
 cargo run -- --log FILE         # the kernel's messages in a file instead
 cargo run -- --script FILE      # no window: run a script inside AXIOM, exit with its code
+cargo run -- --data FILE        # keep AXIOM's files in this file; made when missing
+cargo run -- --no-data          # keep nothing
 cargo run -- --add PATH         # also put a file or folder in /programs; may repeat
 cargo run -- --where ADDRESS    # name the kernel function at an address, start nothing
 cargo run -- --disk axiom.img   # write the disk image and stop
 ```
+
+`axiom-data.img` is in the repository's folder and ignored by git. It is 256 MB long but only takes
+up what is used. Delete it to start over. A script keeps nothing unless `--data` is given, so that
+it does the same every time. One file can be used by one AXIOM at a time; `--no-data` starts a second.
+
+A file changed or deleted inside AXIOM stays so after a rebuild, even when the new disk image has a
+newer version. If a program you added doesn't show up, look for this first, with `--no-data`.
 
 `--script` prints everything AXIOM prints as it arrives. It exits with 1 when AXIOM stopped
 before the script did. `--add` works with every other flag. A flag that doesn't exist prints
@@ -82,12 +91,18 @@ the list and exits with 2.
 
 `axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, no
 network, the disk as a virtio drive that forgets what is written to it (`snapshot=on`).
-`computer_with` adds a second disk, which keeps what is written. It uses KVM when `/dev/kvm` can be opened
+`computer_with` adds a second disk, which keeps what is written: the save disk. It uses KVM when `/dev/kvm` can be opened
 for reading and writing, otherwise slower emulation.
 
 ## The tests
 
-`cargo test` runs the unit tests in `src/` and three files.
+`cargo test` runs the unit tests in `src/` and four files.
+
+### `tests/saves.rs`
+
+Compiles `save/format.rs` directly. 20,000 rounds of saves cut short with random sectors missing,
+and 20,000 of damaged ones. What comes back is always some number of whole saves, and never less
+than what was flushed.
 
 ### `tests/processor.rs`
 
@@ -109,7 +124,13 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
 | `a_second_disk_keeps_what_is_written` | AXIOM's disk driver, asked for with the `fw_cfg` entry `opt/axiom/disktest`. The test reads the disk's file itself, then starts AXIOM again on it |
-| `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
+| `files_survive_power_off` | Three starts on one save disk: new, changed, renamed, linked and deleted files, modes, a compact copy, and a file that was made bigger |
+| `a_power_cut_at_any_write_leaves_a_whole_save` | QEMU logs every disk write in order. The test cuts the power after each, also with unflushed writes missing |
+| `a_cut_off_save_keeps_what_was_there` | QEMU stopped by force while saving |
+| `a_damaged_save_disk_is_survived` | Cut short, bytes flipped, random bytes, harmful paths, folders 2,000 deep |
+| `a_full_save_disk_is_explained` | Full: said once, `fsync` fails, and it goes on after a file is deleted |
+| `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
+| `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:
 
@@ -120,6 +141,7 @@ Helpers, in `tests/common/mod.rs` so that every test file can use them:
 - `inside(name, script, extra)` builds a disk with the extra files, hands the script to the
   kernel through QEMU's `fw_cfg` as `opt/axiom/script`, waits for power-off, and returns the
   serial output from `Starting AXIOM` on.
+- `inside_with` is the same with a save disk. `save_disk(name, kb)` in `tests/axiom.rs` makes one.
 - `has(text, wanted)` asserts each string is present and prints everything AXIOM said when one
   is missing.
 - `attempt` is `inside` for scripts that may never end: it returns what there was, and false.

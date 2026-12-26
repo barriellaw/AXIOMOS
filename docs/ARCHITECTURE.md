@@ -30,13 +30,14 @@ windows on the desktop.
      its ELF header asks for;
    - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
 3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `arch::init`,
-   `mem::init`, `fs::init`, `ps2::init`, `dev::init`, `desktop::init`.
+   `mem::init`, `fs::init`, `ps2::init`, `dev::init`, `desktop::letter` (the welcome text),
+   `save::init`, `desktop::init`.
 4. Then one of two modes:
    - **Desktop**: `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
      it as `/tmp/script`, runs `/axiom/shell /tmp/script` on the serial line, prints
      `script finished with N` and powers off. The tests use this.
-5. The main loop repeats `desktop::tick()`, `task::run_all()`, and `arch::idle()` when
+5. The main loop repeats `desktop::tick()`, `save::tick()`, `task::run_all()`, and `arch::idle()` when
    nothing was busy.
 
 `BootInfo` (`system/bootinfo.rs`) is the whole contract between loader and kernel. Both
@@ -91,16 +92,35 @@ The same `identify` feeds the Programs window's labels and the `EXPLAIN` system 
 
 ## Files
 
-`system/kernel/src/fs.rs`. Everything is in memory.
+`system/kernel/src/fs.rs`. Everything is worked on in memory.
 
-- Files from the disk are used in place (`Data::Disk`). New or changed files are `Data::Own`
-  and disappear at power-off.
+- Files from the disk are used in place (`Data::Disk`). New or changed files are `Data::Own`,
+  and `save` keeps them (next section).
 - `fs::init` creates `/dev`, `/tmp`, `/proc`, `/bin`, `/etc`, `/home`, `/programs`,
   `/usr/bin`, `/var/tmp`, `/root`, a few `/etc` files, and the device files.
 - `/axiom/links` is a text file written by `build.rs`: one link per line, `where what`.
   `fs::init` turns each into a symbolic link. This is how `/bin/sh` and the BusyBox commands
   appear.
 - `/proc` is refreshed on demand (`refresh_proc`).
+
+## Keeping files
+
+`system/kernel/src/save/`. The start-up disk is never written to. A second disk, the save disk,
+holds a log of what became different, and `save::init` puts that back on top at every start. The
+layout is in `docs/specs/05-persistent-files.md`.
+
+- `mod.rs` walks the tree and compares each path's node number, version, mode and time with what
+  it last wrote. `save::tick` does this 2 seconds after the last change, or 30 seconds after the
+  first. `sync`, `fsync` and turning off do it at once. Nothing else in AXIOM runs meanwhile.
+- `format.rs` has the layout and uses nothing from the kernel. The launcher and the tests compile
+  the same file.
+- A save is one batch and counts only when its end is on the disk. When a half of the disk is
+  full, a compact copy goes to the other half, and only then does a new header point there.
+- `/tmp`, `/var/tmp`, `/proc`, `/dev` and `/axiom` are not kept.
+- The kernel never formats a disk: `axiom_host::new_save` does. A disk without AXIOM's header is
+  left alone.
+- After an error, or when the log couldn't be read to its end, nothing more is written until the
+  next start.
 
 ## The disk
 
@@ -136,8 +156,8 @@ then fail.
 - `pci.rs` lists what is on the PCI bus and logs a line for each.
 - `virtio.rs` sets up a virtio device (version 1 layout only) and passes it buffers through
   queues. Device registers are mapped by `mem::device`.
-- `blk.rs` reads, writes and flushes disks in sectors of 512 bytes. **No system call reaches it
-  yet**, and the file system does not use it: files still live in memory. Spec 05 changes that.
+- `blk.rs` reads, writes and flushes disks in sectors of 512 bytes. Only `save`
+  uses it.
 
 Rules the drivers follow:
 

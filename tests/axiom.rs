@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
@@ -932,11 +932,11 @@ fn files_survive_power_off() {
     let data = save_disk("keep", 1024);
     let t = inside_with("keep1", "mkdir /home/a\necho one > /home/a/x\necho two > /home/a/y\necho old > /home/first\nmv /home/first /home/second\nln -s /home/a/x /home/link\necho mine > /home/welcome.txt\n\
         mkdir -p /home/s/box/in\necho 11 > /home/s/p\necho 22 > /home/s/q\necho 33 > /home/s/box/in/r\necho 44 > /home/s/t\nsync\n\
-        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
+        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nbusybox touch -d @1000000000 /home/a/x\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
     has(&t, &["0 saves put back", "swapped: 0\nswapped: 0\n", "synced 0", "script finished with 0"]);
-    let look = "cat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
+    let look = "busybox stat -c %Y /home/a/x\ncat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
     let kept = |t: &str| {
-        has(t, &["one\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "22\n11\n33\n44\n", "script finished with 0"]);
+        has(t, &["1000000000\none\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "22\n11\n33\n44\n", "script finished with 0"]);
         for w in ["first", "lost", "hello-dos.com"] { assert!(!t.contains(w), "{w} is back\n{t}"); }
     };
     // Enough rewriting to need a compact copy, which has to start in the disk's second half.
@@ -986,6 +986,7 @@ fn a_damaged_save_disk_is_survived() {
     let mut out = vec![];
     let mut w = Writer::new(Log::new(head(&good)), |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
     for p in ["/proc/x", "/../../axiom/shell", "/axiom/shell", "/tmp/../axiom/shell", "//dev//null", "/", "..", "/home/fine"] { w.add(save::FILE, 0o644, 1, p.as_bytes(), b"tricked").unwrap(); }
+    w.add(save::FILE, 0o644, u64::MAX, b"/home/late", b"tricked").unwrap();
     w.add(save::FILE, 0o644, 1, b"/home/\xFF\xFE", b"no name").unwrap();
     w.add(save::FILE, 0o644, 1, format!("{deep}/e").as_bytes(), b"deep").unwrap();
     w.add(save::GONE, 0, 0, b"/home/d", b"").unwrap();
@@ -1001,7 +1002,7 @@ fn a_damaged_save_disk_is_survived() {
         ("tiny", bytes[..1024].to_vec(), "echo on", &["some files weren't brought back", "on\n"]),
         ("flipped", flipped, "cat /home/first\nls /home", &["first\n", "1 saves put back"]),
         ("random", random, "echo on", &["0 saves put back", "on\n"]),
-        ("tricky", tricky, "cat /home/fine\ncat /proc/x /dev/null\nmv /home/d /tmp/d\nsync /home/fine\necho gone $?\nls /home", &["tricked", "2 saves put back", "gone 0"]),
+        ("tricky", tricky, "cat /home/fine\ncat /proc/x /dev/null\nmv /home/d /tmp/d\nsync /home/fine\necho gone $?\nls /home\nbusybox stat -c 'late %Y' /home/late", &["tricked", "2 saves put back", "gone 0", "late 18446744073\n"]),
     ];
     std::thread::scope(|s| for (name, b, script, want) in &cases { s.spawn(move || {
         let p = temp(&format!("damage-{name}.data"));

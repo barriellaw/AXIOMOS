@@ -8,7 +8,7 @@ use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, 
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
-pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
+pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
 static ROOT: Global<Option<NodeRef>> = Global::new(None);
@@ -119,7 +119,7 @@ impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
         *n += 1;
-        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns() / 1_000_000_000), kind: RefCell::new(kind) })
+        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), kind: RefCell::new(kind) })
     }
     pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
@@ -140,7 +140,7 @@ impl Node {
         let mut k = self.kind.borrow_mut();
         let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
         if let Data::Disk(s) = d { if mem::tight(s.len()) { return Err(28); } *d = Data::Own(s.to_vec()); }
-        self.mtime.set(unix_ns() / 1_000_000_000);
+        self.mtime.set(unix_ns());
         self.ver.set(self.ver.get() + 1);
         changed();
         match d { Data::Own(v) => own(v), Data::Shared(p) => shared(p), Data::Disk(_) => Err(5) }
@@ -174,12 +174,14 @@ impl Node {
         let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
         // Programs may have the pages of a shared file, so it keeps them. With this much room all of them can be made.
         if let Data::Shared(p) = d { if mem::tight(b.len() + b.len() / 64) { return Err(28); } if p.write(0, &b)? != b.len() { return Err(28); } p.cut(b.len() as u64)?; } else { *d = Data::Own(b); }
-        self.mtime.set(unix_ns() / 1_000_000_000);
+        self.mtime.set(unix_ns());
         self.ver.set(self.ver.get() + 1);
         changed();
         Ok(())
     }
     pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
+    /// The version stays: what is in the file didn't change. `save` compares the times too.
+    pub fn set_time(&self, ns: u64) { self.mtime.set(ns); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         self.change(|v| {
             if n > v.len() as u64 { return grow(v, n as usize); }

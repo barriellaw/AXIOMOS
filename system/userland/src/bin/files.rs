@@ -124,6 +124,53 @@ fn listing() {
     println!("a few: {}, then the end: {}", some > 0, { names(fd, 1000); names(fd, 1000).len() });
 }
 
+/// What the two calls that describe a file say about it: how many names it has, and when it was last changed.
+fn about(p: &str) -> (u64, i64, i64) {
+    let (c, mut s, mut x) = (CString::new(p).unwrap(), [0u64; 18], [0u32; 64]);
+    assert_eq!((call!(6, c.as_ptr(), s.as_mut_ptr()), call!(332, HERE, c.as_ptr(), 0x100, 0xFFF, x.as_mut_ptr())), (0, 0), "{p}");
+    let seen = (s[2], s[11] as i64, s[12] as i64);
+    assert_eq!(seen, (x[4] as u64, (x[28] as u64 | (x[29] as u64) << 32) as i64, x[30] as i64), "{p}");
+    seen
+}
+fn when(p: &str) -> String { let (_, s, n) = about(p); format!("{s}.{n:09}") }
+fn times() {
+    let now = |p: &str| (about(p).1 - std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).abs() <= 5;
+    fs::write("t", "x").unwrap();
+    std::os::unix::fs::symlink("t", "tl").unwrap();
+    let set = |p: &str, times: [i64; 4], flags: u64| { let c = CString::new(p).unwrap(); call!(280, HERE, c.as_ptr(), times.as_ptr(), flags) };
+    const LEAVE: i64 = 0x3FFF_FFFE;
+    println!("a new file is from now: {}", now("t"));
+    println!("set: {}, {}", set("t", [5, 6, 1_000_000_000, 123_456_789], 0), when("t"));
+    println!("leave alone: {} {}, {}", set("t", [5, 6, 7, LEAVE], 0), set("t", [5, LEAVE, 7, LEAVE], 0), when("t"));
+    println!("too many nanoseconds: {} {} {}, {}", set("t", [0, 0, 1, 1_000_000_000], 0), set("t", [0, 0, 1, -1], 0), set("t", [0, 1_000_000_000, 1, 1], 0), when("t"));
+    println!("through a link: {}, {}", set("tl", [0, 0, 1_100_000_000, 1], 0), when("t"));
+    println!("the link itself: {}, {} {}", set("tl", [0, 0, 1_200_000_000, 2], 0x100), when("tl"), when("t"));
+    println!("strange flags: {} {}", set("t", [0, 0, 1, 1], 8), set("t", [0, 0, 1, 1], 1 << 31));
+    println!("not there: {} {}, {}", set("none", [0, 0, 1, 1], 0), set("", [0, 0, 1, 1], 0), set("none", [0, LEAVE, 0, LEAVE], 0));
+    let (r, c, none) = (fs::File::open("t").unwrap(), CString::new("t").unwrap(), CString::new("").unwrap());
+    let fd = r.as_raw_fd() as i64;
+    println!("an open file: {}, {}", call!(280, fd, 0, [0i64, 0, 1_300_000_000, 3].as_ptr(), 0), when("t"));
+    println!("an open file, no name: {}, {}", call!(280, fd, none.as_ptr(), [0i64, 0, 1_350_000_000, 4].as_ptr(), 0x1000), when("t"));
+    println!("no file at all: {} {}", call!(280, HERE, 0, [0i64, 0, 1, 1].as_ptr(), 0), call!(280, 999, 0, [0i64, 0, 1, 1].as_ptr(), 0));
+    println!("an open file with a flag: {}", call!(280, fd, 0, [0i64, 0, 1, 1].as_ptr(), 0x100));
+    println!("now: {} {}", set("t", [0, 0, 1, 0x3FFF_FFFF], 0), now("t"));
+    set("t", [0, 0, 1, 1], 0);
+    println!("no times: {} {}", call!(280, HERE, c.as_ptr(), 0, 0), now("t"));
+    // The older forms: microseconds, and whole seconds.
+    println!("utimes: {}, {}", call!(235, c.as_ptr(), [0i64, 0, 1_400_000_000, 654_321].as_ptr()), when("t"));
+    println!("utimes, too many: {} {}, {}", call!(235, c.as_ptr(), [0i64, 0, 1, 1_000_000].as_ptr()), call!(235, c.as_ptr(), [0i64, -1, 1, 1].as_ptr()), when("t"));
+    println!("futimesat: {}, {}", call!(261, HERE, c.as_ptr(), [0i64, 0, 1_450_000_000, 7].as_ptr()), when("t"));
+    println!("utime: {}, {}", call!(132, c.as_ptr(), [0i64, 1_500_000_000].as_ptr()), when("t"));
+    println!("utime, no times: {} {}", call!(132, c.as_ptr(), 0), now("t"));
+    set("t", [0, 0, 1, 1], 0);
+    println!("utimes, no times: {} {}", call!(235, c.as_ptr(), 0), now("t"));
+    set("t", [0, 0, 1, 1], 0);
+    fs::write("t", "y").unwrap();
+    println!("writing makes it new: {}", now("t"));
+    set(".", [0, 0, 1_600_000_000, 5], 0);
+    println!("a folder: {}", when("."));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
@@ -131,4 +178,5 @@ fn main() {
     renames();
     room();
     listing();
+    times();
 }

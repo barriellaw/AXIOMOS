@@ -69,7 +69,7 @@ fn put_back(e: Entry) {
     let old = up.get(name);
     let n = match &old { Some(o) if e.kind == FOLDER && o.is_dir() => o.clone(), _ => { let n = Node::new(kind, 0); up.take(name); up.insert(name, n.clone()); if let Some(o) = old { drop(o); } n } };
     n.mode.set(e.mode);
-    n.mtime.set(e.mtime);
+    n.mtime.set(e.mtime.saturating_mul(1_000_000_000)); // a damaged disk can say anything
 }
 
 /// Finds the save disk and puts back what is on it. The tree must be as the start-up disk has it.
@@ -122,7 +122,7 @@ impl Save {
             let mut w = Writer::new(log, |at, b: &[u8]| blk::write(disk, at, b));
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
-                let (mode, time, p) = (n.mode.get(), n.mtime.get(), p.as_bytes());
+                let (mode, time, p) = (n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes());
                 match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes().ok_or(5)?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
             }
             let end = w.finish()?;

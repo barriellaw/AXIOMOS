@@ -192,7 +192,7 @@ fn put_stat(a: u64, m: Meta) -> Res {
     (s[0], s[1], s[2]) = (1, m.ino, 1);
     s[3] = m.mode as u64;
     (s[5], s[6], s[7], s[8]) = (m.rdev, m.size, 4096, m.size.div_ceil(512));
-    (s[9], s[11], s[13]) = (m.mtime, m.mtime, m.mtime);
+    for i in [9, 11, 13] { [s[i], s[i + 1]] = split_ns(m.mtime); }
     put(a, s)?;
     Ok(0)
 }
@@ -203,6 +203,32 @@ fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
     // An open pipe or console seen through its number has no name to look up.
     if flags & 0x100 == 0 && let Some(o) = p.strip_prefix("/dev/fd/").or(p.strip_prefix("/proc/self/fd/")).and_then(|n| n.parse().ok()).and_then(|n| file(n).ok()) { return Ok(meta_open(&o)); }
     Ok(meta(&fs::resolve(&p, flags & 0x100 == 0)?.0))
+}
+/// The time a program gives a file, in nanoseconds: before 1970 is 1970, and too late is the latest there is. `unit` is how many
+/// of the smaller parts make a second. None: leave it alone, which only nanoseconds can say.
+fn new_time([s, small]: [i64; 2], unit: i64) -> Result<Option<u64>, i32> {
+    match small {
+        0x3FFF_FFFF if unit == 1_000_000_000 => Ok(Some(fs::unix_ns())),
+        0x3FFF_FFFE if unit == 1_000_000_000 => Ok(None),
+        _ if !(0..unit).contains(&small) => Err(22),
+        _ => Ok(Some(if s < 0 { 0 } else { (s as u64).saturating_mul(1_000_000_000).saturating_add((small * (1_000_000_000 / unit)) as u64) })),
+    }
+}
+/// `times` leads to when the file was last read and when it was changed. AXIOM keeps the second; the first still has to make sense.
+fn set_times(dir: u64, path: u64, times: u64, unit: i64, flags: u64) -> Res {
+    let time = if times == 0 { Some(fs::unix_ns()) } else {
+        let [read, changed]: [[i64; 2]; 2] = get(times)?;
+        let (read, changed) = (new_time(read, unit)?, new_time(changed, unit)?);
+        if read.is_none() && changed.is_none() { return Ok(0); }
+        changed
+    };
+    if flags & !0x1100 != 0 || path == 0 && dir as i32 != AT_CWD && flags != 0 { return Err(22); }
+    let p = if path == 0 && dir as i32 != AT_CWD { String::new() } else { text(path)? };
+    let node = if p.is_empty() && (path == 0 || flags & 0x1000 != 0) && dir as i32 != AT_CWD {
+        match &file(dir)?.what { What::Node(n) => n.clone(), _ => return Ok(0) }
+    } else { fs::resolve(&path_at(dir, &p)?, flags & 0x100 == 0)?.0 };
+    if let Some(ns) = time { node.set_time(ns); }
+    Ok(0)
 }
 fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
     let What::Node(n) = &o.what else { return Err(20) };
@@ -590,7 +616,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let mut s = [0u32; 64];
             (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, 1, m.mode);
             (s[8], s[10], s[11], s[12]) = (m.ino as u32, m.size as u32, (m.size >> 32) as u32, m.size.div_ceil(512) as u32);
-            for i in [16, 20, 24, 28] { s[i] = m.mtime as u32; }
+            let [secs, ns] = split_ns(m.mtime);
+            for i in [16, 20, 24, 28] { (s[i], s[i + 1], s[i + 2]) = (secs as u32, (secs >> 32) as u32, ns as u32); }
             (s[32], s[33], s[35]) = ((m.rdev >> 8) as u32, (m.rdev & 0xFF) as u32, 1);
             put(a[4], s)?;
             0
@@ -833,6 +860,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             user_mut(b, k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64
         }
+        280 => set_times(a[0], a[1], a[2], 1_000_000_000, a[3])?,
+        235 => set_times(cwd, a[0], a[1], 1_000_000, 0)?,
+        261 => set_times(a[0], a[1], a[2], 1_000_000, 0)?,
+        132 => { let time = if a[1] == 0 { fs::unix_ns() } else { new_time([get::<[i64; 2]>(a[1])?[1], 0], 1)?.unwrap_or(0) }; fs::lookup(&at(cwd, a[0])?)?.set_time(time); 0 }
         90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32); 0 }
         91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32); } 0 }
         268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32); 0 }

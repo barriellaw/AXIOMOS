@@ -33,8 +33,9 @@ So the missing calls are not the main work. The rest of Linux was still there: t
 `/proc`, `/sys`, fonts, D-Bus. What AXIOM answers in those places is.
 
 **One thing is worse than missing.** `prctl` (157) answers 0 to every request in `sys::call`. One
-of them switches on a filter for a program's own calls (`seccomp`). A browser that asks that way
-is told yes and has no sandbox.
+of them switches on a filter for a program's own calls (`seccomp`). A small program that forbids
+itself `getppid` this way was run on both: Linux refuses the call afterwards, AXIOM says yes and
+allows it. A browser that asks that way has no sandbox and doesn't know.
 
 ## In scope
 

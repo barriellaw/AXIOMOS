@@ -120,7 +120,8 @@ packages, Windows scripts.
   a file with mode 000 opens. A service that gives up its rights is told that it has. Specs 23 and
   50.
 - `prctl` (157) answers 0 to everything, also to a program that switches on a filter for its own
-  calls, as browsers do for their sandbox. Read in `sys::call`, not run. Spec 46, stage 1.
+  calls, as browsers do for their sandbox. Run on 2026-12-26: Linux then refuses the call, AXIOM
+  allows it. Spec 46, stage 1.
 - No inotify (watching folders), POSIX timers (222 to 226) or io_uring.
 - `wait4` doesn't fill in how much processor time a program used, so BusyBox `time` prints nonsense
   for `sys`.

@@ -1,0 +1,40 @@
+# Builds AXIOM, starts it in a virtual computer and runs every test. Publishes nothing.
+name: test
+on:
+  push:
+    branches: [dev, testing]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the virtual computer and the programs the tests compare with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf busybox-static bc jq ripgrep
+      - name: Use the processor directly when this runner allows it
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; echo "KVM is on"; else echo "No KVM: emulation, much slower"; fi
+      - name: Test
+        # rust-toolchain.toml names the compiler, and rustup installs it on first use.
+        run: |
+          rustup toolchain install
+          cargo test -- --nocapture
+        env:
+          AXIOM_NO_SKIP: "1"
+      - name: Keep the list of what programs asked for and didn't get
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: axiom-missing
+          path: target/axiom-missing.txt
+          if-no-files-found: ignore

@@ -39,6 +39,7 @@ Deeper reference, read when the task needs it:
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
+| `site/` | The website, getaxiomos.org: pages made from `builds/`, and the Cloudflare Worker for downloads. Uses Bun, not cargo. Ignored by git, so this computer holds the only copy: **never delete it**. `site/README.md` says how to test and publish it. Publish only when the owner asks |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
 | `tests/iso.rs` | Starts AXIOM from an ISO file |
@@ -71,6 +72,7 @@ cargo test --test axiom <name>    # one end-to-end test, by function name
 cargo test --test outside         # programs from elsewhere, from .expect files
 cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
+cd site && bun run test           # only the website
 ```
 
 Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-system-x86_64`,

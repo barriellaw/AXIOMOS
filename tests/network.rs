@@ -208,6 +208,11 @@ fn a_hostile_network_does_no_harm() {
     }
     // A lie about who has the router's address. Nobody asked, so AXIOM goes on answering to the right one.
     n.raw(&arp(false, [2, 0, 0, 0, 0, 7], ROUTER, n.mac, GIVEN));
+    n.settle();
+    // The same after a crowd of neighbours who don't exist, so that AXIOM might have forgotten the router.
+    for i in 100..140 { n.put(icmp(&Ip { from: [192, 168, 7, i], to: GIVEN }, 8, 0, [0; 4], b"hello")); }
+    n.put(icmp(&Ip { from: ROUTER, to: GIVEN }, 8, 0, [0; 4], b"hello"));
+    n.raw(&arp(false, [2, 0, 0, 0, 0, 7], ROUTER, n.mac, GIVEN));
     n.put(say(ROUTER, GIVEN, "good again"));
     n.settle();
     n.put(say(ROUTER, GIVEN, "stop"));

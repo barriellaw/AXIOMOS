@@ -22,12 +22,12 @@ const NEIGHBOURS: usize = 16;
 const FRESH: u64 = 60_000_000_000;
 const ANSWER: u64 = 1_000_000_000;
 
-/// A computer on the same cable. Without `mac` it hasn't answered yet. `asked` is when it was asked, 0 once it answered.
+/// A computer on the same cable. Without `mac` it hasn't answered yet. `asked` is when it was last asked, 0 once it answered.
 struct Neighbour { addr: Addr, mac: Option<Mac>, asked: u64, seen: u64 }
 impl Neighbour {
     fn new(addr: Addr) -> Neighbour { Neighbour { addr, mac: None, asked: arch::now_ns(), seen: 0 } }
     /// Whether an answer is expected. Any other may come from someone who wants to be taken for this neighbour.
-    fn expected(&self) -> bool { self.mac.is_none() || self.asked != 0 && arch::now_ns() - self.asked < ANSWER }
+    fn expected(&self) -> bool { self.asked != 0 && arch::now_ns() - self.asked < ANSWER }
 }
 struct Net { card: Option<card::Card>, addr: Addr, mask: Addr, router: Addr, near: Vec<Neighbour>, held: VecDeque<(Addr, Vec<u8>)>, inside: VecDeque<Vec<u8>>, bytes: (u64, u64) }
 static NET: Global<Net> = Global::new(Net { card: None, addr: NOBODY, mask: NOBODY, router: NOBODY, near: Vec::new(), held: VecDeque::new(), inside: VecDeque::new(), bytes: (0, 0) });
@@ -52,8 +52,13 @@ pub fn send(mut frame: Vec<u8>, to: Addr) -> bool {
     let Some(card) = &mut n.card else { return true };
     let mac = if to == ALL { Some(wire::EVERYONE) } else { n.near.iter().find(|m| m.addr == next).and_then(|m| m.mac) };
     let Some(mac) = mac else {
-        if !n.near.iter().any(|m| m.addr == next) {
-            if n.near.len() == NEIGHBOURS { let old = n.near.remove(0); n.held.retain(|h| h.0 != old.addr); }
+        if let Some(m) = n.near.iter_mut().find(|m| m.addr == next) { m.asked = arch::now_ns(); } else {
+            // Anyone can make up neighbours, and AXIOM would forget the real ones for them. So those who never answered go first, and the router never.
+            if n.near.len() == NEIGHBOURS {
+                let i = n.near.iter().position(|m| m.mac.is_none() && m.addr != n.router).or_else(|| n.near.iter().position(|m| m.addr != n.router)).unwrap_or(0);
+                let old = n.near.remove(i);
+                n.held.retain(|h| h.0 != old.addr);
+            }
             n.near.push(Neighbour::new(next));
         }
         if n.held.len() == NEIGHBOURS { n.held.pop_front(); }

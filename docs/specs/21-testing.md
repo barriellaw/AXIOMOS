@@ -44,8 +44,12 @@ Four gaps slow down every other item on the roadmap.
 to run it and what to expect. A test walks the folder. The same shape serves every kind of
 program, so specs 09, 15, 16, 18 and 19 add folders, not test code.
 
-**The tests gather, the kernel does not change.** The lines are already printed; a helper
-collects them from every run and writes one summary.
+**The tests gather.** A helper collects the lines from every run and writes one summary. The
+kernel changes in one place: the "politely declined" arm of `sys::call` (epoll, timerfd and
+others) answers without printing anything, so those calls could never be reported. It now
+records each (program, number) pair once, at most 256 of them, and `main.rs` prints them just
+before `script finished with N`. They are not printed as they happen, because the log shares
+the serial line with program output and would land in the middle of it.
 
 **The host crate stays free of dependencies**, like the rest. The address lookup reads the
 ELF symbol table itself.
@@ -58,9 +62,11 @@ ELF symbol table itself.
 | `tests/axiom.rs` | `mod common;` and use it |
 | `tests/outside.rs` | **new**. One test per kind of program, walking `programs/outside/<kind>/` |
 | `src/main.rs` | Flags `--log`, `--script FILE`, `--add PATH`, `--where ADDRESS` |
-| `src/lib.rs` | `computer` gains a way to pass the serial choice; `pub fn symbol(addr: u64) -> Option<String>` |
-| `system/kernel/src/main.rs` | The panic handler also logs the saved frame pointers (below) |
-| `system/kernel/Cargo.toml` | Check `debug = 1` keeps the symbol table in `kernel.elf` (it should; the userland profile has `strip = true`, the kernel's does not). Add `-Cforce-frame-pointers=yes` to the kernel's flags in `build.rs` |
+| `src/lib.rs` | `make_disk` takes folders as well as files, and leaves out `programs/outside` |
+| `src/symbol.rs` | **new**. `pub fn symbol(addr: u64) -> Option<String>` |
+| `system/kernel/src/main.rs` | The panic handler also logs who called whom (below); prints the declined calls when a script ends; `opt/axiom/crash` |
+| `system/kernel/src/sys.rs` | The declined arm records what was asked for |
+| `build.rs` | Kernel flags: `-Cforce-frame-pointers=yes -Zunstable-options -Csymbol-mangling-version=legacy`. `kernel.elf` already keeps its symbol table |
 | `.github/workflows/test.yml` | **new**. The repository's remote is on GitHub |
 | `.gitignore` | `/programs/outside/` |
 | `docs/BUILD_AND_TEST.md` | The new flags, the outside folder, the report |
@@ -107,6 +113,13 @@ same-as-here: yes
 - For each program with a `.expect` file, in name order, build one disk holding all of them
   under `/programs/outside/<kind>/` and run one script through `inside`, with a marker line
   before and after each program so output can be split.
+- `make_disk` leaves `programs/outside/` off every other disk. It copies the rest of
+  `programs/`, so without that every test and every `cargo run` would carry these programs.
+- Send each program's output to a file in `/tmp` and print the file afterwards. A script's
+  output is a terminal, and jq and ripgrep add colours and headings on one; on this computer
+  the comparison runs through a pipe.
+- A program that never ends stops the whole run. The last marker says which one it was, so
+  report that one by name. The time limit grows with the number of programs.
 - Print one line per program: `ran: <name>`, `FAILED: <name>: <why>`, or
   `SKIPPED: <name> (<why>)`.
 - When the folder is missing or empty, print `SKIPPED: no outside <kind> programs` and pass.
@@ -125,7 +138,9 @@ the programs they name are not committed.
 
 - `asked for unknown system call <n>` with the program's name;
 - `needs the Windows function <name> (from <dll>)`;
-- `[asked for NAME, not there]`;
+- `[asked for NAME, not there]` (printed only when `AXIOM_TRACE=1`, which `outside` sets for
+  the Windows kinds; the line does not name the program, the markers do);
+- `was refused system call <n>` with the program's name (the declined calls);
 - lines the later translators add in the same style (`[int 21h service ..., not there]`,
   `[window class NAME, not there]`, `xserver: request ... isn't there yet`, `asked for
   unknown 32-bit system call`).
@@ -143,10 +158,11 @@ AXIOM was asked for these and doesn't have them:
     kernel32 GetNumaHighestNodeNumber    asked by: esbuild.exe
 ```
 
-Give Linux numbers their names from a table in `tests/common/mod.rs` (number and name only,
-for the 460 or so calls). Because each test function is its own thread and there is no
-"after all tests" hook, append to the file under a lock as each `inside` returns and sort
-when printing.
+Linux numbers get their names from `tests/common/calls.txt` (number and name only). Each test
+file is its own process and each test its own thread, so one shared file would be overwritten
+or hold old findings. Every `inside` therefore writes what it found to
+`target/axiom-missing/<test>`, replacing what that test found last time, and rebuilds the
+summary from all of them.
 
 ### `cargo run` flags
 
@@ -164,19 +180,33 @@ Unknown flags print the list and exit 2. Today they are ignored.
 ### Addresses to names
 
 `axiom_host::symbol(addr)`: read `<AXIOM_SYSTEM>/axiom/kernel.elf`, find the `.symtab` and
-its string table through the section headers, pick the function symbol with the highest
+its string table through the section headers, pick the symbol in `.text` with the highest
 start at or below the address, and return its name with the offset: `kernel::sys::call +
-0x1a4`. Turn Rust's mangled names into readable ones for the common old-style form (`_ZN`,
-then length-prefixed parts, then a hash part starting `17h` to drop, then `E`). Leave any
-other name as it is.
+0x1a4`. An address outside `.text` has no name.
+
+- Take untyped symbols as well as functions. `_start`, `syscall_entry` and `trap_common` come
+  from assembly and have no type.
+- Rust now writes names in a newer form (`_R...`) that is long to decode. The kernel is built
+  with the old form (`_ZN`, then length-prefixed parts, then a hash part starting `17h` to
+  drop, then `E`), which takes a few lines. `RUSTC_BOOTSTRAP=1`, already set, allows it.
+  Leave any other name as it is.
 
 In the kernel's panic handler (`panic` in `main.rs`), after the message, walk at most 16
-saved frame pointers starting from the current one, checking each is inside the kernel's
-address range before reading it, and log:
+saved frame pointers starting from the current one and log:
 
 ```
 [axiom] called from: 0xffffffff80012a40 0xffffffff8000f1c8 ...
 ```
+
+Follow a frame pointer only when it is a multiple of 8, higher than the last one, and inside
+the stack in use: the boot stack, or the current thread's (`KSTACK` and the `task::STACK`
+bytes below it). Checking only that it is a kernel address is not enough. Thread stacks are on
+the heap, and the chain ends in whatever the program had in `rbp`, which it chooses. A bad
+read here would panic a second time, and a second panic stops AXIOM without turning it off.
+
+Look up a return address at `addr - 1`: a call that never returns can be the last instruction
+of its function, and the address after it then belongs to the next one. The `at` address in a
+trap message is the instruction itself and is looked up as it is.
 
 In the tests, when output holds `KERNEL PANIC`, `has` prints each address on that line and
 the trap's `at` address through `symbol` before failing.
@@ -185,14 +215,15 @@ the trap's `at` address through `symbol` before failing.
 
 `.github/workflows/test.yml`, on pushes to `dev` and `testing` and on pull requests:
 
-1. An Ubuntu runner. Install `qemu-system-x86`, `ovmf`, `busybox-static`.
+1. An Ubuntu runner. Install `qemu-system-x86`, `ovmf`, `busybox-static`, `bc`, `jq`, `ripgrep`.
 2. Let the job use `/dev/kvm` when the runner has it (a udev rule giving the runner's user
    access); otherwise the tests run with emulation and their longer time limit.
 3. `cargo test -- --nocapture`, with `AXIOM_NO_SKIP=1`.
 4. Keep `target/axiom-missing.txt` as an artifact.
 
 `AXIOM_NO_SKIP=1` makes `ready()` panic with `QEMU or OVMF is missing and AXIOM_NO_SKIP is
-set` where it would print `SKIPPED` and pass. Skips of *outside* programs are not affected.
+set` where it would print `SKIPPED` and pass, and does the same for a missing bash, perl or
+BusyBox. Skips of *outside* programs are not affected.
 
 The workflow never pushes, tags or publishes anything.
 
@@ -226,13 +257,14 @@ The workflow never pushes, tags or publishes anything.
 - A host unit test for the report: feed it captured output, check the grouping.
 - `a_kernel_fault_names_its_function`: start with `opt/axiom/crash`, expect QEMU to stop,
   assert the helper's output names the function that crashed.
-- No `attack` step: no kernel call changes. The `opt/axiom/crash` entry can only be set
+- No `attack` step: no kernel call takes anything new from a program. The `opt/axiom/crash` entry can only be set
   from outside the virtual computer.
 
 ## Open questions
 
 - **Does the hosted runner have KVM?** It varies. Default: use it when present, emulation
-  otherwise; the tests already allow 400 seconds without it.
+  otherwise. `finish` allows 400 seconds without it; the desktop test had a fixed 40 and now
+  scales the same way.
 - **Should the report fail the build when it grows?** Default: no. It is a list of things to
   build, not a regression measure.
 - **Frame pointers cost a register.** Default: accept in the kernel; measure only if a

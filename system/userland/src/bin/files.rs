@@ -223,7 +223,7 @@ fn tell(p: [i32; 2]) { assert_eq!(call!(1, p[1], b"x".as_ptr(), 1), 1); }
 fn hear(p: [i32; 2]) { assert_eq!(call!(0, p[0], [0u8].as_mut_ptr(), 1), 1); }
 fn moment() { std::thread::sleep(std::time::Duration::from_millis(100)); }
 /// Opened by hand, so that it stays open when another program takes this one's place.
-fn open(p: &str, flags: u64) -> i64 { let c = CString::new(p).unwrap(); let f = call!(2, c.as_ptr(), flags); assert!(f >= 0, "{p}: {f}"); f }
+fn open(p: &str, flags: u64) -> i64 { let c = CString::new(p).unwrap(); let f = call!(2, c.as_ptr(), flags, 0o600); assert!(f >= 0, "{p}: {f}"); f }
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Range { ty: i16, whence: i16, start: i64, len: i64, pid: i32 }
@@ -355,6 +355,71 @@ fn interrupted() {
     }
 }
 
+// ---- copying without the program in between ----
+fn copying() {
+    let text: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    fs::write("big", &text).unwrap();
+    let same = |p: &str| fs::read(p).unwrap() == text;
+    let place = |f: i64| call!(8, f, 0, 1);
+    let new = |p: &str| open(p, 0o1102);
+    for (what, n) in [("sendfile", 40), ("copy_file_range", 326)] {
+        // From `i` to `o`; a place of -1 is the file's own.
+        let copy = |i: i64, at: &mut i64, o: i64, len: u64| { let a = if *at < 0 { 0 } else { at as *mut i64 as u64 }; if n == 40 { call!(40, o, i, a, len) } else { call!(326, i, a, o, 0, len, 0) } };
+        let all = |i: i64, o: i64| { let mut sum = 0; loop { match copy(i, &mut -1, o, 1_000_000) { 0 => break sum, r if r < 0 => break r, r => sum += r } } };
+        let (i, o) = (open("big", 0), new("c1"));
+        println!("{what}: {} {}, places {} {}, at the end {}", all(i, o), same("c1"), place(i), place(o), copy(i, &mut -1, o, 10));
+        let (mut at, o) = (299_990i64, new("c2"));
+        println!("  from a place: {}, now {at}, places {} {}, {}", copy(i, &mut at, o, 100), place(i), place(o), fs::read("c2").unwrap() == text[299_990..]);
+        println!("  past the end: {} {}, nothing asked: {}", copy(i, &mut 300_000, o, 5), copy(i, &mut (1 << 40), o, 5), copy(i, &mut 0, o, 0));
+        call!(8, i, 7, 0);
+        println!("  from where it was: {}, places {} {}, {}", copy(i, &mut -1, o, 5), place(i), place(o), fs::read("c2").unwrap()[10..] == text[7..12]);
+        let mut low = i64::MIN;
+        let bad = |a: *mut i64| if n == 40 { call!(40, o, i, a, 5) } else { call!(326, i, a, o, 0, 5, 0) };
+        println!("  a place below 0: {}, nowhere: {}", bad(&mut low), bad(8 as *mut i64));
+        let (r, w, add) = (open("c2", 0), open("big", 1), open("c2", 0o2001));
+        println!("  output for reading: {}, input for writing: {}, output for adding: {}", copy(i, &mut 0, r, 5), copy(w, &mut 0, o, 5), copy(i, &mut 0, add, 5));
+        println!("  not open: {} {}", copy(999, &mut -1, o, 5), copy(i, &mut -1, 999, 5));
+        let p = pipe();
+        call!(1, p[1], b"abc".as_ptr(), 3);
+        println!("  from a pipe: {}, from a folder: {}", copy(p[0] as i64, &mut -1, o, 3), copy(open(".", 0o200000), &mut -1, o, 3));
+        println!("  into a device: {}, out of one: {}", copy(i, &mut 0, open("/dev/null", 1), 5), copy(open("/dev/zero", 0), &mut -1, o, 5));
+        call!(436, 3, 1000, 0);
+    }
+    // Within one file.
+    fs::copy("big", "one").unwrap();
+    println!("copied by the library: {}", same("one"));
+    let f = open("one", RW);
+    let within = |from: i64, to: i64, len: u64| { let (mut a, mut b) = (from, to); (call!(326, f, &raw mut a, f, &raw mut b, len, 0), a, b) };
+    println!("within one file: {:?}, over itself: {:?} {:?}, up to itself: {:?}", within(0, 1000, 1000), within(0, 999, 1000), within(1000, 1, 1000), within(299_000, 300_000, 5000));
+    println!("both places nowhere: {} {}, too far: {:?} {:?}", call!(326, f, 8, f, 0, 5, 0), call!(326, f, 0, f, 8, 5, 0), within(i64::MAX, 0, 1), within(0, i64::MAX, 10));
+    println!("a strange flag: {}", call!(326, f, 0, f, 0, 5, 1));
+    let now = fs::read("one").unwrap();
+    println!("{} {} {} {}", now.len(), now[1000..2000] == text[..1000], now[2000..300_000] == text[2000..], now[300_000..] == text[299_000..]);
+    // Into something that has less room than is sent. The other side reads slowly.
+    let i = open("big", 0);
+    let into = |what: &str, ends: [i32; 2]| {
+        let h = child(|| { call!(3, ends[1]); let mut f = unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(ends[0]) }; let mut got = vec![]; let mut b = [0u8; 7001]; loop { match std::io::Read::read(&mut f, &mut b).unwrap() { 0 => break, n => got.extend_from_slice(&b[..n]) } if got.len() < 50_000 { std::thread::sleep(std::time::Duration::from_millis(5)); } } if got == text { 0 } else { 1 } });
+        call!(3, ends[0]);
+        call!(8, i, 0, 0);
+        let mut sum = 0;
+        let last = loop { match call!(40, ends[1], i, 0, 1_000_000) { r if r <= 0 => break r, r => sum += r } };
+        let at = place(i);
+        call!(3, ends[1]);
+        println!("into {what}: {sum}, {last}, place {at}, the same there: {}", ended(h) == 0);
+    };
+    into("a pipe", pipe());
+    let mut s = [0i32; 2];
+    assert_eq!(call!(53, 1, 1, 0, s.as_mut_ptr()), 0);
+    into("a socket", s);
+    // Nobody waits here: only what fits goes, and the place moves by that much.
+    let p = pipe();
+    call!(72, p[1], 4, 0o4000);
+    call!(8, i, 0, 0);
+    let n = call!(40, p[1], i, 0, 200_000);
+    println!("into a full pipe: {} {}, then {}", n > 0 && n < 200_000, place(i) == n, call!(40, p[1], i, 0, 200_000));
+    call!(436, 3, 1000, 0);
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "hold" { let n = |i: usize| a[i].parse().unwrap(); (tell([0, n(3)]), hear([n(2), 0])); return; }
@@ -370,4 +435,5 @@ fn main() {
     ranges();
     open_ranges();
     interrupted();
+    copying();
 }

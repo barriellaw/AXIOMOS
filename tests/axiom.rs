@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "644: there (0, 0, 0), run (-13, -13, -13)\n", "one alone: 0, another: -11 -11, its copy: 0\n", "in a circle: -35, 0, then 0\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "644: there (0, 0, 0), run (-13, -13, -13)\n", "one alone: 0, another: -11 -11, its copy: 0\n", "in a circle: -35, 0, then 0\n", "sendfile: 300000 true, places 300000 300000, at the end 0\n", "into a socket: 300000, 0, place 300000, the same there: true\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }

@@ -180,10 +180,16 @@ fn pieces(v: &Parts, mut skip: usize, mut n: usize, mut f: impl FnMut(u64, usize
     }
     Ok(())
 }
-pub fn copy_in(v: &Parts, skip: usize, n: usize) -> Result<Vec<u8>, i32> {
-    let mut out = Vec::with_capacity(n);
-    pieces(v, skip, n, |a, k| { out.extend_from_slice(user(a, k)?); Ok(()) })?;
-    Ok(out)
+/// What is sent: a program's memory, which is checked at every look, or bytes that `sys` read from a file into the kernel's own.
+pub enum Source<'a> { Program(&'a Parts), Kernel(&'a [u8]) }
+impl Source<'_> {
+    pub fn len(&self) -> usize { match self { Source::Program(v) => total(v), Source::Kernel(b) => b.len() } }
+    pub fn copy(&self, skip: usize, n: usize) -> Result<Vec<u8>, i32> {
+        let v = match self { Source::Program(v) => v, Source::Kernel(b) => return Ok(b[skip..skip + n].to_vec()) };
+        let mut out = Vec::with_capacity(n);
+        pieces(v, skip, n, |a, k| { out.extend_from_slice(user(a, k)?); Ok(()) })?;
+        Ok(out)
+    }
 }
 fn copy_out(v: &Parts, skip: usize, data: &[u8]) -> Result<(), i32> {
     let mut at = 0;
@@ -347,8 +353,8 @@ pub fn name(o: &OpenRef, a: u64, lenp: u64, other: bool) -> Res {
     Ok(0)
 }
 
-pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, flags: u32) -> Result<usize, i32> {
-    let (s, len, now, patience) = (of(o)?, total(v), flags & NOW != 0, of(o)?.patience[1].get());
+pub fn send(o: &OpenRef, v: &Source, to: Option<Name>, mut files: Vec<OpenRef>, flags: u32) -> Result<usize, i32> {
+    let (s, len, now, patience) = (of(o)?, v.len(), flags & NOW != 0, of(o)?.patience[1].get());
     if flags & 1 != 0 { return Err(95); } // urgent bytes
     if s.net.is_some() { return inet::write(o, s, v, to, flags); }
     if s.kind == Kind::Stream && to.is_some() { return Err(if s.linked.get() { 106 } else { 95 }); }
@@ -363,7 +369,7 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, f
             let n = (len - done).min(p.free());
             if mem::tight(n * 2) { return Err(105); }
             p.may_take(&files)?;
-            p.push(copy_in(v, done, n)?, core::mem::take(&mut files), s.name.borrow().clone(), me());
+            p.push(v.copy(done, n)?, core::mem::take(&mut files), s.name.borrow().clone(), me());
             done += n;
         })();
         return match r {
@@ -388,7 +394,7 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, f
         if !p.takes(len) { hold(o, now, patience, || s.mute.get() || p.closed.get() || p.deaf.get() || p.takes(len))?; continue; }
         if mem::tight(len * 2) { return Err(105); }
         p.may_take(&files)?;
-        p.push(copy_in(v, 0, len)?, files, s.name.borrow().clone(), me());
+        p.push(v.copy(0, len)?, files, s.name.borrow().clone(), me());
         return Ok(len);
     }
 }
@@ -447,7 +453,7 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
 }
 pub fn sendto(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, alen: u64) -> Res {
     let to = if a == 0 || alen as u32 == 0 { None } else { Some(address(of(o)?, a, alen)?.ok_or(22)?) };
-    Ok(send(o, &[(buf, len as usize)], to, Vec::new(), flags as u32)? as u64)
+    Ok(send(o, &Source::Program(&[(buf, len as usize)]), to, Vec::new(), flags as u32)? as u64)
 }
 pub fn recvfrom(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, lenp: u64) -> Res {
     let g = recv(o, &[(buf, len as usize)], flags as u32, &|| address_room(a, lenp))?;
@@ -481,7 +487,7 @@ pub fn sendmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     let (h, v) = header(m)?;
     let to = if h[0] == 0 || h[1] as u32 == 0 { None } else { Some(address(s, h[0], h[1])?.ok_or(22)?) };
     let files = if h[4] == 0 || h[5] == 0 || s.net.is_some() { Vec::new() } else { passed(h[4], h[5])? };
-    Ok(send(o, &v, to, files, flags as u32)? as u64)
+    Ok(send(o, &Source::Program(&v), to, files, flags as u32)? as u64)
 }
 pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     of(o)?;

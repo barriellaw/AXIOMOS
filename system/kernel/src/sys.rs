@@ -27,7 +27,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0..=2 | 19 | 20 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288);
+            let restartable = matches!(n, 0..=2 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -322,12 +322,42 @@ pub fn iovec(a: u64, n: u64) -> Result<Vec<(u64, usize)>, i32> {
 }
 fn writev(o: &OpenRef, a: u64, n: u64) -> Res {
     let (mut t, v) = (0, iovec(a, n)?);
-    if matches!(o.what, What::Sock(_)) { return Ok(sock::send(o, &v, None, Vec::new(), 0)? as u64); }
+    if matches!(o.what, What::Sock(_)) { return Ok(sock::send(o, &sock::Source::Program(&v), None, Vec::new(), 0)? as u64); }
     for (b, l) in v {
         if l == 0 { continue; }
         match o.write(None, user(b, l)?) { Ok(w) => { t += w as u64; if w < l { break; } } Err(e) => { if t == 0 { return Err(e); } break; } }
     }
     Ok(t)
+}
+/// Copies from one open file to another without the program's memory: `sendfile`, and with `files` `copy_file_range`, which is
+/// stricter. A place comes from an address, or is the file's own when that is 0. It moves by what was written, not by what
+/// was read. Never 0 unless the file ended there: programs take that for the end.
+fn copy(i: &OpenRef, from: u64, o: &OpenRef, to: u64, len: u64, files: bool) -> Res {
+    let place = |a: u64, f: &OpenRef| -> Result<u64, i32> {
+        if a == 0 { return Ok(f.off.get()); }
+        let at: u64 = get(a)?;
+        put(a, at)?; // so that it can be written to later
+        if at > i64::MAX as u64 { Err(22) } else { Ok(at) }
+    };
+    let (src, dst) = (place(from, i)?, place(to, o)?);
+    if files { for f in [i, o] { match &f.what { What::Node(n) if n.is_dir() => return Err(21), What::Node(_) => {} _ => return Err(22) } } }
+    if i.flags.get() & 3 == 1 || o.flags.get() & 3 == 0 { return Err(9); }
+    if o.flags.get() & fs::APPEND != 0 { return Err(if files { 9 } else { 22 }); }
+    let left = match &i.what { What::Node(n) if n.is_file() => n.len().saturating_sub(src), What::Dev(_) => u64::MAX, _ => return Err(22) };
+    let len = len.min(left).min(1 << 20);
+    if files && let (What::Node(a), What::Node(b)) = (&i.what, &o.what) {
+        if dst.checked_add(len).is_none_or(|e| e > i64::MAX as u64) { return Err(27); }
+        if Rc::ptr_eq(a, b) && src < dst + len && dst < src + len { return Err(22); }
+    }
+    if len == 0 { return Ok(0); }
+    if mem::tight(2 * len as usize) { return Err(12); }
+    let mut b = alloc::vec![0; len as usize];
+    let n = i.read(Some(src), &mut b)?;
+    b.truncate(n);
+    let w = match &o.what { What::Sock(_) => sock::send(o, &sock::Source::Kernel(&b), None, Vec::new(), 0)?, _ => o.write(if to == 0 { None } else { Some(dst) }, &b)? } as u64;
+    if from == 0 { i.off.set(src + w); } else { put(from, src + w)?; }
+    if to != 0 { put(to, dst + w)?; }
+    Ok(w)
 }
 fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res {
     if matches!(o.what, What::Sock(_)) { return if at.is_some() { Err(29) } else if len == 0 { Ok(0) } else { Ok(sock::recv(o, &[(buf, len as usize)], 0, &|| Ok(()))?.n as u64) }; }
@@ -662,7 +692,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &text(x)?) };
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
-        1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &[(a[1], a[2] as usize)], None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
+        1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &sock::Source::Program(&[(a[1], a[2] as usize)]), None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
         2 => open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)?,
         257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
         85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,
@@ -1057,6 +1087,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         44 => sock::sendto(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
         45 => sock::recvfrom(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
         46 => sock::sendmsg(&file(a[0])?, a[1], a[2])?,
+        40 => copy(&file(a[1])?, a[2], &file(a[0])?, 0, a[3], false)?,
+        326 => { if a[5] != 0 { return Err(22); } copy(&file(a[0])?, a[1], &file(a[2])?, a[3], a[4], true)? }
         307 => sock::sendmmsg(&file(a[0])?, a[1], a[2], a[3])?,
         47 => sock::recvmsg(&file(a[0])?, a[1], a[2])?,
         48 => sock::shutdown(&file(a[0])?, a[1])?,
@@ -1066,7 +1098,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         54 => sock::set_option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
-        40 | 326 | 334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
+        334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,

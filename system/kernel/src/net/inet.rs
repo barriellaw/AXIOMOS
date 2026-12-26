@@ -217,8 +217,8 @@ pub fn close(s: &Sock, unread: bool) {
 pub fn unwanted(s: &Sock) { end(s).linger.set([1, 0]); }
 
 // ---- sending ----
-pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Parts, dest: Option<Name>, flags: u32) -> Result<usize, i32> {
-    let (e, len, now, patience) = (end(s), sock::total(v), flags & sock::NOW != 0, s.patience[1].get());
+pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Source, dest: Option<Name>, flags: u32) -> Result<usize, i32> {
+    let (e, len, now, patience) = (end(s), v.len(), flags & sock::NOW != 0, s.patience[1].get());
     if e.kind == TCP {
         let mut done = 0;
         let r = (|| loop {
@@ -231,7 +231,7 @@ pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Parts, dest: Option<Name>, fla
             if !ready() { sock::hold(o, now, patience, ready)?; continue; }
             let n = (len - done).min(l.conn.borrow().free()).min(65536);
             if mem::tight(n * 4) { return Err(105); }
-            let b = sock::copy_in(v, done, n)?;
+            let b = v.copy(done, n)?;
             done += l.conn.borrow_mut().write(&b);
             flush(&l);
             settle();
@@ -253,7 +253,7 @@ pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Parts, dest: Option<Name>, fla
     if len > LONGEST || !is_inside(far.0) && len > PIECE + if e.kind == ICMP { 8 } else { 0 } { return Err(90); }
     if mem::tight(len * 4) { return Err(105); }
     if !clear(far.0) { e.full.set(true); sock::hold(o, now, patience, || clear(far.0))?; }
-    let (b, ip, port) = (sock::copy_in(v, 0, len)?, Ip { from, to: far.0 }, e.me.get().1);
+    let (b, ip, port) = (v.copy(0, len)?, Ip { from, to: far.0 }, e.me.get().1);
     let f = if e.kind == UDP { wire::udp(&ip, port, far.1, &b) } else {
         // Only questions, and the number that finds the way back is the socket's.
         if b.len() < 8 || b[..2] != [8, 0] { return Err(22); }

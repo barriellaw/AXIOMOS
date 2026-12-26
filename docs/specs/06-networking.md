@@ -1,6 +1,8 @@
 # 06. Networking
 
-**Status:** Not built.
+**Status:** Built 2026-12-26: packets and TCP (`e18f5a4`), the card, the address and Linux sockets (`dbd04b7`), lies
+from the network (`f09aa70`, `f891e89`), Windows sockets (`3614fdb`), certificates (`fdbc50d`). "Why" describes the code before that. What
+was tried and the limits are in `docs/STATUS.md`.
 **Needs first:** 01 (devices), 02 (epoll), 03 (the socket layer).
 
 ## Why
@@ -204,7 +206,7 @@ checked loads `libnss_files` or `libnss_dns`, so they aren't copied.
 
 ## Tests
 
-- New test `the_network_reaches_this_computer` in `tests/axiom.rs`: bind a
+- New test `the_network_reaches_this_computer` in `tests/network.rs`: bind a
   `std::net::TcpListener` on `127.0.0.1:0`, serve one fixed HTTP answer per connection in a
   thread, pass the port in the script. QEMU's built-in network maps `10.0.2.2` to this
   computer. Also a UDP echo on a second port, tested with a program of
@@ -220,12 +222,12 @@ checked loads `libnss_files` or `libnss_dns`, so they aren't copied.
 
 ## Open questions
 
-- **Window scaling and selective acknowledgement.** Default: leave out. Add scaling if the
-  20 MB test is slower than 5 MB per second.
+- **Window scaling and selective acknowledgement.** Left out: 20 MB from this computer took under
+  two seconds.
 - **Does `-netdev user` need a package this computer lacks?** Some QEMU builds leave the
-  built-in network out. Default: `ready()` in `tests/axiom.rs` checks
-  `qemu-system-x86_64 -netdev help` for `user` and prints `SKIPPED` for the network tests only.
-- **Many connections.** Default: a limit of 1024 sockets system-wide, error 23 beyond.
+  built-in network out. `axiom_host::has_network` asks `qemu-system-x86_64
+  -netdev help` for `user`. Without it AXIOM starts with no network, and the tests that need one print `SKIPPED`.
+- **Many connections.** A limit of 1024 sockets system-wide, error 23 beyond.
 
 ## Documents to write from
 

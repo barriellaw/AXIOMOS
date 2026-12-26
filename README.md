@@ -22,8 +22,8 @@ A window opens with AXIOM's desktop. To add a program, copy it into `programs/` 
 
 | Made for | Runs now | Not yet |
 |---|---|---|
-| Linux (64-bit) | Terminal programs, including ones that use shared libraries and threads | Programs with their own window, networking, sound |
-| Windows (64-bit) | Many terminal programs; small programs with windows, menus and dialog boxes | Large apps, installers, .NET, 32-bit, networking, sound, programs that need the Visual C++ add-on files |
+| Linux (64-bit) | Terminal programs, including ones that use shared libraries, threads and the Internet | Programs with their own window, sound |
+| Windows (64-bit) | Many terminal programs; small programs with windows, menus and dialog boxes | Large apps, installers, .NET, 32-bit, sound, programs that need the Visual C++ add-on files |
 | DOS | 16-bit .com and .exe programs, text and 320x200 pictures | Programs that need a 386 or more memory than the first PCs had |
 | macOS, Android | Nothing | Planned for later |
 
@@ -36,6 +36,10 @@ What you make, change or delete in AXIOM is still so the next time you start it.
 - Turn AXIOM off from its own menu. Closing the window is like pulling the plug: changes from the last 30 seconds may be lost.
 - To start over, delete `axiom-data.img`. `cargo run -- --no-data` starts AXIOM once without keeping anything.
 - `cargo run -- --data FILE` keeps the files somewhere else.
+
+## The Internet
+
+AXIOM is on the Internet when you start it with `cargo run`. Programs in AXIOM can then also reach your home network and services on this computer itself, so run programs you trust, or start AXIOM with `cargo run -- --no-net`. Nothing outside AXIOM can connect to programs in it.
 
 ## How it works
 

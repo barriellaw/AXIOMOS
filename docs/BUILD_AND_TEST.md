@@ -97,6 +97,7 @@ cargo run -- --log FILE         # the kernel's messages in a file instead
 cargo run -- --script FILE      # no window: run a script inside AXIOM, exit with its code
 cargo run -- --data FILE        # keep AXIOM's files in this file; made when missing
 cargo run -- --no-data          # keep nothing
+cargo run -- --no-net           # start without a network
 cargo run -- --add PATH         # also put a file or folder in /programs; may repeat
 cargo run -- --where ADDRESS    # name the kernel function at an address, start nothing
 cargo run -- --disk axiom.img   # write the disk image and stop
@@ -115,14 +116,36 @@ newer version. If a program you added doesn't show up, look for this first, with
 before the script did. `--add` works with every other flag. A flag that doesn't exist prints
 the list and exits with 2.
 
-`axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, no
-network, the disk as a virtio drive that forgets what is written to it (`snapshot=on`).
+`axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, a
+network that leads nowhere, the disk as a virtio drive that forgets what is written to it (`snapshot=on`).
 `computer_with` adds a second disk, which keeps what is written: the save disk. It uses KVM when `/dev/kvm` can be opened
 for reading and writing, otherwise slower emulation.
 
+`computer_on` takes the kind of network. `Net::Open` is what `cargo run` uses: programs in AXIOM reach the Internet, the home
+network and this computer's own services, because QEMU's built-in network can't allow the first without the others.
+`Net::Closed` has an address and a name server but no way out (`restrict=on`), so that no program under test
+reaches the real Internet; every test uses it unless it says otherwise. `Net::None` has no card.
+
 ## The tests
 
-`cargo test` runs the unit tests in `src/` and four files.
+`cargo test` runs the unit tests in `src/` and the files in `tests/`.
+
+### `tests/packets.rs`
+
+Includes `net/wire.rs` and `net/tcp.rs` directly. Millions of random and damaged packets go through the reader,
+and two TCP ends exchange data through a line that loses, doubles, reorders and delays, always in the same way.
+QEMU's network does none of that, so only this test tries it.
+
+### `tests/network.rs`
+
+| Test | Checks |
+|---|---|
+| `internet_sockets_work_as_they_do_on_linux` | `nets` prints the same on this computer and inside AXIOM, through `127.0.0.1` |
+| `windows_sockets_work_as_microsoft_describes_them` | `sockets.exe`, which asks for half its functions by number |
+| `the_network_reaches_this_computer` | The only one with an open network: 20 MB with the right checksum, and a UDP answer |
+| `names_are_found_and_tests_cannot_get_out` | Names from a server inside AXIOM, the list of certificates, and that nothing gets out |
+| `a_hostile_network_does_no_harm` | The test is the other end of the cable. Add a step here for anything new that is read from outside |
+| `a_silent_network_does_not_stop_the_start` | Nobody answers, and AXIOM starts all the same |
 
 ### `tests/saves.rs`
 

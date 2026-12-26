@@ -22,7 +22,8 @@ that "almost runs" usually names what to add.
 5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that
    passes a kernel address and a wrapping size.
 6. If Linux's behaviour has fine points, add lines to a test program that runs on both systems:
-   `waits.rs` for waiting, `locals.rs` for sockets, pipes and shared memory. Names in it have to be
+   `waits.rs` for waiting, `locals.rs` for sockets, pipes and shared memory, `nets.rs` for Internet
+   sockets. Names in it have to be
    different each time it runs, as it may run more than once at a time.
 
 ## One of AXIOM's own system calls
@@ -52,6 +53,7 @@ Find out what is missing by running the program from AXIOM's terminal:
    | `gui.rs` | user32 and gdi32: windows, messages, controls, drawing |
    | `res.rs` | Resources: menus, dialogs, strings, bitmaps (a submodule of `gui`) |
    | `seh.rs` | Exceptions and unwinding |
+   | `net.rs` | ws2_32 and wsock32: sockets, names, socket events |
    | `extra.rs` | Smaller functions real programs turned out to need |
 
 2. Add the function inside that file's `api! { ... }` block, under its exact Windows name. The
@@ -68,6 +70,9 @@ Find out what is missing by running the program from AXIOM's terminal:
    (`base.rs`). Paths from a program go through `path_in`. Errors are set with `set_error`.
 7. Write the function from Microsoft's public documentation. Do not copy code from Wine or
    ReactOS.
+
+Some programs ask for a function by number. The numbers of ws2_32 are in `NUMBERS` in `winrun/net.rs`. For any
+other library a number gets the stand-in that names it when it is called.
 
 Functions are looked up by name only, across all DLLs. Two DLLs exporting the same name with
 different behaviour would collide; none do so far.

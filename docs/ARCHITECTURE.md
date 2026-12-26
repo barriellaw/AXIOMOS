@@ -89,9 +89,35 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - An open file may sit in a message and nowhere else. A socket that has sockets waiting in it can't be
   sent, nor can one be sent to a socket that is on its way (`Sock::may_take`). So they can't form a loop
   that is never freed, or a row that needs more stack than the kernel has when it is.
+- An Internet socket is the same `Sock` with an `inet::End` in it. What arrives goes into the queue every
+  socket has, so receiving hardly differs. See "The network" below.
 - `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
 - A program that does something impossible gets a signal. If it has no handler, only that
   program ends, and `task::fault` tells the console why in plain words.
+
+## The network
+
+| File in `system/kernel/src/net/` | Holds |
+|---|---|
+| `wire.rs` | Reads and builds packets. No kernel in it, so `tests/packets.rs` can include it |
+| `tcp.rs` | One end of a TCP connection: segments and the time go in, segments and bytes come out. No kernel either |
+| `card.rs` | The virtio network card. It only ever gets the driver's own pages |
+| `mod.rs` | The address, asked for at start; who is where on the cable; what happens to a packet |
+| `inet.rs` | Internet sockets, called from `sock.rs`, and the list of connections |
+
+- `dev::poll` runs from the main loop: it takes what the card received and sends again what was lost. No
+  program is running then, so nothing it calls may use `task::cur()`.
+- A packet from one program here to another goes into a queue, which `net::settle` empties in a loop. It never
+  calls back in, because a kernel stack is small.
+- A connection (`Line`) belongs to a list and not to its socket. It has to say goodbye after the program is gone, for
+  10 minutes at most.
+- TCP takes every byte it promised room for, even when the socket's queue has become fuller since. Taking less
+  makes the other side wait for a timer.
+- Nothing from outside is believed without a reason: a sender that claims to be AXIOM, an answer about a
+  neighbour that nobody asked for, or word that something was lost which AXIOM never sent.
+- The disk gets Mozilla's public list of certificates from `/usr/share/ca-certificates/mozilla`, and never this
+  computer's own merged list, which could have private ones in it.
+- Windows programs reach all this through `winrun/net.rs`, which calls the Linux sockets and translates the numbers.
 
 ## Starting a program
 

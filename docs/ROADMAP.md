@@ -23,7 +23,7 @@ from one.
 
 | Gap | Where it shows |
 |---|---|
-| No network | `src/lib.rs` passes `-net none`. `socket` answers error 97 for every family but 1 (local) |
+| No IPv6, and no network but QEMU's | `sock.rs` answers error 97 for family 10. `net/card.rs` knows one card. Spec 44 |
 | A program cannot watch a folder for changes | `sys::call` declines 253, 254, 294 (inotify). Stage 4 of spec 02 |
 | No pseudo-terminals | `fs::init` makes `null`, `zero`, `random`, `urandom`, `full`, `tty`, `console` and no `ptmx` |
 | Linux programs cannot open windows | Nothing answers at the other end of an X11 socket. `desktop::win_create` is reachable only through AXIOM's own calls |
@@ -31,7 +31,7 @@ from one.
 | C++ exceptions through the runtime DLLs fail | `__CxxFrameHandler3` and `__CxxFrameHandler4` at `winrun/crt.rs` lines 420 and 421 |
 | No sound | No sound device code. `Beep` in `winrun/gui.rs` has nowhere to send a tone |
 | A program's support files do not reach the disk | `image::add_libraries` copies shared libraries only. python3 starts and fails |
-| A program can only be added before the disk is built | The message in `exec::identify` says so. No shared folder, no download |
+| A program can only be added before the disk is built | The message in `exec::identify` says so. No shared folder. `wget` can fetch one |
 | No AVX | `arch::init` turns XSAVE off on purpose. `task::Task` saves 512 bytes per thread |
 | One clipboard per program; no selection; no open and save boxes | `docs/STATUS.md`. `winrun/gui.rs` keeps the clipboard inside the program |
 | The clock shows UTC; the keyboard is US only | `desktop.rs` line 557. `PLAIN` and `SHIFT` in `ps2.rs`. `ps2::Key::ch` is one byte |
@@ -75,7 +75,7 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 21 testing   (built)
+20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 21 testing   (built)
 
 22 tracing ─ ─► makes 23, 24, 32 and 34 easier
 23 file calls ──► 32 Windows sharing ◄── 03
@@ -111,7 +111,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 03 | [Local sockets and shared memory](specs/03-local-sockets.md) | 02 | medium | **Built 2026-12-26** |
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | Terminal programs inside windows, `script`, `tmux`, `ssh` |
 | 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
-| 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | Owner's item 2 |
+| 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | **Built 2026-12-26** |
 | 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3 |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |

@@ -150,7 +150,7 @@ fn again() {
         let c = socket(STREAM);
         connect(c, p);
         let a = accept(l);
-        let retry = || { let s = socket(STREAM); set(s, 1, 2, second); let r = bind(s, p); let r = if r == 0 { listen(s, 1) } else { r }; close(s); r };
+        let retry = || { let s = socket(STREAM); set(s, 1, 2, second); let r = (bind(s, p), listen(s, 1)); close(s); r };
         let mut seen = vec![retry()];
         close(l);
         seen.push(retry());

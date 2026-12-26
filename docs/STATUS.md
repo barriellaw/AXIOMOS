@@ -51,6 +51,28 @@ AXIOM), on a host with KVM. GitHub's runner last passed before local sockets wer
   afterwards may not be. A page a program already uses stays readable after its file gets shorter; Linux
   would stop the program.
 
+**The Internet**
+
+- TCP, UDP, `ping` and names for Linux programs, on QEMU's network and through `127.0.0.1`. A test program,
+  `nets`, prints the same on this computer's Linux and inside AXIOM, with and without KVM.
+- By outside programs, on every test run: BusyBox `wget` fetches 20 MB from this computer with the right
+  checksum, and BusyBox and `getent` look up names with a name server inside AXIOM.
+- Ran once by hand, on the real Internet: `curl https://example.com/`, `git clone` of a small repository
+  from GitHub, BusyBox `nslookup` and `wget`, and `/usr/bin/ping` to QEMU's gateway.
+- Windows programs: the official curl 8.24.0 from curl.se, by hand, with http and with https after being
+  told where the certificates are (`--cacert C:\etc\ssl\certs\ca-certificates.crt`). It also fetched 20 MB with
+  the right checksum. A sample, `sockets.exe`, runs on every test run. No other Windows program has been
+  tried, and there was no Windows here to compare with.
+- A test plays a network that means harm: forged senders, damaged packets, false answers about where the
+  router is, and thousands of connections that are begun and left.
+- Limits: no IPv6. Nothing outside AXIOM can connect in. Messages (UDP) of more than 1472 bytes only work inside AXIOM, and
+  outside they get error 90. Messages to everybody on the network are sent but not received. At most
+  1024 sockets. The address isn't renewed. Lost packets are made good slowly, which suits QEMU and not a
+  real network. `ip` and `ifconfig` don't work.
+- Limits, Windows: work that goes on after the call (overlapped) gets error 10045. No certificate store. Names in
+  other alphabets aren't rewritten for the network.
+- Only QEMU's virtio network card has been tried.
+
 **Windows, 64-bit**
 
 - Console, ran: ripgrep, esbuild (Go), sleigh and decompile (C++, including a caught
@@ -113,7 +135,7 @@ packages, Windows scripts.
 - Letters outside ASCII are drawn as `?`. Spec 30.
 - Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
-- No networking, no sound.
+- No sound.
 - Linux programs cannot open windows.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
@@ -141,18 +163,17 @@ packages, Windows scripts.
 
 In the order the last handoff gave, most valuable first. Each has a spec to build from:
 
-1. Networking. `docs/specs/06-networking.md`
-2. Linux programs with windows. `docs/specs/07-linux-windows.md`
-3. 32-bit programs. `docs/specs/08-32-bit.md`
-4. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
+1. Linux programs with windows. `docs/specs/07-linux-windows.md`
+2. 32-bit programs. `docs/specs/08-32-bit.md`
+3. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
-5. Sound. `docs/specs/10-sound.md`
+4. Sound. `docs/specs/10-sound.md`
 
 Two small parts stop files from being lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
 `docs/specs/28-files-and-notes.md`.
 `docs/ROADMAP.md` gives the full list of 62 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last) and 21 (testing and diagnosis) are built. The other 57 are not. Parts 37 to 62 are
+(files that last), 06 (networking) and 21 (testing and diagnosis) are built. The other 56 are not. Parts 37 to 62 are
 what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

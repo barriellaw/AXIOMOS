@@ -30,9 +30,9 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits` and `locals`, which only tests use |
-| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `locals` and `nets`, which only tests use |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
@@ -45,6 +45,8 @@ Deeper reference, read when the task needs it:
 | `tests/iso.rs` | Starts AXIOM from an ISO file |
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
+| `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
+| `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
 | `.github/workflows/test.yml` | Runs the tests on GitHub for `dev`, `testing` and pull requests |
@@ -60,6 +62,7 @@ cargo run                         # build everything, open AXIOM in a QEMU windo
 cargo run -- --script FILE        # no window: run a script inside AXIOM, exit with its code
 cargo run -- --data FILE          # keep AXIOM's files here, not in axiom-data.img (scripts keep none without it)
 cargo run -- --no-data            # keep nothing
+cargo run -- --no-net             # no network; with one, programs in AXIOM reach the Internet, the home network and this computer
 cargo run -- --log                # the window, plus the kernel's messages in this terminal
 cargo run -- --add PATH           # also put a file or folder in /programs
 cargo run -- --where ADDRESS      # name the kernel function at an address
@@ -71,6 +74,8 @@ cargo test                        # build, boot AXIOM headless, run every check
 cargo test --test axiom <name>    # one end-to-end test, by function name
 cargo test --test outside         # programs from elsewhere, from .expect files
 cargo test --test processor       # only the 8086 comparison (no QEMU needed)
+cargo test --test packets         # packets and TCP (no QEMU needed)
+cargo test --test network         # everything else about the network
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cd site && bun run test           # only the website
 ```
@@ -104,6 +109,12 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program.
 - A socket may hold open files, sockets included. Whatever puts files in a queue asks `Sock::may_take`, and
   files are let go only when no queue and no table of files is borrowed.
+- Nothing that `dev::poll` calls may use `task::cur()`: no program is running then. Packets between programs here
+  wait in a queue that `net::settle` empties, and never call back in.
+- TCP takes every byte it promised room for, whatever the socket's queue says by then. Otherwise transfers stall.
+- `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
+  lie about it in `a_hostile_network_does_no_harm`.
+- Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.
 - Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
   lines. A program only tests need goes in with `inside`'s extra files.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
@@ -112,7 +123,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
 - A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.
 - The security work so far covered clone, signal handlers, exec, mremap, brk, waiting
-  reads and writes, `write_at`, local sockets and shared memory. It was not an audit of every system call. Treat the kernel
+  reads and writes, `write_at`, local and Internet sockets and shared memory. It was not an audit of every system call. Treat the kernel
   as safe for trusted programs only.
 
 **Build**
@@ -181,6 +192,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, and 16-bit DOS `.com` and `.exe` programs.
-Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. No networking, sound, 32-bit programs, or
+Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 Linux programs with windows. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

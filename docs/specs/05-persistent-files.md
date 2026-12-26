@@ -12,7 +12,7 @@ AXIOM is gone at power-off:
 - `fs::Data` is `Disk` (the start-up copy, used in place) or `Own` (a `Vec` in memory).
 - System calls 74, 75, 162 and 306 (`fsync`, `fdatasync`, `sync`, `syncfs`) answer 0 and do
   nothing (the long arm of zeros in `sys::call`).
-- `axiom_host::computer` passes `-snapshot`, so even the virtual disk forgets.
+- `axiom_host::computer` starts the disk with `snapshot=on`, so even the virtual disk forgets.
 - `/proc/mounts` says `ramfs`, truthfully.
 
 ## In scope
@@ -67,7 +67,7 @@ could have written.
 | `system/kernel/src/sys.rs` | Arms 74, 75, 162, 306 call `save::now()`; arms 90, 91, 268 use `Node::chmod` |
 | `system/kernel/src/main.rs` | `mod save;` `save::init()` after `dev::init()`; `save::tick()` in the main loop; `save::now()` at the top of `power` |
 | `system/kernel/src/desktop.rs` | One message at start when there is no save disk (text below) |
-| `src/lib.rs` | `computer_with(disk, data: Option<&Path>)`; the start-up drive gets `snapshot=on` on its own `-drive` instead of the global `-snapshot`; the save drive is `if=virtio,format=raw` with no snapshot. `computer(disk)` stays and passes `None` |
+| `src/lib.rs` | Nothing new: `computer_with(disk, data: Option<&Path>)` comes from spec 01. The save drive has no snapshot |
 | `src/main.rs` | `--data FILE` and `--no-data`. Default `axiom-data.img` in the repository root, created as 256 MB of zeros when missing |
 | `.gitignore` | `/axiom-data.img` |
 
@@ -76,7 +76,7 @@ could have written.
 ### Which disk
 
 Of the disks `blk::disks()` reports, the start-up disk is the one whose sector 0 ends
-`0x55 0xAA`. The save disk is the first other disk. A save disk whose sector 0 is all zeros
+`0x55 0xAA`. The disk driver already refuses to write to it (spec 01). The save disk is the first other disk. A save disk whose sector 0 is all zeros
 is new: write a fresh header. One whose sector 0 has neither the magic below nor all zeros is
 left untouched and treated as absent.
 
@@ -149,7 +149,7 @@ Then record the state of the whole tree as "last written".
 - When a compact copy does not fit either: stop saving, log
   `[axiom] the save disk is full`, and show the message below once.
 - Collect what to write first, then write. Do not hold a borrow of any node or any
-  `Global::get()` reference across `blk::write`, which waits.
+  `Global::get()` reference across `blk::write`, which uses the disk list.
 
 ### What a person sees
 

@@ -36,7 +36,7 @@ in from outside once AXIOM is running.
 ## Design
 
 **The stack is in the kernel and is AXIOM's own** (`docs/ROADMAP.md`, decision 1). It is
-driven from `dev::poll()`: take frames the card has received, hand them up, run the
+driven from `dev::poll()`, which spec 01 leaves for this one to add: take frames the card has received, hand them up, run the
 retransmit timers. No interrupts, no kernel threads.
 
 **The packet code must compile outside the kernel.** Keep everything that reads or builds a
@@ -61,7 +61,8 @@ point of the project is that the system is its own.
 | `system/kernel/src/net/tcp.rs` | **new**. Connections |
 | `system/kernel/src/net/udp.rs`, `arp.rs`, `dhcp.rs` | **new** |
 | `system/kernel/src/sock.rs` | `Side::Inet`; family 2 in every call |
-| `system/kernel/src/dev.rs` | `net::init()` and `net::poll()` |
+| `system/kernel/src/dev.rs` | `net::init()`; `poll()` with `net::poll()` in it |
+| `system/kernel/src/main.rs` | `dev::poll()` in the main loop, before `task::run_all()` |
 | `system/kernel/src/fs.rs` | `fs::init` writes `/etc/hosts`, `/etc/resolv.conf`, `/etc/nsswitch.conf`, `/etc/services`, `/etc/protocols` |
 | `system/kernel/src/desktop.rs` | Monitor shows the address and bytes in and out |
 | `src/lib.rs` | Replace `"-net", "none"` with `-netdev user,id=n0` and `-device virtio-net-pci,netdev=n0` |

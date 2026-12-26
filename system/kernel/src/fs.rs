@@ -233,12 +233,14 @@ pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
 }
 pub fn lookup(path: &str) -> Result<NodeRef, i32> { resolve(path, true).map(|r| r.0) }
 /// The directory that would hold `path`, and the final name.
-pub fn parent(path: &str) -> Result<(NodeRef, String), i32> {
+pub fn parent(path: &str) -> Result<(NodeRef, String), i32> { place(path).map(|(d, name, _)| (d, name)) }
+/// The same, and the real path of the two together, with no links in it but perhaps the last name.
+pub fn place(path: &str) -> Result<(NodeRef, String, String), i32> {
     let (d, name) = split(path);
     if name.is_empty() { return Err(17); }
-    let d = lookup(d)?;
+    let (d, real) = resolve(d, true)?;
     if !d.is_dir() { return Err(20); }
-    Ok((d, name.to_string()))
+    Ok((d, name.to_string(), format!("{}/{name}", real.trim_end_matches('/'))))
 }
 pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
     let (d, name) = parent(path)?;

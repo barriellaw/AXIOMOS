@@ -31,6 +31,19 @@ fn waiting_works_as_it_does_on_linux() {
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 #[test]
+fn file_calls_do_what_they_say() {
+    if !ready() { return; }
+    let folder = temp("files");
+    fs::create_dir_all(&folder).unwrap();
+    let here = Command::new(axiom_host::FILES).arg(&folder).output().unwrap();
+    let _ = fs::remove_dir_all(&folder);
+    let here = String::from_utf8(here.stdout).unwrap();
+    // A folder for temporary files on a file system without these calls would compare the wrong things.
+    has(&here, &["swap two files: 0, two one\n"]);
+    let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
+    has(&t, &[&format!("start\n{here}code 0\n")]);
+}
+#[test]
 fn local_sockets_work_as_they_do_on_linux() {
     if !ready() { return; }
     let here = Command::new(axiom_host::LOCALS).output().unwrap();
@@ -142,6 +155,12 @@ fn attack() {
     let far = fd | 1u64 << 32;
     for on in [0i64, 1] { assert_eq!(call!(72, far, 2, on), 0); assert_eq!((call!(72, fd, 1), call!(72, far, 1)), (on, on)); }
     assert!(call!(72, 1u64 << 32 | 1000, 1) < 0); // not open
+    // Swapping names: strange flags, what isn't there, and the files that show programs, which are made anew all the time.
+    fs::write("/tmp/s1", "1").unwrap();
+    for flags in [3, 4, 5, 8, u32::MAX] { assert_eq!(call!(316, -100i64, c"/tmp/s1".as_ptr(), -100i64, c"/tmp/s2".as_ptr(), flags), -1); }
+    assert_eq!((call!(316, -100i64, KERNEL, -100i64, c"/tmp/s1".as_ptr(), 2), call!(316, -100i64, c"/tmp/s1".as_ptr(), -100i64, NOWHERE, 2)), (-1, -1));
+    for (a, b) in [(c"/proc/self/fd/0", c"/proc/self/fd/1"), (c"/proc/self", c"/proc/1"), (c"/proc/version", c"/tmp/s1"), (c"/", c"/tmp"), (c"/tmp", c"/")] { call!(316, -100i64, a.as_ptr(), -100i64, b.as_ptr(), 2); }
+    assert!(fs::read("/proc/self/stat").is_ok() && fs::metadata("/tmp").unwrap().is_dir());
     // The kernel's log: written into the kernel, over the end of memory, and of sizes that wrap around.
     let m = page();
     assert_eq!(call!(11, m + 4096, 4096), 0);
@@ -707,11 +726,12 @@ fn files_survive_power_off() {
     if !ready() || !tools() { return; }
     let data = save_disk("keep", 1024);
     let t = inside_with("keep1", "mkdir /home/a\necho one > /home/a/x\necho two > /home/a/y\necho old > /home/first\nmv /home/first /home/second\nln -s /home/a/x /home/link\necho mine > /home/welcome.txt\n\
-        rm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[], Some(&data));
-    has(&t, &["0 saves put back", "synced 0", "script finished with 0"]);
-    let look = "cat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\n";
+        mkdir -p /home/s/box/in\necho 11 > /home/s/p\necho 22 > /home/s/q\necho 33 > /home/s/box/in/r\necho 44 > /home/s/t\nsync\n\
+        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
+    has(&t, &["0 saves put back", "swapped: 0\nswapped: 0\n", "synced 0", "script finished with 0"]);
+    let look = "cat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
     let kept = |t: &str| {
-        has(t, &["one\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "script finished with 0"]);
+        has(t, &["one\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "22\n11\n33\n44\n", "script finished with 0"]);
         for w in ["first", "lost", "hello-dos.com"] { assert!(!t.contains(w), "{w} is back\n{t}"); }
     };
     // Enough rewriting to need a compact copy, which has to start in the disk's second half.

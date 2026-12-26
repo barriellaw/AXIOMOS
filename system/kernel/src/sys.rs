@@ -492,15 +492,27 @@ fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
     };
     exec::exec(path, list(av)?, list(ev)?, f).map(|_| f.rax).map_err(|e| e.0)
 }
-fn rename(from: &str, to: &str) -> Res {
-    let (n, _) = fs::resolve(from, false)?;
-    if n.is_dir() && format!("{to}/").starts_with(&format!("{from}/")) { return if from == to { Ok(0) } else { Err(22) }; }
-    let (td, tn) = fs::parent(to)?;
-    if let Some(old) = td.get(&tn) {
-        if Rc::ptr_eq(&old, &n) { return Ok(0); }
+/// `flags`: 1 keeps what is at `to`, 2 swaps the two. What is inside what is decided by real paths: through a link, a
+/// folder could end up in itself, where nobody finds it again.
+fn rename(from: &str, to: &str, flags: u32) -> Res {
+    if flags > 2 { return Err(22); }
+    let ((fd, fnm, from), (td, tn, to)) = (fs::place(from)?, fs::place(to)?);
+    // No path is looked up after this: that would make everything in /proc anew.
+    let n = fd.get(&fnm).ok_or(2)?;
+    let old = td.get(&tn);
+    if flags == 1 && old.is_some() { return Err(17); }
+    if flags == 2 && old.is_none() { return Err(2); }
+    if from == to || old.as_ref().is_some_and(|o| Rc::ptr_eq(o, &n)) { return Ok(0); }
+    if to.starts_with(&format!("{from}/")) { return Err(if n.is_dir() { 22 } else { 20 }); }
+    if from.starts_with(&format!("{to}/")) { return Err(if flags == 2 { 22 } else { 39 }); }
+    if let (Some(old), 2) = (&old, flags) {
+        (fd.take(&fnm), td.take(&tn));
+        (fd.insert(&fnm, old.clone()), td.insert(&tn, n));
+        return Ok(0);
+    }
+    if let Some(old) = &old {
         if old.is_dir() { if !n.is_dir() { return Err(21); } if !old.list().is_empty() { return Err(39); } } else if n.is_dir() { return Err(20); }
     }
-    let (fd, fnm) = fs::parent(from)?;
     fd.take(&fnm);
     td.insert(&tn, n);
     Ok(0)
@@ -775,8 +787,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         79 => { let c = p.cwd.borrow().clone(); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(c.as_bytes()); m[c.len()] = 0; c.len() as u64 + 1 }
         80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }
         81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *p.cwd.borrow_mut() = o.path.clone(); 0 }
-        82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?)?,
-        264 | 316 => { let (x, y) = (at(a[0], a[1])?, at(a[2], a[3])?); if n == 316 && a[4] & 1 != 0 && fs::resolve(&y, false).is_ok() { return Err(17); } rename(&x, &y)? }
+        82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?, 0)?,
+        264 | 316 => rename(&at(a[0], a[1])?, &at(a[2], a[3])?, if n == 316 { a[4] as u32 } else { 0 })?,
         83 => mkdir(&at(cwd, a[0])?, a[1])?,
         258 => mkdir(&at(a[0], a[1])?, a[2])?,
         133 => mknod(&at(cwd, a[0])?, a[1] as u32)?,

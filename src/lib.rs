@@ -12,6 +12,8 @@ use std::{io, path::{Path, PathBuf}, process::Command};
 pub const SYSTEM: &str = env!("AXIOM_SYSTEM");
 /// The program `tests/axiom.rs` runs both here and inside AXIOM to compare how they wait.
 pub const WAITS: &str = env!("AXIOM_WAITS");
+/// The same for what file calls do.
+pub const FILES: &str = env!("AXIOM_FILES");
 /// The same for how they talk to each other.
 pub const LOCALS: &str = env!("AXIOM_LOCALS");
 /// The same for how they talk over the Internet.

@@ -44,8 +44,8 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
   `fcntl` locks aren't real (spec 23).
 - Limits, sockets: everybody may connect to everybody. The names of sockets and named pipes are gone
   after turning off. Some ways of passing sockets through sockets that Linux allows are refused with
-  error 109: a socket that already has sockets waiting in it, and anything to a socket that is itself
-  on its way.
+  error 109: a socket that already has sockets waiting in it, a socket to itself, and a socket to one
+  that is itself on its way. At most 1024 open files can be on their way in all of AXIOM.
 - Limits, memory: a file that is kept between starts, such as one in `/home`, can't be shared for writing
   (error 19). A shared file moved there from `/tmp` is saved, but what programs write to it through memory
   afterwards may not be. A page a program already uses stays readable after its file gets shorter; Linux

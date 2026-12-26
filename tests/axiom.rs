@@ -376,8 +376,17 @@ fn attack() {
             let (x, y) = pair(1);
             call!(1, x, a + 12288, 4096);
             call!(1, y, a + 12288, 4096);
-            // Lost with the message, and with a connection that nobody accepted.
-            if i % 4 == 0 { let (p, q) = pair(1); (pass(y, &[f, p, x]), pass(p, &[f]), call!(3, p), call!(3, q)); }
+            if i % 4 != 0 { continue; }
+            // Files that are lost with the message they are in. Here the last trace of a socket is in the queue of
+            // the one it is connected to, once when the program ends and once before.
+            let (p, q) = pair(1);
+            assert_eq!(pass(x, &[f, p, x]), 1);
+            let (v, w) = pair(1);
+            assert_eq!((pass(v, &[v, f, q]), call!(3, v), call!(3, w)), (1, 0, 0));
+            // The same in a connection that nobody accepts.
+            let (l, c, at) = (call!(41, 1, 1, 0), call!(41, 1, 1, 0), *b"\x01\0\0nobody");
+            assert_eq!((call!(49, l, at.as_ptr(), 9), call!(50, l, 1), call!(42, c, at.as_ptr(), 9)), (0, 0, 0));
+            assert_eq!((pass(c, &[f, c, q]), call!(3, c), call!(3, l)), (1, 0, 0));
         }
         ends(&|| {});
     }); };

@@ -14,12 +14,14 @@ const LINES: usize = 2048;
 const LONGEST: usize = 65507;
 const PIECE: usize = wire::MOST - 28;
 
-/// What a socket has if it is an Internet one. `fixed`: the program chose the address itself.
+/// What a socket has if it is an Internet one. `fixed`: the program chose the address itself. `bound`: it has its port from `bind`.
 pub struct End {
-    kind: u8, me: Cell<Place>, far: Cell<Option<Place>>, fixed: Cell<bool>, reuse: Cell<bool>, wide: Cell<bool>, linger: Cell<[u32; 2]>,
+    kind: u8, me: Cell<Place>, far: Cell<Option<Place>>, fixed: Cell<bool>, bound: Cell<bool>, reuse: Cell<bool>, wide: Cell<bool>, linger: Cell<[u32; 2]>,
     line: RefCell<Option<Rc<Line>>>,
     /// The program knows that it is connected, and the other side said that no more comes.
     pub told: Cell<bool>, pub ended: Cell<bool>,
+    /// A message didn't fit on the card. `tick` says when there is room again.
+    full: Cell<bool>,
     options: RefCell<BTreeMap<(u32, u32), u32>>,
 }
 /// A connection. It belongs to this list and not to its socket: it still has to say goodbye when the socket is gone.
@@ -45,7 +47,7 @@ fn make(kind: u8, what: Kind, me: Place, reuse: bool) -> Result<Rc<Sock>, i32> {
     let list = SOCKS.get();
     list.retain(|s| s.strong_count() > 0);
     if list.len() >= SOCKETS { return Err(23); }
-    let e = End { kind, me: Cell::new(me), far: Cell::new(None), fixed: Cell::new(me.0 != NOBODY), reuse: Cell::new(reuse), wide: Cell::new(false), linger: Cell::new([0; 2]), line: RefCell::new(None), told: Cell::new(false), ended: Cell::new(false), options: RefCell::new(BTreeMap::new()) };
+    let e = End { kind, me: Cell::new(me), far: Cell::new(None), fixed: Cell::new(me.0 != NOBODY), bound: Cell::new(false), reuse: Cell::new(reuse), wide: Cell::new(false), linger: Cell::new([0; 2]), line: RefCell::new(None), told: Cell::new(false), ended: Cell::new(false), full: Cell::new(false), options: RefCell::new(BTreeMap::new()) };
     let s = Sock::with(what, Some(e))?;
     list.push(Rc::downgrade(&s));
     Ok(s)
@@ -96,6 +98,7 @@ pub fn bind(s: &Rc<Sock>, a: u64, len: u64) -> Res {
     if p.1 != 0 && taken(e.kind, p, e.reuse.get(), s) { return Err(98); }
     e.me.set((p.0, if p.1 == 0 { free_port(e.kind)? } else { p.1 }));
     e.fixed.set(p.0 != NOBODY);
+    e.bound.set(true);
     Ok(0)
 }
 pub fn listen(s: &Rc<Sock>, backlog: usize) -> Res {
@@ -148,11 +151,14 @@ pub fn connect(o: &OpenRef, s: &Rc<Sock>, a: u64, len: u64) -> Res {
     } else if e.told.get() { return Err(106); }
     else if now && asking(s) { return Err(114); }
     match sock::hold(o, false, s.patience[1].get(), || !asking(s)) { Err(11) => return Err(115), r => r? }
+    // Another thread waited for the same connection, and was told that it failed.
+    if !s.linked.get() { return Err(103); }
     if s.mute.get() && s.deaf.get() && !e.ended.get() && !e.line.borrow().as_ref().is_some_and(|l| l.conn.borrow().is_open()) {
         // It failed. The socket is as good as new.
         *e.line.borrow_mut() = None;
         e.far.set(None);
-        if !e.fixed.get() { e.me.set((NOBODY, 0)); }
+        let (a, p) = e.me.get();
+        e.me.set((if e.fixed.get() { a } else { NOBODY }, if e.bound.get() { p } else { 0 }));
         for c in [&s.linked, &s.mute, &s.deaf] { c.set(false); }
         stir(s);
         return Err(match s.err.take() { 0 => 103, n => n });
@@ -166,7 +172,7 @@ pub fn accepted(s: &Sock) -> Name { end(s).told.set(true); pack(end(s).far.get()
 
 pub fn writable(s: &Sock) -> bool {
     let e = end(s);
-    if e.kind != TCP { return true; }
+    if e.kind != TCP { return !e.full.get(); }
     let l = e.line.borrow();
     let Some(l) = &*l else { return true };
     let c = l.conn.borrow();
@@ -174,13 +180,15 @@ pub fn writable(s: &Sock) -> bool {
 }
 pub fn shutdown(s: &Rc<Sock>, hear: bool, speak: bool) -> Res {
     let e = end(s);
-    if !s.linked.get() && s.backlog.get().is_none() || asking(s) { return Err(107); }
+    let nobody = !s.linked.get() && s.backlog.get().is_none() || asking(s);
+    if nobody && e.kind == TCP { return Err(107); }
     if hear { s.deaf.set(true); }
     if speak { s.mute.set(true); }
     stir(s);
     if speak && let Some(l) = e.line.borrow().clone() { l.conn.borrow_mut().finish(); flush(&l); }
     settle();
-    Ok(0)
+    // A socket for messages is shut all the same.
+    if nobody { Err(107) } else { Ok(0) }
 }
 /// The socket is gone. Its connection says what is left to say.
 pub fn close(s: &Sock, unread: bool) {
@@ -233,7 +241,7 @@ pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Parts, dest: Option<Name>, fla
     if from[0] == 127 && !is_inside(far.0) { return Err(22); }
     if len > LONGEST || !is_inside(far.0) && len > PIECE + if e.kind == ICMP { 8 } else { 0 } { return Err(90); }
     if mem::tight(len * 4) { return Err(105); }
-    if !clear(far.0) { sock::hold(o, now, patience, || clear(far.0))?; }
+    if !clear(far.0) { e.full.set(true); sock::hold(o, now, patience, || clear(far.0))?; }
     let (b, ip, port) = (sock::copy_in(v, 0, len)?, Ip { from, to: far.0 }, e.me.get().1);
     let f = if e.kind == UDP { wire::udp(&ip, port, far.1, &b) } else {
         // Only questions, and the number that finds the way back is the socket's.
@@ -274,6 +282,7 @@ pub fn took(s: &Sock) { let l = end(s).line.borrow().clone(); if let Some(l) = l
 pub fn tick() {
     let now = arch::now_ns();
     if core::mem::replace(LOOKED.get(), now / 1_000_000) == now / 1_000_000 { return; }
+    if clear(ALL) { for s in SOCKS.get().iter().filter_map(|s| s.upgrade()) { if end(&s).full.take() { s.room.set(s.room.get() + 1); } } }
     for l in lines() { let n = l.conn.borrow_mut().tick(now); heard(&l, n, Vec::new()); flush(&l); }
 }
 /// Tells the socket what happened to its connection.
@@ -320,9 +329,12 @@ pub fn segment(ip: &Ip, seg: &Seg) {
     }
     let listens = |s: &Rc<Sock>| { let e = end(s); e.kind == TCP && s.backlog.get().is_some() && !s.deaf.get() && clash(e.me.get(), me) };
     if hello && let Some(s) = all().into_iter().filter(listens).max_by_key(|s| end(s).fixed.get()) {
-        let half = OPEN.get().iter().filter(|l| core::ptr::eq(l.from.as_ptr(), Rc::as_ptr(&s)) && !l.conn.borrow().is_open()).count();
+        let half: Vec<Rc<Line>> = OPEN.get().iter().filter(|l| core::ptr::eq(l.from.as_ptr(), Rc::as_ptr(&s)) && !l.conn.borrow().is_open()).cloned().collect();
         // Too many wait already. The other side will try again.
-        if s.pending.borrow().len() + half > s.backlog.get().unwrap_or(0) { return; }
+        let (ready, most) = (s.pending.borrow().len(), s.backlog.get().unwrap_or(0));
+        if ready > most { return; }
+        // The one that has been silent longest makes room, or a few made-up callers would keep everyone else out.
+        if ready + half.len() > most && let Some(l) = half.first() { drop_line(l); }
         if let Ok(l) = line(me, far, end(&s).reuse.get(), Rc::downgrade(&s), Conn::answer(random(), largest(far.0), seg)) { flush(&l); }
         return;
     }

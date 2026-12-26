@@ -134,8 +134,9 @@ const NEAR: Mac = [2, 0, 0, 0, 0, 1];
 struct Running(std::process::Child);
 impl Drop for Running { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
 /// One end of the cable. Every message on it is a frame.
-/// `asked` is the number in the first message of a connection that a program wants.
-struct Cable { s: UdpSocket, to: std::net::SocketAddr, mac: Mac, answers: u16, asked: Option<u32> }
+/// `asked` is the number in the first message of a connection that a program wants. `welcome`: AXIOM answered the
+/// router's own wish for one.
+struct Cable { s: UdpSocket, to: std::net::SocketAddr, mac: Mac, answers: u16, asked: Option<u32>, welcome: bool }
 impl Cable {
     fn put(&self, mut f: Vec<u8>) { label(&mut f, self.mac, NEAR); self.raw(&f); }
     fn raw(&self, f: &[u8]) { let _ = self.s.send_to(f, self.to); }
@@ -161,6 +162,7 @@ impl Cable {
                 self.answers = u16::from_be_bytes([d[6], d[7]]);
             }
             Seen::Tcp(_, s) if s.to == 9 && s.flags == SYN => self.asked = Some(s.seq),
+            Seen::Tcp(ip, s) if ip.to == ROUTER && s.to == 77 && s.flags == SYN | ACK => self.welcome = true,
             _ => {}
         }
     }
@@ -187,7 +189,7 @@ fn a_hostile_network_does_no_harm() {
     fs::write(&sc, "cat /etc/resolv.conf\n/programs/nets hear 7000\n/programs/nets\n").unwrap();
     let mut c = Running(axiom_host::scripted_on(Net::None, &disk, &sc, None).unwrap().arg("-serial").arg(format!("file:{}", out.display()))
         .args(["-netdev", &format!("socket,id=n0,udp={},localaddr={free}", s.local_addr().unwrap()), "-device", "virtio-net-pci,netdev=n0,romfile="]).stdin(Stdio::null()).spawn().unwrap());
-    let mut n = Cable { s, to: free, mac: [0; 6], answers: 0, asked: None };
+    let mut n = Cable { s, to: free, mac: [0; 6], answers: 0, asked: None, welcome: false };
     let text = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).replace('\r', "");
     let end = Instant::now() + limit();
     while !text().contains("listening\n") {
@@ -242,6 +244,9 @@ fn a_hostile_network_does_no_harm() {
         n.put(tcp(&Ip { from: [9, 9, a, b], to: GIVEN }, &Seg { from: 1000, to: 7000, seq: i, flags: SYN, window: 1000, most: Some(1460), ..Default::default() }));
         if i % 50 == 49 { n.settle(); }
     }
+    n.put(tcp(&Ip { from: ROUTER, to: GIVEN }, &Seg { from: 77, to: 7000, seq: 1, flags: SYN, window: 1000, most: Some(1460), ..Default::default() }));
+    n.settle();
+    assert!(n.welcome, "made-up callers kept a real one out");
     // A lie about who has the router's address. Nobody asked, so AXIOM goes on answering to the right one.
     n.raw(&arp(false, [2, 0, 0, 0, 0, 7], ROUTER, n.mac, GIVEN));
     n.settle();

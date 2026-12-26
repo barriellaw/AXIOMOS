@@ -351,6 +351,63 @@ fn nobody_can_keep_a_connection_without_a_program() {
         }
     }
 }
+/// A side without room takes nothing but the very next number, and drops the acknowledgement in anything else.
+#[test]
+fn a_full_reader_still_hears_answers() {
+    let ((mut a, _), mut now, mut got) = (joined(), SECOND, vec![]);
+    a.input(&Seg { flags: ACK, seq: 501, ack: 101, window: 0, ..Default::default() }, now, &mut got);
+    a.write(&[7; 5000]);
+    let mut asked = 0;
+    for i in 0..60 {
+        now += SECOND / 10;
+        a.tick(now);
+        a.input(&Seg { flags: ACK, seq: 501 + i * 100, ack: 101, window: 0, data: &[1; 100], ..Default::default() }, now, &mut got);
+        while let Some(o) = a.out(60000, now) { assert_eq!(o.seq, 101, "{o:?}"); asked += !o.data.is_empty() as u32; }
+    }
+    assert!(asked > 1 && got.len() == 6000);
+}
+/// Others ask with an old number and nothing in it whether this side is still there, or has room again.
+#[test]
+fn a_question_with_an_old_number_is_answered() {
+    let ((mut a, _), mut got) = (joined(), vec![]);
+    while a.out(60000, 2).is_some() {}
+    for _ in 0..3 {
+        a.input(&Seg { flags: ACK, seq: 500, ack: 101, window: 60000, ..Default::default() }, 2, &mut got);
+        assert_eq!(a.out(60000, 2).map(|o| (o.seq, o.ack, o.data.len())), Some((101, 501, 0)));
+        assert!(a.out(60000, 2).is_none());
+    }
+}
+/// The program wrote everything and left. The reader takes a break of five minutes and says all the time that it is there.
+#[test]
+fn a_break_in_reading_loses_nothing() {
+    let ((mut a, _), mut now, mut got) = (joined(), SECOND, vec![]);
+    a.write(&[7; 200]);
+    a.leave(now);
+    while now < 300 * SECOND {
+        assert_eq!(a.tick(now).failed, None, "after {} s", now / SECOND);
+        while a.out(60000, now).is_some() {}
+        a.input(&Seg { flags: ACK, seq: 501, ack: 101, window: 0, ..Default::default() }, now, &mut got);
+        now += SECOND;
+    }
+    a.input(&Seg { flags: ACK, seq: 501, ack: 101, window: 60000, ..Default::default() }, now, &mut got);
+    assert_eq!(std::iter::from_fn(|| a.out(60000, now)).map(|o| o.data.len()).sum::<usize>(), 200);
+}
+/// This reader keeps what comes after a gap, as most do, so hardly anything has to be sent twice.
+#[test]
+fn one_loss_does_not_send_everything_again_and_again() {
+    let ((mut a, _), mut left, mut sent, mut lost) = (joined(), 2_000_000usize, 0, false);
+    let (mut next, mut kept, mut way) = (101u32, std::collections::BTreeMap::new(), std::collections::VecDeque::new());
+    while (next as usize) < 2_000_101 {
+        left -= a.write(&vec![7; left.min(100_000)]);
+        while let Some(o) = a.out(60000, 2) { sent += o.data.len(); way.push_back(o); }
+        let o = way.pop_front().expect("it waits for a clock");
+        if !lost && o.seq > 500_000 { lost = true; continue; }
+        kept.insert(o.seq, o.data.len() as u32);
+        while let Some((s, n)) = kept.pop_first() { if s > next { kept.insert(s, n); break; } next = next.max(s + n); }
+        a.input(&Seg { flags: ACK, seq: 501, ack: next, window: 60000, ..Default::default() }, 2, &mut vec![]);
+    }
+    assert!(lost && sent < 2_150_000, "{sent}");
+}
 #[test]
 fn any_segment_is_survived() {
     everywhere(|mut d, share| for _ in 0..200_000 / share {

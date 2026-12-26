@@ -38,6 +38,8 @@ pub struct Conn {
     want: u32, edge: u32, ended: bool, last: bool,
     /// Acknowledgements owed. More than one makes the other side send again sooner.
     owed: u8, same: u8,
+    /// Everything before this has been sent again after a loss. Until something newer has arrived, repeated answers are about that same loss.
+    mended: u32,
     /// When to act, 0 for never. How long to wait, what that is worked out from, and what is being timed.
     at: u64, patience: u64, smooth: u64, spread: u64, tries: u32, timing: Option<(u32, u64)>,
     probe: bool, reset: bool, alone: bool,
@@ -51,7 +53,7 @@ fn after(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
 impl Conn {
     fn new(phase: Phase, start: u32, own: u16) -> Conn {
         Conn { phase, una: start, next: start, top: start, bytes: VecDeque::new(), finish: false, finished: false, window: 0, widest: 0, said: (0, 0), most: 536, want: 0, edge: 0, ended: false, last: false,
-            owed: 0, same: 0, at: 0, patience: SECOND, smooth: 0, spread: 0, tries: 0, timing: None, probe: false, reset: false, alone: false, until: 0, taken: 0, own }
+            owed: 0, same: 0, mended: start, at: 0, patience: SECOND, smooth: 0, spread: 0, tries: 0, timing: None, probe: false, reset: false, alone: false, until: 0, taken: 0, own }
     }
     /// Starts a connection. `start` has to be hard to guess.
     pub fn open(start: u32, own: u16) -> Conn { Conn::new(Phase::Asked, start, own) }
@@ -148,6 +150,7 @@ impl Conn {
             self.una = s.ack;
             self.taken = self.taken.saturating_add(d);
             if after(self.una, self.next) { self.next = self.una; }
+            if after(self.una, self.mended) { self.mended = self.una.wrapping_sub(1); }
             self.timed(now);
             self.calm();
             self.same = 0;
@@ -155,8 +158,8 @@ impl Conn {
             news.room = n > 0;
         } else if d == 0 && out > 0 && s.data.is_empty() && !has(FIN) && s.window as u32 == self.window && self.window > 0 {
             // The other side keeps asking for the same byte.
-            self.same += 1;
-            if self.same == 3 { (self.next, self.timing) = (self.una, None); }
+            self.same = self.same.saturating_add(1);
+            if self.same == 3 && after(self.una, self.mended) { (self.next, self.timing, self.mended) = (self.una, None, self.top); }
         }
         // The other side may be sending earlier bytes again, so an older place in its bytes doesn't make its
         // window old. A window it has announced never gets smaller at its far end.
@@ -165,12 +168,14 @@ impl Conn {
             (self.window, self.said) = (s.window as u32, (s.seq, s.ack));
             self.widest = self.widest.max(self.window);
             // A side that is only slow isn't gone.
-            if self.window == 0 && !self.alone { self.tries = 0; }
+            if self.window == 0 { self.tries = 0; }
         }
+        // An old number with nothing behind it asks whether this side is still there, or has room again.
+        if ahead < 0 { self.owed = self.owed.max(1); }
         if !s.data.is_empty() || has(FIN) {
             if ahead > 0 { self.owed = (self.owed + 1).min(4); return news; }
             self.owed = self.owed.max(1);
-            let skip = -ahead as usize;
+            let skip = ahead.wrapping_neg() as usize;
             if skip <= s.data.len() && !self.ended {
                 let rest = &s.data[skip..];
                 // Exactly what was promised, even if there is less room by now. Bytes left out would have to come again.
@@ -194,7 +199,7 @@ impl Conn {
         if self.phase == Phase::Lingering || self.finished { self.phase = Phase::Gone; self.at = 0; return News::default(); }
         self.tries += 1;
         if self.tries > TRIES { return self.fail(110); }
-        (self.next, self.timing, self.same) = (self.una, None, 0);
+        (self.next, self.timing, self.same, self.mended) = (self.una, None, 0, self.top);
         self.probe = self.window == 0 && self.phase == Phase::Open;
         self.patience = (self.patience * 2).min(60 * SECOND);
         self.at = now + self.patience;
@@ -234,8 +239,10 @@ impl Conn {
         if n == 0 && !probe && !end && self.owed == 0 && !wider { return None; }
         self.owed = if n == 0 && !probe && !end { self.owed.saturating_sub(1) } else { 0 };
         if after(new, self.edge) { self.edge = new; }
-        // Without anything in it, it comes after all that was ever sent. The other side could take it for an old one.
-        let seq = if n == 0 && !probe && !end { self.top } else { self.next };
+        // Without anything in it, it comes after all that was ever sent, or the other side could take it for an old
+        // one. But never after the end of its window: there it would be dropped, with the answer it carries.
+        let edge = self.una.wrapping_add(self.window);
+        let seq = if n > 0 || probe || end { self.next } else if after(self.top, edge) { edge } else { self.top };
         let data: Vec<u8> = self.bytes.range(sent.min(self.bytes.len())..).take(if probe { 1 } else { n }).copied().collect();
         if n > 0 || end { self.next = seq.wrapping_add(n as u32 + end as u32); }
         // A byte sent to ask for room isn't counted as sent. If it was taken after all, the answer says so.

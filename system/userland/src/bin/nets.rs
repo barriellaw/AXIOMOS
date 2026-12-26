@@ -57,6 +57,11 @@ fn beginning() {
     later(s);
     println!("later: {}, then {}", connect(s, dead), poll_until(s, 8));
     println!("the error, once: {} {}, again: {}", option(s, 1, 4), option(s, 1, 4), connect(s, dead));
+    let own = [([0; 4], 0), (HERE, 0)].map(|a| { let s = socket(STREAM); bind(s, a); let p = port(s); connect(s, dead); port(s) == p });
+    println!("its own port after a failure: {own:?}");
+    let s = socket(DATAGRAM);
+    bind(s, (HERE, 0));
+    println!("messages, shut: {}, and nobody waits any more: {}", shut(s, 2), recv(s, 1, 0));
     println!("listening: {}, accept: {}, without a name: {}", poll(_keep), accept(_keep), { let s = socket(STREAM); let r = listen(s, 1); format!("{r} {}", shown(name(s, false))) });
     println!("addresses: {:?}", [[8, 8, 8, 8], [127, 0, 0, 5], [0, 0, 0, 0], [255, 255, 255, 255]].map(|a| bind(socket(STREAM), (a, 0))));
     let a = address((HERE, 0));

@@ -500,6 +500,11 @@ fn a_kernel_fault_names_its_function() {
     let names = axiom_host::symbol::explain(&t);
     let first = names.lines().next().unwrap_or("");
     assert!(first.contains(" kernel::crash_on_purpose + ") && names.contains(" kernel::arch::trap + ") && names.contains(" kernel::start + "), "{names}\n--- AXIOM printed ---\n{t}");
+    // What `cargo run` says when a window's log ends like this.
+    let said = axiom_host::symbol::last_words(&t, true).unwrap();
+    assert!(said.starts_with("AXIOM stopped because of a fault in its kernel. What it said is in target/axiom-last.log.\nThe kernel stopped at ") && said.ends_with(&names), "{said}");
+    assert!(!axiom_host::symbol::last_words(&t, false).unwrap().contains("kernel::"));
+    assert_eq!(axiom_host::symbol::last_words("[trace] cat(5) 2(\"/tmp/[axiom] KERNEL PANIC: no\", 0x0, 0x0, 0x0) = -2\n", true), None);
 }
 
 /// The disk's file is looked at from here: AXIOM reading back its own writes wouldn't notice a

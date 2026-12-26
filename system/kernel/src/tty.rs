@@ -2,7 +2,7 @@
 //! has one, and so does the serial line used for testing.
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch, task, term::Term};
+use crate::{arch::{self, Global}, task, term::Term};
 
 pub const ICRNL: u32 = 0x100;
 const ONLCR: u32 = 4;
@@ -99,6 +99,17 @@ pub fn serial_read() -> Option<u8> {
     (s != 0xFF && s & 1 != 0).then(|| arch::inb(0x3F8))
 }
 pub struct Log;
-impl core::fmt::Write for Log { fn write_str(&mut self, s: &str) -> core::fmt::Result { for b in s.bytes() { serial(b) } Ok(()) } }
+/// How much the log has sent down the serial line. With a window that line fills a file on the computer
+/// outside, so a program that makes the kernel complain without end must not go on for ever.
+pub static SENT: Global<usize> = Global::new(0);
+const SENT_MAX: usize = 16 << 20;
+impl core::fmt::Write for Log {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let before = core::mem::replace(SENT.get(), SENT.get().saturating_add(s.len()));
+        if before < SENT_MAX || *crate::SCRIPTED.get() { for b in s.bytes() { serial(b) } }
+        if before < SENT_MAX && *SENT.get() >= SENT_MAX && !*crate::SCRIPTED.get() { for b in b"\n[axiom] this log is full; the rest is left out\n" { serial(*b) } }
+        Ok(())
+    }
+}
 #[macro_export]
 macro_rules! log { ($($a:tt)*) => {{ use core::fmt::Write; let _ = writeln!($crate::tty::Log, $($a)*); }} }

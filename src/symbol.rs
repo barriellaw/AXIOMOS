@@ -54,9 +54,16 @@ fn plain(part: &str) -> String {
     out + &s
 }
 
+/// How the kernel's own line about a panic begins. A program can print the last two words too.
+const PANIC: &str = "[axiom] KERNEL PANIC: ";
+/// What to tell a person after the window closed, when its log says that the kernel stopped. `names`: the
+/// kernel is the one built here, so its addresses can be named.
+pub fn last_words(text: &str, names: bool) -> Option<String> {
+    text.lines().any(|l| l.starts_with(PANIC)).then(|| format!("AXIOM stopped because of a fault in its kernel. What it said is in target/axiom-last.log.\n{}", if names { explain(text) } else { String::new() }))
+}
 /// When what AXIOM printed holds a kernel panic: which functions its addresses belong to.
 pub fn explain(text: &str) -> String {
-    let Some((_, t)) = text.split_once("KERNEL PANIC") else { return String::new() };
+    let Some((_, t)) = text.split_once(PANIC) else { return String::new() };
     let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
     let name = |a: u64| symbol(a).unwrap_or("not in the kernel's instructions".into());
     let mut out = String::from("The kernel stopped");

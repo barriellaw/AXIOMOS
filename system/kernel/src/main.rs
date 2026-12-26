@@ -141,6 +141,7 @@ fn log_callers() {
 
 #[panic_handler]
 fn panic(i: &core::panic::PanicInfo) -> ! {
+    *tty::SENT.get() = 0; // however full the log is, this has to get out
     log!("[axiom] KERNEL PANIC: {i}");
     // A second panic while reporting the first must not start all over again.
     if core::mem::replace(PANICKED.get(), true) { arch::halt_forever(); }

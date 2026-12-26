@@ -6,7 +6,8 @@ const HELP: &str = "\
 cargo run                      open AXIOM in a window; its files are kept in axiom-data.img
 cargo run -- FLAGS
   --log            show the kernel's messages in this terminal
-  --log FILE       write the kernel's messages to a file
+  --log FILE       write the kernel's messages to a file. Without --log, those of the last
+                   window are in target/axiom-last.log
   --script FILE    run a script inside AXIOM without a window, and exit with its code;
                    it keeps no files unless --data is given too
   --data FILE      keep AXIOM's files in this file instead; it is made if it isn't there
@@ -121,8 +122,19 @@ fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
 fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
     let mut c: Command = axiom_host::computer_on(net, disk, data)?;
-    if let Some(to) = log { c.arg("-serial").arg(to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f)))); }
-    if !c.status().map_err(absent)?.success() { return Err(io::Error::other("the virtual computer stopped with an error")); }
+    let last = Path::new(axiom_host::ROOT).join("target/axiom-last.log");
+    let to = match log {
+        Some(to) => to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f))),
+        // An older log must not be taken for this one's.
+        None => { std::fs::create_dir_all(last.parent().unwrap())?; let _ = std::fs::remove_file(&last); format!("file:{}", axiom_host::plain(&last)) }
+    };
+    let done = c.arg("-serial").arg(to).status().map_err(absent)?;
+    if log.is_none() {
+        // The kernel on a finished disc isn't the one built here, so its addresses would get wrong names.
+        let ours = !disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
+        if let Some(m) = axiom_host::symbol::last_words(&String::from_utf8_lossy(&std::fs::read(&last).unwrap_or_default()), ours) { eprint!("{m}"); }
+    }
+    if !done.success() { return Err(io::Error::other("the virtual computer stopped with an error")); }
     Ok(0)
 }
 /// Shows what the script prints as it arrives, leaving out what the firmware says first.

@@ -64,6 +64,28 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 - To build one part by hand, copy the flags from the table. It is rarely worth it; let
   `cargo build` do it.
 
+## Saved builds
+
+`./save-build.sh` makes an ISO file and keeps it in `builds/`. `--note TEXT` adds a remark and
+`--to FOLDER` saves it elsewhere, which is how to try the script out. It:
+
+1. Builds the last commit in its own copy of the code, `target/iso-source`. Uncommitted changes are
+   listed and left out.
+2. Describes the commit and everything since the previous build. The text is in `details.md`, on
+   the disc as `BUILD.TXT`, and inside AXIOM as `/axiom/build.txt`.
+3. Starts AXIOM from the ISO and runs a Linux, a Windows and a DOS program. It also refuses an ISO
+   that has your home folder's name in it or is over GitHub's limit of 100 MB.
+4. Stores BusyBox's source in `builds/sources` when this version isn't there yet. That needs the
+   internet, and Ubuntu's `busybox-static` package.
+5. Saves the build, writes `builds/README.md` again and points `builds/latest` at it. When a step before
+   this fails, the list stays as it was.
+
+It never commits. The full tests are not part of it; run `cargo test` first.
+
+`src/iso.rs` writes the disc. The start-up volume is too long for the length field in the disc's
+start-up list, so the length is 0, which UEFI reads as "to the end of the disc". The volume must
+therefore stay the last thing on the disc.
+
 ## Running
 
 ```
@@ -76,6 +98,8 @@ cargo run -- --no-data          # keep nothing
 cargo run -- --add PATH         # also put a file or folder in /programs; may repeat
 cargo run -- --where ADDRESS    # name the kernel function at an address, start nothing
 cargo run -- --disk axiom.img   # write the disk image and stop
+cargo run -- --iso axiom.iso    # write an ISO file and stop; --about FILE describes it
+cargo run -- --cd FILE.iso      # start from an ISO file; goes with --script, --log and --data
 ```
 
 `axiom-data.img` is in the repository's folder and ignored by git. It is 256 MB long but only takes

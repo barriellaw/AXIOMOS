@@ -65,6 +65,11 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
 - Limits: files must still fit in memory. A changed file is saved whole. Two names for one file
   come back as two files. A start-up file that was changed or deleted stays so after a rebuild.
 
+**From an ISO file**
+
+- AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
+  and keeps files on a save disk. Never tried: a USB stick, a real computer, another virtual computer.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, installer
 packages, Windows scripts.

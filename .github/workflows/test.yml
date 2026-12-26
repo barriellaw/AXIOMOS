@@ -3,6 +3,7 @@ name: test
 on:
   push:
     branches: [dev, testing]
+    paths-ignore: ["builds/**"] # saved builds: nothing in them is compiled
   pull_request:
 permissions:
   contents: read

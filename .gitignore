@@ -8,3 +8,6 @@
 
 # Where AXIOM keeps its files between starts
 /axiom-data.img*
+
+# What save-build.sh is working on
+/builds/.new-*

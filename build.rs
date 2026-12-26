@@ -12,6 +12,10 @@ fn part(dir: &Path, out: &Path, fonts: &Path, target: &str, flags: &str, std_par
     c.current_dir(dir).args(["build", "--release", "--target", target, "--target-dir"]).arg(&target_dir);
     if !std_parts.is_empty() { c.arg(format!("-Zbuild-std={std_parts}")).arg("-Zbuild-std-features=compiler-builtins-mem"); }
     for v in ["CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET", "RUSTC_WORKSPACE_WRAPPER"] { c.env_remove(v); }
+    // Programs carry the names of their source files. This keeps the builder's own folders out of
+    // them; rustc uses the last match, and RUSTFLAGS can't hold a folder with a space in its name.
+    let mut flags = flags.to_string();
+    for (dir, name) in [(env::var("HOME").unwrap_or_default(), "/home"), (env::var("CARGO_MANIFEST_DIR").unwrap(), "/axiom-os")] { if dir.len() > 1 && !dir.contains(' ') { flags += &format!(" --remap-path-prefix={dir}={name}"); } }
     c.env("RUSTFLAGS", flags).env("RUSTC_BOOTSTRAP", "1").env("AXIOM_FONTS", fonts).env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", "rust-lld");
     let r = c.output().map_err(|e| format!("{name}: {e}"))?;
     if !r.status.success() { return Err(format!("AXIOM's {name} didn't compile:\n{}", String::from_utf8_lossy(&r.stderr))); }

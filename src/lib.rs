@@ -1,6 +1,7 @@
 //! The workshop around AXIOM: packing its disk and opening it in a virtual computer.
 extern crate alloc;
 pub mod image;
+pub mod iso;
 /// How a save disk is laid out: the kernel's own file.
 #[path = "../system/kernel/src/save/format.rs"]
 pub mod save;
@@ -17,7 +18,14 @@ pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.
 /// `programs/outside` holds programs for the tests; the test that wants them adds them itself.
-pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> {
+pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra)?)?) }
+/// The same as a disc. `about` says what is on it: on the disc, and in AXIOM's `/axiom/build.txt`.
+pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> {
+    let mut files = gather(extra)?;
+    files.insert("/axiom/build.txt".into(), about.into());
+    std::fs::write(to, iso::build(&files, about)?)
+}
+fn gather(extra: &[(&str, &Path)]) -> io::Result<image::Files> {
     let mut files = image::Files::new();
     image::add_tree(&mut files, Path::new(SYSTEM), "")?;
     image::add_tree(&mut files, &Path::new(ROOT).join("programs"), "/programs")?;
@@ -27,7 +35,7 @@ pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> {
         else { files.insert(at.to_string(), std::fs::read(from).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))?); }
     }
     image::add_libraries(&mut files);
-    std::fs::write(to, image::build(&files)?)
+    Ok(files)
 }
 
 fn firmware() -> io::Result<PathBuf> {
@@ -39,12 +47,14 @@ fn firmware() -> io::Result<PathBuf> {
 /// A virtual computer with AXIOM's disk in it, ready to start.
 pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) }
 /// The same with a second disk, which keeps what AXIOM writes to it. The start-up disk never does.
+/// A start-up disk whose name ends in `.iso` goes in as a CD.
 pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     let mut c = Command::new("qemu-system-x86_64");
     c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-net", "none", "-bios"]).arg(firmware()?);
     // Use the processor directly when allowed; otherwise fall back to (slower) emulation.
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
-    c.arg("-drive").arg(format!("if=virtio,format=raw,snapshot=on,file={}", plain(disk)));
+    let how = if disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
+    c.arg("-drive").arg(format!("{how},format=raw,file={}", plain(disk)));
     // Without `werror` a full disk on this computer would freeze AXIOM instead of telling it.
     if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,werror=report,file={}", plain(d))); }
     Ok(c)

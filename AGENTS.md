@@ -34,8 +34,11 @@ Deeper reference, read when the task needs it:
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
+| `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD |
+| `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
+| `tests/iso.rs` | Starts AXIOM from an ISO file |
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -57,6 +60,9 @@ cargo run -- --log                # the window, plus the kernel's messages in th
 cargo run -- --add PATH           # also put a file or folder in /programs
 cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
+cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now
+cargo run -- --cd FILE.iso        # start AXIOM from an ISO file
+./save-build.sh                   # save a checked ISO of the last commit in builds/
 cargo test                        # build, boot AXIOM headless, run every check
 cargo test --test axiom <name>    # one end-to-end test, by function name
 cargo test --test outside         # programs from elsewhere, from .expect files
@@ -123,6 +129,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 
 - Work on `dev`. `testing` is the review branch. Do not push to `main` unless the owner says
   the work is production-ready.
+- `builds/` is public once pushed and adds about 6 MB per build for good. Run `save-build.sh` only when
+  the owner asks for a build.
 - Never `git add -A` or `git add .`. Stage files by name.
 - `craft.json`, `feed.json`, `usage.json`, `inbox/`, `investigation.cany/`, `pinned/`,
   `capture/`, `agent-session.jsonl` and `build-activity.log` are records written by the Craft

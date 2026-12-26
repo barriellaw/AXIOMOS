@@ -3,8 +3,8 @@ use std::{collections::{BTreeMap, HashSet}, fs, io, path::{Path, PathBuf}};
 
 /// What goes on the disk: path on the disk to contents.
 pub type Files = BTreeMap<String, Vec<u8>>;
-const SECTOR: usize = 512;
-const START: usize = 2048; // first sector of the partition
+pub const SECTOR: usize = 512;
+pub const START: usize = 2048; // first sector of the partition
 const RESERVED: usize = 32;
 
 enum Tree<'a> { Dir(BTreeMap<String, Tree<'a>>), File(&'a [u8]) }

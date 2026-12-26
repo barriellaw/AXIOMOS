@@ -12,10 +12,13 @@ cargo run -- FLAGS
   --no-data        keep nothing: new and changed files are lost when AXIOM is turned off
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
   --where ADDRESS  name the kernel function at an address, and start nothing
-  --disk FILE      only write the disk image";
+  --disk FILE      only write the disk image
+  --iso FILE       only write AXIOM as a disc (an ISO file)
+  --about FILE     with --iso: a text about the disc, put on it as BUILD.TXT
+  --cd FILE        start AXIOM from this disc, not from the code here";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -29,6 +32,9 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--add" => w.add.push(must(next, "a file or folder")?),
             "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
+            "--iso" => w.iso = Some(must(next, "a file")?),
+            "--about" => w.about = Some(must(next, "a file")?),
+            "--cd" => w.cd = Some(must(next, "an ISO file")?),
             _ => return Err(format!("There's no flag called {a}.")),
         }
     }
@@ -36,6 +42,10 @@ fn read(args: Vec<String>) -> Result<Want, String> {
     if w.disk.is_some() && (w.script.is_some() || w.log.is_some()) { return Err("--disk only writes the disk image; it can't be used with --script or --log.".into()); }
     if w.data.is_some() && w.no_data { return Err("--data and --no-data ask for opposite things.".into()); }
     if w.disk.is_some() && (w.data.is_some() || w.no_data) { return Err("--disk only writes the disk image; it can't be used with --data or --no-data.".into()); }
+    if w.iso.is_some() && (w.disk.is_some() || w.cd.is_some() || w.script.is_some() || w.log.is_some() || w.data.is_some() || w.no_data) { return Err("--iso only writes a disc; of the other flags, only --about and --add go with it.".into()); }
+    if w.about.is_some() && w.iso.is_none() { return Err("--about describes a disc, so it needs --iso too.".into()); }
+    if w.cd.is_some() && (w.disk.is_some() || !w.add.is_empty()) { return Err("--cd starts a finished disc; --disk and --add can't be used with it.".into()); }
+    if w.cd.as_ref().is_some_and(|c| !c.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))) { return Err("--cd needs a file whose name ends in .iso.".into()); }
     Ok(w)
 }
 
@@ -56,6 +66,16 @@ fn run(w: Want) -> io::Result<i32> {
         add.push((format!("/programs/{}", name.to_string_lossy()), p.clone()));
     }
     if let Some(s) = &w.script { std::fs::File::open(s).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", s.display())))?; }
+    if let Some(to) = &w.iso {
+        let about = match &w.about { Some(f) => std::fs::read_to_string(f).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", f.display())))?, None => "AXIOM OS\n".into() };
+        axiom_host::make_iso(to, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), &about)?;
+        println!("Wrote {}", to.display());
+        return Ok(0);
+    }
+    if let Some(cd) = &w.cd {
+        std::fs::File::open(cd).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", cd.display())))?;
+        return start(&w, cd, keep(&w)?);
+    }
     // The disk may hold private files, so it goes in a new folder only this person can open.
     let own = std::env::temp_dir().join(format!("axiom-os-{}-{}", std::process::id(), std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos())));
     if w.disk.is_none() { std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&own)?; }
@@ -65,9 +85,13 @@ fn run(w: Want) -> io::Result<i32> {
 }
 fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
     let data = if w.disk.is_some() { None } else { keep(w)? };
-    let at = data.as_ref().map(|d| d.0.as_path());
     axiom_host::make_disk(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
     if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
+    start(w, disk, data)
+}
+/// `data` is held until AXIOM is turned off, so that no other AXIOM uses the same file.
+fn start(w: &Want, disk: &Path, data: Option<(PathBuf, std::fs::File)>) -> io::Result<i32> {
+    let at = data.as_ref().map(|d| d.0.as_path());
     match &w.script { Some(s) => script(disk, s, at), None => window(disk, &w.log, at) }
 }
 const ROOM: u64 = 256 << 20;

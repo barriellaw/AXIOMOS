@@ -168,6 +168,17 @@ impl Node {
             Ok(data.len())
         }, |p| p.write(off, data))
     }
+    /// New contents for the same file. Whatever goes wrong, the old ones are still there, and the version says nothing changed.
+    pub fn replace(&self, b: Vec<u8>) -> Result<(), i32> {
+        let mut k = self.kind.borrow_mut();
+        let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
+        // Programs may have the pages of a shared file, so it keeps them. With this much room all of them can be made.
+        if let Data::Shared(p) = d { if mem::tight(b.len() + b.len() / 64) { return Err(28); } if p.write(0, &b)? != b.len() { return Err(28); } p.cut(b.len() as u64)?; } else { *d = Data::Own(b); }
+        self.mtime.set(unix_ns() / 1_000_000_000);
+        self.ver.set(self.ver.get() + 1);
+        changed();
+        Ok(())
+    }
     pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         self.change(|v| {
@@ -185,6 +196,8 @@ impl Node {
     }
     pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }
+    /// The same, but None when there isn't enough memory to look, where `with` shows an empty file.
+    pub fn read<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Option<T> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().map(|b| f(&b)), _ => None } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {
         match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.insert(name.to_owned(), n); true } _ => false }

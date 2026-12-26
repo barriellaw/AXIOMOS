@@ -1,6 +1,6 @@
 # 28. Files and Notes that are safe to use
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-26: Notes loses nothing, and closing asks first. Stages 2 to 4 aren't.
 **Needs first:** nothing. 13 for "Save as" and for copy and paste of text.
 
 ## Why
@@ -56,8 +56,22 @@ reach it.
 | `system/kernel/src/notes.rs` | **new**. The text, its line ends, editing, undo, find. No kernel imports |
 | `system/kernel/src/desktop.rs` | `Body::Notes` holds a `notes::Text`; `Body::Ask`; `close` asks; Files' commands, buttons and refresh |
 | `system/kernel/src/fs.rs` | `Node::replace(&self, Vec<u8>)`: new contents, same file, same mode; raises `ver` through `own` |
-| `system/kernel/src/save/mod.rs` | `may_stop` also asks the desktop |
 | `tests/notes.rs` | **new**. Includes `notes.rs` by `#[path]` |
+
+## What stage 1 does differently
+
+- **"isn't answering"** is asked when a program hasn't *read* event 5 after 5 seconds, not when its window is still
+  open. A program that shows its own "Save changes?" for a minute isn't stuck. If it reads the event later, the
+  question goes away.
+- **`Wait` is what Enter gives** in that question. It comes by itself, perhaps while someone types.
+- **`Desk::ask_close` gives nothing back**, because nothing needed the answer. Turning off has its own question,
+  `Desk::ask_stop`, and both use `Desk::save`.
+- **`save/mod.rs` is unchanged.** `Desk::stop` is the only place that calls `may_stop`, so Notes is asked about there first.
+- **`Node::replace` doesn't go through `own`** (now `change`), which copies the old bytes first and raises `ver` even
+  when the write then fails. Notes would take that for another program's change.
+- A file in `/proc` is read only too: `AXIOM makes this file itself, so it can only be read here.`
+- A file that is already open with changes comes to the front instead of opening twice.
+- Every question and message is also in the kernel's log. The tests wait for it there.
 
 ## Contracts
 

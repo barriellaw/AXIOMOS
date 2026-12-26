@@ -23,7 +23,7 @@ fn main() {
         ["fill", to] => {
             let (mut n, b) = (0, vec![7u8; 1 << 20]);
             for k in [1 << 20, 1 << 16] { while fs::write(format!("{to}/{n}"), &b[..k]).is_ok() { n += 1; } }
-            println!("filled");
+            message("Stuck", "filled");
         }
         _ => panic!("stuck answer FILE, stuck deaf, stuck share FILE or stuck fill FOLDER"),
     }

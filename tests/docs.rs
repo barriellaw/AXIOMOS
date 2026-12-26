@@ -166,8 +166,8 @@ fn shared_numbers_are_given_out_once() {
         if !names.insert(name) { wrong.push(format!("the permission {name} is listed twice")); }
         if !specs[&51].text.contains(&format!("`{name}`")) { wrong.push(format!("spec 51 doesn't say what {name} allows")); }
     }
-    assert!(names.len() >= 16 && kinds.len() >= 12, "the lists in docs/ROADMAP.md have a new shape, so this test reads nothing");
     check(wrong);
+    assert!(names.len() >= 16 && kinds.len() >= 12, "the lists in docs/ROADMAP.md have a new shape, so this test reads too little");
 }
 
 #[test]

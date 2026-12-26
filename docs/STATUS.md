@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 65 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 74 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
 AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -121,6 +121,10 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 
 **From an ISO file**
 
+- Notes opens a file and saves it byte for byte, with its mode, and asks before text is lost: when it is closed, when
+  AXIOM is turned off, and when another program has changed the file. By hand: `src/lib.rs` of this project, a file with
+  Windows line ends and an empty one came back with the same checksum. Files that aren't UTF-8 or are over 4 MB can be read.
+- Alt+F4 and the close button let a program decide. One that doesn't read that within 5 seconds can be ended.
 - AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
   and keeps files on a save disk. Never tried: a USB stick, a real computer, another virtual computer.
 
@@ -132,8 +136,9 @@ packages, Windows scripts.
 
 - Files are worked on in memory: the loader reads the start-up disk once, and saved files are
   read whole at every start.
-- **A way to lose what you wrote.** Notes closes, and AXIOM turns off, without a word about text that isn't saved;
-  and Notes changes tabs, line ends, letters that aren't UTF-8 and the file's mode when it saves. Spec 28.
+- Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
+  keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
+- Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
 - Names longer than 255 bytes are accepted. Linux refuses them with error 36.
 - Calls that say yes and do nothing: `flock`, `fcntl` locks (spec
   23) and `setrlimit` (spec 24). `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
@@ -188,8 +193,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 4. Sound. `docs/specs/10-sound.md`
 
-A small part stops text from being lost and comes before all of them: stage 1 of `docs/specs/28-files-and-notes.md`.
-After it, stages 2 to 4 of `docs/specs/23-file-truth.md`; its stage 1 is built.
+Smaller, and before all of them: stages 2 to 4 of `docs/specs/23-file-truth.md`. Stage 1 of it, and stage 1 of
+`docs/specs/28-files-and-notes.md`, which together stop files and text from being lost, are built.
 `docs/ROADMAP.md` gives the full list of 74 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built. The other 67 are not. Parts 37 to 74 are

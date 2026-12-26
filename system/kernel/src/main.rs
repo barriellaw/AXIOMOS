@@ -13,6 +13,7 @@ mod fs;
 mod gfx;
 mod mem;
 mod net;
+mod notes;
 mod pci;
 mod ps2;
 mod save;

@@ -10,7 +10,7 @@ pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
     match n { 2 => "There is no file with that name.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
-        13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 28 => "There isn't enough space left.", _ => "The program couldn't be started." }
+        13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 21 => "That's a folder, not a file.", 28 => "There isn't enough space left.", _ => "The program couldn't be started." }
 }
 
 pub extern "C" fn syscall(f: &mut Frame) {

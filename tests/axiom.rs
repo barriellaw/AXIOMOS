@@ -757,13 +757,14 @@ impl Desk {
     fn said(&mut self, what: &str, times: usize) {
         while self.log().matches(what).count() < times { assert!(Instant::now() < self.r.end, "never said {times} times: {what}\n{}", self.log()); self.r.wait(what); }
     }
-    fn off(self, what: &str) {
-        finish(self.c, what, limit(), &self.out);
+    fn off(mut self, what: &str) {
+        assert!(ended(&mut self.c, limit()), "AXIOM didn't finish: {what}\n{}", self.log());
         let t = fs::read_to_string(&self.out).unwrap_or_default();
         assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
-        for f in self.files { let _ = fs::remove_file(f); }
     }
 }
+/// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
+impl Drop for Desk { fn drop(&mut self) { let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
 
 #[test]
 fn the_desktop_can_be_used_with_a_mouse() {
@@ -778,6 +779,86 @@ fn the_desktop_can_be_used_with_a_mouse() {
     d.menu(0);
     d.off("turning off from the menu");
     has(&inside_with("desk2", "cat /home/new\n", &[], Some(&data)), &["\nkept\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// What was typed is asked about, and what wasn't touched stays as it was: tabs, line ends, the end of the file, its mode.
+#[test]
+fn notes_keeps_what_was_typed() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("typed", 1024);
+    let look = "busybox od -An -tx1 /home/notes.txt\nbusybox stat -c 'mode %a' /home/notes.txt\n";
+    let t = inside_with("typed1", &format!("busybox printf '\\tone\\r\\n\\303\\251 two' > /home/notes.txt\nchmod 755 /home/notes.txt\n{look}"), &[], Some(&data));
+    has(&t, &["09 6f 6e 65 0d 0a c3 a9 20 74 77 6f\n", "mode 755"]);
+    let mut d = desk("typed", &data);
+    d.menu(9);
+    d.keys("x backspace ctrl+s a alt+f4");
+    let asked = "question: notes.txt has changes that aren't saved.";
+    d.said(asked, 1);
+    d.keys("esc alt+f4");
+    d.said(asked, 2);
+    d.keys("ret");
+    d.menu(9);
+    d.keys("b");
+    d.menu(0);
+    d.said("question: Notes has changes that aren't saved: notes.txt.", 1);
+    d.keys("ret");
+    d.off("turning off after saving all");
+    let t = inside_with("typed2", look, &[], Some(&data));
+    has(&t, &[" 62 61 09 6f 6e 65 0d 0a c3 a9 20 74 77 6f\n", "mode 755"]);
+    let _ = fs::remove_file(data);
+}
+
+#[test]
+fn notes_asks_before_it_writes_over() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("over", 1024);
+    let mut d = desk_with("over", &data, &[("/home/notes.txt", b"one\n"), ("/axiom/a", b"cp /home/notes.txt /home/a\n"), ("/axiom/b", b"cp /home/notes.txt /home/b\n")]);
+    let copy = "slash a x i o m slash s h e l l spc slash a x i o m slash";
+    d.menu(9);
+    d.keys("x");
+    d.terminal("e c h o spc t w o spc shift+dot spc slash h o m e slash n o t e s dot t x t");
+    d.menu(9);
+    d.keys("ctrl+s");
+    let asked = "question: notes.txt was changed by another program since you opened it.";
+    d.said(asked, 1);
+    d.keys("esc");
+    d.terminal(&format!("{copy} a"));
+    d.menu(9);
+    d.keys("ctrl+s");
+    d.said(asked, 2);
+    d.keys("ret");
+    d.terminal(&format!("{copy} b"));
+    d.menu(9);
+    d.keys("z alt+f4");
+    d.said("question: notes.txt has changes that aren't saved.", 1);
+    d.keys("tab ret");
+    std::thread::sleep(Duration::from_millis(300));
+    d.menu(0);
+    d.off("turning off with nothing left to save");
+    let t = inside_with("over2", "cat /home/a\necho -\ncat /home/b\necho -\ncat /home/notes.txt\n", &[], Some(&data));
+    has(&t, &["two\n-\nxone\n-\nxone\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// With no memory left to read a file, an empty window would be a trap: saving it would empty the file.
+#[test]
+fn notes_never_shows_a_file_as_empty() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("nomem", 16 << 10);
+    let sum = |t: &str| t.lines().find(|l| l.ends_with(" /home/notes.txt")).unwrap_or_else(|| panic!("{t}")).to_string();
+    let before = sum(&inside_with("nomem1", "busybox seq 1 560000 > /home/notes.txt\nbusybox md5sum /home/notes.txt\n", &[], Some(&data)));
+    let stuck = fs::read(axiom_host::STUCK).unwrap();
+    let mut d = desk_with("nomem", &data, &[("/axiom/stuck", &stuck), ("/axiom/x", b"/axiom/stuck share /home/notes.txt\nmkdir /tmp/x\n/axiom/stuck fill /tmp/x\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash x");
+    d.said("message: Stuck: filled", 1);
+    d.keys("ret");
+    d.menu(9);
+    d.said("There isn't enough free memory to open notes.txt.", 1);
+    d.keys("ret x ctrl+s");
+    d.menu(0);
+    d.off("turning off with the memory full");
+    assert_eq!(sum(&inside_with("nomem2", "busybox md5sum /home/notes.txt\n", &[], Some(&data))), before);
     let _ = fs::remove_file(data);
 }
 
@@ -802,6 +883,7 @@ fn a_program_is_asked_to_close() {
     d.said("question: Deaf isn't answering.", 2);
     d.keys("left ret");
     std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(d.log().matches("question:").count(), 2, "{}", d.log());
     d.menu(0);
     d.off("turning off after ending a stuck program");
     let t = inside_with("close2", "cat /home/asked /home/ended\n", &[], Some(&data));

@@ -194,9 +194,9 @@ It also needs 14, 20 and 35.
 | 60 | [Printers, scanners, USB sticks and phones](specs/60-printers-and-phones.md) | 38, 44, 51 | large | None work |
 | 64 | [A kernel that limits its own mistakes](specs/64-kernel-hardening.md) | none for stages 1 and 2; 41 for stage 3; 20 before stage 4 | medium | The kernel's code can be written through a second address |
 | 66 | [Everyday apps](specs/66-everyday-apps.md) | 35 for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 | large | Mail, films, photos, archives, a picture of the screen: none |
-| 67 | [Passkeys, security keys and passwords](specs/67-passkeys-and-passwords.md) | 38, 46 for stage 1; 49, 50, 51 for later stages | large | Many people can't sign in to their bank or work without one |
-| 69 | [Reaching a computer from elsewhere, and getting help](specs/69-remote-help.md) | 44, 49, 50, 63 for stage 1; 51, 57 for stages 2 to 4 | large | A beginner's help is usually somewhere else |
-| 70 | [Families](specs/70-families.md) | 50, 51, 56, 57 | medium | A home has children |
+| 67 | [Passkeys, security keys and passwords](specs/67-passkeys-and-passwords.md) | 38, 46 for stage 1; 49, 50, 51, 52 for later stages | large | Many people can't sign in to their bank or work without one |
+| 69 | [Reaching a computer from elsewhere, and getting help](specs/69-remote-help.md) | 44, 49, 50, 63 for stage 1; 51, 57 for stages 2 to 4, 61 for stage 5 | large | A beginner's help is usually somewhere else |
+| 70 | [Families](specs/70-families.md) | 50, 51, 52, 56, 57; 43 | medium | A home has children |
 | 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
 | 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51; 44, 57, 63, 74; 31 | large | "Is this program all right?" has no answer anywhere |
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |

@@ -118,7 +118,7 @@ can read what the result will be.
   Settings, and a new one that is taken says by what. **Not free:** Windows and L, holding Escape
   (69), Control+Alt+Delete, and what 58 uses.
 - What a shortcut starts belongs to the person, like a line typed in the terminal (51). An app
-  can't add one: `~/.config/axiom` is closed to apps (51).
+  can't add one: `~/.config/axiom` is closed to them (51).
 
 ### The set-up file
 
@@ -145,10 +145,10 @@ on = ["nightly-notes"]
   and kept as `<name>.before-setup`.
 - **Never written into it,** and refused when read: passwords, keys, permissions of apps (51 asks
   again), another person's things. **Refused on the left of `[files]`:** `~/.ssh`,
-  `~/.config/axiom`, `~/.local/state`, `.apps`, anything outside the person's folder. **Asked about
-  one by one, with the text shown:** whatever starts programs later, which is `run` shortcuts,
-  services and the files a shell reads at start. A set-up file found on the internet still deserves
-  a look, and the page says so.
+  `~/.config/axiom` (settings and services have their own parts of the file), `~/.local/state`,
+  `.apps`, anything outside the person's folder. **Asked about one by one, with the text shown:**
+  `run` shortcuts, services, and every file in a place of 51's list "What runs later". A set-up
+  file found on the internet still deserves a look, and the page says so.
 - Lines it doesn't know: named and left out. It is the person's counterpart to a company's rules
   (61), and where both speak, the company's rule holds and `setup` says so.
 - `setup undo` goes back to before the last `do`, from 74's list.

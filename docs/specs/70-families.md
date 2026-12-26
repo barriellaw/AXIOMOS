@@ -1,7 +1,7 @@
 # 70. Families
 
 **Status:** Not built.
-**Needs first:** 50, 51, 56, 57.
+**Needs first:** 50, 51, 52, 56, 57; 43 for `Sleep` on the pause screen.
 **Needed by:** none.
 
 ## Why
@@ -77,6 +77,11 @@ isn't held by it. 52's start check helps with the stick.
   kernel's own clock that never goes back. Changing the date changes nothing: it needs the
   administrator (50), and the count isn't kept by date but by "since the last 04:00 that was
   passed".
+- **Where it is kept:** `/var/lib/axiom/family/<number of the child>`, one line for each day and
+  app, 8 days long. The kernel counts and writes it every minute and when the child signs out; the
+  child and the grown-ups can read it, nobody else can write it. If `/axiom/family` ends, counting
+  and the pause screen go on, because both are the kernel's; only asking waits until 63 has started
+  it again.
 - **When it ends:** at 10 minutes and at 1 minute a notice. Then the pause screen:
   `Your time for today is used up. What you have open stays open while the computer is on or asleep.`
   **AXIOM closes nothing,** and the programs go on in memory. `Ask for more time`,

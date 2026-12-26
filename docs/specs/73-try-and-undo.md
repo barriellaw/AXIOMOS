@@ -118,10 +118,9 @@ This is what it did in 4 minutes. It may do other things later.
   where the old one can be had back. If the real one was changed since the try began, both are
   kept, the new one as `<name> (from trying)`.
 - **Found by comparing, not by watching:** `start by itself` and settings of Windows programs.
-  `/axiom/try` looks in the layer for new files in the folders of services (63) and autostart
-  (`~/.config/autostart`), in the Start menu's `Startup`, and with `hive.rs` (31) compares the
-  registry in the layer with the real one: `Run` keys count as starting by itself, the rest as
-  settings.
+  `/axiom/try` looks in the layer for new or changed files in every place of 51's list "What runs
+  later", and with `hive.rs` (31) compares the registry in the layer with the real one: `Run` keys
+  count as starting by itself, the rest as settings.
 - The sentences come from a fixed list with one for each kind of thing. What there is no sentence
   for is shown under `Also:` with the call's own name. **It is never left out.** More than 20 of a
   kind: the first 20 and `and <n> more`.

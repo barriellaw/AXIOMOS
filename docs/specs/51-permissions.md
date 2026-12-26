@@ -95,9 +95,21 @@ called.
 - X11 programs use the box through the "desktop portal" on D-Bus, which GTK, Qt and Chromium
   programs know.
 - Never given by `files`, whatever is answered: `/etc/accounts`, other apps' folders, the keeper's
-  store (49), Brave's passwords, `~/.ssh`, `/etc/axiom` and `~/.config/axiom` (settings, shortcuts,
-  services), what a shell reads at start. Each needs its own yes, by name. `~/.local/state/axiom`
-  can be written by AXIOM's own programs only, and there is no yes for it.
+  store (49), Brave's passwords, and the places below. Each needs its own yes, by name, where there
+  is one.
+- **What runs later, or lets someone in.** The one list; 69, 72 and 73 use it, and `allow.rs` has
+  it as a table:
+
+  | Place | For an app |
+  |---|---|
+  | `/etc/axiom`, `~/.config/axiom`: settings, `run` shortcuts, services | Never |
+  | `~/.config/autostart`, the Start menu's `Startup`, `Run` keys of the registry | `start-up` |
+  | What a shell reads at start: `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.config/fish` | Its own yes, by name |
+  | `~/.ssh` | Its own yes, by name |
+
+  These are the person's own; copies in an app's home folder start nothing. Whoever makes AXIOM
+  start something from another place adds it here first.
+- `~/.local/state/axiom` can be written by AXIOM's own programs only, and there is no yes for it.
 
 ### Windows, copying, D-Bus
 

@@ -85,12 +85,25 @@ files back by itself; 40, 53, 56 and 14 know how.
 
 ### `FLOWS(op, buf, len)` (`0xA022`)
 
-0 the entries since a number:
-`{ number u64, app u32, day u32, far[16], port u16, kind u8, flags u8, first u64, last u64, out u64, in u64, times u32 }`,
-IPv4 as `::ffff:a.b.c.d`; answers bytes written. 1 wait for a new one. 2 forget this person's: only
-`/axiom/happened`, for others 1. 3 for each running program of mine: processor time, bytes read,
-written, sent, taken. Every app gets only its own, also one with `assist`; only `/axiom/happened`
-and the Monitor get the person's. `buf` too small for one entry: 22.
+Numbers are little-endian, times nanoseconds since 1970, IPv4 as `::ffff:a.b.c.d`.
+
+| Op | `buf` | Answers |
+|---|---|---|
+| 0 entries | in: `{ after u64 }`; out, over it, for each with a higher number: `{ number u64, first u64, last u64, out u64, in u64, app u32, day u32, times u32, port u16, kind u8, flags u8, far[16] }` (72 bytes) | Bytes written; 0 if there is none |
+| 1 wait | in: `{ after u64, milliseconds u32 }` | 1 when there is an entry with a higher number, 0 when the time is over |
+| 2 forget | nothing | 0; everything of this person's is gone, also from the kernel. Only `/axiom/happened`, for others 1 |
+| 3 running programs | out, for each: `{ pid u32, app u32, processor u64, read u64, written u64, sent u64, taken u64 }`, processor time in nanoseconds, the rest in bytes, since its start | Bytes written |
+| 4 name of an app | in: `{ app u32 }`; out: the name 51 has for it, before 51 the path it was started from | Its length; 3 if there is none |
+
+- `day`: days since 1970 in local time. `kind`: 6 tcp, 17 udp. `flags`: 1 refused, 2 stands for
+  several addresses (`times` is how many, `far` zeros), 4 `Keeping the connection`.
+- A changed entry gets a new number, so op 0 gives it again; a reader replaces the one with the
+  same app, day, address, port and kind. After a restart numbers go on from the highest in the
+  file.
+- Every app gets only its own, also one with `assist`; only `/axiom/happened` and the Monitor get
+  the person's. `buf` too small for one entry: 22.
+- If `/axiom/happened` isn't running, the kernel keeps its 4096, joins the oldest of each app as
+  above, and hands them over when it is back.
 
 ### What changed
 

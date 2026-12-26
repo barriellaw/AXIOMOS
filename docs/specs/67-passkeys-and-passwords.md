@@ -1,7 +1,7 @@
 # 67. Passkeys, security keys and passwords
 
 **Status:** Not built.
-**Needs first:** 38, 46 for stage 1; 49, 50 for stages 2 and 3; 51 for stage 4.
+**Needs first:** 38, 46 for stage 1; 49, 50 for stages 2 and 3; 52 for stage 3; 51 for stage 4.
 **Needed by:** none; 61 can ask for a key at sign-in through it.
 
 ## Why
@@ -104,6 +104,7 @@ one yet; when they do, it can be added.
 
 - `/axiom/keys` opens `/dev/axiom-hid` (only it may), gives a description with usage page `0xF1D0`,
   and gets and sends 64-byte packets. To others it is `/dev/hidrawN`, with writes of 65 as above.
+  While `/axiom/keys` isn't running, reads and writes there answer 19, and 63 starts it again.
 - Commands: `MakeCredential`, `GetAssertion`, `GetNextAssertion`, `GetInfo`, `Reset` (always
   refused), `Selection`. Algorithm ES256 (-7) only at first. Keys are found by the page, so no list
   from the page is needed. `uv` is true only when the PIN or password was typed for this very

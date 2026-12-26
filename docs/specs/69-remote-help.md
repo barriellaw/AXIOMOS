@@ -1,7 +1,7 @@
 # 69. Reaching a computer from elsewhere, and getting help
 
 **Status:** Not built.
-**Needs first:** 44, 49, 50, 63 for stage 1; 51 and 57 for stages 2 to 4.
+**Needs first:** 44, 49, 50, 63 for stage 1; 51 and 57 for stages 2 to 4; 61 for stage 5.
 **Needed by:** none; 61, stage 7 decides about help desks with it.
 
 ## Why
@@ -100,9 +100,9 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
   (67), fields a program marks as passwords. **Never possible from afar:** pressing a button in one
   of those, becoming administrator, turning off the warning, starting a second session, changing
   backups or keys, typing in Terminal, starting a program from outside the store, installing,
-  services (63), shortcuts (72), permissions, `~/.ssh`. **Whatever could go on running or let
-  someone in after `Stop` belongs in this list.** The helper reads:
-  `<their name> has to do this step.`
+  services (63), shortcuts (72), permissions. **And from the yes of step 5 until `Stop` the kernel
+  lets no program write to the places in 51's list "What runs later":** Files or Notes could put
+  something there as well as Terminal. The helper reads: `<their name> has to do this step.`
 - **A bank page:** AXIOM can't know what is one. Brave's windows are shown like others. The first
   page says: `They will see everything you open. Close your bank first.`
 - Files go one way or the other only through a question with the file's name. Nothing sent may be
@@ -112,13 +112,26 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
 
 ### `REMOTE(op, buf, len)` (`0xA01F`)
 
-Only for the program at `/axiom/help-me` on the checked system disk; all others: 1. 0: state. 1:
-start; the kernel draws the question of step 4; `{ checked u32, name[64], signature }` in, 11 for
-no; `checked` holds only if the kernel finds the helper's key signed by the company's (61). 2: wait
-for changes: `{ at most 64 rectangles, then 0x00RRGGBB rows }`, nothing newer than the last answer
-lost, older pictures skipped. 3: ask to use mouse and keys (the kernel draws step 5). 4: up to 32
-events, the shapes `WIN_EVENT` uses. 5: stop. When the program ends, everything stops, and the
-frame goes last.
+Only for the program at `/axiom/help-me` on the checked system disk (52); for all others 1. Numbers
+are little-endian.
+
+| Op | `buf` | Answers |
+|---|---|---|
+| 0 state | out: `{ state u32, width u32, height u32, seconds left u32 }`; state 0 none, 1 seeing, 2 using | 16 |
+| 1 start | in: `{ name[64], key[32], signature[64] }`; `key` is the helper's Ed25519 key, `signature` the company's over it and the name, or zeros | 0 after yes; 11 for no; 16 if a session runs |
+| 2 changes | in: `{ milliseconds u32 }`; out, over it: `{ count u32, count times { x u16, y u16, w u16, h u16 } }`, then for each its rows of `0x00RRGGBB` | Bytes written; 0 when the time is over |
+| 3 ask to use | nothing | 0 after yes, 11 for no |
+| 4 events | in: up to 32 records as `WIN_EVENT` gives them, places on the whole screen | How many were used; 1 before op 3's yes |
+| 5 stop | nothing | 0 |
+
+- **The name counts as checked** only if the signature fits the company's key, which the kernel has
+  from the rules (61). Zeros or no rules: a name somebody typed. A wrong signature: 22, and no
+  question.
+- **Op 2:** at most 64 rectangles; more are joined. What doesn't fit `buf` stays changed and comes
+  with the next call. A `buf` too small for one row of the screen: 22. The first call gives the
+  whole screen, in as many calls as it takes. Older pictures are skipped, never the newest.
+- After `Stop`, by anyone, every op but 0 answers 108. When the program ends, everything stops, and
+  the frame goes last.
 
 ### Between the two
 

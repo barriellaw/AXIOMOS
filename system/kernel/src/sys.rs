@@ -640,6 +640,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             a[1]
         }
         34 => { while task::doze(u64::MAX).is_ok() {} return Err(4) }
+        // Special rights, such as raw packets: no program has any, and none can be had.
+        125 | 126 => {
+            let words = match get::<u32>(a[0])? { 0x1998_0330 => 3, 0x2007_1026 | 0x2008_0522 => 6, _ => { put(a[0], 0x2008_0522u32)?; return if a[1] == 0 && n == 125 { Ok(0) } else { Err(22) } } };
+            for i in 0..words { let at = a[1].wrapping_add(i * 4); if n == 125 { put(at, 0u32)?; } else if get::<u32>(at)? != 0 { return Err(1); } }
+            0
+        }
         130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::doze(u64::MAX).is_ok() {} return Err(4) }
         35 => { let d = deadline(a[0])?.ok_or(14)?; sleep_until(d, a[1])? }
         230 => {
@@ -856,7 +862,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
         324 => { decline(&p.name(), n); return Err(38) }
-        41 | 53 if a[0] as u32 != 1 => { decline(&p.name(), n); return Err(97) }
+        41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(&p.name(), n); return Err(97) }
         41 => sock::socket(a[0], a[1], a[2])?,
         53 => sock::pair(a[0], a[1], a[2], a[3])?,
         42 => sock::connect(&file(a[0])?, a[1], a[2])?,
@@ -864,6 +870,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         44 => sock::sendto(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
         45 => sock::recvfrom(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
         46 => sock::sendmsg(&file(a[0])?, a[1], a[2])?,
+        307 => sock::sendmmsg(&file(a[0])?, a[1], a[2], a[3])?,
         47 => sock::recvmsg(&file(a[0])?, a[1], a[2])?,
         48 => sock::shutdown(&file(a[0])?, a[1])?,
         49 => sock::bind(&file(a[0])?, a[1], a[2])?,

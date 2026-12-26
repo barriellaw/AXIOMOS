@@ -69,4 +69,5 @@ fn main() {
     // Only tests need these, so they stay out of AXIOM's menu.
     println!("cargo:rustc-env=AXIOM_WAITS={}", dirs[2].join("waits").display());
     println!("cargo:rustc-env=AXIOM_LOCALS={}", dirs[2].join("locals").display());
+    println!("cargo:rustc-env=AXIOM_NETS={}", dirs[2].join("nets").display());
 }

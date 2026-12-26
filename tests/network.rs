@@ -1,0 +1,213 @@
+//! AXIOM's network: inside AXIOM only, to this computer, and against a network that means harm.
+#![allow(dead_code)]
+extern crate alloc;
+use std::{fs, io::{Read, Write}, net::{TcpListener, UdpSocket}, path::Path, process::{Command, Stdio}, sync::{Arc, atomic::{AtomicU32, Ordering::SeqCst}}, thread, time::{Duration, Instant}};
+
+mod common;
+#[path = "../system/kernel/src/net/wire.rs"]
+mod wire;
+use axiom_host::{NETS, Net};
+use common::*;
+use wire::*;
+
+/// The same program runs on this computer's Linux and inside AXIOM and has to see the same things. It needs
+/// no network card, only `127.0.0.1`.
+#[test]
+fn internet_sockets_work_as_they_do_on_linux() {
+    if !ready() { return; }
+    let here = String::from_utf8(Command::new(NETS).output().unwrap().stdout).unwrap();
+    has(&here, &["nobody listens: -111\n", "handed over: "]);
+    let t = inside("nets", "echo start\n/programs/nets\necho code $?\n", &[("/programs/nets", Path::new(NETS))]);
+    has(&t, &[&format!("start\n{here}code 0\n")]);
+}
+
+/// A web server on this computer. It counts who connects.
+fn web(big: Arc<Vec<u8>>) -> (u16, Arc<AtomicU32>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (port, count) = (l.local_addr().unwrap().port(), Arc::new(AtomicU32::new(0)));
+    let seen = count.clone();
+    thread::spawn(move || for s in l.incoming() {
+        seen.fetch_add(1, SeqCst);
+        let (mut s, big) = (s.unwrap(), big.clone());
+        thread::spawn(move || {
+            let mut b = vec![];
+            while !b.ends_with(b"\r\n\r\n") { let mut c = [0]; if s.read(&mut c).unwrap_or(0) == 0 { return; } b.push(c[0]); }
+            let body: &[u8] = if b.starts_with(b"GET /big ") { &big } else { b"served by this computer\n" };
+            let _ = s.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).and_then(|_| s.write_all(body));
+        });
+    });
+    (port, count)
+}
+
+/// The one test whose AXIOM can reach this computer, and with it the Internet. It asks this computer only.
+#[test]
+fn the_network_reaches_this_computer() {
+    if !ready() || !online() { return; }
+    let mut x = 88172645463325252u64;
+    let big: Arc<Vec<u8>> = Arc::new((0..2_500_000).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect());
+    let mut sum = Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    sum.stdin.take().unwrap().write_all(&big).unwrap();
+    let sum = String::from_utf8(sum.wait_with_output().unwrap().stdout).unwrap()[..64].to_string();
+    let (port, _) = web(big);
+    let echo = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let echo_port = echo.local_addr().unwrap().port();
+    thread::spawn(move || { let mut b = [0; 2000]; loop { let (n, from) = echo.recv_from(&mut b).unwrap(); b[..n].reverse(); echo.send_to(&b[..n], from).unwrap(); } });
+    let (mut script, mut extra, mut wanted) = (format!("/programs/nets say {echo_port} 'not a palindrome'\n"), vec![("/programs/nets", Path::new(NETS))], vec!["answer: emordnilap a ton\n".to_string(), "gateway answers\n".into()]);
+    if tool("busybox") {
+        script += &format!("busybox wget -qO- http://10.0.2.2:{port}/\nbusybox wget -qO- http://10.0.2.2:{port}/big | busybox sha256sum\nbusybox wget -qO- http://10.0.2.2:1/\n");
+        wanted.extend(["served by this computer\n".into(), format!("{sum}  -\n"), "Connection refused\n".into()]);
+    } else { skip("BusyBox isn't on this computer"); }
+    // Not every `ping` can do without a raw socket. This one asks for the other kind first.
+    let ping = Path::new("/usr/bin/ping");
+    if ping.exists() && !fs::canonicalize(ping).unwrap().ends_with("busybox") {
+        script += "/programs/ping -c 2 -i 0.2 10.0.2.2\n/programs/ping -c 1 127.0.0.1\n";
+        extra.push(("/programs/ping", ping));
+        wanted.extend(["2 packets transmitted, 2 received, 0% packet loss".into(), "1 packets transmitted, 1 received, 0% packet loss".into()]);
+    }
+    let (t, done) = attempt_on(Net::Open, "reaches", &script, &extra, None, limit());
+    assert!(done, "{t}");
+    has(&t, &wanted.iter().map(|w| &w[..]).collect::<Vec<_>>());
+}
+fn tool(name: &str) -> bool { std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).exists())) }
+
+/// Names are found the way Linux programs find them, from a name server inside AXIOM. Every other test runs like
+/// this one, on a network that leads nowhere.
+#[test]
+fn names_are_found_and_tests_cannot_get_out() {
+    if !ready() || !online() { return; }
+    if !tool("busybox") { return skip("BusyBox isn't on this computer"); }
+    let (port, seen) = web(Arc::new(vec![]));
+    let getent = Path::new("/usr/bin/getent");
+    let (mut script, mut extra, mut wanted) = (format!("busybox wget -T 2 -qO- http://10.0.2.2:{port}/ || echo no way out\nbusybox wget -T 2 -qO- http://8.8.8.8/\necho nameserver 127.0.0.1 > /etc/resolv.conf\n/programs/nets serve busybox wget -qO- http://some.name.test:8080/\n"),
+        vec![("/programs/nets", Path::new(NETS))], vec!["network: 10.0.2.15, no gateway\n", "no way out\n", "can't connect to remote host (8.8.8.8): Network is unreachable\n", "Host: some.name.test:8080\n"]);
+    if getent.exists() {
+        script += "/programs/nets serve /programs/getent ahostsv4 other.name.test\n/programs/getent hosts localhost\n/programs/getent services https\n";
+        extra.push(("/programs/getent", getent));
+        wanted.extend(["127.0.0.1       STREAM other.name.test\n", "127.0.0.1       localhost axiom\n", "443/tcp\n"]);
+    } else { skip("getent isn't on this computer"); }
+    let t = inside("names", &script, &extra);
+    has(&t, &wanted);
+    assert_eq!(seen.load(SeqCst), 0);
+}
+
+// ---- a network that this test plays itself ----
+const ROUTER: Addr = [192, 168, 7, 1];
+const GIVEN: Addr = [192, 168, 7, 5];
+const NEAR: Mac = [2, 0, 0, 0, 0, 1];
+/// A virtual computer that goes when the test does, even if the test fails.
+struct Running(std::process::Child);
+impl Drop for Running { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+/// One end of the cable. Every message on it is a frame.
+struct Cable { s: UdpSocket, to: std::net::SocketAddr, mac: Mac, answers: u16 }
+impl Cable {
+    fn put(&self, mut f: Vec<u8>) { label(&mut f, self.mac, NEAR); self.raw(&f); }
+    fn raw(&self, f: &[u8]) { let _ = self.s.send_to(f, self.to); }
+    /// Takes one frame and does what a router does with it: gives an address, says where it is, answers an echo.
+    fn turn(&mut self) {
+        let mut b = [0; 2000];
+        let Ok(n) = self.s.recv(&mut b) else { return };
+        let f = &b[..n];
+        if n >= HEAD { self.mac = f[6..12].try_into().unwrap(); }
+        match read(f) {
+            Seen::Arp(a) if a.ask && a.to == ROUTER => self.raw(&arp(false, NEAR, ROUTER, a.mac, a.from)),
+            Seen::Udp(_, 68, 67, d) => {
+                let asked = d[240..].windows(3).find(|w| w[..2] == [53, 1]).unwrap()[2];
+                let mut r = d[..240].to_vec();
+                r[0] = 2;
+                r[16..20].copy_from_slice(&GIVEN);
+                r.extend([53, 1, if asked == 1 { OFFER } else { wire::GIVEN }, 1, 4, 255, 255, 255, 0, 3, 4, 192, 168, 7, 1, 6, 4, 192, 168, 7, 1, 54, 4, 192, 168, 7, 1, 51, 4, 0, 1, 0, 0, 255]);
+                self.put(udp(&Ip { from: ROUTER, to: GIVEN }, 67, 68, &r));
+            }
+            Seen::Icmp(ip, d) if d[0] == 8 => self.put(icmp(&Ip { from: ip.to, to: ip.from }, 0, 0, d[4..8].try_into().unwrap(), &d[8..])),
+            Seen::Icmp(_, d) if d[0] == 0 && d[4..6] == [0xAA, 0xAA] => self.answers = u16::from_be_bytes([d[6], d[7]]),
+            _ => {}
+        }
+    }
+    /// Waits until AXIOM has dealt with everything so far. It answers in the order things arrive.
+    fn settle(&mut self) {
+        let n = self.answers.wrapping_add(1);
+        let [h, l] = n.to_be_bytes();
+        let end = Instant::now() + limit();
+        while self.answers != n {
+            assert!(Instant::now() < end, "AXIOM stopped answering");
+            self.put(icmp(&Ip { from: ROUTER, to: GIVEN }, 8, 0, [0xAA, 0xAA, h, l], b"still there?"));
+            for _ in 0..200 { if self.answers == n { break; } self.turn(); }
+        }
+    }
+}
+#[test]
+fn a_hostile_network_does_no_harm() {
+    if !ready() { return; }
+    let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
+    let free = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let (disk, sc, out) = (temp("hostile.img"), temp("hostile.sh"), temp("hostile.txt"));
+    axiom_host::make_disk(&disk, &[("/programs/nets", Path::new(NETS))]).unwrap();
+    fs::write(&sc, "cat /etc/resolv.conf\n/programs/nets hear 7000\n/programs/nets\n").unwrap();
+    let mut c = Running(axiom_host::scripted_on(Net::None, &disk, &sc, None).unwrap().arg("-serial").arg(format!("file:{}", out.display()))
+        .args(["-netdev", &format!("socket,id=n0,udp={},localaddr={free}", s.local_addr().unwrap()), "-device", "virtio-net-pci,netdev=n0,romfile="]).stdin(Stdio::null()).spawn().unwrap());
+    let mut n = Cable { s, to: free, mac: [0; 6], answers: 0 };
+    let text = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).replace('\r', "");
+    let end = Instant::now() + limit();
+    while !text().contains("listening\n") {
+        if Instant::now() > end { panic!("it never listened:\n{}", text()); }
+        n.turn();
+    }
+    let say = |from: Addr, to: Addr, what: &str| udp(&Ip { from, to }, 99, 7000, what.as_bytes());
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut dice = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    n.settle();
+    n.put(say([8, 8, 8, 8], GIVEN, "good"));
+    // Nobody outside is this computer, or everybody, and what is for others isn't for AXIOM.
+    for from in [[127, 0, 0, 1], GIVEN, [0; 4], ALL, [224, 0, 0, 1]] { n.put(say(from, GIVEN, "forged")); }
+    for to in [[127, 0, 0, 1], [192, 168, 7, 6], [0; 4], ALL, [192, 168, 7, 255]] { n.put(say(ROUTER, to, "not for you")); }
+    let mut other = say(ROUTER, GIVEN, "another card's");
+    label(&mut other, [2, 0, 0, 0, 0, 9], NEAR);
+    n.raw(&other);
+    n.settle();
+    for i in 0..20_000 {
+        let mut f = say(ROUTER, GIVEN, "damaged");
+        label(&mut f, n.mac, NEAR);
+        match i % 4 {
+            0 => { let at = HEAD + dice() as usize % (f.len() - HEAD); f[at] ^= 1 << (dice() % 8); }
+            // QEMU takes an empty message for the end of the cable.
+            1 => f.truncate(1 + dice() as usize % (f.len() - 1)),
+            2 => { f.truncate(12); f.extend([8, 0]); f.extend((0..dice() % 1500).map(|_| dice() as u8)); }
+            _ => { let mut t = tcp(&Ip { from: [7, dice() as u8, dice() as u8, 1], to: GIVEN }, &Seg { from: dice() as u16, to: 7000, seq: dice() as u32, ack: dice() as u32, flags: dice() as u8 & 31, window: 100, ..Default::default() }); label(&mut t, n.mac, NEAR); f = t; }
+        }
+        n.raw(&f);
+        if i % 50 == 49 { n.settle(); }
+    }
+    // Many who begin a connection and never go on.
+    for i in 0..5000u32 {
+        let [_, _, a, b] = i.to_be_bytes();
+        n.put(tcp(&Ip { from: [9, 9, a, b], to: GIVEN }, &Seg { from: 1000, to: 7000, seq: i, flags: SYN, window: 1000, most: Some(1460), ..Default::default() }));
+        if i % 50 == 49 { n.settle(); }
+    }
+    // A lie about who has the router's address, without being asked, must at least not stop anything.
+    n.put(arp(false, [2, 0, 0, 0, 0, 7], [192, 168, 7, 77], n.mac, GIVEN));
+    n.put(say(ROUTER, GIVEN, "good again"));
+    n.settle();
+    n.put(say(ROUTER, GIVEN, "stop"));
+    let end = Instant::now() + limit();
+    while c.0.try_wait().unwrap().is_none() && Instant::now() < end { n.turn(); }
+    let t = text();
+    for f in [disk, sc, out] { let _ = fs::remove_file(f); }
+    has(&t, &["network: 192.168.7.5, gateway answers\n", "nameserver 192.168.7.1\n", "listening\nheard \"good\" from 8.8.8.8:99\nheard \"good again\" from 192.168.7.1:99\nheard \"stop\" from 192.168.7.1:99\nconnections: 0\n", "the library agrees: true Some(4)\n", "script finished with 0"]);
+}
+/// Nobody answers at all, so AXIOM takes the address that QEMU always gives, and starts all the same.
+#[test]
+fn a_silent_network_does_not_stop_the_start() {
+    if !ready() { return; }
+    let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let free = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let (disk, sc, out) = (temp("silent.img"), temp("silent.sh"), temp("silent.txt"));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&sc, "echo up\n").unwrap();
+    let c = axiom_host::scripted_on(Net::None, &disk, &sc, None).unwrap().arg("-serial").arg(format!("file:{}", out.display()))
+        .args(["-netdev", &format!("socket,id=n0,udp={},localaddr={free}", s.local_addr().unwrap()), "-device", "virtio-net-pci,netdev=n0,romfile="]).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, "a silent network", limit(), &out);
+    let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, sc, out] { let _ = fs::remove_file(f); }
+    has(&t, &["network: 10.0.2.15 (nobody gave an address, so this is a guess), gateway doesn't answer\n", "up\n", "script finished with 0"]);
+}

@@ -12,6 +12,8 @@ const SECOND: u64 = 1_000_000_000;
 const TRIES: u32 = 5;
 /// How long the last side to hear about the end stays, in case its answer was lost.
 const LINGER: u64 = 60 * SECOND;
+/// The longest a connection stays after its program is gone. A slow reader gets the last bytes, but can't stay for ever.
+const ALONE: u64 = 600 * SECOND;
 /// The most bytes that wait to be sent or acknowledged.
 pub const ROOM: usize = 212_992;
 
@@ -39,6 +41,8 @@ pub struct Conn {
     /// When to act, 0 for never. How long to wait, what that is worked out from, and what is being timed.
     at: u64, patience: u64, smooth: u64, spread: u64, tries: u32, timing: Option<(u32, u64)>,
     probe: bool, reset: bool, alone: bool,
+    /// When a connection without a program ends, whatever the other side does. How many bytes it has acknowledged.
+    until: u64, taken: u32,
     /// The largest segment this side takes.
     own: u16,
 }
@@ -47,7 +51,7 @@ fn after(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
 impl Conn {
     fn new(phase: Phase, start: u32, own: u16) -> Conn {
         Conn { phase, una: start, next: start, top: start, bytes: VecDeque::new(), finish: false, finished: false, window: 0, widest: 0, said: (0, 0), most: 536, want: 0, edge: 0, ended: false, last: false,
-            owed: 0, same: 0, at: 0, patience: SECOND, smooth: 0, spread: 0, tries: 0, timing: None, probe: false, reset: false, alone: false, own }
+            owed: 0, same: 0, at: 0, patience: SECOND, smooth: 0, spread: 0, tries: 0, timing: None, probe: false, reset: false, alone: false, until: 0, taken: 0, own }
     }
     /// Starts a connection. `start` has to be hard to guess.
     pub fn open(start: u32, own: u16) -> Conn { Conn::new(Phase::Asked, start, own) }
@@ -66,6 +70,8 @@ impl Conn {
     }
     pub fn is_open(&self) -> bool { matches!(self.phase, Phase::Open | Phase::Lingering) }
     pub fn gone(&self) -> bool { self.phase == Phase::Gone && !self.reset }
+    /// Its program is gone.
+    pub fn left(&self) -> bool { self.alone }
     /// Only here in case the last answer was lost.
     pub fn lingering(&self) -> bool { self.phase == Phase::Lingering }
     pub fn free(&self) -> usize { ROOM - self.bytes.len() }
@@ -77,7 +83,7 @@ impl Conn {
     /// Nothing more will be written.
     pub fn finish(&mut self) { if !self.finish { self.finish = true; self.last = self.ended; } }
     /// Nobody reads any more. The rest still goes out, but the other side can't keep this waiting for ever.
-    pub fn leave(&mut self, now: u64) { self.finish(); self.alone = true; if self.phase == Phase::Asked { self.phase = Phase::Gone; } if self.finished && self.at == 0 { self.at = now + LINGER; } }
+    pub fn leave(&mut self, now: u64) { self.finish(); (self.alone, self.until) = (true, now + ALONE); if self.phase == Phase::Asked { self.phase = Phase::Gone; } if self.finished && self.at == 0 { self.at = now + LINGER; } }
     /// Ends it at once and tells the other side.
     pub fn abort(&mut self) { if matches!(self.phase, Phase::Heard | Phase::Open) { self.reset = true; } self.phase = Phase::Gone; }
 
@@ -130,12 +136,15 @@ impl Conn {
             news.opened = true;
         }
         let (d, out) = (s.ack.wrapping_sub(self.una), self.top.wrapping_sub(self.una));
-        if d as i32 > 0 && d > out { self.owed = self.owed.max(1); return news; }
+        // Neither for bytes that were never sent, nor older than anything still on its way: a guess by someone else.
+        let old = self.una.wrapping_sub(s.ack);
+        if if d as i32 > 0 { d > out } else { old > self.widest.min(self.taken) } { self.owed = self.owed.max(1); return news; }
         if d as i32 > 0 {
             let n = (d as usize).min(self.bytes.len());
             self.finished |= d as usize > n;
             self.bytes.drain(..n);
             self.una = s.ack;
+            self.taken = self.taken.saturating_add(d);
             if after(self.una, self.next) { self.next = self.una; }
             self.timed(now);
             self.calm();
@@ -154,7 +163,7 @@ impl Conn {
             (self.window, self.said) = (s.window as u32, (s.seq, s.ack));
             self.widest = self.widest.max(self.window);
             // A side that is only slow isn't gone.
-            if self.window == 0 { self.tries = 0; }
+            if self.window == 0 && !self.alone { self.tries = 0; }
         }
         if !s.data.is_empty() || has(FIN) {
             if ahead > 0 { self.owed = (self.owed + 1).min(4); return news; }
@@ -172,12 +181,13 @@ impl Conn {
         if after(self.want, self.edge) { self.edge = self.want; }
         if self.finished && self.ended && self.phase == Phase::Open {
             if self.last { self.phase = Phase::Gone; } else { (self.phase, self.at) = (Phase::Lingering, now + LINGER); }
-        } else if self.finished && self.alone && self.phase == Phase::Open { self.at = now + LINGER; }
+        } else if self.finished && self.alone && self.phase == Phase::Open && self.at == 0 { self.at = now + LINGER; }
         news
     }
 
     /// Looks at the time. Sends again what went unanswered, or gives up.
     pub fn tick(&mut self, now: u64) -> News {
+        if self.alone && now >= self.until && self.phase != Phase::Gone { self.abort(); return News::default(); }
         if self.at == 0 || now < self.at || self.phase == Phase::Gone { return News::default(); }
         if self.phase == Phase::Lingering || self.finished { self.phase = Phase::Gone; self.at = 0; return News::default(); }
         self.tries += 1;

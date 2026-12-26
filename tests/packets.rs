@@ -319,6 +319,39 @@ fn a_stranger_cannot_end_a_connection() {
     assert!(got.is_empty() && a.is_open());
     assert_eq!(a.input(&Seg { flags: RST, seq: 501, ..Default::default() }, 2, &mut got).failed, Some(104));
 }
+/// Someone who knows where the bytes are but not what was sent the other way. Old answers from the real other
+/// side are fine, others aren't.
+#[test]
+fn a_stranger_cannot_add_bytes() {
+    let ((mut a, _), mut got) = (joined(), vec![]);
+    for ack in [100, 101u32.wrapping_sub(60_000), 101u32.wrapping_sub(65_535), 101 + (1 << 31)] { let n = a.input(&Seg { flags: ACK | FIN, seq: 501, ack, data: b"no", window: 9, ..Default::default() }, 2, &mut got); assert!(!n.ended && got.is_empty(), "{ack}"); }
+    a.write(b"12345678");
+    while a.out(60000, 2).is_some() {}
+    a.input(&Seg { flags: ACK, seq: 501, ack: 109, window: 60000, ..Default::default() }, 2, &mut got);
+    a.input(&Seg { flags: ACK, seq: 501, ack: 100, window: 60000, data: b"no", ..Default::default() }, 2, &mut got);
+    assert!(got.is_empty());
+    a.input(&Seg { flags: ACK, seq: 501, ack: 105, window: 60000, data: b"yes", ..Default::default() }, 2, &mut got);
+    assert_eq!(got, b"yes");
+}
+/// The program is gone, and the other side does all it can to keep the connection: it takes nothing, or it has
+/// everything and goes on talking.
+#[test]
+fn nobody_can_keep_a_connection_without_a_program() {
+    for (window, ack) in [(0, 101), (1, 101), (60_000, 107)] {
+        let ((mut a, _), mut now, mut ack) = (joined(), SECOND, ack);
+        a.write(b"hello");
+        a.leave(now);
+        while !a.gone() {
+            a.tick(now);
+            while a.out(60000, now).is_some() {}
+            // With room for one byte, it takes one every minute.
+            if window == 1 && now % (60 * SECOND) == 0 { ack = (ack + 1).min(106); }
+            a.input(&Seg { flags: ACK, seq: 501, ack, window, ..Default::default() }, now, &mut vec![]);
+            now += SECOND;
+            assert!(now < 1000 * SECOND, "window {window}");
+        }
+    }
+}
 #[test]
 fn any_segment_is_survived() {
     everywhere(|mut d, share| for _ in 0..200_000 / share {

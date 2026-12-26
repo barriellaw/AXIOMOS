@@ -220,6 +220,8 @@ impl Win {
                 g.round(20, 40, ((w - 40) as u64 * used / total.max(1)).max(12) as i32, 12, 6, TEAL, 255);
                 let up = arch::now_ns() / 1_000_000_000;
                 g.text(&UI, 20, 60, &format!("On for {} min {} s", up / 60, up % 60), MUTED);
+                let s = match crate::net::state() { (Some(a), i, o) => format!("Network: {}, {} in, {} out", crate::net::dotted(a), size(i), size(o)), _ => "No network".into() };
+                g.text(&UI, w - 20 - UI.width(&s), 60, &s, MUTED);
                 g.text(&BOLD, 20, 92, "Running programs", TEXT);
                 let ps = task::procs();
                 if ps.is_empty() { g.text(&UI, 20, 120, "Nothing is running.", MUTED); }

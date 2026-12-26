@@ -14,6 +14,8 @@ pub fn ready() -> bool {
     if !ok { skip("QEMU or OVMF is missing"); }
     ok
 }
+/// Whether QEMU has a network of its own. Without one, AXIOM has none either.
+pub fn online() -> bool { let ok = axiom_host::has_network(); if !ok { skip("This QEMU was built without its own network"); } ok }
 /// How long one start of AXIOM may take. Without KVM everything is many times slower.
 pub fn limit() -> Duration {
     let fast = format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm");
@@ -42,11 +44,12 @@ pub fn inside_with(name: &str, script: &str, extra: &[(&str, &Path)], data: Opti
     text
 }
 /// The same, but a script that never ends gives back what there was, and false.
-pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) {
+pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) { attempt_on(axiom_host::Net::Closed, name, script, extra, data, time) }
+pub fn attempt_on(net: axiom_host::Net, name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
     axiom_host::make_disk(&disk, extra).unwrap();
     fs::write(&sc, script).unwrap();
-    let mut c = axiom_host::scripted(&disk, &sc, data).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let mut c = axiom_host::scripted_on(net, &disk, &sc, data).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     let done = ended(&mut c, time);
     let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }

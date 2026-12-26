@@ -14,6 +14,8 @@ pub const SYSTEM: &str = env!("AXIOM_SYSTEM");
 pub const WAITS: &str = env!("AXIOM_WAITS");
 /// The same for how they talk to each other.
 pub const LOCALS: &str = env!("AXIOM_LOCALS");
+/// The same for how they talk over the Internet.
+pub const NETS: &str = env!("AXIOM_NETS");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.
@@ -44,13 +46,27 @@ fn firmware() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("The virtual computer's start-up firmware (package 'ovmf') isn't installed."))
 }
 
+/// What a virtual computer's network card leads to. `Closed` answers and gives an address but lets nothing
+/// through, neither to this computer nor beyond, so programs under test can't reach the Internet.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Net { None, Closed, Open }
+/// Whether QEMU was built with its own network. It refuses to start when asked for one it doesn't have.
+pub fn has_network() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| Command::new("qemu-system-x86_64").args(["-netdev", "help"]).output().is_ok_and(|o| [o.stdout, o.stderr].iter().any(|t| String::from_utf8_lossy(t).lines().any(|l| l.trim() == "user"))))
+}
+
 /// A virtual computer with AXIOM's disk in it, ready to start.
 pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) }
 /// The same with a second disk, which keeps what AXIOM writes to it. The start-up disk never does.
 /// A start-up disk whose name ends in `.iso` goes in as a CD.
-pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> {
+pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> { computer_on(Net::Closed, disk, data) }
+pub fn computer_on(net: Net, disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     let mut c = Command::new("qemu-system-x86_64");
-    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-net", "none", "-bios"]).arg(firmware()?);
+    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-bios"]).arg(firmware()?);
+    // No start-up program for the card: AXIOM never starts from the network.
+    if net == Net::None || !has_network() { c.args(["-net", "none"]); }
+    else { c.args(["-netdev", if net == Net::Open { "user,id=n0" } else { "user,id=n0,restrict=on" }, "-device", "virtio-net-pci,netdev=n0,romfile="]); }
     // Use the processor directly when allowed; otherwise fall back to (slower) emulation.
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
     let how = if disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
@@ -85,8 +101,9 @@ pub fn plain(p: &Path) -> String { p.display().to_string().replace(',', ",,") }
 
 /// The same computer without a window: it runs one script and turns itself off.
 /// The caller says where the serial line, which carries everything printed, goes.
-pub fn scripted(disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<Command> {
-    let mut c = computer_with(disk, data)?;
+pub fn scripted(disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<Command> { scripted_on(Net::Closed, disk, script, data) }
+pub fn scripted_on(net: Net, disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<Command> {
+    let mut c = computer_on(net, disk, data)?;
     c.args(["-display", "none", "-monitor", "none", "-no-reboot", "-fw_cfg"]).arg(format!("name=opt/axiom/script,file={}", plain(script)));
     Ok(c)
 }

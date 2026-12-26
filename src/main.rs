@@ -1,4 +1,5 @@
 //! `cargo run` packs AXIOM's disk and opens it in a window. `HELP` lists what else it can do.
+use axiom_host::Net;
 use std::{io::{self, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 const HELP: &str = "\
@@ -10,6 +11,8 @@ cargo run -- FLAGS
                    it keeps no files unless --data is given too
   --data FILE      keep AXIOM's files in this file instead; it is made if it isn't there
   --no-data        keep nothing: new and changed files are lost when AXIOM is turned off
+  --no-net         start without a network. With one, programs in AXIOM can reach the
+                   Internet, your home network, and services on this computer itself
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
   --where ADDRESS  name the kernel function at an address, and start nothing
   --disk FILE      only write the disk image
@@ -18,7 +21,7 @@ cargo run -- FLAGS
   --cd FILE        start AXIOM from this disc, not from the code here";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -29,6 +32,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--script" => w.script = Some(must(next, "a file")?),
             "--data" => w.data = Some(must(next, "a file")?),
             "--no-data" => w.no_data = true,
+            "--no-net" => w.no_net = true,
             "--add" => w.add.push(must(next, "a file or folder")?),
             "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
@@ -43,6 +47,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
     if w.data.is_some() && w.no_data { return Err("--data and --no-data ask for opposite things.".into()); }
     if w.disk.is_some() && (w.data.is_some() || w.no_data) { return Err("--disk only writes the disk image; it can't be used with --data or --no-data.".into()); }
     if w.iso.is_some() && (w.disk.is_some() || w.cd.is_some() || w.script.is_some() || w.log.is_some() || w.data.is_some() || w.no_data) { return Err("--iso only writes a disc; of the other flags, only --about and --add go with it.".into()); }
+    if w.no_net && (w.disk.is_some() || w.iso.is_some()) { return Err("--no-net is about starting AXIOM; it can't be used with --disk or --iso.".into()); }
     if w.about.is_some() && w.iso.is_none() { return Err("--about describes a disc, so it needs --iso too.".into()); }
     if w.cd.is_some() && (w.disk.is_some() || !w.add.is_empty()) { return Err("--cd starts a finished disc; --disk and --add can't be used with it.".into()); }
     if w.cd.as_ref().is_some_and(|c| !c.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))) { return Err("--cd needs a file whose name ends in .iso.".into()); }
@@ -92,7 +97,9 @@ fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
 /// `data` is held until AXIOM is turned off, so that no other AXIOM uses the same file.
 fn start(w: &Want, disk: &Path, data: Option<(PathBuf, std::fs::File)>) -> io::Result<i32> {
     let at = data.as_ref().map(|d| d.0.as_path());
-    match &w.script { Some(s) => script(disk, s, at), None => window(disk, &w.log, at) }
+    let net = if w.no_net { Net::None } else { Net::Open };
+    if net == Net::Open && !axiom_host::has_network() { eprintln!("This QEMU was built without its own network, so AXIOM starts without one."); }
+    match &w.script { Some(s) => script(net, disk, s, at), None => window(net, disk, &w.log, at) }
 }
 const ROOM: u64 = 256 << 20;
 /// The file AXIOM keeps its files in, made first when it isn't there. Holding on to it tells
@@ -112,15 +119,15 @@ fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
     Ok(Some((p, f)))
 }
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
-fn window(disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
-    let mut c: Command = axiom_host::computer_with(disk, data)?;
+fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
+    let mut c: Command = axiom_host::computer_on(net, disk, data)?;
     if let Some(to) = log { c.arg("-serial").arg(to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f)))); }
     if !c.status().map_err(absent)?.success() { return Err(io::Error::other("the virtual computer stopped with an error")); }
     Ok(0)
 }
 /// Shows what the script prints as it arrives, leaving out what the firmware says first.
-fn script(disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<i32> {
-    let mut c = axiom_host::scripted(disk, script, data)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
+fn script(net: Net, disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<i32> {
+    let mut c = axiom_host::scripted_on(net, disk, script, data)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
     let (mut from, mut all, mut shown, mut buf) = (c.stdout.take().unwrap(), Vec::new(), None, [0u8; 4096]);
     loop {
         let n = from.read(&mut buf)?;

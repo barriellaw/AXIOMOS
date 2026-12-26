@@ -270,6 +270,10 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8]
     put("/etc/passwd", b"root:x:0:0:AXIOM:/home:/bin/sh\n".to_vec());
     put("/etc/group", b"root:x:0:\n".to_vec());
     put("/etc/hostname", b"axiom\n".to_vec());
+    put("/etc/hosts", b"127.0.0.1 localhost axiom\n".to_vec());
+    put("/etc/nsswitch.conf", b"hosts: files dns\n".to_vec());
+    put("/etc/protocols", b"icmp 1 ICMP\ntcp 6 TCP\nudp 17 UDP\n".to_vec());
+    put("/etc/services", b"ftp 21/tcp\nssh 22/tcp\ntelnet 23/tcp\nsmtp 25/tcp\ndomain 53/tcp\ndomain 53/udp\ntftp 69/udp\nhttp 80/tcp www\npop3 110/tcp\nntp 123/udp\nimap2 143/tcp\nhttps 443/tcp\nimaps 993/tcp\nirc 6667/tcp\n".to_vec());
     put("/etc/os-release", b"NAME=\"AXIOM OS\"\nID=axiom\nVERSION_ID=0.1\nPRETTY_NAME=\"AXIOM OS 0.1\"\n".to_vec());
     // One line per link: where it is, a space, what it points at.
     let links = lookup("/axiom/links").map(|n| n.to_vec()).unwrap_or_default();

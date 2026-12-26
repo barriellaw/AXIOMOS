@@ -1,16 +1,18 @@
-//! Sockets between programs on this computer. Each socket has one queue of messages, and a stream is
+//! Sockets: the calls for all of them, and how those between programs on this computer work. The ones for
+//! the Internet also have an `End`, and `net::inet` does what differs. Each socket has one queue of messages, and a stream is
 //! a queue whose messages are joined when they are read.
 //!
 //! Every call waits first, then checks the program's addresses, then uses a message up: while it
 //! waits, another thread may give the memory back.
 use alloc::{collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, mem::{self, get, put, user, user_mut}, sys::{self, Res}, task, wait};
+use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, net::inet, mem::{self, get, put, user, user_mut}, sys::{self, Res}, task, wait};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Stream = 1, Datagram = 2, Packet = 5 }
-/// What a socket is called: a path, or bytes that start with a zero and are in no folder.
-type Name = Vec<u8>;
+/// What a socket is called: a path, or bytes that start with a zero and are in no folder. For the Internet,
+/// it is what follows the family in an address.
+pub type Name = Vec<u8>;
 struct Msg { data: VecDeque<u8>, from: Option<Name>, pid: i32, files: Cargo }
 /// Open files on their way in a message. Sockets among them know that they are.
 #[derive(Default)]
@@ -33,32 +35,36 @@ impl Drop for Cargo { fn drop(&mut self) { self.unload(); } }
 fn sockets(files: &[OpenRef]) -> impl Iterator<Item = &Rc<Sock>> { files.iter().filter_map(|f| of(f).ok()) }
 pub struct Sock {
     kind: Kind,
+    /// Only for the Internet.
+    pub net: Option<inet::End>,
     name: RefCell<Option<Name>>,
     /// The other end. It may be closed already; `linked` stays.
-    peer: RefCell<Weak<Sock>>, linked: Cell<bool>, peer_name: RefCell<Option<Name>>, peer_pid: Cell<i32>,
+    peer: RefCell<Weak<Sock>>, pub linked: Cell<bool>, peer_name: RefCell<Option<Name>>, peer_pid: Cell<i32>,
     inbox: RefCell<VecDeque<Msg>>, held: Cell<usize>,
     /// Nothing more will come in, and nothing more can be sent.
-    deaf: Cell<bool>, mute: Cell<bool>, closed: Cell<bool>, err: Cell<i32>,
+    pub deaf: Cell<bool>, pub mute: Cell<bool>, pub closed: Cell<bool>, pub err: Cell<i32>,
     /// How many connections may wait to be accepted, for a socket that listens, and those that do.
-    backlog: Cell<Option<usize>>, pending: RefCell<VecDeque<Rc<Sock>>>, pid: Cell<i32>,
+    pub backlog: Cell<Option<usize>>, pub pending: RefCell<VecDeque<Rc<Sock>>>, pid: Cell<i32>,
     /// See `Open::arrivals`.
-    wrote: Cell<u64>, room: Cell<u64>,
+    pub wrote: Cell<u64>, pub room: Cell<u64>,
     /// How long receiving and sending wait, in nanoseconds. 0 is for ever.
-    patience: [Cell<u64>; 2],
+    pub patience: [Cell<u64>; 2],
     /// Whether the sender's number comes with each message.
     who: Cell<bool>,
     /// How many times it is on its way in a message, and the listener it waits in to be accepted.
-    afloat: Cell<u32>, home: RefCell<Weak<Sock>>,
+    afloat: Cell<u32>, pub home: RefCell<Weak<Sock>>,
 }
-const MOST: usize = 212_992;
+pub const MOST: usize = 212_992;
 /// What a message costs besides its bytes, so that many empty ones don't fill the memory.
 const COST: usize = 256;
 const PEEK: u32 = 2;
 const CUT: u32 = 0x20;
 const CONTROL_CUT: u32 = 8;
-const NOW: u32 = 0x40;
+pub const NOW: u32 = 0x40;
 const ALL: u32 = 0x100;
-const QUIET: u32 = 0x4000;
+pub const QUIET: u32 = 0x4000;
+/// Asks for what went wrong with messages sent earlier. AXIOM keeps no list of that.
+const TROUBLE: u32 = 0x2000;
 const PASS_CLOEXEC: u32 = 0x4000_0000;
 const FILES_MOST: usize = 253;
 const CLOEXEC: u64 = 0o2000000;
@@ -74,18 +80,19 @@ fn me() -> i32 { task::cur().proc.pid }
 
 impl Sock {
     /// A connection that waits to be accepted belongs to no program's list of files, so memory is the limit.
-    fn new(kind: Kind) -> Result<Rc<Sock>, i32> {
+    fn new(kind: Kind) -> Result<Rc<Sock>, i32> { Sock::with(kind, None) }
+    pub fn with(kind: Kind, net: Option<inet::End>) -> Result<Rc<Sock>, i32> {
         if mem::tight(4096) { return Err(105); }
-        Ok(Rc::new(Sock { kind, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
+        Ok(Rc::new(Sock { kind, net, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
             inbox: RefCell::new(VecDeque::new()), held: Cell::new(0), deaf: Cell::new(false), mute: Cell::new(false), closed: Cell::new(false), err: Cell::new(0),
             backlog: Cell::new(None), pending: RefCell::new(VecDeque::new()), pid: Cell::new(0), wrote: Cell::new(0), room: Cell::new(0),
             patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false), afloat: Cell::new(0), home: RefCell::new(Weak::new()) }))
     }
     fn peer(&self) -> Option<Rc<Sock>> { self.peer.borrow().upgrade().filter(|p| !p.closed.get()) }
     fn stirred(&self) { up(&self.wrote); up(&self.room); }
-    fn free(&self) -> usize { MOST.saturating_sub(self.held.get()) }
+    pub fn free(&self) -> usize { MOST.saturating_sub(self.held.get()) }
     /// Whether a whole message of this length can go in. An empty queue takes any that is allowed at all.
-    fn takes(&self, len: usize) -> bool { self.held.get() == 0 || self.held.get() + len + COST <= MOST }
+    pub fn takes(&self, len: usize) -> bool { self.held.get() == 0 || self.held.get() + len + COST <= MOST }
     fn news(&self) -> bool { !self.inbox.borrow().is_empty() || self.deaf.get() || self.err.get() != 0 }
     /// Whether a socket is in this one's queue, or in that of a connection it hasn't accepted.
     fn carries(&self) -> bool { self.inbox.borrow().iter().any(|m| sockets(&m.files.0).next().is_some()) || self.pending.borrow().iter().any(|p| p.carries()) }
@@ -96,12 +103,13 @@ impl Sock {
         let bad = |s: &Rc<Sock>| home.afloat.get() > 0 || self.afloat.get() > 0 || Rc::ptr_eq(s, &home) || Rc::ptr_eq(s, self) || s.carries();
         if !files.is_empty() && *AFLOAT.get() + files.len() > 1024 || sockets(files).any(bad) { Err(109) } else { Ok(()) }
     }
-    fn push(&self, data: Vec<u8>, files: Vec<OpenRef>, from: &Sock) {
-        let (mut q, pid) = (self.inbox.borrow_mut(), me());
+    /// `pid` is who sent it, 0 for someone outside.
+    pub fn push(&self, data: Vec<u8>, files: Vec<OpenRef>, from: Option<Name>, pid: i32) {
+        let mut q = self.inbox.borrow_mut();
         self.held.set(self.held.get() + data.len());
         match q.back_mut() {
             Some(m) if self.kind == Kind::Stream && m.pid == pid && m.data.len() < 65536 && files.is_empty() && m.files.0.is_empty() => m.data.extend(data),
-            _ => { self.held.set(self.held.get() + COST); q.push_back(Msg { data: data.into(), from: from.name.borrow().clone(), pid, files: Cargo::new(files) }); }
+            _ => { self.held.set(self.held.get() + COST); q.push_back(Msg { data: data.into(), from, pid, files: Cargo::new(files) }); }
         }
         up(&self.wrote);
     }
@@ -114,7 +122,8 @@ impl Sock {
         let gone = if done || m.data.is_empty() { q.pop_front() } else { None };
         drop(q);
         if let Some(m) = gone { self.held.set(self.held.get() - COST - m.data.len()); }
-        if self.kind == Kind::Datagram { *DRAINED.get() += 1; } else if let Some(p) = self.peer() { up(&p.room); }
+        if self.net.is_some() { inet::took(self); }
+        else if self.kind == Kind::Datagram { *DRAINED.get() += 1; } else if let Some(p) = self.peer() { up(&p.room); }
     }
     /// The last number for this socket is gone.
     pub fn close(&self) {
@@ -126,13 +135,15 @@ impl Sock {
             p.stirred();
         }
         let left = core::mem::take(&mut *self.pending.borrow_mut());
-        for s in left { s.close(); if let Some(p) = s.peer.borrow().upgrade() { p.err.set(104); } }
+        for s in left { if s.net.is_some() { inet::unwanted(&s); } s.close(); if let Some(p) = s.peer.borrow().upgrade() { p.err.set(104); } }
         if self.name.borrow().as_ref().is_some_and(|n| n[0] == 0) { HIDDEN.get().retain(|_, s| s.upgrade().is_some_and(|s| !s.closed.get())); }
         let left = core::mem::take(&mut *self.inbox.borrow_mut());
         drop(left);
+        if self.net.is_some() { return inet::close(self, lost); }
         *DRAINED.get() += 1;
     }
     fn writable(&self) -> bool {
+        if self.net.is_some() { return self.backlog.get().is_none() && inet::writable(self); }
         self.backlog.get().is_none() && self.peer().is_none_or(|p| if self.kind == Kind::Datagram { p.held.get() <= MOST / 2 } else { p.free() >= 4096 })
     }
     pub fn ready(&self) -> u32 {
@@ -146,7 +157,7 @@ impl Sock {
     pub fn waiting(&self) -> usize { let q = self.inbox.borrow(); if self.kind != Kind::Datagram { q.iter().map(|m| m.data.len()).sum() } else { q.front().map_or(0, |m| m.data.len()) } }
 }
 
-fn hold(o: &Open, now: bool, patience: u64, ready: impl Fn() -> bool) -> Result<(), i32> {
+pub fn hold(o: &Open, now: bool, patience: u64, ready: impl Fn() -> bool) -> Result<(), i32> {
     let until = if patience == 0 { u64::MAX } else { arch::now_ns().saturating_add(patience) };
     while !ready() {
         if now || o.flags.get() & fs::NONBLOCK != 0 || arch::now_ns() >= until { return Err(11); }
@@ -156,8 +167,8 @@ fn hold(o: &Open, now: bool, patience: u64, ready: impl Fn() -> bool) -> Result<
 }
 
 // ---- the program's memory, in pieces ----
-type Parts = [(u64, usize)];
-fn total(v: &Parts) -> usize { v.iter().fold(0usize, |n, p| n.saturating_add(p.1)).min(1 << 30) }
+pub type Parts = [(u64, usize)];
+pub fn total(v: &Parts) -> usize { v.iter().fold(0usize, |n, p| n.saturating_add(p.1)).min(1 << 30) }
 /// Calls `f` for the pieces that hold `n` bytes from `skip` on.
 fn pieces(v: &Parts, mut skip: usize, mut n: usize, mut f: impl FnMut(u64, usize) -> Result<(), i32>) -> Result<(), i32> {
     for (a, l) in v {
@@ -169,7 +180,7 @@ fn pieces(v: &Parts, mut skip: usize, mut n: usize, mut f: impl FnMut(u64, usize
     }
     Ok(())
 }
-fn copy_in(v: &Parts, skip: usize, n: usize) -> Result<Vec<u8>, i32> {
+pub fn copy_in(v: &Parts, skip: usize, n: usize) -> Result<Vec<u8>, i32> {
     let mut out = Vec::with_capacity(n);
     pieces(v, skip, n, |a, k| { out.extend_from_slice(user(a, k)?); Ok(()) })?;
     Ok(out)
@@ -181,7 +192,8 @@ fn copy_out(v: &Parts, skip: usize, data: &[u8]) -> Result<(), i32> {
 
 // ---- names ----
 /// The name in an address, or nothing if it has only a family.
-fn address(a: u64, len: u64) -> Result<Option<Name>, i32> {
+fn address(s: &Sock, a: u64, len: u64) -> Result<Option<Name>, i32> {
+    if s.net.is_some() { return inet::address(a, len); }
     let len = len as i32;
     if !(2..=110).contains(&len) { return Err(22); }
     let b = user(a, len as usize)?;
@@ -198,14 +210,14 @@ fn address_room(a: u64, lenp: u64) -> Result<(), i32> {
     Ok(())
 }
 /// Writes as much of an address as there is room for, and says how long it is.
-fn give(a: u64, room: usize, name: Option<&Name>) -> Result<u32, i32> {
-    let mut b = Vec::from([1, 0]);
-    if let Some(n) = name { b.extend(n); if n[0] != 0 { b.push(0); } }
+fn give(s: &Sock, a: u64, room: usize, name: Option<&Name>) -> Result<u32, i32> {
+    let mut b = Vec::from([if s.net.is_some() { 2 } else { 1 }, 0]);
+    if let Some(n) = name { b.extend(n); if s.net.is_none() && n[0] != 0 { b.push(0); } }
     let k = room.min(b.len());
     user_mut(a, k)?.copy_from_slice(&b[..k]);
     Ok(b.len() as u32)
 }
-fn give_address(a: u64, lenp: u64, name: Option<&Name>) -> Result<(), i32> { address_room(a, lenp)?; let n = give(a, get::<u32>(lenp)? as usize, name)?; put(lenp, n) }
+fn give_address(s: &Sock, a: u64, lenp: u64, name: Option<&Name>) -> Result<(), i32> { address_room(a, lenp)?; let n = give(s, a, get::<u32>(lenp)? as usize, name)?; put(lenp, n) }
 fn full_path(n: &Name) -> Result<String, i32> { sys::path_at(sys::AT_CWD as u64, &String::from_utf8_lossy(n)) }
 fn find(n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
     let s = if n[0] == 0 { HIDDEN.get().get(n).and_then(|s| s.upgrade()) } else {
@@ -220,13 +232,15 @@ fn open(s: Rc<Sock>, flags: u64) -> OpenRef {
     Rc::new(Open { path: format!("socket:[{}]", Rc::as_ptr(&s) as u64 >> 4 & 0xFFFF_FFFF), what: What::Sock(s), off: Cell::new(0), flags: Cell::new(2 | (flags & LATER) as u32) })
 }
 fn made(family: u64, k: u64, protocol: u64) -> Result<Rc<Sock>, i32> {
-    if family as u32 != 1 { return Err(97); }
+    if !matches!(family as u32, 1 | 2) { return Err(97); }
     if k & !(15 | CLOEXEC | LATER) != 0 { return Err(22); }
+    if family as u32 == 2 { return inet::new(k, protocol as u32); }
     if protocol as u32 > 1 { return Err(93); }
     Sock::new(kind(k)?)
 }
 pub fn socket(family: u64, k: u64, protocol: u64) -> Res { sys::add_fd(open(made(family, k, protocol)?, k), k & CLOEXEC != 0, 0) }
 pub fn pair(family: u64, k: u64, protocol: u64, fds: u64) -> Res {
+    if family as u32 == 2 { return Err(95); }
     let (a, b) = (made(family, k, protocol)?, made(family, k, protocol)?);
     user_mut(fds, 8)?;
     for (x, y) in [(&a, &b), (&b, &a)] { *x.peer.borrow_mut() = Rc::downgrade(y); x.linked.set(true); x.peer_pid.set(me()); }
@@ -236,7 +250,8 @@ pub fn pair(family: u64, k: u64, protocol: u64, fds: u64) -> Res {
     Ok(0)
 }
 pub fn bind(o: &OpenRef, a: u64, len: u64) -> Res {
-    let (s, name) = (of(o)?, address(a, len)?);
+    if of(o)?.net.is_some() { return inet::bind(of(o)?, a, len); }
+    let (s, name) = (of(o)?, address(of(o)?, a, len)?);
     if s.name.borrow().is_some() { return Err(22); }
     let name = name.map_or_else(|| (0..1 << 20).map(|i| { let mut n = Vec::from([0]); n.extend(format!("{i:05x}").bytes()); n }).find(|n| !HIDDEN.get().contains_key(n)).ok_or(28), Ok)?;
     if name[0] == 0 {
@@ -252,6 +267,7 @@ pub fn bind(o: &OpenRef, a: u64, len: u64) -> Res {
 }
 pub fn listen(o: &OpenRef, backlog: u64) -> Res {
     let s = of(o)?;
+    if s.net.is_some() { return inet::listen(s, (backlog as u32).min(128) as usize); }
     if s.kind == Kind::Datagram { return Err(95); }
     if s.name.borrow().is_none() || s.linked.get() { return Err(22); }
     s.backlog.set(Some((backlog as u32).min(128) as usize));
@@ -261,12 +277,13 @@ pub fn listen(o: &OpenRef, backlog: u64) -> Res {
 }
 pub fn connect(o: &OpenRef, a: u64, len: u64) -> Res {
     let s = of(o)?;
+    if s.net.is_some() { return inet::connect(o, s, a, len); }
     if s.kind == Kind::Datagram && len as i32 >= 2 && get::<u16>(a)? == 0 {
         *s.peer.borrow_mut() = Weak::new();
         (s.linked.set(false), s.peer_name.replace(None));
         return Ok(0);
     }
-    let l = find(&address(a, len)?.ok_or(22)?, s.kind)?;
+    let l = find(&address(s, a, len)?.ok_or(22)?, s.kind)?;
     if s.kind == Kind::Datagram {
         if l.peer().is_some_and(|p| !Rc::ptr_eq(&p, s)) { return Err(1); }
         *s.peer.borrow_mut() = Rc::downgrade(&l);
@@ -305,12 +322,15 @@ pub fn accept(o: &OpenRef, a: u64, lenp: u64, flags: u64) -> Res {
     if sys::fds_left() == 0 { return Err(24); }
     let e = s.pending.borrow_mut().pop_front().ok_or(22)?;
     *e.home.borrow_mut() = Weak::new();
-    if a != 0 { give_address(a, lenp, e.peer_name.borrow().as_ref())?; }
+    if e.net.is_some() { *e.peer_name.borrow_mut() = Some(inet::accepted(&e)); }
+    let name = if e.net.is_some() { e.peer_name.take() } else { e.peer_name.borrow().clone() };
+    if a != 0 { give_address(&e, a, lenp, name.as_ref())?; }
     sys::add_fd(open(e, flags), flags & CLOEXEC != 0, 0)
 }
 pub fn shutdown(o: &OpenRef, how: u64) -> Res {
     let s = of(o)?;
     let (hear, speak) = match how as u32 { 0 => (true, false), 1 => (false, true), 2 => (true, true), _ => return Err(22) };
+    if s.net.is_some() { return inet::shutdown(s, hear, speak); }
     let end = |s: &Sock, hear: bool, speak: bool| { if hear { s.deaf.set(true); } if speak { s.mute.set(true); } s.stirred(); };
     end(s, hear, speak);
     if s.kind != Kind::Datagram && let Some(p) = s.peer() { end(&p, speak, hear); }
@@ -318,15 +338,18 @@ pub fn shutdown(o: &OpenRef, how: u64) -> Res {
 }
 pub fn name(o: &OpenRef, a: u64, lenp: u64, other: bool) -> Res {
     let s = of(o)?;
+    let own = if s.net.is_some() { Some(inet::name(s, other)?) } else { None };
     if other && !s.linked.get() { return Err(107); }
     if a == 0 { return Err(14); }
-    give_address(a, lenp, if other { &s.peer_name } else { &s.name }.borrow().as_ref())?;
+    if own.is_some() { give_address(s, a, lenp, own.as_ref())?; return Ok(0); }
+    give_address(s, a, lenp, if other { &s.peer_name } else { &s.name }.borrow().as_ref())?;
     Ok(0)
 }
 
 pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, flags: u32) -> Result<usize, i32> {
     let (s, len, now, patience) = (of(o)?, total(v), flags & NOW != 0, of(o)?.patience[1].get());
     if flags & 1 != 0 { return Err(95); } // urgent bytes
+    if s.net.is_some() { return inet::write(o, s, v, to, flags); }
     if s.kind == Kind::Stream && to.is_some() { return Err(if s.linked.get() { 106 } else { 95 }); }
     if s.kind != Kind::Datagram && !s.linked.get() { return Err(107); }
     if s.kind == Kind::Stream {
@@ -339,7 +362,7 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, f
             let n = (len - done).min(p.free());
             if mem::tight(n * 2) { return Err(105); }
             p.may_take(&files)?;
-            p.push(copy_in(v, done, n)?, core::mem::take(&mut files), s);
+            p.push(copy_in(v, done, n)?, core::mem::take(&mut files), s.name.borrow().clone(), me());
             done += n;
         })();
         return match r {
@@ -364,7 +387,7 @@ pub fn send(o: &OpenRef, v: &Parts, to: Option<Name>, mut files: Vec<OpenRef>, f
         if !p.takes(len) { hold(o, now, patience, || s.mute.get() || p.closed.get() || p.deaf.get() || p.takes(len))?; continue; }
         if mem::tight(len * 2) { return Err(105); }
         p.may_take(&files)?;
-        p.push(copy_in(v, 0, len)?, files, s);
+        p.push(copy_in(v, 0, len)?, files, s.name.borrow().clone(), me());
         return Ok(len);
     }
 }
@@ -375,8 +398,9 @@ pub struct Got { pub n: usize, full: usize, from: Option<Name>, pid: i32, files:
 pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i32>) -> Result<Got, i32> {
     let (s, want, peek, mut got) = (of(o)?, total(v), flags & PEEK != 0, Got::default());
     if flags & 1 != 0 { return Err(95); }
+    if flags & TROUBLE != 0 { return Err(11); }
     let wait = || hold(o, flags & NOW != 0, s.patience[0].get(), || s.news());
-    if s.kind == Kind::Stream && !s.linked.get() { return Err(22); }
+    if s.kind == Kind::Stream && !s.linked.get() { return Err(if s.net.is_some() { 107 } else { 22 }); }
     if s.kind == Kind::Packet && !s.linked.get() { return Err(107); }
     let copy = |at: usize, most: usize| s.inbox.borrow().get(at).map(|m| (m.data.range(..most.min(m.data.len())).copied().collect::<Vec<u8>>(), m.data.len(), m.from.clone(), m.pid));
     // Looking at a message gives copies of its files. Whoever doesn't ask for them loses them.
@@ -399,7 +423,9 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
     loop {
         let Some((b, full, _, pid)) = copy(at, want - got.n) else {
             if got.n > 0 && (flags & ALL == 0 || peek) { break; }
-            if s.err.get() != 0 && got.n == 0 { return Err(s.err.take()); }
+            // Over the Internet, an end that was heard counts more than what went wrong after it.
+            let ended = s.net.as_ref().is_some_and(|n| n.ended.get());
+            if s.err.get() != 0 && got.n == 0 && !ended { return Err(s.err.take()); }
             if s.deaf.get() { break; }
             match wait() { Err(_) if got.n > 0 => break, r => r? }
             continue;
@@ -419,12 +445,12 @@ pub fn recv(o: &OpenRef, v: &Parts, flags: u32, check: &dyn Fn() -> Result<(), i
     Ok(got)
 }
 pub fn sendto(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, alen: u64) -> Res {
-    let to = if a == 0 || alen as u32 == 0 { None } else { Some(address(a, alen)?.ok_or(22)?) };
+    let to = if a == 0 || alen as u32 == 0 { None } else { Some(address(of(o)?, a, alen)?.ok_or(22)?) };
     Ok(send(o, &[(buf, len as usize)], to, Vec::new(), flags as u32)? as u64)
 }
 pub fn recvfrom(o: &OpenRef, buf: u64, len: u64, flags: u64, a: u64, lenp: u64) -> Res {
     let g = recv(o, &[(buf, len as usize)], flags as u32, &|| address_room(a, lenp))?;
-    if a != 0 { match &g.from { Some(n) => give_address(a, lenp, Some(n))?, None => put(lenp, 0u32)? } }
+    if a != 0 { match &g.from { Some(n) => give_address(of(o)?, a, lenp, Some(n))?, None => put(lenp, 0u32)? } }
     Ok(if flags as u32 & CUT != 0 { g.full } else { g.n } as u64)
 }
 /// The header of `sendmsg` and `recvmsg`: name, its length, pieces, how many, control data, its length, flags.
@@ -450,10 +476,10 @@ fn passed(a: u64, len: u64) -> Result<Vec<OpenRef>, i32> {
     Ok(files)
 }
 pub fn sendmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
-    of(o)?;
+    let s = of(o)?;
     let (h, v) = header(m)?;
-    let to = if h[0] == 0 || h[1] as u32 == 0 { None } else { Some(address(h[0], h[1])?.ok_or(22)?) };
-    let files = if h[4] == 0 || h[5] == 0 { Vec::new() } else { passed(h[4], h[5])? };
+    let to = if h[0] == 0 || h[1] as u32 == 0 { None } else { Some(address(s, h[0], h[1])?.ok_or(22)?) };
+    let files = if h[4] == 0 || h[5] == 0 || s.net.is_some() { Vec::new() } else { passed(h[4], h[5])? };
     Ok(send(o, &v, to, files, flags as u32)? as u64)
 }
 pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
@@ -463,7 +489,7 @@ pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     // Never more than who sent it (32 bytes) and the most files there can be.
     let (control, room) = (h[4], if h[4] == 0 { 0 } else { h[5].min(1064) as usize });
     let g = recv(o, &v, flags as u32, &|| { user_mut(m, 56)?; user_mut(control, room)?; user_mut(name, name_room).map(|_| ()) })?;
-    let named = match &g.from { Some(n) if name != 0 => give(name, name_room, Some(n))?, _ => 0 };
+    let named = match &g.from { Some(n) if name != 0 => give(of(o)?, name, name_room, Some(n))?, _ => 0 };
     put(m + 8, named)?;
     let (out, mut at, mut short) = (user_mut(control, room)?, 0, 0);
     let mut item = |what: u32, data: &[u8], at: &mut usize| {
@@ -486,6 +512,7 @@ pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
 
 pub fn set_option(o: &OpenRef, level: u64, what: u64, a: u64, len: u64) -> Res {
     let s = of(o)?;
+    if s.net.is_some() && let Some(r) = inet::set_option(s, level as u32, what as u32, a, len) { return r.map(|_| 0); }
     if level as u32 != 1 { return Err(95); }
     if (len as i32) < 4 { return Err(22); }
     let v: u32 = get(a)?;
@@ -508,9 +535,10 @@ pub fn option(o: &OpenRef, level: u64, what: u64, a: u64, lenp: u64) -> Res {
     let s = of(o)?;
     let room: i32 = get(lenp)?;
     if room < 0 { return Err(22); }
-    if level as u32 != 1 { return Err(95); }
+    let own = if s.net.is_some() { inet::option(s, level as u32, what as u32).transpose()? } else { None };
+    if own.is_none() && level as u32 != 1 { return Err(95); }
     let one = |n: u32| n.to_le_bytes().to_vec();
-    let v = match what as u32 {
+    let v = if let Some(v) = own { v } else { match what as u32 {
         3 => one(s.kind as u32),
         4 => one(s.err.get() as u32),
         7 | 8 => one(MOST as u32),
@@ -521,11 +549,20 @@ pub fn option(o: &OpenRef, level: u64, what: u64, a: u64, lenp: u64) -> Res {
         39 => one(1),
         1 | 2 | 5 | 6 | 9 | 10 | 12 | 15 | 29 | 35 | 38 => one(0),
         _ => return Err(92),
-    };
+    } };
     let k = v.len().min(room as usize);
     user_mut(lenp, 4)?;
     user_mut(a, k)?.copy_from_slice(&v[..k]);
     put(lenp, k as u32)?;
-    if what as u32 == 4 { s.err.set(0); }
+    if (level as u32, what as u32) == (1, 4) { s.err.set(0); }
     Ok(0)
+}
+/// Several messages in one call; how long each was goes behind its header. An error counts only for the first.
+pub fn sendmmsg(o: &OpenRef, m: u64, n: u64, flags: u64) -> Res {
+    let n = (n as u32 as u64).min(1024);
+    for i in 0..n {
+        let at = m.checked_add(i * 64).ok_or(14)?;
+        match sendmsg(o, at, flags).and_then(|k| put(at + 56, k as u32)) { Err(_) if i > 0 => return Ok(i), r => r? };
+    }
+    Ok(n)
 }

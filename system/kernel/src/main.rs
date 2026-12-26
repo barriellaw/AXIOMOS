@@ -12,6 +12,7 @@ mod exec;
 mod fs;
 mod gfx;
 mod mem;
+mod net;
 mod pci;
 mod ps2;
 mod save;
@@ -84,7 +85,8 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         desktop::tick();
         save::tick();
         task::alarms();
-        let busy = task::run_all();
+        let more = dev::poll();
+        let busy = task::run_all() || more;
         if let Some((p, t)) = &script {
             while let Some(c) = tty::serial_read() { t.input(&[c]); }
             if let Some(s) = p.exited.get() { sys::log_declined(); log!("[axiom] script finished with {}", s >> 8); power(false); }

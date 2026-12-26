@@ -182,11 +182,26 @@ fn attack() {
     }
     // Sockets: every address a call takes, in the kernel, nowhere, and just past the end of a page.
     let pair = |kind: u64| { let mut p = [0i32; 2]; assert_eq!(call!(53, 1, kind, 0, p.as_mut_ptr()), 0); (p[0] as i64, p[1] as i64) };
+    let place = |p: u16| { let mut a = [2u8, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]; a[2..4].copy_from_slice(&p.to_be_bytes()); a };
+    let port = |s: i64| { let (mut a, n) = ([0u8; 16], 16u32); assert_eq!(call!(51, s, a.as_mut_ptr(), &raw const n), 0); u16::from_be_bytes([a[2], a[3]]) };
+    let bound = |kind: u64| { let s = call!(41, 2, kind, 0); assert_eq!(call!(49, s, place(0).as_ptr(), 16), 0); s };
+    // Two connected sockets over the Internet's rules.
+    let inet = |kind: u64| {
+        let l = bound(kind);
+        if kind & 15 == 2 { let c = bound(kind); assert_eq!((call!(42, c, place(port(l)).as_ptr(), 16), call!(42, l, place(port(c)).as_ptr(), 16)), (0, 0)); return (l, c); }
+        assert_eq!(call!(50, l, 1), 0);
+        let c = call!(41, 2, 1, 0);
+        assert_eq!(call!(42, c, place(port(l)).as_ptr(), 16), 0);
+        let a = call!(288, l, 0, 0, kind & 0x800);
+        (call!(72, c, 4, kind & 0x800), call!(3, l));
+        (c, a)
+    };
     let edge = page() as u64 + 8192 - 4;
     call!(11, edge + 4, 4096);
     for at in [KERNEL, NOWHERE, 8, edge] {
-        for kind in [1u64, 2, 5] {
-            let (x, y) = pair(kind | 0x800);
+        for kind in [1u64, 2, 5, 17, 18] {
+            let (x, y) = if kind > 16 { inet(kind - 16 | 0x800) } else { pair(kind | 0x800) };
+            assert!(call!(307, x, at, 1, 0) < 0 && (kind < 16 || call!(54, x, 1, 13, at, 8) < 0 && (at == edge || call!(55, x, 0, 2, at, at) < 0)));
             assert_eq!(call!(1, y, c"12345678".as_ptr(), 8), 8);
             let (len, piece) = (110u32, [at, 8]);
             let (mut whole, room) = ([0u64; 7], [0u8; 128]);
@@ -262,6 +277,47 @@ fn attack() {
     call!(1, wait.1, [0u8; 16].as_ptr(), full);
     for _ in 0..full { call!(61, -1i64, 0, 0, 0); }
     assert_eq!(call!(1, x, page(), 4096), 4096);
+    // The Internet's sockets: places nobody has, more of them than there can be, and ports until none is left.
+    let s = call!(41, 2, 0x801, 0);
+    let broad = [2u8, 0, 0, 80, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert!(call!(42, s, broad.as_ptr(), 16) < 0 && call!(42, s, place(0).as_ptr(), 1u64 << 32 | 3) < 0 && call!(307, s, page(), u64::MAX, 0) < 0);
+    call!(3, s);
+    for _ in 0..20_000 { call!(3, bound(2)); }
+    let most = 0..5000;
+    let mut all: Vec<i64> = vec![];
+    for _ in most { let s = call!(41, 2, 2, 0); if s < 0 { break; } assert_eq!(call!(49, s, place(0).as_ptr(), 16), 0); all.push(s); }
+    assert!((500..=1024).contains(&all.len()), "{}", all.len());
+    for s in all { call!(3, s); }
+    // Connections nobody accepts, by sockets that are gone at once, and half of them cut off.
+    let l = bound(1);
+    call!(50, l, u32::MAX);
+    let to = place(port(l));
+    for i in 0..3000 { let c = call!(41, 2, 0x801, 0); assert!(c > 0); call!(42, c, to.as_ptr(), 16); if i % 2 == 0 { call!(54, c, 1, 13, [1u32, 0].as_ptr(), 8); } call!(3, c); }
+    call!(3, l);
+    // Bytes nobody reads, when there is little memory left. Sending has to stop, and AXIOM has to go on.
+    let p = call!(57);
+    if p == 0 {
+        let free = || fs::read_to_string("/proc/meminfo").unwrap().lines().find_map(|l| l.strip_prefix("MemFree:").map(|l| l.trim_end_matches("kB").trim().parse::<u64>().unwrap())).unwrap() << 10;
+        let len = free().saturating_sub(90 << 20) & !4095;
+        let m = call!(9, 0, len, 3, 0x22, -1i64, 0);
+        for i in (0..len).step_by(4096) { unsafe { *((m as u64 + i) as *mut u8) = 1 } }
+        let (b, mut short) = (vec![7u8; 60_000], false);
+        for _ in 0..400 { let (x, y) = inet(0x801); for s in [x, y] { while call!(1, s, b.as_ptr(), b.len()) > 0 {} short |= std::io::Error::last_os_error().raw_os_error() == Some(105); } if short { break; } }
+        call!(231, if short { 7 } else { 8 });
+    }
+    let mut status = 0i32;
+    call!(61, p, &raw mut status, 0, 0);
+    assert_eq!(status >> 8 & 255, 7);
+    // Waiting to receive into memory that another thread gives back, and a socket closed during the wait.
+    let ((x, y), m) = (inet(1), page());
+    let waiting = std::thread::spawn(move || call!(0, x, m, 4096));
+    std::thread::sleep(Duration::from_millis(100));
+    (call!(11, m, 8192), call!(1, y, c"hello".as_ptr(), 5));
+    assert!(waiting.join().unwrap() < 0 && call!(0, x, page(), 9) == 5);
+    let waiting = std::thread::spawn(move || call!(0, x, [0u8; 8].as_mut_ptr(), 8));
+    std::thread::sleep(Duration::from_millis(100));
+    (call!(3, x), call!(3, y));
+    assert!(waiting.join().unwrap() <= 0);
     // Shared memory: strange places, sizes that wrap around, and files that may not be written.
     let memory = |len: u64| { let f = call!(319, c"m".as_ptr(), 0); assert_eq!(call!(77, f, len), 0); f };
     let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
@@ -383,6 +439,12 @@ fn attack() {
             assert_eq!(pass(x, &[f, p, x]), 1);
             let (v, w) = pair(1);
             assert_eq!((pass(v, &[v, f, q]), call!(3, v), call!(3, w)), (1, 0, 0));
+            // Internet sockets with bytes that nobody reads, one inside a message, and a connection nobody accepts.
+            let ((v, w), (d, e), l) = (inet(0x801), inet(0x802), bound(1));
+            (call!(1, v, a + 12288, 4096), call!(1, w, a + 12288, 4096), call!(1, d, a + 12288, 1000));
+            let c = call!(41, 2, 0x801, 0);
+            assert_eq!((pass(x, &[w, e]), call!(50, l, 1), call!(42, c, place(port(l)).as_ptr(), 16)), (1, 0, -1));
+            for s in [v, w, d, e] { call!(3, s); }
             // The same in a connection that nobody accepts.
             let (l, c, at) = (call!(41, 1, 1, 0), call!(41, 1, 1, 0), *b"\x01\0\0nobody");
             assert_eq!((call!(49, l, at.as_ptr(), 9), call!(50, l, 1), call!(42, c, at.as_ptr(), 9)), (0, 0, 0));

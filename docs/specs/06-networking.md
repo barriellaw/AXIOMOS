@@ -179,7 +179,7 @@ checked loads `libnss_files` or `libnss_dns`, so they aren't copied.
 
 ## Stages
 
-1. **Card, ARP, ICMP.** At start send an echo request to `10.0.2.2` and log
+1. **Card, ARP, ICMP.** At start ask where `10.0.2.2` is and log
    `[axiom] network: 10.0.2.15, gateway answers`. Host test for `wire.rs`.
 2. **UDP sockets.** A name lookup works from BusyBox `nslookup`.
 3. **TCP out.** BusyBox `wget` fetches a page from a listener on this computer.
@@ -191,7 +191,8 @@ checked loads `libnss_files` or `libnss_dns`, so they aren't copied.
 
 ## Done when
 
-- The stage 1 log line appears in every test's serial output.
+- The stage 1 log line appears in the output of the test that opens the network. With `restrict=on` QEMU
+  names no gateway, so every other one says `no gateway`.
 - `wget -qO- http://10.0.2.2:<port>/` inside AXIOM prints what the test's listener served.
 - A file of 20 MB fetched that way has the right `sha256sum`.
 - `tests/packets.rs` feeds `wire::read` ten million random and near-valid frames with no

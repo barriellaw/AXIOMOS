@@ -39,7 +39,7 @@ kernel builds the file tree from the start-up disk as now, then replays the log 
 **Find changes by comparing, not by hooking every call.** Every change to a file's bytes
 already goes through one function, `Node::own` in `fs.rs`. Give each node a version number
 that `own` raises. The saver walks the tree and compares each path's `(node number, version,
-mode)` with what it last wrote. New or different: write a record. In the last list but not in
+mode, time)` with what it last wrote. New or different: write a record. In the last list but not in
 the tree: write a "gone" record. Renames need no special case; they show up as one gone and
 one new.
 
@@ -50,106 +50,146 @@ write could be saved under a name that no longer exists.
 Turned down: a block-based file system with files read from disk on demand. It replaces
 `fs.rs` rather than adding to it. It is the right end state and stage 4 says how to get there.
 
-**Two halves, one live.** The disk is a header plus two equal halves. Records are appended to
+**Two halves, one live.** The disk is two headers plus two equal halves. Records are appended to
 the live half. When it fills, a complete, compact copy is written to the other half, and only
-then does the header switch. Power can fail at any moment and the header points at something
-whole.
+then does a new header make that half the live one. Power can fail at any moment and the newest
+good header points at something whole.
+
+**Changes go in batches.** One save is one batch, closed by an "end" record, and a batch without
+its end does not count. Programs save by writing a new file and renaming it over the old one. If
+records counted one by one, power lost between "the old name is gone" and "here are the new
+contents" would lose both.
+
+**The kernel never formats a disk.** A disk that starts with zeros is not an empty one: ext4 keeps
+its first 1024 bytes zero. `axiom_host::new_save` makes the file with a header in it, and the
+kernel leaves any disk without one alone.
 
 **Nothing read from the save disk is trusted.** It is a file on this computer that anything
-could have written.
+could have written. The format lives in one file with no kernel imports, so that
+`tests/saves.rs` can throw damaged disks at it by the thousand.
+
+**No recursion over the tree.** A path may be 2,000 folders deep, and the kernel's stack is small.
+Walk with a list. Removing a folder needs the same care, because dropping an `Rc<Node>` drops
+everything inside it: use `fs::scrap`.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
-| `system/kernel/src/save.rs` | **new**. Format, replay, the walk, compaction |
-| `system/kernel/src/fs.rs` | `Node` gains `ver: Cell<u64>`, raised in `Node::own`; `Node::chmod(mode)` so mode changes have one place; `refresh_proc` reports the real state in `mounts` |
+| `system/kernel/src/save/format.rs` | **new**. Headers, records, CRC, reading a log and writing one. No kernel imports |
+| `system/kernel/src/save/mod.rs` | **new**. Picks the disk, puts files back, the walk, compaction, what to tell the person |
+| `system/kernel/src/fs.rs` | `Node` gains `ver: Cell<u64>`, raised in `Node::own`; a counter raised by every change; `scrap`; `Node::chmod(mode)` so mode changes have one place; `refresh_proc` reports the real state in `mounts` |
 | `system/kernel/src/sys.rs` | Arms 74, 75, 162, 306 call `save::now()`; arms 90, 91, 268 use `Node::chmod` |
-| `system/kernel/src/main.rs` | `mod save;` `save::init()` after `dev::init()`; `save::tick()` in the main loop; `save::now()` at the top of `power` |
-| `system/kernel/src/desktop.rs` | One message at start when there is no save disk (text below) |
-| `src/lib.rs` | Nothing new: `computer_with(disk, data: Option<&Path>)` comes from spec 01. The save drive has no snapshot |
-| `src/main.rs` | `--data FILE` and `--no-data`. Default `axiom-data.img` in the repository root, created as 256 MB of zeros when missing |
+| `system/kernel/src/main.rs` | `mod save;` `desktop::letter()` (makes `welcome.txt`) and `save::init()` after `dev::init()`; `save::tick()` in the main loop; `save::now()` at the top of `power` |
+| `system/kernel/src/desktop.rs` | `welcome.txt` moves to `letter()`; turning off waits once when saving failed (text below) |
+| `src/lib.rs` | `new_save(path, bytes)`, `check_save(path)`. `computer_with(disk, data)` comes from spec 01 |
+| `src/main.rs` | `--data FILE` and `--no-data`. Default `axiom-data.img` in the repository root, made with 256 MB of room when missing. `--script` uses no save disk unless `--data` is given |
 | `.gitignore` | `/axiom-data.img` |
 
 ## Contracts
 
 ### Which disk
 
-Of the disks `blk::disks()` reports, the start-up disk is the one whose sector 0 ends
-`0x55 0xAA`. The disk driver already refuses to write to it (spec 01). The save disk is the first other disk. A save disk whose sector 0 is all zeros
-is new: write a fresh header. One whose sector 0 has neither the magic below nor all zeros is
-left untouched and treated as absent.
+The first of the disks `blk::disks()` reports that has a good header (below). The start-up disk
+has none, and the disk driver refuses to write to it anyway (spec 01). Any other disk is left
+untouched, and the log says so.
 
 ### What is saved
 
-Every file, folder and link whose path is not under `/tmp`, `/var/tmp`, `/proc` or `/dev`,
-and that differs from what `fs::init` built from the start-up disk. A start-up file that was
-deleted is saved as "gone".
+Every file, folder and link whose path is not under `/tmp`, `/var/tmp`, `/proc`, `/dev`
+or `/axiom`, and that differs from what `fs::init` built from the start-up disk. A start-up file that was
+deleted is saved as "gone". `/axiom` is left out so that a broken or deleted system file is whole
+again at the next start. `/home/welcome.txt` belongs to the start-up tree: it is made before the
+saved files are put back, also when a script runs, or deleting it would not last.
 
 ### Layout
 
 All numbers little-endian. Sector size 512.
 
-**Sector 0, the header:**
+**A header** fills a sector:
 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 8 | `AXIOMSAV` |
 | 8 | 4 | version, 1 |
 | 12 | 4 | live half, 0 or 1 |
-| 16 | 8 | generation |
-| 24 | 4 | CRC-32 of bytes 0 to 23 |
+| 16 | 8 | generation, from 1 |
+| 24 | 8 | sectors in each half |
+| 32 | 4 | CRC-32 of bytes 0 to 31 |
 
-Half 0 starts at sector 8. Each half is `(sectors - 8) / 2` sectors, rounded down to a
-multiple of 8. Half 1 follows half 0.
+There is room for two, in sectors 0 and 1. The one with generation `g` goes in sector `g % 2`, so
+writing a header never touches the one in use. The good one with the higher generation counts.
+
+Half 0 starts at sector 8 and half 1 follows it. The size of a half comes from the header and never
+from the size of the disk: making the file bigger must not move half 1. When the disk is shorter
+than its header says, read what is there and write nothing.
 
 **A record** starts on a sector boundary:
 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | `0x52435841` (`AXCR`) |
-| 4 | 1 | kind: 1 file, 2 folder, 3 link, 4 gone |
+| 4 | 1 | kind: 1 file, 2 folder, 3 link, 4 gone, 5 end of a batch |
 | 5 | 3 | zero |
 | 8 | 8 | generation (must equal the header's) |
-| 16 | 4 | path length in bytes, 1 to 4096 |
+| 16 | 4 | path length in bytes, 1 to 4096; 0 for an end |
 | 20 | 4 | mode (permission bits only, `& 0o7777`) |
-| 24 | 8 | data length |
+| 24 | 8 | data length; 0 for a folder, a gone and an end; at most 4096 for a link |
 | 32 | 8 | modified time, seconds |
 | 40 | 4 | CRC-32 of the 44-byte header with this field zero, then the path, then the data |
 | 44 | | path, then data (a link's data is its target), then zeros to the next sector |
 
-CRC-32 is the common one (polynomial `0xEDB88320`, start and final value `0xFFFFFFFF`).
+CRC-32 is the common one (polynomial `0xEDB88320`, start and final value `0xFFFFFFFF`), carried on
+from one record to the next: each record's CRC continues from the one before it, and the first
+continues from the header's. After a cut, new records may cover only part of the old ones. What is
+left behind them then never fits.
+
+One function decides which lengths are allowed, and both the reader and the writer ask it. The
+writer leaves out what the reader would refuse, and logs it: one record that is refused would hide
+every one after it.
 
 ### Replay, at start
 
 Read records from the start of the live half until one fails any check: wrong magic, wrong
-generation, lengths that run past the half, bad CRC. Everything before that point is applied
-in order; everything after is ignored. For each record:
+generation, lengths that are not allowed or run past the half, bad CRC. That is the normal end of
+the log. Hold a batch's records aside until its end record, then apply them in order. New records
+go after the last whole batch. For each record:
 
-- Run the path through `fs::normalize("/", path)`. Skip it if the result is `/` or under one
-  of the four unsaved folders.
-- Skip a file record whose data length is more than `mem::usage().0 / 3`, the same limit
-  `Node::write_at` uses.
-- File: `fs::mkdirs` the parent, insert a new `Data::Own` node. Folder: `fs::mkdirs`. Link:
-  insert `Kind::Link`. Gone: `Node::take` from the parent.
+- Run the path through `fs::normalize("/", path)`. Skip it if the result is `/` or in one of the
+  unsaved folders.
+- File: `fs::mkdirs` the parent, insert a new `Data::Own` node. Folder: `fs::mkdirs`; one that is
+  already there keeps what is in it. Link: insert `Kind::Link`. Gone: `Node::take` from the parent.
+  Whatever had the name before goes through `fs::scrap`.
 - Set mode and modified time from the record.
+
+**When the log could not be read to its end, write nothing to that disk until the next start**, and
+tell the person. That is so after a read error, and after a good file record whose data is more
+than `mem::usage().0 / 3` (the limit `Node::write_at` uses). The next save would otherwise erase
+data that is still good.
 
 Then record the state of the whole tree as "last written".
 
 ### Writing
 
-- `save::tick()`: when 5 seconds have passed since the last walk and anything changed, walk
-  and append. Use a global counter raised in `Node::own`, `Node::insert`, `Node::take` and
-  `Node::chmod` to skip the walk when nothing changed.
-- `save::now()`: walk and append at once, then `blk::flush`.
-- After appending, always `blk::flush` before returning from `save::now()`.
-- When the next record does not fit in the live half: compact. Write to the other half, with
-  generation plus one, one record for every saved path (and one "gone" for every start-up
-  path now missing); flush; write the header with the new half and generation; flush.
-- When a compact copy does not fit either: stop saving, log
-  `[axiom] the save disk is full`, and show the message below once.
-- Collect what to write first, then write. Do not hold a borrow of any node or any
-  `Global::get()` reference across `blk::write`, which uses the disk list.
+- `save::tick()`: save when something changed and nothing has changed since for 2 seconds, or 30
+  seconds after the first change. Files are saved whole, so one that keeps growing must not be
+  written every few seconds. A global counter raised in `Node::own`, `Node::insert`, `Node::take`
+  and `Node::chmod` skips the walk when nothing changed.
+- `save::now()`: walk, append one batch, `blk::flush`. "Last written" changes only after that.
+- A batch holds the gone records first, then everything new with folders before what is in them,
+  then the end.
+- When the batch does not fit in the live half: compact. Work out the size first. Write to the other
+  half, with generation plus one, one record for everything that differs from the start-up tree
+  (and one "gone" for every start-up path now missing); flush; write the header; flush.
+- When a compact copy does not fit either: write nothing, log `[axiom] the save disk is full`, show
+  the message below once, and try again after the next change.
+- When the disk answers with an error: stop saving, say so once.
+- `fsync` and `fdatasync` answer 9 for a bad file number, 28 when the disk is full, 5 when it failed
+  and 30 when it is not being written to. They answer 0 when there is no save disk. `sync` always
+  answers 0.
+- Collect references to nodes, not copies of what is in them. The disk driver never switches tasks
+  (spec 01), so nothing can change during a save.
+- Never save from the panic handler: the tree may be half changed.
 
 ### What a person sees
 
@@ -159,7 +199,14 @@ Then record the state of the whole tree as "last written".
 - Save disk full, title `The save disk is full`:
   `There is no room left to keep new changes. Delete files you don't need; until then, new
   changes will be lost when AXIOM is turned off.`
-- Neither message is shown in script mode (`SCRIPTED` in `main.rs`); log them instead.
+- The disk failed, title `Saving stopped working`:
+  `The save disk gave an error. Changes from now on will be lost when AXIOM is turned off.`
+- Files that could not all be put back, title `Some files weren't brought back`:
+  `The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new
+  changes will be gone when AXIOM is turned off.`
+- Turning off or restarting from the menu when saving fails and the person has not been told: show
+  the message and stay on. The second time, turn off.
+- No message is shown in script mode (`SCRIPTED` in `main.rs`); log them instead.
 
 ## Stages
 
@@ -179,21 +226,19 @@ Then record the state of the whole tree as "last written".
 - Cut the save disk file short on this computer in the middle of the last record, start
   AXIOM: the earlier changes are there, the last one is not, nothing panics.
 - Start AXIOM with a save disk of random bytes behind a valid header: it starts, logs how many
-  records it took, and nothing panics.
+  batches it took, and nothing panics.
 
 ## Tests
 
-In `tests/axiom.rs`:
+In `tests/saves.rs`, without QEMU: damaged, cut and random logs, and logs whose last batch reached
+the disk only in part and in any order. Nothing panics, what comes back is always the state after
+some whole batch, and no flushed batch is lost.
 
-- `files_survive_power_off`: two runs of `inside` against the same save disk file (extend
-  `inside` with an optional save disk path). First script: `echo kept > /home/note.txt`,
-  `mkdir /home/d`, `chmod 600 /home/note.txt`, `rm /programs/hello-dos.com`, `sync`.
-  Second script: `cat /home/note.txt; ls -l /home; ls /programs`. Assert `kept`, `d`,
-  `rw-------`, and that `hello-dos.com` is absent.
-- `a_damaged_save_disk_is_survived`: write the image from the first run, truncate it and
-  flip bytes at fixed offsets, start, assert no `KERNEL PANIC` and that the script finishes.
-- Path tricks in a hand-built image: records for `/proc/x`, `/tmp/x`, `../../axiom/kernel.elf`
-  and a path of 5000 bytes. Assert none of them appears.
+In `tests/axiom.rs`: `files_survive_power_off`, `a_damaged_save_disk_is_survived`,
+`a_cut_off_save_keeps_what_was_there`, `a_full_save_disk_is_explained`,
+`a_strange_disk_is_left_alone`, and `the_desktop_can_be_used_with_a_mouse` makes a file, turns off
+from the menu and finds it again.
+
 - No `attack` step: no system call here takes a new address. The hostile input is the disk,
   covered above.
 
@@ -205,7 +250,8 @@ In `tests/axiom.rs`:
 - **A newer start-up disk and an older saved copy of the same file.** Default: the saved copy
   wins, because the person changed it. Files the person never changed are not saved, so new
   system files are never hidden.
-- **Size of the save disk.** Default: 256 MB, each half 128 MB. Change with a bigger file.
+- **Size of the save disk.** Default: 256 MB, each half 128 MB. A bigger one has to be made new.
+- **Closing the QEMU window** is like pulling the plug: up to 30 seconds of changes are lost.
 
 ## Documents to write from
 

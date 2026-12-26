@@ -1,0 +1,5 @@
+# GNU coreutils timeout (GPL), from this computer. Without POSIX timers it falls back to alarm.
+from: /usr/bin/timeout
+args: 1 sleep 30
+exit: 124
+same-as-here: yes

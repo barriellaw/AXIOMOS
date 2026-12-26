@@ -419,6 +419,19 @@ fn mkdir(p: &str, mode: u64) -> Res {
     fs::create(p, d)?;
     Ok(0)
 }
+/// Nanoseconds from the seconds and smaller units a program gave; `unit` is how many of those make a second.
+fn span([s, small]: [u64; 2], unit: u64) -> Result<u64, i32> {
+    if s as i64 <= -1 || small >= unit { return Err(22); }
+    Ok(s.saturating_mul(1_000_000_000).saturating_add(small * (1_000_000_000 / unit)))
+}
+/// Sets the program's alarm, `first` nanoseconds from now and then every `every`. Gives back what was left of the old one.
+fn set_alarm(first: u64, every: u64) -> (u64, u64) {
+    let (now, old) = (arch::now_ns(), alarm_left());
+    cur().proc.alarm.set(if first == 0 { (0, 0) } else { (now.saturating_add(first), every) });
+    old
+}
+fn alarm_left() -> (u64, u64) { let (at, every) = cur().proc.alarm.get(); (if at == 0 { 0 } else { at.saturating_sub(arch::now_ns()).max(1000) }, every) }
+fn put_alarm(a: u64, (left, every): (u64, u64)) -> Result<(), i32> { let s = |n: u64| [n / 1_000_000_000, n % 1_000_000_000 / 1000]; put(a, [s(every), s(left)]) }
 fn sleep_until(until: u64, rem: u64) -> Res {
     while arch::now_ns() < until {
         if let Err(e) = task::block() {
@@ -562,6 +575,17 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let v = s.saturating_mul(1_000_000_000).saturating_add(ns);
             let until = arch::now_ns().saturating_add(if a[1] & 1 != 0 { v.saturating_sub(clock(a[0])) } else { v });
             sleep_until(until, if a[1] & 1 != 0 { 0 } else { a[3] })?
+        }
+        // The seconds left on the old alarm go to the nearest one, but only "no alarm" is 0.
+        37 => { let (left, _) = set_alarm(a[0] as u32 as u64 * 1_000_000_000, 0); if left == 0 { 0 } else { ((left + 500_000_000) / 1_000_000_000).max(1) } }
+        36 | 38 if a[0] != 0 => return Err(22),
+        36 => { put_alarm(a[1], alarm_left())?; 0 }
+        38 => {
+            let [every, first]: [[u64; 2]; 2] = if a[1] == 0 { [[0; 2]; 2] } else { get(a[1])? };
+            let (every, first) = (span(every, 1_000_000)?, span(first, 1_000_000)?);
+            if a[2] != 0 { put_alarm(a[2], alarm_left())?; }
+            set_alarm(first, every);
+            0
         }
         39 => p.pid as u64,
         186 => t.tid as u64,

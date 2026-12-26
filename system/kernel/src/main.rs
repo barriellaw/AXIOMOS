@@ -81,6 +81,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     loop {
         desktop::tick();
         save::tick();
+        task::alarms();
         let busy = task::run_all();
         if let Some((p, t)) = &script {
             while let Some(c) = tty::serial_read() { t.input(&[c]); }

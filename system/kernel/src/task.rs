@@ -16,6 +16,8 @@ pub struct Proc {
     pub threads: Cell<u32>, pub exited: Cell<Option<i32>>, pub cpu_ns: Cell<u64>,
     pub tty: RefCell<Option<Rc<Tty>>>, pub actions: RefCell<Box<[Action; 65]>>, pub pending: Cell<u64>,
     pub space: RefCell<Option<SpaceRef>>, pub files: RefCell<Option<Files>>, pub parent_waits: Cell<bool>,
+    /// When the program's alarm rings and how often it rings again, in nanoseconds since the start. 0 means off.
+    pub alarm: Cell<(u64, u64)>,
     /// Why it ended, in plain words, when it didn't end by itself.
     pub story: RefCell<String>,
 }
@@ -118,7 +120,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
-        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), story: RefCell::new(String::new()),
+        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), story: RefCell::new(String::new()),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -192,6 +194,17 @@ pub fn block() -> Result<(), i32> {
 
 pub fn signal_proc(p: &Proc, sig: i32) { if sig > 0 { p.pending.set(p.pending.get() | 1 << (sig - 1)); } }
 pub fn signal_group(pgid: i32, sig: i32) { for p in PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()) { signal_proc(p, sig); } }
+
+/// Rings every alarm whose time has come. However many rings were missed, a program gets one.
+pub fn alarms() {
+    let now = arch::now_ns();
+    for p in PROCS.get().values().filter(|p| p.exited.get().is_none()) {
+        let (at, every) = p.alarm.get();
+        if at == 0 || now < at { continue; }
+        p.alarm.set(if every == 0 { (0, 0) } else { (at.saturating_add(((now - at) / every + 1).saturating_mul(every)), every) });
+        signal_proc(p, 14);
+    }
+}
 
 /// Ends every thread of the current program.
 pub fn exit_all(status: i32) {

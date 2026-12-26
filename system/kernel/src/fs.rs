@@ -196,7 +196,8 @@ impl Node {
     }
     pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }
-    /// The same, but None when there isn't enough memory to look, where `with` shows an empty file.
+    /// The same for a file, but None when there isn't enough memory to look, where `with` shows an empty one. Also None
+    /// for what isn't a file.
     pub fn read<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Option<T> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().map(|b| f(&b)), _ => None } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {

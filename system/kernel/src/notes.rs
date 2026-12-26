@@ -24,6 +24,15 @@ pub fn at_column(l: &str, col: usize) -> usize {
     l.chars().take_while(|ch| { c = after(c, *ch); c <= col }).count()
 }
 
+/// The bytes a line takes as text: each piece that isn't UTF-8 becomes a sign of three.
+fn room(l: &[u8]) -> usize { l.utf8_chunks().map(|c| c.valid().len() + if c.invalid().is_empty() { 0 } else { 3 }).sum() }
+/// Made in one go, so that it never takes more than `Text::cost` said.
+fn read(l: &[u8]) -> String {
+    let mut s = String::with_capacity(room(l));
+    for c in l.utf8_chunks() { s.push_str(c.valid()); if !c.invalid().is_empty() { s.push('\u{fffd}'); } }
+    s
+}
+
 impl Text {
     /// Bytes that aren't UTF-8 become the sign for that, so such a text must not be saved.
     pub fn open(b: &[u8]) -> Text {
@@ -31,7 +40,7 @@ impl Text {
         let mut dos = 0;
         for l in b.split_inclusive(|b| *b == b'\n') {
             let (l, end) = if let Some(l) = l.strip_suffix(b"\r\n") { dos += 1; (l, End::CrLf) } else if let Some(l) = l.strip_suffix(b"\n") { (l, End::Lf) } else { (l, End::None) };
-            lines.push(Line { text: String::from_utf8_lossy(l).into_owned(), end });
+            lines.push(Line { text: read(l), end });
         }
         let ends = lines.iter().filter(|l| l.end != End::None).count();
         if ends == lines.len() { lines.push(Line { text: String::new(), end: End::None }); }
@@ -45,9 +54,8 @@ impl Text {
     }
     /// The memory `open` takes, and what the first Enter may take after it. `heap` says what a number of bytes costs.
     pub fn cost(b: &[u8], heap: fn(usize) -> u64) -> u64 {
-        let wide = if core::str::from_utf8(b).is_ok() { 1 } else { 3 };
         let (mut n, mut all) = (1, 0);
-        for l in b.split(|b| *b == b'\n') { n += 1; all += heap(l.len() * wide); }
+        for l in b.split(|b| *b == b'\n') { n += 1; all += heap(room(l)); }
         all + 3 * heap(n * size_of::<Line>())
     }
     /// The memory an edit may take. 0: none, and then it has to work even when nothing is left.

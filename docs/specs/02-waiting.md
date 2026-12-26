@@ -1,12 +1,13 @@
 # 02. Waiting for many things: epoll, timers, alarms
 
-**Status:** Not built.
+**Status:** Built 2026-12-26, stages 1 to 3 (`baf766f`, `d8b5e16`, `cd8fd47`). Stage 4, inotify, is not built.
+Measurements are at the end.
 **Needs first:** nothing.
 **Needed by:** 03 (local sockets), 06 (networking), 07 (Linux windows).
 
 ## Why
 
-`docs/STATUS.md` lists "No epoll". In `sys::call` (`system/kernel/src/sys.rs`):
+Before this was built, `docs/STATUS.md` listed "No epoll". In `sys::call` (`system/kernel/src/sys.rs`):
 
 - 213, 232, 233, 281, 291 (epoll), 283 (timerfd), 282 and 289 (signalfd), 253, 254, 294
   (inotify) and 222 (timers) sit in the "politely declined" arm and answer error 38.
@@ -207,3 +208,15 @@ not inherit it: `task::new_proc` starts it at `(0, 0)`.
 
 - Linux manual pages: `epoll(7)`, `epoll_ctl(2)`, `epoll_wait(2)`, `timerfd_create(2)`,
   `signalfd(2)`, `alarm(2)`, `setitimer(2)`.
+
+## Measured
+
+On the reference machine, 2026-12-26. Processor time a program's own clock shows for two threads
+waiting ten seconds, one asleep and one waiting for the other:
+
+| | Every thread gets a turn | Sleepers get none |
+|---|---|---|
+| With KVM | 19.5 ms | 0.01 ms |
+| Without KVM | 166 ms | 0.18 ms |
+
+`hello-linux`, which starts four threads, takes 30 ms either way.

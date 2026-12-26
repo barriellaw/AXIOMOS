@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 33 passed, 2 ignored (`attack` and `ask`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 34 passed, 2 ignored (`attack` and `ask`, which run inside
 AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -13,11 +13,24 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
 
 **Linux, 64-bit, terminal**
 
-- Ran: bash, perl, bc, jq, ripgrep, BusyBox (sh, seq, sort, gzip, md5sum, sha256sum, awk).
-- bash, perl, BusyBox, bc, jq and ripgrep are compared with this computer's output on every test
+- Ran: bash, perl, bc, jq, ripgrep, coreutils `timeout`, BusyBox (sh, seq, sort, gzip, md5sum,
+  sha256sum, awk), and GitHub's `gh --version` (Go).
+- bash, perl, BusyBox, bc, jq, ripgrep, `timeout` and `gh` are compared with this computer's output on every test
   run.
+- Ran once by hand: `rclone cat` (Go), and `node -e` with a timer.
+- Did not work: `rclone rcat` writes the file and then fails, because AXIOM can't set a file's time
+  (system call 280). `node` can't start other programs, because it needs local sockets for that.
 - Did not run: python3. The disk gets a program's shared libraries but not its other support
   files, such as Python's standard library.
+
+**Waiting for many things**
+
+- epoll, timerfd, signalfd, `alarm` and `setitimer`. A test program, `waits`, prints the same on this
+  computer's Linux and inside AXIOM, with and without KVM.
+- By outside programs: perl and `timeout` use `alarm`, `gh` and `node` use epoll, and `rclone` watches
+  pipes edge-triggered. `timerfd` and `signalfd` have only been used by `waits`.
+- Limits: every waiting epoll asks all its files each turn, so thousands of files will be slow. A
+  signalfd doesn't say who sent the signal. An epoll can hold another, but only one level deep.
 
 **Windows, 64-bit**
 
@@ -64,7 +77,10 @@ packages, Windows scripts.
   list that shrinks). `rm -r` on a folder of 10,000 files left some behind and had to be repeated.
 - No networking, no sound.
 - Linux programs cannot open windows.
-- One processor. No AVX. No epoll.
+- One processor. No AVX.
+- No inotify (watching folders), POSIX timers (222 to 226) or io_uring.
+- `wait4` doesn't fill in how much processor time a program used, so BusyBox `time` prints nonsense
+  for `sys`.
 - Windows text boxes have no selection, copy, or open and save boxes. The clipboard is per
   program.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that
@@ -87,10 +103,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 5. Sound. `docs/specs/10-sound.md`
 
-Several of these stand on parts that do not exist yet (sockets, epoll).
+Several of these stand on parts that do not exist yet (sockets).
 `docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
-off and why. Parts 01 (devices), 05 (files that last) and 21 (testing and
-diagnosis) are built. The other 18 are not.
+off and why. Parts 01 (devices), 02 (waiting), 05 (files that last) and 21
+(testing and diagnosis) are built. The other 17 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

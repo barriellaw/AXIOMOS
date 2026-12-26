@@ -14,7 +14,8 @@ that "almost runs" usually names what to add.
 2. Every address from the program goes through `mem::user`, `mem::user_mut`, `mem::get`,
    `mem::put` or `mem::cstr`. Never turn a program's number into a pointer yourself.
 3. If the call can wait, wait with `task::block()` and return its error. After waiting, check
-   any buffer you still hold with `mem::still`.
+   any buffer you still hold with `mem::still`. A new kind of open file needs its own arms in
+   `Open::readable`, `writable` and `arrivals`, or epoll programs waiting for it will hang.
 4. Return errors as positive Linux numbers in `Err`. (`sys::explain` puts the errors of
    starting a program into words; extend it only for those.)
 5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that

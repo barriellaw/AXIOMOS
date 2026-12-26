@@ -68,7 +68,13 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - Scheduling is cooperative inside the kernel and timed outside it: `task::run_all` gives each
   thread a turn; a timer tick that lands in a program ends its turn (`slice_over`).
 - A system call that has to wait calls `task::block()`, which lets others run and fails with
-  an interrupt error when a signal arrives.
+  an interrupt error when a signal arrives. A waiting thread still gets its turns, to look again.
+- A thread that waits only for a time, a signal or a futex calls `task::doze()` instead and gets no
+  turns until then. Whoever ends such a wait early has to clear `Task::wake_at`.
+- `task::alarms` rings `alarm` and `setitimer` once per round, before anyone gets a turn.
+- epoll (`system/kernel/src/wait.rs`) is a list of open files that is asked again every turn. To
+  report edges it compares `Open::arrivals`, two counts that go up when something comes in or room
+  appears. timerfd and signalfd are kinds of open file (`fs::What`).
 - `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
 - A program that does something impossible gets a signal. If it has no handler, only that
   program ends, and `task::fault` tells the console why in plain words.

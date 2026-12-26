@@ -10,7 +10,7 @@
 - Optional: BusyBox at `/usr/bin/busybox` or `/bin/busybox`. `build.rs` copies it onto the
   disk and links every command it offers into `/bin`. Without it, AXIOM's own shell covers
   the basics.
-- Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq` and `rg` in
+- Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq`, `rg`, `gh` and `timeout` in
   `/usr/bin`, used by another.
 
 No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
@@ -118,6 +118,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 |---|---|
 | `linux_windows_and_dos_programs_run` | The samples of each kind run and return the right exit codes; the DOS sample also as an `.exe` |
 | `everyday_linux_programs_agree_with_this_computer` | bash, perl and BusyBox print exactly what they print on this computer |
+| `waiting_works_as_it_does_on_linux` | `waits` (epoll, timers, signals, alarms, sleeping) prints the same on this computer and inside AXIOM |
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |

@@ -27,8 +27,8 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, which only a test uses |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
@@ -86,6 +86,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
+- Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
+  Without it, a program waiting with edge-triggered epoll hangs.
+- Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
+  lines. A program only tests need goes in with `inside`'s extra files.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
   of a whole folder with `fs::scrap`.
 - The layout in `save/format.rs` is on people's disks. Raise its version before changing it.

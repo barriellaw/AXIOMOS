@@ -8,7 +8,7 @@ use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, 
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
-pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
+pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
 static ROOT: Global<Option<NodeRef>> = Global::new(None);
@@ -119,7 +119,7 @@ impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
         *n += 1;
-        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), kind: RefCell::new(kind) })
+        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), links: Cell::new(0), kind: RefCell::new(kind) })
     }
     pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
@@ -203,9 +203,11 @@ impl Node {
     pub fn read<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Option<T> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().map(|b| f(&b)), _ => None } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {
-        match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.insert(name.to_owned(), n); true } _ => false }
+        match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); n.named(); if let Some(old) = m.insert(name.to_owned(), n) { old.unnamed(); } true } _ => false }
     }
-    pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.remove(name) } _ => None } }
+    pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.remove(name).inspect(|n| n.unnamed()) } _ => None } }
+    fn named(&self) { self.links.set(self.links.get() + 1); }
+    fn unnamed(&self) { self.links.set(self.links.get() - 1); }
     pub fn list(&self) -> Vec<(String, NodeRef)> {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }
@@ -229,6 +231,7 @@ impl Drop for Node {
         let Kind::Dir(m) = self.kind.get_mut() else { return };
         let mut left: Vec<NodeRef> = core::mem::take(m).into_values().collect();
         while let Some(mut n) = left.pop() {
+            n.unnamed(); // it may have other names, or be open
             if let Some(n) = Rc::get_mut(&mut n) && let Kind::Dir(m) = n.kind.get_mut() { left.extend(core::mem::take(m).into_values()); }
         }
     }
@@ -333,6 +336,7 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8]
 fn refresh_proc() {
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
     let file = |s: String| Node::new(Kind::File(Data::Own(s.into_bytes())), 0o444);
+    let folder = |m: BTreeMap<String, NodeRef>| { for n in m.values() { n.named(); } Kind::Dir(m) }; // what `insert` does
     let (free, total) = crate::mem::usage();
     let up = arch::now_ns() / 10_000_000;
     let mut m = BTreeMap::new();
@@ -361,10 +365,10 @@ fn refresh_proc() {
                 fd
             }),
         ]);
-        m.insert(format!("{}", pr.pid), Node::new(Kind::Dir(d), 0o555));
+        m.insert(format!("{}", pr.pid), Node::new(folder(d), 0o555));
     }
     if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }
-    let old = p.kind.replace(Kind::Dir(m));
+    let old = p.kind.replace(folder(m));
     drop(Node::new(old, 0));
 }
 

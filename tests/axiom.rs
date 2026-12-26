@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "644: there (0, 0, 0), run (-13, -13, -13)\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
@@ -76,7 +76,8 @@ fn everyday_linux_programs_agree_with_this_computer() {
         wanted.push(Command::new(from).args([flag, code]).env("LC_ALL", "C").output().unwrap().stdout);
     }
     if let Some(b) = ["/usr/bin/busybox", "/bin/busybox"].into_iter().find(|b| Path::new(b).exists()) {
-        for c in ["seq 1 100000 | md5sum", "seq 1 3000 | sort -r | gzip -c | gunzip -c | sha256sum", "awk 'BEGIN{for(i=0;i<5;i++)s+=i*1.5; print s}'"] {
+        for c in ["seq 1 100000 | md5sum", "seq 1 3000 | sort -r | gzip -c | gunzip -c | sha256sum", "awk 'BEGIN{for(i=0;i<5;i++)s+=i*1.5; print s}'",
+            "d=$(mktemp -d); cd $d; touch -d @1000000000 x; stat -c %Y x; ln x b; stat -c %h x; test -x x || echo no; chmod +x x; test -x x && echo yes; cd /; rm -r $d"] {
             script += &format!("busybox sh -c {}\n", quoted(c));
             wanted.push(Command::new(b).args(["sh", "-c", c]).output().unwrap().stdout);
         }

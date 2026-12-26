@@ -181,15 +181,15 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     add_fd(Open::new(what, core::mem::take(&mut real), 0, flags & !0o1700), flags & 0o2000000 != 0, 0)
 }
 
-struct Meta { ino: u64, mode: u32, size: u64, mtime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), size: n.len(), mtime: n.mtime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
+struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, rdev: u64 }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: n.len(), mtime: n.mtime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
-    let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, size: 0, mtime: 0, rdev };
+    let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, rdev };
     match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
     let mut s = [0u64; 18];
-    (s[0], s[1], s[2]) = (1, m.ino, 1);
+    (s[0], s[1], s[2]) = (1, m.ino, m.links as u64);
     s[3] = m.mode as u64;
     (s[5], s[6], s[7], s[8]) = (m.rdev, m.size, 4096, m.size.div_ceil(512));
     for i in [9, 11, 13] { [s[i], s[i + 1]] = split_ns(m.mtime); }
@@ -228,6 +228,13 @@ fn set_times(dir: u64, path: u64, times: u64, unit: i64, flags: u64) -> Res {
         match &file(dir)?.what { What::Node(n) => n.clone(), _ => return Ok(0) }
     } else { fs::resolve(&path_at(dir, &p)?, flags & 0x100 == 0)?.0 };
     if let Some(ns) = time { node.set_time(ns); }
+    Ok(0)
+}
+/// Whether a program may do something with a file. There is one person, who may do everything but run what isn't meant to be run.
+fn may(dir: u64, path: u64, how: u64, flags: u64) -> Res {
+    if how as u32 & !7 != 0 || flags & !0x1300 != 0 { return Err(22); }
+    let m = meta_at(dir, path, flags)?.mode;
+    if how & 1 != 0 && m & 0o170000 != 0o040000 && m & 0o111 == 0 { return Err(13); }
     Ok(0)
 }
 fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
@@ -614,7 +621,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         332 => {
             let m = meta_at(a[0], a[1], a[2])?;
             let mut s = [0u32; 64];
-            (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, 1, m.mode);
+            (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, m.links, m.mode);
             (s[8], s[10], s[11], s[12]) = (m.ino as u32, m.size as u32, (m.size >> 32) as u32, m.size.div_ceil(512) as u32);
             let [secs, ns] = split_ns(m.mtime);
             for i in [16, 20, 24, 28] { (s[i], s[i + 1], s[i + 2]) = (secs as u32, (secs >> 32) as u32, ns as u32); }
@@ -692,8 +699,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             tot
         }
         20 => writev(&file(a[0])?, a[1], a[2])?,
-        21 => { fs::lookup(&at(cwd, a[0])?)?; 0 }
-        269 | 439 => { fs::lookup(&at(a[0], a[1])?)?; 0 }
+        21 => may(cwd, a[0], a[1], 0)?,
+        269 => may(a[0], a[1], a[2], 0)?,
+        439 => may(a[0], a[1], a[2], a[3])?,
         22 | 293 => {
             let fl = if n == 293 { a[1] as u32 } else { 0 };
             let (r, w) = fs::pipe(fl);

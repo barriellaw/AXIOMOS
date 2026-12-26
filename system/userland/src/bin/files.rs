@@ -171,6 +171,48 @@ fn times() {
     println!("a folder: {}", when("."));
 }
 
+fn links() {
+    let n = |p: &str| about(p).0;
+    for (p, t) in [("l1", "one"), ("m", "two")] { fs::write(p, t).unwrap(); }
+    println!("names: {}", n("l1"));
+    (fs::hard_link("l1", "l2").unwrap(), fs::hard_link("l1", "l3").unwrap());
+    println!("two more: {} {} {}", n("l1"), n("l2"), n("l3"));
+    println!("one onto another of the same: {}, {} {}", rename("l1", "l2", 0), n("l1"), n("l2"));
+    println!("another file over one: {}, {} {}, {}", rename("m", "l2", 0), n("l1"), n("l2"), see("l2"));
+    println!("moved: {}, {}", rename("l3", "l4", 0), n("l4"));
+    println!("swapped: {}, {} {} {}", rename("l1", "l2", 2), n("l1"), n("l2"), n("l4"));
+    fs::create_dir("ld").unwrap();
+    println!("into a folder: {}, {} {}", rename("l4", "ld/l4", 0), n("l2"), n("ld/l4"));
+    fs::remove_file("l2").unwrap();
+    println!("one deleted: {}", n("ld/l4"));
+    let f = fs::File::open("ld/l4").unwrap();
+    fs::remove_file("ld/l4").unwrap();
+    let mut s = [0u64; 18];
+    println!("all deleted, still open: {}, {}", call!(5, f.as_raw_fd(), s.as_mut_ptr()), s[2]);
+    std::os::unix::fs::symlink("l1", "l5").unwrap();
+    println!("a link by name: {}", n("l5"));
+    // Made anew at every look, so only one call can say something about it.
+    println!("a system file: {}, {}", call!(4, c"/proc/version".as_ptr(), s.as_mut_ptr()), s[2]);
+}
+fn access() {
+    use std::os::unix::fs::PermissionsExt;
+    let may = |p: &str, mode: u64| { let c = CString::new(p).unwrap(); (call!(21, c.as_ptr(), mode), call!(269, HERE, c.as_ptr(), mode, 77), call!(439, HERE, c.as_ptr(), mode, 0)) };
+    fs::write("may", "x").unwrap();
+    for mode in [0o644, 0o755, 0] {
+        fs::set_permissions("may", fs::Permissions::from_mode(mode)).unwrap();
+        println!("{mode:o}: there {:?}, run {:?}", may("may", 0), may("may", 1));
+    }
+    fs::set_permissions("may", fs::Permissions::from_mode(0o644)).unwrap();
+    println!("read and write: {:?}, and run: {:?}", may("may", 6), may("may", 7));
+    println!("a folder: {:?}, a device: {:?}", may(".", 7), may("/dev/null", 1));
+    println!("not there: {:?}, no such question: {:?} {:?}", may("none", 1), may("may", 8), may("may", 1 << 31));
+    std::os::unix::fs::symlink("may", "mayl").unwrap();
+    let (c, f, empty) = (CString::new("mayl").unwrap(), fs::File::open("may").unwrap(), CString::new("").unwrap());
+    let ask = |flags: u64| call!(439, HERE, c.as_ptr(), 1, flags);
+    println!("a link: {}, itself: {}, as who runs it: {}, strange flags: {} {}", ask(0), ask(0x100), ask(0x200), ask(1), ask(0x400));
+    println!("an open file: {} {}, without the flag: {}", call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 1, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
@@ -179,4 +221,6 @@ fn main() {
     room();
     listing();
     times();
+    links();
+    access();
 }

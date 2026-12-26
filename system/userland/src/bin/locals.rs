@@ -29,8 +29,9 @@ fn address(name: &str) -> ([u8; 112], usize) {
 }
 fn text(a: &[u8], len: u32) -> String {
     let b = &a[2..(len as usize).clamp(2, a.len())];
-    format!("{len} {:?}", String::from_utf8_lossy(if b.first() == Some(&0) { b } else { b.split(|c| *c == 0).next().unwrap() }))
+    format!("{len} {:?}", String::from_utf8_lossy(if b.first() == Some(&0) { b } else { b.split(|c| *c == 0).next().unwrap() }).replace(&number(), " (number)"))
 }
+fn number() -> String { format!("{:010}", std::process::id()) }
 fn socket(kind: u64) -> i64 { call!(41, 1, kind, 0) }
 fn pair(kind: u64) -> (i64, i64) { let mut p = [0i32; 2]; let r = call!(53, 1, kind, 0, p.as_mut_ptr()); assert_eq!(r, 0); (p[0] as i64, p[1] as i64) }
 fn bind(s: i64, name: &str) -> i64 { let (a, n) = address(name); call!(49, s, a.as_ptr(), n) }
@@ -84,12 +85,14 @@ fn streams() {
     println!("still full: {last}");
     let (waited, r) = waits(|| client(STREAM, "a"), move || close(l));
     println!("the listener closed: {waited} {r}, its name: {}, taken: {}", client(STREAM, "a"), bind(socket(STREAM), "a"));
-    let l = server(STREAM, "@without a file", 5);
-    let c = client(STREAM, "@without a file");
-    println!("a name without a file: {} {} {}, twice: {}", name(l, false), name(c, true), accept(l) > 0, bind(socket(STREAM), "@without a file"));
-    let c = client(STREAM, "@without a file");
+    // The whole computer shares these names, and this program may be running more than once.
+    let nowhere = format!("@without a file{}", number());
+    let l = server(STREAM, &nowhere, 5);
+    let c = client(STREAM, &nowhere);
+    println!("a name without a file: {} {} {}, twice: {}", name(l, false), name(c, true), accept(l) > 0, bind(socket(STREAM), &nowhere));
+    let c = client(STREAM, &nowhere);
     close(l);
-    println!("closed before it was accepted: {} {} {}, gone: {}", poll(c), get(c, 1), get(c, 1), client(STREAM, "@without a file"));
+    println!("closed before it was accepted: {} {} {}, gone: {}", poll(c), get(c, 1), get(c, 1), client(STREAM, &nowhere));
     let s = socket(STREAM);
     let short = [1u8, 0];
     println!("a name of its own: {} {}", call!(49, s, short.as_ptr(), 2), name(s, false).len());

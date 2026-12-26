@@ -338,7 +338,7 @@ fn attack() {
     // Sockets inside themselves, inside each other, and in a row that is longer than the kernel's stack.
     assert_eq!(pass(x, &[y]), -109);
     let ((a, b), (c, d)) = (pair(1), pair(1));
-    assert_eq!((pass(a, &[d]), pass(c, &[b]), pass(x, &[b])), (1, -109, -109));
+    assert_eq!((pass(a, &[d]), pass(c, &[b]), pass(x, &[b]), pass(c, &[x])), (1, -109, -109, -109));
     let l = call!(41, 1, 1, 0);
     let at = *b"\x01\0\0a row";
     assert!(call!(49, l, at.as_ptr(), 8) == 0 && call!(50, l, 5) == 0);

@@ -48,7 +48,8 @@ unsafe fn open(name: &str, mode: &str) -> usize {
     }
 }
 thread_local! { static ERRNO: std::cell::UnsafeCell<i32> = const { std::cell::UnsafeCell::new(0) }; }
-fn set_errno(e: i32) { ERRNO.with(|p| unsafe { *p.get() = e }) }
+/// The two systems number the first 34 errors alike. Of the others only these ever come from Linux here.
+fn set_errno(e: i32) { let e = match e { 35 => 36, 36 => 38, 37 => 39, 38 => 40, 39 => 41, 84 => 42, e => e }; ERRNO.with(|p| unsafe { *p.get() = e }) }
 
 static ATEXIT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 fn at_exit() { loop { let f = ATEXIT.lock().unwrap().pop(); match f { Some(f) => { let f: extern "win64" fn() = unsafe { std::mem::transmute(f) }; f(); } None => break } } }
@@ -125,7 +126,7 @@ unsafe fn about(m: std::io::Result<std::fs::Metadata>, p: usize) -> i32 {
 unsafe fn found(h: usize, w: usize, p: usize) {
     unsafe {
         let t = |o: usize| rd::<u64>(w + o) as i64 / 10_000_000 - 11_644_473_600;
-        (wr(p, rd::<u32>(w)), wr(p + 8, t(4)), wr(p + 16, t(12)), wr(p + 24, t(20)), wr(p + 32, rd::<u32>(w + 32)));
+        (wr(p, rd::<u32>(w) & !0x80), wr(p + 8, t(4)), wr(p + 16, t(12)), wr(p + 24, t(20)), wr(p + 32, rd::<u32>(w + 32)));
         std::ptr::copy_nonoverlapping((w + 44) as *const u8, (p + 36) as *mut u8, 260);
     }
 }
@@ -270,7 +271,7 @@ api! {
     _strlwr(s: *mut u8) -> *mut u8 { std::slice::from_raw_parts_mut(s, alen(s)).make_ascii_lowercase(); s }
     _strupr(s: *mut u8) -> *mut u8 { std::slice::from_raw_parts_mut(s, alen(s)).make_ascii_uppercase(); s }
     strerror_s(b: *mut u8, n: usize, e: i32) -> i32 { if b.is_null() || n == 0 { return 22; } fit(&astr(strerror(e) as A), b, n); 0 }
-    strerror(n: i32) -> usize { let s = std::io::Error::from_raw_os_error(n).to_string(); SCRATCH.with(|p| { fit(s.split(" (os").next().unwrap(), *p as _, 256); *p }) }
+    strerror(n: i32) -> usize { let n = match n { 36 => 35, 38 => 36, 39 => 37, 40 => 38, 41 => 39, 42 => 84, n => n }; let s = std::io::Error::from_raw_os_error(n).to_string(); SCRATCH.with(|p| { fit(s.split(" (os").next().unwrap(), *p as _, 256); *p }) }
     toupper(c: i32) -> i32 { if (97..=122).contains(&c) { c - 32 } else { c } }
     tolower(c: i32) -> i32 { if (65..=90).contains(&c) { c + 32 } else { c } }
     towupper(c: u16) -> u16 { char::from_u32(c as u32).and_then(|c| c.to_uppercase().next()).map_or(c, |c| c as u32 as u16) }
@@ -505,7 +506,17 @@ api! {
     ___mb_cur_max_func() -> i32 { 1 }
     mbstowcs_s(got: *mut usize, d: *mut u16, room: usize, s: A, n: usize) -> i32 { checked(got, d, room, wide(&astr(s)), n) }
     wcstombs_s(got: *mut usize, d: *mut u8, room: usize, s: W, n: usize) -> i32 { checked(got, d, room, userland::cstr(&wstr(s)), n) }
-    mbrtowc(d: *mut u16, s: A, n: usize, state: usize) -> usize { if s.is_null() { return 0; } match one_char(s, n) { Ok((k, c)) => { give(d, u16::try_from(c as u32).unwrap_or(0xFFFD)); if c == '\0' { 0 } else { k } } Err(e) => { if e == usize::MAX { set_errno(42); } e } } }
+    mbrtowc(d: *mut u16, s: A, n: usize, state: usize) -> usize {
+        // The state holds the first bytes of a character that wasn't all there the last time: how many, and which.
+        let (mut b, had) = if state == 0 { ([0u8; 8], 0) } else { ([0; 8], (rd::<u32>(state + 4) as usize).min(3)) };
+        if s.is_null() { if state != 0 { wr(state, 0u64); } return 0; }
+        if had > 0 { b[..had].copy_from_slice(&rd::<[u8; 4]>(state)[..had]); }
+        let k = n.min(4);
+        std::ptr::copy_nonoverlapping(s, b.as_mut_ptr().add(had), k);
+        let r = one_char(b.as_ptr(), had + k);
+        if state != 0 { if r == Err(usize::MAX - 1) { (wr(state, rd::<u32>(b.as_ptr() as usize)), wr(state + 4, (had + k) as u32)); } else { wr(state, 0u64); } }
+        match r { Ok((k, c)) => { give(d, u16::try_from(c as u32).unwrap_or(0xFFFD)); if c == '\0' { 0 } else { k - had } } Err(e) => { if e == usize::MAX { set_errno(42); } e } }
+    }
     mbrlen(s: A, n: usize, state: usize) -> usize { mbrtowc(std::ptr::null_mut(), s, n, state) }
     wcrtomb(d: *mut u8, c: u16, state: usize) -> usize { if d.is_null() { return 1; } match char::from_u32(c as u32) { Some(c) => { let mut b = [0; 4]; let t = c.encode_utf8(&mut b); std::ptr::copy_nonoverlapping(t.as_ptr(), d, t.len()); t.len() } None => { set_errno(42); usize::MAX } } }
     mbstowcs(d: *mut u16, s: A, n: usize) -> usize { let w = wide(&astr(s)); if d.is_null() { return w.len() - 1; } let k = w.len().min(n); std::ptr::copy_nonoverlapping(w.as_ptr(), d, k); k.min(w.len() - 1) }

@@ -1,7 +1,7 @@
 //! Windows sockets, from Microsoft's Winsock reference. Each function calls the Linux one, with the numbers
 //! that differ between the two translated. IPv4 only, like AXIOM itself.
 use crate::{api, base::*, kernel::{self, Obj}};
-use std::{cell::Cell, net::{Ipv4Addr, Ipv6Addr}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}, time::Duration};
+use std::{cell::Cell, collections::HashMap, net::{Ipv4Addr, Ipv6Addr}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}, time::Duration};
 use userland::syscall;
 
 type S = usize;
@@ -14,6 +14,8 @@ pub const NUMBERS: &[(u32, &str)] = &[(1, "accept"), (2, "bind"), (3, "closesock
     (11, "inet_addr"), (12, "inet_ntoa"), (13, "listen"), (14, "ntohl"), (15, "ntohs"), (16, "recv"), (17, "recvfrom"), (18, "select"), (19, "send"), (20, "sendto"), (21, "setsockopt"), (22, "shutdown"), (23, "socket"),
     (51, "gethostbyaddr"), (52, "gethostbyname"), (53, "getprotobyname"), (54, "getprotobynumber"), (55, "getservbyname"), (56, "getservbyport"), (57, "gethostname"),
     (111, "WSAGetLastError"), (112, "WSASetLastError"), (115, "WSAStartup"), (116, "WSACleanup"), (151, "__WSAFDIsSet")];
+/// The older library, wsock32, has these three in another order.
+pub const OLDER: &[(u32, &str)] = &[(10, "inet_addr"), (11, "inet_ntoa"), (12, "ioctlsocket")];
 
 // ---- handles and errors ----
 /// A socket's handle holds its Linux file number, far away from the numbers other handles have.
@@ -21,7 +23,7 @@ fn handle(fd: i64) -> S { 0x100_0000 | (fd as usize) << 2 }
 fn fd(s: S) -> Result<u64, i32> { if s >> 24 == 1 && s & 3 == 0 { Ok((s as u64 & 0xFF_FFFF) >> 2) } else { Err(9) } }
 fn windows(e: i32) -> u32 {
     match e { 4 => 10004, 9 | 88 => 10038, 13 | 1 => 10013, 14 => 10014, 22 => 10022, 24 | 23 => 10024, 11 | 115 => 10035, 114 => 10037, 89 => 10039, 90 => 10040, 91 => 10041, 92 => 10042, 93 => 10043, 94 => 10044, 95 => 10045, 97 => 10047,
-        98 => 10048, 99 => 10049, 100 => 10050, 101 => 10051, 103 => 10053, 104 => 10054, 32 => 10053, 105 | 12 => 10055, 106 => 10056, 107 => 10057, 110 => 10060, 111 => 10061, 113 => 10065, _ => 10022 }
+        98 => 10048, 99 => 10049, 100 => 10050, 101 => 10051, 103 => 10053, 104 => 10054, 32 => 10053, 105 | 12 => 10055, 106 => 10056, 107 => 10057, 108 => 10058, 110 => 10060, 111 => 10061, 113 => 10065, _ => 10022 }
 }
 fn call(n: u64, a: [u64; 6]) -> Result<i64, i32> { let r = syscall(n, a); if r < 0 { Err(-r as i32) } else { Ok(r) } }
 /// The answer a program gets: what worked, or -1 with the error kept for `WSAGetLastError`.
@@ -31,40 +33,135 @@ fn socket_of(r: Result<i64, i32>) -> S { match r { Ok(n) => handle(n), Err(e) =>
 fn option(f: u64, level: u64, what: u64) -> Result<u32, i32> { let (mut v, mut n) = (0u32, 4u32); call(55, [f, level, what, &raw mut v as u64, &raw mut n as u64, 0]).map(|_| v) }
 fn set(f: u64, level: u64, what: u64, v: &[u32]) -> Result<i64, i32> { call(54, [f, level, what, v.as_ptr() as u64, v.len() as u64 * 4, 0]) }
 fn later(f: u64, on: bool) -> Result<i64, i32> { let v = on as u32; call(16, [f, 0x5421, &raw const v as u64, 0, 0, 0]) }
+
+/// What Linux forgets or never knew about a socket. It tells of an error once, and Windows goes on telling.
+/// `joined`: it was connected at some time. `failed`: it couldn't be, and the program hasn't tried again; `why` is
+/// for the program to ask, once. `lost`: how a connection that was there ended. `reuse`: what the program wished.
+/// `busy`: how many threads wait in it.
+#[derive(Clone, Copy, Default)]
+struct Known { id: u64, stream: bool, joined: bool, failed: bool, why: u32, lost: u32, mute: bool, deaf: bool, reuse: bool, busy: u32 }
+static KNOWN: Mutex<(u64, Option<HashMap<S, Known>>)> = Mutex::new((0, None));
+fn remember(r: Result<i64, i32>, k: Known) -> S {
+    let s = socket_of(r);
+    if s != BAD { let mut l = KNOWN.lock().unwrap(); l.0 += 1; let id = l.0; l.1.get_or_insert_default().insert(s, Known { id, ..k }); }
+    s
+}
+fn change<T>(s: S, f: impl FnOnce(&mut Known) -> T) -> Option<T> { KNOWN.lock().unwrap().1.as_mut()?.get_mut(&s).map(f) }
+fn about(s: S) -> Known { change(s, |k| *k).unwrap_or_default() }
+/// Whether it is or was connected.
+fn joined(s: S, f: u64) -> bool {
+    let k = about(s);
+    if !k.joined && k.stream && !k.failed && call(52, [f, [0u64; 2].as_mut_ptr() as u64, [16u32].as_mut_ptr() as u64, 0, 0, 0]).is_ok() { change(s, |k| k.joined = true); return true; }
+    k.joined
+}
+/// Keeps an error that Linux won't tell again. Only a connection that was there can be cut off.
+fn note(s: S, f: u64, e: i32) {
+    let was = joined(s, f) || e == 104;
+    change(s, |k| if was { (k.joined, k.lost) = (true, e as u32) } else if !k.failed { (k.failed, k.why) = (true, e as u32) });
+}
+fn trouble(s: S, f: u64) { if about(s).stream && let Ok(e @ 1..) = option(f, 1, 4) { note(s, f, e as i32); } }
+/// A call that may wait. Closing the socket meanwhile ends it.
+fn waiting(s: S, f: impl FnOnce() -> Result<i64, i32>) -> Result<i64, i32> {
+    let id = change(s, |k| { k.busy += 1; k.id });
+    let r = f();
+    let there = change(s, |k| if Some(k.id) == id { k.busy -= 1; true } else { false }) == Some(true);
+    if id.is_some() && !there && r.is_ok_and(|n| n > 0) == false { Err(4) } else { r }
+}
+fn waits(f: u64) -> bool { call(72, [f, 3, 0, 0, 0, 0]).is_ok_and(|m| m & 0x800 == 0) }
 fn make(family: i32, kind: i32, protocol: i32) -> S {
     let family = match family { 0 | 2 => 2, 23 => 10, _ => 99 };
     let kind = match (kind, protocol) { (0, 17) => 2, (0, _) => 1, (k, _) => k };
-    socket_of(call(41, [family, kind as u64 | 0x80000, protocol as u64, 0, 0, 0]))
+    remember(call(41, [family, kind as u64 | 0x80000, protocol as u64, 0, 0, 0]), Known { stream: kind == 1, ..Known::default() })
 }
-/// Windows hands the listener's way of waiting on to what it accepts. Linux doesn't.
+/// Windows hands the listener's way of waiting and its event on to what it accepts. Linux doesn't.
 fn take_in(s: S, a: usize, n: *mut i32) -> S {
-    let r = fd(s).and_then(|f| {
-        let c = call(288, [f, a as u64, n as u64, 0x80000, 0, 0]);
+    let mut slow = true;
+    let r = fd(s).and_then(|f| waiting(s, || {
+        slow = waits(f);
+        // To Linux the time limit for receiving is one for this as well.
+        let c = loop { match call(288, [f, a as u64, n as u64, 0x80000, 0, 0]) { Err(11) if slow => {} r => break r } };
         again(s, ACCEPT);
-        if call(72, [f, 3, 0, 0, 0, 0])? & 0x800 != 0 && let Ok(c) = c { later(c as u64, true)?; }
+        if !slow && let Ok(c) = c { later(c as u64, true)?; }
         c
-    });
-    socket_of(r)
+    }));
+    let c = remember(r, Known { stream: true, joined: true, ..Known::default() });
+    let mut l = WATCHES.lock().unwrap();
+    if c != BAD && let Some((event, mask)) = l.iter().find(|w| w.s == s).map(|w| (w.event.clone(), w.mask)) { l.push(Watch { s: c, event, mask, armed: mask & !(CONNECT | ACCEPT), news: 0, errors: [0; 10] }); }
+    c
+}
+fn join(s: S, a: usize, n: i32) -> Result<i64, i32> {
+    let (f, k) = (fd(s)?, about(s));
+    if k.stream && n >= 16 { let (family, port, ip): (u16, u16, u32) = unsafe { (rd(a), rd(a + 2), rd(a + 4)) }; if family == 2 && (port == 0 || ip == 0) { return Err(99); } }
+    let go = || call(42, [f, a as u64, n as u64, 0, 0, 0]);
+    // The first call after a failure only clears it away.
+    if k.failed { let _ = go(); change(s, |k| (k.failed, k.why) = (false, 0)); }
+    if !k.joined { again(s, CONNECT | WRITE); }
+    // To Linux the time limit for sending is one for this as well.
+    let r = waiting(s, || loop { match go() { Err(115) if waits(f) => {} r => break r } });
+    if r.is_ok() { change(s, |k| k.joined = k.stream); }
+    r
+}
+/// Old connections of a server don't keep its port from it, but a socket that is there does. On Linux a socket has to
+/// say so while it takes the port, and while it listens, for the connections that come from it.
+fn take_place(s: S, a: usize, n: i32) -> Result<i64, i32> {
+    let (f, k) = (fd(s)?, about(s));
+    if k.stream { set(f, 1, 2, &[1])?; }
+    let r = call(49, [f, a as u64, n as u64, 0, 0, 0]);
+    if k.stream && !k.reuse { set(f, 1, 2, &[0])?; }
+    r
+}
+fn close(s: S) -> Result<i64, i32> {
+    let f = fd(s)?;
+    option(f, 1, 3)?;
+    WATCHES.lock().unwrap().retain(|w| w.s != s);
+    let k = KNOWN.lock().unwrap().1.as_mut().and_then(|l| l.remove(&s));
+    // Linux would let the others wait on.
+    if k.is_some_and(|k| k.busy > 0) { let _ = call(48, [f, 2, 0, 0, 0, 0]); }
+    call(3, [f, 0, 0, 0, 0, 0])
 }
 
 // ---- sending and receiving ----
 fn message_flags(f: i32) -> u64 { (f & 7) as u64 | if f & 8 != 0 { 0x100 } else { 0 } }
 /// Linux says the same when the time is over as when a socket never waits. Windows doesn't.
-fn slow(f: u64) -> i32 { if call(72, [f, 3, 0, 0, 0, 0]).is_ok_and(|m| m & 0x800 == 0) { 110 } else { 11 } }
+fn slow(f: u64) -> i32 { if waits(f) { 110 } else { 11 } }
 /// `v` is a list of lengths and addresses, as Windows has them.
 fn pieces(v: usize, n: u32) -> Vec<[usize; 2]> { (0..n as usize).map(|i| unsafe { [rd::<usize>(v + i * 16 + 8), rd::<u32>(v + i * 16) as usize] }).collect() }
 fn put(s: S, v: &[[usize; 2]], flags: i32, to: usize, len: i32) -> Result<i64, i32> {
     let h = [to as u64, if to == 0 { 0 } else { len as u32 as u64 }, v.as_ptr() as u64, v.len() as u64, 0, 0, 0];
-    let r = call(46, [fd(s)?, h.as_ptr() as u64, message_flags(flags) | 0x4000, 0, 0, 0]);
-    if r == Err(11) { again(s, WRITE); return Err(slow(fd(s)?)); }
-    r
+    let (f, k) = (fd(s)?, about(s));
+    if v.iter().any(|p| p[1] > i32::MAX as usize) { return Err(14); }
+    if k.mute { return Err(108); }
+    let r = waiting(s, || call(46, [f, h.as_ptr() as u64, message_flags(flags) | 0x4000, 0, 0, 0]));
+    match r {
+        Err(e @ (4 | 14)) => Err(e),
+        Err(11) => { again(s, WRITE); Err(slow(f)) }
+        Err(89) if to == 0 => Err(107),
+        Ok(0) if k.stream && !joined(s, f) => Err(107),
+        Err(e) if k.stream => {
+            if e != 32 { note(s, f, e); }
+            Err(if !joined(s, f) { 107 } else { match about(s).lost { 0 => e, e => e as i32 } })
+        }
+        r => r,
+    }
 }
 fn get(s: S, v: &[[usize; 2]], flags: i32, from: usize, len: *mut i32) -> Result<i64, i32> {
     let room = if from == 0 || len.is_null() { 0 } else { unsafe { rd::<u32>(len as usize) as u64 } };
     let mut h = [if room == 0 { 0 } else { from as u64 }, room, v.as_ptr() as u64, v.len() as u64, 0, 0, 0];
-    let r = call(47, [fd(s)?, h.as_mut_ptr() as u64, message_flags(flags), 0, 0, 0]);
+    let (f, k) = (fd(s)?, about(s));
+    if v.iter().any(|p| p[1] > i32::MAX as usize) { return Err(14); }
+    if k.deaf { return Err(108); }
+    let r = waiting(s, || call(47, [f, h.as_mut_ptr() as u64, message_flags(flags), 0, 0, 0]));
     again(s, READ);
-    let n = match r { Err(111) => return Err(104), Err(11) => return Err(slow(fd(s)?)), r => r? }; // 104 is Windows' word for a message nobody took
+    let n = match r {
+        Err(11) => return Err(slow(f)),
+        Err(e @ (4 | 14 | 107)) => return Err(e),
+        Err(e) if k.stream => { note(s, f, e); return Err(if joined(s, f) { e } else { 107 }) }
+        // Windows' word for a message nobody took.
+        Err(111) => return Err(104),
+        // Linux says once what happened, and after that only that it is over.
+        Ok(0) if k.stream && v.iter().any(|p| p[1] > 0) => match about(s) { Known { lost: e @ 1.., .. } => return Err(e as i32), Known { failed: true, .. } => return Err(107), _ => 0 },
+        r => r?,
+    };
     if room > 0 && h[1] as u32 != 0 { unsafe { give(len, h[1] as u32 as i32) } }
     // A message that was cut short is an error here, though the first part of it has arrived.
     if h[6] & 0x20 != 0 { Err(90) } else { Ok(n) }
@@ -90,8 +187,9 @@ fn choose(sets: [usize; 3], t: *const [i32; 2]) -> Result<i64, i32> {
             let r = v[at][1] >> 16;
             at += 1;
             if r & 0x20 != 0 { return Err(9); }
-            // A connection that couldn't be made is a failure and not a way to write.
-            let failed = broken(*s, false) != 0 || r & 8 != 0 && call(52, [fd(*s)?, [0u64; 2].as_mut_ptr() as u64, [16u32].as_mut_ptr() as u64, 0, 0, 0]).is_err();
+            // A connection that couldn't be made is a failure and not a way to write. One that was cut off can be read, to learn that.
+            if r & 8 != 0 { trouble(*s, fd(*s)?); } else if r & 4 != 0 { joined(*s, fd(*s)?); }
+            let failed = about(*s).failed;
             if match k { 0 => r & 0x19 != 0 && !failed, 1 => r & 0x1C != 0 && !failed, _ => failed || r & 2 != 0 } { ready.push(*s); }
         }
         n += ready.len() as i64;
@@ -105,10 +203,6 @@ struct Watch { s: S, event: Arc<Obj>, mask: u32, armed: u32, news: u32, errors: 
 static WATCHES: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
 /// The program did something after which this may be told once more.
 fn again(s: S, what: u32) { for w in WATCHES.lock().unwrap().iter_mut().filter(|w| w.s == s) { w.armed |= what & w.mask; } }
-/// Finding out that a connection failed takes the error from the socket, but the program may still ask for it,
-/// even when its event is gone by then.
-static BROKEN: Mutex<Vec<(S, u32)>> = Mutex::new(Vec::new());
-fn broken(s: S, take: bool) -> u32 { let mut l = BROKEN.lock().unwrap(); let Some(i) = l.iter().position(|b| b.0 == s) else { return 0 }; if take { l.remove(i).1 } else { l[i].1 } }
 /// Whether any of these is an event that belongs to a socket.
 pub fn watched(o: &[Arc<Obj>]) -> bool { WATCHES.lock().unwrap().iter().any(|w| o.iter().any(|o| Arc::ptr_eq(o, &w.event))) }
 fn wants(w: &Watch) -> u32 { (w.armed & (READ | ACCEPT | CLOSE) != 0) as u32 | (w.armed & (WRITE | CONNECT) != 0) as u32 * 4 }
@@ -123,15 +217,17 @@ pub fn look() -> bool {
         let peek = || call(45, [f, [0u8].as_mut_ptr() as u64, 1, 0x42, 0, 0]);
         // To Linux, one that never began to connect looks like one that is over.
         if r & 0x18 == 0x10 && peek() == Err(107) { continue; }
-        if r & 0x1C != 0 && w.armed & CONNECT != 0 {
-            let e = option(f, 1, 4).unwrap_or(0);
-            new.push((CONNECT, if e == 0 { 0 } else { windows(e as i32) }));
-            if e != 0 { w.armed &= CONNECT; BROKEN.lock().unwrap().push((w.s, e)); }
-        }
+        if r & 8 != 0 { trouble(w.s, f); }
+        let k = about(w.s);
+        // Nothing else can happen to one that couldn't be connected.
+        if k.failed { w.armed &= CONNECT; }
+        if r & 0x1C != 0 && w.armed & CONNECT != 0 { if !k.failed { joined(w.s, f); } new.push((CONNECT, if k.failed { windows(k.why as i32) } else { 0 })); }
         if r & 4 != 0 { new.push((WRITE, 0)); }
         if r & 0x19 != 0 {
             if option(f, 1, 30) == Ok(1) { new.push((ACCEPT, 0)); }
-            else { new.push(match peek() { Ok(0) if option(f, 1, 3) == Ok(1) => (CLOSE, 0), Ok(_) => (READ, 0), Err(11) => continue, Err(e) => (CLOSE, windows(e)) }); }
+            // Looking at a message would take the error that is meant for the program.
+            else if !k.stream { new.push((READ, 0)); }
+            else { new.push(match peek() { Ok(0) => (CLOSE, match about(w.s).lost { 0 => 0, e => windows(e as i32) }), Ok(_) => (READ, 0), Err(11) => continue, Err(e) => { note(w.s, f, e); (CLOSE, windows(e)) } }); }
         }
         for (bit, e) in new { if w.armed & bit != 0 { any = true; w.armed &= !bit; w.news |= bit; w.errors[bit.trailing_zeros() as usize] = e; if let Obj::Event { on, .. } = &*w.event { on.store(true, SeqCst); } } }
     }
@@ -147,7 +243,7 @@ fn select_events(s: S, event: usize, mask: u32) -> Result<i64, i32> {
     let f = fd(s)?;
     let o = if mask != 0 { Some(kernel::obj(event).filter(|o| matches!(**o, Obj::Event { .. })).ok_or(22)?) } else { None };
     later(f, true)?;
-    let joined = call(52, [f, [0u64; 2].as_mut_ptr() as u64, [16u32].as_mut_ptr() as u64, 0, 0, 0]).is_ok();
+    let joined = joined(s, f) || !about(s).stream && call(52, [f, [0u64; 2].as_mut_ptr() as u64, [16u32].as_mut_ptr() as u64, 0, 0, 0]).is_ok();
     let mut l = WATCHES.lock().unwrap();
     l.retain(|w| w.s != s);
     if let Some(event) = o { l.push(Watch { s, event, mask, armed: if joined { mask & !CONNECT } else { mask }, news: 0, errors: [0; 10] }); }
@@ -204,13 +300,13 @@ fn service(fits: impl Fn(&[&str], &str, &str) -> bool) -> Option<(String, u16, S
     let (n, p) = w[1].split_once('/')?;
     Some((w[0].clone(), n.parse().ok()?, p.into()))
 }
-thread_local! { static ANSWER: Cell<usize> = const { Cell::new(0) }; }
-/// The old functions answer with memory that stays until the thread asks the next time: a name, no other names,
-/// and what `f` adds behind. The first 64 bytes are for the answer itself.
-fn old(name: &str, f: impl FnOnce(usize)) -> usize {
+thread_local! { static ANSWERS: [Cell<usize>; 4] = const { [const { Cell::new(0) }; 4] }; }
+/// The old functions answer with memory that stays until the thread asks for the same `kind` of thing the next
+/// time: a name, no other names, and what `f` adds behind. The first 64 bytes are for the answer itself.
+fn old(kind: usize, name: &str, f: impl FnOnce(usize)) -> usize {
     let b = name.as_bytes();
     let b = &b[..b.len().min(400)];
-    let m = ANSWER.with(|a| { if a.get() == 0 { a.set(unsafe { libc::calloc(1, 1024) } as usize); } a.get() });
+    let m = ANSWERS.with(|a| { let a = &a[kind]; if a.get() == 0 { a.set(unsafe { libc::calloc(1, 1024) } as usize); } a.get() });
     unsafe {
         std::ptr::write_bytes(m as *mut u8, 0, 1024);
         std::ptr::copy_nonoverlapping(b.as_ptr(), (m + 512) as *mut u8, b.len());
@@ -221,13 +317,13 @@ fn old(name: &str, f: impl FnOnce(usize)) -> usize {
 }
 fn missed() -> usize { set_error(11001); 0 }
 fn host(name: &str, list: &[[u8; 4]]) -> usize {
-    old(name, |m| unsafe {
+    old(0, name, |m| unsafe {
         (wr(m + 16, [2u16, 4]), wr(m + 24, m + 72));
         for (i, a) in list.iter().take(16).enumerate() { (wr(m + 72 + i * 8, m + 256 + i * 4), wr(m + 256 + i * 4, *a)); }
     })
 }
-fn known_protocol(name: &str, n: i32) -> usize { let e = entry("/etc/protocols", |w| w[0].eq_ignore_ascii_case(name) || w[1].parse() == Ok(n)); match e { Some(w) => old(&w[0], |m| unsafe { wr(m + 16, w[1].parse::<u16>().unwrap_or(0)) }), None => { set_error(11004); 0 } } }
-fn known_service(s: Option<(String, u16, String)>) -> usize { match s { Some((n, port, p)) => old(&n, |m| unsafe { (wr(m + 16, m + 960), wr(m + 24, port.to_be())); std::ptr::copy_nonoverlapping(p.as_ptr(), (m + 960) as *mut u8, p.len().min(60)); }), None => { set_error(11004); 0 } } }
+fn known_protocol(name: &str, n: i32) -> usize { let e = entry("/etc/protocols", |w| w[0].eq_ignore_ascii_case(name) || w[1].parse() == Ok(n)); match e { Some(w) => old(1, &w[0], |m| unsafe { wr(m + 16, w[1].parse::<u16>().unwrap_or(0)) }), None => { set_error(11004); 0 } } }
+fn known_service(s: Option<(String, u16, String)>) -> usize { match s { Some((n, port, p)) => old(2, &n, |m| unsafe { (wr(m + 16, m + 960), wr(m + 24, port.to_be())); std::ptr::copy_nonoverlapping(p.as_ptr(), (m + 960) as *mut u8, p.len().min(60)); }), None => { set_error(11004); 0 } } }
 fn text_of(family: i32, a: usize) -> Option<String> { unsafe { match family { 2 => Some(Ipv4Addr::from(rd::<[u8; 4]>(a)).to_string()), 23 => Some(Ipv6Addr::from(rd::<[u8; 16]>(a)).to_string()), _ => { set_error(10047); None } } } }
 fn read_address(family: i32, s: &str, out: usize) -> i32 {
     unsafe { match family {
@@ -269,7 +365,7 @@ fn set_option(s: S, level: i32, what: i32, p: usize, len: i32) -> Result<i64, i3
     match to {
         (1, 13) => set(f, 1, 13, &[v & 0xFFFF, v >> 16]),
         (1, 20 | 21) => { let t = [v as u64 / 1000, v as u64 % 1000 * 1000]; call(54, [f, 1, to.1, t.as_ptr() as u64, 16, 0]) }
-        // On Linux this would also let others in after the program ended, which Windows always does.
+        (1, 2) => { change(s, |k| k.reuse = v != 0); set(f, 1, 2, &[v]) }
         (l, w) => set(f, l, w, &[v]),
     }
 }
@@ -280,7 +376,11 @@ fn get_option(s: S, level: i32, what: i32, p: usize, len: *mut i32) -> Result<i6
     let v = match from {
         (1, 13) => { let (mut v, mut n) = ([0u32; 2], 8u32); call(55, [f, 1, 13, v.as_mut_ptr() as u64, &raw mut n as u64, 0])?; v[0] | v[1].min(0xFFFF) << 16 }
         (1, 20 | 21) => { let (mut t, mut n) = ([0u64; 2], 16u32); call(55, [f, 1, from.1, t.as_mut_ptr() as u64, &raw mut n as u64, 0])?; (t[0] * 1000 + t[1] / 1000) as u32 }
-        (1, 4) => match option(f, 1, 4)?.max(broken(s, true)) { 0 => 0, e => windows(e as i32) },
+        (1, 2) => about(s).reuse as u32,
+        (1, 4) => {
+            let e = if about(s).stream { trouble(s, f); change(s, |k| if k.lost != 0 { k.lost } else { std::mem::take(&mut k.why) }).unwrap_or(0) } else { option(f, 1, 4)? };
+            if e == 0 { 0 } else { windows(e as i32) }
+        }
         (l, w) => option(f, l, w)?,
     };
     unsafe {
@@ -319,14 +419,14 @@ api! {
     socket(a: i32, t: i32, p: i32) -> usize { make(a, t, p) }
     WSASocketW(a: i32, t: i32, p: i32, i: usize, g: u32, f: u32) -> usize { if i != 0 { set_error(10045); return BAD; } make(a, t, p) }
     WSASocketA(a: i32, t: i32, p: i32, i: usize, g: u32, f: u32) -> usize { WSASocketW(a, t, p, i, g, f) }
-    closesocket(s: S) -> i32 { broken(s, true); WATCHES.lock().unwrap().retain(|w| w.s != s); zero(fd(s).and_then(|f| { option(f, 1, 3)?; call(3, [f, 0, 0, 0, 0, 0]) })) }
-    bind(s: S, a: usize, n: i32) -> i32 { zero(fd(s).and_then(|f| call(49, [f, a as u64, n as u64, 0, 0, 0]))) }
-    listen(s: S, n: i32) -> i32 { zero(fd(s).and_then(|f| call(50, [f, n as u64, 0, 0, 0, 0]))) }
+    closesocket(s: S) -> i32 { zero(close(s)) }
+    bind(s: S, a: usize, n: i32) -> i32 { zero(take_place(s, a, n)) }
+    listen(s: S, n: i32) -> i32 { zero(fd(s).and_then(|f| { set(f, 1, 2, &[1])?; call(50, [f, n as u64, 0, 0, 0, 0]) })) }
     accept(s: S, a: usize, n: *mut i32) -> usize { take_in(s, a, n) }
     WSAAccept(s: S, a: usize, n: *mut i32, f: usize, d: usize) -> usize { if f != 0 { set_error(10045); return BAD; } take_in(s, a, n) }
-    connect(s: S, a: usize, n: i32) -> i32 { broken(s, true); again(s, CONNECT | WRITE); zero(fd(s).and_then(|f| call(42, [f, a as u64, n as u64, 0, 0, 0]))) }
+    connect(s: S, a: usize, n: i32) -> i32 { zero(join(s, a, n)) }
     WSAConnect(s: S, a: usize, n: i32, i: usize, o: usize, q: usize, g: usize) -> i32 { connect(s, a, n) }
-    shutdown(s: S, how: i32) -> i32 { zero(fd(s).and_then(|f| call(48, [f, how as u64, 0, 0, 0, 0]))) }
+    shutdown(s: S, how: i32) -> i32 { zero(fd(s).and_then(|f| call(48, [f, how as u64, 0, 0, 0, 0])).inspect(|_| { change(s, |k| { k.deaf |= how != 1; k.mute |= how != 0; }); })) }
     getsockname(s: S, a: usize, n: usize) -> i32 {
         // Windows has no name to tell before there is one.
         let r = zero(fd(s).and_then(|f| call(51, [f, a as u64, n as u64, 0, 0, 0])));
@@ -361,6 +461,7 @@ api! {
     select(n: i32, r: usize, w: usize, e: usize, t: *const [i32; 2]) -> i32 { done(choose([r, w, e], t)) }
     __WSAFDIsSet(s: S, p: usize) -> i32 { (0..rd::<u32>(p) as usize).any(|i| rd::<S>(p + 8 + i * 8) == s) as i32 }
     WSAPoll(p: usize, n: u32, ms: i32) -> i32 {
+        if n == 0 { set_error(10022); return -1; }
         let at = |i: usize| p + i * 16;
         let mut v: Vec<[u32; 2]> = (0..n as usize).map(|i| { let want = rd::<u16>(at(i) + 8) as u32; [fd(rd(at(i))).map_or(u32::MAX, |f| f as u32), (want & 0x300 != 0) as u32 * 0x2001 | (want & 0x10 != 0) as u32 * 4] }).collect();
         // One that isn't a socket is an answer by itself.
@@ -368,8 +469,10 @@ api! {
         if let Err(e) = poll(&mut v, if wrong { 0 } else { ms as i64 }) { return done(Err(e)); }
         let mut k = 0;
         for (i, v) in v.iter().enumerate() {
-            let r = v[1] >> 16;
-            let r = if v[0] == u32::MAX && rd::<S>(at(i)) != BAD { 4 } else { (r & 1 != 0) as u16 * 0x100 & rd::<u16>(at(i) + 8) | (r & 4 != 0) as u16 * 0x10 | (r & 8 != 0) as u16 | (r & 0x2010 != 0) as u16 * 2 | (r & 0x20 != 0) as u16 * 4 };
+            let (r, s) = (v[1] >> 16, rd::<S>(at(i)));
+            if v[0] != u32::MAX && r & 8 != 0 { trouble(s, v[0] as u64); }
+            let known = about(s);
+            let r = if v[0] == u32::MAX { 4 } else if known.failed { 3 } else { (known.lost != 0) as u16 * 3 | (r & 1 != 0) as u16 * 0x100 & rd::<u16>(at(i) + 8) | (r & 4 != 0) as u16 * 0x10 | (r & 8 != 0) as u16 | (r & 0x2010 != 0) as u16 * 2 | (r & 0x20 != 0) as u16 * 4 };
             wr(at(i) + 10, r);
             k += (r != 0) as i32;
         }
@@ -437,7 +540,7 @@ api! {
     WSANtohl(s: S, n: u32, o: *mut u32) -> i32 { give(o, n.to_be()); 0 }
     WSANtohs(s: S, n: u16, o: *mut u16) -> i32 { give(o, n.to_be()); 0 }
     inet_addr(p: A) -> u32 { astr(p).trim().parse::<Ipv4Addr>().map_or(u32::MAX, |a| u32::from_ne_bytes(a.octets())) }
-    inet_ntoa(a: u32) -> usize { let t = Ipv4Addr::from(a.to_ne_bytes()).to_string(); old(&t, |_| {}) + 512 }
+    inet_ntoa(a: u32) -> usize { let t = Ipv4Addr::from(a.to_ne_bytes()).to_string(); old(3, &t, |_| {}) + 512 }
     inet_pton(f: i32, s: A, o: usize) -> i32 { read_address(f, &astr(s), o) }
     InetPtonW(f: i32, s: W, o: usize) -> i32 { read_address(f, &wstr(s), o) }
     inet_ntop(f: i32, a: usize, p: *mut u8, n: usize) -> usize { let Some(t) = text_of(f, a) else { return 0 }; if out_a(&t, p, n as u32) > t.len() as u32 { set_error(87); return 0; } p as usize }

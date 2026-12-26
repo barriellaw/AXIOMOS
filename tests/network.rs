@@ -48,6 +48,21 @@ bytes: (0, 1, 0, 0), once: (258, 0, 0, 0), some read: 2, the rest: (0, 1, 0, 0)
 nobody there: (0, 16, 10061, 0), no event: 0, then (1, 0, 0, 1), error 10061, once: 0
 a message cut short: -10040 "too"
 localhost: 0 "127.0.0.1" port 80, family 2, kind 1, last: true
+cut off: 1 1, -10054, -10054
+cut off, with an event: (0, 32, 0, 10054), -10054
+nobody there, not told: 0, (1, 0, 0, 1), error 10061
+nothing sent too early: -10057, (1, 0, 0, 1), error 10061
+never connected: -10057 -10057
+said it was over: 0 -10058, heard enough: 0 -10058
+less than nothing: -10014, nothing to look at: -10022, nowhere: -10049
+addresses: 1, "127.0.0.1", 4030201
+started again: 0, a second one: -10048
+someone comes late: 1
+closed under a thread: 0 10004
+closed under a thread: 0 10004
+closed under a thread: 0 10004
+accepted with its event: (0, 8, 0, 0), (0, 1, 0, 0)
+nobody is held up: true, 102
 code 5
 "#]);
 }
@@ -220,7 +235,9 @@ fn a_hostile_network_does_no_harm() {
     lost(&n, 1, first(asked.wrapping_add(1)));
     lost(&n, 1, first(asked.wrapping_sub(1)));
     n.put(say(ROUTER, GIVEN, "look"));
-    n.settle();
+    // AXIOM is quicker than the program inside it, which has to have looked before the truth arrives.
+    let end = Instant::now() + limit();
+    while !text().contains("without a port") && Instant::now() < end { n.turn(); }
     lost(&n, 3, udp(&Ip { from: GIVEN, to: ROUTER }, 7005, 9, b"outside"));
     lost(&n, 1, first(asked));
     n.put(say(ROUTER, GIVEN, "look"));

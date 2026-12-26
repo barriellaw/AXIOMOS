@@ -67,9 +67,11 @@ AXIOM), on a host with KVM. GitHub's runner last passed before local sockets wer
   router is, and thousands of connections that are begun and left.
 - Limits: no IPv6. Nothing outside AXIOM can connect in. Messages (UDP) of more than 1472 bytes only work inside AXIOM, and
   outside they get error 90. Messages to everybody on the network are sent but not received. At most
-  1024 sockets. The address isn't renewed. Lost packets are made good slowly, which suits QEMU and not a
+  1024 sockets. The address isn't renewed. A router that says "too large" isn't
+  heard. Lost packets are made good slowly, which suits QEMU and not a
   real network. `ip` and `ifconfig` don't work.
-- Limits, Windows: work that goes on after the call (overlapped) gets error 10045. No certificate store. Names in
+- Limits, Windows: work that goes on after the call (overlapped) gets error 10045. While one thread waits for a line
+  from the keyboard with the C library, others can't print with it. No certificate store. Names in
   other alphabets aren't rewritten for the network.
 - Only QEMU's virtio network card has been tried.
 

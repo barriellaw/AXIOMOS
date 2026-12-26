@@ -71,7 +71,8 @@ Find out what is missing by running the program from AXIOM's terminal:
 7. Write the function from Microsoft's public documentation. Do not copy code from Wine or
    ReactOS.
 
-Some programs ask for a function by number. The numbers of ws2_32 are in `NUMBERS` in `winrun/net.rs`. For any
+Some programs ask for a function by number. The numbers of ws2_32 are in `NUMBERS` in `winrun/net.rs`, and
+those that differ in wsock32 in `OLDER`. For any
 other library a number gets the stand-in that names it when it is called.
 
 Functions are looked up by name only, across all DLLs. Two DLLs exporting the same name with

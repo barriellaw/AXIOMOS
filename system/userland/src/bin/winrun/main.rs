@@ -52,8 +52,9 @@ fn directory(b: usize, n: usize) -> (usize, usize) { unsafe { let d = b + pe(b) 
 pub fn function(m: usize, name: &str) -> usize {
     if m >= 0x7FFE_0000_0000 {
         // A number means something else in every library.
-        let sockets = ["ws2_32", "wsock32"].iter().any(|d| known(d).is_some_and(|i| m == 0x7FFE_0000_0000 + (i << 16)));
-        let name = name.strip_prefix('#').filter(|_| sockets).and_then(|n| net::NUMBERS.iter().find(|x| Ok(x.0) == n.parse())).map_or(name, |x| x.1);
+        let is = |d: &str| known(d).is_some_and(|i| m == 0x7FFE_0000_0000 + (i << 16));
+        let list = if is("wsock32") { [net::OLDER, net::NUMBERS].concat() } else if is("ws2_32") { net::NUMBERS.to_vec() } else { vec![] };
+        let name = name.strip_prefix('#').and_then(|n| list.iter().find(|x| Ok(x.0) == n.parse())).map_or(name, |x| x.1);
         return API.get(name).copied().unwrap_or(0);
     }
     let (e, size) = directory(m, 0);

@@ -61,7 +61,8 @@ fn wait(hs: &[H], all: bool, ms: u32) -> u32 {
         // Sockets announce nothing either, but it can be seen when they have news.
         let sockets = net::watched(&objs);
         // An answer that isn't news comes at once, and would come again and again.
-        if sockets && !net::look() && answered { std::thread::sleep(Duration::from_millis(1)); }
+        // Whoever has to do something about it needs the lock.
+        if sockets && !net::look() && answered { drop(g); std::thread::sleep(Duration::from_millis(1)); g = CHANGED.0.lock().unwrap(); }
         if all { if objs.iter().all(|o| take(o, true)) { for o in &objs { take(o, false); } return 0; } }
         else if let Some(i) = objs.iter().position(|o| take(o, false)) { return i as u32; }
         let left = end.map(|e| e.saturating_duration_since(Instant::now()));

@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "644: there (0, 0, 0), run (-13, -13, -13)\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "644: there (0, 0, 0), run (-13, -13, -13)\n", "one alone: 0, another: -11 -11, its copy: 0\n", "in a circle: -35, 0, then 0\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
@@ -656,17 +656,17 @@ fn ask() {
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
     // Watching folders twice, which AXIOM knows and refuses, and a call no system has.
     for n in [253, 253, 9999] { assert!(unsafe { syscall(n, 1u64) } < 0); }
-    // Locking a file, which AXIOM says yes to and doesn't do. Take another number once spec 23 makes it real.
-    for _ in 0..2 { assert_eq!(unsafe { syscall(73, 1u64, 2u64) }, 0); }
+    // Advice about how a file will be read, which AXIOM says yes to and does nothing with.
+    for _ in 0..2 { assert_eq!(unsafe { syscall(221, 1u64, 0u64, 0u64, 0u64) }, 0); }
 }
 #[test]
 fn what_a_program_misses_is_written_down() {
     if !ready() { return; }
     let t = inside("ask", "/programs/ask --ignored --exact ask\n", &[("/programs/ask", &std::env::current_exe().unwrap())]);
-    has(&t, &["ask asked for unknown system call 9999", "ask was refused system call 253\n", "ask was told yes to system call 73, which does nothing\n", "script finished with 0"]);
-    for once in ["was refused system call 253", "told yes to system call 73,"] { assert_eq!(t.matches(once).count(), 1); }
+    has(&t, &["ask asked for unknown system call 9999", "ask was refused system call 253\n", "ask was told yes to system call 221, which does nothing\n", "script finished with 0"]);
+    for once in ["was refused system call 253", "told yes to system call 221,"] { assert_eq!(t.matches(once).count(), 1); }
     let all = fs::read_to_string(Path::new(axiom_host::ROOT).join("target/axiom-missing.txt")).unwrap();
-    has(&all, &["253 inotify_init", "Linux system calls AXIOM says yes to without doing them", " 73 flock", "asked by: ask"]);
+    has(&all, &["253 inotify_init", "Linux system calls AXIOM says yes to without doing them", "221 fadvise64", "asked by: ask"]);
 }
 
 /// Not a test of its own: the next test runs this inside AXIOM, once traced and once not.

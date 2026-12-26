@@ -11,6 +11,7 @@ mod dev;
 mod exec;
 mod fs;
 mod gfx;
+mod lock;
 mod mem;
 mod net;
 mod notes;

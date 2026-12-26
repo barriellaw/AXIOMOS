@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -27,7 +27,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0..=2 | 19 | 20 | 42..=47 | 61 | 202 | 247 | 257 | 288);
+            let restartable = matches!(n, 0..=2 | 19 | 20 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -146,7 +146,61 @@ pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     Ok(i as u64)
 }
 pub fn fds_left() -> usize { 1024 - cur().files().borrow().iter().flatten().count() }
-pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); drop(old.ok_or(9)?); Ok(0) }
+pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); shut([old.ok_or(9)?]); Ok(0) }
+/// Every number that stops meaning a file comes through here, after it left the table. The program loses all its ranges
+/// of the file, even if it has other numbers for it: Linux does that, and programs know it.
+pub fn shut(gone: impl IntoIterator<Item = Fd>) {
+    for f in gone { if let What::Node(n) = &f.file.what && cur().proc.locked.borrow().iter().any(|w| w.as_ptr() == Rc::as_ptr(n)) { hold(n, |l, who| l.release(who)); } }
+}
+/// Changes which ranges of a file the program has, and keeps its list of such files right.
+fn hold<T>(n: &NodeRef, f: impl FnOnce(&mut lock::Locks, Owner) -> T) -> T {
+    let p = &cur().proc;
+    let who = Owner::Proc(p.pid);
+    let (r, some) = n.locks(|l| { let r = f(l, who); (r, l.held(who) > 0) });
+    let mut list = p.locked.borrow_mut();
+    let at = list.iter().position(|w| w.as_ptr() == Rc::as_ptr(n));
+    match at { None if some => list.push(Rc::downgrade(n)), Some(i) if !some => { list.swap_remove(i); } _ => {} }
+    r
+}
+/// The most ranges one program, or one open file, may have.
+const RANGES: usize = 10_000;
+/// Locks a range of a file for the program (5 to 7) or for the open file (36 to 38): asks who has it, takes it, or waits for it.
+fn range_lock(fd: u64, o: &OpenRef, cmd: u64, a: u64) -> Res {
+    let [kind, start, len, pid]: [u64; 4] = get(a)?;
+    let (ty, whence, own) = (kind as i16, (kind >> 16) as i16, cmd >= 36);
+    let What::Node(n) = &o.what else { return Err(22) };
+    if !n.is_file() || own && pid as i32 != 0 { return Err(22); }
+    let base = match whence { 0 => 0, 1 => o.off.get() as i64, 2 => n.len() as i64, _ => return Err(22) };
+    let (from, to) = lock::place(base, start as i64, len as i64)?;
+    let want = Range { owner: if own { o.owner() } else { Owner::Proc(cur().proc.pid) }, write: ty == 1, from, to };
+    if !matches!(ty, 0 | 1) && (ty != 2 || matches!(cmd, 5 | 36)) { return Err(22); }
+    if matches!(cmd, 5 | 36) {
+        let Some(r) = n.locks(|l| l.blocker(&want)) else { put(a, kind & !0xFFFF | 2)?; return Ok(0) };
+        let who = match r.owner { Owner::Proc(p) => p, Owner::Open(_) => -1 };
+        put(a, [kind & !0xFFFF_FFFF | r.write as u64, r.from as u64, if r.to == i64::MAX { 0 } else { (r.to - r.from + 1) as u64 }, pid & !0xFFFF_FFFF | who as u32 as u64])?;
+        return Ok(0);
+    }
+    if ty < 2 && o.flags.get() & 3 == 1 - ty as u32 { return Err(9); }
+    let t = cur();
+    while ty != 2 && let Some(r) = n.locks(|l| l.blocker(&want)) {
+        if matches!(cmd, 6 | 37) { return Err(11); }
+        if !own && let Owner::Proc(p) = r.owner && lock::circle(t.proc.pid, p, waits_for) { return Err(35); }
+        *t.wants.borrow_mut() = Some((n.clone(), want));
+        let r = task::block();
+        *t.wants.borrow_mut() = None;
+        r?;
+        // Another thread may have closed the number. The program couldn't let go of what it got after that.
+        if !own && !file(fd).is_ok_and(|now| Rc::ptr_eq(&now, o)) { return Err(9); }
+    }
+    let elsewhere: usize = if own { 0 } else { t.proc.locked.borrow().iter().filter_map(|w| w.upgrade()).filter(|w| !Rc::ptr_eq(w, n)).map(|w| w.locks(|l| l.held(want.owner))).sum() };
+    let most = if mem::tight(1 << 20) { 0 } else { RANGES.saturating_sub(elsewhere) };
+    if own { n.locks(|l| l.set(want, ty != 2, most))?; } else { hold(n, |l, _| l.set(want, ty != 2, most))?; }
+    Ok(0)
+}
+/// The program that this one waits for now, if one of its threads waits for a range.
+fn waits_for(pid: i32) -> Option<i32> {
+    task::tasks().iter().filter(|t| t.proc.pid == pid).find_map(|t| match t.wants.borrow().as_ref().and_then(|(n, r)| n.locks(|l| l.blocker(r)))?.owner { Owner::Proc(p) => Some(p), Owner::Open(_) => None })
+}
 fn text(a: u64) -> Result<String, i32> { Ok(String::from_utf8_lossy(&mem::cstr(a)?).into_owned()) }
 pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.is_empty() { return Err(2); }
@@ -613,7 +667,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
         85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,
         3 => close(a[0])?,
-        436 => { let fs = t.files(); for (i, s) in fs.borrow_mut().iter_mut().enumerate() { if i as u64 >= a[0] && i as u64 <= a[1] { if a[2] & 4 != 0 { if let Some(s) = s { s.cloexec = true } } else { *s = None } } } 0 }
+        436 => {
+            let fs = t.files();
+            let mut gone = Vec::new();
+            for (_, s) in fs.borrow_mut().iter_mut().enumerate().filter(|(i, _)| (a[0]..=a[1]).contains(&(*i as u64))) { if a[2] & 4 == 0 { gone.extend(s.take()); } else if let Some(s) = s { s.cloexec = true; } }
+            shut(gone);
+            0
+        }
         4 => put_stat(a[1], meta_at(cwd, a[0], 0)?)?,
         5 => put_stat(a[1], meta_open(&file(a[0])?))?,
         6 => put_stat(a[1], meta_at(cwd, a[0], 0x100)?)?,
@@ -725,7 +785,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if v.len() <= i { v.resize(i + 1, None); }
             let old = v[i].replace(Fd { file: o, cloexec: n == 292 && a[2] & 0o2000000 != 0 });
             drop(v);
-            drop(old);
+            shut(old);
             a[1]
         }
         34 => { while task::doze(u64::MAX).is_ok() {} return Err(4) }
@@ -810,14 +870,24 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 2 => { fs.borrow_mut()[i].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
                 3 => o.flags.get() as u64,
                 4 => { let k = fs::NONBLOCK | fs::APPEND; o.flags.set(o.flags.get() & !k | a[2] as u32 & k); 0 }
-                5..=7 | 36..=38 => { pretend(p, n); 0 }
+                5..=7 | 36..=38 => range_lock(a[0], &o, a[1], a[2])?,
                 1031 | 1032 => 65536,
                 _ => return Err(22),
             }
         }
         74 | 75 | 306 => { file(a[0])?; crate::save::now()?; 0 }
         162 => { let _ = crate::save::now(); 0 }
-        73 | 221 | 203 | 160 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
+        // A lock on the whole file belongs to the open file. On what isn't a file it does nothing, and says yes.
+        73 => {
+            let (o, how) = (file(a[0])?, a[1] as u32);
+            if !matches!(how & !4, 1 | 2 | 8) { return Err(22); }
+            let What::Node(nd) = &o.what else { pretend(p, n); return Ok(0) };
+            let me = Rc::as_ptr(&o) as usize;
+            if how & 8 != 0 { nd.locks(|l| l.unlock(me)); return Ok(0); }
+            while !nd.locks(|l| l.whole(me, how & 2 != 0)) { if how & 4 != 0 { return Err(11); } task::block()?; }
+            0
+        }
+        221 | 203 | 160 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
         // Who the program is. There is one user, so doing nothing is right.
         105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
         76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }

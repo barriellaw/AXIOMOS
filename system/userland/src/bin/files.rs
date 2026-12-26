@@ -213,8 +213,151 @@ fn access() {
     println!("an open file: {} {}, without the flag: {}", call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 1, 0x1000), call!(439, f.as_raw_fd(), empty.as_ptr(), 4, 0));
 }
 
+// ---- locks ----
+/// Runs `f` in a new process, which ends with the answer's error number.
+fn child(f: impl FnOnce() -> i64) -> i64 { let p = call!(57); if p == 0 { let r = f(); call!(231, r.unsigned_abs()); } p }
+fn ended(p: i64) -> i64 { let mut s = 0i32; assert_eq!(call!(61, p, &raw mut s, 0, 0), p); if s & 127 == 0 { s as i64 >> 8 } else { -1000 - s as i64 } }
+fn pipe() -> [i32; 2] { let mut p = [0; 2]; assert_eq!(call!(22, p.as_mut_ptr()), 0); p }
+/// One byte through a pipe, for taking turns.
+fn tell(p: [i32; 2]) { assert_eq!(call!(1, p[1], b"x".as_ptr(), 1), 1); }
+fn hear(p: [i32; 2]) { assert_eq!(call!(0, p[0], [0u8].as_mut_ptr(), 1), 1); }
+fn moment() { std::thread::sleep(std::time::Duration::from_millis(100)); }
+/// Opened by hand, so that it stays open when another program takes this one's place.
+fn open(p: &str, flags: u64) -> i64 { let c = CString::new(p).unwrap(); let f = call!(2, c.as_ptr(), flags); assert!(f >= 0, "{p}: {f}"); f }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Range { ty: i16, whence: i16, start: i64, len: i64, pid: i32 }
+fn range(fd: i64, cmd: u64, ty: i16, start: i64, len: i64) -> i64 { let r = Range { ty, whence: 0, start, len, pid: 0 }; call!(72, fd, cmd, &raw const r) }
+fn ask(fd: i64, cmd: u64, ty: i16, start: i64, len: i64, holder: i64) -> String {
+    let mut r = Range { ty, whence: 0, start, len, pid: if cmd == 5 { 77 } else { 0 } };
+    let a = call!(72, fd, cmd, &raw mut r);
+    format!("{a} {} {} {}+{} {}", r.ty, r.whence, r.start, r.len, if r.pid as i64 == holder { "holder".to_string() } else { r.pid.to_string() })
+}
+const RW: u64 = 2;
+
+fn whole_locks() {
+    fs::write("lk", [b'x'; 100]).unwrap();
+    let (a, b) = (open("lk", RW), open("lk", 0));
+    let c = call!(32, a);
+    let f = |fd: i64, how: u64| call!(73, fd, how | 4);
+    println!("one alone: {}, another: {} {}, its copy: {}", f(a, 2), f(b, 2), f(b, 1), f(c, 2));
+    println!("shared: {} {}, one wants it alone: {}, the other: {}, the first again: {}", f(a, 1), f(b, 1), f(a, 2), f(b, 2), f(a, 1));
+    println!("let go: {} {}, {}", f(b, 8), f(b, 8), f(a, 2));
+    println!("strange: {} {} {} {}, not open: {}", f(a, 67), f(a, 0), f(a, 3), f(a, 16), f(999, 2));
+    call!(3, a);
+    println!("one copy closed: {}, the other: {} {}", f(b, 1), call!(3, c), f(b, 2));
+    let n = open("lk", 0);
+    println!("a new process has the same: {}, and lets go: {} {}", ended(child(|| f(b, 2))), ended(child(|| f(b, 8))), f(n, 2));
+    call!(3, n);
+    println!("held by one that ended: {} {}", ended(child(|| f(open("lk", 0), 2))), f(b, 2));
+    let p = pipe();
+    let w = child(|| { let n = open("lk", 0); tell(p); call!(73, n, 2) });
+    (hear(p), moment());
+    println!("waited for: {} {}", f(b, 8), ended(w));
+    let d = open(".", 0o200000);
+    println!("a folder: {} {}, a pipe: {}", f(d, 2), f(open(".", 0o200000), 1), f(p[0] as i64, 2));
+    call!(436, 3, 1000, 0);
+}
+
+/// How another process fares: 0 when nothing is in its way.
+fn other(ty: i16, start: i64, len: i64) -> i64 { ended(child(|| range(open("lk", RW), 6, ty, start, len))) }
+fn ranges() {
+    let (go, back) = (pipe(), pipe());
+    let f = open("lk", RW);
+    let holder = child(|| { let n = open("lk", RW); let r = range(n, 6, 1, 10, 10) + range(n, 6, 0, 30, 10) + range(n, 6, 1, 90, 0); tell(go); hear(back); r });
+    hear(go);
+    println!("written there: {} {}, read there: {} {}, elsewhere: {} {} {}", range(f, 6, 1, 15, 1), range(f, 6, 0, 0, 11), range(f, 6, 0, 30, 5), range(f, 6, 1, 39, 1), range(f, 6, 1, 0, 10), range(f, 6, 1, 20, 10), range(f, 6, 1, 1 << 40, 1));
+    println!("who: {}, {}", ask(f, 5, 1, 0, 0, holder), ask(f, 5, 1, 35, 60, holder));
+    println!("who, shared: {}, at the end: {}, nobody: {}", ask(f, 5, 0, 35, 60, holder), ask(f, 5, 0, 500, 5, holder), ask(f, 5, 1, 0, 10, holder));
+    range(f, 6, 2, 0, 0); // its own would be in the way of its open file, and either may be named
+    println!("who, for an open file: {}", ask(f, 36, 1, 0, 0, holder));
+    let from = |whence: i16, start: i64, len: i64| { let mut r = Range { ty: 1, whence, start, len, pid: 0 }; let a = call!(72, f, 5, &raw mut r); (a, r.ty, r.whence, r.start, r.len) };
+    call!(8, f, 25, 0);
+    println!("from here: {:?} {:?}, from the end: {:?} {:?}, back: {:?} {:?}", from(1, -10, 1), from(1, 0, 1), from(2, -85, 1), from(2, -60, 1), from(0, 21, -5), from(0, 10, -5));
+    println!("wrong places: {:?} {:?} {:?} {:?} {:?}", from(0, -1, 1), from(1, -26, 1), from(0, 3, -4), from(1, i64::MAX, 1), from(0, i64::MAX, 2));
+    println!("wrong: {:?} {} {} {}", from(3, 0, 1), range(f, 6, 3, 0, 1), range(f, 6, -1, 0, 1), range(f, 5, 2, 0, 1));
+    tell(back);
+    println!("waited for: {}, it ended with {}", range(f, 7, 1, 0, 0), ended(holder));
+    // The whole file is this process's now. Pieces of it go and come.
+    println!("mine: {} {}, a piece free: {} {} {} {}", range(f, 6, 1, 0, 0), other(0, 50, 1), range(f, 6, 2, 50, 10), other(1, 50, 10), other(1, 49, 1), other(1, 60, 1));
+    println!("a piece shared: {} {} {}", range(f, 6, 0, 0, 10), other(0, 0, 10), other(1, 9, 1));
+    // Closing any number for the file lets go of everything.
+    let again = |what: &str, close: &dyn Fn()| { let r = range(f, 6, 1, 0, 0); let before = other(0, 0, 1); close(); println!("{what}: {r} {before} {}", other(0, 0, 1)); };
+    again("closed another number", &|| { call!(3, open("lk", 0)); });
+    again("closed a copy", &|| { let n = call!(32, f); call!(3, n); });
+    again("put a copy over another", &|| { let n = open("lk", 0); call!(33, go[0], n); call!(3, n); });
+    again("the same with 292", &|| { let n = open("lk", 0); call!(292, go[0], n, 0); call!(3, n); });
+    again("closed many", &|| { let n = open("lk", 0); call!(436, n, n + 5, 0); });
+    again("closed another file", &|| { call!(3, open("may", 0)); });
+    range(f, 6, 2, 0, 0);
+    // Another process has the same numbers, but not the locks.
+    println!("not inherited: {} {}", range(f, 6, 1, 0, 0), ended(child(|| range(f, 6, 1, 0, 1))));
+    range(f, 6, 2, 0, 0);
+    let me = CString::new(std::env::current_exe().unwrap().into_os_string().into_encoded_bytes()).unwrap();
+    for (what, flag) in [("kept by the next program", 0), ("closed before it", 0o2000000)] {
+        let (i, o) = (CString::new(back[0].to_string()).unwrap(), CString::new(go[1].to_string()).unwrap());
+        let h = child(|| { let n = open("lk", RW | flag); range(n, 6, 1, 0, 0); call!(59, me.as_ptr(), [me.as_ptr(), c"hold".as_ptr(), i.as_ptr(), o.as_ptr(), std::ptr::null()].as_ptr(), [0u64].as_ptr()) });
+        hear(go);
+        println!("{what}: {}", range(f, 6, 1, 0, 1));
+        tell(back);
+        println!("  {}, {}", ended(h), range(f, 6, 1, 0, 1));
+        range(f, 6, 2, 0, 0);
+    }
+    // Each has what the other wants. Whoever asks last is told.
+    range(f, 6, 1, 0, 1);
+    let w = child(|| { let n = open("lk", RW); range(n, 6, 1, 1, 1); tell(go); range(n, 7, 1, 0, 1) });
+    (hear(go), moment());
+    println!("in a circle: {}, {}, then {}", range(f, 7, 1, 1, 1), range(f, 6, 2, 0, 1), ended(w));
+    range(f, 6, 2, 0, 0);
+    let (r, w) = (open("lk", 0), open("lk", 1));
+    println!("open for reading only: {} {} {}, for writing only: {} {} {}", range(r, 6, 1, 0, 1), range(r, 6, 0, 0, 1), range(r, 6, 2, 0, 1), range(w, 6, 1, 0, 1), range(w, 6, 0, 0, 1), range(w, 6, 2, 0, 1));
+    println!("not open: {}, nowhere: {}", range(999, 6, 1, 0, 1), call!(72, f, 6, 0));
+    call!(436, f, 1000, 0);
+}
+fn open_ranges() {
+    let (a, b) = (open("lk", RW), open("lk", RW));
+    println!("two of one process: {} {}, elsewhere: {}", range(a, 37, 1, 0, 10), range(b, 37, 1, 9, 1), range(b, 37, 1, 10, 1));
+    println!("and the process itself: {} {}", range(a, 6, 1, 0, 1), range(a, 6, 1, 20, 1));
+    println!("who: {}, {}", ask(b, 36, 1, 0, 5, 0), ask(b, 5, 1, 0, 5, 0));
+    let with = Range { ty: 1, whence: 0, start: 0, len: 1, pid: 5 };
+    println!("with a number: {} {} {}", call!(72, a, 36, &raw const with), call!(72, a, 37, &raw const with), call!(72, a, 38, &raw const with));
+    call!(3, open("lk", 0));
+    println!("another number closed: {}", range(b, 37, 1, 0, 1));
+    let c = call!(32, a);
+    println!("a copy has it: {}, a new process too: {}", range(c, 37, 1, 0, 1), ended(child(|| range(a, 37, 1, 0, 1))));
+    call!(3, a);
+    println!("one copy closed: {}, both: {} {}", range(b, 37, 1, 0, 1), call!(3, c), range(b, 37, 1, 0, 1));
+    let p = pipe();
+    let w = child(|| { let n = open("lk", RW); tell(p); range(n, 38, 1, 0, 1) });
+    (hear(p), moment());
+    println!("waited for: {} {}", range(b, 37, 2, 0, 0), ended(w));
+    println!("whole and part: {} {}", call!(73, b, 6), range(open("lk", RW), 37, 1, 0, 0));
+    call!(436, b, 1000, 0);
+}
+static RANG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+extern "C" fn rang(_: i32) { RANG.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+/// An alarm while waiting ends the waiting, unless the program asked for calls to go on.
+fn interrupted() {
+    unsafe extern "C" { fn sigaction(sig: i32, new: *const u64, old: *mut u64) -> i32; }
+    for go_on in [false, true] {
+        let mut act = [0u64; 19]; // the handler, 128 bytes of signals, flags
+        (act[0], act[17]) = (rang as *const () as u64, if go_on { 0x1000_0000 } else { 0 });
+        assert_eq!(unsafe { sigaction(14, act.as_ptr(), std::ptr::null_mut()) }, 0);
+        for whole in [true, false] {
+            let (go, f) = (pipe(), open("lk", RW));
+            let h = child(|| { let n = open("lk", RW); let r = call!(73, n, 2) + range(n, 6, 1, 0, 0); tell(go); std::thread::sleep(std::time::Duration::from_millis(400)); r });
+            hear(go);
+            call!(38, 0, [0u64, 0, 0, 100_000].as_ptr(), 0);
+            let r = if whole { call!(73, f, 2) } else { range(f, 7, 1, 0, 0) };
+            println!("rang while waiting: {r}, {} times, {}", RANG.swap(0, std::sync::atomic::Ordering::Relaxed), ended(h));
+            call!(436, go[0], 1000, 0);
+        }
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() == 4 && a[1] == "hold" { let n = |i: usize| a[i].parse().unwrap(); (tell([0, n(3)]), hear([n(2), 0])); return; }
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
     std::env::set_current_dir(&a[1]).unwrap();
     renames();
@@ -223,4 +366,8 @@ fn main() {
     times();
     links();
     access();
+    whole_locks();
+    ranges();
+    open_ranges();
+    interrupted();
 }

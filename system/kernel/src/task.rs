@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
-use alloc::{boxed::Box, collections::BTreeMap, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::OpenRef, log, mem::{self, Space, SpaceRef}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log, mem::{self, Space, SpaceRef}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -20,6 +20,8 @@ pub struct Proc {
     pub alarm: Cell<(u64, u64)>,
     /// Whether its system calls go to the log.
     pub trace: Cell<bool>,
+    /// The files it holds ranges of.
+    pub locked: RefCell<Vec<Weak<Node>>>,
     /// Why it ended, in plain words, when it didn't end by itself.
     pub story: RefCell<String>,
 }
@@ -62,7 +64,9 @@ pub struct Task {
     pub clear_tid: Cell<u64>, pub altstack: Cell<(u64, u64)>, pub saved_mask: Cell<Option<u64>>,
     pub futex: Cell<u64>,
     /// Gets no turn before this time, unless a signal comes. See `doze`.
-    pub wake_at: Cell<u64>, space: RefCell<SpaceRef>, files: RefCell<Files>,
+    pub wake_at: Cell<u64>,
+    /// The range of a file it waits for.
+    pub wants: RefCell<Option<(NodeRef, Range)>>, space: RefCell<SpaceRef>, files: RefCell<Files>,
 }
 static TASKS: Global<Vec<Rc<Task>>> = Global::new(Vec::new());
 static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
@@ -137,7 +141,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
-        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), story: RefCell::new(String::new()),
+        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), locked: RefCell::default(), story: RefCell::new(String::new()),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -157,7 +161,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), pending: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), wake_at: Cell::new(0), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), space: RefCell::new(space), files: RefCell::new(files),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -263,6 +267,7 @@ fn finish(status: i32) {
     if p.threads.get() == 0 {
         *p.space.borrow_mut() = None;
         *p.files.borrow_mut() = None;
+        for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
         crate::desktop::program_gone(p.pid);
         p.exited.set(Some(status));
         for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid) { c.ppid.set(0); }

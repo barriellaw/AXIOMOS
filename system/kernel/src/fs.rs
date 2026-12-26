@@ -1,14 +1,14 @@
 //! Files. Everything lives in memory: the start-up disk's files are used in place, and new or
 //! changed files are kept by `save`, which finds them by the versions and the count here.
-use alloc::{borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lock::{Locks, Owner}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
-pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, pub kind: RefCell<Kind> }
+pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, /** Nothing for nearly every file. */ locks: RefCell<Option<Box<Locks>>>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
 static ROOT: Global<Option<NodeRef>> = Global::new(None);
@@ -119,7 +119,7 @@ impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
         *n += 1;
-        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), links: Cell::new(0), kind: RefCell::new(kind) })
+        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), links: Cell::new(0), locks: RefCell::new(None), kind: RefCell::new(kind) })
     }
     pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
@@ -206,6 +206,14 @@ impl Node {
         match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); n.named(); if let Some(old) = m.insert(name.to_owned(), n) { old.unnamed(); } true } _ => false }
     }
     pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.remove(name).inspect(|n| n.unnamed()) } _ => None } }
+    /// Looks at the file's locks or changes them. What `f` does can't wait: others look too.
+    pub fn locks<T>(&self, f: impl FnOnce(&mut Locks) -> T) -> T {
+        let mut l = self.locks.borrow_mut();
+        let r = f(l.get_or_insert_default());
+        if l.as_ref().is_some_and(|l| l.is_empty()) { *l = None; }
+        r
+    }
+    pub fn unlock(&self, who: Owner) { if self.locks.borrow().is_some() { self.locks(|l| l.release(who)); } }
     fn named(&self) { self.links.set(self.links.get() + 1); }
     fn unnamed(&self) { self.links.set(self.links.get() - 1); }
     pub fn list(&self) -> Vec<(String, NodeRef)> {
@@ -401,7 +409,7 @@ pub const APPEND: u32 = 0o2000;
 
 impl Drop for Open {
     fn drop(&mut self) {
-        match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), _ => {} }
+        match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()), _ => {} }
     }
 }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
@@ -445,6 +453,8 @@ pub fn random(out: &mut [u8]) {
 
 impl Open {
     pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
+    /// This open file as the holder of locks. Every copy of its number is the same one.
+    pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }

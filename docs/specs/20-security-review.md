@@ -27,12 +27,12 @@ have never been looked at.
 
 ## Out of scope
 
-- Users and permissions (who may open which file). Deferred in `docs/ROADMAP.md`.
+- Users and permissions (who may open which file). Specs 50 and 51.
 - Defences against a program attacking *another program* through shared files or signals.
   Every program is user 0 today.
 - The translators. `winrun`, `dosrun` and the others are ordinary programs; a hostile
   Windows program can crash `winrun`, and that harms only itself.
-- Side channels in the processor.
+- Side channels in the processor. Spec 51, stage 5.
 
 ## Design
 

@@ -116,6 +116,11 @@ packages, Windows scripts.
 - No networking, no sound.
 - Linux programs cannot open windows.
 - One processor. No AVX.
+- Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
+  a file with mode 000 opens. A service that gives up its rights is told that it has. Specs 23 and
+  50.
+- `prctl` (157) answers 0 to everything, also to a program that switches on a filter for its own
+  calls, as browsers do for their sandbox. Read in `sys::call`, not run. Spec 46, stage 1.
 - No inotify (watching folders), POSIX timers (222 to 226) or io_uring.
 - `wait4` doesn't fill in how much processor time a program used, so BusyBox `time` prints nonsense
   for `sys`.
@@ -125,8 +130,9 @@ packages, Windows scripts.
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
 - The clock shows UTC.
-- Only QEMU has been tried. A real PC would need a USB keyboard and mouse driver, which does
-  not exist. The owner has said a virtual computer is enough for now.
+- Only QEMU has been tried. A real PC would need drivers for its disk and USB, and a start-up disk
+  its firmware finds. None exists. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC
+  family first. Specs 37 to 45.
 - The kernel's address checks were hardened after one security review and are tested by
   `attack`. That review did not cover every system call. Run trusted programs only.
 
@@ -143,9 +149,11 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 Two small parts stop files from being lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
 `docs/specs/28-files-and-notes.md`.
-`docs/ROADMAP.md` gives the full list of 36 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 62 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last) and 21 (testing and diagnosis) are built. The other 31 are not.
+(files that last) and 21 (testing and diagnosis) are built. The other 57 are not. Parts 37 to 62 are
+what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
+for each gate. None has passed.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

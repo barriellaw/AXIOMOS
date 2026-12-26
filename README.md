@@ -1,6 +1,6 @@
 # AXIOM OS
 
-An operating system written from scratch in Rust, with its own boot loader and its own kernel. Its goal is to run programs made for other systems. Today that means many terminal programs for Linux, Windows and DOS, and simple Windows programs with a window. It runs in a virtual computer, not on a real PC yet.
+An operating system written from scratch in Rust, with its own boot loader and its own kernel. Its goal is to run programs made for other systems. Today that means many terminal programs for Linux, Windows and DOS, and simple Windows programs with a window. It runs in a virtual computer, not on a real PC yet. The aim is a main operating system that anyone can trust, from beginners to large companies; `docs/MAIN_OS.md` says what is still missing.
 
 ## Start it
 

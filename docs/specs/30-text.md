@@ -32,7 +32,8 @@ keyboards type.
 
 - Chinese, Japanese and Korean in AXIOM's own lettering: thousands of shapes. They work with a
   font file that has them (stage 4), one box each and no input method.
-- Right-to-left and joined scripts (Arabic, Hebrew, Hindi). They need text shaping.
+- Right-to-left and joined scripts (Arabic, Hebrew, Hindi). They need text shaping. Spec 59, which
+  also has input methods.
 - Colour emoji. PostScript outlines (`CFF `) inside font files. Hinting programs.
 
 ## Design

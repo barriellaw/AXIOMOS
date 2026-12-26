@@ -26,9 +26,9 @@ in from outside once AXIOM is running.
 
 ## Out of scope
 
-- IPv6. `socket` with family 10 answers 97 and programs fall back to IPv4.
-- Wi-Fi, other network cards. `docs/ROADMAP.md`, deferred.
-- Acting as a router; firewalls; raw Ethernet access for programs.
+- IPv6. `socket` with family 10 answers 97 and programs fall back to IPv4. Spec 44.
+- Wi-Fi, other network cards. Spec 44.
+- Acting as a router; raw Ethernet access for programs. A firewall: spec 44.
 - Linux's interface-configuration interface (family 16, and the `0x89xx` control calls).
   `ip` and `ifconfig` will not work. The address is shown by AXIOM's Monitor instead.
 - TLS. Programs bring their own (OpenSSL comes along as a shared library).

@@ -25,7 +25,7 @@ Sixth on the owner's list. AXIOM is silent:
 
 ## Out of scope
 
-- Recording.
+- Recording, and sound cards in real PCs. Spec 45, which also has the mixer and PulseAudio's protocol.
 - Linux's modern sound interface (ALSA's device files under `/dev/snd`) and the sound
   servers built on it. Stage 5 says what it would take. Until then most Linux programs stay
   silent, and that is stated plainly in `docs/STATUS.md`.

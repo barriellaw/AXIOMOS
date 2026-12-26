@@ -21,7 +21,7 @@ calls (`0xA000` to `0xA009`), which no existing Linux program knows.
 
 - Wayland. Later, on top of spec 03's shared memory and file passing; many toolkits will use
   X11 when Wayland is absent.
-- 3D (GLX, DRI). No graphics driver exists.
+- 3D (GLX, DRI). No graphics driver exists. Spec 42, stage 6 draws it with the processor.
 - The shared-memory picture extension (MIT-SHM). It needs System V shared memory, which spec
   03 leaves out. Programs fall back to sending pictures over the socket.
 - Being a window manager for X11 programs. The desktop in `desktop.rs` already places, moves

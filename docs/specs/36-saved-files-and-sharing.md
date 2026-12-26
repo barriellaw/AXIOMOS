@@ -6,28 +6,32 @@
 ## Why
 
 - **The files in `axiom-data.img` can only be reached from inside AXIOM.** `src/main.rs` can make
-  the file, lock it and start AXIOM with it. It can't list it, copy a file out or in, or check
-  it. If AXIOM doesn't start after a change to its code, the owner's files are out of reach,
-  though they are intact.
-- **There is no way back.** The save disk holds the newest state only. Nothing makes a copy
-  before a new version of AXIOM writes to it, and the kernel is changed every day. A command
-  that deletes the wrong folder is final 2 seconds later (`save::tick`).
-- **The room is fixed.** `ROOM` in `src/main.rs` is 256 MB for new disks, in two halves. There
-  is no way to enlarge one.
-- **Running AXIOM needs Rust, its source and a build.** There is no file to give to anyone, and
-  `src/image.rs` copies this computer's own libraries, bash, perl and BusyBox onto the disk.
+  the file, lock it and start AXIOM with it. It can't list it, copy a file out or in, or check it.
+  If AXIOM doesn't start after a change to its code, the owner's files are out of reach, though
+  they are intact.
+- **There is no way back.** The save disk holds the newest state only. Nothing makes a copy before
+  a new version of AXIOM writes to it, and the kernel is changed every day. A command that deletes
+  the wrong folder is final 2 seconds later (`save::tick`).
+- **The room is fixed.** `ROOM` in `src/main.rs` is 256 MB for new disks, in two halves. There is
+  no way to enlarge one.
+- **A saved build doesn't keep files by itself.** `save-build.sh` makes an ISO that anyone with
+  QEMU can start, but new files are lost when it is turned off unless they also have this
+  repository and Rust (`builds/README.md`). And `src/image.rs` copies this computer's own programs
+  and libraries onto the disk; nobody sees a list of what goes out.
 
 ## In scope
 
 - `cargo run -- --files ...`: look into a save disk from this computer.
 - A copy kept automatically, and going back to one. A bigger disk.
-- One folder that starts AXIOM on another Linux computer with QEMU.
+- A saved build that keeps files on another Linux computer with QEMU, and a list of what is on it.
 
 ## Out of scope
 
 - Changing `save/format.rs`. Everything here reads and writes the format as it is.
 - Copies on the network. Encryption.
-- A Windows or Mac package. Installers. Real hardware (`docs/ROADMAP.md`, "Deferred").
+- A Windows or Mac package. Real hardware: spec 37. Installers: spec 55. Backups on a real PC:
+  spec 54.
+- Making the ISO itself: built (`src/iso.rs`, `save-build.sh`).
 
 ## Design
 
@@ -38,15 +42,16 @@ library as `axiom_host::save`. A second reader would drift away from the first.
 write a whole new file beside the old one and rename it, holding the lock `keep` uses.
 
 **Copies are whole files.** A save disk has holes where nothing was written, so a copy takes the
-room of what is in it. Keeping older states inside the disk was turned down: it would change
-the format and take room from the files.
+room of what is in it. Keeping older states inside the disk was turned down: it would change the
+format and take room from the files.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
 | `src/files.rs` | **new**. Reading a save disk into a tree, and the commands |
-| `src/pack.rs` | **new**. Makes the folder to give away |
+| `save-build.sh` | Puts the start script, the empty save disk and the list beside the ISO |
+| `system/start.sh` | **new**. The start script |
 | `src/main.rs` | `Want`, `read`, `HELP`; the copy before starting; `keep` shares its lock |
 | `src/lib.rs` | `new_save` with a size; `make_disk` can leave out this computer's programs |
 | `tests/keeping.rs` | **new**. No QEMU needed for most of it |
@@ -68,9 +73,9 @@ All take the disk from `--data FILE`, or `axiom-data.img`.
 | `--files back NUMBER` | Goes back to a copy, after keeping the present state as a new one |
 
 Reading: `Header::newest`, then `replay` over the live half. Later entries win; `GONE` removes a
-path and everything below it, as `save::init` has it: read `put_back` and do the same. Only
-files that differ from the start-up disk are in there; `list` says so in its last line:
-`Files that came with AXIOM and were never changed aren't listed.`
+path and everything below it, as `save::init` has it: read `put_back` and do the same. Only files
+that differ from the start-up disk are in there; `list` says so in its last line: `Files that came
+with AXIOM and were never changed aren't listed.`
 
 `get` with names from inside AXIOM: refuse a path that would leave the target folder. Links are
 made as links only if they stay inside; others are skipped and named.
@@ -81,9 +86,9 @@ rewritten: `check` first, `get` what is readable.
 
 ### Copies
 
-- Before AXIOM starts with a save disk, `cargo run` copies it to `<name>.copies/1`, moving 1 to
-  2 and so on, if it changed since the last copy. At most 5 are kept: the newest three, and one
-  each at least a day and a week old when there is one.
+- Before AXIOM starts with a save disk, `cargo run` copies it to `<name>.copies/1`, moving 1 to 2
+  and so on, if it changed since the last copy. At most 5 are kept: the newest three, and one each
+  at least a day and a week old when there is one.
 - Use the file system's own cheap copy when it has one (`std::fs::copy` does on Linux), and keep
   holes.
 - If there isn't room, say so and start anyway: `There wasn't room to keep a copy of your files
@@ -92,37 +97,38 @@ rewritten: `check` first, `get` what is readable.
 - `.gitignore` already covers `axiom-data.img*`, and with it `axiom-data.img.copies/`. Same access
   rights as the disk: only the owner.
 
-### Something to give away
+### A build that keeps files
 
-`cargo run -- --pack FOLDER` writes a new folder with:
+`save-build.sh` already makes and checks the ISO. Beside it in the build's folder go:
 
-- `axiom.img`, the start-up disk;
-- `axiom`, a shell script that finds QEMU and the firmware as `computer_with` and `firmware` do,
-  makes `axiom-data.img` beside it from `empty.img` on first use, and starts;
-- `empty.img`, a new save disk with nothing in it, kept with holes;
-- `README.txt`: what it is, what it needs (`qemu-system-x86_64` and `ovmf`), how to start.
+- `start.sh`, a shell script that finds QEMU and the firmware as `computer_with` and `firmware`
+  do, makes `axiom-data.img` beside itself from `empty.img.gz` on first use, and starts the ISO
+  with it;
+- `empty.img.gz`, a new save disk with nothing in it. Packed it is a few KB, because it is empty;
+- in `details.md`, the full list of programs on the disc that came from this computer, with the
+  package each is from.
 
-**Nothing from this computer goes in unless it is asked for.** By default the disk holds only
-what this repository builds: no BusyBox, bash, perl or libraries, nothing from `programs/`.
-`--with PATH` adds one thing and says that passing it on is up to the person. Before writing,
-print the full list of what goes in. The save disk is never packed.
+`cargo run -- --iso FILE --own` leaves out everything from this computer: no BusyBox, bash, perl
+or libraries, nothing from `programs/`. `save-build.sh` keeps BusyBox, with its source in
+`builds/sources`, as it does now. A person's save disk is never put in.
 
 The script's options must match `computer_with`. A test compares the two, or one will go stale.
 
-Without BusyBox, `/bin/sh` is `/axiom/shell`, so scripts in such a copy need spec 25.
+Without BusyBox, `/bin/sh` is `/axiom/shell`, so scripts in an `--own` ISO need spec 25.
 
 ## Stages
 
 1. **`list`, `get`, `check`.** They only read.
 2. **Copies before starting, `copies`, `back`.**
 3. **`put`, `grow`.**
-4. **`--pack`.**
+4. **A saved build that keeps files.**
 
 ## Done when
 
 - A file made in AXIOM's Notes can be copied out with AXIOM turned off, and is the same.
 - After `rm -r /home` inside AXIOM, `back 1` brings everything from the last start back.
-- The packed folder starts on a Linux computer without Rust.
+- A saved build started with its script on a Linux computer without Rust keeps a file over a
+  restart.
 
 ## Tests
 
@@ -130,16 +136,17 @@ Without BusyBox, `/bin/sh` is `/axiom/shell`, so scripts in such a copy need spe
   `tests/saves.rs`; `get` with `../` in a name and with a link that leads outside; `grow` twice.
   Which copies are kept, with pretended days.
 - `files_survive_power_off`: also `list` and `get` on the disk it leaves.
-- New test `a_packed_axiom_starts`: `--pack` into a temporary folder, run its script with a
-  window switched off by an environment variable that the script passes to QEMU.
+- New test `a_saved_build_keeps_files`: an ISO, `start.sh` and `empty.img.gz` in a temporary
+  folder; make a file, start again, read it. The window is switched off by an environment variable
+  that the script passes to QEMU.
 - **Never use `axiom-data.img` in a test.** Each makes its own disk in the temporary folder.
 
 ## Open questions
 
 - **Is 5 copies right?** Default: yes. With `check` showing what they take, it can be changed.
-- **What licence goes with a packed copy?** The repository is under Apache 2.0. Default: `--pack`
-  puts `LICENSE` in the folder. The disk also holds parts of Rust's own library, whose notices
-  have to go with it; collect them before giving a copy to anyone.
+- **What licence goes with a build?** The repository is under Apache 2.0. Default: `save-build.sh`
+  puts `LICENSE` in the folder. The disc also holds parts of Rust's own library, whose notices
+  have to go with it; collect them before giving a build to anyone.
 
 ## Documents to write from
 

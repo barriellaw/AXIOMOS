@@ -29,11 +29,11 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here, so that the new let
 
 - **Choosing the screen size.** The loader picks the mode from the firmware before the
   kernel starts (`screen` in `system/loader/src/main.rs`), and the kernel has no display
-  driver to change it afterwards. The tests also assume 1280 by 800. Until there is a
-  display driver, the size is whatever the firmware offers.
+  driver to change it afterwards. The tests also assume 1280 by 800. Until there is a display
+  driver, the size is whatever the firmware offers. Spec 42 adds one.
 - Dead keys and compose sequences (press `´` then `e`). See open questions.
-- Languages for AXIOM's own text. Everything a person sees is English today.
-- Right-to-left and East Asian text.
+- Languages for AXIOM's own text. Everything a person sees is English today. Spec 59.
+- Right-to-left and East Asian text. Spec 59.
 - Wallpaper and colours.
 
 ## Design

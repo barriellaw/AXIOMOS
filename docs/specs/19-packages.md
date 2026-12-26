@@ -28,7 +28,8 @@ inside may still work" is something AXIOM can find out for itself.
 
 - `.msi`. It is a database in a compound file with compressed cabinets and an install
   script. It stays refused; the message is right as it is.
-- Finding and fetching the other packages a package depends on. `unpack` names them.
+- Finding and fetching the other packages a package depends on. `unpack` names them. Finding,
+  checking and updating apps is spec 56.
 - Running a package's install scripts. They assume a full Linux system and run as its
   administrator.
 - Snap and Flatpak. Both need services AXIOM lacks.

@@ -2,7 +2,8 @@
 
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
-from looking for things that seem to work and don't. Every item here is **not built**, except
+from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
+the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Every item here is **not built**, except
 01, 02, 03, 05 and 21, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
@@ -14,6 +15,8 @@ from one.
 - **Foundations** are parts nothing else in AXIOM offers yet and several later items stand on.
 - **The owner's list** is the six items `docs/STATUS.md` named, in the owner's order.
 - **Completeness**, **new kinds of program** and **quality** are gaps found by reading the code.
+- **Gates 1 to 3** are what a main OS needs, for techies, then everyone, then companies.
+  `docs/MAIN_OS.md` has the checks that pass each gate.
 - **Deferred** items have a reason and no spec.
 
 ## What the code shows is missing
@@ -49,6 +52,16 @@ from one.
 | FreeBSD programs are refused | `exec::identify` |
 | There is nothing to build AXIOM's own apps with, and pictures can't be opened | `system/userland/src/lib.rs` has only raw window calls |
 | Saved files can't be reached, copied or brought back from this computer | `src/main.rs` can only make a save disk and start with it |
+| **It runs in a virtual computer only** | The only disk driver is `virtio.rs`; keys and mouse are PS/2 (`ps2.rs`); the crash log goes to a serial line (`log!`) |
+| One processor is used, however many there are | `arch::Global` is sound on one only |
+| All files are held in memory | `fs::Data`; the save disk is a log that is read whole at each start (`save/`) |
+| Nothing knows about batteries, lids or heat | No code reads the ACPI tables; `main::power` turns off in ways QEMU offers |
+| **Everybody is the administrator, and calls that change that say yes and do nothing** | Run inside AXIOM: `setuid(1000)` answers 0 and the user stays 0; a file with mode 000 opens; `chown` answers 0 and changes nothing |
+| **A program that switches on a filter for its own calls is told yes and gets none** | Arm 157 (`prctl`) in `sys::call` answers 0 to everything. Browsers build their sandbox on it. Spec 46 |
+| Any program can read every file, the screen's windows and other programs' sockets | No check exists anywhere. Spec 51 |
+| Saved files aren't encrypted; the system isn't checked at start | `README.md`; the loader starts whatever `/axiom/kernel.elf` is |
+| No installer, updates, backups, app store, search, help or notices | Nothing in `desktop.rs` or `system/userland/` |
+| No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
 
@@ -71,6 +84,24 @@ from one.
 30 text ──► 14 settings, stage 3
 31 Windows registry ──► 33 Windows components ◄── 13
 28 Files and Notes   29 windows and drawing   34 FreeBSD   35 app kit   36 saved files   (each alone)
+```
+
+For the three gates. "Needs first" in the tables is exact; this shows the main lines.
+
+```
+Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth ◄── 10
+                      ├─► 39 real disks ──► 40 file system ◄── 27, 49
+                      ├─► 41 more processors      42 screens      43 battery and sleep
+                      └─► 44 networks ◄── 06, 38, 49
+         06, 07, 10, 19, 26, 27, 30 ──► 46 browser and office ──► 47 developers ◄── 04, 24, 40
+         37, 40, 41 ──► 48 staying up                              49 cryptography   (alone)
+
+Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app store ◄── 19, 49
+         39, 49, 50 ──► 52 encryption          39, 40, 49 ──► 53 updates ──► 55 installing
+         40, 49 ──► 54 backup                  35 ──► 57 finding, 58 accessibility, 59 languages
+         38, 51 ──► 60 printers, sticks, phones
+
+Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -112,22 +143,75 @@ from one.
 | 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 improves it | medium | Every app lives in the kernel for want of it |
 | 36 | [Care of saved files, and giving AXIOM to someone](specs/36-saved-files-and-sharing.md) | 05 | small | No copy exists of the owner's files |
 
+### Gate 1: a techie can use it every day
+
+It also needs 04, 06, 07, 10, 19, 22 to 28 and 30 from the table above.
+
+| # | Spec | Needs first | Size | Why now |
+|---|---|---|---|---|
+| 37 | [Starting on a real PC](specs/37-real-pc.md) | none | large | Nothing else on real PCs can be tried before it |
+| 38 | [USB, and the laptop's own keyboard and touchpad](specs/38-usb.md) | 37 | large | No keyboard or mouse on most PCs without it |
+| 39 | [Real disks and partitions](specs/39-real-disks.md) | 37 | medium | AXIOM can't be kept on a PC |
+| 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39, 49 | very large | Files must fit in memory today |
+| 41 | [More than one processor](specs/41-processors.md) | 37 | very large | A PC with 8 processors runs as if it had one |
+| 42 | [Screens and graphics](specs/42-screens.md) | 37 | very large | One size, chosen by the firmware; no second screen |
+| 43 | [Battery, sleep and heat](specs/43-power.md) | 37 | large | A laptop would run hot and flat |
+| 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38, 49 | very large | Spec 06 reaches only QEMU's network |
+| 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38 | large | No video calls |
+| 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30 | very large | Without a browser nobody switches |
+| 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 for editors | large | Techies are the first users |
+| 48 | [Speed and staying up](specs/48-staying-up.md) | 37, 40, 41 | medium | Nothing has run for longer than a test |
+| 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none | medium | 44, 50, 52, 53, 54 and 56 stand on it |
+
+### Gate 2: everyone can use it, and trust it
+
+It also needs 14, 20 and 35.
+
+| # | Spec | Needs first | Size | Why now |
+|---|---|---|---|---|
+| 50 | [Accounts, sign-in and screen lock](specs/50-accounts.md) | 40, 49 | large | Everybody is the administrator |
+| 51 | [Apps that ask before they reach](specs/51-permissions.md) | 46, 50 | very large | Any program can read every file |
+| 52 | [Encrypted disk and a checked start](specs/52-encryption.md) | 39, 40, 49, 50 | large | A lost laptop gives everything away |
+| 53 | [Updates that can be undone](specs/53-updates.md) | 39, 40, 44, 49 | medium | There is no way to fix a flaw on somebody's computer |
+| 54 | [Backup, restore and reset](specs/54-backup.md) | 40, 49 | medium | One broken disk loses everything |
+| 55 | [Installing, first start and moving in](specs/55-installing.md) | 35, 50, 52, 53 | large | Needs a techie today |
+| 56 | [App store](specs/56-app-store.md) | 19, 44, 49, 51 | large | Nothing finds, checks or updates apps |
+| 57 | [Finding, help, notices and undo](specs/57-finding-and-help.md) | 14, 28, 35 | medium | A beginner has nobody to ask |
+| 58 | [Accessibility](specs/58-accessibility.md) | 10, 30, 35, 42 | large | Many people can't use it at all |
+| 59 | [Languages](specs/59-languages.md) | 14, 30, 35 | large | English only |
+| 60 | [Printers, scanners, USB sticks and phones](specs/60-printers-and-phones.md) | 38, 44, 51 | large | None work |
+
+### Gate 3: a company can depend on it
+
+| # | Spec | Needs first | Size | Why now |
+|---|---|---|---|---|
+| 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56 | very large | A company can't set up 500 computers by hand |
+| 62 | [Releases a company can rely on](specs/62-releases.md) | 53, 56 | medium | No promise exists about support, flaws or what is inside |
+
 Suggested order, if one agent works alone: 22, 23 and stage 1 of 28 first, because they are cheap and
 23 and 28 stop files from being lost. Then 06. Spec 26 changes the same functions in
-`mem.rs` as stage 3 of 03 did; read both before building it.
+`mem.rs` as stage 3 of 03 did; read both before building it. Then 07, 30, 19 and 27, and stage 1 of
+37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## Decisions that shape several specs
 
 Made here so the specs agree. Each can be changed; change it here and in the specs that cite it.
 
-1. **The kernel has no outside crates and keeps none.** `system/kernel/Cargo.toml` has no
-   dependencies today. The network stack, the disk format and the drivers are AXIOM's own.
+1. **The kernel has no outside crates and keeps none, with one exception: cryptography.**
+   `system/kernel/Cargo.toml` has no dependencies today. The network stack, the disk format and the
+   drivers are AXIOM's own. Cryptography is not written here, because mistakes in it don't show. Only
+   the libraries on spec 49's list may be used, each pinned to an exact version. The owner decided
+   this on 2026-12-26.
 2. **Devices are polled, not interrupt-driven, at first.** The kernel runs with interrupts off
    except in `arch::idle`, and the tick already polls the keyboard a thousand times a second.
    Polling devices the same way needs no change to that rule. Spec 01 keeps device interrupts
-   as a later stage.
+   as a later stage. On a battery, polling a thousand times a second is too costly: spec 43 lets a
+   device's interrupt **wake** the processor from `arch::idle` and do nothing else. The work is still
+   done by the same poll, so the rule stands.
 3. **The start-up disk stays read-only.** Saved files go to a second disk in AXIOM's own
-   format. A failed write can then never stop AXIOM from starting.
+   format. A failed write can then never stop AXIOM from starting. On an installed computer the same
+   idea holds with one disk: two copies of the system, of which the running one is never written, and
+   a separate part for files (specs 39, 40 and 53).
 4. **New kinds of program get a translator in userland**, as `docs/ARCHITECTURE.md` says. The
    kernel changes only where a translator cannot do the job (32-bit code, sockets, devices).
 5. **Linux windows use X11 first.** Its core needs one local socket and nothing else. Wayland
@@ -144,7 +228,21 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA010` | `WIN_RULES` | 29 |
    | `0xA011` | `OPEN_PATH` | 33 |
 
-   Take the next free number after `0xA011` for anything new and add it to this table.
+   | `0xA012` | `SCREENS` | 42 |
+   | `0xA013` | `POWER` | 43 |
+   | `0xA014` | `ACCOUNT` | 50 |
+   | `0xA015` | `ALLOW` | 51 |
+   | `0xA016` | `SNAPSHOT` | 40 |
+   | `0xA017` | `SYSTEM_COPY` | 53 |
+   | `0xA018` | `NOTICE` | 57 |
+   | `0xA019` | `DESCRIBE` | 58 |
+   | `0xA01A` | `COMPOSE` | 59 |
+   | `0xA01B` | `DEVICES` | 38 |
+   | `0xA01C` | `DISKS` | 39 |
+   | `0xA01D` | `FIREWALL` | 44 |
+   | `0xA01E` | `AUDIT` | 61 |
+
+   Take the next free number after `0xA01E` for anything new and add it to this table.
 
    Kinds of window event (the second value of what `WIN_EVENT` gives) are given out the same way:
 
@@ -157,29 +255,60 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | 7 | Wheel | built |
    | 8 | Click outside a menu | built |
    | 9 | The window has a new size | 29 |
+   | 10 | The window's scale changed (it moved to a sharper screen) | 42 |
+   | 11 | Text from an input method | 59 |
+   | 12 | An assistant asks to press or change a control | 58 |
 
    And so are the bits of a page entry the processor leaves to the kernel: 9 "there is a page here"
    (built), 10 "never free this page here"
    (built), 11 "copy before writing" (26).
 7. **Third-party programs used by tests are never committed.** A test looks for them on this
    computer, prints `SKIPPED: <name>` when one is missing, and the spec says where to get it.
+8. **What the loader tells the kernel** grows only at the end of `BootInfo`, in this order:
+
+   | Field | Holds | Spec |
+   |---|---|---|
+   | `list`, `list_len` | The start-up disk's list of files | 27 |
+   | `acpi` | Address of the ACPI root table (RSDP), 0 if none | 37 |
+   | `kept`, `kept_len` | Memory for messages that outlive a restart | 37 |
+   | `flags` | Bit 0: safe start. Bit 1: started from a removable disk. Bit 2: the start was checked | 37, 52 |
+   | `part` | The 16-byte number of the partition AXIOM started from, zeros for a CD | 39 |
+   | `copy` | Which copy of the system this is: 0 none, 1 A, 2 B | 53 |
+
+9. **Partitions** use the GPT layout. AXIOM's own kinds, made at random for this purpose:
+
+   | Kind | Number |
+   |---|---|
+   | AXIOM system (copy A and copy B) | `397fece8-6e39-4535-aa48-45fa1fa3a6d6` |
+   | AXIOM files | `df584374-097d-49c2-b799-cb68f3cea23f` |
+   | AXIOM recovery | `924cc067-6f48-46d3-a673-1bec6efbb2c2` |
+
+10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60 and 61: `files`,
+    `network`, `local-network`, `camera`, `microphone`, `screen`, `input`, `bluetooth`, `usb`,
+    `printer`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`. Spec 51 says what
+    each allows. A new one is added here first.
+11. **Other people's apps are apps, not parts of AXIOM.** Brave, the ArtCraft launcher and LibreOffice
+    run unchanged as Linux programs. Their recipes live in `apps/` (spec 46); their source and built
+    files are never committed, and never go in `builds/`, which grows for good. An image that holds
+    them is made on request.
+12. **One real PC first**: the one named in spec 37. Every hardware spec has two sets of checks: a test
+    in QEMU that runs with `cargo test`, and a list to go through by hand on that PC. Neither stands in
+    for the other.
 
 ## Deferred, with reasons
 
 | Item | Why not now |
 |---|---|
-| More than one processor | `arch::Global` and every `Rc`/`RefCell` in the kernel are sound only on one processor with interrupts off. It is a rewrite of the kernel's sharing rules, and nothing on the list needs it |
 | ARM programs (`exec::identify` names them) | They need a model of a whole other processor, as `dosrun/cpu.rs` is for the 8086 but far larger, and they would run many times slower. Most of them also exist for this processor |
-| Real hardware (USB keyboard and mouse, AHCI, NVMe) | The owner has said a virtual computer is enough for now (`docs/STATUS.md`) |
 | macOS and Android programs | The owner has excluded them for now |
 | .NET, Java | Each needs a whole runtime, far larger than a translator. Revisit after 06 and 08, when an existing runtime built for Linux could simply be run |
 | 16-bit Windows | Needs 16-bit protected mode inside a 64-bit kernel and a second Windows interface. Low use |
-| Graphics cards, OpenGL, DirectX | No driver for one, and each is a large project. Software drawing through `WIN_PAINT` covers the programs that run today |
-| Users and permissions | Every program runs as user 0 and file modes are stored but not enforced (`sys::call` arms 102, 104, 107, 108). AXIOM has one person at one desktop; spec 20 matters more |
+| Graphics cards' 3D, DirectX | Spec 42 draws 3D with the processor. Each maker's 3D hardware is a project of its own; look again when gate 1 has passed |
+| Phones, tablets and ARM laptops | One PC family first (decision 12) |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
-| Screen size chosen from inside AXIOM | The loader picks the mode from the firmware and the kernel has no display driver (see spec 14, "Out of scope") |
 
 ## Keeping this file true
 
 When an item is built, move its line from here to `docs/STATUS.md` under "What has run", with
-the program that proved it, and set the spec's status line to `Built` with the commit.
+the program that proved it, and set the spec's status line to `Built` with the commit. When a gate's
+check passes, record it as `docs/MAIN_OS.md` says.

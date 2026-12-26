@@ -8,7 +8,8 @@ depend on which, and holds the decisions several of them share.
 1. Read `AGENTS.md`. Its kernel rules apply to every spec that touches `system/kernel/`.
 2. Read the spec's "Needs first" line. If that part is not built, build it first or stop.
 3. A spec names real files, functions and line numbers as they were on 2026-12-26 (commit
-   `7710354`; specs 22 to 36 at `9b17f8e`). The code moves. If a name is gone, find where it went before going on; do not
+   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`). The code moves. If a name is
+   gone, find where it went before going on; do not
    recreate it.
 4. Build one stage at a time. Each stage ends in something that runs and has a test. Commit
    when a stage's tests pass.
@@ -51,12 +52,17 @@ These repeat `AGENTS.md` where specs most often meet them.
 - Text a person sees says what happened and why in plain words. Follow `exec::identify`.
 - Do not copy code from Wine, ReactOS, Linux or any other project. Write from public
   documentation and standards. Each spec names the documents to use.
-- Do not describe anything as working until a program that was not written for the purpose
-  has run inside AXIOM.
+- Do not describe anything as working until a program that was not written for the purpose has run
+  inside AXIOM.
+- A part for real hardware has two sets of checks: a test in QEMU, and a list to go through by hand
+  on the reference PC (spec 37). Say which was done. An agent can't do the second; it asks the
+  owner.
+- Keep the promises in `docs/MAIN_OS.md`. No spec may break one.
 
 ## Writing or changing a spec
 
 - Keep the sections above, in that order.
 - Name the exact function and file. Check each name against the code before writing it.
-- If a gap has no evidence in the code or in `docs/STATUS.md`, it does not get a spec.
+- If a gap has no evidence in the code, in `docs/STATUS.md` or in a check of `docs/MAIN_OS.md`, it
+  does not get a spec.
 - Give out AXIOM's own system-call numbers only through the table in `docs/ROADMAP.md`.

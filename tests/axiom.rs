@@ -229,6 +229,13 @@ fn attack() {
     std::thread::sleep(Duration::from_millis(100));
     (call!(3, x), call!(1, y, c"late".as_ptr(), 4));
     assert_eq!(waiting.join().unwrap(), 4);
+    // Connections nobody accepts, by programs that are gone. A queue takes 129, however long it was asked to be.
+    let l = call!(41, 1, 1, 0);
+    let at = *b"\x01\0\0attack";
+    assert!(call!(49, l, at.as_ptr(), 9) == 0 && call!(50, l, u32::MAX) == 0);
+    let taken = (0..1000).filter(|_| { let c = call!(41, 1, 0x801, 0); let r = call!(42, c, at.as_ptr(), 9); call!(3, c); r == 0 }).count();
+    assert_eq!(taken, 129);
+    call!(3, l);
     // More bytes on their way than there is memory. Sending has to stop, and AXIOM has to go on.
     let (go, wait) = (pair(1), pair(1));
     let (mut full, mut refused) = (0, false);
@@ -255,6 +262,64 @@ fn attack() {
     call!(1, wait.1, [0u8; 16].as_ptr(), full);
     for _ in 0..full { call!(61, -1i64, 0, 0, 0); }
     assert_eq!(call!(1, x, page(), 4096), 4096);
+    // Shared memory: strange places, sizes that wrap around, and files that may not be written.
+    let memory = |len: u64| { let f = call!(319, c"m".as_ptr(), 0); assert_eq!(call!(77, f, len), 0); f };
+    let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
+    // How a new process ends that does this.
+    let ends = |f: &dyn Fn()| { let p = call!(57); if p == 0 { f(); call!(231, 0); } let mut s = 0i32; assert_eq!(call!(61, p, &raw mut s, 0, 0), p); s & 127 };
+    let f = memory(8192);
+    assert!(call!(9, KERNEL, 4096, 3, 0x11, f, 0) < 0 && call!(9, NOWHERE, 4096, 3, 0x11, f, 0) < 0 && call!(9, 0, u64::MAX, 3, 1, f, 0) < 0 && call!(9, 0, 4096, 3, 1, f, 1) < 0);
+    assert!(call!(77, f, -1i64) < 0 && call!(77, f, 1u64 << 50) < 0 && call!(18, f, page(), 8, i64::MAX - 4) < 0);
+    let far = call!(9, 0, 8192, 3, 1, f, u64::MAX - 4095);
+    if far > 0 { ends(&|| unsafe { *(far as *mut u64) = 7; *((far + 4096) as *mut u64) = 7; }); }
+    let a = shared(f, 8192);
+    unsafe { *(a as *mut u64) = 0x1234 };
+    assert_eq!(ends(&|| { call!(11, a, 8192); unsafe { (a as *const u64).read_volatile(); } }), 11);
+    assert_eq!(unsafe { *(a as *const u64) }, 0x1234);
+    let name = c"/tmp/attack-shared".as_ptr();
+    let (new, old) = (call!(2, name, 0o102, 0o600), call!(2, name, 0));
+    call!(1, new, page(), 4096);
+    let only = call!(9, 0, 4096, 1, 1, old, 0);
+    assert!(call!(10, only, 4096, 3) < 0 && call!(17, f, only, 8, 0) < 0 && call!(25, only, 4096, 8192, 1) > 0);
+    // Files in /home are kept, and nobody would notice a change made this way.
+    let kept = call!(2, c"/home/attack-shared".as_ptr(), 0o102, 0o600);
+    call!(1, kept, page(), 4096);
+    assert!(call!(9, 0, 4096, 3, 1, kept, 0) < 0);
+    let m = call!(9, 0, 4096, 1, 1, kept, 0);
+    assert!(m > 0 && call!(10, m, 4096, 3) < 0);
+    call!(87, c"/home/attack-shared".as_ptr());
+    // The file gets shorter while a thread waits to receive something into its last page.
+    let ((x, y), g) = (pair(1), memory(8192));
+    let b = shared(g, 8192);
+    let waiting = std::thread::spawn(move || call!(0, x, b + 4096, 4));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(call!(77, g, 0), 0);
+    call!(1, y, c"late".as_ptr(), 4);
+    waiting.join().unwrap();
+    // More shared memory than there is, by touching it and by writing it.
+    assert_ne!(ends(&|| { let m = call!(9, 0, 4u64 << 30, 3, 0x21, -1i64, 0); for i in 0..1 << 20 { unsafe { *((m + i * 4096) as *mut u8) = 1 } } }), 0);
+    let f = memory(0);
+    while call!(1, f, vec![1u8; 1 << 20].as_ptr(), 1 << 20) > 0 {}
+    call!(3, f);
+    // Everything a program had comes back when it is gone, however it was shared.
+    let free = || { let t = fs::read_to_string("/proc/meminfo").unwrap(); t.lines().find_map(|l| l.strip_prefix("MemFree:")).unwrap().trim_end_matches("kB").trim().parse::<i64>().unwrap() };
+    let round = || for _ in 0..4 { ends(&|| {
+        for i in 0..150u64 {
+            let f = memory(4 * 4096);
+            let a = shared(f, 4 * 4096);
+            for p in 0..4 { unsafe { *((a + p * 4096) as *mut u64) = i } }
+            (call!(10, a, 4096, 0), call!(28, a + 4096, 4096, 4), call!(11, a + 8192, 4096));
+            let (x, y) = pair(1);
+            call!(1, x, a + 12288, 4096);
+            call!(1, y, a + 12288, 4096);
+        }
+        ends(&|| {});
+    }); };
+    round();
+    (round(), free(), round()); // reading how much is free makes the files in /proc, and they stay
+    let before = free();
+    (round(), round());
+    assert_eq!(free(), before);
     println!("every attack was refused");
 }
 

@@ -36,8 +36,9 @@ impl Proc {
         if let Some(s) = &*self.space.borrow() {
             for r in &s.borrow().regions {
                 let p = |b, c| if r.prot & b != 0 { c } else { '-' };
+                let s = if matches!(r.back, mem::Back::Shared { .. }) { 's' } else { 'p' };
                 let name = if r.end == mem::USER_TOP { "[stack]" } else { "" };
-                o += &format!("{:x}-{:x} {}{}{}p 00000000 00:00 0 {name}\n", r.start, r.end, p(1, 'r'), p(2, 'w'), p(4, 'x'));
+                o += &format!("{:x}-{:x} {}{}{}{s} 00000000 00:00 0 {name}\n", r.start, r.end, p(1, 'r'), p(2, 'w'), p(4, 'x'));
             }
         }
         o

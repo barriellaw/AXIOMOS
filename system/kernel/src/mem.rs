@@ -47,7 +47,7 @@ pub fn free_frame(p: u64) {
 /// Whether the kernel should refuse to keep `n` more bytes for a program. A failed allocation of its own would stop everything.
 pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
-fn alloc_user() -> Option<u64> { if FRAMES.get().free < 4096 { None } else { alloc_frame() } }
+pub fn alloc_user() -> Option<u64> { if FRAMES.get().free < 4096 { None } else { alloc_frame() } }
 
 pub fn init(b: &BootInfo) -> *mut u32 {
     let f = FRAMES.get();
@@ -102,8 +102,10 @@ fn entry(root: u64, va: u64, create: bool) -> Option<&'static mut u64> {
 }
 
 // ---- kernel heap: small sizes from recycled slots, large ones as their own mapped runs ----
-struct Heap { small: [u64; 8], next: u64, spare: [[u64; 32]; 32], spare_n: [usize; 32] }
-static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], next: HEAP, spare: [[0; 32]; 32], spare_n: [0; 32] });
+/// `spare` leads to the runs of each size that are free. The entry of a free run's first page leads to the next one:
+/// it isn't present, so the processor doesn't look at the rest of it.
+struct Heap { small: [u64; 8], next: u64, spare: [u64; 32] }
+static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], next: HEAP, spare: [0; 32] });
 struct Kernel;
 #[global_allocator] static ALLOC: Kernel = Kernel;
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }
@@ -124,8 +126,8 @@ unsafe impl GlobalAlloc for Kernel {
         // The run is rounded up with at least one unmapped page after it, so overruns
         // (a kernel stack below, for example) fault instead of corrupting a neighbour.
         let span = (l.size() as u64 + PAGE).next_power_of_two();
-        let k = span.trailing_zeros() as usize;
-        let v = if h.spare_n[k & 31] > 0 { h.spare_n[k & 31] -= 1; h.spare[k & 31][h.spare_n[k & 31]] }
+        let k = span.trailing_zeros() as usize & 31;
+        let v = if h.spare[k] != 0 { let v = h.spare[k]; h.spare[k] = core::mem::take(entry(kernel_cr3(), v, false).unwrap()); v }
             else { let v = (h.next + span - 1) & !(span - 1); h.next = v + span; v };
         for o in (0..l.size() as u64).step_by(4096) {
             let (Some(p), Some(e)) = (alloc_frame(), entry(kernel_cr3(), v + o, true)) else { return core::ptr::null_mut() };
@@ -144,7 +146,8 @@ unsafe impl GlobalAlloc for Kernel {
             arch::invlpg(p as u64 + o);
         }
         let k = (l.size() as u64 + PAGE).next_power_of_two().trailing_zeros() as usize & 31;
-        if h.spare_n[k] < 32 { h.spare[k][h.spare_n[k]] = p as u64; h.spare_n[k] += 1; }
+        *entry(kernel_cr3(), p as u64, false).unwrap() = h.spare[k];
+        h.spare[k] = p as u64;
     }
 }
 
@@ -153,7 +156,15 @@ pub const R: u8 = 1;
 pub const W: u8 = 2;
 pub const X: u8 = 4;
 #[derive(Clone)]
-pub enum Back { Anon, File { node: NodeRef, off: u64, len: u64 } }
+pub enum Back {
+    Anon, File { node: NodeRef, off: u64, len: u64 },
+    /// The file's own pages. `ro`: the program may never write to them, whatever it asks for later.
+    Shared { node: NodeRef, off: u64, ro: bool },
+}
+/// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
+const NOT_OURS: u64 = 1 << 10;
+#[derive(PartialEq)]
+pub enum Fault { Ready, Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd }
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
@@ -199,6 +210,7 @@ impl Space {
         if r.start >= at { return; }
         let mut tail = r.clone();
         if let Back::File { off, len, .. } = &mut tail.back { let d = at - r.start; *off += d; *len = len.saturating_sub(d); }
+        if let Back::Shared { off, .. } = &mut tail.back { *off += at - r.start; }
         tail.start = at;
         r.end = at;
         self.regions.insert(i + 1, tail);
@@ -210,39 +222,48 @@ impl Space {
         let cr3 = self.cr3;
         self.regions.retain(|r| {
             let gone = r.start >= start && r.end <= end;
-            if gone { each_page(cr3, r.start, r.end, &mut |e, va| { free_frame(*e & ADDR); *e = 0; arch::invlpg(va); }); }
+            if gone { each_page(cr3, r.start, r.end, &mut |e, va| { let_go(*e); *e = 0; arch::invlpg(va); }); }
             !gone
         });
     }
     /// Drops the contents but keeps the range (they read as fresh pages afterwards).
     pub fn discard(&mut self, start: u64, end: u64) {
-        each_page(self.cr3, start, end, &mut |e, va| { free_frame(*e & ADDR); *e = 0; arch::invlpg(va); });
+        each_page(self.cr3, start, end, &mut |e, va| { let_go(*e); *e = 0; arch::invlpg(va); });
     }
-    pub fn protect(&mut self, start: u64, end: u64, prot: u8) -> bool {
+    pub fn protect(&mut self, start: u64, end: u64, prot: u8) -> Result<(), i32> {
         let mut a = start;
-        while a < end { match self.find(a) { Some(r) => a = r.end, None => return false } }
+        while a < end {
+            let r = self.find(a).ok_or(12)?;
+            if prot & W != 0 && matches!(r.back, Back::Shared { ro: true, .. }) { return Err(13); }
+            a = r.end;
+        }
         self.split(start);
         self.split(end);
         for r in self.regions.iter_mut().filter(|r| r.start >= start && r.end <= end) { r.prot = prot; }
-        each_page(self.cr3, start, end, &mut |e, va| { *e = *e & ADDR | bits(prot); arch::invlpg(va); });
-        true
+        each_page(self.cr3, start, end, &mut |e, va| { *e = *e & (ADDR | NOT_OURS) | bits(prot); arch::invlpg(va); });
+        Ok(())
     }
     /// Brings in the page at `a` if the program may use it that way.
-    pub fn fault(&mut self, a: u64, write: bool, exec: bool) -> bool {
-        if a >= USER_TOP { return false; }
-        let Some(r) = self.find(a) else { return false };
-        if r.prot == 0 || write && r.prot & W == 0 || exec && r.prot & X == 0 { return false; }
+    pub fn fault(&mut self, a: u64, write: bool, exec: bool) -> Fault {
+        use Fault::*;
+        if a >= USER_TOP { return Refused; }
+        let Some(r) = self.find(a) else { return Refused };
+        if r.prot == 0 || write && r.prot & W == 0 || exec && r.prot & X == 0 { return Refused; }
         let page = down(a);
-        let Some(e) = entry(self.cr3, page, true) else { return false };
+        // Page tables come out of the same memory. Many spaces could share one page and still use up the kernel's part.
+        let Some(e) = entry(self.cr3, page, !tight(0)) else { return Refused };
         // Already present with the right permission: a stale translation, just retry.
-        if *e & 1 != 0 { arch::invlpg(page); return !write || *e & 2 != 0; }
-        let Some(p) = alloc_user() else { return false };
+        if *e & 1 != 0 { arch::invlpg(page); return if !write || *e & 2 != 0 { Ready } else { Refused }; }
+        if let Back::Shared { node, off, .. } = &r.back {
+            return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; Ready } Some(None) => Refused, None => PastEnd };
+        }
+        let Some(p) = alloc_user() else { return Refused };
         if let Back::File { node, off, len } = &r.back {
             let d = page - r.start;
             if d < *len { node.read_at(off + d, unsafe { core::slice::from_raw_parts_mut(p2v(p), (len - d).min(4096) as usize) }); }
         }
         *e = p | bits(r.prot);
-        true
+        Ready
     }
     pub fn lookup(&self, a: u64) -> Option<u64> { if a >= USER_TOP { return None; } entry(self.cr3, a, false).filter(|e| **e & 1 != 0).map(|e| (*e & ADDR) + a % PAGE) }
     pub fn fork(&self) -> Option<Space> {
@@ -252,7 +273,8 @@ impl Space {
         let mut ok = true;
         for r in &self.regions {
             each_page(self.cr3, r.start, r.end, &mut |e, va| {
-                if !ok { return; }
+                // The new space finds shared pages by itself when it needs them.
+                if !ok || *e & NOT_OURS != 0 { return; }
                 match (alloc_user(), entry(s.cr3, va, true)) {
                     (Some(p), Some(n)) => { unsafe { core::ptr::copy_nonoverlapping(p2v(*e & ADDR), p2v(p), 4096) }; *n = p | *e & !ADDR; }
                     _ => ok = false,
@@ -280,6 +302,7 @@ fn bits(prot: u8) -> u64 {
     if prot == 0 { return 0x200; } // kept, but unreachable (bit 9 marks "page is still owned")
     0x201 | 4 | if prot & W != 0 { 2 } else { 0 } | if prot & X == 0 { NX } else { 0 }
 }
+fn let_go(e: u64) { if e & NOT_OURS == 0 { free_frame(e & ADDR); } }
 /// Visits the pages actually in use between two addresses, skipping empty stretches.
 fn each_page(root: u64, start: u64, end: u64, f: &mut dyn FnMut(&mut u64, u64)) {
     let (mut a, end) = (start, end.min(USER_TOP));
@@ -303,7 +326,7 @@ impl Drop for Space {
             for i in 0..n {
                 let e = unsafe { *(p2v(t) as *const u64).add(i) };
                 if e & ADDR == 0 { continue; }
-                if lvl > 0 { free(e & ADDR, lvl - 1) } else { free_frame(e & ADDR) }
+                if lvl > 0 { free(e & ADDR, lvl - 1) } else { let_go(e) }
             }
             free_frame(t);
         }
@@ -311,8 +334,8 @@ impl Drop for Space {
     }
 }
 
-pub fn user_fault(a: u64, write: bool, exec: bool) -> bool {
-    a < USER_TOP && task::cur().space().borrow_mut().fault(a, write, exec)
+pub fn user_fault(a: u64, write: bool, exec: bool) -> Fault {
+    if a < USER_TOP { task::cur().space().borrow_mut().fault(a, write, exec) } else { Fault::Refused }
 }
 
 // ---- reaching into the running program's memory, always checked first ----
@@ -326,7 +349,7 @@ fn check(a: u64, len: u64, write: bool) -> Result<(), i32> {
     let mut p = down(a);
     while p < end {
         let ok = entry(s.cr3, p, false).is_some_and(|e| *e & 5 == 5 && (!write || *e & 2 != 0));
-        if !ok && !s.fault(p, write, false) { return Err(EFAULT); }
+        if !ok && s.fault(p, write, false) != Fault::Ready { return Err(EFAULT); }
         p += PAGE;
     }
     Ok(())

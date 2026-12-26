@@ -17,6 +17,8 @@ const EDGE: u32 = 1 << 31;
 static PIPES: AtomicU32 = AtomicU32::new(0);
 extern "C" fn broken(_: i32) { PIPES.fetch_add(1, SeqCst); }
 
+extern "C" fn died(n: i32) { call!(231, n); }
+
 /// An address and its length. A name that starts with `@` is one without a file.
 fn address(name: &str) -> ([u8; 112], usize) {
     let mut a = [0u8; 112];
@@ -47,7 +49,7 @@ fn poll(fd: i64) -> String { let mut p = [fd as u32, 0x2017]; call!(7, p.as_mut_
 fn option(fd: i64, what: u64) -> i64 { let (mut v, mut n) = (0u32, 4u32); let r = call!(55, fd, 1, what, &raw mut v, &raw mut n); if r < 0 { r } else { v as i64 } }
 fn name(fd: i64, other: bool) -> String { let (mut a, mut n) = ([0u8; 112], 112u32); let r = call!(if other { 52 } else { 51 }, fd, a.as_mut_ptr(), &raw mut n); if r < 0 { format!("error {}", -r) } else { text(&a, n) } }
 /// Runs `f` in a new process and gives back how it ended.
-fn child(f: impl FnOnce()) -> i32 { let p = call!(57); if p == 0 { f(); call!(231, 0); } let mut s = 0i32; call!(61, p, &raw mut s, 0, 0); s }
+fn child(f: impl FnOnce()) -> i32 { let p = call!(57); if p == 0 { unsafe { signal(7, died as *const () as usize); signal(11, died as *const () as usize); } f(); call!(231, 0); } let mut s = 0i32; call!(61, p, &raw mut s, 0, 0); s }
 fn soon() { thread::sleep(Duration::from_millis(60)); }
 /// What `f` answers, and whether it had to wait until `then` was done.
 fn waits<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static, then: impl FnOnce()) -> (bool, T) {
@@ -273,6 +275,113 @@ fn named_pipes() {
     println!("from another program: {n} {}", last == (0..30_000).map(|i| format!("line {i}\n")).collect::<String>().into_bytes());
 }
 
+const PAGE: usize = 4096;
+const SHARED: u64 = 1;
+const PRIVATE: u64 = 2;
+/// Memory for a file, readable and writable unless `prot` says less.
+fn map(fd: i64, pages: usize, prot: u64, how: u64, from: usize) -> i64 { call!(9, 0, pages * PAGE, prot, how, fd, from * PAGE) }
+fn at(a: i64, off: usize) -> &'static AtomicU32 { unsafe { &*((a as usize + off) as *const AtomicU32) } }
+fn see(a: i64, n: usize) -> String { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a as *const u8, n) }).replace('\0', ".") }
+fn say(a: i64, s: &str) { unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), a as *mut u8, s.len()) } }
+fn memory(len: usize) -> i64 { let f = call!(319, c"m".as_ptr(), 0); call!(77, f, len); f }
+fn read_at(f: i64, off: usize, n: usize) -> String { let mut b = vec![0u8; n]; let r = call!(17, f, b.as_mut_ptr(), n, off); shown(r, &b).replace("\\0", ".") }
+fn write_at(f: i64, off: usize, s: &str) -> i64 { call!(18, f, s.as_ptr(), s.len(), off) }
+
+fn shared_memory() {
+    let f = memory(3 * PAGE);
+    let (a, b) = (map(f, 3, 3, SHARED, 0), map(f, 1, 3, SHARED, 1));
+    say(a, "through memory");
+    write_at(f, PAGE - 4, "across two pages");
+    println!("one file: {} {} {}", read_at(f, 0, 20), see(a + PAGE as i64 - 4, 16), see(b, 12));
+    say(b, "HERE");
+    println!("two places: {}", see(a + PAGE as i64 - 4, 16));
+    println!("a child writes: {} {} {}", child(|| { say(a, "THROUGH"); say(a + 2 * PAGE as i64, "far"); }), see(a, 14), read_at(f, 2 * PAGE, 5));
+    let (early, late) = (map(f, 1, 3, PRIVATE, 0), map(f, 1, 3, PRIVATE, 0));
+    say(early, "private");
+    say(a, "changed");
+    println!("a private one: {} {} {}", see(early, 9), see(late, 9), see(a, 9));
+    // Pieces of a mapping that nobody has touched yet have to find the right part of the file.
+    let c = map(f, 3, 3, SHARED, 0);
+    println!("the first page let go: {} {}", call!(11, c, PAGE), see(c + PAGE as i64, 4));
+    let c = map(f, 3, 3, SHARED, 0);
+    println!("another way to use the second: {} {} {}", call!(10, c + PAGE as i64, PAGE, 1), see(c + PAGE as i64, 4), see(c + 2 * PAGE as i64, 3));
+    println!("and back: {} {}", call!(10, c, 3 * PAGE, 3), { say(c + PAGE as i64, "back"); see(b, 4) });
+    println!("not at all, and back: {} {} {}", call!(10, c, PAGE, 0), call!(10, c, PAGE, 3), see(c, 7));
+    println!("dropped, and there again: {} {}", call!(28, c, 3 * PAGE, 4), see(c, 7));
+    println!("a file read into itself: {} {}", call!(17, f, a + 2 * PAGE as i64 - 3, 14, 0), read_at(f, 2 * PAGE - 3, 14));
+    println!("and written from itself: {} {}", call!(18, f, a, 7, PAGE - 2), see(a + PAGE as i64 - 2, 7));
+
+    let f = memory(100);
+    let a = map(f, 2, 3, SHARED, 0);
+    say(a + 200, "past");
+    println!("after the end: {} {}, grown: {} {}", read_at(f, 0, 300).len(), size(f), call!(77, f, 300), read_at(f, 198, 8));
+    println!("cut and grown: {} {} {}", call!(77, f, 202), call!(77, f, 2 * PAGE), read_at(f, 198, 8));
+    say(a + PAGE as i64, "second");
+    println!("a whole page cut: {} {} {:?}", call!(77, f, 10), call!(77, f, 2 * PAGE), see(a + PAGE as i64, 6));
+    println!("no page there: {} {}", child(|| { let f = memory(PAGE); let a = map(f, 2, 3, SHARED, 0); say(a + PAGE as i64, "x"); }), child(|| { let f = memory(0); see(map(f, 1, 1, SHARED, 0), 1); }));
+    println!("nor for the system: {}", { let f = memory(0); call!(1, pair(STREAM).0, map(f, 1, 1, SHARED, 0), 1) });
+    println!("a large one, mostly empty: {} {} {}", call!(77, f, 1u64 << 36), write_at(f, 1 << 35, "deep"), read_at(f, (1 << 35) - 2, 8));
+
+    for (what, a) in [("nothing", map(-1, 2, 3, SHARED | 0x20, 0)), ("zeros", map(call!(2, c"/dev/zero".as_ptr(), 2), 2, 3, SHARED, 0)), ("a private nothing", map(-1, 2, 3, PRIVATE | 0x20, 0))] {
+        child(|| { child(|| say(a + PAGE as i64, "grandchild")); say(a, "child"); });
+        println!("shared {what}: {} {}", see(a, 6), see(a + PAGE as i64, 11));
+    }
+    println!("gone in one, there in the other: {}", { let a = map(-1, 1, 3, SHARED | 0x20, 0); say(a, "kept"); child(|| { call!(11, a, PAGE); }); see(a, 4) });
+
+    std::fs::write("read", "only to be read").unwrap();
+    let ro = call!(2, c"read".as_ptr(), 0);
+    let a = map(ro, 1, 1, SHARED, 0);
+    println!("only to be read: {} {} {} {}", map(ro, 1, 3, SHARED, 0), see(a, 7), call!(10, a, PAGE, 3), child(|| say(a, "x")));
+    let rw = call!(2, c"read".as_ptr(), 2);
+    let b = map(rw, 1, 3, SHARED, 0);
+    say(b, "ONLY");
+    println!("seen: {} {:?}, after more is written: {} {}", see(a, 7), std::fs::read_to_string("read").unwrap(), { std::fs::write("read", "new and longer than it was").unwrap(); see(a, 9) }, see(b, 9));
+    println!("only to be written: {} {}", map(call!(2, c"read".as_ptr(), 1), 1, 1, SHARED, 0), map(call!(2, c"read".as_ptr(), 1), 1, 1, PRIVATE, 0));
+    std::fs::remove_file("read").unwrap();
+    say(b, "removed");
+    println!("without a name: {} {}", see(a, 7), read_at(ro, 0, 7));
+    let name = std::ffi::CString::new(format!("/dev/shm/locals-{}", std::process::id())).unwrap();
+    let f = call!(2, name.as_ptr(), 0o102, 0o600);
+    println!("in /dev/shm: {} {}", call!(77, f, PAGE), { let a = map(f, 1, 3, SHARED, 0); child(|| { let f = call!(2, name.as_ptr(), 2); say(map(f, 1, 3, SHARED, 0), "found"); }); see(a, 5) });
+    call!(87, name.as_ptr());
+
+    let f = memory(4 * PAGE);
+    let a = map(f, 1, 3, SHARED, 1);
+    say(a, "grow");
+    write_at(f, 2 * PAGE, "next");
+    let b = call!(25, a, PAGE, 3 * PAGE, 1);
+    println!("longer: {} {} {}", see(b, 4), see(b + PAGE as i64, 4), { say(b + 2 * PAGE as i64, "end"); read_at(f, 3 * PAGE, 3) });
+    let c = call!(25, b, 0, 2 * PAGE, 1);
+    println!("twice: {} {}", c != b, { say(c, "both"); see(b, 4) });
+}
+fn size(f: i64) -> u64 { let mut s = [0u64; 18]; call!(5, f, s.as_mut_ptr()); s[6] }
+/// A lock that two programs share, at different addresses in each.
+fn shared_locks() {
+    let f = memory(PAGE);
+    let a = map(f, 1, 3, SHARED, 0);
+    let p = call!(57);
+    if p == 0 {
+        let b = map(f, 1, 3, SHARED, 0);
+        call!(11, a, PAGE);
+        while at(b, 0).load(SeqCst) == 0 { call!(202, b, 0, 0, 0); }
+        at(b, 4).store(7, SeqCst);
+        call!(202, b + 4, 1, 1);
+        // Turn by turn, with nothing but the lock between them.
+        for i in 0..500 { while at(b, 8).load(SeqCst) != 2 * i { call!(202, b + 8, 0, at(b, 8).load(SeqCst) & !1 | 1, 0); } at(b, 8).store(2 * i + 1, SeqCst); call!(202, b + 8, 1, 1); }
+        call!(231, 0);
+    }
+    soon();
+    at(a, 0).store(1, SeqCst);
+    println!("woke another program: {}", call!(202, a, 1, 1));
+    while at(a, 4).load(SeqCst) == 0 { call!(202, a + 4, 0, 0, 0); }
+    println!("was woken by it: {}", at(a, 4).load(SeqCst));
+    for i in 0..500 { while at(a, 8).load(SeqCst) != 2 * i + 1 { call!(202, a + 8, 0, 2 * i, 0); } at(a, 8).store(2 * i + 2, SeqCst); call!(202, a + 8, 1, 1); }
+    let mut s = 0;
+    call!(61, p, &raw mut s, 0, 0);
+    println!("turn by turn: {} {s}", at(a, 8).load(SeqCst));
+    println!("nobody waits: {}", call!(202, a, 1, 9));
+}
+
 fn main() {
     let at = std::env::temp_dir().join(format!("locals-{}", std::process::id()));
     std::fs::create_dir(&at).unwrap();
@@ -284,5 +393,7 @@ fn main() {
     edges();
     messages();
     named_pipes();
+    shared_memory();
+    shared_locks();
     std::fs::remove_dir_all(&at).unwrap();
 }

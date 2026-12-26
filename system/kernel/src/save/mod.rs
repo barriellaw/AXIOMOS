@@ -24,7 +24,7 @@ const FAILED: (&str, &str) = ("Saving stopped working", "The save disk gave an e
 const PARTLY: (&str, &str) = ("Some files weren't brought back", "The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new changes will be gone when AXIOM is turned off.");
 
 /// `/axiom` is left out so that a damaged system file is whole again at the next start.
-fn unsaved(path: &str) -> bool { ["/tmp", "/var/tmp", "/proc", "/dev", "/axiom"].iter().any(|u| path.strip_prefix(u).is_some_and(|r| r.is_empty() || r.starts_with('/'))) }
+pub fn unsaved(path: &str) -> bool { ["/tmp", "/var/tmp", "/proc", "/dev", "/axiom"].iter().any(|u| path.strip_prefix(u).is_some_and(|r| r.is_empty() || r.starts_with('/'))) }
 fn state(n: &Node) -> State { (n.ino, n.ver.get(), n.mode.get(), n.mtime.get()) }
 fn tree(all: &[(String, NodeRef)]) -> Tree { all.iter().map(|(p, n)| (p.clone(), state(n))).collect() }
 
@@ -117,13 +117,15 @@ impl Save {
                 return Err(28);
             }
         }
+        // Try again when there is memory for it. The disk isn't to blame.
+        if fresh.iter().any(|(_, n)| matches!(&*n.kind.borrow(), Kind::File(d) if d.bytes().is_none())) { (self.done, self.seen) = (0, 0); return Err(12); }
         let disk = self.disk;
         let written = (|| -> Result<Log, i32> {
             let mut w = Writer::new(log, |at, b: &[u8]| blk::write(disk, at, b));
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
                 let (mode, time, p) = (n.mode.get(), n.mtime.get(), p.as_bytes());
-                match &*n.kind.borrow() { Kind::File(d) => w.add(FILE, mode, time, p, d.bytes())?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
+                match &*n.kind.borrow() { Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes().ok_or(12)?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
             }
             let end = w.finish()?;
             blk::flush(disk)?;

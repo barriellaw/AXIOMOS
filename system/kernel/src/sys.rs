@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -314,11 +314,19 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
     if len == 0 || off % 4096 != 0 { return Err(22); }
     if len > mem::USER_TOP { return Err(12); }
     let len = mem::up(len);
-    let back = if flags & 0x20 != 0 { Back::Anon } else {
+    let shared = flags & 1 != 0;
+    // Shared memory without a file is a file without a name.
+    let plain = || if shared { Back::Shared { node: Node::new(Kind::File(Data::Shared(Pages::new(len))), 0o600), off: 0, ro: false } } else { Back::Anon };
+    let back = if flags & 0x20 != 0 { plain() } else {
         let o = file(fd)?;
-        // Shared, writable file mappings would silently lose changes, so say no.
-        if flags & 3 == 1 && prot & 2 != 0 { return Err(19); }
-        match &o.what { What::Node(n) if n.is_file() => Back::File { node: n.clone(), off, len: n.len().saturating_sub(off).min(len) }, What::Dev(Dev::Zero) => Back::Anon, _ => return Err(19) }
+        if o.flags.get() & 3 == 1 { return Err(13); }
+        // Nobody would notice that a program changed a file through its memory, so files that are kept can't be shared for writing.
+        let (ro, kept) = (o.flags.get() & 3 == 0, o.path != "memfd" && !crate::save::unsaved(&o.path));
+        if shared && prot & 2 != 0 && (ro || kept) { return Err(if ro { 13 } else { 19 }); }
+        match &o.what {
+            // A file from the start-up disk that is only read can stay as it is.
+            What::Node(n) if n.is_file() && shared && !(n.on_disk() && (ro || kept)) => { if !n.share() { return Err(12); } Back::Shared { node: n.clone(), off, ro: ro || kept } }
+            What::Node(n) if n.is_file() => Back::File { node: n.clone(), off, len: n.len().saturating_sub(off).min(len) }, What::Dev(Dev::Zero) => plain(), _ => return Err(19) }
     };
     let sp = cur().space();
     let mut s = sp.borrow_mut();
@@ -338,21 +346,32 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     let mut s = sp.borrow_mut();
     let r = s.find(old).cloned().ok_or(14)?;
     if nlen <= olen { s.remove(old + nlen, old + olen); return Ok(old); }
-    if !matches!(r.back, Back::Anon) { return Err(22); }
-    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, Back::Anon); return Ok(old); }
+    // What stands `skip` bytes after the old start.
+    let back = |skip: u64| Ok(match &r.back { Back::Anon => Back::Anon, Back::Shared { node, off, ro } => Back::Shared { node: node.clone(), off: off + old - r.start + skip, ro: *ro }, Back::File { .. } => return Err(22) });
+    let more = back(olen)?;
+    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, more); return Ok(old); }
     if flags & 1 == 0 { return Err(12); }
     let at = s.gap(nlen).ok_or(12)?;
-    s.add(at, at + nlen, r.prot, Back::Anon);
+    s.add(at, at + nlen, r.prot, back(0)?);
+    if matches!(r.back, Back::Shared { .. }) { s.remove(old, old + olen); return Ok(at); }
     drop(s);
     user_mut(at, olen as usize)?.copy_from_slice(user(old, olen as usize)?);
     sp.borrow_mut().remove(old, old + olen);
     Ok(at)
 }
 
+const EVERYONE: u64 = 1 << 63;
+/// What a futex is known by: its address in this program or, in shared memory, its place in the computer's.
+fn futex_key(a: u64) -> u64 {
+    let sp = cur().space();
+    let mut s = sp.borrow_mut();
+    if !matches!(s.find(a), Some(mem::Region { back: Back::Shared { .. }, .. })) || s.fault(a, false, false) != mem::Fault::Ready { return a; }
+    s.lookup(a).map_or(a, |p| p | EVERYONE)
+}
 pub fn futex_wake(a: u64, n: u32) -> u64 {
-    let me = cur().space();
+    let (me, a) = (cur().space(), futex_key(a));
     let mut k = 0;
-    for t in task::tasks().iter() { if k < n && t.futex.get() == a && Rc::ptr_eq(&t.space(), &me) { t.futex.set(0); t.wake_at.set(0); k += 1; } }
+    for t in task::tasks().iter() { if k < n && t.futex.get() == a && (a & EVERYONE != 0 || Rc::ptr_eq(&t.space(), &me)) { t.futex.set(0); t.wake_at.set(0); k += 1; } }
     k as u64
 }
 fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
@@ -365,7 +384,7 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
                 Some(arch::now_ns() + (s * 1_000_000_000 + n).saturating_sub(now))
             } else { deadline(ts)? };
             let t = cur();
-            t.futex.set(a);
+            t.futex.set(futex_key(a));
             loop {
                 if t.futex.get() == 0 { return Ok(0); }
                 if until.is_some_and(|u| arch::now_ns() >= u) { t.futex.set(0); return Err(110); }
@@ -540,8 +559,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         10 => {
             if a[0] % 4096 != 0 { return Err(22); }
             let sp = t.space();
-            let ok = sp.borrow_mut().protect(a[0], a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
-            if ok { 0 } else { return Err(12) }
+            sp.borrow_mut().protect(a[0], a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7)?;
+            0
         }
         11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])).filter(|e| *e <= mem::USER_TOP).ok_or(22)?; t.space().borrow_mut().remove(a[0], e); 0 }
         12 => {
@@ -832,7 +851,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             a[0]
         }
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
-        319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Own(Vec::new())), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
+        319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
         324 => { decline(&p.name(), n); return Err(38) }
         41 | 53 if a[0] as u32 != 1 => { decline(&p.name(), n); return Err(97) }
         41 => sock::socket(a[0], a[1], a[2])?,
@@ -895,5 +914,5 @@ fn decline(name: &str, n: u64) {
 pub fn log_declined() { for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); } }
 impl mem::Space {
     /// Kernel address of a byte in this (possibly not active) space, bringing it in if needed.
-    pub fn poke(&mut self, a: u64) -> Option<*mut u8> { if !self.fault(a, true, false) { return None; } self.lookup(a).map(|p| mem::p2v(p)) }
+    pub fn poke(&mut self, a: u64) -> Option<*mut u8> { if self.fault(a, true, false) != mem::Fault::Ready { return None; } self.lookup(a).map(|p| mem::p2v(p)) }
 }

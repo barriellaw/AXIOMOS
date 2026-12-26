@@ -1,12 +1,12 @@
 //! Files. Everything lives in memory: the start-up disk's files are used in place, and new or
 //! changed files are kept by `save`, which finds them by the versions and the count here.
-use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
+use alloc::{borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
-pub enum Data { Disk(&'static [u8]), Own(Vec<u8>) }
+pub enum Data { Disk(&'static [u8]), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
@@ -20,7 +20,73 @@ pub fn unix_ns() -> u64 { *EPOCH.get() * 1_000_000_000 + arch::now_ns() }
 pub fn changes() -> u64 { *CHANGES.get() }
 fn changed() { *CHANGES.get() += 1; }
 
-impl Data { pub fn bytes(&self) -> &[u8] { match self { Data::Disk(d) => d, Data::Own(v) => v } } }
+/// A file's bytes in whole pages, by page number, so that programs can have the same pages in their memory.
+/// A page that is missing reads as zeros and is made when it is first needed. None is given back before the
+/// file is gone, because programs' page tables may still lead to it.
+#[derive(Default)]
+pub struct Pages { frames: BTreeMap<u64, u64>, len: u64 }
+const PAGES_MAX: u64 = 1 << 40;
+impl Pages {
+    pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len } }
+    fn page(&mut self, n: u64) -> Option<u64> {
+        if let Some(p) = self.frames.get(&n) { return Some(*p); }
+        let p = mem::alloc_user()?;
+        self.frames.insert(n, p);
+        Some(p)
+    }
+    fn read(&self, off: u64, out: &mut [u8]) -> usize {
+        let len = (out.len() as u64).min(self.len.saturating_sub(off)) as usize;
+        let mut done = 0;
+        while done < len {
+            let at = off + done as u64;
+            let (skip, to) = ((at % 4096) as usize, unsafe { out.as_mut_ptr().add(done) });
+            let k = (4096 - skip).min(len - done);
+            // A program can read a file into its own mapping of that file, so the two may overlap.
+            match self.frames.get(&(at / 4096)) { Some(p) => unsafe { core::ptr::copy(mem::p2v(*p).add(skip), to, k) }, None => unsafe { core::ptr::write_bytes(to, 0, k) } }
+            done += k;
+        }
+        len
+    }
+    /// Less than asked for when memory runs out.
+    fn write(&mut self, off: u64, data: &[u8]) -> Result<usize, i32> {
+        if off.checked_add(data.len() as u64).is_none_or(|e| e > PAGES_MAX) { return Err(27); }
+        let mut done = 0;
+        while done < data.len() {
+            let at = off + done as u64;
+            let (skip, Some(p)) = ((at % 4096) as usize, self.page(at / 4096)) else { break };
+            let k = (4096 - skip).min(data.len() - done);
+            unsafe { core::ptr::copy(data.as_ptr().add(done), mem::p2v(p).add(skip), k) };
+            done += k;
+        }
+        if done == 0 && !data.is_empty() { return Err(28); }
+        self.len = self.len.max(off + done as u64);
+        Ok(done)
+    }
+    fn cut(&mut self, len: u64) -> Result<(), i32> {
+        if len > PAGES_MAX { return Err(27); }
+        if len < self.len {
+            for (n, p) in self.frames.range(len / 4096..) {
+                let from = len.saturating_sub(n * 4096) as usize;
+                unsafe { core::ptr::write_bytes(mem::p2v(*p).add(from), 0, 4096 - from) };
+            }
+        }
+        self.len = len;
+        Ok(())
+    }
+}
+impl Drop for Pages { fn drop(&mut self) { for p in self.frames.values() { mem::free_frame(*p); } } }
+impl Data {
+    pub fn len(&self) -> u64 { match self { Data::Disk(d) => d.len() as u64, Data::Own(v) => v.len() as u64, Data::Shared(p) => p.len } }
+    /// Everything in one piece, which is a copy for shared files. None: there isn't enough memory for one.
+    pub fn bytes(&self) -> Option<Cow<'_, [u8]>> {
+        Some(match self {
+            Data::Disk(d) => Cow::Borrowed(d),
+            Data::Own(v) => Cow::Borrowed(v),
+            Data::Shared(p) if mem::tight(p.len as usize) => return None,
+            Data::Shared(p) => { let mut v = alloc::vec![0; p.len as usize]; p.read(0, &mut v); Cow::Owned(v) }
+        })
+    }
+}
 impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
@@ -31,30 +97,44 @@ impl Node {
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
     pub fn is_file(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(_)) }
     pub fn len(&self) -> u64 {
-        match &*self.kind.borrow() { Kind::File(d) => d.bytes().len() as u64, Kind::Link(s) => s.len() as u64, _ => 0 }
+        match &*self.kind.borrow() { Kind::File(d) => d.len(), Kind::Link(s) => s.len() as u64, _ => 0 }
     }
     pub fn read_at(&self, off: u64, out: &mut [u8]) -> usize {
         let k = self.kind.borrow();
         let Kind::File(d) = &*k else { return 0 };
-        let b = d.bytes();
+        let b = match d { Data::Shared(p) => return p.read(off, out), Data::Disk(b) => b, Data::Own(v) => &v[..] };
         if off >= b.len() as u64 { return 0; }
         let n = out.len().min(b.len() - off as usize);
         out[..n].copy_from_slice(&b[off as usize..][..n]);
         n
     }
-    fn own<T>(&self, f: impl FnOnce(&mut Vec<u8>) -> T) -> Option<T> {
+    fn change<T>(&self, own: impl FnOnce(&mut Vec<u8>) -> T, shared: impl FnOnce(&mut Pages) -> T) -> Option<T> {
         let mut k = self.kind.borrow_mut();
         let Kind::File(d) = &mut *k else { return None };
         if let Data::Disk(s) = d { *d = Data::Own(s.to_vec()); }
-        let Data::Own(v) = d else { return None };
         self.mtime.set(unix_ns() / 1_000_000_000);
         self.ver.set(self.ver.get() + 1);
         changed();
-        Some(f(v))
+        match d { Data::Own(v) => Some(own(v)), Data::Shared(p) => Some(shared(p)), Data::Disk(_) => None }
     }
+    /// Turns the file into pages that programs can share. That isn't a change to what is in it.
+    pub fn share(&self) -> bool {
+        let mut k = self.kind.borrow_mut();
+        let Kind::File(d) = &mut *k else { return false };
+        let b = match d { Data::Shared(_) => return true, Data::Disk(b) => b, Data::Own(v) => &v[..] };
+        let mut p = Pages::default();
+        if mem::tight(b.len()) || p.write(0, b) != Ok(b.len()) { return false; }
+        *d = Data::Shared(p);
+        true
+    }
+    /// The page with this number of a shared file. None: it is after the file's end. `Some(None)`: no memory.
+    pub fn page(&self, n: u64) -> Option<Option<u64>> {
+        match &mut *self.kind.borrow_mut() { Kind::File(Data::Shared(p)) if n < p.len.div_ceil(4096) => Some(p.page(n)), _ => None }
+    }
+    pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_))) }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
         let end = (off as usize).checked_add(data.len()).ok_or(27)?;
-        self.own(|v| {
+        self.change(|v| {
             if end > v.len() {
                 // Refuse politely rather than run the whole machine out of memory.
                 if end as u64 > crate::mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
@@ -62,15 +142,19 @@ impl Node {
             }
             v[off as usize..end].copy_from_slice(data);
             Ok(data.len())
-        }).unwrap_or(Err(21))
+        }, |p| p.write(off, data)).unwrap_or(Err(21))
     }
     pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
-        if n > crate::mem::usage().0 / 3 { return Err(28); }
-        self.own(|v| { v.resize(n as usize, 0); v.shrink_to_fit(); }).ok_or(if self.is_dir() { 21 } else { 22 })
+        self.change(|v| {
+            if n > crate::mem::usage().0 / 3 + v.len() as u64 { return Err(28); }
+            v.resize(n as usize, 0);
+            v.shrink_to_fit();
+            Ok(())
+        }, |p| p.cut(n)).unwrap_or(Err(if self.is_dir() { 21 } else { 22 }))
     }
-    pub fn to_vec(&self) -> Vec<u8> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().to_vec(), _ => Vec::new() } }
-    pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(d.bytes()), _ => f(&[]) } }
+    pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
+    pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {
         match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.insert(name.to_owned(), n); true } _ => false }
@@ -156,7 +240,7 @@ pub fn put(path: &str, data: Vec<u8>) { mkdirs(split(path).0).insert(split(path)
 pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8])>) {
     *EPOCH.get() = epoch;
     *ROOT.get() = Some(Node::dir());
-    for d in ["/dev", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root"] { mkdirs(d); }
+    for d in ["/dev/shm", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root"] { mkdirs(d); }
     for (path, data) in files {
         mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Disk(data)), 0o755));
     }

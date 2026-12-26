@@ -49,11 +49,13 @@ fn of(o: &Open) -> Result<&Rc<Sock>, i32> { if let What::Sock(s) = &o.what { Ok(
 fn me() -> i32 { task::cur().proc.pid }
 
 impl Sock {
-    fn new(kind: Kind) -> Rc<Sock> {
-        Rc::new(Sock { kind, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
+    /// A connection that waits to be accepted belongs to no program's list of files, so memory is the limit.
+    fn new(kind: Kind) -> Result<Rc<Sock>, i32> {
+        if mem::tight(4096) { return Err(105); }
+        Ok(Rc::new(Sock { kind, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
             inbox: RefCell::new(VecDeque::new()), held: Cell::new(0), deaf: Cell::new(false), mute: Cell::new(false), closed: Cell::new(false), err: Cell::new(0),
             backlog: Cell::new(None), pending: RefCell::new(VecDeque::new()), pid: Cell::new(0), wrote: Cell::new(0), room: Cell::new(0),
-            patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false) })
+            patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false) }))
     }
     fn peer(&self) -> Option<Rc<Sock>> { self.peer.borrow().upgrade().filter(|p| !p.closed.get()) }
     fn stirred(&self) { up(&self.wrote); up(&self.room); }
@@ -188,7 +190,7 @@ fn made(family: u64, k: u64, protocol: u64) -> Result<Rc<Sock>, i32> {
     if family as u32 != 1 { return Err(97); }
     if k & !(15 | CLOEXEC | LATER) != 0 { return Err(22); }
     if protocol as u32 > 1 { return Err(93); }
-    Ok(Sock::new(kind(k)?))
+    Sock::new(kind(k)?)
 }
 pub fn socket(family: u64, k: u64, protocol: u64) -> Res { sys::add_fd(open(made(family, k, protocol)?, k), k & CLOEXEC != 0, 0) }
 pub fn pair(family: u64, k: u64, protocol: u64, fds: u64) -> Res {
@@ -219,7 +221,7 @@ pub fn listen(o: &OpenRef, backlog: u64) -> Res {
     let s = of(o)?;
     if s.kind == Kind::Datagram { return Err(95); }
     if s.name.borrow().is_none() || s.linked.get() { return Err(22); }
-    s.backlog.set(Some((backlog as u32).min(4096) as usize));
+    s.backlog.set(Some((backlog as u32).min(128) as usize));
     s.pid.set(me());
     s.stirred();
     Ok(0)
@@ -247,7 +249,7 @@ pub fn connect(o: &OpenRef, a: u64, len: u64) -> Res {
         if l.pending.borrow().len() <= most { break; }
         hold(o, false, s.patience[1].get(), || l.closed.get() || l.deaf.get() || l.pending.borrow().len() <= l.backlog.get().unwrap_or(0))?;
     }
-    let e = Sock::new(s.kind);
+    let e = Sock::new(s.kind)?;
     *e.name.borrow_mut() = l.name.borrow().clone();
     for (x, y, pid) in [(&e, s, me()), (s, &e, l.pid.get())] {
         *x.peer.borrow_mut() = Rc::downgrade(y);

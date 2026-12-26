@@ -1,0 +1,132 @@
+# Extending AXIOM
+
+Recipes. Each lists the files to touch, in order. Finish every one with `cargo test`.
+
+## A Linux system call
+
+A missing call returns error 38 and the kernel logs
+`[axiom] <program> asked for unknown system call <number>` on the serial line, so a program
+that "almost runs" usually names what to add.
+
+1. `system/kernel/src/sys.rs`, function `call`: add an arm `N => ...` using the Linux x86-64
+   number. Helpers in the same file cover most needs: `file(fd)`, `add_fd`, `text(addr)`,
+   `path_at(dir, path)`, `meta`, `put_stat`.
+2. Every address from the program goes through `mem::user`, `mem::user_mut`, `mem::get`,
+   `mem::put` or `mem::cstr`. Never turn a program's number into a pointer yourself.
+3. If the call can wait, wait with `task::block()` and return its error. After waiting, check
+   any buffer you still hold with `mem::still`.
+4. Return errors as positive Linux numbers in `Err`. (`sys::explain` puts the errors of
+   starting a program into words; extend it only for those.)
+5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that
+   passes a kernel address and a wrapping size.
+
+## One of AXIOM's own system calls
+
+1. `system/kernel/src/sys.rs`: add the arm with the next free number. `0xA00A` is the highest
+   in use.
+2. `system/userland/src/lib.rs`: add the constant with the same number.
+3. `docs/ARCHITECTURE.md`: add a row to the table.
+
+## A Windows function
+
+Find out what is missing by running the program from AXIOM's terminal:
+
+- A function the program imports and then calls stops it with `<exe> needs the Windows
+  function <name> (from <dll>), which AXIOM doesn't have yet.`
+- A function it asks for by name while running (`GetProcAddress`) fails quietly. After
+  `export AXIOM_TRACE=1` each one prints as `[asked for NAME, not there]`, and each exception
+  as `[raised 0x...]`.
+
+1. Pick the file in `system/userland/src/bin/winrun/` by what the function belongs to:
+
+   | File | Holds |
+   |---|---|
+   | `kernel.rs` | kernel32, ntdll, advapi32: files, memory, threads, handles, console, processes |
+   | `crt.rs` | The C runtime: msvcrt, ucrtbase, vcruntime140 |
+   | `gui.rs` | user32 and gdi32: windows, messages, controls, drawing |
+   | `res.rs` | Resources: menus, dialogs, strings, bitmaps (a submodule of `gui`) |
+   | `seh.rs` | Exceptions and unwinding |
+   | `extra.rs` | Smaller functions real programs turned out to need |
+
+2. Add the function inside that file's `api! { ... }` block, under its exact Windows name. The
+   macro makes it `extern "win64"` and adds it to the file's `table()`.
+3. A function that only has to answer yes, no or nothing goes in the file's `more()` list
+   instead, pointing at one of the small helpers there (`one`, `zero`, `yes`, `no`,
+   `unsupported`).
+4. A function with a variable number of arguments is written as `name_(a: *const u64)` and
+   wrapped with `variadic!(v_name => name_)` (`base.rs`); see `printf_` in `crt.rs`. Add
+   `("name", v_name)` to that file's `more()` list, since the wrapper is outside `api!`.
+5. If the function's DLL is not yet in `BUILT_IN` in `winrun/main.rs`, add the name there
+   (lower case, no `.dll`). Names starting `api-ms-` and `ext-ms-` are already accepted.
+6. Text arrives in two encodings. Use `wstr`/`astr` to read and `out_w`/`out_a` to write
+   (`base.rs`). Paths from a program go through `path_in`. Errors are set with `set_error`.
+7. Write the function from Microsoft's public documentation. Do not copy code from Wine or
+   ReactOS.
+
+Functions are looked up by name only, across all DLLs. Two DLLs exporting the same name with
+different behaviour would collide; none do so far.
+
+## A DOS or BIOS service
+
+1. `system/userland/src/bin/dosrun/main.rs`. Interrupts arrive in `service`; `int 21h` goes on
+   to `dos(ah, al)`. Add the arm there.
+2. Results go back in the model's registers (`self.c.r[AX]`) and the carry flag
+   (`self.c.set(CF, ...)`).
+3. A missing processor instruction shows up as `Stop::Unknown`. Add it to `step` in `cpu.rs`
+   and add a `same!` line to `tests/processor.rs`.
+
+## A program that ships with AXIOM
+
+1. Source in `system/userland/src/bin/<name>.rs` (or a folder with `main.rs`). It is an
+   ordinary static Linux program and may use `std`. Shared helpers are in
+   `system/userland/src/lib.rs`.
+2. `build.rs`: add a `put(...)` line. System parts go to `axiom/<name>`, samples to
+   `programs/<name>`.
+3. To have it on the PATH, add a line to the `links` text in `build.rs`
+   (`/bin/<name> /axiom/<name>`).
+4. A new Windows sample also needs a line in `system/samples/build.rs`. A new DOS sample needs
+   nothing more than its `put` line.
+
+To add someone else's program for a session, copy it into `programs/` and run again. Its
+shared libraries come along; its other support files do not.
+
+## A message for a file AXIOM can't run
+
+1. `identify` in `system/kernel/src/exec.rs`: return `no(family, label, why)`. `label` is the
+   short name shown in the Programs window. `why` is one or two plain sentences, and where
+   possible says what the person can do instead.
+2. `tests/axiom.rs`, `trouble_is_explained_and_stays_contained`: write a file with the right
+   first bytes and assert on part of the message.
+
+## Another kind of program altogether
+
+For a system AXIOM doesn't run yet (32-bit Windows, macOS, Android):
+
+1. Write a translator as a new program under `system/userland/src/bin/`.
+2. Add a `Family` and make `identify` return it without a problem.
+3. In `exec::exec`, route that family to the translator the way `Windows` and `Dos` are routed.
+4. Add a sample and a test. Do not describe it as working until a program that was not written
+   for the purpose has run.
+
+## A desktop app
+
+In `system/kernel/src/desktop.rs`:
+
+1. Add a variant to `Body` for what the window holds and one to `Do` for the action that
+   opens it.
+2. Handle the new `Do` where the others are handled, draw the new `Body` in `Win`'s drawing
+   code, and handle its keys and clicks beside the others.
+3. For a desktop icon, add to `ICONS` and `icon_do`.
+
+Apps here run inside the kernel. Prefer a userland program with a window (`WIN_CREATE` and
+friends) unless the app needs kernel data, as Monitor does.
+
+## A shell command
+
+`builtin` in `system/userland/src/bin/shell.rs`. Most are written `"name" if !have("name")`
+so that the BusyBox version wins when it is on the disk. Add the command to `HELP`.
+
+## A font change
+
+Glyphs are pen strokes in `GLYPHS` in `system/font/font.rs`. Sizes and weights are set in
+`write_all`. The kernel reads the results in `gfx.rs`, `winrun` in `gui.rs`.

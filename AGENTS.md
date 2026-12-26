@@ -1,0 +1,136 @@
+# AXIOM OS: instructions for agents
+
+AXIOM is an operating system written from scratch in Rust: its own UEFI boot loader, its own
+x86-64 kernel, and translators that let it run programs made for Linux, Windows and DOS. It
+runs in QEMU only. The long-term goal is to run programs made for any system.
+
+Git history up to `21f1d38` describes a different project (a Fedora-based, documentation-only
+design). The owner reversed that. Do not restore those documents and do not follow them.
+
+Deeper reference, read when the task needs it:
+
+| File | Read it when |
+|---|---|
+| `docs/ARCHITECTURE.md` | You need to know how boot, memory, programs or the desktop fit together |
+| `docs/BUILD_AND_TEST.md` | The build fails, or you are adding or debugging a test |
+| `docs/EXTENDING.md` | You are adding a system call, a Windows function, a DOS service, a program or an app |
+| `docs/STATUS.md` | You need to know what has actually run, what is missing and what to build next |
+
+## Map
+
+| Path | What it is |
+|---|---|
+| `Cargo.toml`, `src/` | The host "workshop" crate (`axiom-os` binary, `axiom_host` library). Packs the disk and starts QEMU. Not part of the OS. |
+| `build.rs` | Compiles every part under `system/` with its own nested cargo run and lays out the disk tree |
+| `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
+| `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
+| `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux` |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
+| `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
+| `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
+| `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
+| `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
+| `tests/axiom.rs` | Boots AXIOM headless and uses it |
+| `tests/processor.rs` | Checks the 8086 model against this computer's processor |
+
+`system/*` crates are not workspace members. Each has its own `Cargo.toml`, `Cargo.lock` and
+target. Only `build.rs` builds them.
+
+## Commands
+
+```
+cargo run                         # build everything, open AXIOM in a QEMU window
+cargo run -- --disk axiom.img     # only write the disk image
+cargo test                        # build, boot AXIOM headless, run every check
+cargo test --test axiom <name>    # one end-to-end test, by function name
+cargo test --test processor       # only the 8086 comparison (no QEMU needed)
+```
+
+Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-system-x86_64`,
+OVMF firmware. BusyBox, bash and perl are used when this computer has them.
+
+The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
+machine without them proves nothing. Check for `SKIPPED` in the output before trusting it.
+
+There is no separate lint or typecheck step. `cargo build` is the check.
+
+## Rules that are not visible in any one file
+
+**Kernel**
+
+- The kernel runs on one CPU with interrupts off everywhere except `arch::idle`. That is the
+  only reason `arch::Global` is sound. Never keep a `Global::get()` reference across a task
+  switch, a `task::block()`, or a call that uses the same global again.
+- Every address a program supplies goes through `mem::user`, `mem::user_mut`, `mem::get`,
+  `mem::put` or `mem::cstr`. After anything that waits, check the buffer again with
+  `mem::still`: another thread may have unmapped it.
+- Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
+- A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.
+- The security work so far covered clone, signal handlers, exec, mremap, brk, waiting
+  reads and writes, and `write_at`. It was not an audit of every system call. Treat the kernel
+  as safe for trusted programs only.
+
+**Build**
+
+- `build.rs` is the only place nested builds are configured. A new source folder under
+  `system/` needs its own `cargo:rerun-if-changed` line there, or edits will not rebuild.
+- The nested cargo runs set `RUSTC_BOOTSTRAP=1` and use `-Zbuild-std`. Do not "fix" that:
+  the kernel and loader compile `core` themselves, which is why the toolchain is pinned.
+- A new file on the disk needs a `put` line in `build.rs`. Two disk paths that differ only in
+  capital letters fail the image build on purpose.
+- The Windows samples link with `/nodefaultlib` and `/entry:start` (`system/samples/build.rs`).
+  They must not use `std`.
+
+**Writing**
+
+- Text a person sees says what happened and why, in plain words, with no jargon. Follow the
+  messages in `exec::identify`. The tests assert on several of them word for word.
+- Never claim a kind of program works unless that program has run inside AXIOM. Record what
+  ran in `docs/STATUS.md`.
+- Code style is dense: long lines, one `//!` header per file saying what it is for, `///` only
+  where the reason is not obvious. Match the file you are in.
+
+**Git**
+
+- Work on `dev`. `testing` is the review branch. Do not push to `main` unless the owner says
+  the work is production-ready.
+- Never `git add -A` or `git add .`. Stage files by name.
+- `craft.json`, `feed.json`, `usage.json`, `inbox/`, `investigation.cany/`, `pinned/`,
+  `capture/`, `agent-session.jsonl` and `build-activity.log` are records written by the Craft
+  Anything tool. Do not edit them. The last two are ignored by git.
+
+## Where things go
+
+One line each. `docs/EXTENDING.md` has the steps.
+
+- Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
+- AXIOM's own system call: the next number after `0xA00A` in `sys.rs`, and the same constant in
+  `system/userland/src/lib.rs`.
+- Windows function: inside the `api!` block of the matching file in `winrun/`.
+- DOS or BIOS service: `dosrun/main.rs`. Processor instruction: `dosrun/cpu.rs`.
+- A message for a kind of file AXIOM can't run: `identify` in `system/kernel/src/exec.rs`.
+- Desktop app: `Do` and `Body` in `system/kernel/src/desktop.rs`.
+- Shell command: `builtin` in `system/userland/src/bin/shell.rs`.
+
+## Debugging
+
+- The kernel logs to the serial line with `log!`. The tests capture that line in a file and
+  print it when an assertion fails. `cargo run` does not attach it; the quickest way to read
+  kernel logs is a test that runs a script (see `inside` in `tests/axiom.rs`).
+- A Linux program that needs a system call AXIOM lacks gets error 38, and the kernel logs
+  `[axiom] <program> asked for unknown system call <number>`.
+- A Windows program that imports a function AXIOM lacks still starts. If it calls that
+  function it stops with `<exe> needs the Windows function <name>, which AXIOM doesn't have
+  yet.` (exit code 120).
+- `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
+  functions a program asked for by name while running and did not get, and exceptions raised.
+
+## State on 2026-12-26
+
+Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
+Windows console programs and small windowed ones, and 16-bit DOS `.com` and `.exe` programs.
+Files live in memory and are lost at power-off. No networking, sound, 32-bit programs, or
+Linux programs with windows. One processor. `docs/STATUS.md` has the full list and the order
+of what to build next.

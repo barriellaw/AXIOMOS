@@ -34,6 +34,10 @@ AXIOM usually says why when it can't run a file. Files live in memory, so change
 
 If this computer has BusyBox, a copy of it goes onto AXIOM's disk for the usual Linux commands.
 
+## Working on it
+
+`AGENTS.md` has the instructions for coding agents, and `docs/` explains how AXIOM is built, tested and extended.
+
 ## Check it
 
 ```

@@ -1,0 +1,190 @@
+# Architecture
+
+How AXIOM is put together. Paths are relative to the repository root.
+
+## The idea
+
+The kernel speaks one interface: Linux system calls, with Linux numbers. Unmodified Linux
+programs therefore run directly. Every other kind of program is handled by a translator that
+is itself an ordinary Linux program:
+
+```
+Linux program  ─────────────────────────────►  kernel (Linux system calls)
+Windows .exe   ──►  /axiom/winrun  ──────────►  kernel
+DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kernel
+```
+
+Adding support for another system means writing another translator, not changing the kernel.
+The kernel adds eleven calls of its own (`0xA000` to `0xA00A`) so that translators can put
+windows on the desktop.
+
+## From power-on to desktop
+
+1. **Firmware** loads `EFI/BOOT/BOOTX64.EFI` from the FAT32 disk.
+2. **Loader** (`system/loader/src/main.rs`, `efi_main`):
+   - reads every file on the disk into memory (`read_dir`);
+   - finds `/axiom/kernel.elf` among them;
+   - measures the processor's tick rate over 20 ms, reads the clock, finds the screen;
+   - builds page tables: all physical memory mapped at its own address and again at
+     `PHYS` (`0xFFFF_8000_0000_0000`), in 2 MB pages; the kernel's segments at the addresses
+     its ELF header asks for;
+   - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
+3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `arch::init`,
+   `mem::init`, `fs::init`, `ps2::init`, `desktop::init`.
+4. Then one of two modes:
+   - **Desktop**: `desktop::welcome()` opens the Programs window.
+   - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
+     it as `/tmp/script`, runs `/axiom/shell /tmp/script` on the serial line, prints
+     `script finished with N` and powers off. The tests use this.
+5. The main loop repeats `desktop::tick()`, `task::run_all()`, and `arch::idle()` when
+   nothing was busy.
+
+`BootInfo` (`system/bootinfo.rs`) is the whole contract between loader and kernel. Both
+compile the same source file through `#[path]`. Change it in one place and both follow.
+
+## Memory
+
+| Range | Use | Defined in |
+|---|---|---|
+| `0x1000` to `mem::USER_TOP` (`0x7FFF_FFFF_F000`) | A program's own memory | `mem.rs` |
+| `exec::STACK` to `USER_TOP` | First thread's stack (8 MB) | `exec.rs` |
+| `0x5555_5555_4000` | Where a position-independent Linux program is placed | `exec.rs` |
+| `mem::CLOCK` (`0x7FFE_0000`) | The page Windows programs read the time from | `mem.rs` |
+| `PHYS` (`0xFFFF_8000_0000_0000`) | All physical memory, for the kernel | `bootinfo.rs` |
+| `SCREEN` (`0xFFFF_A000_0000_0000`) | The screen | `mem.rs` |
+| `HEAP` (`0xFFFF_C000_0000_0000`) | The kernel's own heap | `mem.rs` |
+| `0xFFFF_FFFF_8000_0000` | Kernel code and data | `system/kernel/link.ld` |
+
+- Each program has a `mem::Space`: a page table and a list of `Region`s. Pages are brought in
+  on first use by `Space::fault`, from a file or as zeroes.
+- The kernel keeps the last 16 MB of free memory for itself (`alloc_user`).
+- QEMU is started with 1024 MB (`src/lib.rs`).
+
+## Programs and taking turns
+
+- `task::Proc` is what the threads of one program share. `task::Task` is one thread.
+- Scheduling is cooperative inside the kernel and timed outside it: `task::run_all` gives each
+  thread a turn; a timer tick that lands in a program ends its turn (`slice_over`).
+- A system call that has to wait calls `task::block()`, which lets others run and fails with
+  an interrupt error when a signal arrives.
+- `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
+- A program that does something impossible gets a signal. If it has no handler, only that
+  program ends, and `task::fault` tells the console why in plain words.
+
+## Starting a program
+
+`exec::exec` in `system/kernel/src/exec.rs`:
+
+1. `identify` looks at the first bytes and the file name and returns an `About`: the `Family`
+   (`Linux`, `Windows`, `Dos`, `Script`, `Mac`, `Android`, `Other`, `Document`), a label, and
+   a `problem` in plain words if AXIOM can't run it.
+2. A problem stops here with that text. The shell and the desktop show it.
+3. `Windows` and `Dos` files are not loaded by the kernel. The command line is rewritten to
+   `/axiom/winrun <file> ...` or `/axiom/dosrun <file> ...` and the loop runs again.
+4. Scripts are rewritten to their `#!` program, or `/bin/sh`.
+5. A Linux program is parsed (`Elf::parse`), checked (`Elf::fits`), mapped (`Elf::map`), and
+   given a stack with arguments, environment and the auxiliary values Linux programs expect.
+   A dynamic program's loader (its `PT_INTERP`) is mapped as well and started first.
+
+The same `identify` feeds the Programs window's labels and the `EXPLAIN` system call.
+
+## Files
+
+`system/kernel/src/fs.rs`. Everything is in memory.
+
+- Files from the disk are used in place (`Data::Disk`). New or changed files are `Data::Own`
+  and disappear at power-off.
+- `fs::init` creates `/dev`, `/tmp`, `/proc`, `/bin`, `/etc`, `/home`, `/programs`,
+  `/usr/bin`, `/var/tmp`, `/root`, a few `/etc` files, and the device files.
+- `/axiom/links` is a text file written by `build.rs`: one link per line, `where what`.
+  `fs::init` turns each into a symbolic link. This is how `/bin/sh` and the BusyBox commands
+  appear.
+- `/proc` is refreshed on demand (`refresh_proc`).
+
+## The disk
+
+`build.rs` lays out this tree and exports its path as the `AXIOM_SYSTEM` compile-time
+variable. `axiom_host::make_disk` adds `programs/` from the repository and the shared
+libraries those programs need.
+
+```
+EFI/BOOT/BOOTX64.EFI      loader
+axiom/kernel.elf          kernel
+axiom/shell               command line (also /bin/sh)
+axiom/winrun              Windows translator
+axiom/dosrun              DOS translator
+axiom/links               symbolic links to create at start
+bin/busybox               copied from this computer when it has one
+programs/hello-linux      samples
+programs/hello-windows.exe
+programs/clicker.exe
+programs/hello-dos.com
+programs/colours.com
+lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
+```
+
+`image::add_libraries` reads each ELF file's needed-library list and copies those libraries
+from this computer, then repeats for the libraries themselves. It copies libraries only. A
+program that needs other support files (Python's standard library, for example) will start and
+then fail.
+
+## Screen, keyboard, mouse
+
+- `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered.
+- `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. Fonts are bitmaps included at
+  compile time from the folder named by `AXIOM_FONTS`.
+- `tty.rs` is a console as programs see it. `term.rs` is the terminal screen (escape
+  sequences, colours, scrollback) behind a console that has a window.
+- `desktop.rs` owns the windows, the taskbar, the menu and the built-in apps. `Body` lists
+  what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`.
+  `Program` is a window owned by a running program, painted through AXIOM's own system calls.
+- The tests assume a 1280 by 800 screen.
+
+## AXIOM's own system calls
+
+Numbers are in `system/kernel/src/sys.rs`; the same constants are in
+`system/userland/src/lib.rs`.
+
+| Number | Name | Does |
+|---|---|---|
+| `0xA000` | `WIN_CREATE` | Makes a window (or, with an owner, a frameless menu) |
+| `0xA001` | `WIN_PAINT` | Shows a picture in a window |
+| `0xA002` | `WIN_EVENT` | Next key or mouse event for the program's windows |
+| `0xA003` | `WIN_CLOSE` | Closes a window |
+| `0xA004` | `WIN_TITLE` | Sets a window's title |
+| `0xA005` | `EXPLAIN` | Why AXIOM can't run a file, or nothing |
+| `0xA006` | `POWER` | Turns AXIOM off, or restarts it |
+| `0xA007` | `MESSAGE` | Shows a message box on the desktop |
+| `0xA008` | `SCREEN` | Screen size |
+| `0xA009` | `WIN_SIZE` | Resizes a window |
+| `0xA00A` | `TIME_PAGE` | Maps the time page at `mem::CLOCK` |
+
+## The Windows translator
+
+`system/userland/src/bin/winrun/`. It is a static Linux program.
+
+- `main.rs` loads the `.exe` (`load_image`), resolves each imported function against the `API`
+  table, and starts the program. DLL names in `BUILT_IN` are answered from that table. Any
+  other DLL is loaded from a file next to the program.
+- Each module (`kernel`, `crt`, `gui`, `seh`, `extra`) defines its functions inside an `api!`
+  block (`base.rs`), which also generates that module's `table()`. A `more()` function in each
+  adds stubs and aliases.
+- A function AXIOM doesn't have gets a stand-in (`stand_in`) that names itself and stops the
+  program only if it is called.
+- `base.rs` builds the per-thread block Windows programs read through the GS register.
+- `seh.rs` implements Windows exceptions from the unwind tables in the program. Statically
+  linked C++ exceptions work through it.
+- `gui.rs` and `res.rs` implement windows, controls, menus, dialogs and drawing, on top of
+  AXIOM's window system calls.
+- Windows paths map onto AXIOM's files: the whole disk is drive `C:` (`base::unix_path`).
+
+## The DOS translator
+
+`system/userland/src/bin/dosrun/`.
+
+- `cpu.rs` models an 8086 with the 80186 additions, one instruction per `step()`. A step
+  returns a `Stop` when the outside world has to act: an interrupt, a port read or write, or an
+  unknown instruction.
+- `main.rs` holds the pretend PC (`Pc`): 1 MB of memory, the text screen, 320x200 graphics,
+  and the DOS (`int 21h`) and BIOS services, answered from AXIOM's files and console.
+- `tests/processor.rs` includes `cpu.rs` directly and compares it with the real processor.

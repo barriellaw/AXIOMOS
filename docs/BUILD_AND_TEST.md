@@ -1,0 +1,135 @@
+# Build and test
+
+## What you need on this computer
+
+- Rust 1.98.1 with the `rust-src` component. `rust-toolchain.toml` pins it and rustup installs
+  it on first use.
+- `qemu-system-x86_64`.
+- OVMF firmware. `src/lib.rs` (`firmware`) looks in six usual places, including
+  `/usr/share/ovmf/OVMF.fd` and `/usr/share/OVMF/OVMF.fd`.
+- Optional: BusyBox at `/usr/bin/busybox` or `/bin/busybox`. `build.rs` copies it onto the
+  disk and links every command it offers into `/bin`. Without it, AXIOM's own shell covers
+  the basics.
+- Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test.
+
+No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
+
+## How the build works
+
+`cargo build` compiles `build.rs` first. `build.rs` then:
+
+1. Renders the fonts from `system/font/font.rs` into `$OUT_DIR/fonts` (`mono.bin`, `ui.bin`,
+   `bold.bin`, `big.bin`) and passes that folder to the nested builds as `AXIOM_FONTS`.
+2. Starts five nested `cargo build --release` runs side by side, one per part:
+
+   | Part | Target | Extra flags | `-Zbuild-std` |
+   |---|---|---|---|
+   | `system/loader` | `x86_64-unknown-uefi` | none | `core,alloc,compiler_builtins` |
+   | `system/kernel` | `x86_64-unknown-none` | static relocation, kernel code model, `-T system/kernel/link.ld` | `core,alloc,compiler_builtins` |
+   | `system/userland` | `x86_64-unknown-linux-gnu` | `+crt-static` | not used |
+   | `system/samples` | `x86_64-pc-windows-msvc` | linker is `rust-lld` | `core,compiler_builtins` |
+   | `system/dos` | `x86_64-unknown-none` | static relocation, `-T system/dos/com.ld` | `core,compiler_builtins` |
+
+3. Copies the results into `$OUT_DIR/system`, laid out as on the disk, and writes
+   `axiom/links`.
+4. Exports that folder to the host crate as `AXIOM_SYSTEM` (`env!` in `src/lib.rs`).
+
+The disk image itself is made later, at run time, by `axiom_host::make_disk`.
+
+### Things that look wrong and are not
+
+- **`RUSTC_BOOTSTRAP=1`** on the nested builds lets a stable toolchain use `-Zbuild-std`. The
+  kernel and loader need `core` and `alloc` compiled for their own targets.
+- **Removed environment variables.** The nested builds drop `CARGO_ENCODED_RUSTFLAGS`,
+  `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET` and `RUSTC_WORKSPACE_WRAPPER` so that the outer
+  build's settings do not leak into parts built for a different machine.
+- **Separate target folders.** Each part builds into `$OUT_DIR/target-<name>`, so the five
+  runs do not wait on each other's lock.
+- **The DOS programs are Rust files.** `system/dos/src/bin/*.rs` hold 16-bit machine code
+  placed in a `.com` section; `com.ld` writes that section out as a flat file starting at
+  `0x100` and throws the rest away.
+- **`[workspace] exclude = ["system"]`** in the root `Cargo.toml`, and an empty `[workspace]`
+  in each part, keep the parts from being pulled into the host build.
+
+### When a build misbehaves
+
+- A part fails to compile: `build.rs` prints `AXIOM's <part> didn't compile:` followed by that
+  part's own compiler output.
+- An edit has no effect: the path is missing from the `cargo:rerun-if-changed` list at the top
+  of `main` in `build.rs`.
+- To build one part by hand, copy the flags from the table. It is rarely worth it; let
+  `cargo build` do it.
+
+## Running
+
+```
+cargo run                       # QEMU window, desktop
+cargo run -- --disk axiom.img   # write the disk image and stop
+```
+
+`axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, no
+network, `-snapshot`, the disk as a virtio drive. It uses KVM when `/dev/kvm` can be opened
+for reading and writing, otherwise slower emulation.
+
+## The tests
+
+`cargo test` runs two files.
+
+### `tests/processor.rs`
+
+Includes `dosrun/cpu.rs` directly and runs 20,000 rounds of random values through each listed
+instruction, on the model and on this computer's real processor, comparing results and flags.
+Flags the processor manual leaves undefined are masked. Needs an x86-64 host and nothing else.
+
+### `tests/axiom.rs`
+
+Each test builds a disk, boots AXIOM in QEMU with no window, and checks what happened.
+
+| Test | Checks |
+|---|---|
+| `linux_windows_and_dos_programs_run` | The samples of each kind run and return the right exit codes; the DOS sample also as an `.exe` |
+| `everyday_linux_programs_agree_with_this_computer` | bash, perl and BusyBox print exactly what they print on this computer |
+| `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
+| `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
+| `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
+| `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
+
+Helpers:
+
+- `ready()` returns false, prints `SKIPPED`, and lets the test pass when QEMU or OVMF is
+  missing. **A run that skipped is not a pass.** Look for `SKIPPED` with
+  `cargo test -- --nocapture`.
+- `inside(name, script, extra)` builds a disk with the extra files, hands the script to the
+  kernel through QEMU's `fw_cfg` as `opt/axiom/script`, waits for power-off, and returns the
+  serial output from `Starting AXIOM` on.
+- `has(text, wanted)` asserts each string is present and prints everything AXIOM said when one
+  is missing.
+- `finish` kills QEMU after 50 seconds with KVM, 400 without.
+- `Remote` talks to QEMU's control socket (QMP): `click(x, y, times)` and `colour(x, y)`,
+  which takes a screen dump and reads one pixel.
+
+On the reference machine the whole suite takes about ten seconds with KVM.
+
+### Adding a test
+
+- **A program should run and print something**: add lines to an `inside` script and strings to
+  `has`. Put extra files on the disk through the `extra` argument as
+  `("/programs/name", &path)`.
+- **The kernel should refuse something**: add a step to `attack`. It runs as a Linux program
+  inside AXIOM and uses raw system calls through the `call!` macro. Then check, by undoing your
+  kernel change, that the step fails without it.
+- **Something on the desktop**: follow `the_desktop_can_be_used_with_a_mouse`. Wait on a pixel
+  colour instead of sleeping, and build the disk from `SYSTEM` alone so that items are where
+  the clicks expect. Coordinates assume 1280 by 800.
+- **A new 8086 instruction**: add a `same!("asm text", [bytes], mask)` line in
+  `tests/processor.rs`.
+
+### When a test fails
+
+- `missing: <text>` followed by AXIOM's output: read the output. The kernel's own lines start
+  with `[axiom]`.
+- `AXIOM didn't finish`: it hung or did not power off. Rerun that one test with
+  `cargo test --test axiom <name> -- --nocapture`.
+- `AXIOM didn't start`: the loader or early kernel failed; the serial text is printed.
+- `KERNEL PANIC` in the output: in script mode the kernel powers off straight after logging
+  it, so the message is the last thing printed.

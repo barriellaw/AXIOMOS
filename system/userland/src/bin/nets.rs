@@ -311,8 +311,20 @@ fn wanted(a: &[&str]) {
         ["hear", port] => {
             let s = UdpSocket::bind(("0.0.0.0", port.parse().unwrap())).unwrap();
             let l = TcpListener::bind(("0.0.0.0", port.parse().unwrap())).unwrap();
+            // Two without a port, three that are connected to somewhere, and one that is still asking to be.
+            let me = [192, 168, 7, 5];
+            let (none, echo) = (socket(DATAGRAM | LATER), call!(41, 2, DATAGRAM | LATER, 1));
+            let to = |kind: u64, from: Place, far: Place| { let s = socket(kind | LATER); assert_eq!(bind(s, from), 0); connect(s, far); s };
+            let far = [to(DATAGRAM, (HERE, 7001), (HERE, 7002)), to(DATAGRAM, (me, 7003), (me, 7004)), to(DATAGRAM, (me, 7005), ([192, 168, 7, 1], 9)), to(STREAM, (me, 7006), ([192, 168, 7, 1], 9))];
             println!("listening");
-            loop { let mut b = [0; 2000]; let (n, from) = s.recv_from(&mut b).unwrap(); let t = String::from_utf8_lossy(&b[..n]).to_string(); println!("heard {t:?} from {from}"); if t == "stop" { break; } }
+            loop {
+                let mut b = [0; 2000];
+                let (n, from) = s.recv_from(&mut b).unwrap();
+                let t = String::from_utf8_lossy(&b[..n]).to_string();
+                if t == "look" { println!("without a port: {}, {}, errors: {:?}", recv(none, 99, 0), recv(echo, 99, 0), far.map(|s| option(s, 1, 4))); continue; }
+                println!("heard {t:?} from {from}");
+                if t == "stop" { break; }
+            }
             l.set_nonblocking(true).unwrap();
             println!("connections: {}", std::iter::from_fn(|| l.accept().ok()).count());
         }

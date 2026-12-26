@@ -98,7 +98,8 @@ const NEAR: Mac = [2, 0, 0, 0, 0, 1];
 struct Running(std::process::Child);
 impl Drop for Running { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
 /// One end of the cable. Every message on it is a frame.
-struct Cable { s: UdpSocket, to: std::net::SocketAddr, mac: Mac, answers: u16 }
+/// `asked` is the number in the first message of a connection that a program wants.
+struct Cable { s: UdpSocket, to: std::net::SocketAddr, mac: Mac, answers: u16, asked: Option<u32> }
 impl Cable {
     fn put(&self, mut f: Vec<u8>) { label(&mut f, self.mac, NEAR); self.raw(&f); }
     fn raw(&self, f: &[u8]) { let _ = self.s.send_to(f, self.to); }
@@ -119,7 +120,11 @@ impl Cable {
                 self.put(udp(&Ip { from: ROUTER, to: GIVEN }, 67, 68, &r));
             }
             Seen::Icmp(ip, d) if d[0] == 8 => self.put(icmp(&Ip { from: ip.to, to: ip.from }, 0, 0, d[4..8].try_into().unwrap(), &d[8..])),
-            Seen::Icmp(_, d) if d[0] == 0 && d[4..6] == [0xAA, 0xAA] => self.answers = u16::from_be_bytes([d[6], d[7]]),
+            Seen::Icmp(_, d) if d[0] == 0 && d[4..6] == [0xAA, 0xAA] => {
+                assert_eq!(f[..6], NEAR, "AXIOM believed a lie about where the router is");
+                self.answers = u16::from_be_bytes([d[6], d[7]]);
+            }
+            Seen::Tcp(_, s) if s.to == 9 && s.flags == SYN => self.asked = Some(s.seq),
             _ => {}
         }
     }
@@ -146,7 +151,7 @@ fn a_hostile_network_does_no_harm() {
     fs::write(&sc, "cat /etc/resolv.conf\n/programs/nets hear 7000\n/programs/nets\n").unwrap();
     let mut c = Running(axiom_host::scripted_on(Net::None, &disk, &sc, None).unwrap().arg("-serial").arg(format!("file:{}", out.display()))
         .args(["-netdev", &format!("socket,id=n0,udp={},localaddr={free}", s.local_addr().unwrap()), "-device", "virtio-net-pci,netdev=n0,romfile="]).stdin(Stdio::null()).spawn().unwrap());
-    let mut n = Cable { s, to: free, mac: [0; 6], answers: 0 };
+    let mut n = Cable { s, to: free, mac: [0; 6], answers: 0, asked: None };
     let text = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).replace('\r', "");
     let end = Instant::now() + limit();
     while !text().contains("listening\n") {
@@ -164,6 +169,23 @@ fn a_hostile_network_does_no_harm() {
     let mut other = say(ROUTER, GIVEN, "another card's");
     label(&mut other, [2, 0, 0, 0, 0, 9], NEAR);
     n.raw(&other);
+    n.settle();
+    // A port of 0 is no port, so nothing can be for it.
+    n.put(udp(&Ip { from: ROUTER, to: GIVEN }, 99, 0, b"for nobody"));
+    n.put(icmp(&Ip { from: ROUTER, to: GIVEN }, 0, 0, [0; 4], b"for nobody"));
+    // Lies about what couldn't be delivered: between programs inside, and with a wrong number. Then the truth.
+    let lost = |n: &Cable, code: u8, f: Vec<u8>| n.put(icmp(&Ip { from: ROUTER, to: GIVEN }, 3, code, [0; 4], &f[HEAD..HEAD + 28]));
+    let first = |seq: u32| tcp(&Ip { from: GIVEN, to: ROUTER }, &Seg { from: 7006, to: 9, seq, flags: SYN, ..Default::default() });
+    let asked = n.asked.expect("nobody asked for a connection");
+    lost(&n, 3, udp(&Ip { from: [127, 0, 0, 1], to: [127, 0, 0, 1] }, 7001, 7002, b"inside"));
+    lost(&n, 3, udp(&Ip { from: GIVEN, to: GIVEN }, 7003, 7004, b"inside"));
+    lost(&n, 1, first(asked.wrapping_add(1)));
+    lost(&n, 1, first(asked.wrapping_sub(1)));
+    n.put(say(ROUTER, GIVEN, "look"));
+    n.settle();
+    lost(&n, 3, udp(&Ip { from: GIVEN, to: ROUTER }, 7005, 9, b"outside"));
+    lost(&n, 1, first(asked));
+    n.put(say(ROUTER, GIVEN, "look"));
     n.settle();
     for i in 0..20_000 {
         let mut f = say(ROUTER, GIVEN, "damaged");
@@ -184,8 +206,8 @@ fn a_hostile_network_does_no_harm() {
         n.put(tcp(&Ip { from: [9, 9, a, b], to: GIVEN }, &Seg { from: 1000, to: 7000, seq: i, flags: SYN, window: 1000, most: Some(1460), ..Default::default() }));
         if i % 50 == 49 { n.settle(); }
     }
-    // A lie about who has the router's address, without being asked, must at least not stop anything.
-    n.put(arp(false, [2, 0, 0, 0, 0, 7], [192, 168, 7, 77], n.mac, GIVEN));
+    // A lie about who has the router's address. Nobody asked, so AXIOM goes on answering to the right one.
+    n.raw(&arp(false, [2, 0, 0, 0, 0, 7], ROUTER, n.mac, GIVEN));
     n.put(say(ROUTER, GIVEN, "good again"));
     n.settle();
     n.put(say(ROUTER, GIVEN, "stop"));
@@ -193,7 +215,7 @@ fn a_hostile_network_does_no_harm() {
     while c.0.try_wait().unwrap().is_none() && Instant::now() < end { n.turn(); }
     let t = text();
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }
-    has(&t, &["network: 192.168.7.5, gateway answers\n", "nameserver 192.168.7.1\n", "listening\nheard \"good\" from 8.8.8.8:99\nheard \"good again\" from 192.168.7.1:99\nheard \"stop\" from 192.168.7.1:99\nconnections: 0\n", "the library agrees: true Some(4)\n", "script finished with 0"]);
+    has(&t, &["network: 192.168.7.5, gateway answers\n", "nameserver 192.168.7.1\n", "listening\nheard \"good\" from 8.8.8.8:99\nwithout a port: error 11, error 11, errors: [0, 0, 0, 0]\nwithout a port: error 11, error 11, errors: [0, 0, 111, 113]\nheard \"good again\" from 192.168.7.1:99\nheard \"stop\" from 192.168.7.1:99\nconnections: 0\n", "the library agrees: true Some(4)\n", "script finished with 0"]);
 }
 /// Nobody answers at all, so AXIOM takes the address that QEMU always gives, and starts all the same.
 #[test]

@@ -72,7 +72,7 @@ fn what_is_built_reads_back() {
     let f = udp(&A, 1000, 53, b"lost");
     let f = icmp(&Ip { from: A.to, to: A.from }, 3, 3, [0; 4], &f[HEAD..HEAD + 28]);
     let Seen::Icmp(_, b) = read(&f) else { panic!("undelivered") };
-    assert_eq!(undelivered(b), Some((3, UDP, (A.from, 1000), (A.to, 53))));
+    assert_eq!(undelivered(b), Some((3, UDP, (A.from, 1000), (A.to, 53), u32::from_be_bytes([0, 12, b[34], b[35]]))));
 }
 #[test]
 fn an_address_is_given() {

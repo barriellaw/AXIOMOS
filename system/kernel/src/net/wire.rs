@@ -154,13 +154,14 @@ pub fn tcp(i: &Ip, s: &Seg) -> Vec<u8> {
     ip(i, TCP, &[&h, s.data])
 }
 
-/// What an ICMP message says couldn't be delivered: the reason, the protocol, who sent it and to whom.
-pub fn undelivered(b: &[u8]) -> Option<(u8, u8, (Addr, u16), (Addr, u16))> {
+/// What an ICMP message says couldn't be delivered: the reason, the protocol, who sent it and to whom, and
+/// the four bytes that follow the ports, which for TCP are the number of the first byte.
+pub fn undelivered(b: &[u8]) -> Option<(u8, u8, (Addr, u16), (Addr, u16), u32)> {
     if b.len() < 8 + 20 || b[0] != 3 { return None; }
     let (code, b) = (b[1], &b[8..]);
     let head = (b[0] & 15) as usize * 4;
-    if b[0] >> 4 != 4 || head < 20 || b.len() < head + 4 { return None; }
-    Some((code, b[9], (four(b, 12), two(b, head)), (four(b, 16), two(b, head + 2))))
+    if b[0] >> 4 != 4 || head < 20 || b.len() < head + 8 { return None; }
+    Some((code, b[9], (four(b, 12), two(b, head)), (four(b, 16), two(b, head + 2)), u32::from_be_bytes(four(b, head + 4))))
 }
 
 // ---- being given an address ----

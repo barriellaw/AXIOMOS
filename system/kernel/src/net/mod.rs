@@ -18,8 +18,17 @@ pub const HERE: Addr = [127, 0, 0, 1];
 const PATIENCE: u64 = 1_000_000_000;
 const NEIGHBOURS: usize = 16;
 
-/// A computer on the same cable. Without `mac` it was asked and hasn't answered yet.
-struct Neighbour { addr: Addr, mac: Option<Mac> }
+/// How long a neighbour is taken to be where it was, and how long an answer to asking again counts.
+const FRESH: u64 = 60_000_000_000;
+const ANSWER: u64 = 1_000_000_000;
+
+/// A computer on the same cable. Without `mac` it hasn't answered yet. `asked` is when it was asked, 0 once it answered.
+struct Neighbour { addr: Addr, mac: Option<Mac>, asked: u64, seen: u64 }
+impl Neighbour {
+    fn new(addr: Addr) -> Neighbour { Neighbour { addr, mac: None, asked: arch::now_ns(), seen: 0 } }
+    /// Whether an answer is expected. Any other may come from someone who wants to be taken for this neighbour.
+    fn expected(&self) -> bool { self.mac.is_none() || self.asked != 0 && arch::now_ns() - self.asked < ANSWER }
+}
 struct Net { card: Option<card::Card>, addr: Addr, mask: Addr, router: Addr, near: Vec<Neighbour>, held: VecDeque<(Addr, Vec<u8>)>, inside: VecDeque<Vec<u8>>, bytes: (u64, u64) }
 static NET: Global<Net> = Global::new(Net { card: None, addr: NOBODY, mask: NOBODY, router: NOBODY, near: Vec::new(), held: VecDeque::new(), inside: VecDeque::new(), bytes: (0, 0) });
 
@@ -45,12 +54,15 @@ pub fn send(mut frame: Vec<u8>, to: Addr) -> bool {
     let Some(mac) = mac else {
         if !n.near.iter().any(|m| m.addr == next) {
             if n.near.len() == NEIGHBOURS { let old = n.near.remove(0); n.held.retain(|h| h.0 != old.addr); }
-            n.near.push(Neighbour { addr: next, mac: None });
+            n.near.push(Neighbour::new(next));
         }
         if n.held.len() == NEIGHBOURS { n.held.pop_front(); }
         n.held.push_back((next, frame));
         return card.send(&wire::arp(true, card.mac, n.addr, [0; 6], next));
     };
+    // It may have a new card by now. Until it says so, the old place is good enough.
+    let now = arch::now_ns();
+    if let Some(m) = n.near.iter_mut().find(|m| m.addr == next && now - m.seen >= FRESH && now - m.asked >= ANSWER) { m.asked = now; card.send(&wire::arp(true, card.mac, n.addr, [0; 6], next)); }
     wire::label(&mut frame, mac, card.mac);
     let ok = card.send(&frame);
     if ok { n.bytes.1 += frame.len() as u64; }
@@ -83,8 +95,8 @@ fn arrived(f: &[u8]) {
         Seen::Arp(a) => {
             if a.ask && a.to == n.addr && n.addr != NOBODY { card.send(&wire::arp(false, card.mac, n.addr, a.mac, a.from)); }
             // Only who was asked is believed.
-            if let Some(m) = n.near.iter_mut().find(|m| m.addr == a.from && !a.ask) {
-                m.mac = Some(a.mac);
+            if let Some(m) = n.near.iter_mut().find(|m| m.addr == a.from && !a.ask && m.expected()) {
+                (m.mac, m.asked, m.seen) = (Some(a.mac), 0, arch::now_ns());
                 let (now, later) = core::mem::take(&mut n.held).into_iter().partition(|h| h.0 == a.from);
                 n.held = later;
                 let now: VecDeque<(Addr, Vec<u8>)> = now;
@@ -105,7 +117,8 @@ fn packet(whole: &[u8], s: Seen) {
         Seen::Icmp(ip, b) => match b[0] {
             8 if b[1] == 0 => { send(wire::icmp(&Ip { from: ip.to, to: ip.from }, 0, 0, b[4..8].try_into().unwrap(), &b[8..]), ip.from); }
             0 => inet::echoed(&ip, b),
-            _ => if let Some((why, kind, from, to)) = wire::undelivered(b) { inet::undelivered(why, kind, from, to); }
+            // Only who sent something can be told that it was lost, and nobody outside knows what is lost in here.
+            _ => if let Some((why, kind, from, to, seq)) = wire::undelivered(b).filter(|l| l.2.0 == ip.to && (is_inside(ip.from) || !is_inside(l.3.0))) { inet::undelivered(why, kind, from, to, seq); }
         },
         Seen::Udp(ip, from, to, data) => if !inet::datagram(&ip, from, to, data) { send(wire::icmp(&Ip { from: ip.to, to: ip.from }, 3, 3, [0; 4], &whole[..whole.len().min(28)]), ip.from); },
         Seen::Tcp(ip, seg) => inet::segment(&ip, &seg),
@@ -135,7 +148,7 @@ pub fn init() {
     let guess = if given.is_some() { "" } else { " (nobody gave an address, so this is a guess)" };
     if l.router == NOBODY { return log!("[axiom] network: {}{guess}, no gateway", dotted(l.addr)); }
     // Asking where it is does for an answer. Not every network lets an echo through.
-    n.near.push(Neighbour { addr: l.router, mac: None });
+    n.near.push(Neighbour::new(l.router));
     let answers = wait(end, || { if let Some(c) = &mut NET.get().card { c.send(&wire::arp(true, mac, l.addr, [0; 6], l.router)); } }, |f| { arrived(f); NET.get().near.iter().any(|m| m.mac.is_some()).then_some(()) });
     log!("[axiom] network: {}{guess}, gateway {}", dotted(l.addr), if answers.is_some() { "answers" } else { "doesn't answer" });
 }

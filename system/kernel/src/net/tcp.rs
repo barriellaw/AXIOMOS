@@ -69,6 +69,8 @@ impl Conn {
         (self.window, self.widest, self.said) = (s.window as u32, s.window as u32, (s.seq, s.ack));
     }
     pub fn is_open(&self) -> bool { matches!(self.phase, Phase::Open | Phase::Lingering) }
+    /// It is still asking for a connection, with this number.
+    pub fn asked(&self, seq: u32) -> bool { self.phase == Phase::Asked && self.una == seq }
     pub fn gone(&self) -> bool { self.phase == Phase::Gone && !self.reset }
     /// Its program is gone.
     pub fn left(&self) -> bool { self.alone }

@@ -339,6 +339,8 @@ fn refuse(ip: &Ip, s: &Seg) {
 // ---- messages ----
 /// Gives a message to the socket it is for. False: there is none.
 pub fn datagram(ip: &Ip, from: u16, to: u16, data: &[u8]) -> bool {
+    // A socket that has no port yet has the port 0.
+    if to == 0 { return false; }
     let far = (ip.from, from);
     let fits = |s: &Rc<Sock>| { let e = end(s); e.kind == UDP && clash(e.me.get(), (ip.to, to)) && e.far.get().is_none_or(|f| f == far) };
     let Some(s) = all().into_iter().filter(fits).max_by_key(|s| { let e = end(s); (e.far.get().is_some(), e.me.get().0 != NOBODY) }) else { return false };
@@ -349,14 +351,14 @@ fn give(s: &Sock, data: &[u8], far: Place) { if !s.deaf.get() && s.takes(data.le
 /// The answer to a question from an echo socket.
 pub fn echoed(ip: &Ip, b: &[u8]) {
     let id = u16::from_be_bytes([b[4], b[5]]);
-    if let Some(s) = all().iter().find(|s| { let e = end(s); e.kind == ICMP && e.me.get().1 == id && e.far.get().is_none_or(|f| f.0 == ip.from) }) { give(s, b, (ip.from, 0)); }
+    if let Some(s) = all().iter().find(|s| { let e = end(s); e.kind == ICMP && id != 0 && e.me.get().1 == id && e.far.get().is_none_or(|f| f.0 == ip.from) }) { give(s, b, (ip.from, 0)); }
 }
 /// Something this computer sent couldn't be delivered.
-pub fn undelivered(why: u8, kind: u8, me: Place, far: Place) {
+pub fn undelivered(why: u8, kind: u8, me: Place, far: Place, seq: u32) {
     let e = match why { 0 | 6 => 101, 3 => 111, 4 => return, _ => 113 };
     if kind == TCP {
-        // Only for a connection that hasn't begun. Later, the other side is known to be there.
-        if let Some(l) = find(me, far).filter(|l| l.from.strong_count() == 0 && !l.conn.borrow().is_open()) { l.conn.borrow_mut().abort(); heard(&l, News { failed: Some(e), ..Default::default() }, Vec::new()); flush(&l); }
+        // Only for a connection that hasn't begun: later, the other side is known to be there. Whoever says so has seen its number.
+        if let Some(l) = find(me, far).filter(|l| l.from.strong_count() == 0 && l.conn.borrow().asked(seq)) { l.conn.borrow_mut().abort(); heard(&l, News { failed: Some(e), ..Default::default() }, Vec::new()); flush(&l); }
     } else if kind == UDP && let Some(s) = all().iter().find(|s| { let e = end(s); e.kind == UDP && e.me.get() == me && e.far.get() == Some(far) }) { s.err.set(e); stir(s); }
 }
 

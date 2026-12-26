@@ -17,10 +17,12 @@ pub struct Epoll {
     items: RefCell<Vec<Item>>,
     /// How many other epolls watch this one.
     inside: Cell<u32>,
-    added: Cell<u64>,
+    /// Everything that ever happened to the files in it. It only grows: a file that closes takes nothing away.
+    total: Cell<u64>,
 }
-/// One watched file. `seen` is what `Open::arrivals` said when it was last reported.
-struct Item { fd: i32, file: Weak<Open>, want: u32, data: u64, seen: Option<(u64, u64)>, off: bool }
+/// One watched file. `seen` is what `Open::arrivals` said when it was last reported, and `counted` how much of it
+/// is in the list's `total`.
+struct Item { fd: i32, file: Weak<Open>, want: u32, data: u64, seen: Option<(u64, u64)>, off: bool, counted: Cell<u64> }
 pub struct Hit { at: usize, seen: (u64, u64), pub bits: u32, pub data: u64 }
 
 impl Item {
@@ -46,7 +48,13 @@ impl Epoll {
     /// Only looks; nothing is used up. It goes one level down, because `control` allows no more.
     pub fn any(&self) -> bool { self.items.borrow().iter().any(|i| i.hit(0).is_some()) }
     pub fn arrivals(&self) -> u64 {
-        self.items.borrow().iter().filter_map(|i| i.file.upgrade()).fold(self.added.get(), |n, o| { let (a, b) = o.arrivals(); n.wrapping_add(a).wrapping_add(b) })
+        for i in self.items.borrow().iter() {
+            let Some(o) = i.file.upgrade() else { continue };
+            let (a, b) = o.arrivals();
+            let now = a.wrapping_add(b);
+            self.total.set(self.total.get().wrapping_add(now.wrapping_sub(i.counted.replace(now))));
+        }
+        self.total.get()
     }
     /// What is ready, up to `max`. Nothing is used up until `took`, which has to follow without waiting in between.
     pub fn look(&self, max: usize) -> Vec<Hit> {
@@ -79,14 +87,14 @@ impl Epoll {
                     if self.inside.get() > 0 || e.items.borrow().iter().any(|i| i.file.upgrade().is_some_and(|o| matches!(o.what, What::Epoll(_)))) { return Err(40); }
                     e.inside.set(e.inside.get() + 1);
                 }
-                items.push(Item { fd, file: Rc::downgrade(o), want, data, seen: None, off: false });
+                items.push(Item { fd, file: Rc::downgrade(o), want, data, seen: None, off: false, counted: Cell::new(0) });
             }
             (2 | 3, None) => return Err(2),
             (2, Some(n)) => { items.remove(n); }
             (3, Some(n)) => { let i = &mut items[n]; (i.want, i.data, i.seen, i.off) = (want, data, None, false); }
             _ => return Err(22),
         }
-        self.added.set(self.added.get() + 1);
+        self.total.set(self.total.get().wrapping_add(1));
         Ok(())
     }
 }

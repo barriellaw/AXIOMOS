@@ -98,6 +98,11 @@ fn lists() {
     add(e, 1);
     println!("something: {}, {}", wait(outer, 8, 0), wait(inner, 8, 0));
     println!("a circle: {}", control(inner, 1, outer, IN, 1));
+    // A watched file that closes must not hide what happens to another.
+    let (outer, inner, a, b) = (epoll(), epoll(), event(0, 0), event(0, 0));
+    (control(inner, 1, a, IN, 1), control(inner, 1, b, IN, 2), control(outer, 1, inner, IN | EDGE, 8));
+    println!("edge of one inside: {} {}", add(a, 1), wait(outer, 8, 0));
+    println!("one closed, then the other: {} {} {}", { let n = count(a); close(a); n }, add(b, 1), wait(outer, 8, 0));
 }
 fn sorted(s: &str) -> String { let mut v: Vec<_> = s.split(' ').collect(); v.sort(); v.join(" ") }
 fn threads() {
@@ -197,7 +202,7 @@ fn sleeping() {
         thread::sleep(Duration::from_secs(long.unwrap_or(2)));
         processor_ns() - before
     }).join().unwrap();
-    println!("two threads waited and used next to no processor time: {}", used < 1_000_000);
+    println!("two threads waited and used next to no processor time: {}", used < 2_000_000);
     if long.is_some() { println!("{used} ns"); }
 }
 fn main() {

@@ -21,25 +21,24 @@ A real PC moves between networks, has other cards, and sits beside strangers in 
 
 - Mobile modems, being a router or an access point. Bluetooth networks.
 - VPN: 61. Reaching this computer with `ssh`: 69. A list of what connected where: 74. Programs' own
-  encryption (TLS): programs bring it; what AXIOM's own programs use is in
-  49.
+  encryption (TLS): programs bring it; what AXIOM's own programs use is in 49.
 
 ## Design
 
-**USB adapters first, not the built-in port.** They follow public standards that one driver
-covers, they work on every PC, and the same driver shares a phone's connection. The reference PC's
-I219 comes later: Intel's public chipset manual describes only a few of its registers and none of
-those that send and receive, so that driver rests on what it shares with the older, documented
+**USB adapters first, not the built-in port.** They follow public standards that one driver covers,
+they work on every PC, and the same driver shares a phone's connection. The reference PC's I219
+comes later: Intel's public chipset manual describes only a few of its registers and none of those
+that send and receive, so that driver rests on what it shares with the older, documented
 82574. **That is a guess until it has been tried.**
 
 **Wi-Fi has a problem that isn't technical.** The reference PC's card does nothing until it is
 given a program made by Intel (firmware), which Intel allows to be passed on but not read. The
 owner's rule is that all code except cryptography is AXIOM's own. There is also no public manual
-for the card that we found. Copying from Linux's driver is against the rules of this repository.
-So stages 1 to 6 don't wait for Wi-Fi, and a phone by cable is the answer until then.
+for the card that we found. Copying from Linux's driver is against the rules of this repository. So
+stages 1 to 6 don't wait for Wi-Fi, and a phone by cable is the answer until then.
 
-**The firewall is part of the stack, not an extra.** Every packet that comes in without being
-asked for passes one function.
+**The firewall is part of the stack, not an extra.** Every packet that comes in without being asked
+for passes one function.
 
 ## Where it goes
 
@@ -61,29 +60,31 @@ asked for passes one function.
   make one up and keep it.
 - **Address used on a network** is made up for each network's name or router, so that people can't
   be followed from place to place. Company networks can ask for the real one (61).
-- **IPv6:** neighbour discovery, router announcements, addresses made from a secret and the
-  network (RFC 7217) and short-lived ones for going out (RFC 8981), DHCPv6 for DNS only, `Happy
-  Eyeballs` in AXIOM's own programs. Headers in a chain: at most 8, else dropped.
+- **IPv6:** neighbour discovery, router announcements, addresses made from a secret and the network
+  (RFC 7217) and short-lived ones for going out (RFC 8981), DHCPv6 for DNS only, `Happy Eyeballs`
+  in AXIOM's own programs. Headers in a chain: at most 8, else dropped.
 - **Two networks at once:** wired before Wi-Fi before phone. Open connections stay where they are.
   A phone's connection is marked "costs money": updates and backups wait.
 - **DNS** goes only to the network that gave it. Answers are matched by number, port and question.
 - **Family 16 (netlink):** enough for listing addresses, links and routes, and for hearing of
   changes. Brave and Firefox both open such sockets when they start. Changes need `admin`.
 - **Firewall.** Comes in without being asked for: no, except answers to ping and what the network
-  needs. A program that listens on an outside address: the first time, `<name> wants to accept
-  connections from other computers on this network. Allow it?` Buttons `Allow on this network`,
-  `Not now`. On a network marked public, no question and no.
+  needs. A program that listens on an outside address: the first time,
+  `<name> wants to accept connections from other computers on this network. Allow it?` Buttons
+  `Allow on this network`, `Not now`. On a network marked public, no question and no.
 - `FIREWALL(op, buf, len)` (`0xA01D`): 0 list the rules, 1 add, 2 remove, 3 the last 200 refusals.
   A rule: `in|out<TAB>program or *<TAB>tcp|udp<TAB>port or *<TAB>network or *<TAB>allow|refuse`. 1
   and 2 need `admin`.
-- **A new network:** `Is this a network you trust, such as home or work?` `Yes`, `No, it is
-  public`. No answer means public.
+- **A new network:** `Is this a network you trust, such as home or work?` `Yes`,
+  `No, it is public`. No answer means public.
 - **Login pages:** AXIOM asks one small address after joining, over plain HTTP, on a server the
   owner names. Another answer than expected opens a window with only that page. Until the owner
-  names one, this is off. It carries nothing about the person, and a setting turns it off. AXIOM
-  asks for two other things by itself, both plain files that are the same for everyone and can be
-  switched off: news of updates (53) and the list of apps (56). There is nothing else, and
-  Settings lists all three.
+  names one, this is off. It carries nothing about the person, and a setting turns it off.
+- **What AXIOM asks for by itself,** the whole list: this login page; news of updates (53) and the
+  list of apps (56), plain files that are the same for everyone; new versions of apps that are
+  installed, from their makers (56), who see that someone fetches that app; and the time (14, 55).
+  Each can be switched off, and Settings lists them. On a company's computer also the company's
+  server (61). **A spec that needs one more adds it here first.**
 
 ## Stages
 
@@ -116,11 +117,11 @@ asked for passes one function.
 
 ## Open questions
 
-- **May AXIOM carry Intel's closed Wi-Fi firmware?** It runs on the card, not on the processor,
-  and spec 52, stage 5 can keep the card away from memory. Only the owner can decide. Default
-  until then: no Wi-Fi, and `docs/STATUS.md` says so. The other way is a USB Wi-Fi stick whose
-  firmware is open source, such as those with Atheros AR9271; its firmware is published, but we
-  did not find a manual for the chip.
+- **May AXIOM carry Intel's closed Wi-Fi firmware?** It runs on the card, not on the processor, and
+  spec 52, stage 5 can keep the card away from memory. Only the owner can decide. Default until
+  then: no Wi-Fi, and `docs/STATUS.md` says so. The other way is a USB Wi-Fi stick whose firmware
+  is open source, such as those with Atheros AR9271; its firmware is published, but we did not find
+  a manual for the chip.
 - Which server answers the login-page check? Default: none, off.
 
 ## Documents to write from

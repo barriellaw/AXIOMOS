@@ -70,6 +70,8 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
   everywhere. Each sign-in is a line in the record (61) and in 74's list, and while someone is in,
   the bar shows `1 person connected`.
 - It starts a terminal of its own (04). It can't see the desktop, and `REMOTE` refuses it.
+- With encryption (52) it works for a person only after they have signed in at the computer since
+  it started: before that their folder, `~/.ssh` in it, is locked. The page in Settings says so.
 
 ### Asking for help
 
@@ -78,11 +80,14 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
    `I called them, or I know them`, `Stop`. No button works for 5 seconds.
 2. **An invitation,** good for 10 minutes and one use: address, the first 16 bytes of the SHA-256
    of a key made for this once, and 8 random bytes. Shown as a line to copy (`axiom-help:...`) and
-   as 18 words to read out.
+   as words from a list of 2048 to read out: 22 for an IPv4 address. An IPv6 one would need 31, so
+   there it is only the line. A helper with a relay of their own gives its address first:
+   `My helper gave me an address to use`.
 3. The helper opens `Help someone` and enters it. TLS 1.3 (49); the helper's end accepts only that
    key; the 8 bytes are sent inside. Three wrong tries end the invitation.
 4. On the asking side: `<name they typed> wants to see your screen.` `Let them see`, `Stop`. The
-   name is what they typed, and it says so.
+   name is what they typed, so everywhere, the frame too, it stands as
+   `Someone who calls themselves "<name>"` unless it was checked ("Companies", below).
 5. **Seeing only.** Using it is a second question that the helper asks for:
    `<name> wants to use your mouse and keyboard.` `Allow for now`, `No`.
 
@@ -94,7 +99,10 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
 - **Never shown, drawn grey:** sign-in, the lock, the system's questions (50, 51), `Passwords`
   (67), fields a program marks as passwords. **Never possible from afar:** pressing a button in one
   of those, becoming administrator, turning off the warning, starting a second session, changing
-  backups or keys. The helper reads: `<their name> has to do this step.`
+  backups or keys, typing in Terminal, starting a program from outside the store, installing,
+  services (63), shortcuts (72), permissions, `~/.ssh`. **Whatever could go on running or let
+  someone in after `Stop` belongs in this list.** The helper reads:
+  `<their name> has to do this step.`
 - **A bank page:** AXIOM can't know what is one. Brave's windows are shown like others. The first
   page says: `They will see everything you open. Close your bank first.`
 - Files go one way or the other only through a question with the file's name. Nothing sent may be
@@ -105,10 +113,12 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
 ### `REMOTE(op, buf, len)` (`0xA01F`)
 
 Only for the program at `/axiom/help-me` on the checked system disk; all others: 1. 0: state. 1:
-start; the kernel draws the question of step 4; `{ name[64] }` in, 11 for no. 2: wait for changes:
-`{ at most 64 rectangles, then 0x00RRGGBB rows }`, nothing newer than the last answer lost, older
-pictures skipped. 3: ask to use mouse and keys (the kernel draws step 5). 4: up to 32 events, the
-shapes `WIN_EVENT` uses. 5: stop. When the program ends, everything stops, and the frame goes last.
+start; the kernel draws the question of step 4; `{ checked u32, name[64], signature }` in, 11 for
+no; `checked` holds only if the kernel finds the helper's key signed by the company's (61). 2: wait
+for changes: `{ at most 64 rectangles, then 0x00RRGGBB rows }`, nothing newer than the last answer
+lost, older pictures skipped. 3: ask to use mouse and keys (the kernel draws step 5). 4: up to 32
+events, the shapes `WIN_EVENT` uses. 5: stop. When the program ends, everything stops, and the
+frame goes last.
 
 ### Between the two
 

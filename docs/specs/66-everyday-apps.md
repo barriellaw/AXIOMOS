@@ -46,7 +46,7 @@ store has the others.
 | `apps/<name>/recipe.toml` | **new**. One for each app in the table |
 | `apps/first.toml` | **new**. The need, the app, and what kinds of file it opens |
 | `system/kernel/src/desktop.rs` | Print Screen; the frame to choose a part; archives as folders in Files |
-| `system/kernel/src/ps2.rs` | The key: extended `0x37` |
+| `system/kernel/src/ps2.rs` | The key: extended `0x37`; with Alt held, plain `0x54`. Check both in QEMU |
 | `system/userland/src/picture/` | From 35. `png.rs` learns to write as well |
 | `system/userland/src/bin/shot.rs` | **new**. `/axiom/shot`: turns the kernel's picture into a file, and draws on it |
 | `system/userland/src/bin/unpack/` | From 19: zip and 7z for reading; zip for writing |

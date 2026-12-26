@@ -24,8 +24,8 @@ could change AXIOM to send away the password typed next.
 
 ## Design
 
-**What it protects from, in one line:** a computer that is off and gets lost or stolen, and
-changes made to it while its owner was away.
+**What it protects from, in one line:** a computer that is off and gets lost or stolen, and changes
+made to it while its owner was away.
 
 **Encrypt below the file system, check inside it.** Each 4 KB block is encrypted with AES-XTS. XTS
 doesn't notice changes; spec 40's sums do, and they are inside the encryption.
@@ -55,42 +55,46 @@ signed. Checking everything at start would take minutes.
 ## Contracts
 
 - **Header:** in the 16 MB that spec 40 leaves empty at the start of the files partition, two
-  copies. Mark `AXCRYPT1`, version, disk number, 8 slots, sum. A slot: kind (0 empty, 1 password,
-  2 recovery, 3 chip, 4 chip and PIN, 5 company), salt, Argon2id settings, the disk key sealed
-  with XChaCha20-Poly1305. Wiping a slot overwrites it, both copies, and flushes.
+  copies. Mark `AXCRYPT1`, version, disk number, 8 slots, sum. A slot: kind (0 empty, 1 password, 2
+  recovery, 3 chip, 4 chip and PIN, 5 company, 6 security key with `hmac-secret`, 67), salt,
+  Argon2id settings, the disk key sealed with XChaCha20-Poly1305. Wiping a slot overwrites it, both
+  copies, and flushes.
 - **Disk key:** 64 random bytes, for AES-256-XTS. The block's number is the tweak. Used only for
   this.
 - **Each person's key:** 32 random bytes, for their folder and their keeper (49). It is stored
-  twice, wrapped: by their password (Argon2id, own salt), and for recovery. A new password wraps
-  the same key again; nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the
-  public half is stored openly, the secret half only wrapped by the recovery key. So a person can
-  be added later without the recovery key at hand. **Whoever has the recovery key can open every
-  person's files on this computer.** Set-up says so. An administrator alone can't.
+  twice, wrapped: by their password (Argon2id, own salt), and for recovery; and once more for each
+  security key that may stand in for the password (67). A new password wraps the same key again;
+  nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the public half is stored
+  openly, the secret half only wrapped by the recovery key. So a person can be added later without
+  the recovery key at hand. **Whoever has the recovery key can open every person's files on this
+  computer.** Set-up says so. An administrator alone can't.
 - **At start the kernel asks, not the loader:** the system parts aren't encrypted, only signed, so
   the kernel, its keyboards and the reader (58) are there before Files is opened, and no key is
   ever handed over in `BootInfo`. `Password for this computer:` takes the password of any person
-  who has a slot, and signs that person in as well. The first account has one. An administrator
-  can give one to others, `<name> may start this computer`, while slots are free; that person
-  types their password for it. Someone without a slot signs in after another person, or the chip,
-  has opened the disk. Changing a password replaces its slot in the same step. Argon2id with 1 GB
-  or half the memory, about one second.
-- **Recovery key:** 48 digits in 8 groups, each with a check digit. Set-up shows it once: `Write
-  this down and keep it away from the computer. It is the only way in if you forget your password.
-  We can't help you without it.` It asks for two of the groups before going on.
+  who has a slot, and signs that person in as well. The first account has one. An administrator can
+  give one to others, `<name> may start this computer`, while slots are free; that person types
+  their password for it. Someone without a slot signs in after another person, or the chip, has
+  opened the disk. Changing a password replaces its slot in the same step. Argon2id with 1 GB or
+  half the memory, about one second.
+- **Recovery key:** 48 digits in 8 groups, each with a check digit. Set-up shows it once:
+  `Write this down and keep it away from the computer. It is the only way in if you forget your password. We can't help you without it.`
+  It asks for two of the groups before going on.
+- **What is measured:** the firmware fills registers 0 to 7 (itself, its settings, the loader in 4,
+  Secure Boot in 7). The loader adds the kernel and what it was told to 8, and the top of the tree
+  of sums to 9. 61 reports 0, 2, 4, 7, 8 and 9.
 - **Chip (TPM 2.0):** releases its copy only if firmware, Secure Boot state and loader are what
   they were, and only with a PIN by default. After an update, the new values are added before the
-  restart (53). If they don't match: `Something about how this computer starts has changed. This
-  can happen after a firmware update. Enter your recovery key.`
-- **In memory:** the key is in one page, wiped on turning off, on sleep if the person chose so,
-  and on a crash. The kept messages (37) never hold it.
-- **Tree of sums:** SHA-256 over 4 KB, 128 to a block; the top, the size and the version are
-  signed (49, purpose 1). A block that doesn't fit answers 5; if it is one that AXIOM needs:
+  restart (53). If they don't match:
+  `Something about how this computer starts has changed. This can happen after a firmware update. Enter your recovery key.`
+- **In memory:** the key is in one page, wiped on turning off, on sleep if the person chose so, and
+  on a crash. The kept messages (37) never hold it.
+- **Tree of sums:** SHA-256 over 4 KB, 128 to a block; the top, the size and the version are signed
+  (49, purpose 1). A block that doesn't fit answers 5; if it is one that AXIOM needs:
   `AXIOM's own files were changed or damaged. Starting the other copy.` (53)
-- **Secure Boot:** the loader is one signed file. It starts only a kernel signed with the same
-  key, unless Secure Boot is off, and then it says so on the screen for two seconds and in
-  Settings.
-- **Techies:** `Settings > Security > Allow my own system` turns the checks off, after the
-  password and a warning; the start screen then always says so. Never hidden, never removed.
+- **Secure Boot:** the loader is one signed file. It starts only a kernel signed with the same key,
+  unless Secure Boot is off, and then it says so on the screen for two seconds and in Settings.
+- **Techies:** `Settings > Security > Allow my own system` turns the checks off, after the password
+  and a warning; the start screen then always says so. Never hidden, never removed.
 - **IOMMU:** from the `DMAR` table. Each device reaches only its driver's pages. Thunderbolt
   devices reach nothing until allowed, and never while locked.
 - **Already in use:** encrypting a disk that has files goes on while it is used, one region at a
@@ -117,8 +121,8 @@ signed. Checking everything at start would take minutes.
 - `nothing_readable`: write known words everywhere, turn off, search the disk file.
 - `tests/seal.rs`: each byte of the header and tree changed; both copies damaged in different
   places.
-- Power cuts at every write of changing a password and of stage 6: always one way in, never the
-  old password after "done".
+- Power cuts at every write of changing a password and of stage 6: always one way in, never the old
+  password after "done".
 - `a_changed_kernel_doesnt_start`, with Secure Boot on in OVMF.
 - A device that reads all memory: QEMU's `edu` device, with and without the IOMMU.
 - `attack`: read the key's page through every way `attack` knows.

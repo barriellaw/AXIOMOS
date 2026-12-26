@@ -78,9 +78,10 @@ isn't held by it. 52's start check helps with the stick.
   administrator (50), and the count isn't kept by date but by "since the last 04:00 that was
   passed".
 - **When it ends:** at 10 minutes and at 1 minute a notice. Then the pause screen:
-  `Your time for today is used up. Everything you have open is still here tomorrow.` **Nothing is
-  closed or lost,** and what was open is saved as at sleep (43). `Ask for more time`,
-  `Switch to someone else`, `Turn off`.
+  `Your time for today is used up. What you have open stays open while the computer is on or asleep.`
+  **AXIOM closes nothing,** and the programs go on in memory. `Ask for more time`,
+  `Switch to someone else`, `Sleep`. Turning off from here first says
+  `Programs will close, and what isn't saved is lost.` and gives a minute to save.
 - **Asking:** `Ask <Mum> for 30 minutes`, with a line of their own if they like. If a grown-up is
   signed in too, a notice there with `Yes`, `Not today`, `Yes, and an hour`; else the grown-up
   types their password at the child's screen, in a window like 50's. Three times a day for one
@@ -90,15 +91,19 @@ isn't held by it. 52's start check helps with the stick.
   elsewhere** never start in a child's account without the grown-up's password.
 - **Permissions:** for a child `camera`, `microphone`, `screen`, `location` and `input` go to the
   grown-up, not to the child.
-- **The web:** Brave reads the rules that Chromium browsers take from a file. `youth` turns on the
-  search engines' own strict search and switches off private windows and extensions. Which settings
-  Brave honours is **not confirmed**; find out in stage 4 and list them on the page. The page says:
+- **The web:** Brave reads the rules that Chromium browsers take from files in
+  `/etc/brave/policies/managed`. That folder is one for the whole computer, so AXIOM shows each
+  account its own contents there (an arm in `fs.rs`); otherwise the parents would get the child's
+  rules. `youth` turns on the search engines' own strict search and switches off private windows
+  and extensions. Which settings Brave honours is **not confirmed**; find out in stage 4 and list
+  them on the page. The page says:
   `This helps. It doesn't stop everything. Talking about it works better.`
 - **What a grown-up sees:** minutes for each day of the last 7, and for each app the total of the
   week. The same page the child sees, word for word, with `Your child sees this page too.` Not:
   times of day, pages, names of files, what was typed.
-- **A child's files** aren't open to the grown-up. The administrator can reset the child's
-  password; the child is told at the next sign-in: `<Mum> changed your password on Tuesday.`
+- **A child's files** aren't open to the grown-up. Resetting a child's password needs the recovery
+  key (52), and whoever has that can open every file on the computer, the child's too. The page
+  says so. The child is told at the next sign-in: `<Mum> changed your password on Tuesday.`
 - **Growing up:** `Make this an ordinary account` keeps everything and deletes the rules and the
   counts.
 - **Not by a child's own account:** changing the rules, the zone, services of AXIOM, starting from

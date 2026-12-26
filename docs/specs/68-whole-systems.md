@@ -73,9 +73,11 @@ file, the shared folder and the network it was given, and nothing else.
 - **Memory of a guest** is ordinary memory of its QEMU, reached with `mem`'s own checks. A page
   taken from QEMU leaves the second tables first, on every processor, before anyone else gets it.
 - **On every way out of a guest,** before any other kernel work: AXIOM's own segment, control and
-  MSR values, its extended registers, and the cures 51, stage 5 lists for this processor (clearing
-  the first-level cache where L1TF applies). A guest that causes an exit the kernel doesn't know:
-  that system stops with `KVM_EXIT_INTERNAL_ERROR`, AXIOM goes on.
+  MSR values, its extended registers, and the cures 51, stage 5 lists for this processor.
+- **Before every way in, as the last step:** clear the first-level cache where L1TF applies. On the
+  way out would be too early: what the kernel loads in between could be read.
+- A guest that causes an exit the kernel doesn't know: that system stops with
+  `KVM_EXIT_INTERNAL_ERROR`, AXIOM goes on.
 - The guest sees the processor less what AXIOM can't save for it (for example AVX-512 until 12
   covers it), and never the bits for running systems of its own.
 - Limits: 8 systems, 16 processors each, at most 3/4 of the memory for all of them; past that

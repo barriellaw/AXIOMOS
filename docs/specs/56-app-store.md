@@ -59,7 +59,7 @@ rule rather than a hole in this one.
   yet`. **Never a mark without a date and a version.**
 - **Installing:** check the list's signature, fetch from the maker's address, check size and sum,
   unpack to a new folder as user 0 without running anything, then the menu. `apps install <name>`,
-  `apps remove <name>`, `apps update`, `apps list`, `apps search <word>`.
+  `apps remove <name>`, `apps update`, `apps back <name> <version>`, `apps list`, `apps search <word>`.
 - **A sum that doesn't fit:** `<name> isn't the file it should be, so it wasn't installed. It may
   have been changed on the way.` No way to go on.
 - **Updates** come by themselves, on 53's conditions, when the app isn't open. The last version

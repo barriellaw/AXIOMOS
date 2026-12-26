@@ -54,13 +54,16 @@ open. AXIOM's page is the only door.
 - **Not tried in AXIOM.** It is one program written in Go. It needs watching of folders (inotify);
   without it, it looks through everything every so often, which costs battery.
 - **Started with:** finding computers on the same network on; global discovery, relays, opening
-  ports in the router, usage reports and updating itself off; its page only on a socket in
-  `$XDG_RUNTIME_DIR` with mode 600, and a key made at first start. **If a new version adds a
-  setting that contacts anyone, the recipe isn't raised until it is off.** A test looks at every
-  connection it makes.
-- **Pairing:** `Add another computer` shows a square code and eight words here; the other one shows
-  or scans it. Then on **both**: `Keep files the same with <name>?` with the same four words to
-  compare. Nothing is shared by pairing alone.
+  ports in the router, usage reports, crash reports (`crashReportingEnabled`, on unless told
+  otherwise) and updating itself off; its page only on a socket in `$XDG_RUNTIME_DIR` with mode
+  600, and a key made at first start. **If a new version adds a setting that contacts anyone, the
+  recipe isn't raised until it is off.** A test looks at every connection it makes.
+- **Pairing:** between two AXIOMs, `Add another computer` shows a square code and eight words here;
+  the other one scans or takes them. With Windows, Linux or a phone the other end is plain
+  Syncthing, which knows no words: its code is scanned or its whole number pasted here, and this
+  computer's is shown to enter there. Between two AXIOMs then on **both**:
+  `Keep files the same with <name>?` with the same four words to compare. Nothing is shared by
+  pairing alone.
 - **Folders:** Documents and Pictures are offered, none is ticked. On the second computer, if the
   folder already has files:
   `<Laptop> has 1,204 files and this computer has 310. They will be put together. Nothing is deleted.`

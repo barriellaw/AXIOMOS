@@ -76,7 +76,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | A family can share it | A parent sets up a child's account in 5 minutes, and the child can say what the rules are and what the parent sees | 70 |
 | Two computers hold the same files | 1000 changes made on both sides at once; none is lost | 71 |
 | An unknown program can be tried | A program made to steal: five beginners try it and say from the page what it wanted; afterwards the disk is as before | 73 |
-| **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the three rows spec 44 names | 74 |
+| **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the rows spec 44 names | 74 |
 
 ## Gate 3: a company can depend on it
 
@@ -115,7 +115,7 @@ that no spec makes its own. Each can be changed here.
 | One wants | Another wants | AXIOM does | Spec |
 |---|---|---|---|
 | A company: control | The person: their own computer | Rules are open to read, and only cover what the company owns or its own account on a person's computer. No rule can hide, read files or take away accessibility | 61 |
-| Safety: a system nobody can change | A techie: to change everything | The system is read-only and comes in two copies. Changes live beside it: `/linux`, services and settings of one's own, a system one has built and signed with one's own key | 47, 52, 53, 63 |
+| Safety: a system nobody can change | A techie: to change everything | The system is read-only and comes in two copies. Changes live beside it: `/linux`, services and settings of one's own, a system one has built, with the checks turned off and the start screen saying so | 47, 52, 53, 63 |
 | Safety: ask before anything | Everyone: not to be asked all day | Ask once, at the moment of use, about the thing. Picking a file is the answer. Where a question would only teach people to press yes, set the thing aside and tell them afterwards | 51, 73 |
 | A beginner: few choices | A techie: all of them | The page shows the few. `More`, the settings file and the terminal have the rest, and all three change the same line | 14, 72 |
 | Companies: nothing changes for years | Everyone: fixes at once | Regular and Long versions. Security fixes reach both | 62 |

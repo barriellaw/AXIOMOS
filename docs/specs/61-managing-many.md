@@ -6,9 +6,9 @@
 
 ## Why
 
-A company with 500 people can't sit down at each computer. It must know what is on them, set
-rules, take one back that was stolen, and show an auditor who did what. AXIOM has nothing of this,
-and `docs/STATUS.md` has no record that a second person ever used it.
+A company with 500 people can't sit down at each computer. It must know what is on them, set rules,
+take one back that was stolen, and show an auditor who did what. AXIOM has nothing of this, and
+`docs/STATUS.md` has no record that a second person ever used it.
 
 ## In scope
 
@@ -28,14 +28,14 @@ and `docs/STATUS.md` has no record that a second person ever used it.
 ## Design
 
 **Rules are a signed file, and the server is any place that can hand out a file.** The same rule
-file works from a stick, a web server, or a full management service. A company that wants a
-service can build or buy one that speaks the documented form.
+file works from a stick, a web server, or a full management service. A company that wants a service
+can build or buy one that speaks the documented form.
 
 **The person can always see it.** `Settings > This computer is managed by <company>` lists each
 rule and what is reported, in plain words. A hidden rule isn't possible.
 
-**Own computers and company computers are different.** On a person's own computer a company gets
-an account with its own apps and files, and can erase that and nothing else.
+**Own computers and company computers are different.** On a person's own computer a company gets an
+account with its own apps and files, and can erase that and nothing else.
 
 ## Where it goes
 
@@ -53,23 +53,22 @@ an account with its own apps and files, and can erase that and nothing else.
 
 ## Contracts
 
-- **Joining:** at set-up or in Settings with a code from the company: address, name and the key
-  its rules are signed with, shown as six words to compare. Needs the administrator. Leaving takes
-  away the company's account, rules and certificates. A computer that the company owns can be
-  marked so by its serial number on the company's list; then it can't leave.
-- **Rules** (signed, 49, purpose 4), a text file with one `name = value` a line, a number that
-  only rises, and a date. At first: least password length; time to lock; encryption must be on;
-  apps allowed, refused, installed; each permission (51) fixed or left; updates: at once, or held
-  up to 30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules;
-  networks; certificates; VPN; Brave's own policies file; `ptrace`; backup place; the message at
-  sign-in.
+- **Joining:** at set-up or in Settings with a code from the company: address, name and the key its
+  rules are signed with, shown as six words to compare. Needs the administrator. Leaving takes away
+  the company's account, rules and certificates. A computer that the company owns can be marked so
+  by its serial number on the company's list; then it can't leave.
+- **Rules** (signed, 49, purpose 4), a text file with one `name = value` a line, a number that only
+  rises, and a date. At first: least password length; time to lock; encryption must be on; apps
+  allowed, refused, installed; each permission (51) fixed or left; updates: at once, or held up to
+  30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules; networks;
+  certificates; VPN; Brave's own policies file; `ptrace`; backup place; the message at sign-in.
 - **What can't be a rule:** hiding from the person, reading their files or keys, turning off
   updates for good, taking away accessibility.
 - An unknown rule: the rest applies, and the report says which wasn't understood.
 - **The computer asks** the server each hour and at start; the server can't reach in. A lock or
   erase therefore takes effect when the computer is next online; `docs/MANAGING.md` says that. A
-  computer that hasn't been able to ask for a time the company sets (at least 7 days) locks
-  itself, if that rule is on.
+  computer that hasn't been able to ask for a time the company sets (at least 7 days) locks itself,
+  if that rule is on.
 - **Report:** name, model, version of AXIOM and of apps, encryption, rules applied, last backup,
   free space, problems with the disk. Not: files, pages visited, times of use, place. Settings
   shows the last one word for word.
@@ -77,27 +76,31 @@ an account with its own apps and files, and can erase that and nothing else.
   (52), then says it did, once.
 - **Company accounts:** OpenID Connect in a window with only that page, with whatever second step
   the company uses. Afterwards a password for this computer, so that it works offline, for as long
-  as the rule allows. Which groups are administrators is a rule. LDAP and Kerberos: only if a
-  first customer needs them.
-- **The record:** who signed in or failed to, became administrator, installed or removed, changed
-  a rule, a permission or the clock, plugged in a disk, and each start and update. One line each:
+  as the rule allows. Which groups are administrators is a rule. LDAP and Kerberos: only if a first
+  customer needs them.
+- **The record:** who signed in or failed to, became administrator, installed or removed, changed a
+  rule, a permission or the clock, plugged in a disk, and each start and update. One line each:
   number, time, who, app, what, result, and the sum of the line before. `AUDIT(op, buf, len)`
   (`0xA01E`): 0 read (needs `admin`), 1 add (only AXIOM's services), 2 wait for more. Kept 90 days
   or 1 GB, sent on if a rule says where (syslog over TLS, RFC 5425). **Full disk:** the oldest go,
   and that is itself a line.
 - **VPN:** WireGuard. All traffic or some; if it must be on, nothing leaves beside it. Older kinds
   as apps.
-- **Proof of what is running.** A report is written by the computer it is about; a changed AXIOM would
-  write a good one. The security chip (52) keeps sums of the firmware, loader and kernel that
+- **Proof of what is running.** A report is written by the computer it is about; a changed AXIOM
+  would write a good one. The security chip (52) keeps sums of the firmware, loader and kernel that
   started, and signs them:
   - The server sends 32 random bytes; the answer is the chip's signed statement (`TPM2_Quote`) with
     those bytes in it, over the registers spec 52 fills, and the list of what was measured.
-  - The key that signs was made in the chip at joining, and the chip's maker vouches for it by its
-    certificate. For a chip without one the server shows `chip not vouched for`.
-  - Right values for each release are in it, signed: `measures.json` (62). Firmware differs from PC to
-    PC, so the server keeps what each PC said first and shows a change; it isn't an alarm by itself.
-  - The server shows `started AXIOM 27.03.2, checked`, `couldn't be checked: <why>` or `started
-    something else`. **It proves what was started, not that nothing went wrong since.**
+  - The key that signs was made in the chip at joining. The maker's certificate is for another key,
+    the chip's endorsement key, which can't sign. So at joining the server checks that certificate
+    and then uses `TPM2_MakeCredential` and `TPM2_ActivateCredential` to learn that the signing key
+    is in the same chip. **Without that step a key made in software would pass.** For a chip
+    without one the server shows `chip not vouched for`.
+  - Right values for each release are in it, signed: `measures.json` (62). Firmware differs from PC
+    to PC, so the server keeps what each PC said first and shows a change; it isn't an alarm by
+    itself.
+  - The server shows `started AXIOM 27.03.2, checked`, `couldn't be checked: <why>` or
+    `started something else`. **It proves what was started, not that nothing went wrong since.**
   - Only for computers the company owns, unless the person agrees, and never to anyone else: the
     chip's key would tell computers apart. Settings shows it.
 - **Many at once:** a stick with a rule file named `axiom-join.rules` answers set-up's questions,
@@ -116,8 +119,8 @@ an account with its own apps and files, and can erase that and nothing else.
 
 ## Done when
 
-- Gate 3's checks: 50 virtual computers take a new rule, an app and an update within two hours,
-  and one of them is locked and erased.
+- Gate 3's checks: 50 virtual computers take a new rule, an app and an update within two hours, and
+  one of them is locked and erased.
 - A line changed, removed or added in the record is found by `manage check-record`.
 - A company's administrator who has never seen AXIOM does all this from `docs/MANAGING.md`.
 
@@ -126,8 +129,8 @@ an account with its own apps and files, and can erase that and nothing else.
 - `tests/fleet.rs`; `every_rule_does_something`: each rule on, off, and undone.
 - A server that lies, repeats an old rule file, sends one for another company, or never ends its
   answer.
-- `attack`: an app or an ordinary person that changes rules, leaves, writes to the record, or
-  stops `/axiom/manage`.
+- `attack`: an app or an ordinary person that changes rules, leaves, writes to the record, or stops
+  `/axiom/manage`.
 - WireGuard against this computer's Linux.
 - A proof with old random bytes, from another computer's chip, with one register changed, and one
   for a kernel with one byte changed: each is refused, with its reason.

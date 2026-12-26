@@ -15,7 +15,7 @@ Spec 20 looks for mistakes. This one makes those it misses harder to use. Read i
 | The kernel can read and write a program's memory by accident at any time | `arch::init` turns on SMEP (`cr4` bit 20) and nothing else of the kind. No `stac` or `clac` anywhere |
 | **All of the kernel's code can be written through a second address** | The loader maps all memory at `PHYS` with flags `3 \| 1 << 63`: writable. The kernel's own pages are part of it. `.text` is read-only only at its own address |
 | A program can ask where the kernel's tables are (`sgdt`, `sidt`) | UMIP is never turned on |
-| The kernel is always at the same address | `system/kernel/link.ld`: `0xffffffff80000000`; `-Crelocation-model=static` in `build.rs`; `PHYS`, `HEAP`, `SCREEN` and `DEVICES` are constants in `mem.rs` |
+| The kernel is always at the same address | `system/kernel/link.ld`: `0xffffffff80000000`; `-Crelocation-model=static` in `build.rs`; `PHYS`, `HEAP`, `SCREEN` and `DEVICES` are constants (`system/bootinfo.rs`, `mem.rs`) |
 | A freed piece of memory can lead anywhere | `dealloc` in `mem.rs` writes the next free address into the freed slot; `alloc` follows it without a look. Freeing twice isn't noticed |
 
 **Not missing, so don't build them again:** large heap runs, kernel stacks among them, have an
@@ -52,9 +52,10 @@ for the kernel's own mistakes.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/arch.rs` | `init`: UMIP, SMAP; `isr` entry clears the `AC` flag; `fn window<R>(f: impl FnOnce() -> R) -> R` |
+| `system/kernel/src/arch.rs` | `init`: UMIP, SMAP; `isr` clears the `AC` flag, where SMAP is offered (`clac` faults elsewhere); `fn window<R>(f: impl FnOnce() -> R) -> R` |
 | `system/kernel/src/mem.rs` | `init`: rights of the window at `PHYS`; `copy_in`, `copy_out` as the only users of `arch::window`; heap checks |
-| `system/kernel/src/task.rs` | The entry for system calls: `AC` in the mask of flags that are cleared |
+| `system/bootinfo.rs` | Stage 4: `PHYS`, which the loader shares, becomes a field; `moved` and `windows` (ROADMAP, decision 8) |
+
 | `system/loader/src/main.rs` | Stage 4: choose the place, apply the shifts |
 | `build.rs`, `system/kernel/link.ld` | Stage 4: a kernel that can be moved |
 | `src/symbol.rs`, `src/main.rs`, `tests/common/` | Stage 4: take the shift off an address before looking it up |
@@ -66,14 +67,16 @@ for the kernel's own mistakes.
 - **Rights at `PHYS`** after `mem::init`: pages that hold the kernel's `.text` and `.rodata` are
   read-only there too, the rest writable, none runnable. The loader maps in pieces of 2 MB, so
   split the pieces that hold the kernel into 4 KB ones; `link.ld` gives `TEXT_END` and
-  `RODATA_END`. `cr0` bit 16 is already on (`0x10022`), so the kernel itself is bound by this.
+  `RODATA_END`. The kernel obeys read-only pages too, because `arch::init` already sets bit 16 of
+  `cr0`.
 - **SMAP:** `cr4` bit 21, when leaf 7 says so in bit 20 of EBX. `arch::window` does `stac`, calls,
   `clac`, and must not wait, block or call anything that may switch tasks; debug builds check that.
   In use only in `copy_in`, `copy_out` and the loop in `cstr`. `mem::user` and `user_mut` are gone
   by then, or give back copies. The time page and other pages the kernel shares are reached through
   `PHYS`, not through the program's address.
 - **`AC` can be set by a program** (`popf`). It is cleared on every way into the kernel: the flag
-  mask for `syscall` and by hand in `isr`. Forgetting one turns SMAP off for whoever asks.
+  mask for `syscall` (`0x40700` in `arch.rs` has it already) and by hand in `isr`. Forgetting one
+  turns SMAP off for whoever asks.
 - **Heap, small slots:** the stored next address is kept turned over with a random number made at
   start and with the slot's own address. When taken out it must lie in the `PHYS` window and be a
   multiple of the slot's size, else
@@ -87,7 +90,8 @@ for the kernel's own mistakes.
   slows down guessing and no more; **don't describe it as more.** The build keeps the list of
   places to change (`-Crelocation-model=pie`); the loader applies the plain relative ones and
   refuses any other kind. `HEAP`, `PHYS`, `SCREEN` and `DEVICES` move by a random number of 1 GB
-  steps in the same change.
+  steps in the same change, each inside its own top-level entry of 512 GB: `mem::init` makes those
+  entries once, and every program's table copies them.
 - **Finding a crash again:** the first log line and every panic say `moved by 0x<n>`.
   `--where ADDRESS` takes the number from `target/axiom-last.log` unless `--moved N` is given. **No
   program may learn it:** `/proc`, `dmesg` for anyone but the administrator, and messages on the
@@ -105,7 +109,8 @@ for the kernel's own mistakes.
 
 - Each row of the first table has a test that fails when the protection is taken out again.
 - A program that only makes system calls is at most 5% slower with stages 1 to 3 than without.
-- AXIOM still starts on a processor without any of these (QEMU with `-cpu qemu64`).
+- AXIOM still starts on a processor without any of these (QEMU with `-cpu qemu64,+smep`: 37 makes
+  the loader refuse a processor without SMEP).
 
 ## Tests
 

@@ -264,7 +264,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
 | 63 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | **Ten specs wait for it.** Stage 1 touches the host only |
-| 64 | Stages 1 and 2 | `arch.rs`, `mem.rs`, `task.rs` | Small, and useful at once |
+| 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 
@@ -355,6 +355,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `flags` | Bit 0: safe start. Bit 1: started from a removable disk. Bit 2: the start was checked | 37, 52 |
    | `part` | The 16-byte number of the partition AXIOM started from, zeros for a CD | 39 |
    | `copy` | Which copy of the system this is: 0 none, 1 A, 2 B | 53 |
+   | `moved`, `windows` | How far the kernel moved, and where `PHYS` and the other windows begin | 64 |
 
 9. **Partitions** use the GPT layout. AXIOM's own kinds, made at random for this purpose:
 

@@ -61,8 +61,9 @@ one yet; when they do, it can be added.
 
 - A HID device whose usage page is `0xF1D0` is a security key. It gets `/dev/hidrawN` and the
   entries under `/sys/class/hidraw/` that Chromium reads to find it; calls `HIDIOCGRDESC`,
-  `HIDIOCGRDESCSIZE`, `HIDIOCGRAWINFO`; reads and writes of 64 bytes. **No other HID device gets
-  one:** a keyboard would hand over everything typed.
+  `HIDIOCGRDESCSIZE`, `HIDIOCGRAWINFO`; reads of 64 bytes and writes of 65, a 0 and then the 64
+  (Linux's `hidraw` for devices without numbered reports). **No other HID device gets one:** a
+  keyboard would hand over everything typed.
 - An app needs `usb` (51) for that device: `Brave wants to use your security key.` Asked once. The
   touch on the key is then the person's yes each time.
 - Two programs at once: the second waits, as CTAP's channels allow.
@@ -70,11 +71,13 @@ one yet; when they do, it can be added.
 ### Signing in with a key
 
 - In Settings: `Use a security key to sign in`. Either **as well as** the password, or **instead
-  of** it when the key has its own PIN. Two keys must be set up, or the recovery key (52) written
-  down, before "as well as" can be chosen:
+  of** it when the key has its own PIN and offers `hmac-secret`. The person's folder and keeper are
+  locked by their password (52), so a key alone must be able to open them: its answer wraps the
+  person's key once more. Two keys must be set up, or the recovery key (52) written down, before
+  "as well as" can be chosen:
   `If you lose your only key, you can't sign in. Add a second one, or keep your recovery key.`
 - CTAP 2.1 to 2.3; what the key offers comes from its answer to `authenticatorGetInfo` and not from
-  its version. With `hmac-secret` a key can also open the encrypted disk, as one more slot in 52.
+  its version. With `hmac-secret` a key can also open the encrypted disk, as slot kind 6 in 52.
 - The lock screen says `Touch your security key.` Pulling the key out can lock the screen, off by
   default.
 
@@ -100,13 +103,17 @@ one yet; when they do, it can be added.
 ### AXIOM as the key
 
 - `/axiom/keys` opens `/dev/axiom-hid` (only it may), gives a description with usage page `0xF1D0`,
-  and gets and sends 64-byte packets. To others it is `/dev/hidrawN`.
+  and gets and sends 64-byte packets. To others it is `/dev/hidrawN`, with writes of 65 as above.
 - Commands: `MakeCredential`, `GetAssertion`, `GetNextAssertion`, `GetInfo`, `Reset` (always
   refused), `Selection`. Algorithm ES256 (-7) only at first. Keys are found by the page, so no list
-  from the page is needed. Checking the person: AXIOM's own question, so `uv` is true.
-- **The question** is drawn like 50's, over everything: `Sign in to <example.com> as <anna>?` with
-  the page's name as the browser gave it. `Sign in`, `Not now`. The lock's PIN or password, at most
-  once in 5 minutes. **The browser vouches for the name of the page, not AXIOM,** as with any key.
+  from the page is needed. `uv` is true only when the PIN or password was typed for this very
+  question; else it is false, and a page that asked for it gets the question with the PIN.
+- **The question** is drawn like 50's, over everything:
+  `Brave: sign in to <example.com> as <anna>?` The app's name is from 51, the page's as the app
+  gave it. An app that isn't a browser from the store is named as `from outside the store`.
+  `Sign in`, `Not now`. The lock's PIN or password, at most once in 5 minutes where the page
+  doesn't ask for `uv`. **The browser vouches for the name of the page, not AXIOM,** as with any
+  key.
 - It says who made it only as "none" (`fmt: none`, a type number of zeros). A page that insists on
   a known maker refuses it, and then:
   `<example.com> only accepts certain security keys, and AXIOM's own isn't one of them.`

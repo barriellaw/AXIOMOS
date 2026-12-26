@@ -30,9 +30,9 @@ let that sentence go.
 turned down: people press yes. An app that opens a file through the system's file box needs no
 question at all: choosing the file is the answer.
 
-**The kernel holds the rule, not the program.** An app is a set of programs started from one
-place. Each `Proc` carries its app's number, children inherit it, and nothing can change it. The
-checks sit beside 50's in the same few functions.
+**The kernel holds the rule, not the program.** An app is a set of programs started from one place.
+Each `Proc` carries its app's number, children inherit it, and nothing can change it. The checks
+sit beside 50's in the same few functions.
 
 **An unmodified program must not break.** An answer of "no" looks like something it already
 handles: a missing file, no network, no camera.
@@ -75,15 +75,15 @@ handles: a missing file, no network, no camera.
   something else doesn't answer.
 - Asked twice at most; after two times no, only Settings changes it. At most one question at a
   time; a program that is refused 100 times a second is just refused.
-- Settings shows for each app what it may do and when it last did. Permissions not used for 90
-  days are taken back, with a line in the notices.
+- Settings shows for each app what it may do and when it last did. Permissions not used for 90 days
+  are taken back, with a line in the notices.
 
 ### What an app is
 
-From the store: its name in the list (56). Otherwise the file that was started, with its SHA-256;
-a changed file is a new app, and says so. The terminal is an app with everything of the person's,
-and programs started in it by typing belong to it; `ask <program>` starts one as an app of its
-own. A program kept after a try (73) is one app with everything it installed, whatever its files are
+From the store: its name in the list (56). Otherwise the file that was started, with its SHA-256; a
+changed file is a new app, and says so. The terminal is an app with everything of the person's, and
+programs started in it by typing belong to it; `ask <program>` starts one as an app of its own. A
+program kept after a try (73) is one app with everything it installed, whatever its files are
 called.
 
 ### Files
@@ -95,14 +95,15 @@ called.
 - X11 programs use the box through the "desktop portal" on D-Bus, which GTK, Qt and Chromium
   programs know.
 - Never given by `files`, whatever is answered: `/etc/accounts`, other apps' folders, the keeper's
-  store (49), Brave's passwords, `~/.ssh`. Each needs its own yes, by name.
+  store (49), Brave's passwords, `~/.ssh`, `/etc/axiom` and `~/.config/axiom` (settings, shortcuts,
+  services), what a shell reads at start. Each needs its own yes, by name. `~/.local/state/axiom`
+  can be written by AXIOM's own programs only, and there is no yes for it.
 
 ### Windows, copying, D-Bus
 
 - An X11 program can't read another program's window, send it keys, or hear its keys. Spec 07's
   server gives each app its own view of the window tree.
-- Reading the clipboard without a key press by the person: refused, and shown once as a small
-  line.
+- Reading the clipboard without a key press by the person: refused, and shown once as a small line.
 - D-Bus: each app talks to the services named in its recipe.
 
 ### `ALLOW(op, buf, len)` (`0xA015`)
@@ -112,22 +113,22 @@ only for Settings, which is known by its place on the checked system disk (52).
 
 ## Stages
 
-1. **The app's number and `files`,** for programs from outside the store. The hostile program
-   can't read Documents.
+1. **The app's number and `files`,** for programs from outside the store. The hostile program can't
+   read Documents.
 2. **Questions, Settings.**
 3. **Network, camera, microphone, screen, input,** and X11's walls.
 4. **The portal:** boxes, open a link, take a screenshot, for unmodified programs.
 5. **The processor's leaks:** separate page tables for kernel and programs where the processor
-   needs it; clearing its guesses between apps; two apps never at once on one core; clocks no
-   finer than 1 microsecond for apps without a window in front. Measure the cost of each.
+   needs it; clearing its guesses between apps; two apps never at once on one core; clocks no finer
+   than 1 microsecond for apps without a window in front. Measure the cost of each.
 6. **Outside people try to break it,** paid for finding ways through. Then, and only if 20 is
    finished, change the sentence in `AGENTS.md`.
 
 ## Done when
 
 - A program made to steal gets nothing, tried by someone who didn't write this.
-- Brave, the ArtCraft launcher with two Craft apps, LibreOffice and Notepad do a day's work with
-  at most three questions each.
+- Brave, the ArtCraft launcher with two Craft apps, LibreOffice and Notepad do a day's work with at
+  most three questions each.
 - Five beginners, shown the questions, can say in their own words what each would allow.
 
 ## Tests

@@ -34,9 +34,9 @@ And nobody could look up whether their PC works.
 
 ## Design
 
-**Standards first, makers second.** NVMe, AHCI, xHCI and the Intel 82574 cover most of what virtual
-computers offer. Each maker's own faster devices come only where nothing standard is there, which
-is expected for Hyper-V alone.
+**Standards first, makers second.** NVMe, AHCI, xHCI, `virtio` and the Intel 82574 cover most of
+what virtual computers offer. Each maker's own faster devices come only where nothing standard is
+there, which is expected for Hyper-V alone.
 
 **A computer is on the list only because someone tried it.** "Should work" isn't a row. Guessing
 from the parts inside was turned down: it is how other lists came to be wrong.
@@ -65,7 +65,7 @@ What we expect; **not confirmed** until stage 1 has written down what `hardware`
 
 | | Disk | Network | Keys and pointer | Needs |
 |---|---|---|---|---|
-| VirtualBox 7.2 | AHCI, NVMe | Intel PRO/1000 kinds | PS/2, USB | Its EFI switch turned on |
+| VirtualBox 7.2 | AHCI, NVMe | `virtio-net`, to be chosen. Its Intel cards are older than the 82574 | PS/2, USB | Its EFI switch turned on |
 | VMware Workstation, Fusion | NVMe | `e1000e` (82574) | PS/2, and the pointer `ps2::vmware` already speaks | UEFI firmware chosen |
 | Hyper-V, generation 2 | On VMBus only | On VMBus only | On VMBus only | Secure Boot off, until 52 |
 | Hyper-V, generation 1 | | | | Refused: it has no UEFI. `docs/COMPUTERS.md` says so |
@@ -97,12 +97,13 @@ What we expect; **not confirmed** until stage 1 has written down what `hardware`
 
 A row in `docs/COMPUTERS.md`: maker, model, year, processor, AXIOM's version, date, who tried it,
 and for each of start, keys, touchpad, screen, disk, wired, Wi-Fi, sound, camera, sleep, battery:
-`yes`, `no`, `partly: <what>` or `not tried`. Then a link to the output of `hardware`, with serial
-numbers and addresses taken out by `hardware --to-share`.
+`yes`, `no`, `partly: <what>`, `not tried` or `isn't there` (a desktop has no battery). Then a link
+to the output of `hardware`, with serial numbers and addresses taken out by `hardware --to-share`.
 
-- **Words for the state of a computer:** `Tried` (one person, one day), `Works` (every line `yes`,
-  7 days of use, two people), `Looked after` (someone tests each release on it; the reference PC is
-  one). Only the last may be used on the website without a date beside it.
+- **Words for the state of a computer:** `Tried` (one person, one day), `Works` (every line `yes`
+  or `isn't there`, 7 days of use, two people; Wi-Fi counts once 44 has built it, and until then
+  the row says `no Wi-Fi in AXIOM yet`), `Looked after` (someone tests each release on it; the
+  reference PC is one). Only the last may be used on the website without a date beside it.
 - Adding one is a change to that file, looked at like any other. **AXIOM never sends it by
   itself.**
 - A `Works` that failed in a later version goes back to `partly` the same day.
@@ -128,8 +129,9 @@ numbers and addresses taken out by `hardware --to-share`.
 
 ## Tests
 
-- `tests/machines.rs`: QEMU with only AHCI, `e1000e` and PS/2; with `-cpu EPYC`, and `-cpu qemu64`;
-  with no `fw_cfg`. Each starts, writes a file, starts again and finds it.
+- `tests/machines.rs`: QEMU with only AHCI, `e1000e` and PS/2; with `-cpu EPYC`, and
+  `-cpu qemu64,+smep` (37 refuses without SMEP); with no `fw_cfg`. Each starts, writes a file,
+  starts again and finds it.
 - The two kinds of core can't be had in QEMU. The choice of core is a function without kernel
   types, tested by `#[path]` with made-up lists of cores and threads.
 - `attack`: none new; what the firmware says (SMBIOS, `IVRS`) is damaged in every byte in
@@ -141,7 +143,8 @@ numbers and addresses taken out by `hardware --to-share`.
 - Which second PC? Default: the AMD computer that is easiest for the owner or a tester to have for
   a month. Only they can say.
 - Hyper-V before VirtualBox? Default: no, though companies would like it: it needs five new drivers
-  where the others need none.
+  where the others need none, once VirtualBox's network is set to `virtio-net`. `docs/INSTALL.md`
+  says how; stage 1 finds out whether AXIOM's driver speaks its kind.
 
 ## Documents to write from
 

@@ -1,8 +1,8 @@
 # 74. What this computer did
 
 **Status:** Not built.
-**Needs first:** nothing for stage 1; 44 for names in stage 2; 51 for which app it was, from stage 3;
-14, 63 for stage 4; 40, 53, 56 for undoing.
+**Needs first:** nothing for stage 1; 44 for names in stage 2; 51 for which app it was, from stage
+3; 14, 63 for stage 4; 40, 53, 56 for undoing.
 **Needed by:** none; 69, 72 and 73 put lines in its list.
 
 ## Why
@@ -61,8 +61,10 @@ files back by itself; 40, 53, 56 and 14 know how.
 ### Where an app connected
 
 - One entry for each app, person, day, far address, port and tcp or udp: first time, last time,
-  bytes out, bytes in, how many times, whether it was refused. At most 4096 for a person in the
-  kernel; the oldest are handed to `/axiom/happened`, which writes them each minute to
+  bytes out, bytes in, how many times, whether it was refused. At most 512 for one app and 4096 for
+  a person in the kernel. Past 512 an app's further addresses join one entry,
+  `and <N> other addresses`, with their bytes. Nothing is dropped, and one app can't push out
+  another's. The oldest are handed to `/axiom/happened`, which writes them each minute to
   `~/.local/state/axiom/flows` (mode 600). Kept 30 days, or 0 to 365 as the person sets.
 - **Names:** from answers that AXIOM's own name service (44) gave that app in the last hour. An app
   that asks elsewhere, or by an encrypted way, is shown with the address only. **Never guess** a
@@ -70,10 +72,12 @@ files back by itself; 40, 53, 56 and 14 know how.
 - **Browsers** (`opens` has `http` in the recipe, 46): one entry for each day,
   `Web pages you opened`, bytes only. In a techie's `More` this can be turned on for oneself, with
   a sentence saying what it then keeps.
-- **AXIOM itself** is an app in this list, `AXIOM`, with each of the three things 44 says it asks
-  for by itself on a line of its own: updates, list of apps, login-page check. **Anything else in
-  that row is a mistake in AXIOM,** and the page says to report it.
-- The kernel's own traffic (DHCP, ARP, name questions) is counted as `Keeping the connection`.
+- **AXIOM itself** is an app in this list, `AXIOM`, with each thing 44 says it asks for by itself
+  on a line of its own. **Anything else in that row is a mistake in AXIOM,** and the page says to
+  report it.
+- The kernel's own traffic (DHCP, ARP, AXIOM's own name questions) is counted as
+  `Keeping the connection`. **An app's name question counts for that app,** with the name server as
+  the address: data can be sent out inside names.
 - A program outside the store is its own app (51). Before 51 is built: by the file it was started
   from.
 - Only the person's own. An administrator sees the computer's sum. **A company can't ask for it**
@@ -83,19 +87,23 @@ files back by itself; 40, 53, 56 and 14 know how.
 
 0 the entries since a number:
 `{ number u64, app u32, day u32, far[16], port u16, kind u8, flags u8, first u64, last u64, out u64, in u64, times u32 }`,
-IPv4 as `::ffff:a.b.c.d`; answers bytes written. 1 wait for a new one. 2 forget all of mine. 3 for
-each running program of mine: processor time, bytes read, written, sent, taken. Apps without
-`assist` get only their own; `/axiom/happened` and the Monitor get the person's. `buf` too small
-for one entry: 22.
+IPv4 as `::ffff:a.b.c.d`; answers bytes written. 1 wait for a new one. 2 forget this person's: only
+`/axiom/happened`, for others 1. 3 for each running program of mine: processor time, bytes read,
+written, sent, taken. Every app gets only its own, also one with `assist`; only `/axiom/happened`
+and the Monitor get the person's. `buf` too small for one entry: 22.
 
 ### What changed
 
 - `/var/log/changes` for the computer, `~/.local/state/axiom/changes` for a person: a line each,
   `time<TAB>who<TAB>kind<TAB>what, in words<TAB>undo`. Kinds: `system`, `app`, `setting`,
-  `permission`, `service`, `account`, `device`, `try`, `trouble`. `undo` is empty or a command line of one
-  of AXIOM's own programs from a fixed list, as `apps back brave 1.102`; anything else there is
-  shown as text and never run. Mode 644 and 600; the first is written only through
-  `/axiom/happened`'s socket. A year is kept.
+  `permission`, `service`, `account`, `device`, `try`, `trouble`. `undo` is empty or a command line
+  of one of AXIOM's own programs from a fixed list, as `apps back brave 1.102` (56); anything else
+  there is shown as text and never run. Mode 644 and 600; a year is kept. **Both, and `flows`, are
+  written only by `/axiom/happened`:** the kernel refuses everyone else, Terminal too (51). AXIOM's
+  own programs hand it lines over its socket, and it looks who is asking.
+- For a line with `undo`, the page makes the words from that command and not from the line, so that
+  they can't differ. Giving a permission back asks 51's question again. `Undo` for an app shows
+  only while 56 still has the old version.
 - Whoever changes something adds the line **after** it worked. `trouble`: a program that crashed, a
   service given up (63), a printer or disk that failed. The words come from those specs' own
   messages.
@@ -139,9 +147,10 @@ for one entry: 22.
 
 ## Done when
 
-- In stage 6 every connection seen at the router is on the page, with the right app, or under
+- In stage 6 every connection seen at the router that isn't a browser's is on the page, with the
+  right app, or under `Keeping the connection`; for browsers the day's sum agrees.
+- A fresh AXIOM left alone for a week has lines only for what 44 names and
   `Keeping the connection`.
-- A fresh AXIOM left alone for a week has lines only in the three known rows.
 - Of five beginners whose printer was broken by a change made for the test, four find it and undo
   it.
 
@@ -155,8 +164,9 @@ for one entry: 22.
 - `axiom_is_quiet`: 10 minutes on a network that notes everything; only what 44 names.
 - `undo_goes_back`: a setting, an app and a permission changed and undone.
 - `attack`: `FLOWS` for another person, with sizes that lie; a line with new lines, tabs and `undo`
-  of `rm -rf`; a program that opens 100,000 connections to different addresses: old entries go,
-  memory stays.
+  of `rm -rf`; a program that opens 100,000 connections to different addresses: they share one
+  entry past 512, its bytes are right, the other apps' entries are all there, memory stays; `FLOWS`
+  2 from an app.
 
 ## Open questions
 

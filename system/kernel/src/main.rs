@@ -3,6 +3,7 @@
 #![no_main]
 extern crate alloc;
 mod arch;
+mod blk;
 #[path = "../../bootinfo.rs"]
 mod bootinfo;
 mod desktop;
@@ -17,6 +18,7 @@ mod sys;
 mod task;
 mod term;
 mod tty;
+mod virtio;
 use alloc::{string::ToString, vec, vec::Vec};
 use arch::Global;
 use bootinfo::*;
@@ -65,6 +67,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
     if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }
+    if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
     let mut script = None;
     if let Some(s) = setting("opt/axiom/script") {
         *SCRIPTED.get() = true;

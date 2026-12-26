@@ -29,12 +29,15 @@ fn firmware() -> io::Result<PathBuf> {
 }
 
 /// A virtual computer with AXIOM's disk in it, ready to start.
-pub fn computer(disk: &Path) -> io::Result<Command> {
+pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) }
+/// The same with a second disk, which keeps what AXIOM writes to it. The start-up disk never does.
+pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     let mut c = Command::new("qemu-system-x86_64");
-    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-net", "none", "-snapshot", "-bios"]).arg(firmware()?);
+    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-net", "none", "-bios"]).arg(firmware()?);
     // Use the processor directly when allowed; otherwise fall back to (slower) emulation.
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
-    c.arg("-drive").arg(format!("if=virtio,format=raw,file={}", plain(disk)));
+    c.arg("-drive").arg(format!("if=virtio,format=raw,snapshot=on,file={}", plain(disk)));
+    if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,file={}", plain(d))); }
     Ok(c)
 }
 /// QEMU splits its options at commas; two in a row mean one that belongs to the name.

@@ -9,6 +9,8 @@ const NX: u64 = 1 << 63;
 pub const USER_TOP: u64 = 0x7FFF_FFFF_F000;
 const HEAP: u64 = 0xFFFF_C000_0000_0000;
 const SCREEN: u64 = 0xFFFF_A000_0000_0000;
+/// Shares the screen's top-level entry, which exists before any program copies those entries.
+const DEVICES: u64 = 0xFFFF_A040_0000_0000;
 
 pub fn p2v(p: u64) -> *mut u8 { (PHYS + p) as *mut u8 }
 pub fn down(a: u64) -> u64 { a & !4095 }
@@ -71,6 +73,17 @@ pub fn init(b: &BootInfo) -> *mut u32 {
     let bytes = up(b.stride as u64 * b.height as u64 * 4);
     for o in (0..bytes).step_by(4096) { *entry(root, SCREEN + o, true).unwrap() = b.fb + o | 3 | 0x80 | NX; }
     SCREEN as *mut u32
+}
+
+/// Makes a device's registers reachable, uncached. `PHYS` won't do: it is cached and ends long
+/// before the place QEMU puts them.
+pub fn device(phys: u64, len: u64) -> Option<*mut u8> {
+    static NEXT: Global<u64> = Global::new(DEVICES);
+    let (first, at) = (down(phys), *NEXT.get());
+    let bytes = up(phys + len) - first;
+    for o in (0..bytes).step_by(4096) { *entry(kernel_cr3(), at + o, true)? = first + o | 3 | 0x18 | NX; }
+    *NEXT.get() += bytes;
+    Some((at + phys - first) as *mut u8)
 }
 
 fn entry(root: u64, va: u64, create: bool) -> Option<&'static mut u64> {

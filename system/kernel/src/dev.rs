@@ -1,4 +1,4 @@
 //! Devices beyond the screen, keyboard and mouse: finds them and starts their drivers.
-use crate::pci;
+use crate::{blk, pci};
 
-pub fn init() { pci::init(); }
+pub fn init() { pci::init(); blk::init(); }

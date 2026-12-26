@@ -17,7 +17,7 @@ fn linux_windows_and_dos_programs_run() {
     let _ = fs::remove_file(exe);
     has(&t, &["Hello from a Linux program!", "Four threads added 1 to 1,000,000: 500000500000", "{\"one\": 1, \"three\": 3, \"two\": 2}", "code 0",
         "Hello from a Windows program!", "hello-windows.exe one \"two words\"", "Four threads added 0 to 999 and got 499500.", "A file gave back \"kept in a file\", and deleting it worked.", "The billionth second was 2001-09-09 01:46, weekday 0.", "code 7",
-        "Hello from a DOS program!", "Nice to meet you, Ada.", "Adding up 1 to 100 gives 5050.", "code 3", "Nice to meet you, Grace.", "exe code 3", "script finished with 0"]);
+        "Hello from a DOS program!", "Nice to meet you, Ada.", "Adding up 1 to 100 gives 5050.", "code 3", "Nice to meet you, Grace.", "exe code 3", "script finished with 0", "disk 0 reads"]);
 }
 
 /// Unmodified programs from this computer have to print exactly what they print here.
@@ -173,6 +173,37 @@ fn a_kernel_fault_names_its_function() {
     let names = axiom_host::symbol::explain(&t);
     let first = names.lines().next().unwrap_or("");
     assert!(first.contains(" kernel::crash_on_purpose + ") && names.contains(" kernel::arch::trap + ") && names.contains(" kernel::start + "), "{names}\n--- AXIOM printed ---\n{t}");
+}
+
+/// The disk's file is looked at from here: AXIOM reading back its own writes wouldn't notice a
+/// mistake made the same way both times. `blk::self_check` is AXIOM's side of this.
+#[test]
+fn a_second_disk_keeps_what_is_written() {
+    if !ready() { return; }
+    const N: u64 = 4099; // sectors: a little over 2 MB, and an odd number
+    let words = |from: u64, count: u64, key: u64| (from * 64..(from + count) * 64).flat_map(move |w| (w ^ key).to_le_bytes()).collect::<Vec<u8>>();
+    let (theirs, ours) = (0x4158_494F_4D00_0000, 0x5445_5354_0000_0000);
+    let (disk, data, on, out) = (temp("disks.img"), temp("second.img"), temp("disks.on"), temp("disks.txt"));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&on, "1").unwrap();
+    let mut want = words(0, N, ours);
+    fs::write(&data, &want).unwrap();
+    let start = |what: &str| {
+        let c = axiom_host::computer_with(&disk, Some(&data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-fw_cfg"]).arg(format!("name=opt/axiom/disktest,file={}", axiom_host::plain(&on)))
+            .arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+        finish(c, what, limit(), &out);
+        String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "")
+    };
+    let first = start("writing to a second disk");
+    let sum = want[3 * 512..604 * 512].iter().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01B3));
+    has(&first, &["disk 0 reads", "disk 1: 2 MB", &format!("disk 1 sum {sum:016x}, error 0"), "disk refusals: start-up 30, past the end 22, wrapped 22, odd length 22, missing 19", "disk 1 written: error 0"]);
+    for (from, count) in [(N / 2, 299), (N - 1, 1)] { let at = from as usize * 512; want[at..at + count as usize * 512].copy_from_slice(&words(from, count, theirs)); }
+    let got = fs::read(&data).unwrap();
+    assert_eq!(got.len(), want.len());
+    let wrong: Vec<usize> = (0..N as usize).filter(|s| got[s * 512..][..512] != want[s * 512..][..512]).collect();
+    assert!(wrong.is_empty(), "these sectors aren't what they should be: {wrong:?}\n--- AXIOM printed ---\n{first}");
+    has(&start("reading the second disk again"), &["disk 1 remembered"]);
+    for f in [disk, data, on, out] { let _ = fs::remove_file(f); }
 }
 
 /// Not a test of its own: the next test runs this inside AXIOM.

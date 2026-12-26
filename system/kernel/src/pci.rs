@@ -28,3 +28,24 @@ fn scan(bus: u8) {
     }
 }
 pub fn init() { scan(0); }
+
+pub fn read32(d: &Device, off: u8) -> u32 { read(d.bus, d.dev, d.func, off) }
+pub fn read16(d: &Device, off: u8) -> u16 { (read32(d, off) >> (off as u32 % 4 * 8)) as u16 }
+pub fn read8(d: &Device, off: u8) -> u8 { (read32(d, off) >> (off as u32 % 4 * 8)) as u8 }
+/// Where in physical memory the device answers for its `n`th window. None: the window is unused,
+/// or is reached through ports.
+pub fn memory(d: &Device, n: u8) -> Option<u64> {
+    if n > 5 { return None; }
+    let low = read32(d, 16 + n * 4);
+    if low & 1 != 0 { return None; }
+    let high = match low >> 1 & 3 { 0 => 0, 2 if n < 5 => read32(d, 20 + n * 4), _ => return None };
+    let at = (high as u64) << 32 | low as u64 & !15;
+    (at != 0).then_some(at)
+}
+/// Lets the device answer at its windows and use memory, and keeps it from interrupting: nothing
+/// in the kernel would acknowledge that, so the line would stay raised.
+pub fn enable(d: &Device) {
+    let now = read16(d, 4) as u32;
+    select(d.bus, d.dev, d.func, 4);
+    arch::outl(0xCFC, now | 2 | 4 | 1 << 10);
+}

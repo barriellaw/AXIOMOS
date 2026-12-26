@@ -1,6 +1,6 @@
 //! What the test files share: starting AXIOM, running scripts in it, and using its desktop.
 #![allow(dead_code)] // each test file uses its own part of this
-use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
 pub fn temp(name: &str) -> PathBuf { std::env::temp_dir().join(format!("axiom-test-{}-{name}", std::process::id())) }
 /// Something a test needs is missing. Fine at home; with AXIOM_NO_SKIP=1 nothing may go unchecked.
@@ -47,6 +47,7 @@ pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], time: Duration
     let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }
     let at = text.find("Starting AXIOM").unwrap_or_else(|| panic!("AXIOM didn't start:\n{text}"));
+    missing(name, &text[at..]);
     (text[at..].to_string(), done)
 }
 pub fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contains(w), "missing: {w}\n--- AXIOM printed ---\n{text}"); } }
@@ -186,4 +187,53 @@ fn here(program: &Path, e: &Expect) -> String {
 fn built(spec: u32) -> bool {
     fs::read_dir(Path::new(axiom_host::ROOT).join("docs/specs")).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("{spec:02}-")))
         .any(|f| fs::read_to_string(f.path()).unwrap().contains("**Status:** Built"))
+}
+
+// ---- The report: what programs asked for and AXIOM doesn't have ----
+
+/// Kind of thing, the thing, and who asked for it.
+pub type Found = BTreeSet<[String; 3]>;
+const UNKNOWN: &str = "Linux system calls AXIOM doesn't know";
+const REFUSED: &str = "Linux system calls AXIOM knows and refuses";
+/// Picks the lines about missing things out of what AXIOM printed.
+pub fn asked_for(text: &str) -> Found {
+    let names: BTreeMap<u64, &str> = include_str!("calls.txt").lines().filter_map(|l| { let (n, name) = l.split_once(' ')?; Some((n.parse().ok()?, name)) }).collect();
+    let call = |n: &str| n.trim().parse().map_or(n.to_string(), |n: u64| format!("{n:>3} {}", names.get(&n).unwrap_or(&"(no such call in Linux)")));
+    let (mut found, mut program) = (Found::new(), "a program".to_string());
+    for l in text.lines() {
+        let mut add = |kind: &str, what: String, who: &str| { found.insert([kind.into(), what, who.into()]); };
+        // The kernel's own lines can follow text that didn't end its line.
+        let kernel = l.split_once("[axiom] ").map(|(_, k)| k);
+        if let Some(n) = l.strip_prefix("@@start ") { program = n.into(); }
+        else if l == "@@end" { program = "a program".into(); }
+        else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" asked for unknown system call ")) { add(UNKNOWN, call(n), who); }
+        else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" was refused system call ")) { add(REFUSED, call(n), who); }
+        else if let Some((who, n)) = kernel.and_then(|k| k.split_once(" asked for unknown 32-bit system call ")) { add("32-bit Linux system calls", n.into(), who); }
+        else if let Some((who, what)) = l.split_once(" needs the Windows function ") { add("Windows functions", what.split(", which AXIOM").next().unwrap().into(), who); }
+        else if let Some(what) = l.strip_prefix("[asked for ").and_then(|l| l.strip_suffix(", not there]")) { add("Windows functions looked up while running", what.into(), &program); }
+        else if let Some(what) = l.strip_prefix('[').and_then(|l| l.strip_suffix(", not there]")) { add("Other", what.into(), &program); }
+        else if l.starts_with("xserver: ") && l.ends_with("isn't there yet") { add("Other", l.into(), &program); }
+    }
+    found
+}
+pub fn report(found: &Found) -> String {
+    let mut kinds: BTreeMap<&str, BTreeMap<&str, Vec<&str>>> = BTreeMap::new();
+    for [kind, what, who] in found { kinds.entry(kind).or_default().entry(what).or_default().push(who); }
+    let mut out = String::from("AXIOM was asked for these and doesn't have them:\n");
+    for (kind, all) in kinds {
+        out += &format!("\n  {kind}\n");
+        for (what, who) in all { out += &format!("    {what:<40} asked by: {}\n", who.join(", ")); }
+    }
+    out
+}
+/// Keeps what one test found, in place of what it found last time, and rebuilds the summary of
+/// all tests. One file per test, because test files are separate processes that don't share memory.
+fn missing(name: &str, text: &str) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Path::new(axiom_host::ROOT).join("target/axiom-missing");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(name), asked_for(text).iter().map(|f| f.join("\t") + "\n").collect::<String>()).unwrap();
+    let all: Found = fs::read_dir(&dir).unwrap().flatten().filter_map(|f| fs::read_to_string(f.path()).ok()).flat_map(|t| t.lines().filter_map(|l| l.split('\t').map(String::from).collect::<Vec<_>>().try_into().ok()).collect::<Vec<_>>()).collect();
+    fs::write(dir.with_extension("txt"), report(&all)).unwrap();
 }

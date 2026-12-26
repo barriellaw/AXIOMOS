@@ -160,6 +160,25 @@ fn a_hostile_program_cannot_reach_the_kernel() {
     has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "Hello from a Linux program"]);
 }
 
+/// Not a test of its own: the next test runs this inside AXIOM.
+#[test]
+#[ignore = "runs inside AXIOM, started by what_a_program_misses_is_written_down"]
+fn ask() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    // epoll twice, which AXIOM knows and refuses, and a call no system has.
+    for n in [213, 213, 9999] { assert!(unsafe { syscall(n, 1u64) } < 0); }
+}
+#[test]
+fn what_a_program_misses_is_written_down() {
+    if !ready() { return; }
+    let t = inside("ask", "/programs/ask --ignored --exact ask\n", &[("/programs/ask", &std::env::current_exe().unwrap())]);
+    has(&t, &["ask asked for unknown system call 9999", "ask was refused system call 213\n", "script finished with 0"]);
+    assert_eq!(t.matches("was refused system call 213").count(), 1);
+    let all = fs::read_to_string(Path::new(axiom_host::ROOT).join("target/axiom-missing.txt")).unwrap();
+    has(&all, &["213 epoll_create", "asked by: ask"]);
+}
+
 /// Uses the desktop with the mouse: opens a Windows program, draws in it, turns AXIOM off.
 #[test]
 fn the_desktop_can_be_used_with_a_mouse() {

@@ -73,7 +73,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         let busy = task::run_all();
         if let Some((p, t)) = &script {
             while let Some(c) = tty::serial_read() { t.input(&[c]); }
-            if let Some(s) = p.exited.get() { log!("[axiom] script finished with {}", s >> 8); power(false); }
+            if let Some(s) = p.exited.get() { sys::log_declined(); log!("[axiom] script finished with {}", s >> 8); power(false); }
         }
         if !busy { arch::idle(); }
     }

@@ -708,9 +708,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         284 | 290 => { let fl = if n == 290 { a[1] as u32 } else { 0 }; add_fd(Rc::new(Open { what: What::Event(Cell::new(a[0])), path: "event".into(), off: Cell::new(0), flags: Cell::new(2 | fl & fs::NONBLOCK) }), fl & 0o2000000 != 0, 0)? }
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Own(Vec::new())), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
-        324 => return Err(38),
+        324 => { decline(&p.name(), n); return Err(38) }
         // Known, and politely declined: programs fall back to something else.
-        40 | 326 | 334 | 435 | 434 | 41 | 53 | 232 | 233 | 291 | 281 | 213 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 283 | 425 | 437 | 452 | 206 | 282 | 289 => return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }),
+        40 | 326 | 334 | 435 | 434 | 41 | 53 | 232 | 233 | 291 | 281 | 213 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 283 | 425 | 437 | 452 | 206 | 282 | 289 => { decline(&p.name(), n); return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,
@@ -742,6 +742,14 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         _ => { log!("[axiom] {} asked for unknown system call {n}", p.name()); return Err(38) }
     })
 }
+/// Which program was politely declined what, each once. Printed when a script ends and not as it
+/// happens: the log would land in the middle of what the program prints.
+static DECLINED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
+fn decline(name: &str, n: u64) {
+    let d = DECLINED.get();
+    if d.len() < 256 && !d.iter().any(|(a, b)| a == name && *b == n) { d.push((name.into(), n)); }
+}
+pub fn log_declined() { for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); } }
 impl mem::Space {
     /// Kernel address of a byte in this (possibly not active) space, bringing it in if needed.
     pub fn poke(&mut self, a: u64) -> Option<*mut u8> { if !self.fault(a, true, false) { return None; } self.lookup(a).map(|p| mem::p2v(p)) }

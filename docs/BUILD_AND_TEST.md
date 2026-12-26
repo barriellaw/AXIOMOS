@@ -101,6 +101,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
+| `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:
@@ -167,6 +168,20 @@ program gets one line: `ran:`, `FAILED:` with the reason, or `SKIPPED:` with the
 programs of a kind share one start of AXIOM, in name order. One that never ends is named, and
 those after it are reported as not reached. `AXIOM_NO_SKIP` doesn't affect these skips. Never
 commit someone else's program.
+
+### What programs asked for and didn't get
+
+Every test that runs a script adds to `target/axiom-missing.txt`: system calls AXIOM doesn't
+know, system calls it knows and refuses, and Windows functions it lacks, each with the programs
+that asked. It is a list of things to build. It never fails a test, and many programs manage
+without: nearly every Linux program asks for 334 (`rseq`), for example.
+
+- The kernel prints refused calls (`<program> was refused system call <n>`) when a script
+  ends, each once and at most 256.
+- Each test's part is kept in `target/axiom-missing/<test>` until that test runs again. Delete
+  the folder to start afresh.
+- A translator that prints `[<what>, not there]` on a line of its own gets into the report
+  without further work.
 
 ### When a test fails
 

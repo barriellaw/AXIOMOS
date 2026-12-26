@@ -529,6 +529,79 @@ fn attack() {
     for n in 0..3 { call!(3, i32::from_le_bytes(room[16 + n * 4..][..4].try_into().unwrap())); }
     for n in full { call!(3, n); }
     for n in [x, y, a, b, c, d, l, e, p, q, last, inner, f] { call!(3, n); }
+    // Times, locks and copies: addresses in the kernel, nowhere and over the end of a page, and one that may not be written.
+    let why = |r: i64| if r < 0 { -std::io::Error::last_os_error().raw_os_error().unwrap() as i64 } else { r };
+    let name = c"/tmp/locked".as_ptr();
+    fs::write("/tmp/locked", [b'x'; 10_000]).unwrap();
+    let again = || { let f = call!(2, name, 2); assert!(f >= 0); f };
+    let ([f, g], edge, still) = ([again(), again()], page() as u64, page() as u64);
+    assert_eq!((call!(11, edge + 4096, 4096), call!(10, still, 4096, 1)), (0, 0));
+    for at in [KERNEL, NOWHERE, edge + 4092] {
+        assert_eq!([why(call!(280, -100i64, name, at, 0)), why(call!(235, name, at)), why(call!(132, name, at)), why(call!(261, -100i64, name, at))], [-14; 4], "{at:#x}");
+        for cmd in [5, 6, 7, 36, 37, 38] { assert_eq!(why(call!(72, f, cmd, at)), -14, "{cmd} {at:#x}"); }
+    }
+    assert_eq!([KERNEL, NOWHERE].map(|at| why(call!(280, -100i64, at, 0, 0))), [-14; 2]);
+    for at in [KERNEL, NOWHERE, edge + 4092, still] { assert_eq!([why(call!(40, f, g, at, 5)), why(call!(326, g, at, f, 0, 5, 0)), why(call!(326, g, 0, f, at, 5, 0))], [-14; 3], "{at:#x}"); }
+    assert_eq!((call!(8, f, 0, 1), call!(8, g, 0, 1), fs::metadata("/tmp/locked").unwrap().len()), (0, 0, 10_000));
+    for t in [[0u64, u64::MAX], [0, 1 << 63], [0, 1_000_000_000]] { assert_eq!(why(call!(280, -100i64, name, [[0, 0], t].as_ptr(), 0)), -22); }
+    for t in [i64::MIN, -1, i64::MAX] { assert_eq!(call!(280, -100i64, name, [[t; 1], [0], [t], [999_999_999]].as_ptr(), 0), 0); assert!(fs::metadata("/tmp/locked").is_ok()); }
+    // Ranges that wrap around, start below 0, or are counted from nowhere. The first word is the kind and what it is counted from.
+    let lock = |f: i64, cmd: u64, start: i64, len: i64| call!(72, f, cmd, [1, start, len, 0].as_ptr());
+    for cmd in [5, 6, 7, 36, 37, 38] {
+        for (start, len) in [(i64::MIN, i64::MIN), (i64::MIN, 1), (0, i64::MIN), (-1, 1), (5, -6)] { assert_eq!(why(lock(f, cmd, start, len)), -22, "{cmd} {start} {len}"); }
+        assert_eq!(why(lock(f, cmd, i64::MAX, 2)), -75);
+        for first in [3u64 << 16 | 1, 0xFFFF << 16 | 1, 3, 0xFFFF] { assert_eq!(why(call!(72, f, cmd, [first, 0, 1, 0].as_ptr())), -22); }
+    }
+    // A folder can't have ranges: whoever keeps track of them would keep it from being taken apart a level at a time.
+    let d = call!(2, c"/tmp".as_ptr(), 0o200000, 0);
+    assert_eq!((why(call!(72, d, 6, [0u64, 0, 1, 0].as_ptr())), why(call!(72, d, 37, [0u64, 0, 1, 0].as_ptr())), call!(3, d)), (-22, -22, 0));
+    for how in [0u64, 3, 16, 99, u64::MAX] { assert_eq!(why(call!(73, f, how)), -22); }
+    // Copies: as many bytes as there are numbers, from and to the far ends of a file, and from a file into itself.
+    let h = call!(2, c"/tmp/copied".as_ptr(), 0o1102, 0o600);
+    let far = [i64::MAX, i64::MIN];
+    for n in [u64::MAX, i64::MAX as u64, 1 << 63] { assert_eq!((call!(40, h, g, [0i64].as_mut_ptr(), n), call!(326, g, [0i64].as_mut_ptr(), h, [0i64].as_mut_ptr(), n, 0)), (10_000, 10_000)); }
+    assert_eq!((call!(40, h, g, [i64::MAX].as_mut_ptr(), -1i64), call!(326, g, [i64::MAX].as_mut_ptr(), h, 0, -1i64, 0), why(call!(326, g, 0, h, far.as_ptr(), 5, 0))), (0, 0, -27));
+    assert_eq!((why(call!(40, h, g, &raw const far[1], 5)), why(call!(326, g, &raw const far[1], h, 0, 5, 0)), why(call!(326, g, 0, h, &raw const far[1], 5, 0))), (-22, -22, -22));
+    assert_eq!((call!(40, f, f, 0, -1i64), call!(8, f, 0, 1), why(call!(326, f, [0i64].as_mut_ptr(), f, [9_999i64].as_mut_ptr(), -1i64, 0))), (10_000, 10_000, -22));
+    assert_eq!((fs::metadata("/tmp/copied").unwrap().len(), fs::read("/tmp/locked").unwrap()), (30_000, vec![b'x'; 10_000]));
+    assert_eq!(call!(8, h, i64::MAX, 0), i64::MAX);
+    assert!(call!(40, h, g, [0i64].as_mut_ptr(), 5) < 0);
+    // More ranges than one program may have, in two files together, and more than one open file may have. Others aren't kept out.
+    let other = |n: i64| { let p = call!(57); if p == 0 { let f = again(); call!(60, lock(f, 6, n, 1) != 0); } let mut s = 0i32; assert_eq!(call!(61, p, &raw mut s, 0, 0), p); s == 0 };
+    for i in 0..5000 { assert_eq!((lock(f, 6, i * 2, 1), lock(h, 6, i * 2, 1)), (0, 0)); }
+    assert_eq!((why(lock(f, 6, 50_000, 1)), why(lock(h, 6, 50_000, 1)), other(50_000), other(0)), (-37, -37, true, false));
+    assert_eq!((lock(f, 6, 0, 0), lock(h, 6, 50_000, 1), call!(3, again()), other(0)), (0, 0, 0, true));
+    call!(3, h);
+    for i in 0..10_000 { assert_eq!(lock(f, 37, i * 2, 1), 0); }
+    assert_eq!((why(lock(f, 37, 50_000, 1)), lock(g, 37, 50_000, 1)), (-37, 0));
+    (call!(3, f), call!(3, g));
+    assert!(other(0));
+    // While one thread waits for a range, another gives back the memory it was asked with, or closes the number. A lock that
+    // came after that would be one nobody can let go of.
+    let holder = |how: u64| { let p = call!(57); if p == 0 { let f = again(); if how == 0 { lock(f, 6, 0, 0); } else { call!(73, f, 2); } std::thread::sleep(Duration::from_millis(300)); call!(60, 0); } std::thread::sleep(Duration::from_millis(100)); p };
+    for closes in [false, true] {
+        let (p, f, m) = (holder(0), again(), page());
+        unsafe { *(m as *mut [i64; 4]) = [1, 0, 0, 0] };
+        let waiting = std::thread::spawn(move || (call!(72, f, 7, m), std::io::Error::last_os_error().raw_os_error()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((call!(11, m, 8192), if closes { call!(3, f) } else { 0 }), (0, 0));
+        let r = waiting.join().unwrap();
+        assert!(if closes { r == (-1, Some(9)) } else { r.0 == 0 }, "{r:?}");
+        assert_eq!((call!(61, p, 0, 0, 0), other(0)), (p, closes));
+        if !closes { call!(3, f); }
+    }
+    // Programs that are stopped while they wait for a lock and while they hold one. The next one gets it.
+    for how in [0, 1] {
+        let get = |f: i64, wait: bool| if how == 0 { lock(f, if wait { 7 } else { 6 }, 0, 0) } else { call!(73, f, if wait { 2 } else { 6 }) };
+        let first = holder(how);
+        let next = call!(57);
+        if next == 0 { let f = again(); get(f, true); loop { std::thread::sleep(Duration::from_secs(1)); } }
+        std::thread::sleep(Duration::from_millis(50));
+        let f = again();
+        assert_eq!(get(f, false), -1);
+        assert_eq!((call!(62, next, 9), call!(61, next, 0, 0, 0), call!(62, first, 9), call!(61, first, 0, 0, 0)), (0, next, 0, first));
+        assert_eq!((get(f, false), call!(3, f)), (0, 0));
+    }
     // Everything a program had comes back when it is gone, however it was shared.
     let free = || { let t = fs::read_to_string("/proc/meminfo").unwrap(); t.lines().find_map(|l| l.strip_prefix("MemFree:")).unwrap().trim_end_matches("kB").trim().parse::<i64>().unwrap() };
     let round = || for _ in 0..4 { ends(&|| {
@@ -542,6 +615,8 @@ fn attack() {
             let (x, y) = pair(1);
             call!(1, x, a + 12288, 4096);
             call!(1, y, a + 12288, 4096);
+            // Locks of every kind, on a file that has a name and on one that is gone with the program.
+            for f in [f, again()] { assert_eq!((call!(73, f, 1), call!(72, f, 6, [0, i, 1, 0].as_ptr()), call!(72, f, 37, [0, i, 1, 0].as_ptr())), (0, 0, 0)); }
             if i % 4 != 0 { continue; }
             // Files that are lost with the message they are in. Here the last trace of a socket is in the queue of
             // the one it is connected to, once when the program ends and once before.

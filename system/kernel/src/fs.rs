@@ -206,12 +206,15 @@ impl Node {
         self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000, Kind::Fifo(_) => 0o010000 }
     }
 }
-/// Lets go of a whole folder. Simply dropping it would call itself once per folder inside, and
-/// thousands of those overflow the kernel's stack.
-pub fn scrap(n: NodeRef) {
-    let mut left = alloc::vec![n];
-    while let Some(n) = left.pop() {
-        if Rc::strong_count(&n) == 1 && let Kind::Dir(m) = &mut *n.kind.borrow_mut() { left.extend(core::mem::take(m).into_values()); }
+/// A folder that goes takes itself apart with a list, whoever held it last. Going into each folder in turn would run off
+/// the end of the kernel's small stack.
+impl Drop for Node {
+    fn drop(&mut self) {
+        let Kind::Dir(m) = self.kind.get_mut() else { return };
+        let mut left: Vec<NodeRef> = core::mem::take(m).into_values().collect();
+        while let Some(mut n) = left.pop() {
+            if let Some(n) = Rc::get_mut(&mut n) && let Kind::Dir(m) = n.kind.get_mut() { left.extend(core::mem::take(m).into_values()); }
+        }
     }
 }
 pub fn root() -> NodeRef { ROOT.get().as_ref().unwrap().clone() }
@@ -346,7 +349,7 @@ fn refresh_proc() {
     }
     if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }
     let old = p.kind.replace(Kind::Dir(m));
-    scrap(Node::new(old, 0));
+    drop(Node::new(old, 0));
 }
 
 // ---- open files ----

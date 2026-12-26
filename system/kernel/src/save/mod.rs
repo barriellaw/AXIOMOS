@@ -63,11 +63,11 @@ fn put_back(e: Entry) {
         FILE => Kind::File(Data::Own(e.data)),
         LINK => { let Ok(to) = String::from_utf8(e.data) else { return }; Kind::Link(to) }
         FOLDER => Kind::Dir(BTreeMap::new()),
-        _ => { if let Some(n) = fs::mkdirs(up).take(name) { fs::scrap(n); } return; }
+        _ => { if let Some(n) = fs::mkdirs(up).take(name) { drop(n); } return; }
     };
     let up = fs::mkdirs(up);
     let old = up.get(name);
-    let n = match &old { Some(o) if e.kind == FOLDER && o.is_dir() => o.clone(), _ => { let n = Node::new(kind, 0); up.take(name); up.insert(name, n.clone()); if let Some(o) = old { fs::scrap(o); } n } };
+    let n = match &old { Some(o) if e.kind == FOLDER && o.is_dir() => o.clone(), _ => { let n = Node::new(kind, 0); up.take(name); up.insert(name, n.clone()); if let Some(o) = old { drop(o); } n } };
     n.mode.set(e.mode);
     n.mtime.set(e.mtime);
 }

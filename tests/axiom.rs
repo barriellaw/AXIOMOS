@@ -395,7 +395,22 @@ fn attack() {
     let memory = |len: u64| { let f = call!(319, c"m".as_ptr(), 0); assert_eq!(call!(77, f, len), 0); f };
     let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
     // How a new process ends that does this.
-    let ends = |f: &dyn Fn()| { let p = call!(57); if p == 0 { f(); call!(231, 0); } let mut s = 0i32; assert_eq!(call!(61, p, &raw mut s, 0, 0), p); s & 127 };
+    // The signal that ended a child, or 0. A check that fails in there has to fail out here too.
+    let ends = |f: &dyn Fn()| {
+        let p = call!(57);
+        if p == 0 { let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok(); call!(231, !ok as i32); }
+        let mut s = 0i32;
+        assert_eq!(call!(61, p, &raw mut s, 0, 0), p);
+        assert_eq!(s >> 8, 0, "a check failed in a child process");
+        s & 127
+    };
+    // A folder 1,900 deep, held open while its place is made anew, goes when it is let go of.
+    let mut p = String::from("/tmp/top/proc/d");
+    fs::create_dir(&p).unwrap();
+    let d = call!(2, c"/tmp/top/proc/d".as_ptr(), 0o200000, 0);
+    for _ in 1..1900 { p.push_str("/d"); fs::create_dir(&p).unwrap(); }
+    assert!(fs::read("/proc/version").is_ok() && fs::metadata("/proc/d").is_err());
+    assert_eq!(call!(3, d), 0);
     // Listings kept open until the kernel has no room for more. Names just over 2048 bytes take twice their size there.
     // The last of the memory goes in small steps, each followed by a large listing, so that one of them comes out short.
     assert_eq!(ends(&|| {

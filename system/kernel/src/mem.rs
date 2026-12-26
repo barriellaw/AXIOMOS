@@ -108,8 +108,8 @@ struct Heap { small: [u64; 8], next: u64, spare: [u64; 32] }
 static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], next: HEAP, spare: [0; 32] });
 struct Kernel;
 #[global_allocator] static ALLOC: Kernel = Kernel;
-/// What `n` bytes on this heap really take: the next power of two, or whole pages and what it takes to map them.
-pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + 4 * PAGE } }
+/// What `n` bytes on this heap take at most: the next power of two, or whole pages and the tables that map them.
+pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + PAGE + n as u64 / 512 } }
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }
 unsafe impl GlobalAlloc for Kernel {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {

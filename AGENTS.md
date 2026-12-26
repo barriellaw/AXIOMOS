@@ -14,7 +14,9 @@ Deeper reference, read when the task needs it:
 | `docs/ARCHITECTURE.md` | You need to know how boot, memory, programs or the desktop fit together |
 | `docs/BUILD_AND_TEST.md` | The build fails, or you are adding or debugging a test |
 | `docs/EXTENDING.md` | You are adding a system call, a Windows function, a DOS service, a program or an app |
-| `docs/STATUS.md` | You need to know what has actually run, what is missing and what to build next |
+| `docs/STATUS.md` | You need to know what has actually run and what is missing |
+| `docs/ROADMAP.md` | You are choosing what to build next, or need the order and what depends on what |
+| `docs/specs/` | You are building one of the parts on the roadmap. Read `docs/specs/README.md` first |
 
 ## Map
 

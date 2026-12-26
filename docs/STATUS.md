@@ -54,14 +54,19 @@ packages, Windows scripts.
 
 ## What to build next
 
-In the order the last handoff gave, most valuable first:
+In the order the last handoff gave, most valuable first. Each has a spec to build from:
 
-1. Files that survive power-off.
-2. Networking.
-3. Linux programs with windows.
-4. 32-bit programs.
+1. Files that survive power-off. `docs/specs/05-persistent-files.md`
+2. Networking. `docs/specs/06-networking.md`
+3. Linux programs with windows. `docs/specs/07-linux-windows.md`
+4. 32-bit programs. `docs/specs/08-32-bit.md`
 5. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
-6. Sound.
+   `docs/specs/09-vc-runtime.md`
+6. Sound. `docs/specs/10-sound.md`
+
+Several of these stand on parts that do not exist yet (devices, sockets, epoll).
+`docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
+off and why. None of them is built.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

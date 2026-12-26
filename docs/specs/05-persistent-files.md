@@ -71,7 +71,7 @@ could have written. The format lives in one file with no kernel imports, so that
 
 **No recursion over the tree.** A path may be 2,000 folders deep, and the kernel's stack is small.
 Walk with a list. Removing a folder needs the same care, because dropping an `Rc<Node>` drops
-everything inside it: use `fs::scrap`.
+everything inside it: use `fs::scrap` (since 2026-12-26 `Drop` for `Node` does this, and `scrap` is gone).
 
 ## Where it goes
 

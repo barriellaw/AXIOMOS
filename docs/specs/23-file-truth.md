@@ -7,6 +7,8 @@ Also fixed with it, because they lose or damage files the same way:
 - `fallocate` and `ftruncate` changed files that were opened only for reading. Now errors 9 and 22.
 - A mapped file moved to `/proc` lost its pages to other programs. `/proc` can't be moved, replaced or removed now
   (error 16), and nothing can be moved into or out of it (18).
+- Two ways to stop the kernel, found while checking the above: listing a folder of 10,000 long names when little memory
+  was left, and letting go of a deep folder that a program still had open. `attack` has a step for each.
 
 Two answers differ from Linux on purpose: collapsing a range is always 95 (ext4 says 22 for an unaligned size), and
 `renameat2` with flag 4 is always 22. A name longer than 255 bytes is still accepted, which Linux refuses with 36.

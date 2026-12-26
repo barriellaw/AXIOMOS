@@ -119,8 +119,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   lines. A program only tests need goes in with `inside`'s extra files.
 - `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
-- Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
-  of a whole folder with `fs::scrap`.
+- Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list. Letting go of a folder is safe
+  anywhere, because `Drop` for `fs::Node` does that.
 - The layout in `save/format.rs` is on people's disks. Raise its version before changing it.
 - Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
 - A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.

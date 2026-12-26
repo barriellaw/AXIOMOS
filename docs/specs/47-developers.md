@@ -22,15 +22,15 @@ can only be built on Linux.
 
 - Compilers of AXIOM's own. A package manager: apps come from 56; programmers' tools bring their
   own (`cargo`, `npm`, `pip`).
-- Running other whole systems fast (hardware virtualization): 68. Kubernetes.
-  Developing for Windows.
+- Running other whole systems fast (hardware virtualization): 68. Kubernetes. Developing for
+  Windows.
 
 ## Design
 
 **A normal Linux tree in a folder, not AXIOM pretending to be Debian.** `/linux/<name>/` holds a
 small distribution's files, made from its published image. `linux` in the terminal steps into it
-with `chroot` (spec 46). Compilers and libraries come from there with the distribution's own
-tools, and AXIOM's own disk stays clean.
+with `chroot` (spec 46). Compilers and libraries come from there with the distribution's own tools,
+and AXIOM's own disk stays clean.
 
 Copying every tool's support files by hand (spec 11) was turned down for this: a compiler has
 thousands.
@@ -63,6 +63,22 @@ small files, and the result can be checked: same bytes as on Linux (62).
   the first time: allowed; attaching to a running one asks `admin`.
 - **Limits a compiler needs:** 65,536 open files for all of AXIOM and 4096 for one program, 32,768
   programs, files of 4 GB and more in `/tmp`, names of 255 bytes, paths of 4096.
+- **Layers** behave as Linux's `overlayfs`, so container tools run unchanged. 73 stands on them
+  too.
+  - A program in a mount room of its own (`CLONE_NEWNS`, which 46 refuses until this stage) calls
+    `mount("overlay", at, "overlay", 0, "lowerdir=A:B,upperdir=U,workdir=W")`. `Proc` gets a shared
+    list of mounts, copied by `CLONE_NEWNS`; `fs::resolve` asks the running program's list instead
+    of starting at one root for all. An empty list is today's behaviour.
+  - Looked for in U, then A, then B. Folders show the names of all, U first.
+  - **Copied up** to U, with owner, mode, times and attributes, when first opened for writing, or
+    when its mode, owner, name or links change. The lower one is never touched. A file number
+    opened for reading before that goes on showing the lower file. A shared writable mapping copies
+    up at `mmap`.
+  - **Deleted:** a character device 0:0 of that name in U. A folder deleted and made again has the
+    attribute `trusted.overlay.opaque` = `y`. Both are kept by 40 like any file.
+  - Renaming a folder that is also in A or B answers 18 (another disk), as Linux does unless told
+    otherwise; `mv` then copies.
+  - A full U answers 28. U or W inside another layer: 22.
 - Speed, measured against the same reference PC running Linux: starting 1000 programs at most 2
   times as long; `git status` in a tree of 50,000 files at most 2 times; a full `cargo build` of
   AXIOM at most 1.5 times.
@@ -77,8 +93,8 @@ small files, and the result can be checked: same bytes as on Linux (62).
 5. **An editor with a window**, its terminal and its search. VS Code is built on the same base as
    Brave, so 46 has done most of it.
 6. **`gdb`, `strace`**, and `perf` for one counter.
-7. **Containers:** `podman run` without rights: rooms for mounts and names, layers. 73 uses
-   the same layers.
+7. **Containers:** `podman run` without rights: rooms for mounts and names, layers. 73 uses the
+   same layers.
 
 ## Done when
 

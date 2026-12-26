@@ -197,8 +197,8 @@ Smaller, and before all of them: stages 2 to 4 of `docs/specs/23-file-truth.md`.
 `docs/specs/28-files-and-notes.md`, which together stop files and text from being lost, are built.
 `docs/ROADMAP.md` gives the full list of 74 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built. The other 67 are not. Parts 37 to 74 are
-what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
+(files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built.
+The other 67 are not. Parts 37 to 74 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is

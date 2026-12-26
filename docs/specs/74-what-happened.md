@@ -92,7 +92,7 @@ for one entry: 22.
 
 - `/var/log/changes` for the computer, `~/.local/state/axiom/changes` for a person: a line each,
   `time<TAB>who<TAB>kind<TAB>what, in words<TAB>undo`. Kinds: `system`, `app`, `setting`,
-  `permission`, `service`, `account`, `device`, `trouble`. `undo` is empty or a command line of one
+  `permission`, `service`, `account`, `device`, `try`, `trouble`. `undo` is empty or a command line of one
   of AXIOM's own programs from a fixed list, as `apps back brave 1.102`; anything else there is
   shown as text and never run. Mode 644 and 600; the first is written only through
   `/axiom/happened`'s socket. A year is kept.

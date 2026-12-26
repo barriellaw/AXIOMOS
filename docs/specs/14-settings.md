@@ -57,6 +57,7 @@ anyway.
 
 | File | Change |
 |---|---|
+| `system/zone.rs` | **new**, unless 63 has made it. The arithmetic of time zones, for the kernel and for programs |
 | `system/kernel/src/settings.rs` | **new**. Reading and writing the file; the current values in a `Global`; zone-file reading |
 | `system/kernel/src/ps2.rs` | `Key::ch` becomes `char`; layout tables; right Alt as the third level; scan code `0x56` |
 | `system/kernel/src/desktop.rs` | `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do`; the clock uses local time; every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now) |

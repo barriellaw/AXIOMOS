@@ -77,7 +77,7 @@ moving anything.
 - **Tree block:** header `{ mark, level u16, count u16, tree u64, generation u64 }`, then sorted
   keys, then values. At least a third full, except the top.
 - **Trees:** 1 trees and snapshots, 2 free space, 3 one for each set of files (AXIOM has
-  `system-state` and `home`).
+  `system-state` and `home`; `tries` for 73, which no snapshot takes in).
 - **Keys in a set of files:** `(file number u64, kind u8, rest)`. Kinds: 1 the file itself (mode,
   owner, group, links, size, four times in nanoseconds, flags), 2 a name in a folder (the name's
   hash, then the name), 3 a piece of contents (offset, then a pointer; missing means a hole), 4 an

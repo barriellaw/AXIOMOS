@@ -83,7 +83,8 @@ handles: a missing file, no network, no camera.
 From the store: its name in the list (56). Otherwise the file that was started, with its SHA-256;
 a changed file is a new app, and says so. The terminal is an app with everything of the person's,
 and programs started in it by typing belong to it; `ask <program>` starts one as an app of its
-own.
+own. A program kept after a try (73) is one app with everything it installed, whatever its files are
+called.
 
 ### Files
 

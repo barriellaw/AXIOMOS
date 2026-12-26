@@ -4,9 +4,9 @@ What AXIOM does not have yet, why each gap matters, and the order to close them.
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
 from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
-those left to "a later spec", took for granted, or promised without a way to check it. Every item here is **not built**, except
-01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other specs refer to them.
-`docs/STATUS.md` stays the record of what has run.
+those left to "a later spec", took for granted, or promised without a way to check it. Every item
+here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
+specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
 from one.
@@ -171,8 +171,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | 44, 50, 52, 53, 54 and 56 stand on it |
-
-| 63 | [Services and timed jobs](specs/63-services.md) | none; 24 for stage 3; 50, 51 for stage 4 | medium | **Do this early.** Ten specs rely on programs that run by themselves; nothing starts them |
+| 63 | [Services and timed jobs](specs/63-services.md) | none; 24 for stage 3; 43, 44, 50, 51 for stage 4 | medium | **Do this early.** Ten specs rely on programs that run by themselves; nothing starts them |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 
@@ -193,14 +192,13 @@ It also needs 14, 20 and 35.
 | 58 | [Accessibility](specs/58-accessibility.md) | 10, 30, 35, 42 | large | Many people can't use it at all |
 | 59 | [Languages](specs/59-languages.md) | 14, 30, 35 | large | English only |
 | 60 | [Printers, scanners, USB sticks and phones](specs/60-printers-and-phones.md) | 38, 44, 51 | large | None work |
-
 | 64 | [A kernel that limits its own mistakes](specs/64-kernel-hardening.md) | none for stages 1 and 2; 41 for stage 3; 20 before stage 4 | medium | The kernel's code can be written through a second address |
 | 66 | [Everyday apps](specs/66-everyday-apps.md) | 35 for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 | large | Mail, films, photos, archives, a picture of the screen: none |
 | 67 | [Passkeys, security keys and passwords](specs/67-passkeys-and-passwords.md) | 38, 46 for stage 1; 49, 50, 51 for later stages | large | Many people can't sign in to their bank or work without one |
 | 69 | [Reaching a computer from elsewhere, and getting help](specs/69-remote-help.md) | 44, 49, 50, 63 for stage 1; 51, 57 for stages 2 to 4 | large | A beginner's help is usually somewhere else |
 | 70 | [Families](specs/70-families.md) | 50, 51, 56, 57 | medium | A home has children |
 | 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
-| 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51 | large | "Is this program all right?" has no answer anywhere |
+| 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51; 44, 57, 63, 74; 31 | large | "Is this program all right?" has no answer anywhere |
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
 
 ### Gate 3: a company can depend on it
@@ -209,13 +207,11 @@ It also needs 14, 20 and 35.
 |---|---|---|---|---|
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56; 63, 69 | very large | A company can't set up 500 computers by hand |
 | 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
-
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 
-Suggested order, if one agent works alone: the rest of 23 first (stage 1 of 23 and of 28 are built), because it is cheap and programs
-rely on it. Spec 26 changes the same functions in
-`mem.rs` as stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of
-37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: the rest of 23 first (stage 1 of 23 and of 28 are
+built), because it is cheap and programs rely on it. Spec 26 changes the same functions in `mem.rs` as
+stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of 37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -267,7 +263,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
-| 63 | Stages 1 and 2 | none | **Ten specs wait for it.** Stage 1 touches the host only |
+| 63 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | **Ten specs wait for it.** Stage 1 touches the host only |
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs`, `task.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |

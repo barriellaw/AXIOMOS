@@ -1,7 +1,8 @@
 # 73. Try a program and take it all back
 
 **Status:** Not built.
-**Needs first:** 40, 47, stage 7 (layers), 50, 51, stages 1 to 3.
+**Needs first:** 40, 47 (stage 7, layers), 50, 51 (stages 1 to 3); 44, 57, 63, 74 for stage 2; 31
+for stage 4.
 **Needed by:** none; 56 offers it on an app's page.
 
 ## Why
@@ -47,10 +48,12 @@ press yes, and a program that is refused behaves differently from one that isn't
 | `system/kernel/src/trial.rs` | **new**. Trials: number, layer, what was tried, limits |
 | `system/kernel/src/fs.rs` | From 47: the layer. Also: walking what a layer changed |
 | `system/kernel/src/allow.rs` | From 51: an app that is a trial; its refusals are noted |
-| `system/kernel/src/sock.rs`, `system/kernel/src/net/` | Where it wanted to connect |
+| `system/kernel/src/sock.rs`, `system/kernel/src/net/` | Where it wanted to connect; answers its name questions |
+| `system/kernel/src/net/names.rs` | **new**. Reads and writes one name question. No kernel types; tested by `tests/packets.rs` |
 | `system/kernel/src/sys.rs` | `0xA021` `TRY` |
 | `system/kernel/src/desktop.rs` | The frame round a trial's windows; `Try it first` in Files |
 | `system/userland/src/bin/try.rs` | **new**. `/axiom/try`: the command and the page |
+| `system/services/tries.service` | **new**. Once a day: throws away what nobody answered |
 | `system/userland/src/told.rs` | **new**. Turns the list into sentences; tested on the host |
 
 ## Contracts
@@ -60,21 +63,29 @@ press yes, and a program that is refused behaves differently from one that isn't
 | Thing | In a try |
 |---|---|
 | System files, `/apps`, `/programs` | As they are; writes go to the layer |
-| The person's home | An empty one, with the usual folders and three made-up files (a letter, a picture, a table) |
-| Files the person drops on it or picks for it | Those, readable; writes go to the layer |
-| Network | **None,** unless `Let it go online` was ticked. Without: connecting answers 101 (no network), and the name or address is noted |
+| The person's home | A made-up one: the usual folders, `letter.odt` and `table.ods` in Documents, `picture.jpg` in Pictures. They are part of what it finds, so they aren't in the list of changes unless it changes them |
+| The folder `try` was typed in | In the terminal only, and not when it is the home itself: readable at its own path. The page names it |
+| The program's own file, and files or folders given with `--give`, dropped on it or picked for it | Readable at their own paths; writes go to the layer |
+| Network | **None,** unless `Let it go online` was ticked. Without: connecting answers 101 (no network) and the address is noted. A name question, to whatever server, is answered by the kernel itself with "can't say now" (SERVFAIL), and the name is noted: otherwise most programs would stop there and the page could name nobody |
 | Camera, microphone, screen, keys, clipboard, USB, printers | Not there. Noted |
 | Other programs, D-Bus, `/axiom/*` sockets | Its own only. A session bus of its own with nobody on it |
 | Memory, disk, programs | At most a quarter of memory, 5 GB in the layer, 256 programs |
 
 - Its windows have a dashed frame and `Trying:` before the title. It can't fill the whole screen.
-- Everything it starts is in the try, through `fork`, `winrun`, `services` (refused) or timers.
-  When its last window or program ends, or the person presses `Stop trying`, all of it is stopped:
+- Everything it starts is in the try, through `fork`, `winrun` or timers. `services` refuses it.
+- **When it is over.** With a window: when its last program has ended. An installer may close one
+  window before it opens the next, so no window isn't the end; after 60 seconds without one, a
+  notice: `<name> is still running without a window.` `Stop trying`. In the terminal: when every
+  program in it has ended; if the one that was named ends first, `try` says
+  `2 programs it started are still running. Control+C stops them.` `Stop trying` and Control+C send
   9 to every member, found by number and not by family.
-- **The layer** is kept in the person's own space with their other files and is encrypted like them
-  (52). After power-off a try isn't running, but its page is still there. Unanswered for 7 days:
-  thrown away, with a notice the day before.
-- `may_look_into`, `ptrace` and `/proc` of anything outside: as if it weren't there (3).
+- **The layer** is `/.tries/<number>/`: `up/` (47's upper folder), `work/`, and `page`, a text file
+  that `/axiom/try` writes every 10 seconds and at the end from ops 2 and 3. Only that person's
+  `/axiom/try` can open the folder. It lies in the set of files `tries` (40), which snapshots leave
+  out, so that throwing away gives the space back, and is encrypted with the person's key (52).
+  After power-off a try isn't running, but its page is still there. Unanswered for 7 days: the
+  daily service throws it away, with a notice the day before.
+- `ptrace` and `/proc` of anything outside: as if it weren't there (3).
 
 ### The page
 
@@ -84,7 +95,7 @@ You tried  setup-photo.exe  for 4 minutes.
 It wanted to
   - go online: updates.photo-example.com, 185.0.2.17        (it couldn't)
   - start by itself when you sign in                        (it couldn't)
-  - read your Documents                                     (it found an empty folder)
+  - read your Documents                                     (it found two made-up files)
 It made or changed
   - a program folder "PhotoTool", 214 files, 83 MB
   - 3 settings of Windows programs
@@ -96,12 +107,21 @@ This is what it did in 4 minutes. It may do other things later.
 ```
 
 - **`Throw it all away`** has the keys at first. Nothing is left of it but one line in 74's list.
-- **`Keep it as an app`** makes it an app under 51 with a home of its own and **no permissions**:
-  its files go to its own folder; it asks for the rest when it wants it. What it changed in system
-  places never leaves the layer; it stays laid over for that app alone.
-- **`Choose...`** lists the files, those the person gave it first: `Look`, `Keep`. A kept file goes
-  over the old one, which stays as an earlier version (40). If the real one was changed since the
-  try began, both are kept, the new one as `<name> (from trying)`.
+- **`Keep it as an app`** makes it an app under 51 with a home of its own and **no permissions**;
+  it asks when it wants something. The try's number becomes the app's: every program started from a
+  file in its layer belongs to that app, so what an installer put there is found again under
+  whatever name. The layer stays laid over for that app alone and moves out of `tries`, so that
+  snapshots have it. Its menu entries are read from the layer (`.desktop` files, the Start menu's
+  folder).
+- **`Choose...`** lists the files, those the person gave it first: `Look`, `Keep`. Before the first
+  file is kept, `/axiom/try` makes a snapshot (40) named `before keeping from <name>`; that is
+  where the old one can be had back. If the real one was changed since the try began, both are
+  kept, the new one as `<name> (from trying)`.
+- **Found by comparing, not by watching:** `start by itself` and settings of Windows programs.
+  `/axiom/try` looks in the layer for new files in the folders of services (63) and autostart
+  (`~/.config/autostart`), in the Start menu's `Startup`, and with `hive.rs` (31) compares the
+  registry in the layer with the real one: `Run` keys count as starting by itself, the rest as
+  settings.
 - The sentences come from a fixed list with one for each kind of thing. What there is no sentence
   for is shown under `Also:` with the call's own name. **It is never left out.** More than 20 of a
   kind: the first 20 and `and <n> more`.
@@ -110,16 +130,29 @@ This is what it did in 4 minutes. It may do other things later.
 
 ### `TRY(op, buf, len)` (`0xA021`)
 
-0 start:
-`{ flags u32 (1 network), count u32, then count paths given, the program, its arguments, each ending in 0 }`;
-answers the try's number. 1 list this person's tries: number, program, running or not, since when,
-bytes. 2 changes: `{ kind u8, size u64, path }` from a place on, as `getdents` does. 3 what it
-wanted: `{ kind u16, times u32, text }`. 4 keep one path. 5 make it an app. 6 throw away. 7 stop.
-Only the person's own tries (3 for others, as if they weren't there); only `/axiom/try` and Files
-for 4 to 6; from inside a try every op answers 1. Kinds of 3: 1 address, 2 file, 3 folder of the
-person, 4 camera, 5 microphone, 6 screen, 7 keys, 8 clipboard, 9 USB, 10 printer, 11 start by
-itself, 12 administrator, 13 look into another program, 14 a listener, 15 a call AXIOM doesn't
-have.
+`/axiom/try` forks; the child calls op 0 and then `execve`. So the terminal, the environment,
+waiting and the program's own answer are those of any child. Numbers are little-endian; texts end
+in 0.
+
+| Op | `buf` | Answers |
+|---|---|---|
+| 0 enter | in: `{ flags u32, count u32, count paths given }`; flag 1: network, 2: show the present folder | The try's number. The caller and all it starts are in it for good. In a try already: 1 |
+| 1 list | out, for each: `{ try u32, running u32, since u64, bytes u64, programs u32, length u32, name }` | Bytes written |
+| 2 changes | in and out: `{ try u32, from u32 }`, then out, for each: `{ number u32, kind u8, 0 u8, length u16, size u64, path }` | Bytes written after the first 8; 0 at the end. `from`: entries with a higher number |
+| 3 wishes | as op 2, each: `{ number u32, kind u16, length u16, times u32, text }` | The same |
+| 4 keep a path | in: `{ try u32, path }` | 0; 17 if the real one changed meanwhile and was kept beside it |
+| 5 make it an app | in: `{ try u32 }` | The app's number |
+| 6 throw away | in: `{ try u32 }` | 0; 16 while it runs |
+| 7 stop | in: `{ try u32 }` | 0 when all have ended |
+
+- Kinds of change: 1 new file, 2 new folder, 3 changed, 4 deleted, 5 renamed (the new name; the old
+  one as 4), 6 owner or rights, 7 link.
+- Kinds of wish: 1 address, 2 name, 3 file, 4 folder of the person, 5 camera, 6 microphone, 7
+  screen, 8 keys, 9 clipboard, 10 USB, 11 printer, 12 administrator, 13 look into another program,
+  14 a listener, 15 a call AXIOM doesn't have.
+- Only the person's own tries: 3 for others, as if they weren't there. Ops 1 to 7 only from
+  `/axiom/try` and the desktop, else 1; from inside a try always 1. A `buf` too small for one
+  entry: 22.
 
 At most 10,000 kinds of wish are noted, then only counted: a program must not fill memory by
 wishing.
@@ -131,13 +164,14 @@ wishing.
   the first one chosen.
 - `try [--online] [--give FILE] PROGRAM...` in the terminal; at its end the same page as text.
   `try --keep N`, `--drop N`, `--list`. Its answer is the program's own, so it can be used in
-  scripts. `try make install` shows a techie what a `Makefile` would have done.
+  scripts. `try make install`, typed in the folder of the sources, shows a techie what the
+  `Makefile` would have done.
 - The store: `Try it` beside `Install`.
 
 ## Stages
 
 1. **`try` in the terminal** for Linux programs: layer, empty home, no network, list of changes,
-   throw away. As user of today if 50 isn't finished; it says so.
+   throw away.
 2. **What it wanted.** The page.
 3. **Keep: files, then as an app.**
 4. **Windows and DOS programs,** installers above all. Files and the question for downloads.
@@ -156,6 +190,7 @@ wishing.
 
 - `a_try_leaves_nothing`: a program that writes, renames, links, deletes and changes rights in 1000
   places; throw away; the tree's sums and the free space are as before.
+- A name looked up without a network is on the page; so is a `Run` key and an autostart file.
 - `the_page_tells_all`: one sample for each kind in the list; each has its sentence.
 - `tests/told.rs`: sentences for none, one, 20 and 10,000; names with new lines and backwards
   letters.

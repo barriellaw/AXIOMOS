@@ -20,7 +20,8 @@ A real PC moves between networks, has other cards, and sits beside strangers in 
 ## Out of scope
 
 - Mobile modems, being a router or an access point. Bluetooth networks.
-- VPN: 61. Reaching this computer with `ssh`: 69. A list of what connected where: 74. Programs' own encryption (TLS): programs bring it; what AXIOM's own programs use is in
+- VPN: 61. Reaching this computer with `ssh`: 69. A list of what connected where: 74. Programs' own
+  encryption (TLS): programs bring it; what AXIOM's own programs use is in
   49.
 
 ## Design

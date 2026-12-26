@@ -334,21 +334,20 @@ fn a_stranger_cannot_add_bytes() {
     assert_eq!(got, b"yes");
 }
 /// The program is gone, and the other side does all it can to keep the connection: it takes nothing, or it has
-/// everything and goes on talking.
+/// everything and goes on talking. With one byte every five seconds nothing but the limit of ten minutes ends it.
 #[test]
 fn nobody_can_keep_a_connection_without_a_program() {
-    for (window, ack) in [(0, 101), (1, 101), (60_000, 107)] {
+    for (window, ack) in [(0, 101), (1, 101), (60_000, 302)] {
         let ((mut a, _), mut now, mut ack) = (joined(), SECOND, ack);
-        a.write(b"hello");
+        a.write(&[7; 200]);
         a.leave(now);
         while !a.gone() {
             a.tick(now);
             while a.out(60000, now).is_some() {}
-            // With room for one byte, it takes one every minute.
-            if window == 1 && now % (60 * SECOND) == 0 { ack = (ack + 1).min(106); }
+            if window == 1 && now % (5 * SECOND) == 0 { ack = (ack + 1).min(301); }
             a.input(&Seg { flags: ACK, seq: 501, ack, window, ..Default::default() }, now, &mut vec![]);
             now += SECOND;
-            assert!(now < 1000 * SECOND, "window {window}");
+            assert!(now < 700 * SECOND, "window {window}");
         }
     }
 }

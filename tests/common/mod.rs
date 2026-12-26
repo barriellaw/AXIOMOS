@@ -33,16 +33,20 @@ pub fn finish(mut c: Child, what: &str, time: Duration, out: &Path) {
 }
 /// Runs a script inside AXIOM and returns everything it printed.
 pub fn inside(name: &str, script: &str, extra: &[(&str, &Path)]) -> String {
-    let (text, done) = attempt(name, script, extra, limit());
+    inside_with(name, script, extra, None)
+}
+/// The same with a save disk.
+pub fn inside_with(name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>) -> String {
+    let (text, done) = attempt(name, script, extra, data, limit());
     assert!(done, "AXIOM didn't finish: {name}\n--- AXIOM printed ---\n{text}");
     text
 }
 /// The same, but a script that never ends gives back what there was, and false.
-pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], time: Duration) -> (String, bool) {
+pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
     axiom_host::make_disk(&disk, extra).unwrap();
     fs::write(&sc, script).unwrap();
-    let mut c = axiom_host::scripted(&disk, &sc).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let mut c = axiom_host::scripted(&disk, &sc, data).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     let done = ended(&mut c, time);
     let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }
@@ -167,7 +171,7 @@ pub fn outside(kind: &str) {
     }
     if !run.is_empty() {
         let extra: Vec<(&str, &Path)> = extra.iter().map(|(a, p)| (a.as_str(), p.as_path())).collect();
-        let (text, _) = attempt(&format!("outside-{kind}"), &script, &extra, limit() + limit() / 5 * run.len() as u32);
+        let (text, _) = attempt(&format!("outside-{kind}"), &script, &extra, None, limit() + limit() / 5 * run.len() as u32);
         for (name, program, e) in &run {
             let here = e.same.then(|| here(program, e));
             match judge(name, &text, e, here.as_deref()) { Ok(()) => eprintln!("ran: {name}"), Err(why) => { eprintln!("FAILED: {name}: {why}"); wrong += 1; } }

@@ -5,3 +5,6 @@
 /system/*/*/target
 /agent-session.jsonl
 /build-activity.log
+
+# Where AXIOM keeps its files between starts
+/axiom-data.img*

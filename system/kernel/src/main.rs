@@ -14,6 +14,7 @@ mod gfx;
 mod mem;
 mod pci;
 mod ps2;
+mod save;
 mod sys;
 mod task;
 mod term;
@@ -64,6 +65,8 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     }));
     ps2::init();
     dev::init();
+    desktop::letter();
+    save::init();
     log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
     if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }
@@ -77,6 +80,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     } else { desktop::welcome(); }
     loop {
         desktop::tick();
+        save::tick();
         let busy = task::run_all();
         if let Some((p, t)) = &script {
             while let Some(c) = tty::serial_read() { t.input(&[c]); }
@@ -88,6 +92,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
 
 /// Turns the computer off, or restarts it, through its firmware.
 pub fn power(restart: bool) -> ! {
+    let _ = save::now();
     if *QEMU.get() && !restart { arch::outw(0x604, 0x2000); }
     let b = INFO.get().unwrap();
     arch::load_cr3(b.boot_cr3);

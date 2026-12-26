@@ -1,5 +1,5 @@
-//! Files. Everything lives in memory: the start-up disk's files are used in place, and
-//! new or changed files last until AXIOM is turned off.
+//! Files. Everything lives in memory: the start-up disk's files are used in place, and new or
+//! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use crate::{arch::{self, Global}, mem, task, tty::Tty};
@@ -8,19 +8,24 @@ use crate::{arch::{self, Global}, mem, task, tty::Tty};
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev) }
-pub struct Node { pub ino: u64, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
+pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
 static ROOT: Global<Option<NodeRef>> = Global::new(None);
+static CHANGES: Global<u64> = Global::new(0);
 static EPOCH: Global<u64> = Global::new(0);
 pub fn unix_ns() -> u64 { *EPOCH.get() * 1_000_000_000 + arch::now_ns() }
+
+/// Goes up with every change to any file or folder.
+pub fn changes() -> u64 { *CHANGES.get() }
+fn changed() { *CHANGES.get() += 1; }
 
 impl Data { pub fn bytes(&self) -> &[u8] { match self { Data::Disk(d) => d, Data::Own(v) => v } } }
 impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
         *n += 1;
-        Rc::new(Node { ino: *n, mode: Cell::new(mode), mtime: Cell::new(unix_ns() / 1_000_000_000), kind: RefCell::new(kind) })
+        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns() / 1_000_000_000), kind: RefCell::new(kind) })
     }
     pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
@@ -43,6 +48,8 @@ impl Node {
         if let Data::Disk(s) = d { *d = Data::Own(s.to_vec()); }
         let Data::Own(v) = d else { return None };
         self.mtime.set(unix_ns() / 1_000_000_000);
+        self.ver.set(self.ver.get() + 1);
+        changed();
         Some(f(v))
     }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
@@ -57,6 +64,7 @@ impl Node {
             Ok(data.len())
         }).unwrap_or(Err(21))
     }
+    pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); changed(); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         if n > crate::mem::usage().0 / 3 { return Err(28); }
         self.own(|v| { v.resize(n as usize, 0); v.shrink_to_fit(); }).ok_or(21)
@@ -65,14 +73,22 @@ impl Node {
     pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(d.bytes()), _ => f(&[]) } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {
-        match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { m.insert(name.to_owned(), n); true } _ => false }
+        match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.insert(name.to_owned(), n); true } _ => false }
     }
-    pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => m.remove(name), _ => None } }
+    pub fn take(&self, name: &str) -> Option<NodeRef> { match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); m.remove(name) } _ => None } }
     pub fn list(&self) -> Vec<(String, NodeRef)> {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }
     pub fn full_mode(&self) -> u32 {
         self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000 }
+    }
+}
+/// Lets go of a whole folder. Simply dropping it would call itself once per folder inside, and
+/// thousands of those overflow the kernel's stack.
+pub fn scrap(n: NodeRef) {
+    let mut left = alloc::vec![n];
+    while let Some(n) = left.pop() {
+        if Rc::strong_count(&n) == 1 && let Kind::Dir(m) = &mut *n.kind.borrow_mut() { left.extend(core::mem::take(m).into_values()); }
     }
 }
 pub fn root() -> NodeRef { ROOT.get().as_ref().unwrap().clone() }
@@ -173,8 +189,8 @@ fn refresh_proc() {
     m.insert("version".into(), file("AXIOM version 0.1.0 (its own kernel, written in Rust)\n".into()));
     m.insert("uptime".into(), file(format!("{}.{:02} 0.00\n", up / 100, up % 100)));
     m.insert("loadavg".into(), file(format!("0.00 0.00 0.00 1/{} 1\n", task::procs().len())));
-    m.insert("mounts".into(), file("axiom / ramfs rw 0 0\n".into()));
-    m.insert("filesystems".into(), file("nodev\tramfs\n".into()));
+    m.insert("mounts".into(), file(format!("axiom / {} rw 0 0\n", if crate::save::working() { "axiomsave" } else { "ramfs" })));
+    m.insert("filesystems".into(), file("nodev\tramfs\n\taxiomsave\n".into()));
     m.insert("meminfo".into(), file(format!("MemTotal: {:>12} kB\nMemFree: {:>13} kB\nMemAvailable: {:>8} kB\nBuffers: 0 kB\nCached: 0 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n", total >> 10, free >> 10, free >> 10)));
     m.insert("stat".into(), file(format!("cpu  0 0 0 {up} 0 0 0 0 0 0\ncpu0 0 0 0 {up} 0 0 0 0 0 0\nbtime {}\n", *EPOCH.get())));
     m.insert("cpuinfo".into(), file("processor\t: 0\nvendor_id\t: AXIOM\nmodel name\t: x86-64 processor\n\n".into()));

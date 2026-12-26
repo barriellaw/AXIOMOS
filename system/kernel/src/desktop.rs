@@ -60,8 +60,11 @@ pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
         menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new() });
 }
-pub fn welcome() {
+/// Part of the start-up tree, so it has to be there before saved files are put back.
+pub fn letter() {
     fs::put("/home/welcome.txt", b"Welcome to AXIOM.\n\nThis system runs programs made for different systems side by side.\n\n- Open Programs on the desktop to see what's on this disk.\n- Open Terminal to type commands: try  help\n- To add your own programs, put them in the project's\n  programs folder and build AXIOM again.\n\nFiles you make here last until AXIOM is turned off.\n".to_vec());
+}
+pub fn welcome() {
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
@@ -313,8 +316,7 @@ impl Desk {
             Do::Monitor => { self.open("Monitor", 480, 420, Body::Monitor { sel: 0, last: 0 }); }
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
             Do::Run(p) => self.run(&p),
-            Do::Restart => crate::power(true),
-            Do::Off => crate::power(false),
+            Do::Restart | Do::Off => if crate::save::may_stop() { crate::power(matches!(d, Do::Restart)) },
         }
     }
     fn menu_items(&self) -> Vec<(String, Do)> {

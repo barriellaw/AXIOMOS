@@ -612,7 +612,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 _ => return Err(22),
             }
         }
-        73 | 74 | 75 | 162 | 306 | 221 | 203 | 160 | 157 | 141 | 140 | 105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
+        74 | 75 | 306 => { file(a[0])?; crate::save::now()?; 0 }
+        162 => { let _ = crate::save::now(); 0 }
+        73 | 221 | 203 | 160 | 157 | 141 | 140 | 105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
         76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }
         77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; nd.truncate(a[1])?; 0 }
         285 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if a[1] & 1 == 0 && a[2] + a[3] > nd.len() { nd.truncate(a[2] + a[3])?; } 0 }
@@ -647,9 +649,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             user_mut(b, k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64
         }
-        90 => { fs::lookup(&at(cwd, a[0])?)?.mode.set(a[1] as u32 & 0o7777); 0 }
-        91 => { if let What::Node(nd) = &file(a[0])?.what { nd.mode.set(a[1] as u32 & 0o7777); } 0 }
-        268 => { fs::lookup(&at(a[0], a[1])?)?.mode.set(a[2] as u32 & 0o7777); 0 }
+        90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32); 0 }
+        91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32); } 0 }
+        268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32); 0 }
         92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; 0 }
         93 => { file(a[0])?; 0 }
         260 => 0,

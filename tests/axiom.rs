@@ -166,7 +166,7 @@ fn a_kernel_fault_names_its_function() {
     let (disk, on, out) = (temp("crash.img"), temp("crash.on"), temp("crash.txt"));
     axiom_host::make_disk(&disk, &[]).unwrap();
     fs::write(&on, "1").unwrap();
-    let c = axiom_host::scripted(&disk, &on).unwrap().arg("-fw_cfg").arg(format!("name=opt/axiom/crash,file={}", axiom_host::plain(&on))).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = axiom_host::scripted(&disk, &on, None).unwrap().arg("-fw_cfg").arg(format!("name=opt/axiom/crash,file={}", axiom_host::plain(&on))).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     finish(c, "crashing on purpose", limit(), &out);
     let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, on, out] { let _ = fs::remove_file(f); }
@@ -234,7 +234,9 @@ fn the_desktop_can_be_used_with_a_mouse() {
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let c = axiom_host::computer(&disk).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    // Without a save disk a message about that would cover the windows this test clicks.
+    let data = save_disk("desk", 1024);
+    let c = axiom_host::computer_with(&disk, Some(&data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
@@ -247,11 +249,176 @@ fn the_desktop_can_be_used_with_a_mouse() {
     while r.colour(600, 440) != [255; 3] { r.wait("the Windows program's window"); }
     r.click(600, 440, 1);
     while r.colour(606, 432) == [255; 3] { r.wait("a dot where the mouse clicked"); }
+    // Terminal is the first line of the menu, and turning off is the last.
+    r.click(58, 776, 1);
+    std::thread::sleep(Duration::from_millis(200));
+    r.click(75, 720 - 32 * 12, 1);
+    std::thread::sleep(Duration::from_millis(1000));
+    for k in ["e", "c", "h", "o", "spc", "k", "e", "p", "t", "shift+dot", "n", "e", "w", "ret"] {
+        let (shift, k) = k.split_once('+').map_or((false, k), |(_, k)| (true, k));
+        let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
+        if shift { r.events(&key("shift", true)); }
+        r.events(&key(k, true));
+        r.events(&key(k, false));
+        if shift { r.events(&key("shift", false)); }
+    }
     r.click(58, 776, 1);
     std::thread::sleep(Duration::from_millis(200));
     r.click(75, 720, 1);
     finish(c, "turning off from the menu", limit(), &out);
     let t = fs::read_to_string(&out).unwrap_or_default();
     assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
-    for f in [disk, sock, shot, out] { let _ = fs::remove_file(f); }
+    has(&inside_with("desk2", "cat /home/new\n", &[], Some(&data)), &["\nkept\n"]);
+    for f in [disk, sock, shot, out, data] { let _ = fs::remove_file(f); }
+}
+
+// ---- The save disk ----
+
+/// A new save disk of so many KB.
+fn save_disk(name: &str, kb: u64) -> std::path::PathBuf {
+    let p = temp(&format!("{name}.data"));
+    let _ = fs::remove_file(&p);
+    axiom_host::new_save(&p, kb * 1024).unwrap();
+    p
+}
+fn head(p: &Path) -> axiom_host::save::Header { axiom_host::save::Header::newest(&fs::read(p).unwrap()).unwrap() }
+/// These tests use `sync`, `ln` and `chmod`, which come from BusyBox.
+fn tools() -> bool {
+    let ok = ["/usr/bin/busybox", "/bin/busybox"].iter().any(|b| Path::new(b).exists());
+    if !ok { skip("BusyBox isn't on this computer"); }
+    ok
+}
+
+#[test]
+fn files_survive_power_off() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("keep", 1024);
+    let t = inside_with("keep1", "mkdir /home/a\necho one > /home/a/x\necho two > /home/a/y\necho old > /home/first\nmv /home/first /home/second\nln -s /home/a/x /home/link\necho mine > /home/welcome.txt\n\
+        rm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[], Some(&data));
+    has(&t, &["0 saves put back", "synced 0", "script finished with 0"]);
+    let look = "cat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\n";
+    let kept = |t: &str| {
+        has(t, &["one\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "script finished with 0"]);
+        for w in ["first", "lost", "hello-dos.com"] { assert!(!t.contains(w), "{w} is back\n{t}"); }
+    };
+    // Enough rewriting to need a compact copy, which has to start in the disk's second half.
+    let t = inside_with("keep2", &format!("{look}for i in 1 2 3 4 5 6; do seq $i 20000 > /home/big; sync; done\nrm /home/a/y\necho three > /home/a/y\nchmod 751 /home/a/y\n").replace("for i", "busybox sh -c 'for i").replace("done\n", "done'\n"), &[], Some(&data));
+    kept(&t);
+    has(&t, &["save disk: made compact"]);
+    assert_eq!(head(&data).live, 1, "{t}");
+    // More room at the end of the file must not move what is in it.
+    fs::OpenOptions::new().write(true).open(&data).unwrap().set_len(4 << 20).unwrap();
+    let t = inside_with("keep3", &format!("{look}busybox md5sum /home/big\nseq 6 20000 | busybox md5sum\n"), &[], Some(&data));
+    kept(&t.replace("one\nthree\n", "one\ntwo\n"));
+    has(&t, &["one\nthree\n"]);
+    let sums: Vec<&str> = t.lines().filter_map(|l| l.split_once("  ").filter(|(s, _)| s.len() == 32).map(|(s, _)| s)).collect();
+    assert!(sums.len() == 2 && sums[0] == sums[1], "{t}");
+    let _ = fs::remove_file(data);
+}
+
+#[test]
+fn a_damaged_save_disk_is_survived() {
+    if !ready() || !tools() { return; }
+    use axiom_host::save::{self, Log, Writer};
+    let good = save_disk("damage", 1024);
+    inside_with("damage", "echo first > /home/first\nsync\nseq 1 20000 > /home/big\nsync\necho last > /home/last\n", &[], Some(&good));
+    let bytes = fs::read(&good).unwrap();
+    let start = save::FIRST as usize * save::SECTOR;
+    let mut flipped = bytes.clone();
+    for i in 0..40 { flipped[start + 8192 + i * 977] ^= 0x55; }
+    let mut random = bytes.clone();
+    let mut x = 0x1234_5678_9ABC_DEFFu64;
+    for b in &mut random[start..] { x ^= x << 13; x ^= x >> 7; x ^= x << 17; *b = x as u8; }
+    // Records that are whole but mean harm: paths to places that aren't saved, and folders in
+    // folders, 2,000 deep, that are then removed in one go.
+    let mut tricky = bytes.clone();
+    let deep = format!("/home{}", "/d".repeat(2040));
+    let mut out = vec![];
+    let mut w = Writer::new(Log::new(head(&good)), |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
+    for p in ["/proc/x", "/../../axiom/shell", "/axiom/shell", "/tmp/../axiom/shell", "//dev//null", "/", "..", "/home/fine"] { w.add(save::FILE, 0o644, 1, p.as_bytes(), b"tricked").unwrap(); }
+    w.add(save::FILE, 0o644, 1, b"/home/\xFF\xFE", b"no name").unwrap();
+    w.add(save::FILE, 0o644, 1, format!("{deep}/e").as_bytes(), b"deep").unwrap();
+    w.add(save::GONE, 0, 0, b"/home/d", b"").unwrap();
+    w.add(save::FOLDER, 0o755, 1, deep.as_bytes(), b"").unwrap();
+    let log = w.finish().unwrap();
+    let mut w = Writer::new(log, |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
+    w.add(save::GONE, 0, 0, b"/home/d", b"").unwrap();
+    w.add(save::FOLDER, 0o755, 1, deep.as_bytes(), b"").unwrap();
+    w.finish().unwrap();
+    for (at, b) in out { tricky[at..at + b.len()].copy_from_slice(&b); }
+    let cases: [(&str, Vec<u8>, &str, &[&str]); 5] = [
+        ("short", bytes[..start + 40 * 512].to_vec(), "cat /home/first\nsync\necho synced\necho x > /home/x\nsync /home/x\necho said $?", &["first\n", "some files weren't brought back", "synced", "said 1"]),
+        ("tiny", bytes[..1024].to_vec(), "echo on", &["some files weren't brought back", "on\n"]),
+        ("flipped", flipped, "cat /home/first\nls /home", &["first\n", "1 saves put back"]),
+        ("random", random, "echo on", &["0 saves put back", "on\n"]),
+        ("tricky", tricky, "cat /home/fine\ncat /proc/x /dev/null\nmv /home/d /tmp/d\nsync /home/fine\necho gone $?\nls /home", &["tricked", "2 saves put back", "gone 0"]),
+    ];
+    std::thread::scope(|s| for (name, b, script, want) in &cases { s.spawn(move || {
+        let p = temp(&format!("damage-{name}.data"));
+        fs::write(&p, b).unwrap();
+        let t = inside_with(&format!("damage-{name}"), script, &[], Some(&p));
+        has(&t, want);
+        has(&t, &["script finished with"]);
+        assert!(!t.contains("panic"), "{name}: {t}");
+        if *name == "tricky" { assert_eq!(t.matches("tricked").count(), 1, "{t}"); }
+        // One that couldn't be read to its end must not be written to.
+        if want.contains(&"some files weren't brought back") { assert!(fs::read(&p).unwrap() == *b, "{name} was changed"); }
+        let _ = fs::remove_file(p);
+    }); });
+    let _ = fs::remove_file(good);
+}
+
+#[test]
+fn a_cut_off_save_keeps_what_was_there() {
+    if !ready() || !tools() { return; }
+    std::thread::scope(|s| for (n, pause) in [0u64, 7, 19, 31].into_iter().enumerate() { s.spawn(move || {
+        // Small enough that compact copies are being made all the time as well.
+        let (data, disk, sc, out) = (save_disk(&format!("cut{n}"), 2048), temp(&format!("cut{n}.img")), temp(&format!("cut{n}.sh")), temp(&format!("cut{n}.txt")));
+        axiom_host::make_disk(&disk, &[]).unwrap();
+        fs::write(&sc, "busybox sh -c 'i=1; while true; do seq $i 9000 > /home/big; echo $i > /home/new; mv /home/new /home/count; sync; echo synced $i; i=$((i+1)); done'\n").unwrap();
+        let mut c = axiom_host::scripted(&disk, &sc, Some(&data)).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+        let said = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).lines().filter_map(|l| l.strip_prefix("synced ")?.trim().parse::<u64>().ok()).last().unwrap_or(0);
+        let end = Instant::now() + limit();
+        while said() < 30 { assert!(Instant::now() < end && c.try_wait().unwrap().is_none(), "{}", fs::read_to_string(&out).unwrap_or_default()); std::thread::sleep(Duration::from_millis(3)); }
+        std::thread::sleep(Duration::from_millis(pause));
+        c.kill().unwrap();
+        c.wait().unwrap();
+        let last = said();
+        let t = inside_with(&format!("cut{n}b"), "echo count $(cat /home/count)\nbusybox sh -c 'echo count $(cat /home/count) from $(head -n 1 /home/big) to $(tail -n 1 /home/big)'\nls /home", &[], Some(&data));
+        let line = t.lines().find(|l| l.contains(" from ")).unwrap_or_else(|| panic!("{t}"));
+        let v: Vec<u64> = line.split(' ').filter_map(|w| w.parse().ok()).collect();
+        // The one after may have been kept too, whole. The two files may be one save apart: a
+        // save can also happen between them, by the clock.
+        assert!(v.len() == 3 && v[0] >= last && v[0] <= last + 1 && v[1] >= v[0] && v[1] <= last + 1 && v[2] == 9000, "synced {last}, then {line}\n{t}");
+        for f in [data, disk, sc, out] { let _ = fs::remove_file(f); }
+    }); });
+}
+
+#[test]
+fn a_full_save_disk_is_explained() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("full", 256); // 124 KB in each half
+    let t = inside_with("full1", "busybox sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do seq $i 5000 > /home/some; sync /home/some || echo failed $i; done'\necho before > /home/kept\nsync\n\
+        seq 1 40000 > /home/huge\nsync /home/huge\necho full $?\nsync /home/huge\necho again $?\nrm /home/huge\necho after > /home/kept\nsync /home/kept\necho room $?\n", &[], Some(&data));
+    has(&t, &["save disk: made compact", "full 1", "again 1", "room 0"]);
+    assert!(!t.contains("failed"), "{t}");
+    assert_eq!(t.matches("[axiom] the save disk is full").count(), 1, "{t}");
+    let t = inside_with("full2", "cat /home/kept\ntail -n 1 /home/some\nls /home\n", &[], Some(&data));
+    has(&t, &["after\n5000\n"]);
+    assert!(!t.contains("huge"), "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// Other systems' disks may start with zeros too: ext4 does.
+#[test]
+fn a_strange_disk_is_left_alone() {
+    if !ready() || !tools() { return; }
+    let data = temp("strange.data");
+    let mut b: Vec<u8> = (0..1 << 20).map(|i: u32| if i < 1024 { 0 } else { (i.wrapping_mul(0x9E37_79B1) >> 24) as u8 }).collect();
+    b[1080..1082].copy_from_slice(&[0x53, 0xEF]);
+    fs::write(&data, &b).unwrap();
+    let t = inside_with("strange", "echo x > /home/x\nsync /home/x\necho said $?\ncat /proc/mounts\n", &[], Some(&data));
+    has(&t, &["disk 1 isn't a save disk and is left alone", "no save disk: files won't be kept", "said 0", "axiom / ramfs", "script finished with 0"]);
+    assert!(fs::read(&data).unwrap() == b, "the disk was changed");
+    let _ = fs::remove_file(data);
 }

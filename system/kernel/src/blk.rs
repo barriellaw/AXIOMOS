@@ -53,6 +53,9 @@ pub fn disks() -> usize { DISKS.get().len() }
 /// The size of a disk; 0 when there is no such disk.
 pub fn sectors(disk: usize) -> u64 { DISKS.get().get(disk).map_or(0, |d| d.sectors) }
 
+/// Whether a disk may not be written to.
+pub fn locked(disk: usize) -> bool { DISKS.get().get(disk).is_none_or(|d| d.locked) }
+
 /// The disk, once it is clear that it can do what is asked.
 fn check(disk: usize, sector: u64, len: usize) -> Result<&'static mut Disk, i32> {
     let d = DISKS.get().get_mut(disk).ok_or(19)?;

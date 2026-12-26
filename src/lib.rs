@@ -1,5 +1,9 @@
 //! The workshop around AXIOM: packing its disk and opening it in a virtual computer.
+extern crate alloc;
 pub mod image;
+/// How a save disk is laid out: the kernel's own file.
+#[path = "../system/kernel/src/save/format.rs"]
+pub mod save;
 pub mod symbol;
 use std::{io, path::{Path, PathBuf}, process::Command};
 
@@ -40,13 +44,33 @@ pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,file={}", plain(d))); }
     Ok(c)
 }
+/// Makes a new save disk with room for `bytes`. It takes up almost nothing until it is used. Only
+/// its owner can read it, and it gets its name when it is complete.
+pub fn new_save(path: &Path, bytes: u64) -> io::Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let start = save::fresh(bytes / save::SECTOR as u64).ok_or_else(|| io::Error::other("a save disk needs more room than that"))?;
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}.new", std::process::id()));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?;
+    let done = f.write_all(&start).and_then(|_| f.set_len(bytes / 512 * 512)).and_then(|_| f.sync_all())
+        // Unlike a rename, this never takes the place of a file that appeared in the meantime.
+        .and_then(|_| std::fs::hard_link(&part, path));
+    let _ = std::fs::remove_file(&part);
+    done
+}
+/// Whether a file is a save disk that AXIOM can use.
+pub fn is_save(path: &Path) -> io::Result<bool> {
+    let mut b = Vec::new();
+    io::Read::read_to_end(&mut io::Read::take(std::fs::File::open(path)?, 2 * save::SECTOR as u64), &mut b)?;
+    Ok(save::Header::newest(&b).is_some())
+}
 /// QEMU splits its options at commas; two in a row mean one that belongs to the name.
 pub fn plain(p: &Path) -> String { p.display().to_string().replace(',', ",,") }
 
 /// The same computer without a window: it runs one script and turns itself off.
 /// The caller says where the serial line, which carries everything printed, goes.
-pub fn scripted(disk: &Path, script: &Path) -> io::Result<Command> {
-    let mut c = computer(disk)?;
+pub fn scripted(disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<Command> {
+    let mut c = computer_with(disk, data)?;
     c.args(["-display", "none", "-monitor", "none", "-no-reboot", "-fw_cfg"]).arg(format!("name=opt/axiom/script,file={}", plain(script)));
     Ok(c)
 }

@@ -2,17 +2,20 @@
 use std::{io::{self, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 const HELP: &str = "\
-cargo run                      open AXIOM in a window
+cargo run                      open AXIOM in a window; its files are kept in axiom-data.img
 cargo run -- FLAGS
   --log            show the kernel's messages in this terminal
   --log FILE       write the kernel's messages to a file
-  --script FILE    run a script inside AXIOM without a window, and exit with its code
+  --script FILE    run a script inside AXIOM without a window, and exit with its code;
+                   it keeps no files unless --data is given too
+  --data FILE      keep AXIOM's files in this file instead; it is made if it isn't there
+  --no-data        keep nothing: new and changed files are lost when AXIOM is turned off
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
   --where ADDRESS  name the kernel function at an address, and start nothing
   --disk FILE      only write the disk image";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -21,6 +24,8 @@ fn read(args: Vec<String>) -> Result<Want, String> {
         match a.as_str() {
             "--log" => w.log = Some(next.map(PathBuf::from)),
             "--script" => w.script = Some(must(next, "a file")?),
+            "--data" => w.data = Some(must(next, "a file")?),
+            "--no-data" => w.no_data = true,
             "--add" => w.add.push(must(next, "a file or folder")?),
             "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
@@ -29,6 +34,8 @@ fn read(args: Vec<String>) -> Result<Want, String> {
     }
     if w.script.is_some() && w.log.is_some() { return Err("--script already shows the kernel's messages, so --log can't be added to it.".into()); }
     if w.disk.is_some() && (w.script.is_some() || w.log.is_some()) { return Err("--disk only writes the disk image; it can't be used with --script or --log.".into()); }
+    if w.data.is_some() && w.no_data { return Err("--data and --no-data ask for opposite things.".into()); }
+    if w.disk.is_some() && (w.data.is_some() || w.no_data) { return Err("--disk only writes the disk image; it can't be used with --data or --no-data.".into()); }
     Ok(w)
 }
 
@@ -57,20 +64,39 @@ fn run(w: Want) -> io::Result<i32> {
     done
 }
 fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
+    let data = if w.disk.is_some() { None } else { keep(w)? };
+    let at = data.as_ref().map(|d| d.0.as_path());
     axiom_host::make_disk(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
     if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
-    match &w.script { Some(s) => script(disk, s), None => window(disk, &w.log) }
+    match &w.script { Some(s) => script(disk, s, at), None => window(disk, &w.log, at) }
+}
+const ROOM: u64 = 256 << 20;
+/// The file AXIOM keeps its files in, made first when it isn't there. Holding on to it tells
+/// another start of AXIOM that it is in use.
+fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
+    if w.no_data || w.data.is_none() && w.script.is_some() { return Ok(None); }
+    let p = w.data.clone().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("axiom-data.img"));
+    let why = |e: io::Error| io::Error::new(e.kind(), format!("{}, where its files are kept: {e}", p.display()));
+    if !p.try_exists().map_err(why)? { axiom_host::new_save(&p, ROOM).map_err(why)?; }
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(&p).map_err(why)?;
+    match f.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => return Err(io::Error::other(format!("another AXIOM is using {}, where its files are kept. Turn that one off first, or add --no-data to start this one without keeping files.", p.display()))),
+        Err(std::fs::TryLockError::Error(e)) => return Err(why(e)),
+        Ok(()) => {}
+    }
+    if !axiom_host::is_save(&p).map_err(why)? { return Err(io::Error::other(format!("{} wasn't made by AXIOM for keeping files, or it is damaged. It hasn't been changed. Use --data with another file name, or --no-data.", p.display()))); }
+    Ok(Some((p, f)))
 }
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
-fn window(disk: &Path, log: &Option<Option<PathBuf>>) -> io::Result<i32> {
-    let mut c: Command = axiom_host::computer(disk)?;
+fn window(disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
+    let mut c: Command = axiom_host::computer_with(disk, data)?;
     if let Some(to) = log { c.arg("-serial").arg(to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f)))); }
     if !c.status().map_err(absent)?.success() { return Err(io::Error::other("the virtual computer stopped with an error")); }
     Ok(0)
 }
 /// Shows what the script prints as it arrives, leaving out what the firmware says first.
-fn script(disk: &Path, script: &Path) -> io::Result<i32> {
-    let mut c = axiom_host::scripted(disk, script)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
+fn script(disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<i32> {
+    let mut c = axiom_host::scripted(disk, script, data)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
     let (mut from, mut all, mut shown, mut buf) = (c.stdout.take().unwrap(), Vec::new(), None, [0u8; 4096]);
     loop {
         let n = from.read(&mut buf)?;

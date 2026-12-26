@@ -30,7 +30,7 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -46,6 +46,7 @@ Deeper reference, read when the task needs it:
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
+| `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -81,6 +82,7 @@ cargo test --test network         # everything else about the network
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
+cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
 ```
 
@@ -104,8 +106,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `mem::still`: another thread may have unmapped it.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
-- Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`). `save` finds
+- Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
+- Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise
+  the program's locks on that file stay.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
   Without it, a program waiting with edge-triggered epoll hangs.
 - A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with

@@ -91,6 +91,9 @@ compile the same source file through `#[path]`. Change it in one place and both 
   that is never freed, or a row that needs more stack than the kernel has when it is.
 - An Internet socket is the same `Sock` with an `inet::End` in it. What arrives goes into the queue every
   socket has, so receiving hardly differs. See "The network" below.
+- File locks (`system/kernel/src/lock.rs`) belong to the file, not to its path, and are gone with it. The file has no kernel in it, so
+  `tests/locks.rs` includes it. A lock on a whole file belongs to the open file and goes in `Drop for Open`. A range belongs
+  to the program and goes when it closes any number for that file (`sys::shut`) or ends (`Proc::locked`).
 - `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
 - A program that does something impossible gets a signal. If it has no handler, only that
   program ends, and `task::fault` tells the console why in plain words.

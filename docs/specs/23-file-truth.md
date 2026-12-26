@@ -1,7 +1,8 @@
 # 23. File calls that tell the truth
 
-**Status:** Stage 1 built 2026-12-26: `renameat2`, `fallocate`, `getdents`. Stages 2 to 4 aren't.
-Also fixed with it, because they lose or damage files the same way:
+**Status:** Built 2026-12-26: `renameat2`, `fallocate` and `getdents` in stage 1, then times (`a1c55d1`), link counts and
+`access` (`9a29038`), locks (`e730508`, `7389bc2`) and copying (`496f960`), with fixes after a review (`df0d2df`).
+Also fixed with stage 1, because they lose or damage files the same way:
 
 - A folder moved into itself through a link was gone, with everything in it. Now error 22.
 - `fallocate` and `ftruncate` changed files that were opened only for reading. Now errors 9 and 22.
@@ -12,6 +13,28 @@ Also fixed with it, because they lose or damage files the same way:
 
 Two answers differ from Linux on purpose: collapsing a range is always 95 (ext4 says 22 for an unaligned size), and
 `renameat2` with flag 4 is always 22. A name longer than 255 bytes is still accepted, which Linux refuses with 36.
+
+What stages 2 to 4 do that this page doesn't say, all as Linux does unless noted:
+
+- Being refused another kind of `flock` loses the old one. Two programs that share a lock and both want it alone would
+  otherwise wait for each other forever.
+- A range lock for writing needs a file opened for writing, and one for reading a file opened for reading: 9. A place past
+  the largest number is 75.
+- A number that another thread closes while a lock is waited for: 9, and nothing is locked.
+- An open file may hold 10,000 ranges of its own (36 to 38). When memory is short, no list of locks grows (37).
+- `copy_file_range` wants two files (a folder is 21) and an output that isn't only added to (9; `sendfile` says 22).
+  `sendfile` also reads from devices such as `/dev/zero`.
+- Different from Linux: ranges of a folder are refused (22); `flock` with the bit for mandatory locks (32), which Linux
+  accepts and ignores, is 22; with several holders in the way, 5 and 36 name the one that starts first in the file; and a
+  time before 1970 becomes 1970.
+- The time a file last changed (`ctime`) is AXIOM's own: programs can't choose it. `git` needs that to notice an edit whose
+  other time was put back. After a restart it is the saved time.
+
+Known differences, found by the review and left: a number opened only to name a file (`O_PATH`) is accepted by `flock`,
+`utimensat` and `sendfile` (Linux: 9); `utimensat` with an empty name for the current folder is 2; `sendfile` refuses a pipe
+opened for adding, and a local datagram socket when the file is larger than one message; a pipe whose reader leaves
+halfway answers 32 and not how much went; two programs that share one table of files (`clone`) count as two
+holders, and a thread with a table of its own leaves its ranges until the program ends.
 
 **Needs first:** nothing.
 **Needed by:** 32 (Windows file locks use the ones made here).

@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 74 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 89 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
 AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -17,10 +17,10 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
   sha256sum, awk), and GitHub's `gh --version` (Go).
 - bash, perl, BusyBox, bc, jq, ripgrep, `timeout` and `gh` are compared with this computer's output on every test
   run.
-- Ran once by hand: `rclone cat` (Go), and `node -e` with a timer and starting other programs
+- On every test run: `git`: `init`, `add`, two commits, `log`, `status`, going back to an old commit, `gc` and `fsck`, with the same
+  output as here.
+- Ran once by hand: `rclone cat`, `rcat`, `copy` and `check` (Go), and `node -e` with a timer and starting other programs
   (`execFileSync` and `spawn`).
-- Did not work: `rclone rcat` writes the file and then fails, because AXIOM can't set a file's time
-  (system call 280).
 - Did not run: python3. The disk gets a program's shared libraries but not its other support
   files, such as Python's standard library.
 
@@ -29,6 +29,10 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 - Swapping two files, clearing pieces of a file, and listing a folder while deleting from it. A test program, `files`,
   prints the same on this computer and inside AXIOM. BusyBox `rm -r` removed a folder of 10,000 files in one go, and
   this computer's own `fallocate` program (util-linux) punched a hole and cleared a range with the same result as here.
+- File times to the nanosecond, link counts, `access`, both kinds of file lock, `sendfile` and `copy_file_range`, compared
+  the same way by `files`. After turning off, a time has whole seconds.
+- Ran once by hand: two `sqlite3` programs writing to one database. The second is told "database is locked", as here, and
+  the database is whole afterwards. The same with a write-ahead log (`journal_mode=wal`), in `/tmp` only.
 - epoll, timerfd, signalfd, `alarm` and `setitimer`. A test program, `waits`, prints the same on this
   computer's Linux and inside AXIOM, with and without KVM.
 - By outside programs: perl and `timeout` use `alarm`, `gh` and `node` use epoll, and `rclone` watches
@@ -43,8 +47,8 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
   computer's Linux and inside AXIOM, with and without KVM.
 - By outside programs, on every test run: a server and a client in perl, and `socat`.
 - Ran once by hand: `dbus-daemon`, answering `dbus-send`, and `node` as above.
-- Did not work: SQLite with a write-ahead log (`journal_mode=wal`). It says "locking protocol", because
-  `fcntl` locks aren't real (spec 23).
+- Did not work: SQLite with a write-ahead log (`journal_mode=wal`) for a database in `/home`. It says "disk I/O error", because
+  a file that is kept can't be shared for writing (below).
 - Limits, sockets: everybody may connect to everybody. The names of sockets and named pipes are gone
   after turning off. Some ways of passing sockets through sockets that Linux allows are refused with
   error 109: a socket that already has sockets waiting in it, a socket to itself, and a socket to one
@@ -140,8 +144,10 @@ packages, Windows scripts.
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
 - Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
 - Names longer than 255 bytes are accepted. Linux refuses them with error 36.
-- Calls that say yes and do nothing: `flock`, `fcntl` locks (spec
-  23) and `setrlimit` (spec 24). `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
+- Calls that say yes and do nothing: `setrlimit` (spec 24), and `flock` on what isn't a file or folder.
+- A folder's time doesn't change when something is put into it or taken out. Access and creation times are the time of the
+  last change. Two names for one file become two files after turning off. No spec has these.
+- `LockFile` in Windows programs still says yes and locks nothing. Spec 32.
 - Found by the new list in `target/axiom-missing.txt`, and in no spec that says when to fix them: 273 (`set_robust_list`),
   which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told. By reading the
   code, the same goes for 203 (`sched_setaffinity`), harmless with one processor, 221 (`fadvise64`), which is only
@@ -163,8 +169,7 @@ packages, Windows scripts.
 - Linux programs cannot open windows.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
-  a file with mode 000 opens. A service that gives up its rights is told that it has. Specs 23 and
-  50.
+  a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.
 - `prctl` (157) answers 0 to everything, also to a program that switches on a filter for its own
   calls, as browsers do for their sandbox. Run on 2026-12-26: Linux then refuses the call, AXIOM
   allows it. Spec 46, stage 1.
@@ -193,12 +198,12 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 4. Sound. `docs/specs/10-sound.md`
 
-Smaller, and before all of them: stages 2 to 4 of `docs/specs/23-file-truth.md`. Stage 1 of it, and stage 1 of
-`docs/specs/28-files-and-notes.md`, which together stop files and text from being lost, are built.
+`docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
+being lost, are built.
 `docs/ROADMAP.md` gives the full list of 74 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built.
-The other 67 are not. Parts 37 to 74 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
+(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built.
+The other 66 are not. Parts 37 to 74 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is

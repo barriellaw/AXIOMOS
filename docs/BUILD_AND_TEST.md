@@ -169,6 +169,11 @@ than what was flushed.
 Compiles `notes.rs` directly. 20,000 random texts come back byte for byte, and random edits do what they do to a plain
 list of characters and line ends.
 
+### `tests/locks.rs`
+
+Compiles `lock.rs` directly. 20,000 random locks by three owners do what they do to a plain list of bytes. Also limits, places that
+wrap around, and programs that wait for each other in a circle.
+
 ### `tests/processor.rs`
 
 Includes `dosrun/cpu.rs` directly and runs 20,000 rounds of random values through each listed
@@ -184,7 +189,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `linux_windows_and_dos_programs_run` | The samples of each kind run and return the right exit codes; the DOS sample also as an `.exe` |
 | `everyday_linux_programs_agree_with_this_computer` | bash, perl and BusyBox print exactly what they print on this computer |
 | `waiting_works_as_it_does_on_linux` | `waits` (epoll, timers, signals, alarms, sleeping) prints the same on this computer and inside AXIOM |
-| `file_calls_do_what_they_say` | `files` (swapping names, clearing pieces of files, listing while deleting) prints the same on this computer and inside AXIOM |
+| `file_calls_do_what_they_say` | `files` (swapping names, clearing pieces of files, listing while deleting, times, links, locks, copying) prints the same on this computer and inside AXIOM |
+| `git_keeps_a_history` | This computer's `git` commits, goes back, cleans up and checks itself, and prints the same as here |
 | `a_full_memory_can_be_emptied` | Files fill the memory; `rm -r` still removes them, and writing works again |
 | `local_sockets_work_as_they_do_on_linux` | `locals` (sockets, named pipes, shared memory and its locks, passing open files) prints the same on this computer and inside AXIOM |
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |

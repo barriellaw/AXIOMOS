@@ -40,7 +40,6 @@ from one.
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
 | Windows scripts, WebAssembly, installer packages and AppImages are refused | `exec::identify` |
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
-| **Some file calls say yes and don't do it** | `sys::call`: locks always succeed, links always count as 1, 280 is missing. Spec 23 has the table of what was run; its stage 1, the calls that lost files, is built |
 | Notes has no undo; Files can't rename, copy or delete | `desktop.rs`. Spec 28, stages 2 to 4 |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
 | AXIOM's shell has no loops, conditions, `name=value` or `$( )` | `split` and `builtin` in `shell.rs` |
@@ -79,9 +78,9 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 21 testing, 22 tracing   (built)
+20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 21 testing, 22 tracing, 23 file calls   (built)
 
-23 file calls ──► 32 Windows sharing ◄── 03
+32 Windows sharing ◄── 03, 23
 24 job control ──► 25 shell scripts, stage 4
 26 shared pages ◄── 03 (stage 3)        27 disk on demand ◄── 01
 30 text ──► 14 settings, stage 3
@@ -137,7 +136,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
-| 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | Stage 1 built: files are no longer lost. Next: times, link counts, locks |
+| 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | **Built 2026-12-26** |
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none; 04 for full use | medium | Control+Z does nothing; limits are ignored |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none; 24 for `fg` and `bg` | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
@@ -146,7 +145,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
 | 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Most of the world's names show as `?` |
 | 31 | [Windows registry](specs/31-windows-registry.md) | none; 05 keeps it | medium | Many Windows programs read it before anything else |
-| 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; locks aren't real |
+| 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; Windows file locks aren't real |
 | 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
 | 34 | [FreeBSD programs](specs/34-freebsd.md) | none; 22 helps; 11 for programs that need more files | large | The nearest system AXIOM still refuses |
 | 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | Every app lives in the kernel for want of it |
@@ -209,9 +208,8 @@ It also needs 14, 20 and 35.
 | 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 
-Suggested order, if one agent works alone: the rest of 23 first (stage 1 of 23 and of 28 are
-built), because it is cheap and programs rely on it. Spec 26 changes the same functions in `mem.rs` as
-stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of 37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: 07 first, then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
+of 28 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -247,7 +245,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 18 | All stages | `desktop.rs` | Little contact with others |
 | 19 | Stages 1 to 5 | `desktop.rs` | Little contact with others |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
-| 23 | Stages 2 to 4 | `fs.rs`, `sys.rs`, `task.rs` | Stage 1 is built |
 | 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
 | 25 | Stages 1 to 3 | none | The jobs wait for 24 |
 | 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4, or 27, stage 2 |
@@ -256,6 +253,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 30 | Stages 1 to 4 | `gui.rs` |  |
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
+| 32 | All stages | none | Only `winrun`. The locks it needs are in 23 |
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 35 | Stages 1 to 4 | `desktop.rs` | 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
@@ -268,7 +266,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 
-With several agents, a first round that meets rarely: 23, 63 (stage 1), 49, 30, 18, 62 (stage 1)
+With several agents, a first round that meets rarely: 32, 63 (stage 1), 49, 30, 18, 62 (stage 1)
 and 36. Then 07, 64 (stage 1), 19, 28 and 35.
 
 ## Decisions that shape several specs

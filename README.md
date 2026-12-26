@@ -16,7 +16,7 @@ A window opens with AXIOM's desktop. To add a program, copy it into `programs/` 
 
 `builds/` holds finished versions as ISO files, each with a description of what changed. The newest one is recommended; `builds/README.md` names it and says how to start it without Rust.
 
-`./save-build.sh` makes the next one from the last commit. It starts AXIOM from the new file before saving it, and leaves committing it to you.
+`./save-build.sh` makes the next one from the last commit. It runs every test and starts AXIOM from the new file before saving it, and leaves committing it to you.
 
 ## What runs
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Makes a new AXIOM disc (an ISO file) from the last commit, checks that it starts, and saves it in
-# builds/ with a description of what changed. The newest build is the recommended one.
+# Makes a new AXIOM disc (an ISO file) from the last commit, once every test passes and it starts,
+# and saves it in builds/ with a description of what changed. The newest build is the recommended one.
 # Older builds are never touched, and nothing is committed or pushed.
 set -euo pipefail
 
-help='./save-build.sh                 make, check and save a new build in builds/
+help='./save-build.sh                 run every test, then make, check and save a new build in builds/
 ./save-build.sh --note "TEXT"   the same, with a remark in its details
 ./save-build.sh --to FOLDER     save it in another folder'
 stop() { echo "No build was saved: $*" >&2; exit 1; }
@@ -48,6 +48,13 @@ touch "$src/build.rs" # copies BusyBox again, in case this computer has a newer 
 unset CARGO_TARGET_DIR
 (cd "$src" && cargo build -q) || stop "commit $short doesn't compile."
 axiom=$src/target/debug/axiom-os
+
+# A test that can't check anything counts as failed here.
+say "Running every test"
+tests=$root/target/save-build-tests.txt
+(cd "$src" && AXIOM_NO_SKIP=1 cargo test) > "$tests" 2>&1 < /dev/null 9>&- || { tail -n 60 "$tests" >&2; stop "a test failed on commit $short. Everything the tests printed is in $tests."; }
+passed=$(awk '/^test result: ok/ { n += $4 } END { print n + 0 }' "$tests")
+[ "$passed" -gt 0 ] || stop "no tests ran."
 
 # BusyBox comes from this computer. Its licence asks for its source to be offered along with it.
 busybox='' box=''
@@ -170,7 +177,7 @@ echo "$sum  $iso" > "$work/build/$iso.sha256"
     echo "- Size: $size bytes"
     echo "- SHA-256: $sum"
     echo
-    echo "AXIOM started from this disc and ran a Linux, a Windows and a DOS program before the build was saved."
+    echo "All $passed tests passed on this commit. AXIOM started from this disc and ran a Linux, a Windows and a DOS program before the build was saved."
 } > "$work/build/details.md"
 if [ -d "$work/source" ]; then mkdir -p "$to/sources"; mv -T "$work/source" "$to/sources/$box"; fi
 mv -nT "$work/build" "$to/$build"

@@ -71,16 +71,18 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 
 1. Builds the last commit in its own copy of the code, `target/iso-source`. Uncommitted changes are
    listed and left out.
-2. Describes the commit and everything since the previous build. The text is in `details.md`, on
+2. Runs every test on that copy, as `AXIOM_NO_SKIP=1 cargo test` does, so this computer needs
+   everything the tests use. What they print is in `target/save-build-tests.txt`.
+3. Describes the commit and everything since the previous build. The text is in `details.md`, on
    the disc as `BUILD.TXT`, and inside AXIOM as `/axiom/build.txt`.
-3. Starts AXIOM from the ISO and runs a Linux, a Windows and a DOS program. It also refuses an ISO
+4. Starts AXIOM from the ISO and runs a Linux, a Windows and a DOS program. It also refuses an ISO
    that has your home folder's name in it or is over GitHub's limit of 100 MB.
-4. Stores BusyBox's source in `builds/sources` when this version isn't there yet. That needs the
+5. Stores BusyBox's source in `builds/sources` when this version isn't there yet. That needs the
    internet, and Ubuntu's `busybox-static` package.
-5. Saves the build, writes `builds/README.md` again and points `builds/latest` at it. When a step before
+6. Saves the build, writes `builds/README.md` again and points `builds/latest` at it. When a step before
    this fails, the list stays as it was.
 
-It never commits. The full tests are not part of it; run `cargo test` first.
+It never commits.
 
 `src/iso.rs` writes the disc. The start-up volume is too long for the length field in the disc's
 start-up list, so the length is 0, which UEFI reads as "to the end of the disc". The volume must

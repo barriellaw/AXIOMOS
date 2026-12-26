@@ -379,7 +379,7 @@ unsafe fn message_for(f: u32, s: usize, n: u32, a: usize, wide_text: bool) -> Op
 unsafe fn known_function(m: H, n: A) -> usize {
     let name = if (n as usize) < 65536 { format!("#{}", n as usize) } else { unsafe { astr(n) } };
     let a = function(if m == 0 { image() } else { m }, &name);
-    if a == 0 { if std::env::var_os("AXIOM_TRACE").is_some() { eprintln!("[asked for {name}, not there]"); } set_error(127); }
+    if a == 0 { if crate::traced() { eprintln!("[asked for {name}, not there]"); } set_error(127); }
     a
 }
 fn date(t: u64) -> [u16; 8] {

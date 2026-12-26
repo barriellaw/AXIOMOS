@@ -18,6 +18,8 @@ pub struct Proc {
     pub space: RefCell<Option<SpaceRef>>, pub files: RefCell<Option<Files>>, pub parent_waits: Cell<bool>,
     /// When the program's alarm rings and how often it rings again, in nanoseconds since the start. 0 means off.
     pub alarm: Cell<(u64, u64)>,
+    /// Whether its system calls go to the log.
+    pub trace: Cell<bool>,
     /// Why it ended, in plain words, when it didn't end by itself.
     pub story: RefCell<String>,
 }
@@ -135,7 +137,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
-        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), story: RefCell::new(String::new()),
+        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), story: RefCell::new(String::new()),
     });
     PROCS.get().insert(pid, p.clone());
     p

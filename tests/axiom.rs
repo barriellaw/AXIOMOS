@@ -568,6 +568,43 @@ fn what_a_program_misses_is_written_down() {
     has(&all, &["253 inotify_init", "Linux system calls AXIOM says yes to without doing them", " 73 flock", "asked by: ask"]);
 }
 
+/// Not a test of its own: the next test runs this inside AXIOM, once traced and once not.
+#[test]
+#[ignore = "runs inside AXIOM, started by calls_can_be_traced"]
+fn traced() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n $(, $a as u64)*) } } }
+    assert_eq!(call!(2, c"/tmp/not\nthere".as_ptr(), 0, 0, 0), -1);
+    assert_eq!(call!(257, -100i64, format!("/{}\0", "long".repeat(50)).as_ptr(), 0, 0), -1);
+    let p = call!(57);
+    if p == 0 { call!(21, c"/tmp/from-the-child".as_ptr(), 0, 0, 0); call!(60, 5, 0, 0, 0); }
+    call!(61, p, 0, 0, 0);
+    // Paths that aren't there to be read: in the kernel, nowhere, off the end of memory, and longer than any may be.
+    let m = call!(9, 0, 8192, 3, 0x22, -1i64, 0);
+    assert_eq!(call!(11, m + 4096, 4096), 0);
+    unsafe { std::ptr::write_bytes(m as *mut u8, b'x', 4096) };
+    let endless = vec![b'x'; 3 << 20];
+    for at in [0xFFFF_FFFF_8000_0000, 1 << 60, m as u64, endless.as_ptr() as u64] { assert_eq!(call!(2, at, 77, 0, 0), -1); }
+    println!("traced and still here");
+}
+#[test]
+fn calls_can_be_traced() {
+    if !ready() { return; }
+    let run = "/programs/traced --ignored --exact traced --nocapture\n";
+    let t = inside("traced", &format!("{run}echo now traced\nexport AXIOM_TRACE=calls\n{run}/programs/hello-windows.exe\nexport AXIOM_TRACE=no\necho no longer\n/programs/hello-linux\n"), &[("/programs/traced", &std::env::current_exe().unwrap())]);
+    let (before, rest) = t.split_once("now traced\n").unwrap();
+    let (during, after) = rest.split_once("no longer\n").unwrap();
+    has(before, &["traced and still here"]);
+    has(during, &["traced and still here", ") 2(\"/tmp/not?there\", 0x0, 0x0, 0x0) = -2\n", &format!("(0xffffffffffffff9c, \"/{}\", 0x0, 0x0) = -2\n", &"long".repeat(50)[..79]),
+        "\"/tmp/from-the-child\", 0x0, 0x0, 0x0) = -2\n", " 60(0x5, 0x0, 0x0, 0x0) = ?\n", " 2(0xffffffff80000000, 0x4d, 0x0, 0x0) = -14\n", " 2(0x1000000000000000, 0x4d, 0x0, 0x0) = -14\n",
+        "[trace] hello-windows.exe(", "Hello from a Windows program!"]);
+    // The two that can't be told by their address.
+    assert_eq!(during.lines().filter(|l| l.contains(", 0x4d, 0x0, 0x0) = -") && !l.contains('"')).count(), 4, "{during}");
+    has(after, &["Hello from a Linux program!", "script finished with 0"]);
+    assert!(!before.contains("[trace]") && !after.contains("[trace]"), "{t}");
+}
+
 /// Uses the desktop with the mouse: opens a Windows program, draws in it, turns AXIOM off.
 /// AXIOM's desktop with only the built-in programs, so that everything is where a test expects it.
 /// Without a save disk a message about that would cover the windows the tests click.

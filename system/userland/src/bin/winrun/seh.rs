@@ -81,7 +81,7 @@ unsafe fn dispatch(r: &mut Record, start: &mut Context) {
     unsafe {
         let here = 0usize;
         let mark = &here as *const _ as usize;
-        if std::env::var_os("AXIOM_TRACE").is_some() { eprintln!("[raised {:#010x}]", r.code); }
+        if crate::traced() { eprintln!("[raised {:#010x}]", r.code); }
         let mut c = *start;
         for _ in 0..100_000 {
             let pc = c.get(RIP);

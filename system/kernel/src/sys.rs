@@ -15,8 +15,11 @@ pub fn explain(n: i32) -> &'static str {
 
 pub extern "C" fn syscall(f: &mut Frame) {
     let n = f.rax;
-    let r = call(n, [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9], f);
-    if n == 15 && r.is_ok() { leave(f); return; } // return from a signal: registers are already in place
+    let a = [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9];
+    let asked = if cur().proc.trace.get() { asks(n, &a) } else { None };
+    let r = call(n, a, f);
+    let gone = r.is_ok() && matches!(n, 15 | 59 | 60 | 231 | 322); // nobody is left to get the answer
+    if n == 15 && r.is_ok() { answered(asked, None); leave(f); return; } // return from a signal: registers are already in place
     match r {
         Ok(v) => f.rax = v,
         Err(RESTART | 4) if cur().killed.get().is_none() => {
@@ -25,11 +28,44 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
             let restartable = matches!(n, 0..=2 | 19 | 20 | 42..=47 | 61 | 202 | 247 | 257 | 288);
-            if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; } else { f.rax = -4i64 as u64; }
+            if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
     }
+    answered(asked, (!gone).then_some(f.rax as i64));
     leave(f);
+}
+
+/// How many lines about calls one start of AXIOM may write while a script runs.
+const TRACE_MAX: u32 = 20_000;
+static TRACED: arch::Global<u32> = arch::Global::new(0);
+/// The first part of a traced call's line. Made before the call, which can change the program's name and
+/// the memory its path is in.
+fn asks(n: u64, a: &[u64; 6]) -> Option<String> {
+    if *crate::SCRIPTED.get() && *TRACED.get() > TRACE_MAX { return None; }
+    let path = match n {
+        2 | 4 | 6 | 21 | 59 | 76 | 80 | 82..=90 | 92 | 94 | 132 | 133 | 137 | 235 | 266 => 0,
+        257..=265 | 267..=269 | 280 | 316 | 322 | 332 | 439 => 1,
+        _ => 4,
+    };
+    let mut s = format!("[trace] {}({}) {n}(", cur().proc.plain_name(), cur().tid);
+    for (i, v) in a[..4].iter().enumerate() {
+        if i > 0 { s += ", "; }
+        match if i == path && *v != 0 { text(*v).ok() } else { None } {
+            Some(t) => { s.push('"'); s.extend(t.chars().take(80).map(|c| if c.is_control() { '?' } else { c })); s.push('"'); }
+            None => s += &format!("{v:#x}"),
+        }
+    }
+    s.push(')');
+    Some(s)
+}
+/// Writes the line. It takes the text and lets go of it, because `leave` may never come back.
+fn answered(asked: Option<String>, answer: Option<i64>) {
+    let Some(s) = asked else { return };
+    let k = TRACED.get();
+    *k = k.saturating_add(1);
+    if *crate::SCRIPTED.get() && *k > TRACE_MAX { if *k == TRACE_MAX + 1 { log!("[trace] too many lines; the rest are left out"); } return; }
+    match answer { Some(v) => log!("{s} = {v}"), None => log!("{s} = ?") }
 }
 
 /// Every return to a program passes here: end it or deliver its signals first.

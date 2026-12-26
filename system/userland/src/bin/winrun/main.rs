@@ -184,6 +184,9 @@ pub fn tls_callbacks(why: u32) {
     for (mut c, b) in list { unsafe { while c != 0 && rd::<usize>(c) != 0 { let f: extern "win64" fn(usize, u32, usize) = std::mem::transmute(rd::<usize>(c)); f(b, why, 0); c += 8; } } }
 }
 
+/// Whether to say on the error output what a program looked for and didn't find. `calls` only asks the kernel for
+/// a trace in its log, which leaves what the program prints alone.
+pub fn traced() -> bool { std::env::var_os("AXIOM_TRACE").is_some_and(|v| v != "calls") }
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(path) = args.first() else { die("Which Windows program should run?") };

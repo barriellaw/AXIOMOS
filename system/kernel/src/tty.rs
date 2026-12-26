@@ -121,7 +121,7 @@ impl core::fmt::Write for Log {
         for b in s.bytes() { ring[*end % RING_SIZE] = b; *end += 1; }
         let before = core::mem::replace(SENT.get(), SENT.get().saturating_add(s.len()));
         if before < SENT_MAX || *crate::SCRIPTED.get() { for b in s.bytes() { serial(b) } }
-        if before < SENT_MAX && *SENT.get() >= SENT_MAX && !*crate::SCRIPTED.get() { for b in b"\n[axiom] this log is full; dmesg inside AXIOM shows what comes after\n" { serial(*b) } }
+        if before < SENT_MAX && *SENT.get() >= SENT_MAX && !*crate::SCRIPTED.get() { for b in b"\n[axiom] this log is full; busybox dmesg inside AXIOM shows what comes after\n" { serial(*b) } }
         Ok(())
     }
 }

@@ -17,6 +17,7 @@ that "almost runs" usually names what to add.
    any buffer you still hold with `mem::still`. A new kind of open file needs its own arms in
    `Open::readable`, `writable` and `arrivals`, or epoll programs waiting for it will hang.
    If the kernel keeps something for a program, however small, limit how much and ask `mem::tight` first.
+   An arm that answers yes without doing what was asked calls `pretend`, so that it shows in the report. Prefer an error.
 4. Return errors as positive Linux numbers in `Err`. (`sys::explain` puts the errors of
    starting a program into words; extend it only for those.)
 5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that

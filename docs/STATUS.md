@@ -5,8 +5,8 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 62 passed, 2 ignored (`attack` and `ask`, which run inside
-AXIOM), on a host with KVM. GitHub's runner passed the same 62 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 63 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
+AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -108,6 +108,14 @@ AXIOM), on a host with KVM. GitHub's runner passed the same 62 on 2026-12-26 (`a
 - Limits: files must still fit in memory. A changed file is saved whole. Two names for one file
   come back as two files. A start-up file that was changed or deleted stays so after a rebuild.
 
+**Seeing what a program asks for**
+
+- `export AXIOM_TRACE=calls` writes every system call of a program and its children to the kernel's log.
+  Ran traced: the test program `traced`, BusyBox `touch` and `dd`, and a Windows sample.
+- `dmesg` (BusyBox) prints the kernel's log inside AXIOM.
+- The messages of the last window are in `target/axiom-last.log`, and `cargo run` names the functions after a
+  crash. Tried by hand with a crash made on purpose, with no screen, and with a log that was already full.
+
 **From an ISO file**
 
 - AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
@@ -130,6 +138,13 @@ packages, Windows scripts.
   Specs 23 and 28.
 - Calls that say yes and do nothing: punching a hole with `fallocate`, `flock`, `fcntl` locks (spec
   23) and `setrlimit` (spec 24). `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
+- Found by the new list in `target/axiom-missing.txt`, and in no spec that says when to fix them: 273 (`set_robust_list`),
+  which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told. By reading the
+  code, the same goes for 203 (`sched_setaffinity`), harmless with one processor, 221 (`fadvise64`), which is only
+  advice, and 115 (`getgroups`), which answers "none".
+- **Not explained:** on 2026-12-26 `attack` failed once: `socketpair` answered an error where it should work, and AXIOM
+  was still running at the 50-second limit. It passed in more than 40 other runs of the same day, 20 of them short of
+  processor time. The error's number wasn't kept; the test prints it now.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all
@@ -175,7 +190,7 @@ Two small parts stop files from being lost and come before all of them: `docs/sp
 `docs/specs/28-files-and-notes.md`.
 `docs/ROADMAP.md` gives the full list of 62 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last), 06 (networking) and 21 (testing and diagnosis) are built. The other 56 are not. Parts 37 to 62 are
+(files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built. The other 55 are not. Parts 37 to 62 are
 what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

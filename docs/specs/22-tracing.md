@@ -1,6 +1,7 @@
 # 22. Call tracing, and a log that is kept
 
-**Status:** Not built.
+**Status:** Built 2026-12-26: the kept log (`82eb0f2`), untrue answers (`5fb6fc8`), `dmesg` (`5143937`), tracing
+(`911cfe7`). What turned out differently is at the end.
 **Needs first:** nothing.
 **Needed by:** nothing strictly. It makes 23, 24, 32 and 34 much quicker to get right.
 
@@ -145,9 +146,33 @@ followed by `symbol::explain` of the log, as `script` prints it today.
 
 ## Open questions
 
-- **Should trace lines show times?** Default: no. Runs could then be compared line by line.
-- **Does writing 20,000 lines to the serial line slow a test past its limit?** Not measured.
-  Default: keep the cap; lower it if a run takes over 10 seconds.
+- **Should trace lines show times?** No, so that runs can be compared line by line.
+- **Does writing 20,000 lines to the serial line slow a test past its limit?** No. BusyBox `dd` making
+  30,000 calls took 7.8 seconds traced, up to the cap, and 0.6 without (one run each, with KVM, start
+  included). Without KVM it wasn't measured.
+
+## What turned out differently
+
+- **The log to this computer stops at 16 MB** when there is a window. It is always a real file now, and a
+  program that asks for an unknown call without end would fill the disk. A panic is written however full it
+  is, and `dmesg` still has the newest lines. Scripts have no such limit.
+- **Untrue answers have a list of their own**, 256 long, so that `set_robust_list` (273), which nearly every
+  program calls, can't crowd out refusals.
+- **302 counts only when a program sets a limit**, and 285 only for modes other than 0 and 1. Reading a limit is honest.
+- **More calls show a path**: 76, 92, 94, 132, 133, 137 and 235 as their first argument, 322 as its second.
+- **15 (`rt_sigreturn`) also shows `= ?`**, as does a successful 322. Nobody is left to get the answer.
+- **`winrun` prints nothing of its own for `calls`.** Its lines go to the program's error output, which tracing must
+  not change. `AXIOM_TRACE=1` is as before.
+- **Names in the log have no control characters** and at most 64 letters, and only a line that begins with
+  `[axiom] KERNEL PANIC: ` counts as a crash. A program chooses its own name and paths.
+- **The length for `syslog` is 32 bits**, as on Linux, so `1 << 40` is 0 and gets the answer 0.
+- **After `--cd`** the message about a crash comes without function names: the disc may hold another kernel.
+- The tests are in `calls_can_be_traced`, `everyday_linux_programs_agree_with_this_computer` (for `dmesg`, because
+  BusyBox is there) and `attack`.
+
+Limits: a call that is still waiting has no line until it returns. In a script, trace lines share the serial line
+with what programs print, so one can start in the middle of a program's line. Two AXIOMs with windows write to the
+same `target/axiom-last.log`.
 
 ## Documents to write from
 

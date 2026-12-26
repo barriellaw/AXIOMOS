@@ -4,7 +4,7 @@ What AXIOM does not have yet, why each gap matters, and the order to close them.
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
 from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Every item here is **not built**, except
-01, 02, 03, 05 and 21, which are kept in the table because other specs refer to them.
+01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
@@ -41,7 +41,6 @@ from one.
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
 | **Some file calls say yes and don't do it; one destroys a file** | `sys::call`: `renameat2` honours only flag 1, `fallocate` ignores its mode, locks always succeed, 280 is missing. Spec 23 has the table of what was run |
 | **Notes closes without asking, and changes a file it saves** | `Desk::close`, `Desk::act` and `Desk::save` in `desktop.rs`. Run by hand; spec 28 |
-| Nobody can see which calls a Linux program makes, or read the kernel's messages inside AXIOM | `AXIOM_TRACE` is read only in `winrun`. System call 103 is unknown |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
 | AXIOM's shell has no loops, conditions, `name=value` or `$( )` | `split` and `builtin` in `shell.rs` |
 | `fork` copies all memory; running out of memory is blamed on the program | `Space::fork`, `Space::fault`, `task::fault` |
@@ -75,9 +74,8 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 21 testing   (built)
+20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 21 testing, 22 tracing   (built)
 
-22 tracing ─ ─► makes 23, 24, 32 and 34 easier
 23 file calls ──► 32 Windows sharing ◄── 03
 24 job control ──► 25 shell scripts, stage 4
 26 shared pages ◄── 03 (stage 3)        27 disk on demand ◄── 01
@@ -127,7 +125,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 19 | [Packages and AppImages](specs/19-packages.md) | none | medium | "The program inside may still work" is something AXIOM can check itself |
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
-| 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | Shows in minutes what takes an hour to guess; finds the next false "yes" |
+| 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
 | 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | **Loses data today** |
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none; 04 for full use | medium | Control+Z does nothing; limits are ignored |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none; 24 for `fg` and `bg` | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
@@ -145,7 +143,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 
 ### Gate 1: a techie can use it every day
 
-It also needs 04, 06, 07, 10, 19, 22 to 28 and 30 from the table above.
+It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
@@ -188,9 +186,9 @@ It also needs 14, 20 and 35.
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56 | very large | A company can't set up 500 computers by hand |
 | 62 | [Releases a company can rely on](specs/62-releases.md) | 53, 56 | medium | No promise exists about support, flaws or what is inside |
 
-Suggested order, if one agent works alone: 22, 23 and stage 1 of 28 first, because they are cheap and
-23 and 28 stop files from being lost. Then 06. Spec 26 changes the same functions in
-`mem.rs` as stage 3 of 03 did; read both before building it. Then 07, 30, 19 and 27, and stage 1 of
+Suggested order, if one agent works alone: 23 and stage 1 of 28 first, because they are cheap and
+stop files from being lost. Spec 26 changes the same functions in
+`mem.rs` as stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of
 37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## Decisions that shape several specs

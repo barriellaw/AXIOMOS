@@ -105,6 +105,9 @@ cargo run -- --iso axiom.iso    # write an ISO file and stop; --about FILE descr
 cargo run -- --cd FILE.iso      # start from an ISO file; goes with --script, --log and --data
 ```
 
+Without `--log`, the kernel's messages from the last window are in `target/axiom-last.log`. If the kernel crashed,
+`cargo run` says so and names the functions. That log stops at 16 MB; `busybox dmesg` inside AXIOM has the newest 256 KB.
+
 `axiom-data.img` is in the repository's folder and ignored by git. It is 256 MB long but only takes
 up what is used. Delete it to start over. A script keeps nothing unless `--data` is given, so that
 it does the same every time. One file can be used by one AXIOM at a time; `--no-data` starts a second.
@@ -173,6 +176,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
+| `calls_can_be_traced` | `AXIOM_TRACE=calls` writes a program's calls to the log, wrong paths included, and nothing without it. It runs `traced` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
 | `a_second_disk_keeps_what_is_written` | AXIOM's disk driver, asked for with the `fw_cfg` entry `opt/axiom/disktest`. The test reads the disk's file itself, then starts AXIOM again on it |
 | `files_survive_power_off` | Three starts on one save disk: new, changed, renamed, linked and deleted files, modes, a compact copy, and a file that was made bigger |
@@ -254,12 +258,13 @@ commit someone else's program.
 ### What programs asked for and didn't get
 
 Every test that runs a script adds to `target/axiom-missing.txt`: system calls AXIOM doesn't
-know, system calls it knows and refuses, and Windows functions it lacks, each with the programs
+know, system calls it knows and refuses, system calls it says yes to without doing them, and Windows functions it lacks, each with the programs
 that asked. It is a list of things to build. It never fails a test, and many programs manage
 without: nearly every Linux program asks for 334 (`rseq`), for example.
 
-- The kernel prints refused calls (`<program> was refused system call <n>`) when a script
-  ends, each once and at most 256.
+- The kernel prints refused calls (`<program> was refused system call <n>`) and untrue answers
+  (`<program> was told yes to system call <n>, which does nothing`) when a script ends, each once and at
+  most 256 of each.
 - Each test's part is kept in `target/axiom-missing/<test>` until that test runs again. Delete
   the folder to start afresh.
 - A translator that prints `[<what>, not there]` on a line of its own gets into the report
@@ -271,6 +276,10 @@ without: nearly every Linux program asks for 334 (`rseq`), for example.
   with `[axiom]`.
 - `AXIOM didn't finish`: it hung or did not power off. Rerun that one test with
   `cargo test --test axiom <name> -- --nocapture`.
+- A Linux program does something else than on Linux: put `export AXIOM_TRACE=calls` before it in the script. Each
+  call is a line, `[trace] cat(5) 257(0xffffffffffffff9c, "/etc/passwd", 0x0, 0x0) = 3`, with an error as a
+  negative number. A script gets at most 20,000 of them, and `= ?` means that the call never came back. The names of
+  the numbers are in `tests/common/calls.txt`.
 - `AXIOM didn't start`: the loader or early kernel failed; the serial text is printed.
 - `KERNEL PANIC` in the output: in script mode the kernel powers off straight after logging
   it, so the message is the last thing printed. Below it the kernel logs `called from:` and

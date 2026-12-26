@@ -64,4 +64,4 @@ If this computer has BusyBox, a copy of it goes onto AXIOM's disk for the usual 
 cargo test
 ```
 
-This starts AXIOM in the background, runs programs of each kind inside it and compares the results. If a Windows program won't start, run it from the terminal after `export AXIOM_TRACE=1` to see which functions it asked for. `cargo run -- --disk axiom.img` only writes the disk image.
+This starts AXIOM in the background, runs programs of each kind inside it and compares the results. If a Windows program won't start, run it from the terminal after `export AXIOM_TRACE=1` to see which functions it asked for. For a Linux program, `export AXIOM_TRACE=calls` and then `busybox dmesg` show every request it made and the answer. `cargo run -- --disk axiom.img` only writes the disk image.

@@ -178,8 +178,11 @@ One line each. `docs/EXTENDING.md` has the steps.
   something and read the log; `--log` shows it beside the window.
 - A kernel panic logs `called from:` with addresses. The tests and `--script` print the
   function names below it; `--where` names a single address.
+- `export AXIOM_TRACE=calls` in AXIOM's terminal, or in a script, logs every system call of the programs started
+  after it, with its answer. `busybox dmesg` shows the log inside AXIOM.
+- `target/axiom-last.log` has what the kernel said in the last window, unless `--log` was given.
 - `target/axiom-missing.txt`, rebuilt by `cargo test`, lists every system call and Windows
-  function a program asked for and did not get.
+  function a program asked for and did not get, and the calls AXIOM says yes to without doing them.
 - A Linux program that needs a system call AXIOM lacks gets error 38, and the kernel logs
   `[axiom] <program> asked for unknown system call <number>`.
 - A Windows program that imports a function AXIOM lacks still starts. If it calls that

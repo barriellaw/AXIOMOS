@@ -6,7 +6,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 ## Verified on 2026-12-26
 
 `cargo test` with `AXIOM_NO_SKIP=1`: 38 passed, 2 ignored (`attack` and `ask`, which run inside
-AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
+AXIOM), on a host with KVM. GitHub's runner last passed before local sockets were built. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run

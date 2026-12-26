@@ -660,7 +660,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         24 => { task::yield_now(false); 0 }
         25 => mremap(a[0], a[1], a[2], a[3])?,
-        26 | 28 => { if n == 28 && a[2] == 4 { let e = a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP); t.space().borrow_mut().discard(mem::down(a[0]), e); } 0 }
+        // Bytes of a shared file are in the file at once. Asked to wait until they are on the disk (4), nothing does.
+        26 | 28 => { if n == 26 && a[2] & 4 != 0 { pretend(p, n); } if n == 28 && a[2] == 4 { let e = a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP); t.space().borrow_mut().discard(mem::down(a[0]), e); } 0 }
         32 => add_fd(file(a[0])?, false, 0)?,
         33 | 292 => {
             let o = file(a[0])?;

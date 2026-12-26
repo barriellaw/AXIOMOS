@@ -141,10 +141,13 @@ packages, Windows scripts.
 - Found by the new list in `target/axiom-missing.txt`, and in no spec that says when to fix them: 273 (`set_robust_list`),
   which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told. By reading the
   code, the same goes for 203 (`sched_setaffinity`), harmless with one processor, 221 (`fadvise64`), which is only
-  advice, and 115 (`getgroups`), which answers "none".
+  advice, and 115 (`getgroups`), which answers "none". 26 (`msync`) asked to wait for the disk says yes and doesn't;
+  `fsync` does.
 - **Not explained:** on 2026-12-26 `attack` failed once: `socketpair` answered an error where it should work, and AXIOM
   was still running at the 50-second limit. It passed in more than 40 other runs of the same day, 20 of them short of
-  processor time. The error's number wasn't kept; the test prints it now.
+  processor time. The task number, 8212 of about 8,256, puts it in a child process of the last part, which checks that
+  all memory comes back. A child that fails there never ends, hence the wait. Error 105 (little memory) or 24 (too many
+  open files) would fit; the number wasn't kept. The test prints it now.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all

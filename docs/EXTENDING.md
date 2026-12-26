@@ -23,7 +23,7 @@ that "almost runs" usually names what to add.
 5. If the call takes an address or a size, add a step to `attack` in `tests/axiom.rs` that
    passes a kernel address and a wrapping size.
 6. If Linux's behaviour has fine points, add lines to a test program that runs on both systems:
-   `waits.rs` for waiting, `locals.rs` for sockets, pipes and shared memory, `nets.rs` for Internet
+   `waits.rs` for waiting, `files.rs` for files and folders, `locals.rs` for sockets, pipes and shared memory, `nets.rs` for Internet
    sockets. Names in it have to be
    different each time it runs, as it may run more than once at a time.
 

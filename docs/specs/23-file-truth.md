@@ -1,6 +1,16 @@
 # 23. File calls that tell the truth
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-26: `renameat2`, `fallocate`, `getdents`. Stages 2 to 4 aren't.
+Also fixed with it, because they lose or damage files the same way:
+
+- A folder moved into itself through a link was gone, with everything in it. Now error 22.
+- `fallocate` and `ftruncate` changed files that were opened only for reading. Now errors 9 and 22.
+- A mapped file moved to `/proc` lost its pages to other programs. `/proc` can't be moved, replaced or removed now
+  (error 16), and nothing can be moved into or out of it (18).
+
+Two answers differ from Linux on purpose: collapsing a range is always 95 (ext4 says 22 for an unaligned size), and
+`renameat2` with flag 4 is always 22. A name longer than 255 bytes is still accepted, which Linux refuses with 36.
+
 **Needs first:** nothing.
 **Needed by:** 32 (Windows file locks use the ones made here).
 

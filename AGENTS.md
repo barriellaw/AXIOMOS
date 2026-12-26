@@ -31,7 +31,7 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `locals` and `nets`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `files`, `locals` and `nets`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
@@ -117,6 +117,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.
 - Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
   lines. A program only tests need goes in with `inside`'s extra files.
+- `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's
+  pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list, and let go
   of a whole folder with `fs::scrap`.
 - The layout in `save/format.rs` is on people's disks. Raise its version before changing it.

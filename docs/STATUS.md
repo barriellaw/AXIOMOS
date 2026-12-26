@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 63 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 65 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
 AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -26,6 +26,9 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 
 **Waiting for many things**
 
+- Swapping two files, clearing pieces of a file, and listing a folder while deleting from it. A test program, `files`,
+  prints the same on this computer and inside AXIOM. BusyBox `rm -r` removed a folder of 10,000 files in one go, and
+  this computer's own `fallocate` program (util-linux) punched a hole and cleared a range with the same result as here.
 - epoll, timerfd, signalfd, `alarm` and `setitimer`. A test program, `waits`, prints the same on this
   computer's Linux and inside AXIOM, with and without KVM.
 - By outside programs: perl and `timeout` use `alarm`, `gh` and `node` use epoll, and `rclone` watches
@@ -129,14 +132,10 @@ packages, Windows scripts.
 
 - Files are worked on in memory: the loader reads the start-up disk once, and saved files are
   read whole at every start.
-- Reading a folder while deleting from it can miss names (`getdents` in `sys.rs` counts places in a
-  list that shrinks). `rm -r` on a folder of 10,000 files left some behind and had to be repeated.
-  A program that deleted 3000 files as it listed them left 1022.
-- **Two ways to lose a file's contents.** `renameat2` asked to swap two files replaces the second and
-  loses what it held. Notes closes, and AXIOM turns off, without a word about text that isn't saved;
-  and Notes changes tabs, line ends, letters that aren't UTF-8 and the file's mode when it saves.
-  Specs 23 and 28.
-- Calls that say yes and do nothing: punching a hole with `fallocate`, `flock`, `fcntl` locks (spec
+- **A way to lose what you wrote.** Notes closes, and AXIOM turns off, without a word about text that isn't saved;
+  and Notes changes tabs, line ends, letters that aren't UTF-8 and the file's mode when it saves. Spec 28.
+- Names longer than 255 bytes are accepted. Linux refuses them with error 36.
+- Calls that say yes and do nothing: `flock`, `fcntl` locks (spec
   23) and `setrlimit` (spec 24). `utimensat` (280) is missing, so `touch` fails. Links always count as 1. Spec 23.
 - Found by the new list in `target/axiom-missing.txt`, and in no spec that says when to fix them: 273 (`set_robust_list`),
   which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told. By reading the
@@ -189,8 +188,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 4. Sound. `docs/specs/10-sound.md`
 
-Two small parts stop files from being lost and come before all of them: `docs/specs/23-file-truth.md` and stage 1 of
-`docs/specs/28-files-and-notes.md`.
+A small part stops text from being lost and comes before all of them: stage 1 of `docs/specs/28-files-and-notes.md`.
+After it, stages 2 to 4 of `docs/specs/23-file-truth.md`; its stage 1 is built.
 `docs/ROADMAP.md` gives the full list of 62 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis) and 22 (call tracing) are built. The other 55 are not. Parts 37 to 62 are

@@ -1,0 +1,152 @@
+# 51. Apps that ask before they reach
+
+**Status:** Not built.
+**Needs first:** 46, stages 1 and 4; 50.
+**Needed by:** 56, 60, 61.
+
+## Why
+
+Any program a person starts can read every file they have, look at every window, and send it all
+away. Accounts (50) keep people apart, not a person from a bad program. `AGENTS.md` says "safe for
+trusted programs only", and people download programs they shouldn't trust. This spec is what would
+let that sentence go.
+
+## In scope
+
+- For each app: what it may reach, asked when it first tries, remembered, and easy to take back.
+- The same for Linux, Windows and DOS programs.
+- Defences against what one program can learn from the processor about another.
+
+## Out of scope
+
+- Deciding whether an app is good: 56. Company rules: 61. Mistakes in the kernel itself: 20, which
+  must be finished before the claim is made.
+- Programs' own sandboxes: 46.
+
+## Design
+
+**Ask at the moment of use, in words about the thing.** A list of permissions at installing was
+turned down: people press yes. An app that opens a file through the system's file box needs no
+question at all: choosing the file is the answer.
+
+**The kernel holds the rule, not the program.** An app is a set of programs started from one
+place. Each `Proc` carries its app's number, children inherit it, and nothing can change it. The
+checks sit beside 50's in the same few functions.
+
+**An unmodified program must not break.** An answer of "no" looks like something it already
+handles: a missing file, no network, no camera.
+
+## Where it goes
+
+| File | Change |
+|---|---|
+| `system/kernel/src/allow.rs` | **new**. Apps, their permissions, the question, the last uses |
+| `system/kernel/src/fs.rs` | `may` (50) asks `allow` too; an app's own home folder |
+| `system/kernel/src/sock.rs`, `system/kernel/src/net/` | Which app is at which end |
+| `system/kernel/src/desktop.rs` | The questions; the page in Settings |
+| `system/kernel/src/sys.rs` | `0xA015` `ALLOW` |
+| `system/kernel/src/arch.rs`, `task.rs` | Stage 5 |
+| `system/samples/` | A hostile program for the tests |
+
+## Contracts
+
+### The permissions
+
+| Name | Without it | The question |
+|---|---|---|
+| `files` | The app sees its own folder, and files picked for it | `<app> wants to open your files in <folder>.` |
+| `network` | No connection leaves | Asked only of apps from outside the store |
+| `local-network` | Computers and printers nearby can't be reached | `<app> wants to find devices on your network.` |
+| `camera`, `microphone` | None is there | `<app> wants to use the camera.` |
+| `screen` | A picture of the app's own windows only | `<app> wants to record your screen.` The person picks which window |
+| `input` | Keys only while its window is in front | `<app> wants to see everything you type.` In red |
+| `bluetooth`, `usb`, `printer` | None is there | `<app> wants to use <device>.` |
+| `location` | Error | `<app> wants to know where you are.` |
+| `notices` | Its notices go to the list, silently | `<app> wants to show you notices.` |
+| `background` | Stopped a minute after its last window closes | `<app> wants to keep running after you close it.` |
+| `start-up` | Not started by itself | `<app> wants to start when you sign in.` |
+| `assist` | Can't read or press other apps' controls | `<app> wants to read and control other apps.` In red |
+| `admin` | See 50 | 50's window, each time |
+
+- Buttons: `Allow`, `Only this time`, `Don't allow`. Escape and closing mean `Don't allow`. No
+  button is chosen beforehand, and none works in the first half second, so that a press meant for
+  something else doesn't answer.
+- Asked twice at most; after two times no, only Settings changes it. At most one question at a
+  time; a program that is refused 100 times a second is just refused.
+- Settings shows for each app what it may do and when it last did. Permissions not used for 90
+  days are taken back, with a line in the notices.
+
+### What an app is
+
+From the store: its name in the list (56). Otherwise the file that was started, with its SHA-256;
+a changed file is a new app, and says so. The terminal is an app with everything of the person's,
+and programs started in it by typing belong to it; `ask <program>` starts one as an app of its
+own.
+
+### Files
+
+- An app's home folder is `/home/<person>/.apps/<app>/`, shown to it as `$HOME`. Folders such as
+  Documents appear in it and are asked for on first use.
+- A file chosen in the box (`PICK_FILE`, spec 13) or dropped on the app's window is given to that
+  app, that one file, until it closes; `recent files` keep working for 30 days.
+- X11 programs use the box through the "desktop portal" on D-Bus, which GTK, Qt and Chromium
+  programs know.
+- Never given by `files`, whatever is answered: `/etc/accounts`, other apps' folders, the keeper's
+  store (49), Brave's passwords, `~/.ssh`. Each needs its own yes, by name.
+
+### Windows, copying, D-Bus
+
+- An X11 program can't read another program's window, send it keys, or hear its keys. Spec 07's
+  server gives each app its own view of the window tree.
+- Reading the clipboard without a key press by the person: refused, and shown once as a small
+  line.
+- D-Bus: each app talks to the services named in its recipe.
+
+### `ALLOW(op, buf, len)` (`0xA015`)
+
+0 what may I do, as lines `name=yes|no|ask`. 1 ask for a name now. 2 list all apps, 3 change one:
+only for Settings, which is known by its place on the checked system disk (52).
+
+## Stages
+
+1. **The app's number and `files`,** for programs from outside the store. The hostile program
+   can't read Documents.
+2. **Questions, Settings.**
+3. **Network, camera, microphone, screen, input,** and X11's walls.
+4. **The portal:** boxes, open a link, take a screenshot, for unmodified programs.
+5. **The processor's leaks:** separate page tables for kernel and programs where the processor
+   needs it; clearing its guesses between apps; two apps never at once on one core; clocks no
+   finer than 1 microsecond for apps without a window in front. Measure the cost of each.
+6. **Outside people try to break it,** paid for finding ways through. Then, and only if 20 is
+   finished, change the sentence in `AGENTS.md`.
+
+## Done when
+
+- A program made to steal gets nothing, tried by someone who didn't write this.
+- Brave, the ArtCraft launcher with two Craft apps, LibreOffice and Notepad do a day's work with
+  at most three questions each.
+- Five beginners, shown the questions, can say in their own words what each would allow.
+
+## Tests
+
+- `thief`: a program for each line of the table that tries every way we know: links, `/proc`,
+  `ptrace`, another program's socket, `LD_PRELOAD` for a trusted one, changing its own file, a
+  window over the question, keys sent to it.
+- The same through `winrun` and `dosrun`.
+- `attack`: `ALLOW` with bad addresses, and 2 and 3 from an app.
+- Tests that use today's freedom get the permissions by name in their set-up, not by a switch that
+  turns the checks off.
+
+## Open questions
+
+- Ask about `network` at all? Default: no for store apps, which declare it on their page; yes for
+  others.
+- Old programs that write beside themselves? Default: an app's own folder looks writable; changes
+  go to its home (layers, spec 47).
+
+## Documents to write from
+
+- The XDG Desktop Portal interfaces, flatpak.github.io.
+- Intel's published guidance on side channels (L1TF, MDS, Spectre variants) for 11th generation
+  processors.
+- Felt and others, "Android Permissions: User Attention, Comprehension, and Behavior" (2012).

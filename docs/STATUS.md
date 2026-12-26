@@ -5,15 +5,17 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test`: 6 passed, 1 ignored (`attack`, which runs inside AXIOM), none skipped, on a host
-with KVM.
+`cargo test` with `AXIOM_NO_SKIP=1`: 20 passed, 2 ignored (`attack` and `ask`, which run inside
+AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
+`dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
 
 **Linux, 64-bit, terminal**
 
 - Ran: bash, perl, bc, jq, ripgrep, BusyBox (sh, seq, sort, gzip, md5sum, sha256sum, awk).
-- bash, perl and BusyBox are compared with this computer's output on every test run.
+- bash, perl, BusyBox, bc, jq and ripgrep are compared with this computer's output on every test
+  run.
 - Did not run: python3. The disk gets a program's shared libraries but not its other support
   files, such as Python's standard library.
 
@@ -66,7 +68,7 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 Several of these stand on parts that do not exist yet (devices, sockets, epoll).
 `docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
-off and why. None of them is built.
+off and why. Part 21, testing and diagnosis, is built. The other 20 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

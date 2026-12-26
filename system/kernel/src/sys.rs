@@ -747,7 +747,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
 static DECLINED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
 fn decline(name: &str, n: u64) {
     let d = DECLINED.get();
-    if d.len() < 256 && !d.iter().any(|(a, b)| a == name && *b == n) { d.push((name.into(), n)); }
+    if !*crate::SCRIPTED.get() || d.len() >= 256 { return; }
+    // A program chooses its own name, so the length has to be limited too.
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    if !d.iter().any(|(a, b)| *a == name && *b == n) { d.push((name, n)); }
 }
 pub fn log_declined() { for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); } }
 impl mem::Space {

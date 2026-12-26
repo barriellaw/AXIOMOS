@@ -1,7 +1,8 @@
 # Roadmap
 
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
-2026-12-26 from the code as it was at commit `7710354`. Every item here is **not built**.
+2026-12-26 from the code as it was at commit `7710354`. Every item here is **not built**, except
+21, which is kept in the table because other specs refer to it.
 `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
@@ -39,7 +40,6 @@ from one.
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
 | Windows scripts, WebAssembly, installer packages and AppImages are refused | `exec::identify` |
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
-| No program corpus, no kernel log on `cargo run`, no CI | `tests/axiom.rs` has six tests. `src/main.rs` takes one flag |
 
 ## Build order
 
@@ -53,7 +53,7 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   21 testing and diagnosis   (alone; do 21 early, it helps every other item)
+20 security review   (alone)        21 testing and diagnosis   (built)
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -78,9 +78,9 @@ from one.
 | 18 | [WebAssembly](specs/18-webassembly.md) | none | medium | A whole kind of program for one self-contained translator |
 | 19 | [Packages and AppImages](specs/19-packages.md) | none | medium | "The program inside may still work" is something AXIOM can check itself |
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
-| 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | Makes every other item cheaper to build and check |
+| 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 
-Suggested first five, if one agent works alone: 21, 01, 05, 02, 03.
+Suggested next four, if one agent works alone: 01, 05, 02, 03.
 
 ## Decisions that shape several specs
 

@@ -1,6 +1,7 @@
 # 21. Testing and diagnosis
 
-**Status:** Not built.
+**Status:** Built. Stage 1 `d740000`, stage 2 `5981174`, stage 3 `a4caf34`, stage 4 `64cfcef`,
+stage 5 `b65eb93`. `docs/BUILD_AND_TEST.md` describes how to use it.
 **Needs first:** nothing. Build it early: every other spec leans on it.
 
 ## Why

@@ -62,7 +62,7 @@ pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
-    fs::put("/home/welcome.txt", b"Welcome to AXIOM.\n\nThis system runs programs made for different systems side by side.\n\n- Open Programs on the desktop to see what's on this disk.\n- Open Terminal to type commands: try  help\n- To add your own programs, put them in the project's\n  programs folder and build AXIOM again.\n\nYour files are kept when AXIOM is turned off from its menu.\n".to_vec());
+    fs::put("/home/welcome.txt", b"Welcome to AXIOM.\n\nThis system runs programs made for different systems side by side.\n\n- Open Programs on the desktop to see what's on this disk.\n- Open Terminal to type commands: try  help\n- To add your own programs, put them in the project's\n  programs folder and build AXIOM again.\n\nTurn AXIOM off from its menu to keep your files. It says so if they can't be kept.\n".to_vec());
 }
 pub fn welcome() {
     desk().queue.push(Do::Files("/programs".into()));

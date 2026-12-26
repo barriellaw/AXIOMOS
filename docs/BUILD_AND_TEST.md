@@ -130,6 +130,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_damaged_save_disk_is_survived` | Cut short, bytes flipped, random bytes, harmful paths, folders 2,000 deep |
 | `a_full_save_disk_is_explained` | Full: said once, `fsync` fails, and it goes on after a file is deleted |
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
+| `turning_off_waits_when_something_cannot_be_saved` | Turning off with a full save disk: AXIOM stays on to say so, and turns off the second time |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:

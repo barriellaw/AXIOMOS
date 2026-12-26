@@ -105,7 +105,8 @@ impl Save {
         let new = |was: &Tree| -> Vec<&(String, NodeRef)> { all.iter().filter(|(p, n)| was.get(p) != Some(&state(n))).collect() };
         let sectors = |old: &[&String], new: &[&(String, NodeRef)]| old.iter().map(|p| size(p.len() as u64, 0)).sum::<u64>() + new.iter().map(|(p, n)| size(p.len() as u64, n.len())).sum::<u64>() + 1;
         let (mut old, mut fresh) = (gone(&self.last, &now), new(&self.last));
-        if old.is_empty() && fresh.is_empty() { return Ok(()); }
+        // Nothing is waiting to be saved, so the next time the disk is full is news again.
+        if old.is_empty() && fresh.is_empty() { (self.full, self.told) = (false, false); return Ok(()); }
         let mut log = self.log;
         let compact = sectors(&old, &fresh) > log.room();
         if compact {
@@ -130,7 +131,7 @@ impl Save {
             Ok(end)
         })();
         match written {
-            Ok(end) => { if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full) = (end, now, false); Ok(()) }
+            Ok(end) => { if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full, self.told) = (end, now, false, false); Ok(()) }
             Err(_) => { self.stop(5, FAILED); Err(5) }
         }
     }

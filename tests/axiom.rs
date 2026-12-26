@@ -1,5 +1,5 @@
 //! Starts AXIOM in a virtual computer, without a window, and uses it.
-use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
+use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
 mod common;
 use common::*;
@@ -226,17 +226,15 @@ fn what_a_program_misses_is_written_down() {
 }
 
 /// Uses the desktop with the mouse: opens a Windows program, draws in it, turns AXIOM off.
-#[test]
-fn the_desktop_can_be_used_with_a_mouse() {
-    if !ready() { return; }
-    let (disk, sock, shot, out) = (temp("desk.img"), temp("desk.sock"), temp("desk.ppm"), temp("desk.txt"));
-    // Only the built-in programs, so that everything is where this test expects it.
+/// AXIOM's desktop with only the built-in programs, so that everything is where a test expects it.
+/// Without a save disk a message about that would cover the windows the tests click.
+struct Desk { c: Child, r: Remote, out: PathBuf, files: Vec<PathBuf> }
+fn desk(name: &str, data: &Path) -> Desk {
+    let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    // Without a save disk a message about that would cover the windows this test clicks.
-    let data = save_disk("desk", 1024);
-    let c = axiom_host::computer_with(&disk, Some(&data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
@@ -245,31 +243,66 @@ fn the_desktop_can_be_used_with_a_mouse() {
     while !fs::read_to_string(&out).unwrap_or_default().contains("kernel ready") { r.wait("starting"); }
     // The blue menu button in the corner.
     while r.colour(14, 776)[2] < 200 { r.wait("the desktop"); }
-    r.click(380, 210, 2); // clicker.exe, the first in the list
-    while r.colour(600, 440) != [255; 3] { r.wait("the Windows program's window"); }
-    r.click(600, 440, 1);
-    while r.colour(606, 432) == [255; 3] { r.wait("a dot where the mouse clicked"); }
-    // Terminal is the first line of the menu, and turning off is the last.
-    r.click(58, 776, 1);
-    std::thread::sleep(Duration::from_millis(200));
-    r.click(75, 720 - 32 * 12, 1);
-    std::thread::sleep(Duration::from_millis(1000));
-    for k in ["e", "c", "h", "o", "spc", "k", "e", "p", "t", "shift+dot", "n", "e", "w", "ret"] {
-        let (shift, k) = k.split_once('+').map_or((false, k), |(_, k)| (true, k));
-        let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
-        if shift { r.events(&key("shift", true)); }
-        r.events(&key(k, true));
-        r.events(&key(k, false));
-        if shift { r.events(&key("shift", false)); }
+    Desk { c, r, out: out.clone(), files: vec![disk, sock, shot, out] }
+}
+impl Desk {
+    /// Clicks a line of the menu, counted from the bottom: 0 turns off, 12 is Terminal.
+    fn menu(&mut self, line: u32) {
+        self.r.click(58, 776, 1);
+        std::thread::sleep(Duration::from_millis(200));
+        self.r.click(75, 720 - 32 * line, 1);
     }
-    r.click(58, 776, 1);
-    std::thread::sleep(Duration::from_millis(200));
-    r.click(75, 720, 1);
-    finish(c, "turning off from the menu", limit(), &out);
-    let t = fs::read_to_string(&out).unwrap_or_default();
-    assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
+    /// Opens Terminal and types a line in it. The keys have QEMU's names.
+    fn terminal(&mut self, keys: &str) {
+        self.menu(12);
+        std::thread::sleep(Duration::from_millis(1000));
+        for k in keys.split(' ').chain(["ret"]) {
+            let (shift, k) = k.split_once('+').map_or((false, k), |(_, k)| (true, k));
+            let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
+            if shift { self.r.events(&key("shift", true)); }
+            self.r.events(&key(k, true));
+            self.r.events(&key(k, false));
+            if shift { self.r.events(&key("shift", false)); }
+        }
+    }
+    fn off(self, what: &str) {
+        finish(self.c, what, limit(), &self.out);
+        let t = fs::read_to_string(&self.out).unwrap_or_default();
+        assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
+        for f in self.files { let _ = fs::remove_file(f); }
+    }
+}
+
+#[test]
+fn the_desktop_can_be_used_with_a_mouse() {
+    if !ready() { return; }
+    let data = save_disk("desk", 1024);
+    let mut d = desk("desk", &data);
+    d.r.click(380, 210, 2); // clicker.exe, the first in the list
+    while d.r.colour(600, 440) != [255; 3] { d.r.wait("the Windows program's window"); }
+    d.r.click(600, 440, 1);
+    while d.r.colour(606, 432) == [255; 3] { d.r.wait("a dot where the mouse clicked"); }
+    d.terminal("e c h o spc k e p t shift+dot n e w");
+    d.menu(0);
+    d.off("turning off from the menu");
     has(&inside_with("desk2", "cat /home/new\n", &[], Some(&data)), &["\nkept\n"]);
-    for f in [disk, sock, shot, out, data] { let _ = fs::remove_file(f); }
+    let _ = fs::remove_file(data);
+}
+
+/// Turning off when something can't be kept: AXIOM stays on to say so, once.
+#[test]
+fn turning_off_waits_when_something_cannot_be_saved() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("stay", 128);
+    let mut d = desk("stay", &data);
+    d.terminal("c p spc slash b i n slash b u s y b o x spc b");
+    d.menu(0);
+    while !fs::read_to_string(&d.out).unwrap_or_default().contains("the save disk is full") { d.r.wait("the message"); }
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(d.c.try_wait().unwrap().is_none(), "it turned off without waiting");
+    d.menu(0);
+    d.off("turning off the second time");
+    let _ = fs::remove_file(data);
 }
 
 // ---- The save disk ----
@@ -462,10 +495,12 @@ fn a_full_save_disk_is_explained() {
     if !ready() || !tools() { return; }
     let data = save_disk("full", 256); // 124 KB in each half
     let t = inside_with("full1", "busybox sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do seq $i 5000 > /home/some; sync /home/some || echo failed $i; done'\necho before > /home/kept\nsync\n\
-        seq 1 40000 > /home/huge\nsync /home/huge\necho full $?\nsync /home/huge\necho again $?\nrm /home/huge\necho after > /home/kept\nsync /home/kept\necho room $?\n", &[], Some(&data));
-    has(&t, &["save disk: made compact", "full 1", "again 1", "room 0"]);
+        seq 1 40000 > /home/huge\nsync /home/huge\necho full $?\nsync /home/huge\necho again $?\nrm /home/huge\nsync /home/kept\necho emptied $?\n\
+        seq 1 40000 > /home/huge\nsync /home/huge\necho refilled $?\nrm /home/huge\necho after > /home/kept\nsync /home/kept\necho room $?\n", &[], Some(&data));
+    has(&t, &["save disk: made compact", "full 1", "again 1", "emptied 0", "refilled 1", "room 0"]);
     assert!(!t.contains("failed"), "{t}");
-    assert_eq!(t.matches("[axiom] the save disk is full").count(), 1, "{t}");
+    // Once each time it fills up, not once for every try.
+    assert_eq!(t.matches("[axiom] the save disk is full").count(), 2, "{t}");
     let t = inside_with("full2", "cat /home/kept\ntail -n 1 /home/some\nls /home\n", &[], Some(&data));
     has(&t, &["after\n5000\n"]);
     assert!(!t.contains("huge"), "{t}");

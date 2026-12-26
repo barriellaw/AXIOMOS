@@ -15,4 +15,5 @@ What can't run yet
   macOS and Android programs are planned for later.
 
 AXIOM usually says why when it can't run something. A file that you change or delete inside
-AXIOM stays that way, also when a newer one is copied into this folder.
+AXIOM stays that way, also when a newer one is copied into this folder. AXIOM says so at
+the start if it isn't keeping files.

@@ -126,6 +126,22 @@ friends) unless the app needs kernel data, as Monitor does.
 `builtin` in `system/userland/src/bin/shell.rs`. Most are written `"name" if !have("name")`
 so that the BusyBox version wins when it is on the disk. Add the command to `HELP`.
 
+## A driver for a virtio device
+
+`blk.rs` is the example.
+
+1. Write `system/kernel/src/<name>.rs` and call its `init()` from `dev::init`, after `blk::init`.
+2. In `init`, find the device in `pci::all()` (vendor `0x1AF4`; numbers are in
+   `docs/specs/01-devices.md`) and pass it to `virtio::Device::open` with the feature bits you
+   want as a mask. `None` means it can't be used, and the log already says why.
+3. Take queues with `queue(n)`, then call `start()`.
+4. Give the device only pages from `mem::alloc_frame`, and never free them. Copy between those and
+   a program's buffer in the system call, after the usual `mem::user` checks.
+5. A device whose data arrives unasked needs a turn in the main loop. There is no `dev::poll()`
+   yet: add it, called before `task::run_all()`.
+6. Don't call `task::yield_now` while waiting for a device. The comment at the top of `blk.rs`
+   says why.
+
 ## A font change
 
 Glyphs are pen strokes in `GLYPHS` in `system/font/font.rs`. Sizes and weights are set in

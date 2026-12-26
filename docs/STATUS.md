@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 20 passed, 2 ignored (`attack` and `ask`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 21 passed, 2 ignored (`attack` and `ask`, which run inside
 AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -33,13 +33,23 @@ AXIOM), on a host with KVM and on GitHub's runner. The outside-program tests for
 - Ran: AXIOM's own `hello-dos.com` and `colours.com`, and `hello-dos` repacked as an `.exe`.
 - No third-party DOS program has been tried.
 
+**Devices**
+
+- The kernel lists the devices on the PCI bus and reads, writes and flushes virtio disks. A test
+  checks what it wrote from outside, and again after a restart. Tried with and without KVM.
+- Tried once by hand: a disk that fails reads, writes or flushes gives an error; one that stops
+  answering is given up after 10 seconds; one with only the old virtio layout is left alone.
+  AXIOM started each time.
+- Not shown: that a flush survives this computer losing power.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, installer
 packages, Windows scripts.
 
 ## Known gaps
 
-- Files live in memory. The disk is read once at start; nothing is written back.
+- Files live in memory. The loader reads the disk once at start. The kernel can write to a
+  second disk, but nothing saves files there yet.
 - No networking, no sound.
 - Linux programs cannot open windows.
 - One processor. No AVX. No epoll.
@@ -66,9 +76,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
    `docs/specs/09-vc-runtime.md`
 6. Sound. `docs/specs/10-sound.md`
 
-Several of these stand on parts that do not exist yet (devices, sockets, epoll).
+Several of these stand on parts that do not exist yet (sockets, epoll).
 `docs/ROADMAP.md` gives the full list of 21 parts, what each needs first, and what was put
-off and why. Part 21, testing and diagnosis, is built. The other 20 are not.
+off and why. Parts 01 (devices) and 21 (testing and diagnosis) are built. The other
+19 are not.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

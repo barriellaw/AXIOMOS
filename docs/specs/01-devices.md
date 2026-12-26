@@ -1,6 +1,7 @@
 # 01. Devices: finding them, talking to them, and a disk driver
 
-**Status:** Not built.
+**Status:** Built. Stage 1 `2eb341a`, stages 2 and 3 `212d5f4`. Stage 4 (device interrupts) is left until
+a measurement calls for it.
 **Needs first:** nothing.
 **Needed by:** 05 (files that last), 06 (networking), 10 (sound), 11 (shared folder).
 

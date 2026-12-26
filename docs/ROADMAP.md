@@ -2,7 +2,7 @@
 
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
 2026-12-26 from the code as it was at commit `7710354`. Every item here is **not built**, except
-21, which is kept in the table because other specs refer to it.
+01 and 21, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
 Each numbered item has a spec in `docs/specs/`. Read `docs/specs/README.md` before building
@@ -19,9 +19,7 @@ from one.
 
 | Gap | Where it shows |
 |---|---|
-| The kernel cannot talk to any device except the screen, the PS/2 keyboard and mouse, and the serial line | No PCI or virtio code under `system/`. `arch::init` masks both interrupt controllers; `arch::trap` handles only the tick (vector 32) |
-| The kernel cannot read or write a disk | `system/loader/src/main.rs` (`read_dir`) reads every file through the firmware before the kernel starts |
-| Nothing survives power-off | `fs::Data` is `Disk` (the start-up copy) or `Own` (memory). System calls 74, 75, 162 and 306 answer 0 and do nothing. QEMU runs with `-snapshot` |
+| Nothing survives power-off | `fs::Data` is `Disk` (the start-up copy) or `Own` (memory). System calls 74, 75, 162 and 306 answer 0 and do nothing. Nothing uses the disk driver (`blk.rs`) yet, and QEMU runs the start-up disk with `snapshot=on` |
 | No network | `src/lib.rs` passes `-net none`. System calls 41 to 55 answer error 97 or 88 in `sys::call` |
 | No sockets, not even between two programs | Same arms. `fs::Kind` has `File`, `Dir`, `Link`, `Dev` and nothing else |
 | No memory shared between programs | `sys::mmap` answers error 19 for a shared writable file mapping. `Space::fork` copies every page |
@@ -53,12 +51,12 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   13 clipboard   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        21 testing and diagnosis   (built)
+20 security review   (alone)        01 devices, 21 testing and diagnosis   (built)
 ```
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
-| 01 | [Devices](specs/01-devices.md) | none | medium | Four later items cannot start without it |
+| 01 | [Devices](specs/01-devices.md) | none | medium | **Built 2026-12-26** |
 | 02 | [Waiting for many things](specs/02-waiting.md) | none | small | Most network and window programs use epoll |
 | 03 | [Local sockets and shared memory](specs/03-local-sockets.md) | 02 | medium | Windows for Linux programs, and the socket layer networking reuses |
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | Terminal programs inside windows, `script`, `tmux`, `ssh` |
@@ -80,7 +78,7 @@ from one.
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 
-Suggested next four, if one agent works alone: 01, 05, 02, 03.
+Suggested next three, if one agent works alone: 05, 02, 03.
 
 ## Decisions that shape several specs
 
@@ -121,7 +119,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | macOS and Android programs | The owner has excluded them for now |
 | .NET, Java | Each needs a whole runtime, far larger than a translator. Revisit after 06 and 08, when an existing runtime built for Linux could simply be run |
 | 16-bit Windows | Needs 16-bit protected mode inside a 64-bit kernel and a second Windows interface. Low use |
-| Graphics cards, OpenGL, DirectX | No device layer yet (01). Software drawing through `WIN_PAINT` covers the programs that run today |
+| Graphics cards, OpenGL, DirectX | No driver for one, and each is a large project. Software drawing through `WIN_PAINT` covers the programs that run today |
 | Users and permissions | Every program runs as user 0 and file modes are stored but not enforced (`sys::call` arms 102, 104, 107, 108). AXIOM has one person at one desktop; spec 20 matters more |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
 | Screen size chosen from inside AXIOM | The loader picks the mode from the firmware and the kernel has no display driver (see spec 14, "Out of scope") |

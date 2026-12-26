@@ -27,7 +27,7 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux` |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -77,6 +77,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every address a program supplies goes through `mem::user`, `mem::user_mut`, `mem::get`,
   `mem::put` or `mem::cstr`. After anything that waits, check the buffer again with
   `mem::still`: another thread may have unmapped it.
+- A device gets only pages the driver owns, never a program's memory, and those pages are never
+  freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
 - Programs live below `mem::USER_TOP`. `exec` must pass `Elf::fits` before it maps anything.
 - A change to any of these needs a matching step in the `attack` test in `tests/axiom.rs`.
 - The security work so far covered clone, signal handlers, exec, mremap, brk, waiting
@@ -146,6 +148,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, and 16-bit DOS `.com` and `.exe` programs.
-Files live in memory and are lost at power-off. No networking, sound, 32-bit programs, or
+Files live in memory and are lost at power-off: the kernel has a disk driver, but nothing saves
+files with it yet. No networking, sound, 32-bit programs, or
 Linux programs with windows. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

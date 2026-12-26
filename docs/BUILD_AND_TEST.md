@@ -81,7 +81,8 @@ before the script did. `--add` works with every other flag. A flag that doesn't 
 the list and exits with 2.
 
 `axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, no
-network, `-snapshot`, the disk as a virtio drive. It uses KVM when `/dev/kvm` can be opened
+network, the disk as a virtio drive that forgets what is written to it (`snapshot=on`).
+`computer_with` adds a second disk, which keeps what is written. It uses KVM when `/dev/kvm` can be opened
 for reading and writing, otherwise slower emulation.
 
 ## The tests
@@ -107,6 +108,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
+| `a_second_disk_keeps_what_is_written` | AXIOM's disk driver, asked for with the `fw_cfg` entry `opt/axiom/disktest`. The test reads the disk's file itself, then starts AXIOM again on it |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:

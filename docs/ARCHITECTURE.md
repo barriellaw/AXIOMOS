@@ -30,7 +30,7 @@ windows on the desktop.
      its ELF header asks for;
    - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
 3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `arch::init`,
-   `mem::init`, `fs::init`, `ps2::init`, `desktop::init`.
+   `mem::init`, `fs::init`, `ps2::init`, `dev::init`, `desktop::init`.
 4. Then one of two modes:
    - **Desktop**: `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
@@ -52,6 +52,7 @@ compile the same source file through `#[path]`. Change it in one place and both 
 | `mem::CLOCK` (`0x7FFE_0000`) | The page Windows programs read the time from | `mem.rs` |
 | `PHYS` (`0xFFFF_8000_0000_0000`) | All physical memory, for the kernel | `bootinfo.rs` |
 | `SCREEN` (`0xFFFF_A000_0000_0000`) | The screen | `mem.rs` |
+| `DEVICES` (`0xFFFF_A040_0000_0000`) | Device registers, uncached (`mem::device`) | `mem.rs` |
 | `HEAP` (`0xFFFF_C000_0000_0000`) | The kernel's own heap | `mem.rs` |
 | `0xFFFF_FFFF_8000_0000` | Kernel code and data | `system/kernel/link.ld` |
 
@@ -127,6 +128,25 @@ lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
 from this computer, then repeats for the libraries themselves. It copies libraries only. A
 program that needs other support files (Python's standard library, for example) will start and
 then fail.
+
+## Devices
+
+`dev::init` finds the devices and starts their drivers. It runs before any program does.
+
+- `pci.rs` lists what is on the PCI bus and logs a line for each.
+- `virtio.rs` sets up a virtio device (version 1 layout only) and passes it buffers through
+  queues. Device registers are mapped by `mem::device`.
+- `blk.rs` reads, writes and flushes disks in sectors of 512 bytes. **No system call reaches it
+  yet**, and the file system does not use it: files still live in memory. Spec 05 changes that.
+
+Rules the drivers follow:
+
+- Devices never interrupt. The disk driver looks for the answer itself, and nothing else in AXIOM
+  runs until it comes. After 10 seconds the disk is reset and not used again.
+- A device only gets pages the driver took with `mem::alloc_frame`. They are never freed, because
+  a device that stopped answering may still write into them. It never gets a program's memory.
+- A disk whose first sector ends `0x55 0xAA` is a start-up disk and is never written to, whatever
+  its number. The order of the disks depends on where the virtual computer puts them.
 
 ## Screen, keyboard, mouse
 

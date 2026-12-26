@@ -1,8 +1,9 @@
 # 54. Backup, restore and reset
 
 **Status:** Not built.
-**Needs first:** 40, 49; 38 for a stick or outside disk, 44 for a network folder.
-**Needed by:** 55 for moving in from another AXIOM.
+**Needs first:** 40, 49; 38 for a stick or outside disk, 44 for a network folder, 63 to
+run by itself.
+**Needed by:** none; 55 for moving in from another AXIOM.
 
 ## Why
 
@@ -19,7 +20,7 @@ and die with it.
 
 ## Out of scope
 
-- AXIOM's own cloud. Keeping two computers the same all the time. Backups of whole companies: 61
+- AXIOM's own cloud. Keeping two computers the same all the time: 71. Backups of whole companies: 61
   sets the rules, this does the work.
 
 ## Design
@@ -101,7 +102,8 @@ some files and compares.
 
 - Where a beginner without a disk puts it? Default: set-up says that a disk of twice the size of
   their files is needed; AXIOM runs no servers.
-- Photos on two computers? Default: not here. A later spec, if people ask.
+- Photos on two computers? Default: not here; that is 71. The same files in two places aren't a
+  backup: a mistake reaches both.
 
 ## Documents to write from
 

@@ -1,7 +1,7 @@
 # 62. Releases a company can rely on
 
 **Status:** Not built.
-**Needs first:** 53, 56 for stage 4 and later; stages 1 to 3 need nothing.
+**Needs first:** nothing for stages 1 to 3; 53, 56 for stage 4 and later; 20, 64 for stage 6.
 **Needed by:** none.
 
 ## Why
@@ -20,6 +20,7 @@ here is published before someone is able to keep it.**
 - Releases that others can build to the same bytes, with a list of parts.
 - An outside security review. Crash reports, only by consent.
 - What laws ask of whoever offers AXIOM.
+- A promise that programs which work go on working.
 
 ## Out of scope
 
@@ -77,12 +78,32 @@ only after gate 2 has passed and at least two people can make a release.
 ### What is in a release
 
 - The image, its signature, sums, words for people, words for techies.
+- `measures.json`: the sums the security chip will have after starting this release (52, 61).
 - `parts.json` in the CycloneDX form: each crate, each app, each font and list of certificates:
   name, version, licence, sum, where from.
 - `cargo run -- --release-check FOLDER` builds the same commit and compares each file. Differences
   are named down to the byte.
 - Source for whatever asks for it: Brave (MPL-2.0) and `espeak-ng` (GPL-3.0) with the exact source
   and recipe, kept as long as the release is.
+
+### What worked goes on working
+
+A company buys programs for ten years, and a person learns theirs once.
+
+- **A program that ran in one version runs in the next.** If it doesn't, that is a flaw of AXIOM's,
+  of the same rank as a lost file, even when the program did something it shouldn't.
+- AXIOM's own calls: a number never gets another meaning and is never given out again. A call can
+  grow only by new operations. One that must go answers as before for two Long versions, and the log
+  names the programs that still use it.
+- Its own forms (`/etc/axiom/settings`, recipes, services, rules, backups, save disks, set-up files):
+  a new version reads everything older. An older one refuses a newer form by name and changes
+  nothing.
+- Words in the terminal's output may change; what `--plain` prints doesn't.
+- **The exception** is a hole that can't be closed otherwise. Then the notes of the version say which
+  programs, why, and what to do.
+- Kept honest by `tests/kept/`: at each Regular version, AXIOM's own small samples as built then,
+  with what they printed. Each later version runs all of them. Other people's programs can't be
+  committed (decision 7), so `docs/SUPPORT.md` names those that are tried by hand for each version.
 
 ### The outside review
 
@@ -107,6 +128,7 @@ person's name. No is remembered for that problem. There is no "always" at first.
 | EU Cyber Resilience Act (2024/2847) | Support time, updates, parts list, reporting. Names operating systems among important products | Reporting applies; the rest from 11 December 2027 |
 | EU Accessibility Act (2019/882) | Computers for consumers and their systems must be usable by disabled people | Applies since 28 June 2025 |
 | EN 301 549 | How accessibility is checked | V3.2.1 is the recognised one; V4.1.1 came out in September 2026 |
+| California, Digital Age Assurance Act (AB 1043) | Makers of operating systems ask for a person's age at set-up and tell apps an age range | From 1 January 2027. Whether a later change (AB 1856) leaves out open-source systems: **not confirmed**. Spec 70. Ask a lawyer |
 | Common Criteria, FIPS 140-3 | Asked for by some governments | Costly. Not before a customer needs it |
 
 Support for at least 5 years matches the first of these. That isn't the same as meeting it.
@@ -132,6 +154,7 @@ Support for at least 5 years matches the first of these. That isn't the same as 
 
 - `the_same_twice`: build in two folders with different names, times and users; compare. In the
   nightly run.
+- `old_programs_still_run`: everything in `tests/kept/`, compared with what it printed then.
 - `parts_are_complete`: every file on the disk belongs to a part in the list.
 - A crash report made from a crash with known words in memory: none of them is in it.
 

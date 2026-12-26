@@ -1,7 +1,7 @@
 # 29. Window handling, and what drawing costs
 
 **Status:** Not built.
-**Needs first:** nothing. Do stage 1 of 28 first if both are planned: it changes how windows close.
+**Needs first:** nothing; stage 1 of 28 if both are planned: it changes how windows close.
 
 ## Why
 
@@ -30,9 +30,9 @@ stage 1 starts by measuring.
 
 ## Out of scope
 
-- More than one desktop. Animations. Changing the wallpaper (spec 14 excludes it too).
+- More than one desktop, and changing the wallpaper: 72. Animations.
 - A driver for a graphics card (`docs/ROADMAP.md`, "Deferred").
-- Pointer shapes chosen by programs. Worth a later spec; `SetCursor` does nothing today.
+- Pointer shapes chosen by programs: 72. `SetCursor` does nothing today.
 
 ## Design
 

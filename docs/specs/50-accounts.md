@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 40, 49.
-**Needed by:** 51, 52, 55, 61.
+**Needed by:** 51, 52, 55, 61, 67, 69, 70, 73.
 
 ## Why
 
@@ -21,7 +21,8 @@ at the computer has everything.
 ## Out of scope
 
 - What an app may do inside one person's account: 51. Encrypting each person's files: 52. Company
-  accounts: 61. Fingerprints and faces.
+  accounts: 61. A child's account, which adds the kind `child`: 70. Security keys: 67. Fingerprints
+  and faces.
 - Access lists beyond owner, group and others.
 
 ## Design

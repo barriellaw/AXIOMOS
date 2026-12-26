@@ -1,7 +1,7 @@
 # 53. Updates that can be undone
 
 **Status:** Not built.
-**Needs first:** 39, 40, 44, 49.
+**Needs first:** 39, 40, 44, 49; 63 to look for updates by itself.
 **Needed by:** 55, 61, 62.
 
 ## Why
@@ -14,11 +14,11 @@ updates are what people fear most: the one that breaks the computer the morning 
 - Getting, checking and installing a new version of AXIOM while it is in use.
 - Going back by itself when the new one doesn't work, and by hand when it works badly.
 - Telling people what changed.
+- New microcode for the processor, and new firmware for the PC itself (stages 7 and 8).
 
 ## Out of scope
 
-- Apps: 56. The PC's own firmware (its maker's tools; look again after gate 2). Who signs and how
-  often: 62.
+- Apps: 56. Who signs and how often: 62. The firmware of docks, disks and other devices.
 
 ## Design
 
@@ -44,6 +44,8 @@ answer, and a computer decides for itself whether it is its turn.
 | `system/kernel/src/sys.rs` | `0xA017` `SYSTEM_COPY` |
 | `system/copies.rs` | **new**. The small record of copies, shared by loader, kernel and `src/` |
 | `src/release.rs` | **new**. `cargo run -- --release FOLDER`: makes the files below |
+| `system/microcode/` | **new**. Intel's and AMD's files as they publish them, with their licences |
+| `system/userland/src/bin/firmware.rs` | **new**. `/axiom/firmware`: reads the list, checks, hands over |
 | `docs/RELEASES.md` | **new**. How a release is made, step by step |
 
 ## Contracts
@@ -82,6 +84,34 @@ answer, and a computer decides for itself whether it is its turn.
   form the previous one can't read until it has been good for 30 days.
 - **Without a network:** `update from <file or stick>`.
 
+### Microcode
+
+A processor's own mistakes, some of them holes, are fixed by a file its maker publishes. The PC's
+firmware often brings an old one.
+
+- The files are part of a system copy, unchanged, so they are signed, tried and undone with it. The
+  loader picks the one whose processor numbers match and loads it **before the kernel starts**; 41
+  does the same on each further processor before it takes work. Never later: loading it under
+  running programs is known to be unsafe, and Linux turned that off by default.
+- Loaded only if newer than what is there, and read back. Not taken: go on, one line in the log.
+- `hardware` (37) shows the number before and after. In a virtual computer: nothing is tried.
+- Both makers let their files be passed on unchanged. AMD's text was read on 2026-12-26; Intel's
+  wasn't. **Read both before the first file is added.**
+
+### The PC's firmware
+
+- From the Linux Vendor Firmware Service, where PC makers publish. **Its terms for others who fetch
+  from it aren't confirmed; ask them first.** The whole list is fetched, as with apps (56), so nobody
+  learns which PC asks.
+- The maker's file goes to `EFI/UpdateCapsule/` on the start partition, and the firmware checks its
+  signature and installs it at the next start. AXIOM never writes to the PC's chips itself. The
+  table `ESRT` lists the parts, their versions and how the last try ended.
+- **Never by itself.** `Lenovo has new firmware for this computer. It fixes 3 security holes. The
+  computer restarts and may look dead for up to 10 minutes. Don't turn it off.` Only with the charger
+  in, the battery above 50%, and a recovery key at hand if the disk is locked by the chip (52), since
+  new firmware changes what the chip sees.
+- AXIOM can't undo this one, and says so: `This can't be undone from AXIOM.`
+
 ## Stages
 
 1. **The record and the loader,** in QEMU, with copies written by hand.
@@ -90,6 +120,8 @@ answer, and a computer decides for itself whether it is its turn.
 4. **From an address,** with differences.
 5. **Messages, Settings, share.**
 6. **Practice on the reference PC:** ten updates in a row, two of them broken on purpose.
+7. **Microcode.** Can start without the rest: the loader, one file, `hardware`.
+8. **Firmware,** after asking the service. One update on the reference PC, by the owner.
 
 ## Done when
 
@@ -104,6 +136,8 @@ answer, and a computer decides for itself whether it is its turn.
 - `a_bad_update_goes_away`: three broken builds, made by the test.
 - Power cuts at every write to the record and the copy.
 - A pretend server that answers slowly, wrongly, endlessly, with an old `latest`.
+- Microcode: choosing the file is a function without firmware calls, tested on the host with cut and
+  damaged files. QEMU's processors take none, so the loading itself is by hand only.
 - `attack`: `SYSTEM_COPY` from an app and from user 1000.
 - **On the reference PC, by hand. Not run yet.** Stage 6.
 
@@ -117,5 +151,7 @@ answer, and a computer decides for itself whether it is its turn.
 ## Documents to write from
 
 - The Update Framework (TUF) specification, for the attacks to think of.
-- UEFI Specification 2.10 on start options.
+- UEFI Specification 2.10 on start options, on capsules from the disk and on `ESRT`. The LVFS and
+  `fwupd` documentation.
+- Intel Software Developer's Manual, volume 3, on microcode updates; AMD's own notes for its files.
 - `docs/specs/36-saved-files-and-sharing.md`, `save-build.sh` and `src/iso.rs`.

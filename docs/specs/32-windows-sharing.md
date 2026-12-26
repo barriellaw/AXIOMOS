@@ -1,7 +1,7 @@
 # 32. Windows objects shared between programs
 
 **Status:** Not built.
-**Needs first:** 03, all four stages (local sockets, shared memory, passing open files). 23, stage 3
+**Needs first:** 03, all four stages (local sockets, shared memory, passing open files), 23, stage 3
 (file locks that are real).
 **Needed by:** nothing yet.
 

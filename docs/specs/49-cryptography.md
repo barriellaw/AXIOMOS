@@ -1,8 +1,8 @@
 # 49. Cryptography, keys and certificates
 
 **Status:** Not built.
-**Needs first:** nothing.
-**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 61.
+**Needs first:** nothing; 63 to run `/axiom/keys`.
+**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69.
 
 ## Why
 
@@ -23,7 +23,8 @@ libraries may be used for this, and only this.
 ## Out of scope
 
 - Cryptography inside programs: Brave, OpenSSH and others bring their own.
-- Encrypting the disk (52), signing in (50). Smart cards. Certificates for companies: 61.
+- Encrypting the disk (52), signing in (50). Passkeys and security keys:
+  67. Smart cards. Certificates for companies: 61.
 - Quantum-safe signatures; see open questions.
 
 ## Design
@@ -59,6 +60,7 @@ one, and never take one that isn't in the table.
 | 54, S3 | HMAC-SHA256, `rustls` | Covered |
 | 60, Windows shares | AES-CMAC, AES-GCM, SHA-512; signing in also needs MD4 and MD5 | Not chosen yet. The last two are broken and used for nothing else |
 | 61, WireGuard | X25519, ChaCha20-Poly1305 are here; BLAKE2s | `BLAKE2s` not chosen yet |
+| 67, passkeys | Signing with P-256 (ES256), SHA-256 | P-256 not chosen yet. One choice should serve 44, 45, 52 and this |
 
 **Pinned means pinned.** `=x.y.z`, `Cargo.lock` committed, sources kept in
 `system/crypto/vendor/`, no build from the network. Changing a version is its own commit, with the

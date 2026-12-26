@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 10, 38; 43, stage 1 for some laptops' microphones.
-**Needed by:** none.
+**Needed by:** 66, for sound and the camera.
 
 ## Why
 

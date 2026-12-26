@@ -34,7 +34,7 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here, so that the new let
 - Dead keys and compose sequences (press `´` then `e`). See open questions.
 - Languages for AXIOM's own text. Everything a person sees is English today. Spec 59.
 - Right-to-left and East Asian text. Spec 59.
-- Wallpaper and colours.
+- Wallpaper, colours, pointer shapes, shortcuts of one's own: 72.
 
 ## Design
 

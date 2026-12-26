@@ -3,7 +3,8 @@
 What AXIOM does not have yet, why each gap matters, and the order to close them. Written
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
 from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
-the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Every item here is **not built**, except
+the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
+those left to "a later spec", took for granted, or promised without a way to check it. Every item here is **not built**, except
 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other specs refer to them.
 `docs/STATUS.md` stays the record of what has run.
 
@@ -60,6 +61,10 @@ from one.
 | Any program can read every file, the screen's windows and other programs' sockets | No check exists anywhere. Spec 51 |
 | Saved files aren't encrypted; the system isn't checked at start | `README.md`; the loader starts whatever `/axiom/kernel.elf` is |
 | No installer, updates, backups, app store, search, help or notices | Nothing in `desktop.rs` or `system/userland/` |
+| Nothing runs by itself | `start` in `main.rs` opens the desktop or runs a script. Specs 44, 48, 49, 53, 54, 56 and 61 need more. Spec 63 |
+| The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
+| Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
+| Pointer shapes, wallpaper and shortcuts are fixed | `SetCursor` in `winrun/gui.rs` does nothing; `wallpaper` in `desktop.rs`. Spec 72 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -93,13 +98,19 @@ Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth
                       └─► 44 networks ◄── 06, 38, 49
          06, 07, 10, 19, 26, 27, 30 ──► 46 browser and office ──► 47 developers ◄── 04, 24, 40
          37, 40, 41 ──► 48 staying up                              49 cryptography   (alone)
+         63 services   (alone; before 44, 48, 49's keeper, 53, 54, 56, 61)
+         65 more PCs, stage 1   (alone)     14, 29 ──► 72 making it yours
 
 Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app store ◄── 19, 49
          39, 49, 50 ──► 52 encryption          39, 40, 49 ──► 53 updates ──► 55 installing
          40, 49 ──► 54 backup                  35 ──► 57 finding, 58 accessibility, 59 languages
          38, 51 ──► 60 printers, sticks, phones
+         41, stage 2 ──► 64 kernel limits, stage 3        38, 46, 49, 50 ──► 67 passkeys
+         35, 46, 56 ──► 66 everyday apps                  50, 51, 57 ──► 69 help from afar, 70 families
+         40, 44, 63 ──► 71 two computers                  40, 47, 51 ──► 73 try and undo, 74 what happened
 
 Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
+         gate 1, 47 ──► 68 whole systems
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -114,15 +125,15 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
 | 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6 |
-| 11 | [Support files and a shared folder](specs/11-support-files.md) | 01 for the folder | small, then medium | python3; adding a program without rebuilding |
+| 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
 | 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | Copying between two programs is basic desktop use |
-| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | 05 to remember; 30 for stage 3 | medium | The clock is wrong for most people; non-US keyboards type the wrong letters |
-| 15 | [The Windows programs that failed](specs/15-windows-failures.md) | 09 for signtool | medium | Each is a named, repeatable failure |
-| 16 | [DOS completeness](specs/16-dos.md) | 10 for sound | medium, then large | No outside DOS program has been tried |
+| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | none; 05 to remember; 30 for stage 3 | medium | The clock is wrong for most people; non-US keyboards type the wrong letters |
+| 15 | [The Windows programs that failed](specs/15-windows-failures.md) | none; 09 for signtool | medium | Each is a named, repeatable failure |
+| 16 | [DOS completeness](specs/16-dos.md) | none; 10 for sound | medium, then large | No outside DOS program has been tried |
 | 17 | [Windows scripts](specs/17-windows-scripts.md) | none | small | Many Windows programs start from a `.bat` |
 | 18 | [WebAssembly](specs/18-webassembly.md) | none | medium | A whole kind of program for one self-contained translator |
-| 19 | [Packages and AppImages](specs/19-packages.md) | none | medium | "The program inside may still work" is something AXIOM can check itself |
+| 19 | [Packages and AppImages](specs/19-packages.md) | none; 05 to keep them | medium | "The program inside may still work" is something AXIOM can check itself |
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
@@ -130,15 +141,15 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none; 04 for full use | medium | Control+Z does nothing; limits are ignored |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none; 24 for `fg` and `bg` | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
-| 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01 | medium | 11, 14 and 30 make the disk larger |
+| 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | 11, 14 and 30 make the disk larger |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | **Loses data today** |
-| 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none | medium | Programs beyond the tenth can't be found in the menu |
+| 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
 | 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Most of the world's names show as `?` |
-| 31 | [Windows registry](specs/31-windows-registry.md) | none | medium | Many Windows programs read it before anything else |
+| 31 | [Windows registry](specs/31-windows-registry.md) | none; 05 keeps it | medium | Many Windows programs read it before anything else |
 | 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; locks aren't real |
-| 33 | [Windows components and shell calls](specs/33-windows-components.md) | 13, 31 | large | The modern file box, and opening a document from a program |
-| 34 | [FreeBSD programs](specs/34-freebsd.md) | none; 22 helps | large | The nearest system AXIOM still refuses |
-| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 improves it | medium | Every app lives in the kernel for want of it |
+| 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
+| 34 | [FreeBSD programs](specs/34-freebsd.md) | none; 22 helps; 11 for programs that need more files | large | The nearest system AXIOM still refuses |
+| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | Every app lives in the kernel for want of it |
 | 36 | [Care of saved files, and giving AXIOM to someone](specs/36-saved-files-and-sharing.md) | 05 | small | No copy exists of the owner's files |
 
 ### Gate 1: a techie can use it every day
@@ -150,16 +161,20 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 37 | [Starting on a real PC](specs/37-real-pc.md) | none | large | Nothing else on real PCs can be tried before it |
 | 38 | [USB, and the laptop's own keyboard and touchpad](specs/38-usb.md) | 37 | large | No keyboard or mouse on most PCs without it |
 | 39 | [Real disks and partitions](specs/39-real-disks.md) | 37 | medium | AXIOM can't be kept on a PC |
-| 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39, 49 | very large | Files must fit in memory today |
+| 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39; 49, stage 2 | very large | Files must fit in memory today |
 | 41 | [More than one processor](specs/41-processors.md) | 37 | very large | A PC with 8 processors runs as if it had one |
 | 42 | [Screens and graphics](specs/42-screens.md) | 37 | very large | One size, chosen by the firmware; no second screen |
 | 43 | [Battery, sleep and heat](specs/43-power.md) | 37 | large | A laptop would run hot and flat |
-| 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38, 49 | very large | Spec 06 reaches only QEMU's network |
-| 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38 | large | No video calls |
-| 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30 | very large | Without a browser nobody switches |
+| 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38; 49 for stage 7; 63 | very large | Spec 06 reaches only QEMU's network |
+| 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38; 43 for some microphones | large | No video calls |
+| 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30; 40 on a real PC | very large | Without a browser nobody switches |
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
-| 48 | [Speed and staying up](specs/48-staying-up.md) | 37, 40, 41 | medium | Nothing has run for longer than a test |
-| 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none | medium | 44, 50, 52, 53, 54 and 56 stand on it |
+| 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
+| 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | 44, 50, 52, 53, 54 and 56 stand on it |
+
+| 63 | [Services and timed jobs](specs/63-services.md) | none; 24 for stage 3; 50, 51 for stage 4 | medium | **Do this early.** Ten specs rely on programs that run by themselves; nothing starts them |
+| 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
+| 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -170,26 +185,95 @@ It also needs 14, 20 and 35.
 | 50 | [Accounts, sign-in and screen lock](specs/50-accounts.md) | 40, 49 | large | Everybody is the administrator |
 | 51 | [Apps that ask before they reach](specs/51-permissions.md) | 46, 50 | very large | Any program can read every file |
 | 52 | [Encrypted disk and a checked start](specs/52-encryption.md) | 39, 40, 49, 50 | large | A lost laptop gives everything away |
-| 53 | [Updates that can be undone](specs/53-updates.md) | 39, 40, 44, 49 | medium | There is no way to fix a flaw on somebody's computer |
-| 54 | [Backup, restore and reset](specs/54-backup.md) | 40, 49 | medium | One broken disk loses everything |
-| 55 | [Installing, first start and moving in](specs/55-installing.md) | 35, 50, 52, 53 | large | Needs a techie today |
-| 56 | [App store](specs/56-app-store.md) | 19, 44, 49, 51 | large | Nothing finds, checks or updates apps |
+| 53 | [Updates that can be undone](specs/53-updates.md) | 39, 40, 44, 49; 63 | medium | There is no way to fix a flaw on somebody's computer |
+| 54 | [Backup, restore and reset](specs/54-backup.md) | 40, 49; 38, 44, 63 | medium | One broken disk loses everything |
+| 55 | [Installing, first start and moving in](specs/55-installing.md) | 35, 50, 52, 53; 46, stage 8 | large | Needs a techie today |
+| 56 | [App store](specs/56-app-store.md) | 19, 44, 49, 51; 46, 63 | large | Nothing finds, checks or updates apps |
 | 57 | [Finding, help, notices and undo](specs/57-finding-and-help.md) | 14, 28, 35 | medium | A beginner has nobody to ask |
 | 58 | [Accessibility](specs/58-accessibility.md) | 10, 30, 35, 42 | large | Many people can't use it at all |
 | 59 | [Languages](specs/59-languages.md) | 14, 30, 35 | large | English only |
 | 60 | [Printers, scanners, USB sticks and phones](specs/60-printers-and-phones.md) | 38, 44, 51 | large | None work |
 
+| 64 | [A kernel that limits its own mistakes](specs/64-kernel-hardening.md) | none for stages 1 and 2; 41 for stage 3; 20 before stage 4 | medium | The kernel's code can be written through a second address |
+| 66 | [Everyday apps](specs/66-everyday-apps.md) | 35 for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 | large | Mail, films, photos, archives, a picture of the screen: none |
+| 67 | [Passkeys, security keys and passwords](specs/67-passkeys-and-passwords.md) | 38, 46 for stage 1; 49, 50, 51 for later stages | large | Many people can't sign in to their bank or work without one |
+| 69 | [Reaching a computer from elsewhere, and getting help](specs/69-remote-help.md) | 44, 49, 50, 63 for stage 1; 51, 57 for stages 2 to 4 | large | A beginner's help is usually somewhere else |
+| 70 | [Families](specs/70-families.md) | 50, 51, 56, 57 | medium | A home has children |
+| 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
+| 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51 | large | "Is this program all right?" has no answer anywhere |
+| 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
+
 ### Gate 3: a company can depend on it
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
-| 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56 | very large | A company can't set up 500 computers by hand |
-| 62 | [Releases a company can rely on](specs/62-releases.md) | 53, 56 | medium | No promise exists about support, flaws or what is inside |
+| 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56; 63, 69 | very large | A company can't set up 500 computers by hand |
+| 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
+
+| 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 
 Suggested order, if one agent works alone: stage 1 of 28 first (stage 1 of 23 is built), then the rest of 23, because they are cheap and
 stop files from being lost. Spec 26 changes the same functions in
 `mem.rs` as stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of
 37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+
+## What can be started now
+
+Every stage here has what it needs. `tests/docs.rs` keeps the list true: when a spec is built, or its
+needs are, `cargo test --test docs` says which row to add or take out.
+
+**Building side by side.** Take a row, and work in a tree of your own (`git worktree add`). The third
+column names the files that many stages change; it is read from the whole spec, so one stage may need
+fewer. Two rows that share none can go on together. Two that share one:
+
+- `sys.rs`: usually fine. Add your arms to `call` beside those of their kind, and bring in `dev` often.
+- `desktop.rs`, `task.rs`, `fs.rs`: agree first which functions each of you changes.
+- `mem.rs`, `arch.rs`: one at a time. A mistake there shows up in somebody else's test.
+- `docs/STATUS.md`, `tests/axiom.rs` (`attack`) and the tables on this page are shared by all. Change
+  them in the last commit of a stage.
+
+| # | Start with | Shared files | Note |
+|---|---|---|---|
+| 02 | Stage 4, watching folders | `fs.rs`, `sys.rs`, `task.rs` | 47 and 71 need it |
+| 04 | All stages | `fs.rs`, `sys.rs` |  |
+| 05 | Stage 4, reading files when opened | `desktop.rs`, `fs.rs`, `sys.rs` | Read 40 first: it replaces the save disk on real PCs |
+| 07 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The owner's next item |
+| 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
+| 09 | Stages 1 to 4 | none |  |
+| 10 | Stages 1 to 4 | `fs.rs`, `gui.rs`, `sys.rs` |  |
+| 11 | Part A, then B | `fs.rs` |  |
+| 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
+| 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |
+| 14 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 3 waits for 30 |
+| 15 | WordPad, Task Manager, `find` | `gui.rs` | signtool waits for 09 |
+| 16 | Stages 1 to 3 | none | Sound waits for 10 |
+| 17 | All stages | `desktop.rs` | Little contact with others |
+| 18 | All stages | `desktop.rs` | Little contact with others |
+| 19 | Stages 1 to 5 | `desktop.rs` | Little contact with others |
+| 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
+| 23 | Stages 2 to 4 | `fs.rs`, `sys.rs`, `task.rs` | Stage 1 is built |
+| 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
+| 25 | Stages 1 to 3 | none | The jobs wait for 24 |
+| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4, or 27, stage 2 |
+| 27 | Stages 1 to 3 | `fs.rs`, `mem.rs` | Stage 1 touches the host only |
+| 28 | Stage 1 first | `desktop.rs`, `fs.rs` | **Loses text today** |
+| 29 | After stage 1 of 28 | `desktop.rs`, `gui.rs`, `sys.rs` |  |
+| 30 | Stages 1 to 4 | `gui.rs` |  |
+| 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
+| 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
+| 35 | Stages 1 to 4 | `desktop.rs` | 57, 58 and most pages wait for it |
+| 36 | Stages 1 to 4 | none | Host only |
+| 37 | Stages 1 to 3 in QEMU | `arch.rs` | Stage 4 needs the owner and the reference PC |
+| 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
+| 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
+| 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
+| 63 | Stages 1 and 2 | none | **Ten specs wait for it.** Stage 1 touches the host only |
+| 64 | Stages 1 and 2 | `arch.rs`, `mem.rs`, `task.rs` | Small, and useful at once |
+| 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
+| 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
+
+With several agents, a first round that meets rarely: 28 (stage 1), 63 (stage 1), 49, 30, 18, 62
+(stage 1) and 36. Then 07, 64 (stage 1), 19, 23 and 35.
 
 ## Decisions that shape several specs
 
@@ -225,7 +309,6 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA00F` | `WIN_WAIT` | 07 |
    | `0xA010` | `WIN_RULES` | 29 |
    | `0xA011` | `OPEN_PATH` | 33 |
-
    | `0xA012` | `SCREENS` | 42 |
    | `0xA013` | `POWER` | 43 |
    | `0xA014` | `ACCOUNT` | 50 |
@@ -239,8 +322,12 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA01C` | `DISKS` | 39 |
    | `0xA01D` | `FIREWALL` | 44 |
    | `0xA01E` | `AUDIT` | 61 |
+   | `0xA01F` | `REMOTE` | 69 |
+   | `0xA020` | `POINTER` | 72 |
+   | `0xA021` | `TRY` | 73 |
+   | `0xA022` | `FLOWS` | 74 |
 
-   Take the next free number after `0xA01E` for anything new and add it to this table.
+   Take the next free number after `0xA022` for anything new and add it to this table.
 
    Kinds of window event (the second value of what `WIN_EVENT` gives) are given out the same way:
 
@@ -281,10 +368,10 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | AXIOM files | `df584374-097d-49c2-b799-cb68f3cea23f` |
    | AXIOM recovery | `924cc067-6f48-46d3-a673-1bec6efbb2c2` |
 
-10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60 and 61: `files`,
+10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61 and 67 to 74: `files`,
     `network`, `local-network`, `camera`, `microphone`, `screen`, `input`, `bluetooth`, `usb`,
-    `printer`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`. Spec 51 says what
-    each allows. A new one is added here first.
+    `printer`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`, `machines`. Spec 51
+    says what each allows (`machines`: 68). A new one is added here first.
 11. **Other people's apps are apps, not parts of AXIOM.** Brave, the ArtCraft launcher and LibreOffice
     run unchanged as Linux programs. Their recipes live in `apps/` (spec 46); their source and built
     files are never committed, and never go in `builds/`, which grows for good. An image that holds
@@ -303,6 +390,9 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | 16-bit Windows | Needs 16-bit protected mode inside a 64-bit kernel and a second Windows interface. Low use |
 | Graphics cards' 3D, DirectX | Spec 42 draws 3D with the processor. Each maker's 3D hardware is a project of its own; look again when gate 1 has passed |
 | Phones, tablets and ARM laptops | One PC family first (decision 12) |
+| Dictation and voice commands | They need speech recognition, which is a large model made by others and hours of tuning for each language. When 45 and 66 have run, an existing Linux program can be tried by recipe. It must work without sending the voice anywhere |
+| Games with 3D | They need the graphics card (above) and Windows' DirectX. 68 doesn't help, because a guest gets no card either |
+| A cloud of AXIOM's own, for files, settings or reaching computers | It would hold people's lives, cost money each month and need someone awake at night. 54, 69 and 71 work without one |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
 
 ## Keeping this file true

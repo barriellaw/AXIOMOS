@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 31 (components are looked up in the registry). 13 for the file box.
-**Needed by:** DirectSound and WASAPI, which spec 10 leaves out.
+**Needed by:** none; DirectSound and WASAPI, which spec 10 leaves out.
 
 ## Why
 

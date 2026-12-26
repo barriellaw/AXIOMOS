@@ -5,10 +5,12 @@ depend on which, and holds the decisions several of them share.
 
 ## Before you build from a spec
 
+0. Pick a stage from "What can be started now" in `docs/ROADMAP.md`. If others are building too, look
+   there for the files you would share.
 1. Read `AGENTS.md`. Its kernel rules apply to every spec that touches `system/kernel/`.
 2. Read the spec's "Needs first" line. If that part is not built, build it first or stop.
 3. A spec names real files, functions and line numbers as they were on 2026-12-26 (commit
-   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`). The code moves. If a name is
+   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`; 63 to 74 at `09e55e1`). The code moves. If a name is
    gone, find where it went before going on; do not
    recreate it.
 4. Build one stage at a time. Each stage ends in something that runs and has a test. Commit
@@ -23,7 +25,8 @@ depend on which, and holds the decisions several of them share.
 | Section | Holds |
 |---|---|
 | Status line | `Not built`, or `Stage N built` with the commit |
-| Needs first | Spec numbers that must be built before this one |
+| Needs first | Spec numbers. **Before the first semicolon or full stop:** needed before stage 1. After it: needed by a later stage, which is named |
+| Needed by | Specs that stand on this one, or `none`. May be left out |
 | Why | What a person cannot do today, and the evidence in the code |
 | In scope, out of scope | The edges. Out of scope items say where they go instead |
 | Design | The approach, and the alternative that was turned down with the reason |
@@ -65,4 +68,10 @@ These repeat `AGENTS.md` where specs most often meet them.
 - Name the exact function and file. Check each name against the code before writing it.
 - If a gap has no evidence in the code, in `docs/STATUS.md` or in a check of `docs/MAIN_OS.md`, it
   does not get a spec.
-- Give out AXIOM's own system-call numbers only through the table in `docs/ROADMAP.md`.
+- Give out AXIOM's own system-call numbers, window events and permission names only through the lists
+  in `docs/ROADMAP.md`.
+- A new spec needs a gate and a check that someone else can repeat in `docs/MAIN_OS.md`, and a row
+  in `docs/ROADMAP.md`.
+- If you couldn't confirm a fact from outside, write **Not confirmed** beside it, and where to look.
+- Run `cargo test --test docs`. It checks sections, links, numbers, and that this folder and the
+  roadmap say the same.

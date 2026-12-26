@@ -1,7 +1,7 @@
 # 48. Speed and staying up
 
 **Status:** Not built.
-**Needs first:** 37, 40, 41 for the full targets; stages 1 and 2 need nothing.
+**Needs first:** nothing for stages 1 and 2; 37, 40, 41 for the full targets; 63 for services.
 
 ## Why
 
@@ -18,7 +18,8 @@ so nobody would notice a change that made it half as fast. A main OS runs for we
 
 ## Out of scope
 
-- Making each part fast: its own spec does that. Sending reports to anyone: 62.
+- Making each part fast: its own spec does that. Sending reports to anyone: 62. Who starts services
+  and where their messages go: 63.
 
 ## Design
 
@@ -70,7 +71,7 @@ why, and starts again by itself.
 
 - A window that takes no event for 5 seconds is greyed: `<name> isn't answering.` `Wait`, `Close
   it`. Closing keeps what it had on the disk.
-- `/axiom/sound`, `network` and other services of AXIOM are started again, at most 5 times in a
+- `/axiom/sound`, `network` and other services of AXIOM are started again by 63, at most 5 times in a
   minute, then left off with a message.
 - **Watchdog:** if the tick stops for 10 seconds, the processor's own counter interrupt writes the
   kept message (37) and restarts.

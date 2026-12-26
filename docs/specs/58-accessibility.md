@@ -21,7 +21,8 @@ public bodies there buy by the standard EN 301 549.
 
 ## Out of scope
 
-- Voice commands and dictation (they need speech recognition; a later spec). Eye tracking.
+- Voice commands and dictation (they need speech recognition; `docs/ROADMAP.md`, "Deferred"). Eye
+  tracking.
 - A claim to meet a standard: 62.
 
 ## Design
@@ -49,7 +50,7 @@ AXIOM.
 | `system/userland/src/kit/tree.rs` | **new**. The kit's description of a window |
 | `system/kernel/src/sys.rs` | `0xA019` `DESCRIBE`; event kind 12 |
 | `system/kernel/src/desktop.rs` | Its own tree; magnifier; contrast; the ring round what has the keys |
-| `system/kernel/src/ps2.rs` and `usb/hid.rs` | Sticky, slow and repeated keys, mouse by number keys, in one place after both |
+| `system/kernel/src/ps2.rs`, `system/kernel/src/usb/hid.rs` | Sticky, slow and repeated keys, mouse by number keys, in one place after both |
 | `system/userland/src/bin/winrun/gui.rs` | Names and kinds of the controls it draws |
 | `apps/espeak-ng/recipe.toml` | **new** |
 | `docs/ACCESSIBILITY.md` | **new**. What works, what doesn't, tried by whom |

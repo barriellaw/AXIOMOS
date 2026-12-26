@@ -1,7 +1,7 @@
 # 56. App store
 
 **Status:** Not built.
-**Needs first:** 19, 44, 49, 51; 46 for the recipes.
+**Needs first:** 19, 44, 49, 51; 46 for the recipes; 63 to look for updates.
 **Needed by:** 61, 62.
 
 ## Why
@@ -18,7 +18,8 @@ name into a search and takes the first answer. And nothing updates what was inst
 ## Out of scope
 
 - Selling. Programs people download themselves: they still run, with 51's questions.
-- Windows installers with a window; `.msi`.
+- Windows installers with a window; `.msi`. `Try it` on an app's page: 73. Which everyday app is
+  offered first: 66.
 
 ## Design
 
@@ -42,7 +43,7 @@ rule rather than a hole in this one.
 | `apps/` | From 46: one folder for each recipe |
 | `src/app_list.rs` | **new**. Checks recipes, fetches, compares, makes the list to be signed |
 | `system/userland/src/bin/apps.rs` | **new**. `/axiom/apps`: the window, the command and the service |
-| `system/userland/src/bin/unpack.rs` | From 19: unpack into one folder |
+| `system/userland/src/bin/unpack/` | From 19: unpack into one folder |
 | `system/kernel/src/desktop.rs` | Apps in the menu, with their own icons and names |
 | `docs/ADDING_AN_APP.md` | **new**. For makers and volunteers |
 | `.github/workflows/apps.yml` | **new**. Checks each proposed recipe |

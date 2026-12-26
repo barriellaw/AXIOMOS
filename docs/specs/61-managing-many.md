@@ -1,7 +1,7 @@
 # 61. Managing many computers
 
 **Status:** Not built.
-**Needs first:** 50, 51, 52, 53, 56.
+**Needs first:** 50, 51, 52, 53, 56; 63 to run `/axiom/manage`; 69 for a help desk.
 **Needed by:** none.
 
 ## Why
@@ -17,12 +17,13 @@ and `docs/STATUS.md` has no record that a second person ever used it.
 - Signing in with the company's accounts.
 - A record of what happened that can't be quietly changed.
 - VPN, company certificates, remote lock and erase.
+- Proof, not only a report, of which AXIOM a computer started.
 
 ## Out of scope
 
 - A server by us that companies must use. Joining Windows' Active Directory as Windows does.
   Watching what people type or see: AXIOM doesn't offer it.
-- Phones. Help desks that take over the screen, before stage 7.
+- Phones. Help desks that see the screen: 69.
 
 ## Design
 
@@ -86,6 +87,19 @@ an account with its own apps and files, and can erase that and nothing else.
   and that is itself a line.
 - **VPN:** WireGuard. All traffic or some; if it must be on, nothing leaves beside it. Older kinds
   as apps.
+- **Proof of what is running.** A report is written by the computer it is about; a changed AXIOM would
+  write a good one. The security chip (52) keeps sums of the firmware, loader and kernel that
+  started, and signs them:
+  - The server sends 32 random bytes; the answer is the chip's signed statement (`TPM2_Quote`) with
+    those bytes in it, over the registers spec 52 fills, and the list of what was measured.
+  - The key that signs was made in the chip at joining, and the chip's maker vouches for it by its
+    certificate. For a chip without one the server shows `chip not vouched for`.
+  - Right values for each release are in it, signed: `measures.json` (62). Firmware differs from PC to
+    PC, so the server keeps what each PC said first and shows a change; it isn't an alarm by itself.
+  - The server shows `started AXIOM 27.03.2, checked`, `couldn't be checked: <why>` or `started
+    something else`. **It proves what was started, not that nothing went wrong since.**
+  - Only for computers the company owns, unless the person agrees, and never to anyone else: the
+    chip's key would tell computers apart. Settings shows it.
 - **Many at once:** a stick with a rule file named `axiom-join.rules` answers set-up's questions,
   except the person's own password. The whole takes less than 15 minutes and two key presses.
 
@@ -97,7 +111,8 @@ an account with its own apps and files, and can erase that and nothing else.
 4. **Set-up from a stick.**
 5. **Company accounts.**
 6. **WireGuard, certificates, lock and erase.**
-7. **A practice company:** 10 real people, 4 weeks. Then decide what a help desk needs.
+7. **A practice company:** 10 real people, 4 weeks. Their help desk uses 69, stage 5.
+8. **Proof of what is running,** with `swtpm` first.
 
 ## Done when
 
@@ -114,6 +129,8 @@ an account with its own apps and files, and can erase that and nothing else.
 - `attack`: an app or an ordinary person that changes rules, leaves, writes to the record, or
   stops `/axiom/manage`.
 - WireGuard against this computer's Linux.
+- A proof with old random bytes, from another computer's chip, with one register changed, and one
+  for a kernel with one byte changed: each is refused, with its reason.
 
 ## Open questions
 
@@ -125,6 +142,7 @@ an account with its own apps and files, and can erase that and nothing else.
 ## Documents to write from
 
 - OpenID Connect Core 1.0; RFC 8628 (signing in with a code), 5424, 5425.
+- TCG "TPM 2.0 Library", on `TPM2_Quote`; RFC 9334 (the words and roles of such proofs).
 - The WireGuard paper (Donenfeld, 2017) and protocol page, wireguard.com.
 - CIS Controls v8 and NIST SP 800-92, for what companies are asked about records.
 - Chromium's list of enterprise policies, for Brave's.

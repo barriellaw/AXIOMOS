@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 62 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 74 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -49,6 +49,9 @@ These are other people's programs. They run unchanged, get the same questions as
 | AXIOM can be built inside AXIOM | `git clone`, `cargo build`, and the image it made starts | 47 |
 | It stays up | **30 days of daily use on the reference PC, no lost file, no restart that wasn't asked for** | 48 |
 | Secrets can't be guessed | The random-number and known-answer checks in spec 49 | 49 |
+| Something can run by itself | Put in a nightly job with one command, leave the computer off at its time, turn it on: the job has run, and its log says when | 63 |
+| People can try it where they are | Someone who has never seen AXIOM gets to its desktop in VirtualBox on Windows within 10 minutes, from `docs/INSTALL.md` | 65 |
+| A set-up moves to a new computer | `setup write` on one, `setup do` on a fresh one, `setup write` there: the two files differ in the date only | 72 |
 
 ## Gate 2: everyone can use it, and trust it
 
@@ -65,6 +68,15 @@ These are other people's programs. They run unchanged, get the same questions as
 | It works without seeing the screen, and without a mouse | The tasks in spec 58, by people who work that way every day | 58 |
 | It speaks the person's language | Setup and the ten tasks in Spanish, Arabic and Japanese | 59 |
 | Paper, sticks and phones work | Print, scan, open a USB stick, copy photos from a phone | 60 |
+| A mistake in the kernel is hard to use | Take each protection in spec 64 out again; a test fails for each | 64 |
+| It isn't one laptop only | Three PCs with processors from two makers have the mark `Works` or `Looked after` in `docs/COMPUTERS.md` | 65 |
+| The day's work and fun are there | On a fresh AXIOM, a beginner opens a `.zip`, plays a film, answers a mail and sends a picture of the screen | 66 |
+| People can sign in as their bank and work ask | Two makers' security keys, and a passkey kept by AXIOM, on three named pages | 67 |
+| Help reaches a beginner, and a thief doesn't | Helped by someone in another house; then five people play the caller who wants in, and none gets a password, becomes administrator or stays after Stop | 69 |
+| A family can share it | A parent sets up a child's account in 5 minutes, and the child can say what the rules are and what the parent sees | 70 |
+| Two computers hold the same files | 1000 changes made on both sides at once; none is lost | 71 |
+| An unknown program can be tried | A program made to steal: five beginners try it and say from the page what it wanted; afterwards the disk is as before | 73 |
+| **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the three rows spec 44 names | 74 |
 
 ## Gate 3: a company can depend on it
 
@@ -73,6 +85,10 @@ These are other people's programs. They run unchanged, get the same questions as
 | Fifty computers are run from one place | Rules, apps, updates and a remote lock reach 50 virtual computers | 61 |
 | It is clear who did what | The audit log can't be changed without it showing | 61 |
 | Anyone can check a release | Two people build the same release and get the same bytes | 62 |
+| What a computer is running can be proved | A computer started with a changed kernel can't pass as a good one | 61 |
+| Programs go on working | Every sample kept from earlier versions prints what it did then | 62 |
+| The one program AXIOM can't run has a place | A Windows from the company's own disc, in a window, used for a day | 68 |
+| The help desk can help, and only when let in | The company's helper is shown as checked; the question, the frame and Stop stay | 69 |
 | Flaws are handled in the open | A practice report goes from received to fixed and published in the promised time | 62 |
 | Someone independent has looked | The outside review is published, with every serious finding fixed | 62 |
 
@@ -91,6 +107,25 @@ Every spec keeps these. A design that breaks one is wrong, even if it is easier.
    system.
 6. **It never says it did something it didn't.** That holds for programs' calls too (spec 23).
 
+## Where people want different things
+
+One system for a beginner, a techie and a company has to choose sometimes. These are the choices, so
+that no spec makes its own. Each can be changed here.
+
+| One wants | Another wants | AXIOM does | Spec |
+|---|---|---|---|
+| A company: control | The person: their own computer | Rules are open to read, and only cover what the company owns or its own account on a person's computer. No rule can hide, read files or take away accessibility | 61 |
+| Safety: a system nobody can change | A techie: to change everything | The system is read-only and comes in two copies. Changes live beside it: `/linux`, services and settings of one's own, a system one has built and signed with one's own key | 47, 52, 53, 63 |
+| Safety: ask before anything | Everyone: not to be asked all day | Ask once, at the moment of use, about the thing. Picking a file is the answer. Where a question would only teach people to press yes, set the thing aside and tell them afterwards | 51, 73 |
+| A beginner: few choices | A techie: all of them | The page shows the few. `More`, the settings file and the terminal have the rest, and all three change the same line | 14, 72 |
+| Companies: nothing changes for years | Everyone: fixes at once | Regular and Long versions. Security fixes reach both | 62 |
+| A parent: to know what a child does | The child: not to be watched | Time and apps are counted and open to both. What was read or typed is never reported | 70 |
+| A help desk: to get in quickly | The person: nobody gets in | The person starts it, sees it and stops it, each time, in companies too | 69 |
+| Makers of AXIOM: to learn what breaks | The person: nothing leaves | A report is shown whole and sent only by a press. Otherwise we ask people | 62 |
+
+When a new case comes up: the promises below come first, then the person at the computer, then the
+owner of the computer, then us.
+
 ## What AXIOM may not say yet
 
 | Claim | Not before |
@@ -99,6 +134,8 @@ Every spec keeps these. A design that breaks one is wrong, even if it is easier.
 | "Safe to run programs you don't trust" | Specs 20, 50 and 51 are built and gate 2's checks pass. Until then: trusted programs only |
 | "Encrypted", "private", "secure start" | Spec 52's checks pass. Say what it protects from, and what it doesn't |
 | "Supports" a program, printer or language | That one has been tried, and `docs/STATUS.md` names it |
+| "Works on" a computer, real or virtual | `docs/COMPUTERS.md` has a row for it with a date (65) |
+| That a program is safe, because it was tried (73) | Never. Say what it did |
 | "Meets" a law, standard or certificate | The body that decides has said so |
 
 ## Keeping this page true

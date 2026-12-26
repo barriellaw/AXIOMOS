@@ -1,8 +1,8 @@
 # 51. Apps that ask before they reach
 
 **Status:** Not built.
-**Needs first:** 46, stages 1 and 4; 50.
-**Needed by:** 56, 60, 61.
+**Needs first:** 46 (stages 1 and 4), 50.
+**Needed by:** 56, 60, 61, 67, 68, 69, 70, 73, 74.
 
 ## Why
 
@@ -21,7 +21,8 @@ let that sentence go.
 
 - Deciding whether an app is good: 56. Company rules: 61. Mistakes in the kernel itself: 20, which
   must be finished before the claim is made.
-- Programs' own sandboxes: 46.
+- Programs' own sandboxes: 46. Trying a program with everything it does set aside: 73. Showing
+  where each app connected: 74. `machines`, the right to run whole systems: 68.
 
 ## Design
 
@@ -67,6 +68,7 @@ handles: a missing file, no network, no camera.
 | `start-up` | Not started by itself | `<app> wants to start when you sign in.` |
 | `assist` | Can't read or press other apps' controls | `<app> wants to read and control other apps.` In red |
 | `admin` | See 50 | 50's window, each time |
+| `machines` | `/dev/kvm` can't be opened (68) | `<app> wants to run whole systems.` |
 
 - Buttons: `Allow`, `Only this time`, `Don't allow`. Escape and closing mean `Don't allow`. No
   button is chosen beforehand, and none works in the first half second, so that a press meant for

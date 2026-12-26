@@ -22,7 +22,7 @@ can only be built on Linux.
 
 - Compilers of AXIOM's own. A package manager: apps come from 56; programmers' tools bring their
   own (`cargo`, `npm`, `pip`).
-- Running other whole systems fast (hardware virtualization) before stage 7. Kubernetes.
+- Running other whole systems fast (hardware virtualization): 68. Kubernetes.
   Developing for Windows.
 
 ## Design
@@ -77,8 +77,8 @@ small files, and the result can be checked: same bytes as on Linux (62).
 5. **An editor with a window**, its terminal and its search. VS Code is built on the same base as
    Brave, so 46 has done most of it.
 6. **`gdb`, `strace`**, and `perf` for one counter.
-7. **Containers:** `podman run` without rights: rooms for mounts and names, layers. Then, if
-   wanted, KVM's interface for whole systems. Large; ask first.
+7. **Containers:** `podman run` without rights: rooms for mounts and names, layers. 73 uses
+   the same layers.
 
 ## Done when
 
@@ -99,7 +99,7 @@ small files, and the result can be checked: same bytes as on Linux (62).
 
 - Which distribution? Default: Debian stable: small image, signed lists, long support. Others by
   name if their image is in the same form.
-- KVM inside AXIOM? Default: not before gate 1 has passed.
+- KVM inside AXIOM? Default: 68, and not before gate 1 has passed.
 
 ## Documents to write from
 

@@ -1,7 +1,7 @@
 # 16. DOS: outside programs, mouse, more screen modes, sound, and 32-bit DOS
 
 **Status:** Not built.
-**Needs first:** 10 (sound) for stage 4. Nothing for stages 1 to 3.
+**Needs first:** nothing for stages 1 to 3; 10 (sound) for stage 4.
 
 ## Why
 

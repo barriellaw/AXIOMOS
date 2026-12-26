@@ -1,7 +1,7 @@
 # 15. The Windows programs that failed
 
 **Status:** Not built.
-**Needs first:** 09 for signtool. Nothing for the other three.
+**Needs first:** nothing for three of the four; 09 for signtool.
 
 ## Why
 

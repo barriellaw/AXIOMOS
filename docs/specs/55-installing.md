@@ -16,6 +16,7 @@ evening.
 - Installing instead of, or beside, Windows.
 - The first start: language, network, account, backup.
 - Bringing files and browser settings over.
+- **"Will my programs work?"**, answered before anything is changed.
 
 ## Out of scope
 
@@ -42,6 +43,8 @@ then uses the free space.
 | `system/userland/src/bin/setup.rs` | **new**. The installer and the first start, with spec 35's kit |
 | `system/userland/src/bin/move-in.rs` | **new**. Files and browser settings from another system |
 | `system/userland/src/ntfs.rs` | **new**. Reading NTFS. No writing, anywhere in it |
+| `system/userland/src/regf.rs` | **new**. Reading Windows' own registry files. No writing |
+| `apps/known.toml` | **new**. Windows programs people have, and what to say about each |
 | `system/kernel/src/desktop.rs` | `Install AXIOM` on a stick |
 | `docs/INSTALL.md` | **new**. For people: with pictures, in plain words |
 
@@ -73,6 +76,32 @@ then uses the free space.
 - **BitLocker or a Windows that is only asleep:** seen by their marks. `Windows on this disk is
   locked or only asleep. Start Windows, turn it off fully, and come back.`
 
+### Will my programs work?
+
+The commonest reason to go back is one program that doesn't run. So it is asked first. On the stick's
+desktop, and as a button on page 5: `Look at the programs on this computer`.
+
+- Reads, and only reads, the Windows disk: the lists under `Uninstall` in the registry files
+  `SOFTWARE` and each person's `NTUSER.DAT`, and the Start menu's folders. An encrypted disk: the
+  BitLocker sentence below, and a field to type program names in.
+- Compares with `apps/known.toml` and the store's list (56), both **on the stick**. Nothing is sent.
+- Four groups, in this order:
+
+  | Group | Means |
+  |---|---|
+  | `Works in AXIOM` | The app or the Windows program itself was tried: version, date |
+  | `Use this instead` | Another app opens the same files; says which files were tried |
+  | `Doesn't work` | Tried and failed, or known to need what AXIOM lacks. From 68 on: `It works in a Windows window` |
+  | `Nobody has tried it` | Everything else. **Never a guess** |
+
+- On top one sentence: `Of your 34 programs, 12 work, 9 have a good replacement, 3 don't work, and
+  nobody has tried 10.` Helpers of drivers and Windows' own parts are left out, behind `Show all`.
+- `Save this list` puts it on the stick, to ask someone. If anything is under `Doesn't work`, page 5
+  has `Keep Windows` chosen.
+- A line in `known.toml`: the name as Windows lists it, with `*` allowed at the end, the group, the
+  version tried, the date, the AXIOM version, a sentence. A line without a date is refused by
+  `tests/apps.rs` (46).
+
 ### First start
 
 The desktop, with a small window: `Welcome, <name>.` Three things, each can be left out: bring
@@ -97,7 +126,7 @@ itself. Brave and the ArtCraft launcher are in the menu and are **not** opened b
 2. **First start.**
 3. **Beside Windows.** Tested with a disk picture the owner makes from their own Windows; it is
    never committed.
-4. **NTFS reading and moving in.**
+4. **NTFS reading, moving in, and "Will my programs work?"**
 5. **The reference PC.**
 6. **Five people** who have never done it, on the reference PC, without help. Watch, say nothing,
    write down where they stop. Change, repeat with five others.
@@ -106,6 +135,8 @@ itself. Brave and the ArtCraft launcher are in the menu and are **not** opened b
 
 - Gate 2's check: at least four of five finish within 30 minutes.
 - After installing beside Windows, Windows starts and its files are the same.
+- For ten Windows PCs of different people, every program they name as important is in the list, in
+  the right group.
 
 ## Tests
 
@@ -115,6 +146,8 @@ itself. Brave and the ArtCraft launcher are in the menu and are **not** opened b
   page that says `Installing was interrupted. Start again?`
 - NTFS pictures made with `mkntfs` on this computer: small, large, broken in every field, deep
   folders.
+- `regf.rs` on the host: files made for the test, cut at 200 places, lists that lead in a circle,
+  lengths that lie.
 - `attack`: an NTFS file name with `/`, `..` and zeros in it.
 
 ## Open questions

@@ -40,7 +40,7 @@ from one.
 | Windows scripts, WebAssembly, installer packages and AppImages are refused | `exec::identify` |
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
 | **Some file calls say yes and don't do it** | `sys::call`: locks always succeed, links always count as 1, 280 is missing. Spec 23 has the table of what was run; its stage 1, the calls that lost files, is built |
-| **Notes closes without asking, and changes a file it saves** | `Desk::close`, `Desk::act` and `Desk::save` in `desktop.rs`. Run by hand; spec 28 |
+| Notes has no undo; Files can't rename, copy or delete | `desktop.rs`. Spec 28, stages 2 to 4 |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
 | AXIOM's shell has no loops, conditions, `name=value` or `$( )` | `split` and `builtin` in `shell.rs` |
 | `fork` copies all memory; running out of memory is blamed on the program | `Space::fork`, `Space::fault`, `task::fault` |
@@ -131,7 +131,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none; 24 for `fg` and `bg` | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01 | medium | 11, 14 and 30 make the disk larger |
-| 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | **Loses data today** |
+| 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none | medium | Programs beyond the tenth can't be found in the menu |
 | 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Most of the world's names show as `?` |
 | 31 | [Windows registry](specs/31-windows-registry.md) | none | medium | Many Windows programs read it before anything else |
@@ -186,8 +186,8 @@ It also needs 14, 20 and 35.
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56 | very large | A company can't set up 500 computers by hand |
 | 62 | [Releases a company can rely on](specs/62-releases.md) | 53, 56 | medium | No promise exists about support, flaws or what is inside |
 
-Suggested order, if one agent works alone: stage 1 of 28 first (stage 1 of 23 is built), then the rest of 23, because they are cheap and
-stop files from being lost. Spec 26 changes the same functions in
+Suggested order, if one agent works alone: the rest of 23 first (stage 1 of 23 and of 28 are built), because it is cheap and programs
+rely on it. Spec 26 changes the same functions in
 `mem.rs` as stage 3 of 03 did; read both before building it. After those, 07, 30, 19 and 27, and stage 1 of
 37. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 

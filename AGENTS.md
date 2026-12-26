@@ -30,8 +30,8 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `files`, `locals` and `nets`, which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
@@ -45,6 +45,7 @@ Deeper reference, read when the task needs it:
 | `tests/iso.rs` | Starts AXIOM from an ISO file |
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
+| `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -77,6 +78,7 @@ cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test saves           # only the save disk's format (no QEMU needed)
+cargo test --test notes           # only the text in Notes (no QEMU needed)
 cd site && bun run test           # only the website
 ```
 
@@ -115,6 +117,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.
+- When a person closes a window, call `ask_close`, never `close`, which loses what isn't saved. A new kind of window with
+  something to lose needs its question there and in `ask_stop`.
+- `Node::with` shows an empty file when memory is short. Whatever may be written back is read with `Node::read`.
 - Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
   lines. A program only tests need goes in with `inside`'s extra files.
 - `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's

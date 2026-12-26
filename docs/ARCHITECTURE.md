@@ -222,7 +222,11 @@ Rules the drivers follow:
 - `tty.rs` is a console as programs see it. `term.rs` is the terminal screen (escape
   sequences, colours, scrollback) behind a console that has a window.
 - `desktop.rs` owns the windows, the taskbar, the menu and the built-in apps. `Body` lists
-  what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`.
+  what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`,
+  `Ask`. An `Ask` is a question about another window, which gets no clicks until it is answered. `ask_close` is how a
+  person closes a window: it may ask, or tell the program. `close` takes the window away.
+- `notes.rs` is the text in Notes: lines with their own ends, so that saving changes nothing else. It knows nothing of
+  the kernel, and `tests/notes.rs` uses it directly.
   `Program` is a window owned by a running program, painted through AXIOM's own system calls.
 - The tests assume a 1280 by 800 screen.
 

@@ -156,6 +156,11 @@ Compiles `save/format.rs` directly. 20,000 rounds of saves cut short with random
 and 20,000 of damaged ones. What comes back is always some number of whole saves, and never less
 than what was flushed.
 
+### `tests/notes.rs`
+
+Compiles `notes.rs` directly. 20,000 random texts come back byte for byte, and random edits do what they do to a plain
+list of characters and line ends.
+
 ### `tests/processor.rs`
 
 Includes `dosrun/cpu.rs` directly and runs 20,000 rounds of random values through each listed
@@ -190,6 +195,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
 | `turning_off_waits_when_something_cannot_be_saved` | Turning off with a full save disk: AXIOM stays on to say so, and turns off the second time |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
+| `notes_keeps_what_was_typed` | Closing and turning off ask first. Tabs, `\r\n`, the missing last line end and mode 755 are still there afterwards |
+| `notes_asks_before_it_writes_over` | Terminal changes a file that is open in Notes: `Cancel`, `Save mine` and `Don't save` |
+| `notes_never_shows_a_file_as_empty` | With the memory full, Notes says it can't open a file instead of showing nothing |
+| `a_program_is_asked_to_close` | `stuck` reads the wish to close and stays, and no question comes; or never reads it, and then `Close it anyway` ends it |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:
 

@@ -71,7 +71,8 @@ reach it.
   when the write then fails. Notes would take that for another program's change.
 - A file in `/proc` is read only too: `AXIOM makes this file itself, so it can only be read here.`
 - A file that is already open with changes comes to the front instead of opening twice.
-- Every question and message is also in the kernel's log. The tests wait for it there.
+- Every question, and why a file can't be opened, is also in the kernel's log, where the tests wait for it. Names and
+  titles that programs choose are cut to 40 characters, without line breaks. What programs say in messages isn't logged.
 
 ## Contracts
 

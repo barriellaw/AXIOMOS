@@ -117,9 +117,9 @@ pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
 pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len(); }
 pub fn message(title: &str, text: &str) {
-    log!("[axiom] message: {title}: {text}");
     let d = desk();
-    let lines = wrap(&UI, text, 400);
+    let mut lines = wrap(&UI, text, 400);
+    lines.truncate(LINES);
     let h = 84 + lines.len() as i32 * 22;
     d.open(title, 450, h, Body::Message { lines });
 }
@@ -169,8 +169,17 @@ fn buttons(w: i32, labels: &[String]) -> Vec<(i32, i32)> {
     v.reverse();
     v
 }
-/// A file's name for a sentence, not too long to fit.
-fn short(path: &str) -> String { let n = fs::split(path).1; if n.chars().count() > 40 { n.chars().take(37).chain("...".chars()).collect() } else { n.into() } }
+/// The most lines of text in a message or a question. Programs choose some of the words, and the buttons have to stay in sight.
+const LINES: usize = 24;
+/// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
+fn brief(n: &str) -> String {
+    let mut s: String = n.chars().filter(|c| !c.is_control()).take(41).collect();
+    if s.chars().count() > 40 { s = s.chars().take(37).chain("...".chars()).collect(); }
+    s
+}
+fn short(path: &str) -> String { brief(fs::split(path).1) }
+/// Why a text can't be opened or saved.
+fn trouble(e: i32) -> &'static str { if matches!(e, 12 | 20 | 21 | 28) { crate::sys::explain(e) } else { "The file can't be used." } }
 const ICONS: [(&str, i32); 5] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4)];
 fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), _ => Do::Monitor } }
 
@@ -325,7 +334,8 @@ impl Desk {
     fn ask(&mut self, title: &str, text: &str, labels: &[&str], mark: usize, from: Option<u64>, then: Then) {
         log!("[axiom] question: {text}");
         self.wins.retain(|w| !matches!(w.body, Body::Ask { from: f, .. } if f == from));
-        let lines = wrap(&UI, text, 400);
+        let mut lines = wrap(&UI, text, 400);
+        lines.truncate(LINES);
         let h = 84 + lines.len() as i32 * 22;
         let id = self.open(title, 450, h, Body::Ask { lines, buttons: labels.iter().map(|l| l.to_string()).collect(), mark, from, then });
         self.raise(id);
@@ -397,6 +407,7 @@ impl Desk {
     fn run(&mut self, path: &str) {
         let (dir, name) = fs::split(path);
         let Ok(n) = fs::lookup(path) else { return };
+        if !n.is_file() { return message(name, "It isn't a file with text in it."); }
         // Text in other alphabets' old encodings can be looked at. A picture can't: it has zeros in it.
         let Some((a, text)) = n.read(|b| { let a = exec::identify(name, b); let t = a.family == Family::Document && (core::str::from_utf8(b).is_ok() || a.label == "Document" && !b.contains(&0)); (a, t) }) else { return message(name, "There isn't enough free memory to open this. Close something and try again.") };
         match a.problem {
@@ -410,9 +421,9 @@ impl Desk {
         }
     }
     fn notes(&mut self, path: &str) {
-        let cant = |why: &str| message("Notes can't open this file", why);
-        let file = match fs::resolve(path, true) { Ok(f) => Some(f), Err(2) => None, Err(e) => return cant(crate::sys::explain(e)) };
-        if let Some((n, _)) = &file && !n.is_file() { return cant(if n.is_dir() { crate::sys::explain(21) } else { "It isn't a file with text in it." }); }
+        let cant = |why: &str| { log!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };
+        let file = match fs::resolve(path, true) { Ok(f) => Some(f), Err(2) => None, Err(e) => return cant(trouble(e)) };
+        if let Some((n, _)) = &file && !n.is_file() { return cant(if n.is_dir() { trouble(21) } else { "It isn't a file with text in it." }); }
         let seen = file.as_ref().map(|(n, _)| (n.ino, n.ver.get()));
         // Two windows with one file would save over each other. Changes that are in neither the file nor this look come first.
         let open = self.wins.iter().find_map(|w| match &w.body { Body::Notes { path: p, text, seen: s, .. } if p == path || s.is_some_and(|s| seen.is_some_and(|n| n.0 == s.0)) => Some((w.id, text.changed)), _ => None });
@@ -541,15 +552,15 @@ impl Desk {
             self.ask("Notes", &format!("{name} was changed by another program since you opened it."), &["Save mine", "Cancel"], 0, Some(id), Then::Over(id, after));
             return false;
         }
-        let done = if mem::tight(mem::heap_cost(text.len()) as usize) { Err(crate::sys::explain(12)) } else {
+        let done = if mem::tight(mem::heap_cost(text.len()) as usize) { Err(trouble(12)) } else {
             match file {
-                Ok(n) => n.replace(text.bytes()).map(|_| n).map_err(crate::sys::explain),
+                Ok(n) => n.replace(text.bytes()).map(|_| n).map_err(trouble),
                 // The file is gone, or there never was one. Its folder isn't made again: they may have deleted it on purpose.
                 Err(2) => match fs::parent(path) {
                     Ok((d, last)) => { let n = fs::Node::new(fs::Kind::File(fs::Data::Own(text.bytes())), *mode); d.insert(&last, n.clone()); Ok(n) }
                     Err(_) => Err("The folder it was in isn't there any more."),
                 },
-                Err(e) => Err(crate::sys::explain(e)),
+                Err(e) => Err(trouble(e)),
             }
         };
         match done {
@@ -773,7 +784,7 @@ pub fn tick() {
     let over: Vec<u64> = d.wins.iter().filter(|w| match w.body { Body::Ask { then: Then::Stuck(id), .. } => !waits(d, id), Body::Ask { from: Some(id), .. } => !d.wins.iter().any(|w| w.id == id), _ => false }).map(|w| w.id).collect();
     for id in over { d.close(id); }
     let stuck: Vec<(u64, String)> = d.wins.iter().filter(|w| matches!(w.body, Body::Program { asked, .. } if asked != 0 && now > asked + 5_000_000_000) && d.question(w.id).is_none()).map(|w| (w.id, w.title.clone())).collect();
-    for (id, title) in stuck { d.ask(&title, &format!("{} isn't answering.", if title.is_empty() { "The program" } else { &title }), &["Close it anyway", "Wait"], 1, Some(id), Then::Stuck(id)); }
+    for (id, title) in stuck { let name = brief(&title); d.ask(&name, &format!("{} isn't answering.", if name.is_empty() { "The program" } else { &name }), &["Close it anyway", "Wait"], 1, Some(id), Then::Stuck(id)); }
     let mut i = 0;
     while i < d.quiet.len() {
         let Some(code) = d.quiet[i].0.exited.get() else { i += 1; continue };

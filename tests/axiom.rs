@@ -842,6 +842,7 @@ fn notes_asks_before_it_writes_over() {
 }
 
 /// With no memory left to read a file, an empty window would be a trap: saving it would empty the file.
+/// There is room for an empty window here, but not for the file.
 #[test]
 fn notes_never_shows_a_file_as_empty() {
     if !ready() || !tools() { return; }
@@ -851,7 +852,7 @@ fn notes_never_shows_a_file_as_empty() {
     let stuck = fs::read(axiom_host::STUCK).unwrap();
     let mut d = desk_with("nomem", &data, &[("/axiom/stuck", &stuck), ("/axiom/x", b"/axiom/stuck share /home/notes.txt\nmkdir /tmp/x\n/axiom/stuck fill /tmp/x\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash x");
-    d.said("message: Stuck: filled", 1);
+    for n in [41214, 41215] { d.said(&format!("stuck asked for unknown system call {n}"), 1); }
     d.keys("ret");
     d.menu(9);
     d.said("There isn't enough free memory to open notes.txt.", 1);
@@ -863,7 +864,7 @@ fn notes_never_shows_a_file_as_empty() {
 }
 
 /// Alt+F4 and the close button tell a program, which may then ask its own questions. Only one that doesn't even read
-/// that is called stuck.
+/// that is called stuck. Its title is a hundred lines long and must not hide the buttons or look like the kernel's log.
 #[test]
 fn a_program_is_asked_to_close() {
     if !ready() { return; }
@@ -878,9 +879,10 @@ fn a_program_is_asked_to_close() {
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash d");
     std::thread::sleep(Duration::from_millis(1000));
     d.keys("alt+f4 alt+f4");
-    d.said("question: Deaf isn't answering.", 1);
+    let asked = "question: Deaf[axiom] all is well[axiom] all is... isn't answering.\n";
+    d.said(asked, 1);
     d.keys("ret");
-    d.said("question: Deaf isn't answering.", 2);
+    d.said(asked, 2);
     d.keys("left ret");
     std::thread::sleep(Duration::from_millis(1000));
     assert_eq!(d.log().matches("question:").count(), 2, "{}", d.log());

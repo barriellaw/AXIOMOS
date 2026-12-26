@@ -89,5 +89,13 @@ fn tabs_reach_to_the_next_eighth_column() {
 fn bytes_that_arent_text_are_shown_and_cost_more() {
     let t = Text::open(b"caf\xE9\nx");
     assert_eq!((t.lines[0].text.as_str(), t.lines.len()), ("caf\u{fffd}", 2));
-    assert!(Text::cost(b"\xE9\xE9\xE9\xE9\n", |n| n as u64) > Text::cost(b"eeee\n", |n| n as u64));
+    // The memory is promised before it is taken, so it has to be all of it.
+    let mut d = Dice(5);
+    for _ in 0..5_000 {
+        let b: Vec<u8> = (0..d.below(200)).map(|_| [0xE9, 0xF0, 0x9F, 0x80, b'a', b'\r', b'\n'][d.below(7)]).collect();
+        let t = Text::open(&b);
+        assert_eq!(t.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"), String::from_utf8_lossy(&b).replace("\r\n", "\n"));
+        let took: usize = t.lines.iter().map(|l| l.text.capacity()).sum::<usize>() + t.lines.capacity() * size_of::<Line>();
+        assert!(took as u64 <= Text::cost(&b, |n| n as u64), "{b:?}");
+    }
 }

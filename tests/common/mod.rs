@@ -76,3 +76,114 @@ impl Remote {
         }
     }
 }
+
+// ---- Outside programs: ones that weren't written for AXIOM and aren't part of it ----
+
+/// What a `.expect` file says. docs/BUILD_AND_TEST.md describes the lines.
+#[derive(Debug, PartialEq)]
+pub struct Expect { pub from: Option<PathBuf>, pub args: Vec<String>, pub stdin: Option<String>, pub exit: i32, pub contains: Vec<String>, pub lacks: Vec<String>, pub same: bool, pub needs: Option<u32> }
+/// Reads one. `name` only appears in the complaint about a line that makes no sense.
+pub fn expect(name: &str, text: &str) -> Result<Expect, String> {
+    let mut e = Expect { from: None, args: vec![], stdin: None, exit: 0, contains: vec![], lacks: vec![], same: false, needs: None };
+    for (n, l) in text.lines().enumerate() {
+        if l.trim().is_empty() || l.starts_with('#') { continue; }
+        let bad = |why: &str| format!("{name} line {}: {why}: {l}", n + 1);
+        let (key, v) = l.split_once(':').ok_or(bad("there's no name with a colon"))?;
+        let v = v.trim();
+        match key {
+            "from" => e.from = Some(v.into()),
+            "args" => e.args = words(v).ok_or(bad("a quote was never closed"))?,
+            "stdin" => e.stdin = Some(v.into()),
+            "exit" => e.exit = v.parse().map_err(|_| bad("that isn't a number"))?,
+            "contains" => e.contains.push(v.into()),
+            "lacks" => e.lacks.push(v.into()),
+            "same-as-here" => e.same = match v { "yes" => true, "no" => false, _ => return Err(bad("it has to be yes or no")) },
+            "needs" => e.needs = Some(v.parse().map_err(|_| bad("that isn't a spec's number"))?),
+            _ => return Err(bad("there's no such line")),
+        }
+    }
+    Ok(e)
+}
+/// Splits at spaces; double quotes keep words together.
+fn words(s: &str) -> Option<Vec<String>> {
+    let (mut out, mut word, mut quoted) = (vec![], None::<String>, false);
+    for c in s.chars() {
+        match c {
+            '"' => { quoted = !quoted; word.get_or_insert_default(); }
+            ' ' if !quoted => out.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(word);
+    (!quoted).then_some(out)
+}
+pub fn quoted(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+
+/// The part of a script that runs one program from its own folder. What it prints goes to files
+/// first: a script's output is a terminal, and many programs print differently on one.
+pub fn outside_script(name: &str, at: &str, e: &Expect) -> String {
+    let (dir, args) = (at.rsplit_once('/').unwrap().0, e.args.iter().map(|a| format!(" {}", quoted(a))).collect::<String>());
+    let feed = e.stdin.as_ref().map_or(String::new(), |s| format!("echo {} | ", quoted(s)));
+    let empty = if e.stdin.is_some() { "" } else { " < /dev/null" };
+    format!("echo {}\ncd {}\n{feed}{}{args}{empty} > /tmp/out 2> /tmp/err\necho \"@@exit $?\"\ncat /tmp/out\necho @@errors\ncat /tmp/err\necho @@end\ncd /\n", quoted(&format!("@@start {name}")), quoted(dir), quoted(at))
+}
+/// Reads one program's part of what AXIOM printed. `here` is what it prints on this computer.
+pub fn judge(name: &str, text: &str, e: &Expect, here: Option<&str>) -> Result<(), String> {
+    let Some((_, t)) = text.split_once(&format!("@@start {name}\n")) else { return Err("not reached, because AXIOM stopped at an earlier program".into()) };
+    let Some((before, t)) = t.split_once("@@exit ") else { return Err(format!("started and never finished. AXIOM printed:\n{t}")) };
+    let parts = t.split_once('\n').and_then(|(code, t)| { let (out, t) = t.split_once("@@errors\n")?; Some((code, out, t.split_once("@@end\n")?.0)) });
+    let Some((code, out, err)) = parts else { return Err("AXIOM stopped while printing its output".into()) };
+    let all = format!("{before}{out}{err}");
+    let why = if code != e.exit.to_string() { format!("exit code {code}, not {}", e.exit) }
+        else if let Some(w) = e.contains.iter().find(|w| !all.contains(*w)) { format!("missing: {w}") }
+        else if let Some(w) = e.lacks.iter().find(|w| all.contains(*w)) { format!("printed: {w}") }
+        else if here.is_some_and(|h| h != out) { format!("this computer prints:\n{}", here.unwrap()) }
+        else { return Ok(()) };
+    Err(format!("{why}\n--- it printed ---\n{all}"))
+}
+/// Runs every program of one kind that has a `.expect` file, all in one start of AXIOM.
+pub fn outside(kind: &str) {
+    if !ready() { return; }
+    let root = Path::new(axiom_host::ROOT);
+    let mut found: Vec<PathBuf> = [root.join("tests/outside").join(kind), root.join("programs/outside").join(kind)].iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "expect")).collect();
+    found.sort_by_key(|p| p.file_name().map(|n| n.to_owned()));
+    if found.is_empty() { eprintln!("SKIPPED: no outside {kind} programs"); return; }
+    let (mut run, mut extra, mut script, mut wrong) = (vec![], vec![], String::new(), 0);
+    if matches!(kind, "windows" | "cxx") { script += "export AXIOM_TRACE=1\n"; }
+    for f in &found {
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let e = match expect(&f.display().to_string(), &fs::read_to_string(f).unwrap()) { Ok(e) => e, Err(why) => { eprintln!("FAILED: {name}: {why}"); wrong += 1; continue; } };
+        if let Some(n) = e.needs && !built(n) { eprintln!("SKIPPED: {name} (needs spec {n:02}, which isn't built)"); continue; }
+        let program = e.from.clone().unwrap_or(f.with_extension(""));
+        if !program.is_file() { eprintln!("SKIPPED: {name} ({} isn't on this computer)", program.display()); continue; }
+        // A folder each, so that the files one program brings can't replace another's.
+        let dir = format!("/programs/outside/{kind}/{name}");
+        let at = format!("{dir}/{}", program.file_name().unwrap().to_string_lossy());
+        script += &outside_script(&name, &at, &e);
+        if f.with_extension("files").is_dir() { extra.push((dir, f.with_extension("files"))); }
+        extra.push((at, program.clone()));
+        run.push((name, program, e));
+    }
+    if !run.is_empty() {
+        let extra: Vec<(&str, &Path)> = extra.iter().map(|(a, p)| (a.as_str(), p.as_path())).collect();
+        let (text, _) = attempt(&format!("outside-{kind}"), &script, &extra, limit() + limit() / 5 * run.len() as u32);
+        for (name, program, e) in &run {
+            let here = e.same.then(|| here(program, e));
+            match judge(name, &text, e, here.as_deref()) { Ok(()) => eprintln!("ran: {name}"), Err(why) => { eprintln!("FAILED: {name}: {why}"); wrong += 1; } }
+        }
+    }
+    assert!(wrong == 0, "{wrong} outside {kind} program(s) failed; each is explained above");
+}
+/// What the program prints on this computer.
+fn here(program: &Path, e: &Expect) -> String {
+    let mut c = Command::new(program).args(&e.args).env("LC_ALL", "C").current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    // It may end without reading what it's given.
+    let mut to = c.stdin.take().unwrap();
+    if let Some(s) = &e.stdin { let _ = writeln!(to, "{s}"); }
+    drop(to);
+    String::from_utf8_lossy(&c.wait_with_output().unwrap().stdout).replace('\r', "")
+}
+fn built(spec: u32) -> bool {
+    fs::read_dir(Path::new(axiom_host::ROOT).join("docs/specs")).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("{spec:02}-")))
+        .any(|f| fs::read_to_string(f.path()).unwrap().contains("**Status:** Built"))
+}

@@ -1,5 +1,6 @@
 /.remember
 /target
+/programs/outside/
 /system/*/target
 /system/*/*/target
 /agent-session.jsonl

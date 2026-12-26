@@ -1,0 +1,6 @@
+# jq (MIT), from this computer.
+from: /usr/bin/jq
+args: -c "{names: [.[] | .name | ascii_upcase], total: (map(.n) | add)}"
+stdin: [{"name": "ada", "n": 1.5}, {"name": "grace", "n": 2}]
+contains: {"names":["ADA","GRACE"],"total":3.5}
+same-as-here: yes

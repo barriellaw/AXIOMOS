@@ -1,0 +1,6 @@
+# GNU bc (GPL), from this computer. The standard maths library is built into it.
+from: /usr/bin/bc
+args: -l
+stdin: scale=20; 2^200; e(1); s(1); for (i = 0; i < 3; i++) i * i
+contains: 2.71828182845904523536
+same-as-here: yes

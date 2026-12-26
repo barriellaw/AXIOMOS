@@ -27,7 +27,6 @@ fn everyday_linux_programs_agree_with_this_computer() {
     let bash = r#"a=(x y z); for i in "${!a[@]}"; do echo "$i=${a[i]}"; done; echo $((2**40)); printf "%05.2f\n" 3.14159; echo "${a[@]^^}"; while read x; do echo "got $x"; done < <(echo one; echo two)"#;
     let perl = r#"my %h=(a=>1,b=>2); print join(",", map {"$_=$h{$_}"} sort keys %h), "\n"; print 2**0.5, "\n"; print join(" ", sort { $a <=> $b } (10, 9, 100, 1)), "\n""#;
     let (mut script, mut extra, mut wanted) = (String::new(), vec![], vec![]);
-    let quoted = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     for (from, at, flag, code) in [("/usr/bin/bash", "/programs/bash", "-c", bash), ("/usr/bin/perl", "/programs/perl", "-e", perl)] {
         if !Path::new(from).exists() { skip(&format!("{from} isn't on this computer")); continue; }
         script += &format!("{at} {flag} {}\n", quoted(code));

@@ -10,7 +10,8 @@
 - Optional: BusyBox at `/usr/bin/busybox` or `/bin/busybox`. `build.rs` copies it onto the
   disk and links every command it offers into `/bin`. Without it, AXIOM's own shell covers
   the basics.
-- Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test.
+- Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq` and `rg` in
+  `/usr/bin`, used by another.
 
 No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 
@@ -81,7 +82,7 @@ for reading and writing, otherwise slower emulation.
 
 ## The tests
 
-`cargo test` runs two files.
+`cargo test` runs the unit tests in `src/` and three files.
 
 ### `tests/processor.rs`
 
@@ -126,6 +127,8 @@ On the reference machine the whole suite takes about ten seconds with KVM.
 - **A program should run and print something**: add lines to an `inside` script and strings to
   `has`. Put extra files on the disk through the `extra` argument as
   `("/programs/name", &path)`.
+- **A program from elsewhere should keep working**: add a `.expect` file, see "Outside
+  programs" below. No test code.
 - **The kernel should refuse something**: add a step to `attack`. It runs as a Linux program
   inside AXIOM and uses raw system calls through the `call!` macro. Then check, by undoing your
   kernel change, that the step fails without it.
@@ -134,6 +137,36 @@ On the reference machine the whole suite takes about ten seconds with KVM.
   the clicks expect. Coordinates assume 1280 by 800.
 - **A new 8086 instruction**: add a `same!("asm text", [bytes], mask)` line in
   `tests/processor.rs`.
+
+### Outside programs
+
+`tests/outside.rs` runs programs that weren't written for AXIOM, one test per kind: `linux`,
+`windows`, `dos`, `cxx`, `wasm`, `packages`. A program takes part when it has a `.expect` file.
+
+```
+tests/outside/<kind>/<name>.expect       committed; names a program on this computer with from:
+programs/outside/<kind>/<name>           a program, ignored by git and left off other disks
+programs/outside/<kind>/<name>.expect    how to run it
+programs/outside/<kind>/<name>.files/    optional: what has to lie beside it, such as DLLs
+```
+
+| Line | Meaning | Without it |
+|---|---|---|
+| `#` | a comment; say first where the program came from and its licence | |
+| `from:` | a program on this computer, by full path | the file beside the `.expect` |
+| `args:` | arguments, split at spaces; double quotes keep words together | none |
+| `stdin:` | one line fed to it | nothing to read |
+| `exit:` | the exit code | 0 |
+| `contains:` | text it has to print; may repeat | |
+| `lacks:` | text it must not print; may repeat | |
+| `same-as-here:` | `yes`: its output must equal what it prints on this computer | `no` |
+| `needs:` | a spec's number; skipped until that spec's status line says `Built` | |
+
+Any other line is an error, so a typing mistake can't go unnoticed. With `-- --nocapture` each
+program gets one line: `ran:`, `FAILED:` with the reason, or `SKIPPED:` with the reason. All
+programs of a kind share one start of AXIOM, in name order. One that never ends is named, and
+those after it are reported as not reached. `AXIOM_NO_SKIP` doesn't affect these skips. Never
+commit someone else's program.
 
 ### When a test fails
 

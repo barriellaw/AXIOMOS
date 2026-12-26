@@ -1,0 +1,6 @@
+# ripgrep (MIT or Unlicense), from this computer.
+from: /usr/bin/rg
+args: -o -n --column "[a-z]+ing\b"
+stdin: waiting for a thing that is coming
+contains: 1:1:waiting
+same-as-here: yes

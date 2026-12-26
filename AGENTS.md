@@ -18,7 +18,7 @@ Deeper reference, read when the task needs it:
 | `docs/EXTENDING.md` | You are adding a system call, a Windows function, a DOS service, a program or an app |
 | `docs/STATUS.md` | You need to know what has actually run and what is missing |
 | `docs/MAIN_OS.md` | You are deciding how something should behave for a person, or whether AXIOM may claim something |
-| `docs/ROADMAP.md` | You are choosing what to build next, or need the order and what depends on what |
+| `docs/ROADMAP.md` | You are choosing what to build next, need the order and what depends on what, or want to know which stages can go on side by side |
 | `docs/specs/` | You are building one of the parts on the roadmap. Read `docs/specs/README.md` first |
 
 ## Map
@@ -50,6 +50,7 @@ Deeper reference, read when the task needs it:
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
 | `.github/workflows/test.yml` | Runs the tests on GitHub for `dev`, `testing` and pull requests |
+| `tests/docs.rs` | Checks that the specs, the roadmap and the numbers they share agree, without QEMU |
 | `tests/processor.rs` | Checks the 8086 model against this computer's processor |
 
 `system/*` crates are not workspace members. Each has its own `Cargo.toml`, `Cargo.lock` and
@@ -77,6 +78,7 @@ cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test saves           # only the save disk's format (no QEMU needed)
+cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cd site && bun run test           # only the website
 ```
 
@@ -165,7 +167,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 - Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
 - AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
-  after `0xA00A`: those up to `0xA01E` are promised to specs. The same constant goes in
+  after `0xA00A`: those up to `0xA022` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.
 - DOS or BIOS service: `dosrun/main.rs`. Processor instruction: `dosrun/cpu.rs`.

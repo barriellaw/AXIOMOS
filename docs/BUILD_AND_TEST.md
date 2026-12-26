@@ -139,6 +139,14 @@ Includes `net/wire.rs` and `net/tcp.rs` directly. Millions of random and damaged
 and two TCP ends exchange data through a line that loses, doubles, reorders and delays, always in the same way.
 QEMU's network does none of that, so only this test tries it.
 
+### `tests/docs.rs`
+
+Reads `docs/` and nothing else. Every spec has its sections in order; links lead somewhere; status and
+needs are the same in the specs and in `docs/ROADMAP.md`, without circles; call numbers, window
+events and permissions are given out once; every file a spec wants to change exists or is made by a
+spec; and "What can be started now" lists exactly what can. When it fails it names the line to change. After
+building a stage, change the spec's status and the roadmap's row together.
+
 ### `tests/network.rs`
 
 | Test | Checks |

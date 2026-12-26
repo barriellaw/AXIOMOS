@@ -126,6 +126,8 @@ pub fn wrmsr(n: u32, v: u64) { unsafe { asm!("wrmsr", in("ecx") n, in("eax") v a
 pub fn inb(p: u16) -> u8 { let v; unsafe { asm!("in al, dx", in("dx") p, out("al") v) }; v }
 pub fn outb(p: u16, v: u8) { unsafe { asm!("out dx, al", in("dx") p, in("al") v) } }
 pub fn outw(p: u16, v: u16) { unsafe { asm!("out dx, ax", in("dx") p, in("ax") v) } }
+pub fn inl(p: u16) -> u32 { let v; unsafe { asm!("in eax, dx", in("dx") p, out("eax") v) }; v }
+pub fn outl(p: u16, v: u32) { unsafe { asm!("out dx, eax", in("dx") p, in("eax") v) } }
 pub fn rdtsc() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
 pub fn load_cr3(p: u64) { unsafe { asm!("mov cr3, {}", in(reg) p) } }
 pub fn read_cr3() -> u64 { let v; unsafe { asm!("mov {}, cr3", out(reg) v) }; v }

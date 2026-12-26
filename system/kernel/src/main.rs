@@ -6,10 +6,12 @@ mod arch;
 #[path = "../../bootinfo.rs"]
 mod bootinfo;
 mod desktop;
+mod dev;
 mod exec;
 mod fs;
 mod gfx;
 mod mem;
+mod pci;
 mod ps2;
 mod sys;
 mod task;
@@ -59,6 +61,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         (core::str::from_utf8(s(f.path, f.path_len)).unwrap_or("/lost"), s(f.data, f.len))
     }));
     ps2::init();
+    dev::init();
     log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
     if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }

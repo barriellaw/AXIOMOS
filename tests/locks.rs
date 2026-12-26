@@ -37,7 +37,7 @@ fn ranges_agree_with_a_simple_model() {
         assert_eq!(got.map(|r| r.from), first, "round {round}: {want:?}");
         if let Some(g) = got { assert!((0..3).any(|w| w != who && runs(&m, w).contains(&g)), "round {round}: {g:?}"); }
         if on && got.is_some() { refused += 1; continue; }
-        assert_eq!(l.set(want, on, 1000), Ok(()));
+        assert_eq!(l.set(want, on, 1000, |_| true), Ok(()));
         m[who][from..=last].fill(on.then_some(write));
         for w in 0..3 { assert_eq!(l.held(WHO[w]), runs(&m, w).len(), "round {round}"); }
         if d.below(500) == 0 { l.release(WHO[who]); m[who] = [None; 64]; }
@@ -73,15 +73,27 @@ fn whole_locks() {
 fn too_many() {
     let mut l = Locks::default();
     let me = Owner::Proc(1);
-    for i in 0..10_000 { assert_eq!(l.set(range(me, true, i * 2, i * 2), true, 10_000), Ok(())); }
-    assert_eq!(l.set(range(me, true, 50_000, 50_000), true, 10_000), Err(37));
+    for i in 0..10_000 { assert_eq!(l.set(range(me, true, i * 2, i * 2), true, 10_000, |_| true), Ok(())); }
+    assert_eq!(l.set(range(me, true, 50_000, 50_000), true, 10_000, |_| true), Err(37));
     assert_eq!(l.held(me), 10_000);
     // What makes no more of them is fine: joining two, changing one, and letting go of all.
-    assert_eq!((l.set(range(me, true, 1, 1), true, 10_000), l.held(me)), (Ok(()), 9_999));
-    assert_eq!((l.set(range(me, false, 10, 10), true, 10_000), l.held(me)), (Ok(()), 9_999));
-    assert_eq!((l.set(range(me, true, 0, MAX), false, 10_000), l.held(me)), (Ok(()), 0));
+    assert_eq!((l.set(range(me, true, 1, 1), true, 10_000, |_| true), l.held(me)), (Ok(()), 9_999));
+    assert_eq!((l.set(range(me, false, 10, 10), true, 10_000, |_| true), l.held(me)), (Ok(()), 9_999));
+    assert_eq!((l.set(range(me, true, 0, MAX), false, 10_000, |_| true), l.held(me)), (Ok(()), 0));
     // A hole in the middle makes one more.
-    assert_eq!((l.set(range(me, true, 0, 9), true, 1), l.set(range(me, true, 5, 5), false, 1), l.held(me)), (Ok(()), Err(37), 1));
+    assert_eq!((l.set(range(me, true, 0, 9), true, 1, |_| true), l.set(range(me, true, 5, 5), false, 1, |_| true), l.held(me)), (Ok(()), Err(37), 1));
+}
+
+#[test]
+fn growing_asks_for_what_it_takes() {
+    // Many owners share one list, so its size has nothing to do with how much one of them may have.
+    let (mut l, asked) = (Locks::default(), std::cell::Cell::new(0));
+    for i in 0..5000 { l.set(range(Owner::Open(i), false, 0, 9), true, 1, |n| { asked.set(n); true }).unwrap(); }
+    assert!(asked.get() >= 2 * 4999 * size_of::<Range>(), "{}", asked.get());
+    // Refused, it is as before. What doesn't make it longer isn't asked about.
+    let one = Owner::Open(0);
+    assert_eq!((l.set(range(one, false, 20, 29), true, 9, |_| false), l.set(range(one, false, 5, 5), false, 9, |_| false), l.held(one)), (Err(37), Err(37), 1));
+    assert_eq!((l.set(range(one, true, 0, 9), true, 9, |_| false), l.set(range(one, true, 0, 9), false, 9, |_| false), l.held(one)), (Ok(()), Ok(()), 0));
 }
 
 #[test]

@@ -193,8 +193,8 @@ fn range_lock(fd: u64, o: &OpenRef, cmd: u64, a: u64) -> Res {
         if !own && !file(fd).is_ok_and(|now| Rc::ptr_eq(&now, o)) { return Err(9); }
     }
     let elsewhere: usize = if own { 0 } else { t.proc.locked.borrow().iter().filter_map(|w| w.upgrade()).filter(|w| !Rc::ptr_eq(w, n)).map(|w| w.locks(|l| l.held(want.owner))).sum() };
-    let most = if mem::tight(1 << 20) { 0 } else { RANGES.saturating_sub(elsewhere) };
-    if own { n.locks(|l| l.set(want, ty != 2, most))?; } else { hold(n, |l, _| l.set(want, ty != 2, most))?; }
+    let set = |l: &mut lock::Locks| l.set(want, ty != 2, RANGES.saturating_sub(elsewhere), |n| !mem::tight(n + (1 << 20)));
+    if own { n.locks(set)?; } else { hold(n, |l, _| set(l))?; }
     Ok(0)
 }
 /// The program that this one waits for now, if one of its threads waits for a range.

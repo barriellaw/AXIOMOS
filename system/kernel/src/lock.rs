@@ -29,8 +29,9 @@ impl Locks {
         self.ranges.iter().filter(|r| r.owner != want.owner && (r.write || want.write) && r.meets(want)).min_by_key(|r| r.from).copied()
     }
     /// Takes a range, or lets go of it, without asking who is in the way. Error 37, and nothing done, when the owner would
-    /// get more ranges by it and have more than `most`.
-    pub fn set(&mut self, mut want: Range, on: bool, most: usize) -> Result<(), i32> {
+    /// get more ranges by it and have more than `most`, or when there is no `room` for the bytes that a longer list takes:
+    /// everyone's ranges are in it, so it can be far longer than `most`.
+    pub fn set(&mut self, mut want: Range, on: bool, most: usize, room: impl Fn(usize) -> bool) -> Result<(), i32> {
         let asked = want;
         let same = |r: &Range| on && r.write == asked.write && r.from <= asked.to.saturating_add(1) && asked.from <= r.to.saturating_add(1);
         let (mut had, mut gone, mut left) = (0, 0, Vec::new());
@@ -45,7 +46,7 @@ impl Locks {
         }
         if on { left.push(want); }
         let now = had - gone + left.len();
-        if now > had && now > most { return Err(37); }
+        if now > had && (now > most || !room(2 * (self.ranges.len() + 3) * size_of::<Range>())) { return Err(37); }
         self.ranges.retain(|r| r.owner != asked.owner || !same(r) && !r.meets(&asked));
         self.ranges.append(&mut left);
         Ok(())

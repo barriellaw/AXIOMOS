@@ -30,13 +30,22 @@ fn waiting_works_as_it_does_on_linux() {
     let t = inside("waits", "echo start\n/programs/waits\necho code $?\n", &[("/programs/waits", Path::new(axiom_host::WAITS))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
+#[test]
+fn local_sockets_work_as_they_do_on_linux() {
+    if !ready() { return; }
+    let here = Command::new(axiom_host::LOCALS).output().unwrap();
+    let here = String::from_utf8(here.stdout).unwrap();
+    has(&here, &["listen on datagrams: -95 -95\n"]);
+    let t = inside("locals", "echo start\n/programs/locals\necho code $?\n", &[("/programs/locals", Path::new(axiom_host::LOCALS))]);
+    has(&t, &[&format!("start\n{here}code 0\n")]);
+}
 
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
 fn everyday_linux_programs_agree_with_this_computer() {
     if !ready() { return; }
     let bash = r#"a=(x y z); for i in "${!a[@]}"; do echo "$i=${a[i]}"; done; echo $((2**40)); printf "%05.2f\n" 3.14159; echo "${a[@]^^}"; while read x; do echo "got $x"; done < <(echo one; echo two)"#;
-    let perl = r#"my %h=(a=>1,b=>2); print join(",", map {"$_=$h{$_}"} sort keys %h), "\n"; print 2**0.5, "\n"; print join(" ", sort { $a <=> $b } (10, 9, 100, 1)), "\n"; $SIG{ALRM} = sub { print "rang\n" }; alarm 1; sleep 3; print "after\n"; print alarm(9), alarm(0), "\n""#;
+    let perl = r#"my %h=(a=>1,b=>2); print join(",", map {"$_=$h{$_}"} sort keys %h), "\n"; print 2**0.5, "\n"; print join(" ", sort { $a <=> $b } (10, 9, 100, 1)), "\n"; $SIG{ALRM} = sub { print "rang\n" }; alarm 1; sleep 3; print "after\n"; print alarm(9), alarm(0), "\n"; $| = 1; my $at = pack("Sa*x", 1, "/tmp/axiom-perl-$$"); socket(L, 1, 1, 0); bind(L, $at) or die "bind: $!"; listen(L, 1); if (!fork) { socket(C, 1, 1, 0); connect(C, $at) or die "connect: $!"; syswrite(C, "one\ntwo\n"); shutdown(C, 1); print "echoed $_" while <C>; exit } accept(A, L); while (<A>) { print "heard $_"; syswrite(A, uc) } close A; wait; unlink "/tmp/axiom-perl-$$""#;
     let (mut script, mut extra, mut wanted) = (String::new(), vec![], vec![]);
     for (from, at, flag, code) in [("/usr/bin/bash", "/programs/bash", "-c", bash), ("/usr/bin/perl", "/programs/perl", "-e", perl)] {
         if !Path::new(from).exists() { skip(&format!("{from} isn't on this computer")); continue; }
@@ -171,6 +180,80 @@ fn attack() {
         if sending { std::io::Read::read_exact(&mut from, &mut [0; 8192]).unwrap(); } else { to.write_all(b"hello").unwrap(); }
         assert!(waiting.join().unwrap() < 0);
     }
+    // Sockets: every address a call takes, in the kernel, nowhere, and just past the end of a page.
+    let pair = |kind: u64| { let mut p = [0i32; 2]; assert_eq!(call!(53, 1, kind, 0, p.as_mut_ptr()), 0); (p[0] as i64, p[1] as i64) };
+    let edge = page() as u64 + 8192 - 4;
+    call!(11, edge + 4, 4096);
+    for at in [KERNEL, NOWHERE, 8, edge] {
+        for kind in [1u64, 2, 5] {
+            let (x, y) = pair(kind | 0x800);
+            assert_eq!(call!(1, y, c"12345678".as_ptr(), 8), 8);
+            let (len, piece) = (110u32, [at, 8]);
+            let (mut whole, room) = ([0u64; 7], [0u8; 128]);
+            (whole[2], whole[3]) = (piece.as_ptr() as u64, 1);
+            assert!(call!(45, x, at, 8, 0, 0, 0) < 0 && call!(44, x, at, 8, 0, 0, 0) < 0 && call!(0, x, at, 8) < 0 && call!(1, x, at, 8) < 0);
+            assert!(call!(47, x, at, 0) < 0 && call!(46, x, at, 0) < 0 && call!(47, x, whole.as_ptr(), 0) < 0 && call!(46, x, whole.as_ptr(), 0) < 0);
+            assert!(call!(19, x, piece.as_ptr(), 1) < 0 && call!(20, x, piece.as_ptr(), 1) < 0 && call!(20, x, at, 1) < 0);
+            assert!(call!(49, x, at, 110) < 0 && call!(42, x, at, 110) < 0 && call!(44, x, room.as_ptr(), 1, 0, at, 110) < 0);
+            assert!(call!(51, x, at, &raw const len) < 0 || at == edge);
+            assert!(call!(52, x, room.as_ptr(), at) < 0 || at == edge);
+            assert!(call!(54, x, 1, 20, at, 16) < 0 && (call!(55, x, 1, 20, room.as_ptr(), at) < 0 || at == edge));
+            // None of it used the message up.
+            let mut b = [0u8; 8];
+            assert_eq!((call!(0, x, b.as_mut_ptr(), 8), &b), (8, b"12345678"));
+            (call!(3, x), call!(3, y));
+        }
+        assert!(call!(53, 1, 1, 0, at) < 0 || at == edge);
+    }
+    let (x, y) = pair(1 | 0x800);
+    let huge = [[page() as u64, u64::MAX / 2], [page() as u64, u64::MAX / 2]];
+    assert!(call!(20, x, huge.as_ptr(), 2) < 0 && call!(1, x, page(), u64::MAX) < 0 && call!(45, y, page(), u64::MAX, 0x40, 0, 0) < 0);
+    for (what, len) in [(u64::MAX, 4), (1, u64::MAX), (1, 0)] { assert!(call!(54, x, 1, what, page(), len) < 0); }
+    assert!(call!(42, x, page(), 1u64 << 40) < 0 && call!(49, x, page(), u32::MAX) < 0 && call!(48, x, u64::MAX) < 0);
+    // Receiving and sending, with memory that another thread gives back during the wait. The message stays.
+    for sending in [false, true] {
+        let ((x, y), m) = (pair(5), page());
+        if sending { call!(72, x, 4, 0x800); while call!(1, x, m, 4096) > 0 {} call!(72, x, 4, 0); }
+        let waiting = std::thread::spawn(move || call!(if sending { 1 } else { 0 }, x, m, 4096));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(call!(11, m, 8192), 0);
+        let mut b = [0u8; 4096];
+        if sending { call!(72, y, 4, 0x800); while call!(0, y, b.as_mut_ptr(), 4096) > 0 {} } else { call!(1, y, c"hello".as_ptr(), 5); }
+        assert!(waiting.join().unwrap() < 0);
+        if !sending { assert_eq!(call!(0, x, b.as_mut_ptr(), 4096), 5); }
+    }
+    // A socket closed by one thread while another waits in it.
+    let (x, y) = pair(1);
+    let waiting = std::thread::spawn(move || call!(0, x, [0u8; 8].as_mut_ptr(), 8));
+    std::thread::sleep(Duration::from_millis(100));
+    (call!(3, x), call!(1, y, c"late".as_ptr(), 4));
+    assert_eq!(waiting.join().unwrap(), 4);
+    // More bytes on their way than there is memory. Sending has to stop, and AXIOM has to go on.
+    let (go, wait) = (pair(1), pair(1));
+    let (mut full, mut refused) = (0, false);
+    for _ in 0..16 {
+        let p = call!(57);
+        if p == 0 {
+            let (m, mut short) = (vec![7u8; 60_000], 0u8);
+            for _ in 0..480 {
+                let (x, y) = pair(1 | 0x800);
+                for s in [x, y] { while call!(1, s, m.as_ptr(), m.len()) > 0 {} if std::io::Error::last_os_error().raw_os_error() == Some(105) { short = 1; } }
+                if short == 1 { break; }
+            }
+            call!(1, go.1, [short].as_ptr(), 1);
+            call!(0, wait.0, [0u8].as_mut_ptr(), 1);
+            call!(60, 0);
+        }
+        let mut short = [0u8];
+        assert_eq!(call!(0, go.0, short.as_mut_ptr(), 1), 1);
+        full += 1;
+        if short[0] == 1 { refused = true; break; }
+    }
+    assert!(refused, "{full}");
+    let (x, _y) = pair(1);
+    call!(1, wait.1, [0u8; 16].as_ptr(), full);
+    for _ in 0..full { call!(61, -1i64, 0, 0, 0); }
+    assert_eq!(call!(1, x, page(), 4096), 4096);
     println!("every attack was refused");
 }
 

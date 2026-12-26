@@ -8,6 +8,8 @@ pub const IN: u32 = 0x41; // with 0x40, the older name for the same thing
 pub const OUT: u32 = 0x104;
 pub const ERROR: u32 = 8;
 pub const HUNG_UP: u32 = 0x10;
+/// The other end of a socket won't send any more.
+pub const NO_MORE: u32 = 0x2000;
 const ONE_SHOT: u32 = 1 << 30;
 const EDGE: u32 = 1 << 31;
 const MOST: usize = 4096;
@@ -102,6 +104,7 @@ impl Open {
     /// Everything that is true of this file now, as poll and epoll name it.
     pub fn ready(&self) -> u32 {
         let on = |b, bits| if b { bits } else { 0 };
+        if let What::Sock(s) = &self.what { return s.ready(); }
         on(self.readable(), IN) | on(self.writable(), OUT) | on(self.hung_up(), HUNG_UP) | on(matches!(&self.what, What::PipeW(p) if p.readers.get() == 0), ERROR)
     }
     /// Two counts, for what came in and for room that appeared. Reporting an edge depends on them, so whatever
@@ -115,6 +118,7 @@ impl Open {
             What::Epoll(e) => (e.arrivals(), 0),
             What::Timer(t) => (t.fired(), 0),
             What::Signals(_) => (crate::task::signals(), 0),
+            What::Sock(s) => s.arrivals(),
             What::Node(_) | What::Dev(_) => (0, 0),
         }
     }

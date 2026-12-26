@@ -44,6 +44,8 @@ pub fn free_frame(p: u64) {
     f.list = p;
     f.free += 1;
 }
+/// Whether the kernel should refuse to keep `n` more bytes for a program. A failed allocation of its own would stop everything.
+pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
 fn alloc_user() -> Option<u64> { if FRAMES.get().free < 4096 { None } else { alloc_frame() } }
 

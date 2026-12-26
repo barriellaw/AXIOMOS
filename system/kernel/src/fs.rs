@@ -1,13 +1,13 @@
 //! Files. Everything lives in memory: the start-up disk's files are used in place, and new or
 //! changed files are kept by `save`, which finds them by the versions and the count here.
-use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec::Vec};
+use alloc::{borrow::ToOwned, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, mem, task, tty::Tty, wait::{Epoll, Timer}};
+use crate::{arch::{self, Global}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
 pub enum Data { Disk(&'static [u8]), Own(Vec<u8>) }
-pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev) }
+pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, pub mtime: Cell<u64>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
@@ -80,7 +80,7 @@ impl Node {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }
     pub fn full_mode(&self) -> u32 {
-        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000 }
+        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000 }
     }
 }
 /// Lets go of a whole folder. Simply dropping it would call itself once per folder inside, and
@@ -224,7 +224,7 @@ pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub wr
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -232,7 +232,7 @@ pub const APPEND: u32 = 0o2000;
 
 impl Drop for Open {
     fn drop(&mut self) {
-        match &self.what { What::PipeR(p) => { p.readers.set(p.readers.get() - 1); up(&p.room); } What::PipeW(p) => { p.writers.set(p.writers.get() - 1); up(&p.wrote); } _ => {} }
+        match &self.what { What::PipeR(p) => { p.readers.set(p.readers.get() - 1); up(&p.room); } What::PipeW(p) => { p.writers.set(p.writers.get() - 1); up(&p.wrote); } What::Sock(s) => s.close(), _ => {} }
     }
 }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Rc::new(Open { what: What::Tty(t.clone()), path: "/dev/tty".into(), off: Cell::new(0), flags: Cell::new(2) }) }
@@ -261,10 +261,10 @@ pub fn random(out: &mut [u8]) {
 impl Open {
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) => !p.buf.borrow().is_empty() || p.writers.get() == 0, What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
-            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
-        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX,
+        match &self.what { What::PipeW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
             What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0, What::Tty(t) => t.closed.get(), _ => false } }
@@ -323,7 +323,8 @@ impl Open {
                 }
                 n
             }
-            What::Epoll(_) => return Err(22),
+            // `sys` takes sockets to `sock` itself, which wants the program's addresses.
+            What::Epoll(_) | What::Sock(_) => return Err(22),
             What::PipeW(_) => return Err(9),
         })
     }
@@ -367,7 +368,7 @@ impl Open {
                 up(&e.wrote);
                 Ok(8)
             }
-            What::Epoll(_) | What::Timer(_) | What::Signals(_) => Err(22),
+            What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Sock(_) => Err(22),
             What::PipeR(_) => Err(9),
         }
     }

@@ -2,11 +2,11 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, What}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
-type Res = Result<u64, i32>;
+pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
-const AT_CWD: i32 = -100;
+pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
     match n { 2 => "There is no file with that name.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
@@ -24,7 +24,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0 | 1 | 19 | 20 | 61 | 202 | 247);
+            let restartable = matches!(n, 0 | 1 | 19 | 20 | 42..=47 | 61 | 202 | 247 | 288);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -100,7 +100,7 @@ fn sigreturn(f: &mut Frame) -> Res {
 }
 
 fn file(fd: u64) -> Result<OpenRef, i32> { cur().files().borrow().get(fd as u32 as usize).and_then(|f| f.as_ref()).map(|f| f.file.clone()).ok_or(9) }
-fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
+pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     let files = cur().files();
     let mut v = files.borrow_mut();
     let i = (min..v.len()).find(|i| v[*i].is_none()).unwrap_or(v.len().max(min));
@@ -109,8 +109,10 @@ fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     v[i] = Some(Fd { file, cloexec });
     Ok(i as u64)
 }
+pub fn fds_left() -> usize { 1024 - cur().files().borrow().iter().flatten().count() }
+pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); drop(old.ok_or(9)?); Ok(0) }
 fn text(a: u64) -> Result<String, i32> { Ok(String::from_utf8_lossy(&mem::cstr(a)?).into_owned()) }
-fn path_at(dir: u64, p: &str) -> Result<String, i32> {
+pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.is_empty() { return Err(2); }
     if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
     Ok(fs::normalize(&file(dir)?.path, p))
@@ -130,6 +132,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     if node.is_dir() && flags & 3 != 0 { return Err(21); }
     if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
     if matches!(*node.kind.borrow(), Kind::Link(_)) && flags & 0o10000000 == 0 { return Err(40); }
+    if matches!(*node.kind.borrow(), Kind::Sock(_)) && flags & 0o10000000 == 0 { return Err(6); }
     if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
     let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
     let what = match dev {
@@ -144,7 +147,7 @@ struct Meta { ino: u64, mode: u32, size: u64, mtime: u64, rdev: u64 }
 fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), size: n.len(), mtime: n.mtime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, size: 0, mtime: 0, rdev };
-    match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), _ => special(0o010600, 0) }
+    match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
     let mut s = [0u64; 18];
@@ -186,23 +189,27 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
     o.off.set(i);
     Ok(p as u64)
 }
-fn iovec(a: u64, n: u64) -> Result<Vec<(u64, usize)>, i32> {
+pub fn iovec(a: u64, n: u64) -> Result<Vec<(u64, usize)>, i32> {
     if n > 1024 { return Err(22); }
     (0..n).map(|i| get::<[u64; 2]>(a + i * 16).map(|v| (v[0], v[1] as usize))).collect()
 }
 fn writev(o: &OpenRef, a: u64, n: u64) -> Res {
-    let mut t = 0;
-    for (b, l) in iovec(a, n)? {
+    let (mut t, v) = (0, iovec(a, n)?);
+    if matches!(o.what, What::Sock(_)) { return Ok(sock::send(o, &v, None, 0)? as u64); }
+    for (b, l) in v {
         if l == 0 { continue; }
         match o.write(None, user(b, l)?) { Ok(w) => { t += w as u64; if w < l { break; } } Err(e) => { if t == 0 { return Err(e); } break; } }
     }
     Ok(t)
 }
-fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res { Ok(o.read(at, user_mut(buf, len.min(1 << 30) as usize)?)? as u64) }
+fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res {
+    if matches!(o.what, What::Sock(_)) { return if at.is_some() { Err(29) } else if len == 0 { Ok(0) } else { Ok(sock::recv(o, &[(buf, len as usize)], 0, &|| Ok(()))?.n as u64) }; }
+    Ok(o.read(at, user_mut(buf, len.min(1 << 30) as usize)?)? as u64) }
 
 fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
     if let (What::PipeR(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
+    if let (What::Sock(s), 0x541B) = (&o.what, req) { put(a, s.waiting() as u32)?; return Ok(0); }
     let What::Tty(t) = &o.what else { return Err(25) };
     match req {
         0x5401 => { put(a, t.flags.get())?; user_mut(a + 16, 1)?[0] = 0; user_mut(a + 17, 19)?.copy_from_slice(&t.cc.get()); }
@@ -235,7 +242,7 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
             if fd >= 0 {
                 files = true;
                 match file(fd as u64) {
-                    Ok(o) => r = o.ready() as u16 & (ev & (wait::IN | wait::OUT) as u16 | (wait::ERROR | wait::HUNG_UP) as u16),
+                    Ok(o) => r = o.ready() as u16 & (ev & (wait::IN | wait::OUT | wait::NO_MORE) as u16 | (wait::ERROR | wait::HUNG_UP) as u16),
                     Err(_) => r = 0x20,
                 }
             }
@@ -484,11 +491,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &text(x)?) };
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
-        1 => { let o = file(a[0])?; o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
+        1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &[(a[1], a[2] as usize)], None, 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
         2 => open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)?,
         257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
         85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,
-        3 => { let fs = t.files(); let old = fs.borrow_mut().get_mut(a[0] as u32 as usize).and_then(|x| x.take()); drop(old.ok_or(9)?); 0 }
+        3 => close(a[0])?,
         436 => { let fs = t.files(); for (i, s) in fs.borrow_mut().iter_mut().enumerate() { if i as u64 >= a[0] && i as u64 <= a[1] { if a[2] & 4 != 0 { if let Some(s) = s { s.cloexec = true } } else { *s = None } } } 0 }
         4 => put_stat(a[1], meta_at(cwd, a[0], 0)?)?,
         5 => put_stat(a[1], meta_open(&file(a[0])?))?,
@@ -559,11 +566,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         15 => sigreturn(f)?,
         16 => ioctl(&file(a[0])?, a[1] & 0xFFFF_FFFF, a[2])?,
         17 => read(&file(a[0])?, Some(a[3]), a[1], a[2])?,
-        18 => file(a[0])?.write(Some(a[3]), user(a[1], a[2] as usize)?)? as u64,
+        18 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Err(29); } o.write(Some(a[3]), user(a[1], a[2] as usize)?)? as u64 }
         19 => {
             let o = file(a[0])?;
-            let mut tot = 0;
-            for (b, l) in iovec(a[1], a[2])? {
+            let (mut tot, v) = (0, iovec(a[1], a[2])?);
+            if matches!(o.what, What::Sock(_)) { return Ok(sock::recv(&o, &v, 0, &|| Ok(()))?.n as u64); }
+            for (b, l) in v {
                 if l == 0 { continue; }
                 if tot > 0 && !o.readable() { break; }
                 let r = read(&o, None, b, l as u64)?;
@@ -815,8 +823,23 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Rc::new(Open { what: What::Node(Node::new(Kind::File(Data::Own(Vec::new())), 0o600)), path: "memfd".into(), off: Cell::new(0), flags: Cell::new(2) }), a[1] & 1 != 0, 0)?,
         324 => { decline(&p.name(), n); return Err(38) }
+        41 | 53 if a[0] as u32 != 1 => { decline(&p.name(), n); return Err(97) }
+        41 => sock::socket(a[0], a[1], a[2])?,
+        53 => sock::pair(a[0], a[1], a[2], a[3])?,
+        42 => sock::connect(&file(a[0])?, a[1], a[2])?,
+        43 | 288 => sock::accept(&file(a[0])?, a[1], a[2], if n == 288 { a[3] } else { 0 })?,
+        44 => sock::sendto(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
+        45 => sock::recvfrom(&file(a[0])?, a[1], a[2], a[3], a[4], a[5])?,
+        46 => sock::sendmsg(&file(a[0])?, a[1], a[2])?,
+        47 => sock::recvmsg(&file(a[0])?, a[1], a[2])?,
+        48 => sock::shutdown(&file(a[0])?, a[1])?,
+        49 => sock::bind(&file(a[0])?, a[1], a[2])?,
+        50 => sock::listen(&file(a[0])?, a[1])?,
+        51 | 52 => sock::name(&file(a[0])?, a[1], a[2], n == 52)?,
+        54 => sock::set_option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
+        55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
-        40 | 326 | 334 | 435 | 434 | 41 | 53 | 101 | 317 | 187..=199 | 42..=52 | 54 | 55 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(&p.name(), n); return Err(if matches!(n, 41 | 53) { 97 } else if matches!(n, 188..=199) { 95 } else if matches!(n, 42..=55) { 88 } else { 38 }) }
+        40 | 326 | 334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(&p.name(), n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,

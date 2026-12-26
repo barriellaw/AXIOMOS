@@ -62,6 +62,7 @@ fn main() {
     fs::write(disk.join("axiom/links"), links).unwrap();
     for p in ["hello-dos", "colours"] { put(dirs[4].join(p), &format!("programs/{p}.com")); }
     println!("cargo:rustc-env=AXIOM_SYSTEM={}", disk.display());
-    // Only a test needs this one, so it stays out of AXIOM's menu.
+    // Only tests need these, so they stay out of AXIOM's menu.
     println!("cargo:rustc-env=AXIOM_WAITS={}", dirs[2].join("waits").display());
+    println!("cargo:rustc-env=AXIOM_LOCALS={}", dirs[2].join("locals").display());
 }

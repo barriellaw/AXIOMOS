@@ -1,0 +1,7 @@
+# Moves bytes between two ends. Here one end is a program that it starts and talks to through a pair
+# of local sockets.
+from: /usr/bin/socat
+args: -u "EXEC:/bin/echo hi" -
+contains: hi
+exit: 0
+same-as-here: yes

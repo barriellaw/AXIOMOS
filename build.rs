@@ -64,6 +64,14 @@ fn main() {
     }
     links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n";
     fs::write(disk.join("axiom/links"), links).unwrap();
+    // Whom to trust on the Internet: the public list from Mozilla, one file each on Debian and Ubuntu. Not this
+    // computer's own list in /etc/ssl, which may have private ones added, because AXIOM's disk gets shared.
+    println!("cargo:rerun-if-changed=/usr/share/ca-certificates/mozilla");
+    let mut trusted: Vec<_> = fs::read_dir("/usr/share/ca-certificates/mozilla").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crt")).collect();
+    trusted.sort();
+    let to = disk.join("etc/ssl/certs");
+    fs::create_dir_all(&to).unwrap();
+    fs::write(to.join("ca-certificates.crt"), trusted.iter().flat_map(|p| fs::read(p).unwrap()).collect::<Vec<u8>>()).unwrap();
     for p in ["hello-dos", "colours"] { put(dirs[4].join(p), &format!("programs/{p}.com")); }
     println!("cargo:rustc-env=AXIOM_SYSTEM={}", disk.display());
     // Only tests need these, so they stay out of AXIOM's menu.

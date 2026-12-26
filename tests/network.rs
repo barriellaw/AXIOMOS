@@ -116,6 +116,11 @@ fn names_are_found_and_tests_cannot_get_out() {
         extra.push(("/programs/getent", getent));
         wanted.extend(["127.0.0.1       STREAM other.name.test\n", "127.0.0.1       localhost axiom\n", "443/tcp\n"]);
     } else { skip("getent isn't on this computer"); }
+    // Whom programs may trust comes from Mozilla's public list, when this computer has it, and not from its own.
+    let public = fs::read_dir("/usr/share/ca-certificates/mozilla").into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|e| e == "crt")).count();
+    let trusted = format!("trusted\n{public}\n");
+    script += "echo trusted\nbusybox grep -c 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt\n";
+    wanted.push(&trusted);
     let t = inside("names", &script, &extra);
     has(&t, &wanted);
     assert_eq!(seen.load(SeqCst), 0);

@@ -9,6 +9,8 @@ use std::{io, path::{Path, PathBuf}, process::Command};
 
 /// Finished system parts, laid out as they appear on the disk.
 pub const SYSTEM: &str = env!("AXIOM_SYSTEM");
+/// The program `tests/axiom.rs` runs both here and inside AXIOM to compare how they wait.
+pub const WAITS: &str = env!("AXIOM_WAITS");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.

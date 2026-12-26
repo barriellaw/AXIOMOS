@@ -48,7 +48,7 @@ fn main() {
     put(dirs[0].join("loader.efi"), "EFI/BOOT/BOOTX64.EFI");
     put(dirs[1].join("kernel"), "axiom/kernel.elf");
     for p in ["shell", "winrun", "dosrun"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
-    for p in ["hello-linux", "waits"] { put(dirs[2].join(p), &format!("programs/{p}")); }
+    put(dirs[2].join("hello-linux"), "programs/hello-linux");
     for p in ["hello-windows", "clicker"] { put(dirs[3].join(format!("{p}.exe")), &format!("programs/{p}.exe")); }
     let mut links = String::new();
     // BusyBox is a well-known bundle of Linux commands. When this computer has it, AXIOM
@@ -62,4 +62,6 @@ fn main() {
     fs::write(disk.join("axiom/links"), links).unwrap();
     for p in ["hello-dos", "colours"] { put(dirs[4].join(p), &format!("programs/{p}.com")); }
     println!("cargo:rustc-env=AXIOM_SYSTEM={}", disk.display());
+    // Only a test needs this one, so it stays out of AXIOM's menu.
+    println!("cargo:rustc-env=AXIOM_WAITS={}", dirs[2].join("waits").display());
 }

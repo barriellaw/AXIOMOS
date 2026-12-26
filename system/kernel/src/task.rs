@@ -55,7 +55,9 @@ pub struct Task {
     pub fs: Cell<u64>, pub gs: Cell<u64>, pub mask: Cell<u64>, pub pending: Cell<u64>,
     pub killed: Cell<Option<i32>>, done: Cell<bool>, idle: Cell<bool>,
     pub clear_tid: Cell<u64>, pub altstack: Cell<(u64, u64)>, pub saved_mask: Cell<Option<u64>>,
-    pub futex: Cell<u64>, space: RefCell<SpaceRef>, files: RefCell<Files>,
+    pub futex: Cell<u64>,
+    /// Gets no turn before this time, unless a signal comes. See `doze`.
+    pub wake_at: Cell<u64>, space: RefCell<SpaceRef>, files: RefCell<Files>,
 }
 static TASKS: Global<Vec<Rc<Task>>> = Global::new(Vec::new());
 static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
@@ -88,6 +90,7 @@ impl Task {
         *self.files.borrow_mut() = f;
     }
     pub fn raise(&self, sig: i32) { *SIGNALS.get() += 1; self.pending.set(self.pending.get() | 1 << (sig - 1)); }
+    fn asleep(&self) -> bool { self.wake_at.get() != 0 && self.wake_at.get() > arch::now_ns() && self.killed.get().is_none() && self.deliverable() == 0 }
     /// Signals waiting that this thread is willing to take now.
     pub fn deliverable(&self) -> u64 {
         let all = (self.pending.get() | self.proc.pending.get()) & (!self.mask.get() | 1 << 8 | 1 << 18);
@@ -149,7 +152,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), pending: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), wake_at: Cell::new(0), space: RefCell::new(space), files: RefCell::new(files),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -167,7 +170,7 @@ impl Task {
 pub fn run_all() -> bool {
     let list = TASKS.get().clone();
     let mut busy = false;
-    for t in list.iter().filter(|t| !t.done.get()) {
+    for t in list.iter().filter(|t| !t.done.get() && !t.asleep()) {
         *CUR.get() = Some(t.clone());
         *SLICE.get() = 5;
         arch::set_kernel_stack((t.stack.as_ptr() as u64 + STACK as u64) & !15);
@@ -199,6 +202,16 @@ pub fn block() -> Result<(), i32> {
     if t.killed.get().is_some() || t.deliverable() != 0 { return Err(4); }
     yield_now(true);
     if t.killed.get().is_some() || t.deliverable() != 0 { Err(4) } else { Ok(()) }
+}
+
+/// `block` for a thread that waits for nothing but a time (`u64::MAX`: none), a signal, or someone who
+/// clears `wake_at`. Never for one that waits for a file: nobody would wake it.
+pub fn doze(until: u64) -> Result<(), i32> {
+    let t = cur();
+    t.wake_at.set(until);
+    let r = block();
+    t.wake_at.set(0);
+    r
 }
 
 static SIGNALS: Global<u64> = Global::new(0);

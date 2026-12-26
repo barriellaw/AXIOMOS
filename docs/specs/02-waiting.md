@@ -54,7 +54,7 @@ is already done.
 | `system/kernel/src/sys.rs` | New arms in `call`. Remove the numbers from the declined arm. Add 36, 37, 38 |
 | `system/kernel/src/task.rs` | `Proc` gains `alarm: Cell<(u64, u64)>` (when it fires in `arch::now_ns()` terms, and the repeat gap; 0 means off). New `pub fn alarms()` |
 | `system/kernel/src/main.rs` | Call `task::alarms()` in the main loop before `task::run_all()` |
-| `system/userland/src/bin/waits.rs` | **new** sample; `put` line in `build.rs` to `programs/waits` |
+| `system/userland/src/bin/waits.rs` | **new** test program. `axiom_host::WAITS` says where it is. It is not on AXIOM's disk, because the menu lists every program there |
 
 ## Contracts
 

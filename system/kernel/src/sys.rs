@@ -228,11 +228,12 @@ fn deadline(ts: u64) -> Result<Option<u64>, i32> {
 fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
     if n > 1024 { return Err(22); }
     loop {
-        let mut hits = 0;
+        let (mut hits, mut files) = (0, false);
         for i in 0..n {
             let (fd, ev): (i32, u16) = (get(a + i * 8)?, get(a + i * 8 + 4)?);
             let mut r = 0u16;
             if fd >= 0 {
+                files = true;
                 match file(fd as u64) {
                     Ok(o) => r = o.ready() as u16 & (ev & (wait::IN | wait::OUT) as u16 | (wait::ERROR | wait::HUNG_UP) as u16),
                     Err(_) => r = 0x20,
@@ -242,7 +243,7 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
             hits += (r != 0) as u64;
         }
         if hits > 0 || until.is_some_and(|u| arch::now_ns() >= u) { return Ok(hits); }
-        task::block()?;
+        if files { task::block()?; } else { task::doze(until.unwrap_or(u64::MAX))?; }
     }
 }
 fn epoll_wait(ep: u64, a: u64, max: u64, until: Option<u64>) -> Res {
@@ -281,6 +282,7 @@ fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
     let words = n.div_ceil(64) as usize;
     let load = |a: u64| -> Result<Vec<u64>, i32> { (0..words).map(|i| if a == 0 { Ok(0) } else { get(a + i as u64 * 8) }).collect() };
     let want = [load(sets[0])?, load(sets[1])?];
+    let files = want.iter().flatten().any(|w| *w != 0);
     loop {
         let mut out = [alloc::vec![0u64; words], alloc::vec![0u64; words]];
         let mut hits = 0;
@@ -295,7 +297,7 @@ fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
             for i in 0..words { for k in 0..3 { if sets[k] != 0 { put(sets[k] + i as u64 * 8, if k < 2 { out[k][i] } else { 0 })?; } } }
             return Ok(hits);
         }
-        task::block()?;
+        if files { task::block()?; } else { task::doze(until.unwrap_or(u64::MAX))?; }
     }
 }
 
@@ -341,7 +343,7 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
 pub fn futex_wake(a: u64, n: u32) -> u64 {
     let me = cur().space();
     let mut k = 0;
-    for t in task::tasks().iter() { if k < n && t.futex.get() == a && Rc::ptr_eq(&t.space(), &me) { t.futex.set(0); k += 1; } }
+    for t in task::tasks().iter() { if k < n && t.futex.get() == a && Rc::ptr_eq(&t.space(), &me) { t.futex.set(0); t.wake_at.set(0); k += 1; } }
     k as u64
 }
 fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
@@ -358,7 +360,7 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
             loop {
                 if t.futex.get() == 0 { return Ok(0); }
                 if until.is_some_and(|u| arch::now_ns() >= u) { t.futex.set(0); return Err(110); }
-                if let Err(e) = task::block() { t.futex.set(0); return Err(e); }
+                if let Err(e) = task::doze(until.unwrap_or(u64::MAX)) { t.futex.set(0); return Err(e); }
             }
         }
         1 | 10 => Ok(futex_wake(a, v)),
@@ -465,7 +467,7 @@ fn alarm_left() -> (u64, u64) { let (at, every) = cur().proc.alarm.get(); (if at
 fn put_alarm(a: u64, (left, every): (u64, u64)) -> Result<(), i32> { let s = |n: u64| [n / 1_000_000_000, n % 1_000_000_000 / 1000]; put(a, [s(every), s(left)]) }
 fn sleep_until(until: u64, rem: u64) -> Res {
     while arch::now_ns() < until {
-        if let Err(e) = task::block() {
+        if let Err(e) = task::doze(until) {
             if rem != 0 { let l = until.saturating_sub(arch::now_ns()); put(rem, [l / 1_000_000_000, l % 1_000_000_000])?; }
             return Err(e);
         }
@@ -598,8 +600,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             drop(old);
             a[1]
         }
-        34 => { task::block()?; while task::block().is_ok() {} return Err(4) }
-        130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::block().is_ok() {} return Err(4) }
+        34 => { while task::doze(u64::MAX).is_ok() {} return Err(4) }
+        130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::doze(u64::MAX).is_ok() {} return Err(4) }
         35 => { let d = deadline(a[0])?.ok_or(14)?; sleep_until(d, a[1])? }
         230 => {
             let [s, ns]: [u64; 2] = get(a[2])?;

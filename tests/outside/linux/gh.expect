@@ -1,0 +1,5 @@
+# GitHub's command line (MIT), from this computer: a Go program. Go waits with epoll and eventfd.
+from: /usr/bin/gh
+args: --version
+contains: gh version
+same-as-here: yes

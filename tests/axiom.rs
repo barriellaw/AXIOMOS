@@ -24,10 +24,10 @@ fn linux_windows_and_dos_programs_run() {
 #[test]
 fn waiting_works_as_it_does_on_linux() {
     if !ready() { return; }
-    let here = Command::new(Path::new(axiom_host::SYSTEM).join("programs/waits")).output().unwrap();
+    let here = Command::new(axiom_host::WAITS).output().unwrap();
     let here = String::from_utf8(here.stdout).unwrap();
     has(&here, &["wrong: -22 -22\n"]);
-    let t = inside("waits", "echo start\n/programs/waits\necho code $?\n", &[]);
+    let t = inside("waits", "echo start\n/programs/waits\necho code $?\n", &[("/programs/waits", Path::new(axiom_host::WAITS))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 

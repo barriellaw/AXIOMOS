@@ -34,6 +34,7 @@ fn count(fd: i64) -> i64 { let mut n = 0u64; let r = call!(0, fd, &raw mut n, 8)
 fn timer(wall: bool, flags: u64) -> i64 { call!(283, !wall, flags) }
 fn set(fd: i64, time: bool, first: [u64; 2], every: [u64; 2]) -> i64 { call!(286, fd, time, [every, first].as_ptr(), 0) }
 fn left(fd: i64) -> [[u64; 2]; 2] { let mut v = [[9u64; 2]; 2]; call!(287, fd, v.as_mut_ptr()); v }
+fn processor_ns() -> u64 { let mut t = [0u64; 2]; call!(228, 2, t.as_mut_ptr()); t[0] * 1_000_000_000 + t[1] }
 fn blocked(how: u64, signals: &[u32]) { let m = signals.iter().fold(0u64, |m, s| m | 1 << (s - 1)); call!(14, how, &raw const m, 0, 8); }
 
 fn edges() {
@@ -187,6 +188,18 @@ fn alarms() {
     println!("rang while waiting: {} {}", call!(34), RANG.load(SeqCst));
     println!("wrong: {} {}", every([0, 1_000_000], [0, 0]), call!(38, 9, [0u64; 4].as_ptr(), 0));
 }
+/// With a number, waits that many seconds and also says how much processor time went.
+fn sleeping() {
+    let long = std::env::args().nth(1).and_then(|n| n.parse().ok());
+    let used = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50)); // by now the first thread waits for this one
+        let before = processor_ns();
+        thread::sleep(Duration::from_secs(long.unwrap_or(2)));
+        processor_ns() - before
+    }).join().unwrap();
+    println!("two threads waited and used next to no processor time: {}", used < 1_000_000);
+    if long.is_some() { println!("{used} ns"); }
+}
 fn main() {
     edges();
     lists();
@@ -195,4 +208,5 @@ fn main() {
     timers();
     signals();
     alarms();
+    sleeping();
 }

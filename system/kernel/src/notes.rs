@@ -14,7 +14,8 @@ pub enum Edit { Type(char), Enter, Back, Delete }
 
 /// Where a character is in the bytes of its line.
 fn at(l: &str, x: usize) -> usize { l.char_indices().nth(x).map_or(l.len(), |c| c.0) }
-fn after(col: usize, c: char) -> usize { if c == '\t' { (col / 8 + 1) * 8 } else { col + 1 } }
+/// The column after a character drawn at this one.
+pub fn after(col: usize, c: char) -> usize { if c == '\t' { (col / 8 + 1) * 8 } else { col + 1 } }
 /// Where the character at `x` is drawn. A tab reaches to the next multiple of 8.
 pub fn column(l: &str, x: usize) -> usize { l.chars().take(x).fold(0, after) }
 /// The character drawn at a column, or the end of the line.

@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
+use crate::{log, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -18,7 +18,9 @@ struct Item { name: String, dir: bool, size: u64, about: Option<exec::About> }
 enum Body {
     Term { tty: Rc<Tty>, proc: Option<Rc<Proc>>, ended: bool, scroll: usize },
     Files { path: String, items: Vec<Item>, sel: usize, top: usize },
-    Notes { path: String, lines: Vec<String>, x: usize, y: usize, top: usize, saved: bool },
+    /// `seen` is the file and its version when it was last read or written; None: there was no file. `only` says why the
+    /// text can't be changed. `top` and `left` are the first line and column in sight.
+    Notes { path: String, text: Text, seen: Option<(u64, u64)>, mode: u32, only: Option<&'static str>, top: usize, left: usize },
     Monitor { sel: i32, last: u64 },
     About,
     Message { lines: Vec<String> },
@@ -30,7 +32,10 @@ enum Body {
 }
 /// What the answer is for.
 #[derive(Clone, Copy, PartialEq)]
-enum Then { Close(u64), Stop(bool), Stuck(u64) }
+enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64) }
+/// What goes on once a text is saved.
+#[derive(Clone, Copy, PartialEq)]
+enum After { Nothing, Close, Stop(bool) }
 struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, bare: bool }
 #[derive(Clone, PartialEq)]
 enum Do { Terminal, Files(String), Notes(String), Monitor, About, Run(String), Restart, Off }
@@ -112,6 +117,7 @@ pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
 pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len(); }
 pub fn message(title: &str, text: &str) {
+    log!("[axiom] message: {title}: {text}");
     let d = desk();
     let lines = wrap(&UI, text, 400);
     let h = 84 + lines.len() as i32 * 22;
@@ -214,20 +220,27 @@ impl Win {
                     }
                 }
             }
-            Body::Notes { path, lines, x, y, top, saved } => {
+            Body::Notes { path, text, only, top, left, .. } => {
                 g.fill(0, 0, w, h, PANEL);
                 g.fill(0, 0, w, 38, RAISED);
-                g.text_clip(&UI, 16, 9, w - 200, &format!("{path}{}", if *saved { "" } else { "  (not saved)" }), MUTED);
-                button(g, w - 94, 4, 84, "Save", !*saved);
+                if let Some(why) = only { g.text_clip(&UI, 16, 9, w - 32, why, MUTED); } else {
+                    g.text_clip(&UI, 16, 9, w - 200, &format!("{path}{}", if text.changed { "  (not saved)" } else { "" }), MUTED);
+                    button(g, w - 94, 4, 84, "Save", text.changed);
+                }
                 let rows = ((h - 48) / 18).max(1) as usize;
-                if *y < *top { *top = *y; }
-                if *y >= *top + rows { *top = *y + 1 - rows; }
+                *top = (*top).clamp((text.y + 1).saturating_sub(rows), text.y);
                 let cols = ((w - 28) / 9).max(1) as usize;
-                let left = (*x + 1).saturating_sub(cols);
-                for (i, l) in lines.iter().enumerate().skip(*top).take(rows) {
+                let at = notes::column(&text.lines[text.y].text, text.x);
+                *left = (*left).clamp((at + 1).saturating_sub(cols), at);
+                for (i, l) in text.lines.iter().enumerate().skip(*top).take(rows) {
                     let py = 44 + (i - *top) as i32 * 18;
-                    for (k, c) in l.chars().skip(left).take(cols).enumerate() { g.glyph(&MONO, 14 + k as i32 * 9, py, c, TEXT); }
-                    if i == *y { g.fill(14 + (*x - left) as i32 * 9, py + 1, 2, 16, ACCENT); }
+                    let mut col = 0;
+                    for c in l.text.chars() {
+                        if col >= *left + cols { break; }
+                        if c != '\t' && col >= *left { g.glyph(&MONO, 14 + (col - *left) as i32 * 9, py, c, TEXT); }
+                        col = notes::after(col, c);
+                    }
+                    if i == text.y { g.fill(14 + (at - *left) as i32 * 9, py + 1, 2, 16, ACCENT); }
                 }
             }
             Body::Monitor { sel, .. } => {
@@ -298,7 +311,7 @@ impl Desk {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
         match &mut w.body {
             Body::Ask { buttons, .. } => { let last = buttons.len() - 1; self.answer(id, last) }
-            Body::Notes { path, saved: false, .. } => { let t = format!("{} has changes that aren't saved.", short(path)); self.ask("Notes", &t, &["Save", "Don't save", "Cancel"], 0, Some(id), Then::Close(id)) }
+            Body::Notes { path, text, .. } if text.changed => { let t = format!("{} has changes that aren't saved.", short(path)); self.ask("Notes", &t, &["Save", "Don't save", "Cancel"], 0, Some(id), Then::Close(id)) }
             Body::Program { pid, .. } => {
                 // A menu isn't what they mean, but the window it belongs to.
                 let pid = *pid;
@@ -322,20 +335,32 @@ impl Desk {
         let then = *then;
         self.close(id);
         match (then, n) {
-            (Then::Close(w), 0) => { self.save(w); self.close(w) }
+            (Then::Close(w), 0) => if self.save(w, After::Close, false) { self.go_on(After::Close, w) },
+            (Then::Over(w, after), 0) => if self.save(w, after, true) { self.go_on(after, w) },
             (Then::Close(w), 1) => self.close(w),
-            (Then::Stop(restart), 0) => { for id in self.unsaved() { self.save(id); } self.stop(restart) }
+            (Then::Stop(restart), 0) => self.go_on(After::Stop(restart), 0),
             (Then::Stop(restart), 1) => self.stop(restart),
             (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
-                if n == 0 { if let Some(p) = task::proc(*pid) { task::signal_proc(&p, 9); } } else { *asked = arch::now_ns(); }
+                // Even when ended it has a moment left, in which it shouldn't be asked about again.
+                *asked = arch::now_ns();
+                if n == 0 && let Some(p) = task::proc(*pid) { task::signal_proc(&p, 9); }
             },
             _ => {}
         }
     }
-    /// The windows with text that isn't in a file yet.
-    fn unsaved(&self) -> Vec<u64> { self.wins.iter().filter(|w| matches!(w.body, Body::Notes { saved: false, .. })).map(|w| w.id).collect() }
+    /// A text is saved now. When turning off, the first one that can't be saved keeps AXIOM on.
+    fn go_on(&mut self, after: After, id: u64) {
+        match after {
+            After::Nothing => {}
+            After::Close => self.close(id),
+            After::Stop(restart) => {
+                let all: Vec<u64> = self.wins.iter().filter(|w| matches!(&w.body, Body::Notes { text, .. } if text.changed)).map(|w| w.id).collect();
+                if all.into_iter().all(|id| self.save(id, after, false)) { self.stop(restart) }
+            }
+        }
+    }
     fn ask_stop(&mut self, restart: bool) {
-        let mut names: Vec<String> = self.wins.iter().filter_map(|w| match &w.body { Body::Notes { path, saved: false, .. } => Some(short(path)), _ => None }).collect();
+        let mut names: Vec<String> = self.wins.iter().filter_map(|w| match &w.body { Body::Notes { path, text, .. } if text.changed => Some(short(path)), _ => None }).collect();
         if names.is_empty() { return self.stop(restart); }
         if names.len() > 6 { let more = names.len() - 5; names.truncate(5); names.push(format!("and {more} more")); }
         self.ask(if restart { "Restart" } else { "Turn off" }, &format!("Notes has changes that aren't saved: {}.", names.join(", ")), &["Save all", if restart { "Restart anyway" } else { "Turn off anyway" }, "Cancel"], 0, None, Then::Stop(restart));
@@ -372,9 +397,10 @@ impl Desk {
     fn run(&mut self, path: &str) {
         let (dir, name) = fs::split(path);
         let Ok(n) = fs::lookup(path) else { return };
-        let a = n.with(|b| exec::identify(name, b));
+        // Text in other alphabets' old encodings can be looked at. A picture can't: it has zeros in it.
+        let Some((a, text)) = n.read(|b| { let a = exec::identify(name, b); let t = a.family == Family::Document && (core::str::from_utf8(b).is_ok() || a.label == "Document" && !b.contains(&0)); (a, t) }) else { return message(name, "There isn't enough free memory to open this. Close something and try again.") };
         match a.problem {
-            Some(_) if a.family == Family::Document && n.with(|b| core::str::from_utf8(b).is_ok()) => self.act(Do::Notes(path.into())),
+            Some(_) if text => self.notes(path),
             Some(p) => message(&format!("{name} can't run yet"), &format!("{}. {p}", a.label)),
             None if a.gui => {
                 let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
@@ -383,18 +409,37 @@ impl Desk {
             None => self.terminal(path, &[], dir, name),
         }
     }
+    fn notes(&mut self, path: &str) {
+        let cant = |why: &str| message("Notes can't open this file", why);
+        let file = match fs::resolve(path, true) { Ok(f) => Some(f), Err(2) => None, Err(e) => return cant(crate::sys::explain(e)) };
+        if let Some((n, _)) = &file && !n.is_file() { return cant(if n.is_dir() { crate::sys::explain(21) } else { "It isn't a file with text in it." }); }
+        let seen = file.as_ref().map(|(n, _)| (n.ino, n.ver.get()));
+        // Two windows with one file would save over each other. Changes that are in neither the file nor this look come first.
+        let open = self.wins.iter().find_map(|w| match &w.body { Body::Notes { path: p, text, seen: s, .. } if p == path || s.is_some_and(|s| seen.is_some_and(|n| n.0 == s.0)) => Some((w.id, text.changed)), _ => None });
+        if let Some((id, true)) = open { return self.raise(id); }
+        let (text, mode, only) = match &file {
+            None => (Text::open(b""), 0o644, None),
+            Some((n, real)) => {
+                // The lines take more room here than in the file. An empty window would be worse than none: saving it would lose the file.
+                let read = n.read(|b| (!mem::tight(Text::cost(b, mem::heap_cost) as usize)).then(|| (Text::open(b), core::str::from_utf8(b).is_ok()))).flatten();
+                let Some((text, utf8)) = read else { return cant(&format!("There isn't enough free memory to open {}. Close something and try again.", short(path))) };
+                (text, n.mode.get(), if real.starts_with("/proc/") { Some("AXIOM makes this file itself, so it can only be read here.") }
+                    else if n.len() > 4 << 20 { Some("This file is too big to change here.") }
+                    else if !utf8 { Some("This file isn't plain text AXIOM can write, so it can only be read here.") } else { None })
+            }
+        };
+        let title = if only.is_some() { format!("{} - Notes", short(path)) } else { "Notes".into() };
+        let body = Body::Notes { path: path.into(), text, seen, mode, only, top: 0, left: 0 };
+        match open {
+            Some((id, _)) => { if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) { (w.body, w.title) = (body, title); } self.raise(id) }
+            None => { self.open(&title, 640, 440, body); }
+        }
+    }
     fn act(&mut self, d: Do) {
         match d {
             Do::Terminal => self.terminal("/axiom/shell", &[], "/home", "Terminal"),
             Do::Files(p) => { let items = list(&p); self.open(if p == "/programs" { "Programs" } else { "Files" }, 620, 470, Body::Files { path: p, items, sel: 0, top: 0 }); }
-            Do::Notes(p) => {
-                let path = if p.is_empty() { "/home/notes.txt".into() } else { p };
-                // Each line takes more room here than in the file. An empty window would be worse: saving it would lose the file.
-                if let Ok(n) = fs::lookup(&path) && (n.len() > 4 << 20 || crate::mem::tight(n.len() as usize * 64)) { return message("Notes can't open this file", &format!("{path} is too big. Notes opens files of up to 4 MB, when enough memory is free.")); }
-                let t = fs::lookup(&path).map(|n| String::from_utf8_lossy(&n.to_vec()).replace('\t', "    ").replace('\r', "")).unwrap_or_default();
-                let lines = t.strip_suffix('\n').unwrap_or(&t).split('\n').map(|s| s.to_string()).collect();
-                self.open("Notes", 640, 440, Body::Notes { path, lines, x: 0, y: 0, top: 0, saved: true });
-            }
+            Do::Notes(p) => self.notes(if p.is_empty() { "/home/notes.txt" } else { &p }),
             Do::Monitor => { self.open("Monitor", 480, 420, Body::Monitor { sel: 0, last: 0 }); }
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
             Do::Run(p) => self.run(&p),
@@ -466,9 +511,9 @@ impl Desk {
                 let rows = ((hh - 130) / 34).max(1);
                 if ly >= 42 && ly < 42 + rows * 34 { let i = *top + ((ly - 42) / 34) as usize; if i < items.len() { *sel = i; if double { self.enter(id); } } }
             }
-            Body::Notes { lines, x, y, top, .. } => {
-                if ly < 38 { if lx > ww - 94 { self.save(id) } }
-                else { *y = (*top + ((ly - 44).max(0) / 18) as usize).min(lines.len() - 1); *x = (((lx - 10).max(0)) / 9).min(lines[*y].chars().count() as i32) as usize; }
+            Body::Notes { text, top, left, .. } => {
+                if ly < 38 { if lx > ww - 94 { self.save(id, After::Nothing, false); } }
+                else { text.put(*top + ((ly - 44).max(0) / 18) as usize, *left + ((lx - 10).max(0) / 9) as usize); }
             }
             Body::Monitor { sel, .. } => {
                 if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9); } }
@@ -485,9 +530,32 @@ impl Desk {
         if it.dir { let from = path.clone(); *items = list(&full); *top = 0; *sel = items.iter().position(|i| fs::normalize(&full, &i.name) == from).unwrap_or(0); w.title = if full == "/programs" { "Programs".into() } else { "Files".into() }; *path = full; w.stale = true; }
         else { self.queue.push(Do::Run(full)); }
     }
-    fn save(&mut self, id: u64) {
-        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
-        if let Body::Notes { path, lines, saved, .. } = &mut w.body { fs::put(path, (lines.join("\n") + "\n").into_bytes()); *saved = true; w.stale = true; }
+    /// Puts a text in its file. False: it isn't there, and a message says why or a question asks what to do, which
+    /// then goes on with `after`. `over`: they said yes to that question.
+    fn save(&mut self, id: u64, after: After, over: bool) -> bool {
+        let Some(Body::Notes { path, text, seen, mode, only: None, .. }) = self.wins.iter_mut().find(|w| w.id == id).map(|w| &mut w.body) else { return true };
+        let file = fs::lookup(path);
+        if !text.changed && file.is_ok() { return true; }
+        let name = short(path);
+        if let Ok(n) = &file && !over && n.is_file() && *seen != Some((n.ino, n.ver.get())) {
+            self.ask("Notes", &format!("{name} was changed by another program since you opened it."), &["Save mine", "Cancel"], 0, Some(id), Then::Over(id, after));
+            return false;
+        }
+        let done = if mem::tight(mem::heap_cost(text.len()) as usize) { Err(crate::sys::explain(12)) } else {
+            match file {
+                Ok(n) => n.replace(text.bytes()).map(|_| n).map_err(crate::sys::explain),
+                // The file is gone, or there never was one. Its folder isn't made again: they may have deleted it on purpose.
+                Err(2) => match fs::parent(path) {
+                    Ok((d, last)) => { let n = fs::Node::new(fs::Kind::File(fs::Data::Own(text.bytes())), *mode); d.insert(&last, n.clone()); Ok(n) }
+                    Err(_) => Err("The folder it was in isn't there any more."),
+                },
+                Err(e) => Err(crate::sys::explain(e)),
+            }
+        };
+        match done {
+            Ok(n) => { *seen = Some((n.ino, n.ver.get())); text.changed = false; if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) { w.stale = true; } self.dirty = true; true }
+            Err(why) => { message(&format!("{name} isn't saved"), &format!("{why} What you wrote is still in its window.")); false }
+        }
     }
     fn mouse(&mut self, abs: bool, x: i32, y: i32, b: u8, wheel: i32) {
         let old = (self.mx, self.my);
@@ -537,7 +605,7 @@ impl Desk {
             match &mut w.body {
                 Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { *scroll = (*scroll as i32 - wheel * 3).clamp(0, t.borrow().back.len() as i32) as usize },
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
-                Body::Notes { lines, x, y, .. } => { *y = (*y as i32 + wheel * 3).clamp(0, lines.len() as i32 - 1) as usize; *x = (*x).min(lines[*y].chars().count()) }
+                Body::Notes { text, .. } => text.go((text.y as i32 + wheel * 3).max(0) as usize),
                 Body::Program { events, .. } => events.push_back([w.id as u32, 7, wheel as u32, 0, 0, 0]),
                 _ => {}
             }
@@ -588,21 +656,23 @@ impl Desk {
                 if k.ch == b'\r' { self.enter(id) } else if k.ch == 0x7F && path != "/" { *sel = 0; self.enter(id) }
                 else if k.ch.is_ascii_alphanumeric() && let Some(i) = items.iter().position(|i| i.name.to_ascii_lowercase().as_bytes()[0] == k.ch.to_ascii_lowercase()) { *sel = i; }
             }
-            Body::Notes { lines, x, y, saved, .. } => {
-                let at = |l: &str, x: usize| l.char_indices().nth(x).map_or(l.len(), |c| c.0);
-                match (k.code, k.ch) {
-                    (_, 19) => { self.save(id); return }
-                    (ps2::LEFT, _) => if *x > 0 { *x -= 1 } else if *y > 0 { *y -= 1; *x = lines[*y].chars().count() },
-                    (ps2::RIGHT, _) => if *x < lines[*y].chars().count() { *x += 1 } else if *y + 1 < lines.len() { *y += 1; *x = 0 },
-                    (ps2::HOME, _) => *x = 0,
-                    (ps2::END, _) => *x = lines[*y].chars().count(),
-                    (_, b'\r') => { let i = at(&lines[*y], *x); let t = lines[*y].split_off(i); lines.insert(*y + 1, t); *y += 1; *x = 0; *saved = false }
-                    (_, 0x7F) => { if *x > 0 { let i = at(&lines[*y], *x - 1); lines[*y].remove(i); *x -= 1; } else if *y > 0 { let l = lines.remove(*y); *y -= 1; *x = lines[*y].chars().count(); lines[*y] += &l; } *saved = false }
-                    (ps2::DEL, _) => { let i = at(&lines[*y], *x); if i < lines[*y].len() { lines[*y].remove(i); } else if *y + 1 < lines.len() { let l = lines.remove(*y + 1); lines[*y] += &l; } *saved = false }
-                    (_, b'\t') => { let i = at(&lines[*y], *x); lines[*y].insert_str(i, "    "); *x += 4; *saved = false }
-                    (_, c @ 32..=126) => { let i = at(&lines[*y], *x); lines[*y].insert(i, c as char); *x += 1; *saved = false }
-                    _ => { *y = step(*y, lines.len() - 1, 20, 20); *x = (*x).min(lines[*y].chars().count()) }
-                }
+            Body::Notes { text, only, .. } => {
+                let e = match (k.code, k.ch) {
+                    (_, 19) => { self.save(id, After::Nothing, false); return }
+                    (ps2::LEFT, _) => return text.left(),
+                    (ps2::RIGHT, _) => return text.right(),
+                    (ps2::HOME, _) => return text.home(),
+                    (ps2::END, _) => return text.end(),
+                    (_, b'\r') => Edit::Enter,
+                    (_, 0x7F) => Edit::Back,
+                    (ps2::DEL, _) => Edit::Delete,
+                    (_, c @ (b'\t' | 32..=126)) => Edit::Type(c as char),
+                    _ => return text.go(step(text.y, text.lines.len() - 1, 20, 20)),
+                };
+                if only.is_some() { return; }
+                let need = text.growth(e, mem::heap_cost);
+                if need > 0 && mem::tight(need as usize) { return message("Notes", "There isn't enough free memory to write more. Save what you have, and close something."); }
+                text.edit(e);
             }
             _ => {}
         }

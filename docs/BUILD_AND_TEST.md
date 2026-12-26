@@ -64,8 +64,16 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 
 ```
 cargo run                       # QEMU window, desktop
+cargo run -- --log              # the same, with the kernel's messages in this terminal
+cargo run -- --log FILE         # the kernel's messages in a file instead
+cargo run -- --script FILE      # no window: run a script inside AXIOM, exit with its code
+cargo run -- --add PATH         # also put a file or folder in /programs; may repeat
 cargo run -- --disk axiom.img   # write the disk image and stop
 ```
+
+`--script` prints everything AXIOM prints as it arrives. It exits with 1 when AXIOM stopped
+before the script did. `--add` works with every other flag. A flag that doesn't exist prints
+the list and exits with 2.
 
 `axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, no
 network, `-snapshot`, the disk as a virtio drive. It uses KVM when `/dev/kvm` can be opened
@@ -94,17 +102,20 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
 
-Helpers:
+Helpers, in `tests/common/mod.rs` so that every test file can use them:
 
 - `ready()` returns false, prints `SKIPPED`, and lets the test pass when QEMU or OVMF is
   missing. **A run that skipped is not a pass.** Look for `SKIPPED` with
-  `cargo test -- --nocapture`.
+  `cargo test -- --nocapture`, or set `AXIOM_NO_SKIP=1`, which turns every such skip into a
+  failure, a missing bash, perl or BusyBox included.
 - `inside(name, script, extra)` builds a disk with the extra files, hands the script to the
   kernel through QEMU's `fw_cfg` as `opt/axiom/script`, waits for power-off, and returns the
   serial output from `Starting AXIOM` on.
 - `has(text, wanted)` asserts each string is present and prints everything AXIOM said when one
   is missing.
-- `finish` kills QEMU after 50 seconds with KVM, 400 without.
+- `attempt` is `inside` for scripts that may never end: it returns what there was, and false.
+- `limit()` is how long one start may take: 50 seconds with KVM, 400 without. `finish` stops
+  QEMU after that and prints what AXIOM had said.
 - `Remote` talks to QEMU's control socket (QMP): `click(x, y, times)` and `colour(x, y)`,
   which takes a screen dump and reads one pixel.
 

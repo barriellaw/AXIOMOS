@@ -1,18 +1,76 @@
-//! `cargo run` packs AXIOM's disk and opens it in a window.
-//! `cargo run -- --disk FILE` only writes the disk image.
-use std::path::PathBuf;
+//! `cargo run` packs AXIOM's disk and opens it in a window. `HELP` lists what else it can do.
+use std::{io::{self, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
+
+const HELP: &str = "\
+cargo run                      open AXIOM in a window
+cargo run -- FLAGS
+  --log            show the kernel's messages in this terminal
+  --log FILE       write the kernel's messages to a file
+  --script FILE    run a script inside AXIOM without a window, and exit with its code
+  --add PATH       also put this file or folder in AXIOM's /programs; may repeat
+  --disk FILE      only write the disk image";
+
+#[derive(Default)]
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf> }
+fn read(args: Vec<String>) -> Result<Want, String> {
+    let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
+    while let Some(a) = it.next() {
+        let next = it.next_if(|n| !n.starts_with("--"));
+        let must = |n: Option<String>, what: &str| n.map(PathBuf::from).ok_or(format!("{a} needs {what} after it."));
+        match a.as_str() {
+            "--log" => w.log = Some(next.map(PathBuf::from)),
+            "--script" => w.script = Some(must(next, "a file")?),
+            "--add" => w.add.push(must(next, "a file or folder")?),
+            "--disk" => w.disk = Some(must(next, "a file")?),
+            _ => return Err(format!("There's no flag called {a}.")),
+        }
+    }
+    if w.script.is_some() && w.log.is_some() { return Err("--script already shows the kernel's messages, so --log can't be added to it.".into()); }
+    if w.disk.is_some() && (w.script.is_some() || w.log.is_some()) { return Err("--disk only writes the disk image; it can't be used with --script or --log.".into()); }
+    Ok(w)
+}
 
 fn main() {
-    if let Err(e) = run() { eprintln!("AXIOM couldn't be opened: {e}"); std::process::exit(1); }
+    let w = read(std::env::args().skip(1).collect()).unwrap_or_else(|e| { eprintln!("{e}\n\n{HELP}"); std::process::exit(2) });
+    match run(w) { Ok(code) => std::process::exit(code), Err(e) => { eprintln!("AXIOM couldn't be opened: {e}"); std::process::exit(1) } }
 }
-fn run() -> std::io::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let only = args.iter().position(|a| a == "--disk").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    let disk = only.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("axiom-os-{}.img", std::process::id())));
-    axiom_host::make_disk(&disk, &[])?;
-    if only.is_some() { println!("Wrote {}", disk.display()); return Ok(()); }
-    let done = axiom_host::computer(&disk).and_then(|mut c| c.status().map_err(|e| std::io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}"))));
+fn run(w: Want) -> io::Result<i32> {
+    let disk = w.disk.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("axiom-os-{}.img", std::process::id())));
+    let mut add = Vec::new();
+    for p in &w.add {
+        let p = p.canonicalize().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))?;
+        let name = p.file_name().ok_or_else(|| io::Error::other(format!("{} has no name to use in AXIOM", p.display())))?;
+        add.push((format!("/programs/{}", name.to_string_lossy()), p.clone()));
+    }
+    if let Some(s) = &w.script { std::fs::File::open(s).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", s.display())))?; }
+    axiom_host::make_disk(&disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
+    if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
+    let done = match &w.script { Some(s) => script(&disk, s), None => window(&disk, &w.log) };
     let _ = std::fs::remove_file(&disk);
-    if !done?.success() { return Err(std::io::Error::other("the virtual computer stopped with an error")); }
-    Ok(())
+    done
+}
+fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
+fn window(disk: &Path, log: &Option<Option<PathBuf>>) -> io::Result<i32> {
+    let mut c: Command = axiom_host::computer(disk)?;
+    if let Some(to) = log { c.arg("-serial").arg(to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f)))); }
+    if !c.status().map_err(absent)?.success() { return Err(io::Error::other("the virtual computer stopped with an error")); }
+    Ok(0)
+}
+/// Shows what the script prints as it arrives, leaving out what the firmware says first.
+fn script(disk: &Path, script: &Path) -> io::Result<i32> {
+    let mut c = axiom_host::scripted(disk, script)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
+    let (mut from, mut all, mut shown, mut buf) = (c.stdout.take().unwrap(), Vec::new(), None, [0u8; 4096]);
+    loop {
+        let n = from.read(&mut buf)?;
+        if n == 0 { break; }
+        all.extend_from_slice(&buf[..n]);
+        if shown.is_none() { shown = all.windows(14).position(|w| w == b"Starting AXIOM"); }
+        if let Some(at) = &mut shown { let mut o = io::stdout().lock(); o.write_all(&all[*at..])?; o.flush()?; *at = all.len(); }
+    }
+    c.wait()?;
+    let text = String::from_utf8_lossy(&all);
+    if shown.is_none() { return Err(io::Error::other(format!("AXIOM didn't start. The virtual computer printed:\n{text}"))); }
+    // The kernel's own line is the last one; the script may have printed something like it.
+    let code = text.rsplit_once("[axiom] script finished with ").and_then(|(_, n)| n.lines().next()?.trim().parse().ok());
+    Ok(code.unwrap_or_else(|| { eprintln!("The script didn't finish: AXIOM stopped first."); 1 }))
 }

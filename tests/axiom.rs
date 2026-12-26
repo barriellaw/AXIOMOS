@@ -1,35 +1,8 @@
 //! Starts AXIOM in a virtual computer, without a window, and uses it.
-use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
+use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
 
-fn temp(name: &str) -> PathBuf { std::env::temp_dir().join(format!("axiom-test-{}-{name}", std::process::id())) }
-/// Without the virtual computer installed there is nothing to test with.
-fn ready() -> bool {
-    let ok = Command::new("qemu-system-x86_64").arg("--version").output().is_ok() && axiom_host::computer(Path::new("x")).is_ok();
-    if !ok { eprintln!("SKIPPED: QEMU or its firmware isn't installed"); }
-    ok
-}
-/// Waits for the virtual computer to turn itself off.
-fn finish(mut c: Child, what: &str) {
-    let fast = format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm");
-    let end = Instant::now() + Duration::from_secs(if fast { 50 } else { 400 });
-    while c.try_wait().unwrap().is_none() {
-        if Instant::now() > end { let _ = c.kill(); let _ = c.wait(); panic!("AXIOM didn't finish: {what}"); }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-/// Runs a script inside AXIOM and returns everything it printed.
-fn inside(name: &str, script: &str, extra: &[(&str, &Path)]) -> String {
-    let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
-    axiom_host::make_disk(&disk, extra).unwrap();
-    fs::write(&sc, script).unwrap();
-    let c = axiom_host::computer(&disk).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-fw_cfg").arg(format!("name=opt/axiom/script,file={}", sc.display())).stdin(Stdio::null()).spawn().unwrap();
-    finish(c, name);
-    let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
-    for f in [disk, sc, out] { let _ = fs::remove_file(f); }
-    let at = text.find("Starting AXIOM").unwrap_or_else(|| panic!("AXIOM didn't start:\n{text}"));
-    text[at..].to_string()
-}
-fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contains(w), "missing: {w}\n--- AXIOM printed ---\n{text}"); } }
+mod common;
+use common::*;
 
 #[test]
 fn linux_windows_and_dos_programs_run() {
@@ -56,7 +29,7 @@ fn everyday_linux_programs_agree_with_this_computer() {
     let (mut script, mut extra, mut wanted) = (String::new(), vec![], vec![]);
     let quoted = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     for (from, at, flag, code) in [("/usr/bin/bash", "/programs/bash", "-c", bash), ("/usr/bin/perl", "/programs/perl", "-e", perl)] {
-        if !Path::new(from).exists() { continue; }
+        if !Path::new(from).exists() { skip(&format!("{from} isn't on this computer")); continue; }
         script += &format!("{at} {flag} {}\n", quoted(code));
         extra.push((at, Path::new(from)));
         wanted.push(Command::new(from).args([flag, code]).env("LC_ALL", "C").output().unwrap().stdout);
@@ -66,7 +39,7 @@ fn everyday_linux_programs_agree_with_this_computer() {
             script += &format!("busybox sh -c {}\n", quoted(c));
             wanted.push(Command::new(b).args(["sh", "-c", c]).output().unwrap().stdout);
         }
-    }
+    } else { skip("BusyBox isn't on this computer"); }
     let t = inside("agree", &script, &extra);
     for w in wanted { let w = String::from_utf8(w).unwrap(); assert!(!w.is_empty()); has(&t, &[&w]); }
 }
@@ -188,32 +161,6 @@ fn a_hostile_program_cannot_reach_the_kernel() {
     has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "Hello from a Linux program"]);
 }
 
-/// The virtual computer's remote control: mouse in, pictures out.
-struct Remote { to: UnixStream, from: BufReader<UnixStream>, shot: PathBuf, end: Instant }
-impl Remote {
-    fn wait(&self, what: &str) { assert!(Instant::now() < self.end, "too slow: {what}"); std::thread::sleep(Duration::from_millis(30)); }
-    fn say(&mut self, m: &str) {
-        // It may already have turned off; anything waiting for a picture then runs out of time.
-        if writeln!(self.to, "{m}").is_err() { return; }
-        loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return; } assert!(!l.contains("\"error\""), "{l}"); }
-    }
-    fn events(&mut self, e: &str) { self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); std::thread::sleep(Duration::from_millis(50)); }
-    fn click(&mut self, x: u32, y: u32, times: u32) {
-        self.events(&format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{}}}}}", x * 32767 / 1279, y * 32767 / 799));
-        for i in 0..times * 2 { self.events(&format!("{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":\"left\"}}}}", i % 2 == 0)); }
-    }
-    /// The colour of one spot on the 1280 by 800 screen.
-    fn colour(&mut self, x: usize, y: usize) -> [u8; 3] {
-        let _ = fs::remove_file(&self.shot);
-        self.say(&format!("{{\"execute\":\"screendump\",\"arguments\":{{\"filename\":\"{}\"}}}}", self.shot.display()));
-        loop {
-            let b = fs::read(&self.shot).unwrap_or_default();
-            if b.len() > 1280 * 800 * 3 { let i = b.len() - 1280 * 800 * 3 + (y * 1280 + x) * 3; return [b[i], b[i + 1], b[i + 2]]; }
-            self.wait("a picture of the screen");
-        }
-    }
-}
-
 /// Uses the desktop with the mouse: opens a Windows program, draws in it, turns AXIOM off.
 #[test]
 fn the_desktop_can_be_used_with_a_mouse() {
@@ -224,7 +171,7 @@ fn the_desktop_can_be_used_with_a_mouse() {
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
     let c = axiom_host::computer(&disk).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
-    let end = Instant::now() + Duration::from_secs(40);
+    let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
     r.from.read_line(&mut String::new()).unwrap();
@@ -239,7 +186,7 @@ fn the_desktop_can_be_used_with_a_mouse() {
     r.click(58, 776, 1);
     std::thread::sleep(Duration::from_millis(200));
     r.click(75, 720, 1);
-    finish(c, "turning off from the menu");
+    finish(c, "turning off from the menu", limit(), &out);
     let t = fs::read_to_string(&out).unwrap_or_default();
     assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
     for f in [disk, sock, shot, out] { let _ = fs::remove_file(f); }

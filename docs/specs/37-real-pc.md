@@ -103,7 +103,12 @@ crashing was turned down: it could damage the files.
   opens by itself.
 - **The loader refuses,** with the reason on the screen, when something AXIOM needs is missing:
   `AXIOM can't start on this computer: <what>. It needs <what it needs>.` Needed: 64-bit, SSE2,
-  NX, SMEP, a steady time counter ("invariant TSC"), 1 GB of memory.
+  NX, SMEP, and 900 MB of memory that programs may use. (The tests' QEMU has `-m 1024`; AXIOM then
+  counts 1000 MB.)
+- **It warns and goes on** when the processor doesn't promise a steady time counter ("invariant
+  TSC", CPUID `0x80000007`, bit 8 of EDX): time is then checked against the `HPET` or the ACPI
+  timer every second. **Never refuse for this:** measured on 2026-12-26, QEMU as the tests start
+  it doesn't promise one, with KVM or without.
 - **Turn off:** the sleep registers of `FACP` with the values from the `_S5` entry. Until spec 43
   can read that entry properly, look for its byte pattern in the `DSDT`, and check that the values
   are below 8. **Restart:** the reset register of `FACP`, then port `0xCF9`, then a triple fault.

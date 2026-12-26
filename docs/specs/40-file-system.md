@@ -70,8 +70,10 @@ moving anything.
   in blocks `u64`, generation `u64`, pointer to the tree of trees, its own sum. A new generation
   goes to the older of 0 and 1, then to the older of the end pair. At start the newest one whose
   sum is right wins.
-- **Pointer** (56 bytes): block `u64`, length in blocks `u32`, kind `u32`, generation `u64`, sum
-  32 bytes (SHA-256, whole).
+- **Pointer** (64 bytes): block `u64`, second block `u64` (0 for none), length in blocks `u32`,
+  kind `u32`, generation `u64`, sum 32 bytes (SHA-256, whole). Tree blocks have a second copy, at
+  least 64 MB away where the disk is large enough; contents of files don't. The sum is the same
+  for both.
 - **Tree block:** header `{ mark, level u16, count u16, tree u64, generation u64 }`, then sorted
   keys, then values. At least a third full, except the top.
 - **Trees:** 1 trees and snapshots, 2 free space, 3 one for each set of files (AXIOM has
@@ -86,13 +88,17 @@ moving anything.
 
 ### Behaviour
 
+- **Order of writing a generation:** all new blocks, both copies; flush; one root block; flush.
+  Without the first flush a disk may write the root first, and a cut then leaves a root that
+  points at nothing. Blocks that became free are used again only after the second flush.
 - `fsync` answers 0 only when the file, its name and the root are on the disk and flushed. Several
   waiting at once share one flush.
 - Without `fsync`, changes reach the disk within 5 seconds. A rename over an old file never shows
   an empty file after a cut.
 - **A wrong sum:** the read answers 5, the kernel logs the path, and the person is told once:
   `Part of <path> is damaged on the disk. The rest of your files are fine.` Never hand out the
-  wrong bytes. Trees are kept twice, in two places, and mended from the good one.
+  wrong bytes. If a tree block has a good second copy, that one is used and the bad one is written
+  new elsewhere.
 - **Full:** 64 MB are held back so that deleting always works. A write answers 28.
 - **Memory:** the cache may use all memory nobody else wants; changed pages at most a quarter.
   `mem::tight` sees it as free, less the changed pages.
@@ -114,8 +120,13 @@ disk is free. People see them as "earlier versions".
 3. **In the kernel, read-only,** then writing, for the save disk, behind `--data` with a new kind
    of file.
 4. **The cache.** Files bigger than memory.
-5. **Bring the old save disk over:** read the old one, write a new file, check it, then use it.
-   The old file is renamed and kept.
+5. **Bring the old save disk over.** In a virtual computer: read the old file, write a new one
+   beside it, check it, then use it; the old one is renamed and kept. **On a real disk** (39) the
+   old format fills the Files partition itself, so there is no "beside": its contents, which fit
+   in memory by design, are first written as one file with its sum to the recovery partition, or
+   to an outside disk if they don't fit there. Read that back, then make the new file system, fill
+   and check it. A small record next to the copy says how far it got, and a start after a power
+   cut goes on from there. The copy is kept for 30 days.
 6. **Snapshots.**
 7. **`check` and mending**, from inside AXIOM and from this computer, and a slow read of
    everything once a month (stops on battery, spec 43).

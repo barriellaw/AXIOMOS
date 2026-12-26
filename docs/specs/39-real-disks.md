@@ -80,6 +80,16 @@ it). 2 read, 3 write, in whole sectors. 4 health.
 | Recovery | AXIOM recovery | 2 GB |
 | Files | AXIOM files | the rest |
 
+**What is in a system partition:** the FAT32 picture that `src/image.rs` makes today, block for
+block, never written while in use; behind it, once 52 is built, the tree of sums and the
+signature. Its size is in the first sector. The loader finds the partition by its kind and reads
+it itself through the firmware's block interface, with a small read-only FAT reader
+(`system/fat.rs`, **new**, shared with the kernel), because firmware only has to understand the
+start partition.
+
+**What is on the start partition:** the loader, in two copies once 53 is built, and the record of
+53. No kernel. **On Files:** everything that changes, also `/apps`, so apps outlive updates.
+
 `disks install DISK` prints the disk's model, size, and every partition on it, then: `This erases
 everything on <model>, <size>. Type the word ERASE to go on.` It refuses the disk AXIOM started
 from. Until 53 is built, System B and Recovery are made and left empty. Until 40 is built, Files

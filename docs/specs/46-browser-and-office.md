@@ -25,9 +25,13 @@ Then the programs were run on Linux with the calls AXIOM lacks made to answer er
 - **Brave's window opened with all of them refused except `capset` and `capget`.** With `capset`
   refused it stopped: `GPU process isn't usable. Goodbye.` The sandbox was off in all of these.
 - **Firefox's and the ArtCraft launcher's windows opened with all of them refused.**
-- Each display extension was switched off in turn. Brave opened without `RENDER`, `SHAPE`,
-  `RANDR`, `MIT-SHM` or `GLX`. Firefox did too, and without `Composite`. The launcher opened
-  without `GLX`.
+- Display extensions were switched off one at a time. Brave and Firefox each opened without
+  `RENDER`, `RANDR`, `MIT-SHM` or `GLX`, Firefox also without `Composite`, the launcher without
+  `GLX`. **Not known:** `SHAPE`, because the test server left it on although told not to, and
+  `XFIXES`, because the server crashed without it. Never tried: all of them off at once.
+- **Brave with its sandbox on was never followed to the end:** it stopped under the tracing
+  program. What the sandbox needs is read from the first calls of that run, from Firefox, and from
+  its documentation.
 
 So the missing calls are not the main work. The rest of Linux was still there: the X server,
 `/proc`, `/sys`, fonts, D-Bus. What AXIOM answers in those places is.
@@ -70,8 +74,11 @@ AXIOM's repository holds only the recipe, the version and the sums.
   unofficial. Brave's terms say its names and logos may not be used without written consent. Those
   two don't settle it. **Written permission is needed before such a build is given to others.**
 
-Taking Brave's own signed Linux package has none of these costs, but isn't what the owner asked
-for. It is the way out if Brave says no.
+Brave's own signed Linux package has fixes at once, the keys and the name. But it isn't what the
+owner asked for, and **it can't simply go in an image either**: Brave's terms let a person install
+and use it, not pass it on. The way out if Brave says no: the image holds no Brave, and the first
+start with a network offers `Get Brave`, which fetches the package from Brave's own address to
+that person's computer and checks its signature.
 
 **The launcher is a small Rust program.** It draws by itself (`egui`), needs no browser parts, and
 is offered under MIT or Apache 2.0. Its own page calls it early alpha. It installs apps with `apt`
@@ -110,6 +117,10 @@ Anything else: 22. **This stage stands alone and should be built at once.**
   before each call. Several: all run, the strictest answer wins.
 - Answers: allow, an error number, a signal (31) with the call's details, end the thread, end the
   program, and tell a listener (17 means "not offered").
+- **All threads at once** (flag 1, `TSYNC`): Firefox asked for it each time, some times with flag
+  4 (`SPEC_ALLOW`). 1: every thread of the program gets the filter, or none does and the answer is
+  the number of the thread that has another one. 4: accepted, changes nothing. Flags 2 (`LOG`) and
+  8 (`NEW_LISTENER`): 22 until something needs them.
 - Needs "no new rights" first, or `admin`. Passed on by `fork`, `clone` and `exec`. Never taken
   away.
 - The kernel's own numbers (`0xA00B` and on) pass the filter like any other call.
@@ -155,7 +166,12 @@ needs = ["network", "notices"]       asks = ["camera", "microphone", "screen", "
 
 `axiom.iso` stays small and is what `save-build.sh` makes. `cargo run -- --iso FILE --apps` makes
 the full one, about 550 MB larger before packing, with Brave and the launcher in it. **The full
-image never goes in `builds/`**, and isn't given to anyone before Brave's answer.
+image never goes in `builds/`**, and isn't given to anyone before Brave's answer. The full one is
+what a person who installs AXIOM should get; the small one is for work on AXIOM.
+
+In the image the apps are packed files under `/axiom/with/`. Installing (55) unpacks them to
+`/apps` on the Files partition, where they are apps like any other: 56 updates and removes them.
+When AXIOM is only being tried, they run from the image.
 
 ## Stages
 
@@ -194,8 +210,8 @@ image never goes in `builds/`**, and isn't given to anyone before Brave's answer
 
 - **Will Brave Software allow a self-built Brave under its name, and give it keys for its lists?**
   Only the owner can ask. Default: build it, call it unofficial, give it to nobody outside the
-  project until there is a written yes. If the answer is no: Brave's own signed package,
-  unchanged.
+  project until there is a written yes. If the answer is no: `Get Brave` at the first start, as
+  described under Design.
 - Where does the build run? GitHub's free runners don't have the disk or the hours. Default: the
   owner's computer, by hand, until there is something better.
 - The launcher's paid parts? The apps it installs are free; making pictures with AI in ArtCraft

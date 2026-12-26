@@ -1,7 +1,7 @@
 # 47. AXIOM for developers
 
 **Status:** Not built.
-**Needs first:** 04, 06, 24, 40; 46 for stage 5.
+**Needs first:** 04, 06, 24, 40; 46, stage 4, for stage 2 and later; 49, stage 4, for stage 2.
 
 ## Why
 
@@ -52,8 +52,9 @@ small files, and the result can be checked: same bytes as on Linux (62).
 ## Contracts
 
 - `linux get debian` fetches the published container image over HTTPS, checks its sum against the
-  signed list, unpacks to `/linux/debian`. `linux` alone enters the last one used. `/home` is the
-  same inside; `/programs` is there read-only.
+  one in AXIOM's own recipe for it (`apps/debian/recipe.toml`, **new**), unpacks to
+  `/linux/debian`. `linux` alone enters the last one used. `/home` is the same inside; `/programs`
+  is there read-only.
 - Inside, the person is `root` of that room only (46, user rooms). `apt install` works and changes
   nothing outside `/linux/debian`.
 - **`ptrace`** requests: trace me, attach, seize, continue, step, look at and change memory and

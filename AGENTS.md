@@ -149,7 +149,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 One line each. `docs/EXTENDING.md` has the steps.
 
 - Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
-- AXIOM's own system call: the next number after `0xA00A` in `sys.rs`, and the same constant in
+- AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
+  after `0xA00A`: those up to `0xA01E` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.
 - DOS or BIOS service: `dosrun/main.rs`. Processor instruction: `dosrun/cpu.rs`.

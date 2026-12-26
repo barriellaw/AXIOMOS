@@ -51,6 +51,12 @@ answer, and a computer decides for itself whether it is its turn.
 - **The record,** on the start partition, twice, with a sum: for each copy its version, `tries`
   left (0 to 3), `good` (yes or no). The loader takes the newest that is good or has tries left,
   takes one try off before starting it, and else the other. Neither: recovery.
+- **The loader is outside both copies, so it has its own two:** `EFI/AXIOM/a.efi` and `b.efi` on
+  the start partition, each with a start entry in the firmware. A new loader is written over the
+  one not in use, flushed, read back, and tried once with the firmware's `BootNext`. If that start
+  is found good, `BootOrder` puts it first; if not, the next start has the old one again by
+  itself. `EFI/BOOT/BOOTX64.EFI`, which some firmware insists on, is replaced last. A new loader
+  must be able to start the older system copy, and is only sent when it changed.
 - `SYSTEM_COPY(op)` (`0xA017`): 0 state, 1 "this one is good", 2 "start the other one next". 1 and
   2 only from user 0.
 - **Good** is said by `/axiom/update` when, within 10 minutes, someone has signed in, or the

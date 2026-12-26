@@ -159,7 +159,7 @@ It also needs 04, 06, 07, 10, 19, 22 to 28 and 30 from the table above.
 | 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38, 49 | very large | Spec 06 reaches only QEMU's network |
 | 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38 | large | No video calls |
 | 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30 | very large | Without a browser nobody switches |
-| 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 for editors | large | Techies are the first users |
+| 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | 37, 40, 41 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none | medium | 44, 50, 52, 53, 54 and 56 stand on it |
 

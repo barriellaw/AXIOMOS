@@ -79,8 +79,10 @@ asked for passes one function.
   public`. No answer means public.
 - **Login pages:** AXIOM asks one small address after joining, over plain HTTP, on a server the
   owner names. Another answer than expected opens a window with only that page. Until the owner
-  names one, this is off. It is AXIOM's only call home, it carries nothing, and a setting turns it
-  off.
+  names one, this is off. It carries nothing about the person, and a setting turns it off. AXIOM
+  asks for two other things by itself, both plain files that are the same for everyone and can be
+  switched off: news of updates (53) and the list of apps (56). There is nothing else, and
+  Settings lists all three.
 
 ## Stages
 

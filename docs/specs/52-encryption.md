@@ -59,11 +59,21 @@ signed. Checking everything at start would take minutes.
   2 recovery, 3 chip, 4 chip and PIN, 5 company), salt, Argon2id settings, the disk key sealed
   with XChaCha20-Poly1305. Wiping a slot overwrites it, both copies, and flushes.
 - **Disk key:** 64 random bytes, for AES-256-XTS. The block's number is the tweak. Used only for
-  this; keys for the keeper (49) and for each person's folder come from it and their password by
-  HKDF.
-- **At start:** `Password for this computer:` on a screen drawn by the loader's font. It is the
-  first account's password and signs that account in as well. Argon2id with 1 GB or half the
-  memory, about one second.
+  this.
+- **Each person's key:** 32 random bytes, for their folder and their keeper (49). It is stored
+  twice, wrapped: by their password (Argon2id, own salt), and for recovery. A new password wraps
+  the same key again; nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the
+  public half is stored openly, the secret half only wrapped by the recovery key. So a person can
+  be added later without the recovery key at hand. **Whoever has the recovery key can open every
+  person's files on this computer.** Set-up says so. An administrator alone can't.
+- **At start the kernel asks, not the loader:** the system parts aren't encrypted, only signed, so
+  the kernel, its keyboards and the reader (58) are there before Files is opened, and no key is
+  ever handed over in `BootInfo`. `Password for this computer:` takes the password of any person
+  who has a slot, and signs that person in as well. The first account has one. An administrator
+  can give one to others, `<name> may start this computer`, while slots are free; that person
+  types their password for it. Someone without a slot signs in after another person, or the chip,
+  has opened the disk. Changing a password replaces its slot in the same step. Argon2id with 1 GB
+  or half the memory, about one second.
 - **Recovery key:** 48 digits in 8 groups, each with a check digit. Set-up shows it once: `Write
   this down and keep it away from the computer. It is the only way in if you forget your password.
   We can't help you without it.` It asks for two of the groups before going on.

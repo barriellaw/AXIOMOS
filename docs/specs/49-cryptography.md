@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing.
-**Needed by:** 40, 44, 50, 52, 53, 54, 56, 61.
+**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 61.
 
 ## Why
 
@@ -44,6 +44,21 @@ libraries. Everything else calls its few functions, whose names say what they ar
 
 "None found" means that we looked on 2026-12-26 and found none. Before gate 2, either someone
 reviews those or a reviewed one takes their place (62 pays for it).
+
+**What later specs need besides.** Not chosen yet means: whoever builds that spec picks a library
+first, looks for its reviews, and adds it to the table above in a commit of its own. Never write
+one, and never take one that isn't in the table.
+
+| Spec | Needs | State |
+|---|---|---|
+| 44, Wi-Fi | WPA2: HMAC-SHA1, PBKDF2, AES key wrap. WPA3: the curve P-256 | Not chosen yet |
+| 45, Bluetooth | P-256, AES-CMAC | Not chosen yet |
+| 47, Debian | Nothing here: the first image is checked by a SHA-256 sum in our recipe, then `apt` checks its own | Covered |
+| 52, chip | HMAC and SHA-256; P-256 for a protected talk with the chip | The last not chosen yet |
+| 54, SFTP | X25519, Ed25519, AES-GCM, SHA-2 are here; RSA for older servers | RSA not chosen: such servers are refused at first |
+| 54, S3 | HMAC-SHA256, `rustls` | Covered |
+| 60, Windows shares | AES-CMAC, AES-GCM, SHA-512; signing in also needs MD4 and MD5 | Not chosen yet. The last two are broken and used for nothing else |
+| 61, WireGuard | X25519, ChaCha20-Poly1305 are here; BLAKE2s | `BLAKE2s` not chosen yet |
 
 **Pinned means pinned.** `=x.y.z`, `Cargo.lock` committed, sources kept in
 `system/crypto/vendor/`, no build from the network. Changing a version is its own commit, with the

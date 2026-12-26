@@ -41,7 +41,8 @@ pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     // Use the processor directly when allowed; otherwise fall back to (slower) emulation.
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
     c.arg("-drive").arg(format!("if=virtio,format=raw,snapshot=on,file={}", plain(disk)));
-    if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,file={}", plain(d))); }
+    // Without `werror` a full disk on this computer would freeze AXIOM instead of telling it.
+    if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,werror=report,file={}", plain(d))); }
     Ok(c)
 }
 /// Makes a new save disk with room for `bytes`. It takes up almost nothing until it is used. Only
@@ -53,8 +54,9 @@ pub fn new_save(path: &Path, bytes: u64) -> io::Result<()> {
     part.push(format!(".{}.new", std::process::id()));
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?;
     let done = f.write_all(&start).and_then(|_| f.set_len(bytes / 512 * 512)).and_then(|_| f.sync_all())
-        // Unlike a rename, this never takes the place of a file that appeared in the meantime.
-        .and_then(|_| std::fs::hard_link(&part, path));
+        // Unlike a rename, a link never takes the place of a file that appeared in the meantime. Some
+        // file systems have no links.
+        .and_then(|_| std::fs::hard_link(&part, path).or_else(|e| if path.exists() { Err(e) } else { std::fs::rename(&part, path) }));
     let _ = std::fs::remove_file(&part);
     done
 }

@@ -160,6 +160,21 @@ fn a_hostile_program_cannot_reach_the_kernel() {
     has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "Hello from a Linux program"]);
 }
 
+#[test]
+fn a_kernel_fault_names_its_function() {
+    if !ready() { return; }
+    let (disk, on, out) = (temp("crash.img"), temp("crash.on"), temp("crash.txt"));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&on, "1").unwrap();
+    let c = axiom_host::scripted(&disk, &on).unwrap().arg("-fw_cfg").arg(format!("name=opt/axiom/crash,file={}", axiom_host::plain(&on))).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, "crashing on purpose", limit(), &out);
+    let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, on, out] { let _ = fs::remove_file(f); }
+    let names = axiom_host::symbol::explain(&t);
+    let first = names.lines().next().unwrap_or("");
+    assert!(first.contains(" kernel::crash_on_purpose + ") && names.contains(" kernel::arch::trap + ") && names.contains(" kernel::start + "), "{names}\n--- AXIOM printed ---\n{t}");
+}
+
 /// Not a test of its own: the next test runs this inside AXIOM.
 #[test]
 #[ignore = "runs inside AXIOM, started by what_a_program_misses_is_written_down"]

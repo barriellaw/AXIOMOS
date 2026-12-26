@@ -26,7 +26,7 @@ No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
    | Part | Target | Extra flags | `-Zbuild-std` |
    |---|---|---|---|
    | `system/loader` | `x86_64-unknown-uefi` | none | `core,alloc,compiler_builtins` |
-   | `system/kernel` | `x86_64-unknown-none` | static relocation, kernel code model, `-T system/kernel/link.ld` | `core,alloc,compiler_builtins` |
+   | `system/kernel` | `x86_64-unknown-none` | static relocation, kernel code model, frame pointers, older symbol names, `-T system/kernel/link.ld` | `core,alloc,compiler_builtins` |
    | `system/userland` | `x86_64-unknown-linux-gnu` | `+crt-static` | not used |
    | `system/samples` | `x86_64-pc-windows-msvc` | linker is `rust-lld` | `core,compiler_builtins` |
    | `system/dos` | `x86_64-unknown-none` | static relocation, `-T system/dos/com.ld` | `core,compiler_builtins` |
@@ -39,6 +39,9 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 
 ### Things that look wrong and are not
 
+- **`-Csymbol-mangling-version=legacy`** on the kernel. `src/symbol.rs` reads the older way of
+  writing names, which takes a few lines; the newer one takes a few hundred. It needs
+  `-Zunstable-options`.
 - **`RUSTC_BOOTSTRAP=1`** on the nested builds lets a stable toolchain use `-Zbuild-std`. The
   kernel and loader need `core` and `alloc` compiled for their own targets.
 - **Removed environment variables.** The nested builds drop `CARGO_ENCODED_RUSTFLAGS`,
@@ -69,6 +72,7 @@ cargo run -- --log              # the same, with the kernel's messages in this t
 cargo run -- --log FILE         # the kernel's messages in a file instead
 cargo run -- --script FILE      # no window: run a script inside AXIOM, exit with its code
 cargo run -- --add PATH         # also put a file or folder in /programs; may repeat
+cargo run -- --where ADDRESS    # name the kernel function at an address, start nothing
 cargo run -- --disk axiom.img   # write the disk image and stop
 ```
 
@@ -102,6 +106,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
+| `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, turns AXIOM off from the menu |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:
@@ -191,4 +196,22 @@ without: nearly every Linux program asks for 334 (`rseq`), for example.
   `cargo test --test axiom <name> -- --nocapture`.
 - `AXIOM didn't start`: the loader or early kernel failed; the serial text is printed.
 - `KERNEL PANIC` in the output: in script mode the kernel powers off straight after logging
-  it, so the message is the last thing printed.
+  it, so the message is the last thing printed. Below it the kernel logs `called from:` and
+  the addresses on its stack. The tests and `--script` turn those into names, innermost first:
+
+  ```
+  The kernel stopped at 0xffffffff8003725e kernel::crash_on_purpose + 0xe
+    called from 0xffffffff800468aa kernel::arch::trap + 0x2e9
+    called from 0xffffffff800374ac kernel::start + 0x18b
+  ```
+
+  For an address from anywhere else, such as the panic screen, use `cargo run -- --where`
+  with the same build that crashed. A function the compiler folded into its caller shows
+  under the caller's name.
+
+## Tests on GitHub
+
+`.github/workflows/test.yml` runs `cargo test` on every push to `dev` and `testing` and on every
+pull request, with `AXIOM_NO_SKIP=1`. The list of missing calls is kept with the run as
+`axiom-missing`. It has read access only and publishes nothing. The repository is public, so
+anyone can read the logs.

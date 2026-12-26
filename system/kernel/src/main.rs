@@ -61,6 +61,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     ps2::init();
     log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
+    if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }
     let mut script = None;
     if let Some(s) = setting("opt/axiom/script") {
         *SCRIPTED.get() = true;
@@ -92,11 +93,42 @@ pub fn power(restart: bool) -> ! {
     arch::halt_forever()
 }
 
+/// For the test that checks how a crash is reported. Only someone outside the virtual computer
+/// can ask for it.
+#[inline(never)]
+fn crash_on_purpose() {
+    unsafe { (0xFFFF_B000_0000_0000 as *const u8).read_volatile(); }
+    log!("[axiom] the crash didn't happen");
+}
+
+/// Logs the return addresses on the stack in use, innermost first. A frame counts only when it
+/// lies inside that stack: the last link is whatever the program had in rbp, and a bad read here
+/// would panic again.
+#[inline(always)]
+fn log_callers() {
+    let mut at: u64;
+    unsafe { core::arch::asm!("mov {}, rbp", out(reg) at, options(nomem, nostack)); }
+    let (boot, own) = (&raw const BOOT_STACK as u64, arch::kernel_stack());
+    let stacks = [(boot, boot + 65536), (own.saturating_sub(task::STACK as u64), own)];
+    let Some((low, top)) = stacks.into_iter().find(|s| at >= s.0 && at < s.1) else { return };
+    use core::fmt::Write;
+    let _ = write!(tty::Log, "[axiom] called from:");
+    for _ in 0..16 {
+        if at % 8 != 0 || at < low || at + 16 > top { break; }
+        let [next, back] = unsafe { *(at as *const [u64; 2]) };
+        let _ = write!(tty::Log, " {back:#x}");
+        if next <= at { break; }
+        at = next;
+    }
+    log!("");
+}
+
 #[panic_handler]
 fn panic(i: &core::panic::PanicInfo) -> ! {
     log!("[axiom] KERNEL PANIC: {i}");
     // A second panic while reporting the first must not start all over again.
     if core::mem::replace(PANICKED.get(), true) { arch::halt_forever(); }
+    log_callers();
     if *SCRIPTED.get() { arch::outw(0x604, 0x2000); }
     desktop::panic_screen(&i.to_string());
     arch::halt_forever()

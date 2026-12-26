@@ -8,10 +8,11 @@ cargo run -- FLAGS
   --log FILE       write the kernel's messages to a file
   --script FILE    run a script inside AXIOM without a window, and exit with its code
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
+  --where ADDRESS  name the kernel function at an address, and start nothing
   --disk FILE      only write the disk image";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -21,6 +22,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--log" => w.log = Some(next.map(PathBuf::from)),
             "--script" => w.script = Some(must(next, "a file")?),
             "--add" => w.add.push(must(next, "a file or folder")?),
+            "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
             _ => return Err(format!("There's no flag called {a}.")),
         }
@@ -35,6 +37,11 @@ fn main() {
     match run(w) { Ok(code) => std::process::exit(code), Err(e) => { eprintln!("AXIOM couldn't be opened: {e}"); std::process::exit(1) } }
 }
 fn run(w: Want) -> io::Result<i32> {
+    if let Some(a) = w.place {
+        let name = axiom_host::symbol::symbol(a);
+        println!("{}", name.as_deref().unwrap_or("That address isn't in the kernel's instructions."));
+        return Ok(if name.is_some() { 0 } else { 1 });
+    }
     let mut add = Vec::new();
     for p in &w.add {
         let p = p.canonicalize().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))?;
@@ -77,5 +84,5 @@ fn script(disk: &Path, script: &Path) -> io::Result<i32> {
     if shown.is_none() { return Err(io::Error::other(format!("AXIOM didn't start. The virtual computer printed:\n{text}"))); }
     // The kernel's own line is the last one; the script may have printed something like it.
     let code = text.rsplit_once("[axiom] script finished with ").and_then(|(_, n)| n.lines().next()?.trim().parse().ok());
-    Ok(code.unwrap_or_else(|| { eprintln!("The script didn't finish: AXIOM stopped first."); 1 }))
+    Ok(code.unwrap_or_else(|| { eprint!("The script didn't finish: AXIOM stopped first.\n{}", axiom_host::symbol::explain(&text)); 1 }))
 }

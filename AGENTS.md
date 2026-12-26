@@ -34,7 +34,11 @@ Deeper reference, read when the task needs it:
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
+| `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
+| `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
+| `tests/common/` | What the test files share |
+| `.github/workflows/test.yml` | Runs the tests on GitHub for `dev`, `testing` and pull requests |
 | `tests/processor.rs` | Checks the 8086 model against this computer's processor |
 
 `system/*` crates are not workspace members. Each has its own `Cargo.toml`, `Cargo.lock` and
@@ -44,9 +48,14 @@ target. Only `build.rs` builds them.
 
 ```
 cargo run                         # build everything, open AXIOM in a QEMU window
+cargo run -- --script FILE        # no window: run a script inside AXIOM, exit with its code
+cargo run -- --log                # the window, plus the kernel's messages in this terminal
+cargo run -- --add PATH           # also put a file or folder in /programs
+cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
 cargo test                        # build, boot AXIOM headless, run every check
 cargo test --test axiom <name>    # one end-to-end test, by function name
+cargo test --test outside         # programs from elsewhere, from .expect files
 cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 ```
 
@@ -54,7 +63,7 @@ Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-syst
 OVMF firmware. BusyBox, bash and perl are used when this computer has them.
 
 The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
-machine without them proves nothing. Check for `SKIPPED` in the output before trusting it.
+machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail.
 
 There is no separate lint or typecheck step. `cargo build` is the check.
 
@@ -119,8 +128,12 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## Debugging
 
 - The kernel logs to the serial line with `log!`. The tests capture that line in a file and
-  print it when an assertion fails. `cargo run` does not attach it; the quickest way to read
-  kernel logs is a test that runs a script (see `inside` in `tests/axiom.rs`).
+  print it when an assertion fails. `cargo run -- --script FILE` is the quickest way to try
+  something and read the log; `--log` shows it beside the window.
+- A kernel panic logs `called from:` with addresses. The tests and `--script` print the
+  function names below it; `--where` names a single address.
+- `target/axiom-missing.txt`, rebuilt by `cargo test`, lists every system call and Windows
+  function a program asked for and did not get.
 - A Linux program that needs a system call AXIOM lacks gets error 38, and the kernel logs
   `[axiom] <program> asked for unknown system call <number>`.
 - A Windows program that imports a function AXIOM lacks still starts. If it calls that

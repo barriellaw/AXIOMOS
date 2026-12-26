@@ -25,7 +25,9 @@ fn main() {
     for p in ["system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
-    let ld = format!("-Crelocation-model=static -Ccode-model=kernel -Clink-arg=-T{}", sys.join("kernel/link.ld").display());
+    // Frame pointers let a kernel panic say who called whom, and the older way of writing names
+    // is the one src/symbol.rs reads.
+    let ld = format!("-Crelocation-model=static -Ccode-model=kernel -Cforce-frame-pointers=yes -Zunstable-options -Csymbol-mangling-version=legacy -Clink-arg=-T{}", sys.join("kernel/link.ld").display());
     let jobs = [
         ("loader", "x86_64-unknown-uefi", String::new(), "core,alloc,compiler_builtins"),
         ("kernel", "x86_64-unknown-none", ld, "core,alloc,compiler_builtins"),

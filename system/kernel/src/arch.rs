@@ -118,6 +118,9 @@ static FAULT_STACK: Global<Stack> = Global::new(Stack([0; 16384]));
 
 pub fn set_kernel_stack(top: u64) { unsafe { KSTACK = top; } TSS.get().rsp[0] = top; }
 
+/// Top of the current thread's kernel stack; 0 before there is one.
+pub fn kernel_stack() -> u64 { unsafe { KSTACK } }
+
 pub fn rdmsr(n: u32) -> u64 { let (a, d): (u32, u32); unsafe { asm!("rdmsr", in("ecx") n, out("eax") a, out("edx") d) }; (d as u64) << 32 | a as u64 }
 pub fn wrmsr(n: u32, v: u64) { unsafe { asm!("wrmsr", in("ecx") n, in("eax") v as u32, in("edx") (v >> 32) as u32) } }
 pub fn inb(p: u16) -> u8 { let v; unsafe { asm!("in al, dx", in("dx") p, out("al") v) }; v }

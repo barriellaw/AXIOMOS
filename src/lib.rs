@@ -1,5 +1,6 @@
 //! The workshop around AXIOM: packing its disk and opening it in a virtual computer.
 pub mod image;
+pub mod symbol;
 use std::{io, path::{Path, PathBuf}, process::Command};
 
 /// Finished system parts, laid out as they appear on the disk.

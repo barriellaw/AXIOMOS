@@ -61,7 +61,7 @@ static CUR: Global<Option<Rc<Task>>> = Global::new(None);
 static SCHED_SP: Global<u64> = Global::new(0);
 static SLICE: Global<u32> = Global::new(0);
 static NEXT_PID: Global<i32> = Global::new(1);
-const STACK: usize = 40 * 1024;
+pub const STACK: usize = 40 * 1024;
 
 /// The thread being served. The reference is only for the current system call.
 pub fn cur() -> &'static Task { unsafe { &*(&**CUR.get().as_ref().expect("no current task") as *const Task) } }

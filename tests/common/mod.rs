@@ -50,7 +50,7 @@ pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], time: Duration
     missing(name, &text[at..]);
     (text[at..].to_string(), done)
 }
-pub fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contains(w), "missing: {w}\n--- AXIOM printed ---\n{text}"); } }
+pub fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contains(w), "missing: {w}\n--- AXIOM printed ---\n{text}\n{}", axiom_host::symbol::explain(text)); } }
 
 /// The virtual computer's remote control: mouse in, pictures out.
 pub struct Remote { pub to: UnixStream, pub from: BufReader<UnixStream>, pub shot: PathBuf, pub end: Instant }

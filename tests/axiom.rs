@@ -572,16 +572,18 @@ fn attack() {
     let taken = (0..1000).filter(|_| { let c = call!(41, 1, 0x801, 0); let r = call!(42, c, at.as_ptr(), 9); call!(3, c); r == 0 }).count();
     assert_eq!(taken, 129);
     call!(3, l);
-    // More bytes on their way than there is memory. Sending has to stop, and AXIOM has to go on.
-    let (go, wait) = (pair(1), pair(1));
+    // More bytes on their way than there is memory. Sending has to stop, and AXIOM has to go on. Then there may be no room for new
+    // sockets either, so those needed afterwards are made now.
+    let (go, wait, (x, _y)) = (pair(1), pair(1), pair(1));
     let (mut full, mut refused) = (0, false);
     for _ in 0..16 {
         let p = call!(57);
         if p == 0 {
             let (m, mut short) = (vec![7u8; 60_000], 0u8);
             for _ in 0..480 {
-                let (x, y) = pair(1 | 0x800);
-                for s in [x, y] { while call!(1, s, m.as_ptr(), m.len()) > 0 {} if std::io::Error::last_os_error().raw_os_error() == Some(105) { short = 1; } }
+                let mut p = [0i32; 2];
+                if call!(53, 1, 0x801, 0, p.as_mut_ptr()) < 0 { short = if std::io::Error::last_os_error().raw_os_error() == Some(105) { 1 } else { 2 }; break; }
+                for s in p { while call!(1, s, m.as_ptr(), m.len()) > 0 {} if std::io::Error::last_os_error().raw_os_error() == Some(105) { short = 1; } }
                 if short == 1 { break; }
             }
             call!(1, go.1, [short].as_ptr(), 1);
@@ -591,10 +593,10 @@ fn attack() {
         let mut short = [0u8];
         assert_eq!(call!(0, go.0, short.as_mut_ptr(), 1), 1);
         full += 1;
+        assert!(short[0] < 2, "a socket was refused for another reason");
         if short[0] == 1 { refused = true; break; }
     }
     assert!(refused, "{full}");
-    let (x, _y) = pair(1);
     // Told to go on by shutting the way, which takes no memory. Bytes sent now can be refused, and the others would wait for ever.
     assert_eq!(call!(48, wait.1, 1), 0);
     for _ in 0..full { call!(61, -1i64, 0, 0, 0); }

@@ -21,7 +21,7 @@ No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 `cargo build` compiles `build.rs` first. `build.rs` then:
 
 1. Renders the fonts from `system/font/font.rs` into `$OUT_DIR/fonts` (`mono.bin`, `ui.bin`,
-   `bold.bin`, `big.bin`) and passes that folder to the nested builds as `AXIOM_FONTS`.
+   `bold.bin`, `big.bin`, and `strokes.bin` with every letter) and passes that folder to the nested builds as `AXIOM_FONTS`.
 2. Starts five nested `cargo build --release` runs side by side, one per part:
 
    | Part | Target | Extra flags | `-Zbuild-std` |
@@ -164,6 +164,12 @@ building a stage, change the spec's status and the roadmap's row together.
 Compiles `save/format.rs` directly. 20,000 rounds of saves cut short with random sectors missing,
 and 20,000 of damaged ones. What comes back is always some number of whole saves, and never less
 than what was flushed.
+
+### `tests/font.rs`
+
+Uses `draw.rs`, and the kernel's own `gfx.rs` and `term.rs`, without a virtual computer. It holds the ready-made letters still by a checksum, compares
+drawn ones with them, looks for letters that are missing, leave their cell or look like another, throws damaged files at the reader, and writes nonsense
+to a terminal to see that no half of a wide letter is ever left. How many cells a letter takes is compared with this computer's C library.
 
 ### `tests/notes.rs`
 

@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing to work for one session. 05 (files that last) for a choice to be
-remembered. Stages 1 and 2 of 30 (text) before stage 3 here, so that the new letters can be seen.
+remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 
 ## Why
 
@@ -13,8 +13,7 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here, so that the new let
 - **Only a US keyboard works.** `ps2.rs` has one pair of tables, `PLAIN` and `SHIFT`, and
   `ps2::Key::ch` is a single byte, so no letter outside ASCII can be typed. The key beside
   the left Shift on European keyboards (scan code `0x56`) produces nothing.
-- **AXIOM's lettering has no letters outside ASCII.** `GLYPHS` in `system/font/font.rs`
-  holds none, so even a file with `é` or `ü` in it shows `?` in their place.
+- **Letters outside ASCII can be read since 2026-12-27 (spec 30), but not typed.**
 - **There is nowhere to change anything.** `desktop::Do` has `Terminal`, `Files`, `Notes`,
   `Monitor`, `About`, `Run`, `Restart`, `Off`.
 
@@ -150,7 +149,7 @@ Spec 30 owns the lettering. Adding to `GLYPHS` alone changes nothing on screen: 
 `system/font/font.rs` and `Font::glyph` in `gfx.rs` handle only codes 32 to 126. Its set must hold
 every character that appears in a layout table, at least:
 `£ € § ° ´ ¨ ß ä ö ü Ä Ö Ü é è ê ë á à â ã å í ì î ï ó ò ô õ ú ù û ñ ç Ç Ñ Å Æ Ø æ ø ¡ ¿ « »`.
-A character with no glyph draws as an empty box there. Today it draws as `?`.
+A character with no glyph draws as an empty box.
 
 ### The Settings window
 

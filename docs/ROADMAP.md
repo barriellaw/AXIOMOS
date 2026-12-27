@@ -49,7 +49,7 @@ from one.
 | `fork` copies all memory; running out of memory is blamed on the program | `Space::fork`, `Space::fault`, `task::fault` |
 | The whole start-up disk is read into memory | `read_dir` in the loader. A file of 400 MB nobody opened took 400 MB |
 | Files can only open things; program windows can't be resized; the menu leaves programs out | `Desk::key`, `Desk::click`, `Desk::menu_items` |
-| Letters outside ASCII are drawn as `?`, and Windows programs get one text size | `Font::glyph` in `gfx.rs`; `CreateFontW` and `LINE` in `winrun/gui.rs` |
+| Windows programs get one text size | `CreateFontW` and `LINE` in `winrun/gui.rs` |
 | Windows programs can't keep settings, share named objects or use components | `Reg...` in `winrun/kernel.rs` and `extra.rs`; `CreateMutexW`; no `CoCreateInstance` |
 | FreeBSD programs are refused | `exec::identify` |
 | There is nothing to build AXIOM's own apps with, and pictures can't be opened | `system/userland/src/lib.rs` has only raw window calls |
@@ -165,7 +165,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | 11, 14 and 30 make the disk larger |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
-| 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Most of the world's names show as `?` |
+| 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Stages 1 and 2 built 2026-12-27: names from most of Europe can be read |
 | 31 | [Windows registry](specs/31-windows-registry.md) | none; 05 keeps it | medium | Many Windows programs read it before anything else |
 | 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; Windows file locks aren't real |
 | 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
@@ -292,7 +292,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
 | 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |
-| 14 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 3 waits for 30 |
+| 14 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 3 can follow: its letters are there |
 | 15 | WordPad, Task Manager, `find` | `gui.rs` | signtool waits for 09 |
 | 16 | Stages 1 to 3 | none | Sound waits for 10 |
 | 17 | All stages | `desktop.rs` | Little contact with others |
@@ -305,7 +305,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 27 | Stages 1 to 3 | `fs.rs`, `mem.rs` | Stage 1 touches the host only |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
-| 30 | Stages 1 to 4 | `gui.rs` |  |
+| 30 | Stages 3 and 4 | `gui.rs` | Sizes for Windows programs, then font files |
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
 | 32 | All stages | none | Only `winrun`. The locks it needs are in 23 |
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |

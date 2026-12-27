@@ -220,10 +220,11 @@ Rules the drivers follow:
 ## Screen, keyboard, mouse
 
 - `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered.
-- `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. Fonts are bitmaps included at
-  compile time from the folder named by `AXIOM_FONTS`.
+- `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. ASCII is ready-made bitmaps, included at
+  compile time from the folder named by `AXIOM_FONTS`. Any other letter is drawn from its strokes by `system/font/draw.rs` when it is first
+  needed, and kept. Programs that draw their own windows do the same through `system/userland/src/text.rs`.
 - `tty.rs` is a console as programs see it. `term.rs` is the terminal screen (escape
-  sequences, colours, scrollback) behind a console that has a window.
+  sequences, colours, scrollback) behind a console that has a window. A wide letter has two cells there, the second marked `half`.
 - `desktop.rs` owns the windows, the taskbar, the menu and the built-in apps. `Body` lists
   what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`,
   `Ask`. An `Ask` is a question about another window, which gets no clicks until it is answered. `ask_close` is how a

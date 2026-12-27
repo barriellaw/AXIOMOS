@@ -193,7 +193,12 @@ packages, Windows scripts.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all
   memory is closed with a message that blames it for something else. Spec 26.
-- Letters outside ASCII are drawn as `?`. Spec 30.
+- Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
+  (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14. Windows programs get one size of text. Spec 30,
+  stages 3 and 4, and spec 59.
+- Old-style X11 text, drawn by AXIOM's X server and not by the program, still shows `?` for letters outside ASCII. Spec 30.
+- BusyBox's own limits, the same on Linux: its `ls` shows `?` for letters past U+02FF (Greek, Cyrillic), and its `vi` takes every byte for a letter. bash and
+  GNU `ls` get both right.
 - Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
 - No sound.

@@ -37,7 +37,8 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
-| `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
+| `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
+| `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
@@ -48,6 +49,7 @@ Deeper reference, read when the task needs it:
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
+| `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
@@ -86,6 +88,7 @@ cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
+cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
 ```

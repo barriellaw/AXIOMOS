@@ -1,11 +1,20 @@
 # 30. Text at any size, in more alphabets
 
-**Status:** Not built.
+**Status:** Stages 1 and 2 built 2026-12-27 (`b81df2f`, `cf1d936`, `d151df3`). Stages 3 and 4 aren't.
 **Needs first:** nothing.
-**Needed by:** stage 3 of 14 (letters on other keyboards). 07, 33 and 35 look better with it.
+**Needed by:** stage 3 of 14 (letters on other keyboards), which can start now. 07, 33 and 35 look better with it.
 
 This spec owns AXIOM's lettering and its file format. Spec 14 only lists which letters its
 keyboards type.
+
+## Where what was built differs
+
+- `draw.rs` has `place`, `places` and `paint` besides: every picture has a number, so what was drawn is kept in a plain list.
+- Programs are told that text is UTF-8 (`LANG=C.UTF-8`), and the disk holds the C library's files for that. Without them
+  bash and BusyBox count bytes and print `?`. X programs need `en_US.UTF-8/XLC_LOCALE` then.
+- Bullets in the terminal are round now. They were squares, all of one size. Round corners (`╭`) still look like square ones.
+- The sheet of letters is `target/letters.ppm`: that format needs no code. Looked at on 2026-12-27, all alphabets.
+- A screen full of letters never drawn before took 4.3 ms inside AXIOM.
 
 ## Why
 
@@ -56,7 +65,7 @@ grow past the number of letters in the file.
 
 **Letters with a mark are put together** by `font.rs`, not drawn one by one: `é` is `e` and a mark placed
 above. Only 1.3 units are free above a capital in the terminal, and a mark needs about 2.5, so the capital
-under a mark is drawn shorter.
+under a mark is drawn at 0.8 of its height. So are tall small letters (`ĥ`, `ĺ`).
 
 **TrueType is read in userland only.** A font file is a stranger's bytes; `docs/ROADMAP.md`
 decision 4 keeps such readers out of the kernel. The desktop and terminal use AXIOM's own.
@@ -85,7 +94,7 @@ All numbers little-endian. `AXPEN001`; count `u32`; then for each letter, in ord
 offset of its first point from the file's start `u32`, number of points `u16`, advance `u16` (thousandths of a
 unit). Then the points, 5 bytes each: a byte, 0 to move the pen there and 1 to draw there, then across and down
 as `i16`, in thousandths of a unit. A letter with no points is blank. A reader finds a letter by halving, and
-treats anything out of place as "no such letter".
+treats anything out of place as "no such letter". Thousandths, because hundredths are off by 4 of 255 at the largest size.
 
 `GLYPHS` stays text in the source; `font.rs` turns it into this.
 
@@ -104,18 +113,22 @@ cells(char) -> usize
 - Stage 3 adds the slant (0.2 of the height), bold (`px * 0.045` more pen) and any size to `Face`. Pens are
   never thinner than 0.9 pixels.
 
-A letter that isn't there is an empty box, 0.6 of the size wide. Never `?`. The same goes for bytes that
-aren't UTF-8.
+A letter that isn't there is an empty box, 6 units wide and 10 high; 12 wide if it takes two cells. Never `?`. Bytes that
+aren't UTF-8 show one box for each broken sequence. Joining marks show nothing, wherever text is drawn.
+
+**Memory.** What was drawn is kept once per font: 747 places, filled as they are needed. When `mem::tight`, a letter is drawn and
+not kept. The screen that says why AXIOM stopped draws ASCII only, because nothing may ask for memory there.
 
 ### Which letters
 
 | Range | What |
 |---|---|
 | `U+00A0..U+017F`, `U+0218..U+021B`, `U+1E9E` | Western, Central and Northern European, Romanian, the capital `ẞ`. Includes spec 14's whole list |
-| `U+0370..U+03FF` | Greek, without the old forms |
+| `U+037E..U+03CE` in part, `U+03F3` | Greek as it is written today, and `Ϳ` and `ϳ` |
 | `U+0400..U+045F`, `U+0490`, `U+0491` | Cyrillic |
 | `U+2010..U+2044`, `U+20AC`, `U+2122` | Dashes, quotes, dots, euro, trade mark |
 | `U+2190..U+2193`, `U+2200..U+2265` in part | Arrows; common mathematics |
+| `ƒ ₧ ⌐ ⌠ ⌡ ⁿ ■ ► ▶ ◄ ◀ ▲ ▼` | What DOS programs and the terminal use besides |
 | `U+2500..U+259F` | Box lines and blocks, drawn by rule and not by pen: they must meet at the edges |
 
 ### Windows
@@ -141,9 +154,16 @@ file. The build doesn't copy this computer's fonts: some may not be passed on.
 
 ### In the terminal
 
-`char` widths: 0 for joining marks (dropped), 2 for the wide East Asian ranges in Unicode's
-table, else 1. `Term` marks the second cell as taken; whatever changes one half clears the other. Programs that draw whole screens count the
-same way, so a different table would shift their text.
+Built with stage 2. `cells` answers 0 for joining marks and signs nobody sees (`Mn`, `Me`, most of `Cf`, and Korean vowels and ends that join), 2 for
+what `EastAsianWidth.txt` calls wide, else 1. Programs that draw whole screens count the same way, so a different table would shift their text: a test
+compares it with this computer's `wcwidth`.
+
+- With one cell left in a line, that cell is cleared and the letter goes down whole. Nothing is ever written past the line.
+- `Cell::half` marks the second cell. It is no letter, so no program can forge it. Whatever changes one half clears the other: writing over it,
+  taking out, putting in, clearing, a narrower window.
+- Grounds are drawn before letters, so the second cell's ground doesn't cover the letter. The cursor covers both cells.
+- Erasing a letter of n cells sends n times back, n spaces and n times back.
+- `walk` in `draw.rs` says where the cursor ends up. The shell's line editing uses it, and a test compares it with `Term`.
 
 ## Stages
 
@@ -163,18 +183,16 @@ same way, so a different table would shift their text.
 
 - `tests/font.rs`: the four ready-made files are what they were before the change (keep a checksum); `draw`
   is within 3 of 255 of them; every letter in the table has strokes that stay inside its cell; every letter in
-  spec 14's layouts is there; no two letters of one alphabet look the same; cut and random files never panic,
+  spec 14's layouts is there; no two letters of one alphabet look the same, but for those that are meant to (`Ð` and `Đ`); cut and random files never panic,
   neither `strokes.bin` nor, later, a TrueType file; two-cell letters in the kernel's own `term.rs`.
 - Look at a sheet of all letters at 16, 20 and 40 pixels once by eye: the test writes it to
-  `target/letters.png`. Say in the commit that you did.
+  `target/letters.ppm`. Say in the commit that you did.
 - `letters_of_other_alphabets_are_shown` in `tests/axiom.rs`: the same line in Terminal, Notes and Files,
   letter by letter against what `draw` makes on this computer. A Windows sample that only a test uses.
 - No new system calls, so no `attack` steps.
 
 ## Open questions
 
-- **How fast is drawing a letter with strokes?** Today it happens at build time. Default: measure a screen
-  full of new letters inside AXIOM and aim for under 50 ms.
 - **Old-style X11 text** (`xserver`'s one font, which says it holds ISO 8859-1) still shows `?` above ASCII.
   Default: leave it; it goes into "Known gaps".
 - **Fonts from this computer for tests of `truetype.rs`.** Default: use one that is there, and

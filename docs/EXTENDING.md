@@ -167,5 +167,12 @@ so that the BusyBox version wins when it is on the disk. Add the command to `HEL
 
 ## A font change
 
-Glyphs are pen strokes in `GLYPHS` in `system/font/font.rs`. Sizes and weights are set in
-`write_all`. The kernel reads the results in `gfx.rs`, `winrun` in `gui.rs`.
+Letters are pen strokes in `system/font/font.rs`: ASCII in `GLYPHS`, the rest in `MORE`. One that looks like another goes into `SAME`, one with a
+mark into `MARKED`: name the mark, the letter and the new letter. Capitals are 10 high and start at 0, small letters start at 3.4, tails end at 13; nothing
+may go above -1.2 or below 13.5. Then:
+
+1. Add the letter to `alphabets` in `tests/font.rs` and run `cargo test --test font`. It says when a letter leaves its cell or looks like another.
+2. Look at it in `target/letters.ppm`, which that test writes.
+
+The kernel (`gfx.rs`) and programs (`system/userland/src/text.rs`) find new letters by themselves. ASCII at the four sizes in `write_all` is drawn when
+AXIOM is built, and a checksum holds it still. The same numbers are in `draw.rs`, so change both.

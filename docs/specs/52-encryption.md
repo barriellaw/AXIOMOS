@@ -56,14 +56,14 @@ signed. Checking everything at start would take minutes.
 
 - **Header:** in the 16 MB that spec 40 leaves empty at the start of the files partition, two
   copies. Mark `AXCRYPT1`, version, disk number, 8 slots, sum. A slot: kind (0 empty, 1 password, 2
-  recovery, 3 chip, 4 chip and PIN, 5 company, 6 security key with `hmac-secret`, 67, 7 card, 77), salt,
+  recovery, 3 chip, 4 chip and PIN, 5 company, 6 security key with `hmac-secret`, 67), salt,
   Argon2id settings, the disk key sealed with XChaCha20-Poly1305. Wiping a slot overwrites it, both
   copies, and flushes.
 - **Disk key:** 64 random bytes, for AES-256-XTS. The block's number is the tweak. Used only for
   this.
 - **Each person's key:** 32 random bytes, for their folder and their keeper (49). It is stored
   twice, wrapped: by their password (Argon2id, own salt), and for recovery; and once more for each
-  security key that may stand in for the password (67). A new password wraps the same key again;
+  security key (67) or card (77) that may stand in for the password. A new password wraps the same key again;
   nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the public half is stored
   openly, the secret half only wrapped by the recovery key. So a person can be added later without
   the recovery key at hand. **Whoever has the recovery key can open every person's files on this
@@ -83,7 +83,7 @@ signed. Checking everything at start would take minutes.
   Secure Boot in 7). The loader adds the kernel and what it was told to 8, and the top of the tree
   of sums to 9. 61 reports 0, 2, 4, 7, 8 and 9.
 - **Chip (TPM 2.0):** releases its copy only if firmware, Secure Boot state and loader are what
-  they were, and only with a PIN by default. After an update, the new values are added before the
+  they were, and only with a PIN by default; without one on a station that starts by itself (81). After an update, the new values are added before the
   restart (53). If they don't match:
   `Something about how this computer starts has changed. This can happen after a firmware update. Enter your recovery key.`
 - **In memory:** the key is in one page, wiped on turning off, on sleep if the person chose so, and

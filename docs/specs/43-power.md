@@ -78,7 +78,7 @@ reason people can read. 4 a count that rises with each change.
 | 5% left | `The battery is almost empty. AXIOM will save your work and turn off in <n> minutes.` |
 | 3% left | Files are written, programs are asked to close, AXIOM turns off |
 | Lid closed, no other screen | Sleep after 5 seconds, always, also when the charger is in |
-| Power button | A question: `Sleep`, `Turn off`, `Restart`, `Cancel`. Held for 4 seconds: the PC cuts the power itself |
+| Power button | A question: `Sleep`, `Turn off`, `Restart`, `Cancel`. Twice within a second: locks, and fingers don't open it (77). Held for 4 seconds: the PC cuts the power itself |
 | 95 degrees | `This computer is very hot and is slowing down to cool.` At the PC's own critical point: save and turn off |
 | A program keeps it awake | The battery panel names it |
 

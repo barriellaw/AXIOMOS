@@ -78,7 +78,7 @@ answer, and a computer decides for itself whether it is its turn.
 - **When:** fetched at once unless the network costs money or the battery is under 30%. Installed
   in the background with little effort. Started at the next restart that happens anyway. After 7
   days: `An update is ready. Restart when it suits you. It takes about a minute.` **AXIOM never
-  restarts a computer on its own while someone is signed in.** For a hole that is being used by
+  restarts a computer on its own while someone is signed in,** but for a station (81), which restarts after each use. For a hole that is being used by
   attackers, the message is red and comes daily.
 - **After it:** one notice, `AXIOM was updated to <version>.` with `What changed`. After going
   back:

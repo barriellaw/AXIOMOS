@@ -80,8 +80,8 @@ AXIOM.
   it.
 - **Braille:** displays over USB that follow the HID standard for Braille; others through BRLTTY,
   if someone makes it an app.
-- **Time:** no question goes away by itself, except 42's 15 seconds, which the reader reads out
-  and any key extends.
+- **Time:** no question goes away by itself, except 42's 15 seconds and 81's 60, which the reader reads
+  out and any key extends.
 
 ## Stages
 

@@ -108,7 +108,7 @@ one yet; when they do, it can be added.
 - Commands: `MakeCredential`, `GetAssertion`, `GetNextAssertion`, `GetInfo`, `Reset` (always
   refused), `Selection`. Algorithm ES256 (-7) only at first. Keys are found by the page, so no list
   from the page is needed. `uv` is true only when the PIN or password was typed for this very
-  question; else it is false, and a page that asked for it gets the question with the PIN.
+  question, never for a finger (77); else it is false, and a page that asked for it gets the question with the PIN.
 - **The question** is drawn like 50's, over everything:
   `Brave: sign in to <example.com> as <anna>?` The app's name is from 51, the page's as the app
   gave it. An app that isn't a browser from the store is named as `from outside the store`.

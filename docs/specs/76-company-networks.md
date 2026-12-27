@@ -1,7 +1,8 @@
 # 76. Company and school networks
 
 **Status:** Not built.
-**Needs first:** 44, 49; 51 to know which app asks; 61 for stage 5.
+**Needs first:** 44, 49, 63; 51 to know which app asks; 46 for the closed room and 74 for the list, both in stage 2;
+52 for stage 3; 61 for stage 5.
 **Needed by:** 79, 81.
 
 ## Why
@@ -21,7 +22,7 @@ company's computer with AXIOM could not join the network it is meant to be manag
 
 ## Out of scope
 
-- VPN, and handing out certificates: 61. Pages where a guest presses "I agree": 44.
+- VPN: 61. Fetching a certificate by itself (SCEP, EST): not yet; one is put in as a file, by hand or by a rule. Pages where a guest presses "I agree": 44.
 - Being a proxy for other computers. Blocking pages for children: 70 says why not.
 - Joining Windows' Active Directory. Signing in to a proxy with Kerberos or NTLM: see open questions.
 - Wi-Fi itself: 44, stage 7. Everything here works on a wire first.
@@ -46,8 +47,8 @@ and anyone on the same café network can answer. Turned down, also as an option 
 
 **Opening encrypted traffic is said out loud.** Some companies must by law look into it. A company can do
 that on its own computers, because it can put its certificate there (61). Forbidding it would only mean
-that AXIOM isn't chosen. Hiding it would break promise 3. So it is allowed where the company owns the
-computer, and always shown.
+that AXIOM isn't chosen. Hiding it would break promise 3. So a company may do it only on a computer it owns; an administrator
+may by hand on their own; and it is always shown.
 
 ## Where it goes
 
@@ -56,12 +57,14 @@ computer, and always shown.
 | `system/userland/src/bin/proxy/main.rs` | **new**. `/axiom/proxy`: listens, connects, signs in to the company's proxy |
 | `system/userland/src/bin/proxy/script.rs` | **new**. `/axiom/proxy-script`: runs one script in a closed room |
 | `system/services/proxy.service` | **new**. As user `proxy`, `on = "no"` until a proxy is set |
-| `system/userland/src/bin/network.rs` | From 44. The settings, for each network; 802.1X; names inside |
+| `system/userland/src/bin/network.rs` | From 44. The settings, for each network; 802.1X; names inside; writes `/run/axiom/proxy.env` |
+| `system/userland/src/bin/sign-in.rs`, `system/userland/src/bin/services/main.rs` | From 50 and 63. Give the lines of that file to what they start, if it is there |
 | `system/userland/src/eap/` | **new**. EAP and its kinds. No system calls, so `tests/eap.rs` can include it by `#[path]` |
 | `system/kernel/src/net/wire.rs`, `system/kernel/src/net/card.rs` | Frames of kind `0x888E` go to `/axiom/network` and to nobody else |
-| `system/kernel/src/net/mod.rs` | The socket option "on behalf of", below |
-| `system/userland/src/bin/winrun/net.rs` | `WinHttpGetIEProxyConfigForCurrentUser`, `WinHttpGetProxyForUrl`, `InternetQueryOption` with 38 answer with AXIOM's proxy |
-| `system/crypto/` | From 49. MD4 and DES, for stage 4 only, by its table of libraries |
+| `system/kernel/src/net/mod.rs` | The socket options "who is it" and "on behalf of", below |
+| `system/userland/src/bin/winrun/net.rs` | `WinHttpGetIEProxyConfigForCurrentUser`, `WinHttpGetProxyForUrl`, `InternetQueryOption` with 38 answer with AXIOM's proxy. `winhttp` and `wininet` as far as these need |
+| `system/userland/src/bin/winrun/main.rs` | Both names in `BUILT_IN`; without that nothing in `net.rs` is found |
+| `system/crypto/` | From 49. MD4, DES and SHA-1, for stage 4 only, by its table of libraries |
 | `tests/eap.rs` | **new**. |
 | `tests/company.rs` | **new**. A pretend company on this computer: proxy, script, sign-in, inside names |
 | `docs/NETWORKS.md` | **new**. For the people who run such a network |
@@ -77,12 +80,21 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 |---|---|---|
 | `proxy` | `none`, `HOST:PORT`, `script URL` | `none` |
 | `proxy-not` | Names, `*.name`, networks as `10.0.0.0/8`, with commas | `localhost,127.0.0.0/8,::1`, which is always added |
-| `proxy-name` | The name for signing in. The password is in the keeper (49), never here | none |
+| `proxy-name` | The name for signing in. The password isn't here, see below | none |
+| `proxy-hosts` | Which proxies may be given that password, if a script chooses them | none |
+| `proxy-plain` | `yes`: give it also over a connection that isn't encrypted | `no` |
 
-- Programs started from then on get `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy`, in small
+- **The password** is one for the computer, not for a person, since updates need it before anyone has signed in. It lies in
+  `/var/lib/axiom/proxy/`, mode 600, of the user `proxy`, on the encrypted disk (52). 49's keeper can't serve here: it
+  opens at sign-in and shows each program only its own. An administrator can read it, and Settings says so. So a
+  company gives the computer a name of its own, not a person's.
+- `proxy-plain yes` asks first: `Anyone on this network can read this name and password.` Many old proxies need it.
+- Programs started from then on, AXIOM's own services too, get `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy`, in small
   letters and, but for `http_proxy`, in capitals too. `http_proxy` in capitals is left out, because web
   servers take it for something a visitor sent. The value is `http://127.0.0.1:<port>`.
-- The port is chosen once for each computer, from 49152 up, and kept.
+- `no_proxy` is `localhost,127.0.0.1,::1` and no more; `/axiom/proxy` itself applies `proxy-not`.
+- The port is 48129. The watcher (63) holds it from the start on, also while `/axiom/proxy` is off or being started again,
+  so that no other program can sit there and collect.
 - When a laptop changes networks, `/axiom/proxy` follows and programs needn't be started again: with
   `none` it connects directly. A program that was started before any proxy was set has to be started
   again, and Settings says: `Programs that are open now may need to be closed and opened again.`
@@ -91,12 +103,20 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 
 - Understands `CONNECT` and plain `http://` requests, HTTP/1.1. A request's head: at most 64 KB, else
   431. At most 1000 connections, else 503. It never opens encrypted traffic itself.
+- **Who asks:** `getsockopt(fd, 0xA0, 2)` on an accepted connection from this computer gives `{ app u32, person u32 }`; the
+  kernel knows, since it carries both ends. For others than `/axiom/proxy`: 1.
 - Only apps that may use the `network` (51) are served; others get 403 with the sentence below. Without
-  this a refused app would have a way out.
+  this a refused app would have a way out. **The proxy is no way round anything else either:** this computer itself
+  (`localhost`, 127.0.0.0/8, its own addresses) is refused for all; where it connects directly, the kernel applies the
+  asking app's `local-network` and 44's rules, by "on behalf of"; an address of the home or company network, sent to the
+  company's proxy, needs `local-network`. A name that only the company's proxy can look up can't be judged here.
 - `Proxy-Authorization` from a program is dropped, and AXIOM's own is added only on the way to the
-  company's proxy, `Basic` only over TLS or on a network the person marked as trusted.
-- **"On behalf of":** `setsockopt(fd, 0xA0, 1, { app u32, length u32, name })` before `connect`. The kernel
-  counts that connection for that app under that name (74). Only for `/axiom/proxy`, and for
+  company's proxy, `Basic` only over TLS, or with `proxy-plain yes`; and
+  to a proxy that a script chose only if `proxy-hosts` names it. Otherwise whoever can change the script would be sent
+  the password.
+- **"On behalf of":** `setsockopt(fd, 0xA0, 1, { app u32, person u32, length u32, name })` before `connect`,
+  the name at most 255 bytes. The kernel asks that app's permissions and counts the connection for it, under that name
+  (74, flag 8). Only for `/axiom/proxy`, and for
   `/axiom/assist` about the assistant it looks after (79); else 1. If the proxy passes on such a connection, it keeps
   the first name. So the list
   of connections stays true with a proxy in the way.
@@ -106,15 +126,17 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 
 ### Scripts
 
-- Fetched over HTTP or HTTPS, at most 1 MB, again each hour and at each joining. Can't be fetched: the
+- Fetched over HTTPS, or over HTTP after `Anyone on this network can change this script, and so decide where your traffic
+  goes.`; at most 1 MB, again each hour and at each joining. Can't be fetched: the
   last good one for this network, and after 24 hours without one a notice:
   `The proxy script of <network> can't be reached. Web pages may not open.` **Never "connect directly
   instead" without saying so.**
 - `/axiom/proxy-script` gets the text through a pipe, gives up everything by 46's filter except reading
-  and writing two pipes, and has 32 MB and one second for each question. Longer: stopped, and the answer
+  and writing two pipes, memory of its own, the clock and ending; the time zone comes with each question. It has 32 MB and one second for each question. Longer: stopped, and the answer
   is an error, not "direct".
-- `FindProxyForURL(url, host)`. For `https` only `https://<host>/` is passed: a script must not learn
-  which page is read.
+- `FindProxyForURL(url, host)`. Only `https://<host>/` or `http://<host>/` is passed: a script must not learn
+  which page is read. **It does learn every host, and can tell it to others** by asking for a name such as
+  `<host>.its-maker.example`. That can't be closed while it may look up names; `docs/NETWORKS.md` says it.
 - Functions: `isPlainHostName`, `dnsDomainIs`, `localHostOrDomainIs`, `isResolvable`, `isInNet`,
   `dnsResolve`, `myIpAddress`, `dnsDomainLevels`, `shExpMatch`, `weekdayRange`, `dateRange`, `timeRange`,
   `alert` (to the log). Names are looked up by the parent: at most 20 for one question.
@@ -128,19 +150,23 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 - Frames to `01:80:C2:00:00:03`, kind `0x888E`. The network asks (`Request/Identity`), AXIOM answers. No
   question within 3 seconds: say `Start` three times, then carry on without; most wires have no 802.1X.
 - **Kinds, in this order:** EAP-TLS (13) with a certificate; EAP-TTLS (21) with PAP inside; PEAP (25) with
-  MSCHAPv2 inside. TLS by `rustls`, 1.2 and 1.3. For Wi-Fi the keys come from TLS's exporter, as
-  RFC 9190 and RFC 5216 say.
+  MSCHAPv2 inside. TLS by `rustls`, 1.2 and 1.3. For Wi-Fi the keys come from TLS: RFC 5216 and
+  5281 with 1.2, RFC 9190 and 9427 with 1.3.
 - **The network must prove itself first,** with a certificate from a maker named in the setting **and** a
   server name that is in it. A name alone or a maker alone isn't enough: with a public maker anybody can
-  get a certificate (RFC 9190, 5.2 says so too). Nothing is sent inside before both hold.
+  get a certificate (RFC 9190, 2.2 says so too). Nothing is sent inside before both hold. Taken-back certificates: the answer that
+  the server sends along (OCSP stapling) is asked for and checked, which RFC 9190, 5.4 demands; without one, AXIOM goes on
+  and asks the maker once it is online.
 - Set by hand, without either: AXIOM shows what the network presents and doesn't go on by itself.
   `This network says it is <name>, confirmed by <maker>. Ask the people who run it whether that is right.`
   `It is right`, `Don't join`. After `It is right`, that name and maker are kept, and another one later is
   refused: `This network isn't the one you joined before. AXIOM didn't send your password.`
 - The name sent in the open is `anonymous@<realm>` where the kind allows it.
-- **Before anyone has signed in** the computer joins with its own certificate, whose key is in the chip
-  (52). A network that takes only people's names is joined after sign-in, and 50's sign-in then uses the
+- **Before anyone has signed in** the computer joins with its own certificate, whose key lies wrapped by the
+  chip (52), or with a name and password of its own, kept as the proxy's is. A network that takes only people's names is joined after sign-in, and 50's sign-in then uses the
   password kept on this computer.
+- **Which wire is this?** With 802.1X the server's name tells. Without, the router's address and hardware address do, which
+  anyone can imitate: so a wire recognised only like that gets its settings, but never `proxy-plain`.
 - Refused by the network: `The network didn't let this computer in. It says: <text>.` or, without a
   text, `It didn't say why.` Three times with the same password, then ask again: more would lock the
   account in many companies.
@@ -156,7 +182,8 @@ the other's names. A reserved public name can't be claimed by a network, only by
 - A certificate that can sign for any name is put in only by a rule (61) on a computer the company
   owns, or by an administrator's own hand, with
   `Whoever has this certificate's key can read what you send to any page.`
-- While one is in force, the network's button on the taskbar has a mark, and says:
+- While one is in force, the network's button on the taskbar has a mark (where there is no taskbar, 81, a thin line on top
+  of the screen has the words), and says:
   `<company> can read your traffic on this computer, also on encrypted pages.` No rule removes it; 61's
   list "What can't be a rule" gets this line.
 - **AXIOM's updates, list of apps and rules don't rest on it.** They are signed (49), so a proxy that
@@ -194,7 +221,9 @@ the other's names. A reserved public name can't be claimed by a network, only by
 - `a_false_company_gets_nothing`: right name with a wrong maker, right maker with a wrong name, right
   both but out of date.
 - `attack`: the socket option from another program, with a length that wraps and with a kernel address;
-  a socket for `0x888E` from another program.
+  a socket for `0x888E` (a packet socket, which only `/axiom/network` gets) from another
+  program; an app without `local-network` that asks the proxy for `localhost`, for the router and for a name that leads
+  there; a program that takes port 48129 while the proxy is stopped.
 - On the reference PC, by hand: a managed switch with 802.1X. Not run yet.
 
 ## Open questions

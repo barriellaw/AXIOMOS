@@ -112,7 +112,8 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
 
 ### `REMOTE(op, buf, len)` (`0xA01F`)
 
-Only for the program at `/axiom/help-me` on the checked system disk (52); for all others 1. Numbers
+Only for the program at `/axiom/help-me` on the checked system disk (52), and the picture alone, of a station, for
+`/axiom/room` (81); for all others 1. Numbers
 are little-endian.
 
 | Op | `buf` | Answers |
@@ -145,7 +146,8 @@ slow.
 
 By rule (61): the relay's address, a list of helpers whose keys the company signed, so that step 4
 shows `Help desk of <company>, checked` in place of a typed name, and
-`help from others = yes | no`. **No rule turns off the questions, the frame or the stop.**
+`help from others = yes | no`. **No rule turns off the questions, the frame or the stop.** On a station the question
+comes before the start (81).
 
 ## Stages
 

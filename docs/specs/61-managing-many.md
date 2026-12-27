@@ -22,7 +22,8 @@ take one back that was stolen, and show an auditor who did what. AXIOM has nothi
 ## Out of scope
 
 - A server by us that companies must use. Joining Windows' Active Directory as Windows does.
-  Watching what people type or see: AXIOM doesn't offer it.
+  Watching what people type or see: AXIOM doesn't offer it. A teacher's look at a station,
+  told before and shown while it lasts: 81.
 - Phones. Help desks that see the screen: 69.
 
 ## Design
@@ -61,7 +62,8 @@ account with its own apps and files, and can erase that and nothing else.
   rises, and a date. At first: least password length; time to lock; encryption must be on; apps
   allowed, refused, installed; each permission (51) fixed or left; updates: at once, or held up to
   30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules; networks;
-  certificates; VPN; Brave's own policies file; `ptrace`; whether another list of keys may be put in (82); backup place; the message at sign-in.
+  certificates; VPN; Brave's own policies file; `ptrace`; whether another list of keys may be put in (82); proxy, networks and inside names (76);
+  fingers allowed or not, never demanded, and cards (77); backup place; the message at sign-in.
 - **What can't be a rule:** hiding from the person, reading their files or keys, turning off
   updates for good, taking away accessibility, hiding that opened traffic can be read (76), refusing
   `Go offline` (78), looking at a screen without a frame (69, 81). Lines for a station and a room: 81.
@@ -73,7 +75,7 @@ account with its own apps and files, and can erase that and nothing else.
 - **Report:** name, model, version of AXIOM and of apps, encryption, rules applied, last backup,
   free space, problems with the disk. Not: files, pages visited, times of use, place. Settings
   shows the last one word for word.
-- **Lock:** `This computer was locked by <company>. Call <number>.` **Erase:** wipes the key slots
+- **Lock:** `This computer was locked by <company>. Call <number>.` **Erase:** deletes the fingers in the reader (77), wipes the key slots
   (52), then says it did, once.
 - **Company accounts:** OpenID Connect in a window with only that page, with whatever second step
   the company uses. Afterwards a password for this computer, so that it works offline, for as long

@@ -56,6 +56,7 @@ isn't held by it. 52's start check helps with the stick.
 
 ## Contracts
 
+- A grown-up can turn off unlocking with a finger (77) for a child: `finger = no` in the rules.
 - **Accounts:** in `/etc/accounts` the kind `child`, then the numbers of the grown-ups. A child is
   never an administrator. At least one grown-up who is; the last one can't be removed while a child
   is there. No birth date is asked for or kept.

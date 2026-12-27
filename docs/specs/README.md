@@ -32,6 +32,12 @@ So that several agents, who can't see each other, build without undoing each oth
    branch is taken. One that has had no commit for 7 days may be taken over; say so in the first commit.
 3. **Read** the spec whole, then the specs it names under "Needs first", then the functions it names.
    Say in the commit message what had moved.
+   **Then have a fresh agent read it,** who gets only the repository and the spec: what would it change for this
+   stage, what must it guess, what contradicts another spec, what can't work or is open to attack? Mend the spec
+   first, in a commit of its own. `cargo test --test docs` finds none of that: it only checks that the papers
+   agree. All of 75 to 82 passed it, and such readers still found serious faults in each, among them a teacher's
+   secret key that every pupil could read. 75 and 79 were read again after mending; **76, 77, 78, 80, 81 and 82
+   were not,** and of 01 to 74 no such reading is written down.
 4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
    `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
    at once can make each other's time limits run out: before you call a test broken, run it alone.

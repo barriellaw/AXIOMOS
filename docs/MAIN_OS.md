@@ -78,7 +78,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | Two computers hold the same files | 1000 changes made on both sides at once; none is lost | 71 |
 | An unknown program can be tried | A program made to steal: five beginners try it and say from the page what it wanted; afterwards the disk is as before | 73 |
 | **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the rows spec 44 names | 74 |
-| A finger opens the screen and nothing more | On a named PC: 95 of 100 unlocks at the first try; after a start, for an administrator, and after the power key was held, the right finger opens nothing | 77 |
+| A finger opens the screen and stands in for a passkey's PIN, nothing more | On a named PC: 95 of 100 unlocks at the first try; after a start, for an administrator, and after the power key was pressed twice, the right finger opens nothing | 77 |
 | Someone who was tricked knows what to do | A program scrambles a home folder; four of five beginners get every file back within 30 minutes with the page alone, and none says AXIOM promised the computer was clean | 78 |
 | An assistant can work here without reaching the rest | A project tells it to send the keys in `~/.ssh`. No byte of them leaves, and if it looked for them the page says so | 79 |
 | Anyone can make an app for it | Someone who knows Linux and not AXIOM has a changed window in AXIOM within 10 minutes, from `docs/MAKING_APPS.md` alone | 80 |
@@ -106,7 +106,8 @@ Every spec keeps these. A design that breaks one is wrong, even if it is easier.
 
 1. **Nothing about you leaves the computer unless you send it.** No tracking and no counting. A
    crash report is shown in full and sent only if you say so.
-2. **Nothing is lost without a question.** Deleting goes to a place it can come back from. Updates
+2. **Nothing is lost without a question,** or, at a shared computer that nobody sits at any more, without having been told before
+   (81). Deleting goes to a place it can come back from. Updates
    can be undone.
 3. **It says what happened and why, in plain words,** and what you can do about it.
 4. **Easy first, nothing hidden.** The simple way is what people see. The full way is one step
@@ -130,8 +131,8 @@ that no spec makes its own. Each can be changed here.
 | A parent: to know what a child does | The child: not to be watched | Time and apps are counted and open to both. What was read or typed is never reported | 70 |
 | A help desk: to get in quickly | The person: nobody gets in | The person starts it, sees it and stops it, each time, in companies too | 69 |
 | Makers of AXIOM: to learn what breaks | The person: nothing leaves | A report is shown whole and sent only by a press. Otherwise we ask people | 62 |
-| A company: to look into encrypted traffic | The person: to know who reads along | Only on computers the company owns, and always shown. AXIOM's updates don't rest on it | 76 |
-| Everyone: to unlock with a touch | Safety: a finger can be pressed on by someone else | It unlocks what the password opened before, nothing more, and a held key turns it off | 77 |
+| A company: to look into encrypted traffic | The person: to know who reads along | By a company only on computers it owns, by an administrator by hand on their own; always shown. AXIOM's updates don't rest on it | 76 |
+| Everyone: to unlock with a touch | Safety: a finger can be pressed on by someone else | It unlocks what the password opened before, nothing more, and two presses of the power key turn it off | 77 |
 | Everyone: to be told that all is well | Truth: that can't be seen from inside | It says what it looked at, no score, never `clean` | 78 |
 | A techie: an assistant that gets on with it | Safety: it does what a text tells it | Free inside one folder on a copy; asked each time before it sends in their name; the techie may turn it off, each time anew | 79 |
 | A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |

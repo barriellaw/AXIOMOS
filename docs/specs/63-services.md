@@ -80,7 +80,7 @@ files = 256
 | `says` | Up to 80 letters, for people | needed |
 | `run` | A full path and its arguments, split as `tests/outside.rs` splits `args:` | needed |
 | `as` | A name from `/etc/passwd`, or `person`: once for each person signed in, from sign-in to sign-out. A person's own service is always `person` | `nobody` |
-| `socket`, `socket-mode` | A path under `/run`; `$RUN/keys` means the person's folder there; octal | none; `600` |
+| `socket`, `socket-mode` | A path under `/run`, or `127.0.0.1:PORT` for AXIOM's own (76), held also while the service is off; `$RUN/keys` means the person's folder there; octal | none; `600` |
 | `after` | Names. A circle is refused, naming its members | empty |
 | `again` | `always`, `on-failure`, `never` | `on-failure` |
 | `ready` | `started`, or `says-so`: it writes `ready` and a new line to file 4 within 30 s | `started` |
@@ -110,7 +110,7 @@ files = 256
   name it in `after` start when it is ready, or when it is given up, with a line in their logs.
 - **Starting:** file 0 is `/dev/null`, 1 and 2 a pipe to the watcher, which puts the time in front
   of each line and writes the log. The folder is `/`; its own session; no terminal; signals at
-  their defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH`, `HOME`, `USER`, and for
+  their defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH`, `HOME`, `USER`, the lines of `/run/axiom/proxy.env` if there is one (76), and for
   `person` also `XDG_RUNTIME_DIR=/run/user/<number>`. The watcher makes that folder (mode 700, that
   person's) before the first of them starts and empties it after sign-out. **49, 45 and 71 mean
   this folder.**

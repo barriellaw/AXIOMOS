@@ -115,7 +115,7 @@ Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app 
          35, 56 ──► 80 making apps                        52, 67 ──► 77 fingerprints and cards
 
 Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
-         gate 1, 47 ──► 68 whole systems             44, 49 ──► 76 company networks
+         gate 1, 47 ──► 68 whole systems             44, 63 ──► 76 company networks
          61 ──► 81 shared computers                  82 without its makers, stage 1   (alone)
 ```
 
@@ -207,7 +207,7 @@ It also needs 14, 20 and 35.
 | 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
 | 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51; 44, 57, 63, 74; 31 | large | "Is this program all right?" has no answer anywhere |
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
-| 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 50, 52, 67; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
+| 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 49, 50, 52, 63, 67; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
 | 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 51, 63 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
 | 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 58, 61, 76 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
 | 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 62, 51 | medium | Nobody outside can begin |
@@ -219,8 +219,8 @@ It also needs 14, 20 and 35.
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56; 63, 69 | very large | A company can't set up 500 computers by hand |
 | 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
-| 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49; 51; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
-| 81 | [Computers many people use](specs/81-shared-computers.md) | 50, 51, 53, 61; 58, 59 for stage 4; 76 | medium | Classrooms, libraries, front desks |
+| 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49, 63; 51; 46, 74 for stage 2; 52 for stage 3; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
+| 81 | [Computers many people use](specs/81-shared-computers.md) | 47, 50, 51, 52, 53, 61; 58, 59 for stage 4; 69, 74 for stage 5; 76 | medium | Classrooms, libraries, front desks |
 | 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
 Suggested order, if one agent works alone: stage 4 of 07 first, then 30, 19 and 27, and stage 1 of 37. 23, stage 1

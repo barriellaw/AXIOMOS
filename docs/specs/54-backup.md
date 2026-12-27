@@ -67,7 +67,8 @@ some files and compares.
 - **Whole computer:** set-up and recovery ask `Do you have a backup?` People, files, settings and
   list of apps come back; apps are fetched anew. The permissions (51) are asked again.
 - **Reset:** `Start afresh, keep my files` puts the system and settings as new. What 51's list "What runs later, or
-  lets someone in" names isn't left in place but goes to a folder `Set aside` (78). `Erase everything`
+  lets someone in" names isn't left in place but goes to a folder `Set aside` (78). Fingers in the reader
+  (77) are deleted by both. `Erase everything`
   wipes the key slots (52), then the start of the disk: `This can't be undone. Everything on this
   computer will be gone, for everyone who uses it.` Type the word ERASE.
 - **Against programs that encrypt files for ransom:** apps can't reach backups or remove

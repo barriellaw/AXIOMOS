@@ -32,7 +32,7 @@ Deeper reference, read when the task needs it:
 | `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |

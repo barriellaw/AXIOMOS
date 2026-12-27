@@ -6,8 +6,8 @@ use crate::{acpi::Clocks, arch::{self, Global}, log, mem};
 enum Source { Hpet(*const u32), Port(u16) }
 #[derive(Clone, Copy)]
 struct Reference { source: Source, hz: u64, mask: u64, name: &'static str }
-/// The reference, both counters when it was last compared, and when to compare again.
-static WATCH: Global<Option<(Reference, (u64, u64), u64)>> = Global::new(None);
+/// The reference, both counters when it was last compared, when to compare again, and whether the last comparison was far off.
+static WATCH: Global<Option<(Reference, (u64, u64), u64, bool)>> = Global::new(None);
 
 impl Reference {
     fn read(self) -> u64 { match self.source { Source::Hpet(m) => unsafe { m.add(0xF0 / 4).read_volatile() as u64 }, Source::Port(p) => arch::inl(p) as u64 & self.mask } }
@@ -34,12 +34,23 @@ fn hpet(at: u64) -> Option<Reference> {
     let m = mem::device(at, 0x400)? as *mut u32;
     let (id, period) = unsafe { (m.read_volatile(), m.add(1).read_volatile()) };
     if id == u32::MAX || period == 0 || period > 100_000_000 { return None; }
-    unsafe { m.add(4).write_volatile(m.add(4).read_volatile() | 1) }
+    unsafe {
+        // AXIOM takes no interrupts from it. One the firmware left switched on would fire again and stop the tick for good.
+        for n in 0..=(id >> 8 & 31) as usize {
+            let timer = m.add((0x100 + 0x20 * n) / 4);
+            timer.write_volatile(timer.read_volatile() & !4);
+        }
+        m.add(4).write_volatile(m.add(4).read_volatile() | 1)
+    }
     Some(Reference { source: Source::Hpet(m), hz: 1_000_000_000_000_000 / period as u64, mask: 0xFFFF_FFFF, name: "the HPET" })
 }
 
 /// Sets the rate by measuring for a tenth of a second. `said` is the loader's figure; `drift` is a test's wrong rate, in percent.
 pub fn init(c: Clocks, said: u64, drift: Option<u64>) {
+    arch::set_rate(said);
+    let top = core::arch::x86_64::__cpuid(0x8000_0000).eax;
+    let steady = top >= 0x8000_0007 && core::arch::x86_64::__cpuid(0x8000_0007).edx & 1 << 8 != 0;
+    if !steady { log!("[axiom] clock: the processor doesn't promise a steady counter"); }
     let timer = c.timer.map(|(p, bits)| Reference { source: Source::Port(p), hz: 3_579_545, mask: (1u64 << bits) - 1, name: "the ACPI timer" });
     let found = c.hpet.and_then(hpet).into_iter().chain(timer).find_map(|r| {
         let from = r.both().0;
@@ -49,26 +60,30 @@ pub fn init(c: Clocks, said: u64, drift: Option<u64>) {
     });
     let Some((r, hz)) = found else { return log!("[axiom] clock: nothing to check the processor's counter against") };
     arch::set_rate(hz);
-    log!("[axiom] clock: {} kHz by {} (the start said {} kHz)", hz / 1000, r.name, said / 1000);
-    let top = core::arch::x86_64::__cpuid(0x8000_0000).eax;
-    if top >= 0x8000_0007 && core::arch::x86_64::__cpuid(0x8000_0007).edx & 1 << 8 != 0 { return; }
-    log!("[axiom] clock: the processor doesn't promise a steady counter; comparing it every second");
+    // The rate that is now in use, so that a test sees if the measurement never got there.
+    log!("[axiom] clock: {} kHz by {} (the start said {} kHz)", arch::rate() / 1000, r.name, said / 1000);
+    if steady { return; }
     if let Some(percent) = drift { arch::set_rate(hz * percent / 100); }
-    *WATCH.get() = Some((r, r.both().0, arch::now_ns() + 1_000_000_000));
+    *WATCH.get() = Some((r, r.both().0, arch::now_ns() + 1_000_000_000, false));
 }
 
-/// Called from the main loop. A new rate is taken when it is more than 200 parts in a million away.
+/// Called from the main loop. A new rate is taken when it is more than 200 parts in a million away; one more than a tenth
+/// away only when the next comparison says so too, as a virtual computer that was paused gives absurd ones.
 pub fn check() {
-    let Some((r, from, at)) = *WATCH.get() else { return };
+    let Some((r, from, at, doubted)) = *WATCH.get() else { return };
     if arch::now_ns() < at { return; }
     let used = arch::rate();
     let (to, gap) = r.both();
+    let mut doubt = false;
     // Readings that something got between say nothing, and after 3 seconds a 24-bit timer may have wrapped.
     if gap < used / 10_000 && to.0 - from.0 < used * 3 {
         if let Some(hz) = r.rate(from, to).filter(|hz| hz.abs_diff(used) > used / 5000) {
-            arch::set_rate(hz);
-            log!("[axiom] clock: now {} kHz", hz / 1000);
+            doubt = !doubted && hz.abs_diff(used) > used / 10;
+            if !doubt {
+                arch::set_rate(hz);
+                log!("[axiom] clock: now {} kHz", hz / 1000);
+            }
         }
     }
-    *WATCH.get() = Some((r, to, arch::now_ns() + 1_000_000_000));
+    *WATCH.get() = Some((r, to, arch::now_ns() + 1_000_000_000, doubt));
 }

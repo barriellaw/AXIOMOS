@@ -144,6 +144,9 @@ reaches the real Internet; every test uses it unless it says otherwise. `Net::No
 Includes `acpi.rs` directly and hands it ACPI tables as QEMU writes them, then with every byte, length and address
 wrong. In `tests/axiom.rs`, `turning_off_goes_through_the_acpi_tables` and `restarting_goes_through_the_acpi_tables`
 use a virtual computer of the older kind (`-machine pc`) where needed, because on `q35` the old fixed port still works.
+`a_computer_that_lacks_something_is_refused_with_the_reason` and `a_wrong_clock_is_put_right` take features away from the
+virtual processor and make the clock's figures wrong with `opt/axiom/tsc` and `opt/axiom/drift`. Tests that run AXIOM with
+less than 900 MB set `opt/axiom/anymemory`.
 
 ### `tests/packets.rs`
 

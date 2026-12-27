@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 230 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 233 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -161,6 +161,16 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
   from loader to ready). On every test run: a computer with 256 MB of memory reads a 300 MB file correctly and then runs programs.
 - By hand on 2026-12-27: a file of 1500 MB has the right `md5sum`, twice. `bash` starts in 2.2 ms the first time, 1.6 when everything was read before.
 - A part of the disk that can't be read closes the program that needs it, with the reason. Other files are still saved, and one that was moved isn't lost.
+
+**Checks at start and the clock, in QEMU only**
+
+- The loader refuses a computer without NX or SMEP, or with less than 900 MB, and says which (tried). The refusal of 5-level paging has
+  never run.
+- The processor's counter is measured against the `HPET`, or the ACPI timer, and compared again every second (both tried, with a wrong
+  figure put in on purpose). The loader's own figure was 8% high on a busy computer. How good the clock stays over an hour isn't measured.
+- The kernel writes `CR0`, `CR4`, the memory-type table and the task priority whole. Never on a real PC.
+- Not in the tests: a memory map of more than 128 pieces, a firmware that leaves an `HPET` timer switched on (the reviewer made both
+  happen once, before the fixes), and two readings in a row that are far off.
 
 **Turning off and restarting, in QEMU only**
 

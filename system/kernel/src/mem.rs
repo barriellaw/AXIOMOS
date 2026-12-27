@@ -1,7 +1,7 @@
 //! Memory: physical pages, the kernel's own heap, and each program's private address space.
 use alloc::{rc::Rc, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};
-use crate::{arch::{self, Global}, bootinfo::*, fs::NodeRef, lazy, task};
+use crate::{log, arch::{self, Global}, bootinfo::*, fs::NodeRef, lazy, task};
 
 pub const PAGE: u64 = 4096;
 const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
@@ -16,8 +16,8 @@ pub fn p2v(p: u64) -> *mut u8 { (PHYS + p) as *mut u8 }
 pub fn down(a: u64) -> u64 { a & !4095 }
 pub fn up(a: u64) -> u64 { a.wrapping_add(4095) & !4095 }
 
-struct Frames { runs: [(u64, u64); 128], n: usize, list: u64, free: u64, total: u64 }
-static FRAMES: Global<Frames> = Global::new(Frames { runs: [(0, 0); 128], n: 0, list: 0, free: 0, total: 0 });
+struct Frames { runs: [(u64, u64); 1024], n: usize, list: u64, free: u64, total: u64 }
+static FRAMES: Global<Frames> = Global::new(Frames { runs: [(0, 0); 1024], n: 0, list: 0, free: 0, total: 0 });
 static KERNEL_CR3: Global<u64> = Global::new(0);
 pub fn kernel_cr3() -> u64 { *KERNEL_CR3.get() }
 /// Free and total memory, in bytes. What can be read from the disk again counts as free: it goes as soon as someone needs it.
@@ -59,7 +59,9 @@ pub fn init(b: &BootInfo) -> *mut u32 {
         let (ty, start, n) = unsafe { (*(d as *const u32), *(d.add(8) as *const u64), *(d.add(24) as *const u64)) };
         // Low memory is left alone; the loader's own pages (type 2) hold live data.
         let (s, e) = (start.max(1 << 20), start + n * PAGE);
-        if matches!(ty, 3 | 4 | 7) && s < e && f.n < 128 {
+        if matches!(ty, 3 | 4 | 7) && s < e {
+            // The loader counted this memory when it let the computer in, so losing some must not go unsaid.
+            if f.n == f.runs.len() { log!("[axiom] memory: more pieces than AXIOM can keep track of; {} KB left unused", (e - s) >> 10); continue; }
             f.runs[f.n] = (s, e);
             f.n += 1;
             f.total += (e - s) / PAGE;

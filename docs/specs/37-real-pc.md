@@ -1,6 +1,6 @@
 # 37. Starting on a real PC
 
-**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stages 3 to 5 aren't.
+**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stage 3a built 2026-12-27 (`aa50004`): the start-up checks and the clock, in QEMU. 3b, 3c, 4 and 5 aren't.
 **Needs first:** nothing.
 **Needed by:** 38, 39, 41, 42, 43, 48, 68. 44 and 45 stand on 38.
 
@@ -141,7 +141,8 @@ crashing was turned down: it could damage the files.
 - **The clock (3a):** the processor's counter is measured against the `HPET`, else the ACPI timer, for 100 ms at start, and that rate is
   used: the loader's own figure can be 300 parts in a million off. Without the promise of a steady counter ("invariant TSC", CPUID
   `0x80000007`, bit 8 of EDX) AXIOM **warns and goes on**, and compares again about every second; above 200 parts in a million it takes the
-  new rate and starting point together, so that the time never goes back. A comparison after more than 3 seconds starts over, because a
+  new rate and starting point together, so that the time never goes back (more than a tenth
+  away: only when the next comparison agrees that it is that far). A comparison after more than 3 seconds starts over, because a
   24-bit ACPI timer wraps. The `HPET` is written to, so only an address from `0xF0000000` to 4 GB is believed, on a 1 KB boundary, and only
   when it says how long its ticks are. No reference, or one that stands still: log it and go on. **Never refuse for this:** QEMU as the tests start it
   makes no promise.

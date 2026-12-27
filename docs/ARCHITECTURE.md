@@ -243,6 +243,13 @@ Rules the drivers follow:
   `Program` is a window owned by a running program, painted through AXIOM's own system calls.
 - The tests assume a 1280 by 800 screen.
 
+## Checks at start and the clock
+
+The loader refuses a computer that lacks what AXIOM needs (`check_computer`), before anything depends on it. `arch::init`
+writes the processor's registers whole. `clock.rs` measures the processor's counter against a clock named in the ACPI tables
+and, where the processor makes no promise, compares it again every second (`clock::check`, from the main loop). `now_ns`
+never goes back: `arch::set_rate` takes a new rate and starting point together.
+
 ## Turning off and restarting
 
 The loader hands the kernel the address of the firmware's ACPI tables (`BootInfo.acpi`). `acpi.rs` reads them at the

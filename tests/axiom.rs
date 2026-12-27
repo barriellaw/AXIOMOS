@@ -1104,12 +1104,15 @@ fn a_computer_keeps_its_name() {
 #[test]
 fn xeyes_looks_at_the_mouse() {
     a_real_program("xeyes", |d, red| {
-        // At first they look at the corner of the screen, where the pointer isn't. To one corner of the window, and then to the
-        // other: both pupils go along, sooner or later.
-        let (_, x, y) = red(d);
+        // Where they look at first is up to them: xeyes waits for the first move. So the middle between the eyes, which are
+        // white, is what counts. To one corner of the window, and then to the other: both pupils go along, sooner or later.
+        red(d);
+        let white: Vec<(usize, usize)> = d.r.picture().chunks(3).collect::<Vec<_>>().windows(20).enumerate().filter(|w| w.1.iter().all(|p| *p == [255; 3])).map(|(i, _)| (i % 1280 + 10, i / 1280)).collect();
+        let mid = |f: fn(&(usize, usize)) -> usize| (white.iter().map(f).min().unwrap() + white.iter().map(f).max().unwrap()) / 2;
+        let (x, y) = (mid(|w| w.0), mid(|w| w.1));
         d.r.click(x as u32 + 65, y as u32 + 40, 0);
-        let (right, down) = loop { let (n, r, l) = red(d); if n > 100 && r > x + 10 && l > y + 10 { break (r, l); } d.r.wait("the pupils to go down"); };
-        d.r.click(x as u32 - 55, y as u32 - 25, 0);
+        let (right, down) = loop { let (n, r, l) = red(d); if n > 100 && r > x + 5 && l > y + 5 { break (r, l); } d.r.wait("the pupils to go down"); };
+        d.r.click(x as u32 - 65, y as u32 - 40, 0);
         while { let (n, left, up) = red(d); n <= 100 || left + 10 >= right || up + 10 >= down } { d.r.wait("the pupils to go up"); }
     });
 }

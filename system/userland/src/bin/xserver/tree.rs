@@ -60,6 +60,8 @@ pub struct Client {
     root: BTreeMap<u32, Prop>, pub root_mask: u32, /** Where the pointer was when it last heard of it. */ pub pointer: (i32, i32),
     /// When it was asked to close a window, and whether it said anything since.
     pub asked: Option<u32>, pub heard: bool, pub grab: Option<Grab>, pub keys: Option<Grab>, /** The keys it holds down, one bit each. */ pub down: [u8; 32], pub waits: Vec<Passive>,
+    /// What it wants to hear through XInput: for a window of its own or the root, and a device, a bit for each kind of event.
+    pub chosen: BTreeMap<(u32, u16), u32>,
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
@@ -103,7 +105,7 @@ impl<D: Desktop> Server<D> {
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![] };
+        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new() };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
@@ -231,6 +233,9 @@ impl<D: Desktop> Server<D> {
     }
     /// What a program wants to be told about a window of its own, or the root.
     pub fn mask(&mut self, who: u32, id: u32) -> u32 { if id == ROOT { self.client(who).map_or(0, |c| c.root_mask) } else { self.window(id).map_or(0, |w| w.mask) } }
+
+    /// Adds to the work of a request, in windows looked at.
+    pub fn costs(&self, n: u64) { self.steps.set(self.steps.get() + n); }
 
     // ---- finding things ----
     pub fn window(&self, id: u32) -> Option<&Window> { self.steps.set(self.steps.get() + 1); match self.things.get(&id) { Some(Thing { what: What::Window(w), .. }) => Some(w), _ => None } }
@@ -892,12 +897,13 @@ impl<D: Desktop> Server<D> {
             98 => {
                 let (n, _) = (r.u16()?, r.u16()?);
                 let name = r.take(n as usize)?;
-                let there = name == b"BIG-REQUESTS";
-                if !there { self.say(format!("a program would like the extension {}", String::from_utf8_lossy(&name[..name.len().min(60)]).escape_default())); }
-                self.answer(who, reply(0, W::default().b(&if there { [1, BIG, 0, 0] } else { [0; 4] })))
+                let there = match name { b"BIG-REQUESTS" => [1, BIG, 0, 0], b"XInputExtension" => [1, XI, 64, DEVICE], _ => [0; 4] };
+                if there[0] == 0 { self.say(format!("a program would like the extension {}", String::from_utf8_lossy(&name[..name.len().min(60)]).escape_default())); }
+                self.answer(who, reply(0, W::default().b(&there)))
             }
-            99 => self.answer(who, reply(1, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS"))),
+            99 => self.answer(who, reply(2, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS").u8(15).b(b"XInputExtension"))),
             BIG => { if let Some(c) = self.client(who) { c.big = true; } self.answer(who, reply(0, W::default().w((LONGEST / 4) as u32))) }
+            XI => self.xinput(who, d, r),
             103 => self.answer(who, reply(1, W::default().w(0).b(&[0, 50]).h(400).h(100).h(0).b(&[255; 32]))),
             106 => self.answer(who, reply(0, W::default().h(2).h(1).h(4))),
             108 | 110 => self.answer(who, reply(0, W::default())),

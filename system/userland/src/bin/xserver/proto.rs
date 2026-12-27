@@ -10,8 +10,9 @@ pub const MANAGER: u32 = 0x13;
 pub const RANGE: u32 = 0x20_0000;
 /// The longest request, in bytes.
 pub const LONGEST: usize = 16 << 20;
-/// The first request of the only extension, BIG-REQUESTS.
+/// The requests of the extensions BIG-REQUESTS and XInputExtension.
 pub const BIG: u8 = 128;
+pub const XI: u8 = 129;
 
 // Errors, by the protocol's numbers.
 pub const REQUEST: u8 = 1;
@@ -30,6 +31,8 @@ pub const CHOICE: u8 = 14;
 pub const NAME: u8 = 15;
 pub const LENGTH: u8 = 16;
 pub const MISSING: u8 = 17;
+/// XInput's own: there is no such device.
+pub const DEVICE: u8 = 128;
 
 /// What went wrong: the error's number and the value it is about.
 pub type No = (u8, u32);

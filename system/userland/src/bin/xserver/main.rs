@@ -4,6 +4,7 @@ mod draw;
 mod input;
 mod proto;
 mod tree;
+mod xi;
 use std::{fs, io::{ErrorKind, Read, Write}, os::{fd::AsRawFd, unix::{fs::PermissionsExt, net::{UnixListener, UnixStream}}}, time::Instant};
 use userland::*;
 

@@ -404,8 +404,9 @@ fn passing() {
     let (r, w) = { let mut p = [0i32; 2]; call!(293, p.as_mut_ptr(), LATER); (p[0] as i64, p[1] as i64) };
     let p = call!(57);
     if p == 0 { let m = take(y, 9, 99, 0); println!("a child got: {}", told(&m)); put(m.1[0], "from the child"); call!(231, 0); }
-    println!("sent: {}", send_message(x, &["pipe"], &rights(&[w]), None));
+    let sent = send_message(x, &["pipe"], &rights(&[w]), None);
     call!(61, p, 0, 0, 0);
+    println!("sent: {sent}"); // only now, or it could come before what the child says
     println!("through the pipe: {}", get(r, 20));
     let send = |s: &str, files: &[i64]| send_message(x, &[s], &rights(files), None);
     (send("A", &[w]), put(x, "B"));

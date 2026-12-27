@@ -1125,7 +1125,10 @@ fn a_qt_program_adds_two_numbers() {
     // The window's own grey, in a line of some length, is under its menu. Everything is counted from there.
     const GREY: [u8; 3] = [239; 3];
     let (x, y) = loop {
-        if let Some(i) = d.r.picture().chunks(3).collect::<Vec<_>>().windows(200).position(|w| w.iter().all(|p| *p == GREY)) { break (i % 1280, i / 1280); }
+        // It shows itself before it has its size and place. In the end the number's field, which is white, is where it belongs.
+        let p = d.r.picture();
+        let at = |x: usize, y: usize| p.get((y * 1280 + x) * 3..).map_or(&[][..], |p| &p[..3]);
+        if let Some(i) = p.chunks(3).collect::<Vec<_>>().windows(200).position(|w| w.iter().all(|p| *p == GREY)) && let (x, y) = (i % 1280, i / 1280) && at(x + 20, y + 35) == [255; 3] && at(x + 200, y + 60) == [255; 3] && at(x + 100, y + 80) == GREY { break (x, y); }
         d.r.wait("kcalc's window");
     };
     // What the number's field shows, once it is something else than before and stays that way.

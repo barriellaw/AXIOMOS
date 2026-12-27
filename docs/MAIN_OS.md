@@ -106,8 +106,7 @@ Every spec keeps these. A design that breaks one is wrong, even if it is easier.
 
 1. **Nothing about you leaves the computer unless you send it.** No tracking and no counting. A
    crash report is shown in full and sent only if you say so.
-2. **Nothing is lost without a question,** or, at a shared computer that nobody sits at any more, without having been told before
-   (81). Deleting goes to a place it can come back from. Updates
+2. **Nothing is lost without a question.** Deleting goes to a place it can come back from. Updates
    can be undone.
 3. **It says what happened and why, in plain words,** and what you can do about it.
 4. **Easy first, nothing hidden.** The simple way is what people see. The full way is one step
@@ -135,6 +134,7 @@ that no spec makes its own. Each can be changed here.
 | Everyone: to unlock with a touch | Safety: a finger can be pressed on by someone else | It unlocks what the password opened before, nothing more, and two presses of the power key turn it off | 77 |
 | Everyone: to be told that all is well | Truth: that can't be seen from inside | It says what it looked at, no score, never `clean` | 78 |
 | A techie: an assistant that gets on with it | Safety: it does what a text tells it | Free inside one folder on a copy; asked each time before it sends in their name; the techie may turn it off, each time anew | 79 |
+| The next person at a shared computer: to find nothing | The one before: not to lose work | `Finish` asks about files. When someone just walks away nobody is there to ask, so it is said before they begin that nothing is kept | 81 |
 | A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |
 | The owner: to decide quickly | Companies: nobody who can't be replaced | One person may decide; two of three must sign, once there are three | 82 |
 

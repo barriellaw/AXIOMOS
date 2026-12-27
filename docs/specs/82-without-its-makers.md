@@ -1,7 +1,7 @@
 # 82. AXIOM without its makers
 
 **Status:** Not built.
-**Needs first:** nothing for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5.
+**Needs first:** nothing for stage 1; 49 for stages 2 and 3; 52 and 53 for stage 4; 62 for stage 5.
 **Needed by:** none.
 
 ## Why

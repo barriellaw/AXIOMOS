@@ -58,6 +58,7 @@ another device: a program that reads keys would read the new ones.
 | `system/userland/src/bin/care/lines.rs` | **new**. From answers to lines: order, words, at most seven. No system calls, so `tests/care.rs` can include it |
 | `system/kernel/src/desktop.rs` | `Is this computer all right?` in the menu and in search (57); `Go offline` in the network's button |
 | `system/kernel/src/net/mod.rs` | The switch "offline", below |
+| `system/kernel/src/sys.rs` | `ACCOUNT` ops 7 to 9 |
 | `system/userland/src/bin/backup.rs` | From 54. Answers "newest copy before a time" |
 | `system/help/` | From 57. A page for each line and for the path; it can be printed beforehand |
 | `tests/care.rs` | **new**. |
@@ -112,8 +113,10 @@ Under it:
 
 - **Offline** is a state of the kernel's own, not a setting: nothing goes out, nothing comes in,
   whichever card or cable; ways to this computer from elsewhere (69) end at once. Only the person
-  turns it on again, from the taskbar or here, by a press in a window that the kernel draws; there
-  is no call for it. It survives a restart: a byte in 53's record on the start partition, written by
+  turns it on again, from the taskbar or here, by a press in a window that the kernel draws. `ACCOUNT` (`0xA014`, 50), only for `/axiom/care`: op 7
+  goes offline at once; op 8 makes the kernel ask `Go online again?`, op 9 `Let only the backup
+  through?`. Each answers 0 for yes, 1 for no. **No call answers the question or goes online without
+  it.** It survives a restart: a byte in 53's record on the start partition, written by
   the kernel alone and read before any card is started. It isn't a line in the settings, since a
   person's own settings go before the computer's (72) and a program could write one. Programs on
   this computer still reach each other through `127.0.0.1`. The taskbar shows `Offline` until then.
@@ -155,7 +158,7 @@ offers the next choice. Passwords, if it ran outside a try (73) or had `input`, 
 
 ## Stages
 
-1. **`care` in the terminal,** A part that doesn't answer is `unknown`.
+1. **`care` in the terminal.** A part that doesn't answer is `unknown`.
 2. **The page.**
 3. **Offline.** Useful alone.
 4. **`My files are changed or gone`,** with a program that scrambles files.

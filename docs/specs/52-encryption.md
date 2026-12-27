@@ -83,11 +83,12 @@ signed. Checking everything at start would take minutes.
   Secure Boot in 7). The loader adds the kernel and what it was told to 8, and the top of the tree
   of sums to 9. 61 reports 0, 2, 4, 7, 8 and 9.
 - **Chip (TPM 2.0):** releases its copy only if firmware, Secure Boot state and loader are what
-  they were, and only with a PIN by default; without one on a station that starts by itself (81). After an update, the new values are added before the
-  restart (53). If they don't match:
+  they were, and only with a PIN by default; without one on a station (81). After an
+  update, the new values are added before the restart (53). If they don't match:
   `Something about how this computer starts has changed. This can happen after a firmware update. Enter your recovery key.`
 - **In memory:** the key is in one page, wiped on turning off, on sleep if the person chose so, and
-  on a crash. The kept messages (37) never hold it.
+  on a crash. The kept messages (37) never hold it. A station's layer (81) has a key of its
+  own, 32 random bytes made at each start, that is never written anywhere.
 - **Tree of sums:** SHA-256 over 4 KB, 128 to a block; the top, the size and the version are signed
   (49, purpose 1). A block that doesn't fit answers 5; if it is one that AXIOM needs:
   `AXIOM's own files were changed or damaged. Starting the other copy.` (53)

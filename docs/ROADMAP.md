@@ -221,7 +221,7 @@ It also needs 14, 20 and 35.
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 | 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49, 63; 51; 46, 74 for stage 2; 52 for stage 3; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 47, 50, 51, 52, 53, 61; 58, 59 for stage 4; 69, 74 for stage 5; 76 | medium | Classrooms, libraries, front desks |
-| 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
+| 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 52, 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
 Suggested order, if one agent works alone: stage 4 of 07 first, then 30, 19 and 27, and stage 1 of 37. 23, stage 1
 of 28 and stages 1 and 2 of 07 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.

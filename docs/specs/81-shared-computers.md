@@ -50,7 +50,7 @@ child who is looked at without knowing it learns that computers do that.
 |---|---|
 | `system/userland/src/bin/sign-in.rs` | From 50. The kind `station`; starting by itself; the end after a rest |
 | `system/kernel/src/mem.rs` | With a station: at start, all memory that isn't in use is overwritten with zeros before the first program |
-| `system/kernel/src/tpm.rs` | From 52. The chip's copy without a PIN, for `station-starts` |
+| `system/kernel/src/tpm.rs` | From 52. The chip's copy without a PIN, for a station |
 | `system/kernel/src/desktop.rs` | The station's menu; one app alone; the keys that are off; `Start again` |
 | `system/rules.rs` | From 61. The lines below |
 | `system/userland/src/bin/room.rs` | **new**. `/axiom/room`: the teacher's page and the pupils' side |
@@ -121,10 +121,11 @@ administrator's hand.
   away (61).
 - To get out: Control+Alt+Delete, then an administrator's password. That is the only way, and the
   only one `docs/MANAGING.md` names.
-- **After a power cut** a station that starts by itself is back without a hand. For that the chip
-  (52) must open the disk without a PIN, which `station-starts = by-itself` turns on, and `rules
-  check` says: `Whoever takes this computer away can start it, too.` It opens only a station, and
-  nobody's files should be on it. The PC's own setting for coming back on is the firmware's; the
+- **After each use and after a power cut** a station is back without a hand. For that the chip (52)
+  opens the disk without a PIN, which `station` turns on, whatever `station-starts` says, and
+  `rules check` says: `Whoever takes this computer away can start it, too.` It opens only a station, and
+  nobody's files should be on it. A PC without such a chip asks `Password for this computer:` after
+  each use, so somebody who looks after it must be near; Settings says so when a station is made. The PC's own setting for coming back on is the firmware's; the
   chapter says where to look.
 - Updates (53): at night outside `station-hours`, or when nobody was there for 30 minutes. A station
   is the one computer that AXIOM may restart by itself (53 says so).
@@ -159,8 +160,8 @@ reader (58) starts with its usual key.
 
 ### What is recorded
 
-`AUDIT` (61): station started, ended (by hand, by rest, by restart), a cleaning that failed, a wrong
-administrator password, a stick plugged in, a refused app. **Not** which app, page or file. 74's
+`AUDIT` (61): station started, ended (by hand, by rest, by restart), a program that didn't end and was cut off,
+a wrong administrator password, a stick plugged in, a refused app. **Not** which app, page or file. 74's
 list for a station holds the current time only and goes with it. The picture says: `<company> can
 see that this computer was used, not what you did.` With a proxy (76), which sees names of sites:
 `<company> can see that this computer was used and which sites it reached.` If it opens traffic,

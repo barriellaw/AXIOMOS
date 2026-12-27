@@ -53,7 +53,8 @@ answer, and a computer decides for itself whether it is its turn.
 
 - **The record,** on the start partition, twice, with a sum: for each copy its version, `tries`
   left (0 to 3), `good` (yes or no). The loader takes the newest that is good or has tries left,
-  takes one try off before starting it, and else the other. Neither: recovery.
+  takes one try off before starting it, and else the other. Neither: recovery. Beside them one byte,
+  `offline` (78): only the kernel changes it; the loader and `/axiom/update` write it back as it was.
 - **The loader is outside both copies, so it has its own two:** `EFI/AXIOM/a.efi` and `b.efi` on
   the start partition, each with a start entry in the firmware. A new loader is written over the
   one not in use, flushed, read back, and tried once with the firmware's `BootNext`. If that start

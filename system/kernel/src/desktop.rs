@@ -204,6 +204,9 @@ fn buttons(w: i32, labels: &[String]) -> Vec<(i32, i32)> {
 }
 /// The most lines of text in a message or a question. Programs choose some of the words, and the buttons have to stay in sight.
 const LINES: usize = 24;
+const SAFELY: &str = "Safe start";
+/// How wide a window's place in the bar is, on a screen this wide. The menu's button is on its left, and on its right what the bar says.
+fn task_width(w: i32, windows: usize) -> i32 { ((w - 116 - if crate::safe() { 250 } else { 150 }) / windows.max(1) as i32).min(170) }
 /// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
 fn brief(n: &str) -> String {
     let mut s: String = n.chars().filter(|c| !c.is_control()).take(41).collect();
@@ -296,7 +299,7 @@ impl Win {
                 g.round(20, 40, ((w - 40) as u64 * used / total.max(1)).max(12) as i32, 12, 6, TEAL, 255);
                 let up = arch::now_ns() / 1_000_000_000;
                 g.text(&UI, 20, 60, &format!("On for {} min {} s", up / 60, up % 60), MUTED);
-                let s = match crate::net::state() { (Some(a), i, o) => format!("Network: {}, {} in, {} out", crate::net::dotted(a), size(i), size(o)), _ => "No network".into() };
+                let s = match crate::net::state() { (Some(a), i, o) => format!("Network: {}, {} in, {} out", crate::net::dotted(a), size(i), size(o)), _ if crate::safe() => "No network: this is a safe start".into(), _ => "No network".into() };
                 g.text(&UI, w - 20 - UI.width(&s), 60, &s, MUTED);
                 g.text(&BOLD, 20, 92, "Running programs", TEXT);
                 let ps = task::procs();
@@ -501,7 +504,7 @@ impl Desk {
         v
     }
     fn menu_box(&self) -> (i32, i32, i32, i32) { let n = self.menu.as_ref().map_or(0, |m| m.len()) as i32; let h = n * 32 + 20; (8, self.h - BAR - h - 8, 250, h) }
-    fn task_x(&self, i: usize) -> (i32, i32) { let n = self.wins.len().max(1) as i32; let w = ((self.w - 116 - 150) / n).min(170); (116 + i as i32 * w, w - 6) }
+    fn task_x(&self, i: usize) -> (i32, i32) { let w = task_width(self.w, self.wins.len()); (116 + i as i32 * w, w - 6) }
     /// Taskbar order stays put while windows change places on screen.
     fn by_age(&self) -> Vec<u64> { let mut v: Vec<u64> = self.wins.iter().map(|w| w.id).collect(); v.sort(); v }
 
@@ -757,7 +760,7 @@ impl Desk {
         g.centered(&BOLD, 8, y + 13, 100, "AXIOM", 0xFFFFFF);
         let mut ids: Vec<(u64, usize)> = self.wins.iter().enumerate().filter(|(_, w)| !w.bare).map(|(i, w)| (w.id, i)).collect();
         ids.sort();
-        let tw = ((self.w - 116 - 150) / ids.len().max(1) as i32).min(170);
+        let tw = task_width(self.w, ids.len());
         for (k, (id, i)) in ids.iter().enumerate() {
             let x = 116 + k as i32 * tw;
             let on = focus == Some(*id);
@@ -768,6 +771,7 @@ impl Desk {
         let s = fs::unix_ns() / 1_000_000_000;
         let clock = format!("{:02}:{:02} UTC", s / 3600 % 24, s / 60 % 60);
         g.text(&UI, self.w - 16 - UI.width(&clock), y + 13, &clock, TEXT);
+        if crate::safe() { g.text(&UI, self.w - 40 - UI.width(&clock) - UI.width(SAFELY), y + 13, SAFELY, TEXT); }
         if self.menu.is_some() {
             let (x, y, w, h) = self.menu_box();
             let g = &mut self.back;
@@ -851,10 +855,15 @@ pub fn stop_screen(title: &str, what: &str, why: &str) {
     let g = &mut d.back;
     g.fill(0, 0, d.w, d.h, 0x1A1020);
     g.text(&BIG, 60, 60, title, 0xFFFFFF);
-    g.text(&UI, 62, 130, what, 0xD9C9E0);
-    let mut y = 170;
+    // The screen may be a small one that a safe start left as it was.
+    let (mut x, mut y, fit) = (62, 130, ((d.w - 82) / 9).clamp(1, 110) as usize);
+    for word in what.split(' ') {
+        if x > 62 && x + UI.width(word) > d.w - 20 { (x, y) = (62, y + 22); }
+        x = g.text(&UI, x, y, word, 0xD9C9E0) + UI.width(" ");
+    }
+    y += 40;
     for l in why.split('\n') { let mut s = l; while !s.is_empty() {
-        let n = s.char_indices().nth(110).map_or(s.len(), |c| c.0);
+        let n = s.char_indices().nth(fit).map_or(s.len(), |c| c.0);
         // Only what is ready made: drawing a letter asks for memory, and there may be none.
         for (i, c) in s[..n].chars().enumerate() { g.glyph(&MONO, 62 + i as i32 * 9, y, if (' '..='~').contains(&c) { c } else { '?' }, 0xA895B5); }
         s = &s[n..];

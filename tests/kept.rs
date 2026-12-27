@@ -18,7 +18,7 @@ fn used() -> Box<[u64; WORDS]> {
     m
 }
 fn text(k: &Kept) -> String { let mut out = Box::new([0; RING]); let n = k.text(&mut out); String::from_utf8(out[..n].to_vec()).unwrap() }
-/// Neither side believes it, and the loader leaves it as it is.
+/// Neither side believes it, and asking how many starts failed doesn't change it.
 fn refused(what: &str, m: &mut Box<[u64; WORDS]>) {
     let before = m.clone();
     assert!(!seen(m).sound(), "believed: {what}");

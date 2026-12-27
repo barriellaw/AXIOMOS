@@ -39,7 +39,8 @@ impl Kept {
         self.mark == MARK && matches!(self.state, STARTING..=CRASHED) && self.last <= CRASHED && self.early <= 3 && self.end <= MOST
             && self.ring.iter().fold(0u32, |s, b| s.wrapping_add(*b as u32)) == self.sum
     }
-    /// The loader's part: a start begins. Gives how many starts in a row failed before it. Nothing sound there: changes nothing.
+    /// The loader's part: a start begins. Gives how many starts in a row failed before it. Nothing sound there: changes nothing, and the loader
+    /// begins anew with `format`, so that this start counts.
     /// If the start before never got as far as its kernel, the text is still that of the one before it, and so is `last`.
     pub fn starting(&mut self) -> Option<u32> {
         if !self.sound() { return None; }

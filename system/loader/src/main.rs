@@ -120,11 +120,83 @@ fn keep() -> (u64, u64) {
     (0, 0)
 }
 /// Notes there that a start begins, and gets that out of the processor's caches: this start may end with the reset button.
-fn note_start((at, len): (u64, u64)) {
-    if len == 0 { return; }
-    unsafe { &mut *(at as *mut kept::Kept) }.starting();
+/// Says how many starts in a row failed before this one, as far as that is known; 3 stands for more, too.
+fn note_start((at, len): (u64, u64)) -> u32 {
+    if len == 0 { return 0; }
+    let k = unsafe { &mut *(at as *mut kept::Kept) };
+    let failed = k.starting();
+    // Not left to the kernel: this start may never get that far, and has to be counted all the same.
+    if failed.is_none() { k.format(); }
     // What comes before the text is 32 bytes at the start of a page, so one line of the cache.
-    unsafe { asm!("clflush [{}]", "mfence", in(reg) at) }
+    let changed = if failed.is_none() { len } else { 32 };
+    for line in (at..at + changed).step_by(64) { unsafe { asm!("clflush [{}]", in(reg) line) } }
+    unsafe { asm!("mfence") }
+    failed.unwrap_or(0)
+}
+
+const UP: u16 = 1;
+const DOWN: u16 = 2;
+const ESCAPE: u16 = 0x17;
+const ENTER: u16 = 13;
+/// A key that waits, as the firmware's number for it and its letter, and whether Shift is down. The firmware knows that also when
+/// no key waits.
+fn key(from: usize) -> (Option<(u16, u16)>, bool) {
+    let mut k = [0u32; 3];
+    let one = efi!(from, 8, (usize, *mut [u32; 3]), from, &mut k) == 0;
+    (one.then_some((k[0] as u16, (k[0] >> 16) as u16)), k[1] & 1 << 31 != 0 && k[1] & 3 != 0)
+}
+/// A hundredth of a second.
+fn moment() { efi!(bs(), 248, (usize), 10_000); }
+/// Asks how to start. True: safely. Nobody is there to answer when a script is to run.
+fn choose(failed: u32) -> bool {
+    const KEYS: Guid = [0x34,0x75,0x9e,0xdd,0x62,0x77,0x98,0x46,0x8c,0x14,0xf5,0x85,0x17,0xa6,0x25,0xaa];
+    if asked(b"opt/axiom/script\0") { return false; }
+    // Some firmware only pretends to have this, and may never come back from being asked for a key. Its event for keys is no event then.
+    let from = offers(unsafe { at(st(), 40) }, &KEYS).filter(|&f| efi!(bs(), 120, (usize), unsafe { at(f, 16) }) != 1 << 63 | 2);
+    if failed == 3 { return menu(from, true); }
+    if from.is_none() { return false; }
+    print("Hold Shift for a safe start, or press Escape for choices.");
+    for _ in 0..if asked(b"opt/axiom/patient\0") { 500 } else { 100 } {
+        let (k, shift) = from.map_or((None, false), key);
+        if shift { return true; }
+        if k.is_some_and(|k| k.0 == ESCAPE) { return menu(from, false); }
+        moment();
+    }
+    false
+}
+/// The choices. One that opened by itself goes on by itself: perhaps nobody is there. What the screen says to being cleared doesn't
+/// matter, because lines below each other can be read as well.
+fn menu(from: Option<usize>, by_itself: bool) -> bool {
+    let out: usize = unsafe { at(st(), 64) };
+    let key = || from.and_then(|f| key(f).0);
+    // Someone may have pressed keys at whatever came before. But one that is stuck mustn't hold this up.
+    for _ in 0..100 { if key().is_none() { break; } }
+    efi!(out, 48, (usize), out);
+    let (mut line, mut left) = (by_itself as usize, 3000);
+    loop {
+        efi!(out, 56, (usize, usize, usize), out, 0, 0);
+        if by_itself { print("AXIOM stopped soon after it started, at least three times in a row."); }
+        print("A safe start leaves the network off and the size of the screen as it is.\r\n");
+        for (i, what) in ["Start AXIOM", "Safe start", "Turn off"].iter().enumerate() { print(&alloc::format!("{} {what}", if i == line { '>' } else { ' ' })); }
+        print("\r\nChoose with the arrow keys, then press Enter.");
+        if by_itself { print(&alloc::format!("Safe start begins in {} seconds if no key is pressed. ", left / 100)); }
+        // Until there is something else to show.
+        loop {
+            moment();
+            if let Some(k) = key() {
+                left = 3000;
+                match k { (UP, _) => line = line.saturating_sub(1), (DOWN, _) => line = (line + 1).min(2), (_, ENTER) if line == 2 => turn_off(), (_, ENTER) => return line == 1, _ => {} }
+                break;
+            }
+            if by_itself { left -= 1; if left == 0 { return true; } if left % 100 == 0 { break; } }
+        }
+    }
+}
+fn turn_off() -> ! {
+    let rt: usize = unsafe { at(st(), 88) };
+    efi!(rt, 104, (u32, usize, usize, usize), 2, 0, 0, 0);
+    print("You can turn the computer off now.");
+    loop { moment(); }
 }
 /// Whether the person outside a virtual computer asked for this. The kernel's `setting` explains the ports.
 fn asked(name: &[u8]) -> bool {
@@ -242,7 +314,7 @@ fn map(root: u64, va: u64, pa: u64, flags: u64, large: bool) {
     *e = pa | flags | if large { 0x80 } else { 0 };
 }
 
-fn screen() -> (u64, u32, u32, u32, u32) {
+fn screen(safe: bool) -> (u64, u32, u32, u32, u32) {
     let mut gop = 0usize;
     if efi!(bs(), 320, (*const Guid, usize, *mut usize), &GRAPHICS, 0, &mut gop) != 0 { die("no display found"); }
     let mode: usize = unsafe { at(gop, 24) };
@@ -250,8 +322,9 @@ fn screen() -> (u64, u32, u32, u32, u32) {
     // Prefer a comfortable size close to 1280x800 when the firmware offers a choice and
     // the current mode is tiny; otherwise keep what the screen is already using.
     let info: usize = unsafe { at(mode, 8) };
-    let (cw, ch): (u32, u32) = unsafe { (at(info, 4), at(info, 8)) };
-    if cw < 1024 || ch < 700 {
+    let (cw, ch, kind): (u32, u32, u32) = unsafe { (at(info, 4), at(info, 8), at(info, 12)) };
+    // A safe start keeps a small one, too, if it is of a kind that AXIOM can draw on.
+    if (cw < 1024 || ch < 700) && !(safe && kind <= 1) {
         let (mut best, mut pick) = (0u32, cur);
         for m in 0..max {
             let (mut sz, mut inf) = (0usize, 0usize);
@@ -286,7 +359,8 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     let (kept, kept_len) = keep();
     check_computer();
     // Not before: a computer that is refused has been told why, and that is no start that failed.
-    note_start((kept, kept_len));
+    let safe = choose(note_start((kept, kept_len)));
+    if safe { print("This is a safe start."); }
     let dev: usize = unsafe { at(protocol(image, &LOADED_IMAGE), 24) };
     let fs = protocol(dev, &FILE_SYSTEM);
     let mut root = 0usize;
@@ -297,7 +371,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     if list.is_none() { read_dir(root, "", &mut files); }
     let Some(kernel) = load(root, "/axiom/kernel.elf") else { die("the AXIOM kernel is missing or can't be read") };
 
-    let (fb, width, height, stride, bgr) = screen();
+    let (fb, width, height, stride, bgr) = screen(safe);
     let t0 = rdtsc();
     efi!(bs(), 248, (usize), 20_000);
     let tsc_hz = (rdtsc() - t0) * 50;
@@ -345,7 +419,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     }
     unsafe {
         *info = BootInfo { fb, width, height, stride, bgr, map: mapp as u64, map_len: size as u64, map_desc: desc as u64,
-            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64), acpi, kept, kept_len };
+            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64), acpi, kept, kept_len, flags: if safe { SAFE } else { 0 } };
         asm!("cli", "mov ecx, 0xC0000080", "rdmsr", "or eax, 0x800", "wrmsr", "mov cr3, r8", "jmp r9",
             in("r8") cr3, in("r9") entry, in("rdi") info, options(noreturn));
     }

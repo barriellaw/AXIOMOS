@@ -14,7 +14,11 @@ pub struct BootInfo {
     pub acpi: u64,
     /// Memory for messages that outlive a restart (`kept.rs`). A length of 0: there is none.
     pub kept: u64, pub kept_len: u64,
+    /// How to start: `SAFE`, or 0.
+    pub flags: u64,
 }
+/// With as little as possible: the screen as the firmware left it, and no network.
+pub const SAFE: u64 = 1;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BootFile { pub path: u64, pub path_len: u64, pub data: u64, pub len: u64 }

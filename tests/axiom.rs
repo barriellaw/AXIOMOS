@@ -1110,12 +1110,22 @@ impl Desk {
         for k in keys.split(' ') {
             let mut with: Vec<_> = k.split('+').collect();
             let k = with.pop().unwrap();
-            let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
-            for w in &with { self.r.events(&key(w, true)); }
-            self.r.events(&key(k, true));
-            self.r.events(&key(k, false));
-            for w in with.iter().rev() { self.r.events(&key(w, false)); }
+            for w in &with { self.press(w, true); }
+            self.press(k, true);
+            self.press(k, false);
+            for w in with.iter().rev() { self.press(w, false); }
         }
+    }
+    fn press(&mut self, k: &str, down: bool) { self.r.events(&format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}")); }
+    /// Holds Shift until this start, counted from 1, is a safe one. QEMU says once that a key is down, a keyboard again and again.
+    fn hold_shift(&mut self, safe: usize) {
+        while self.log().matches("[axiom] safe start: no network").count() < safe { assert!(Instant::now() < self.r.end, "it doesn't listen to Shift\n{}", self.log()); self.press("shift", true); }
+        self.press("shift", false);
+    }
+    /// Presses Escape until the loader's menu is there. Not before the loader asks: the firmware has a use for that key too.
+    fn choices(&mut self, start: usize, menus: usize) {
+        self.said("Hold Shift for a safe start, or press Escape for choices.", start);
+        while self.log().matches("> Start AXIOM").count() < menus { assert!(Instant::now() < self.r.end, "it doesn't listen to Escape\n{}", self.log()); self.keys("esc"); }
     }
     fn log(&self) -> String { fs::read_to_string(&self.out).unwrap_or_default().replace('\r', "") }
     /// Waits until the kernel has said something this many times. Questions and messages are in its log.
@@ -2272,6 +2282,143 @@ fn a_reset_is_noticed() {
     has(file, &["AXIOM was cut short while it ran. Noted at the start after it, ", "[axiom] processor: cr0 ", "[axiom] kernel ready", "script finished with 0"]);
     assert!(!file.contains("question") && !file.contains("notes") && !file.contains("anna"), "{t}");
     let _ = fs::remove_file(data);
+}
+
+/// The loader listens longer, so that a busy computer can't make a test miss the moment.
+const PATIENT: [&str; 2] = ["-fw_cfg", "name=opt/axiom/patient,string=1"];
+/// Whether the desktop's bar says so on its right, beside the clock. A window with that name has a place in the bar, too.
+fn called_safe(p: &[u8]) -> bool {
+    let corner: Vec<u8> = p.iter().enumerate().map(|(i, b)| if i / 3 / 1280 > 754 && i / 3 % 1280 > 1000 { *b } else { 0 }).collect();
+    shown(&corner, "Safe start", &draw::UI).is_some()
+}
+#[test]
+fn shift_gives_a_safe_start() {
+    if !ready() || !online() { return; }
+    let data = save_disk("safe", 1024);
+    inside_with("safe-before", "echo kept > /home/mine\n", &[], Some(&data));
+    // This one has only the second that everybody gets.
+    let mut d = desk_starting("safe", Some(&data), &[], &[]);
+    d.hold_shift(1);
+    d.appears(1);
+    shows(&mut d, "The desktop", &["This is a safe start. The network is off, and the size"], &draw::UI);
+    assert!(called_safe(&d.r.picture()), "the bar doesn't say that this is a safe start");
+    keep_picture(&mut d, "safe-start");
+    assert!(!d.log().contains("[axiom] network: ") && !d.log().contains("no network card"), "it looked for the network\n{}", d.log());
+    d.menu(8);
+    shows(&mut d, "Monitor", &["No network: this is a safe start"], &draw::UI);
+    // Saved files are there, and what is made now is saved.
+    d.keys("ctrl+alt+t");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.keys("c p spc slash h o m e slash m i n e spc slash h o m e slash s a f e ret");
+    std::thread::sleep(Duration::from_millis(500));
+    // Nothing of it is left at the next start.
+    d.menu(1);
+    d.said("[axiom] network: ", 1);
+    d.appears(2);
+    std::thread::sleep(Duration::from_millis(1500));
+    let p = d.r.picture();
+    assert!(shown(&p, "Programs", &draw::UI).is_some() && !called_safe(&p) && shown(&p, "Safe start", &draw::UI).is_none(), "it still says that this is a safe start");
+    assert_eq!(d.log().matches("safe start: no network").count(), 1, "{}", d.log());
+    d.menu(0);
+    d.off("turning off");
+    has(&inside_with("safe-after", "cat /home/safe\n", &[], Some(&data)), &["\nkept\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Whatever the screen shows when AXIOM starts can be seen, and what AXIOM would change it to perhaps can't.
+#[test]
+fn a_safe_start_leaves_the_screen_alone() {
+    if !ready() { return; }
+    let mut d = desk_starting("small", None, &[], &[&["-global", "VGA.xres=800", "-global", "VGA.yres=600"], &PATIENT[..]].concat());
+    d.hold_shift(1);
+    d.said(" free, screen 800x600", 1);
+    // Pictures are read as if the screen had its usual size, so only keys are used here.
+    let type_in = |d: &mut Desk, start: usize, line: &str| {
+        d.said("kernel ready", start);
+        std::thread::sleep(Duration::from_millis(1500));
+        d.keys("ctrl+alt+t");
+        std::thread::sleep(Duration::from_millis(1000));
+        d.keys(line);
+    };
+    type_in(&mut d, 1, "r e s t a r t ret");
+    type_in(&mut d, 2, "p o w e r o f f ret");
+    let t = d.log();
+    d.off("turning off");
+    assert!(t.contains(" free, screen 1280x1024"), "an ordinary start doesn't change this screen, so this shows nothing\n{t}");
+}
+#[test]
+fn escape_shows_the_choices() {
+    if !ready() { return; }
+    let data = save_disk("choices", 1024);
+    let mut d = desk_starting("choices", Some(&data), &[], &PATIENT);
+    d.r.end += Duration::from_secs(20);
+    d.choices(1, 1);
+    keep_picture(&mut d, "start-menu");
+    has(&d.log(), &["  Safe start", "  Turn off", "A safe start leaves the network off and the size of the screen as it is.", "Choose with the arrow keys, then press Enter."]);
+    assert!(!d.log().contains("Safe start begins in") && !d.log().contains("three times"), "{}", d.log());
+    d.keys("ret");
+    d.appears(1);
+    assert!(!d.log().contains("safe start: no network"), "{}", d.log());
+    d.menu(1);
+    d.choices(2, 2);
+    d.keys("down down");
+    d.said("> Turn off", 1);
+    d.keys("up");
+    d.said("> Safe start", 2);
+    d.keys("ret");
+    d.said("[axiom] safe start: no network", 1);
+    d.appears(2);
+    d.menu(1);
+    d.choices(3, 3);
+    d.keys("down down");
+    d.said("> Turn off", 2);
+    d.keys("ret");
+    assert!(ended(&mut d.c, limit()), "it didn't turn off\n{}", d.log());
+    assert_eq!(d.log().matches("kernel ready").count(), 2, "{}", d.log());
+    let _ = fs::remove_file(data);
+}
+/// The way out when AXIOM can't start any more. Nobody has to be there for it, but someone who is there isn't hurried.
+#[test]
+fn three_failed_starts_lead_to_a_safe_start() {
+    if !ready() { return; }
+    let data = save_disk("three", 1024);
+    let mut d = desk_starting("three", Some(&data), &[], &PATIENT);
+    d.r.end += Duration::from_secs(60);
+    // The first one doesn't get as far as the kernel, and the computer was off before it.
+    d.said("Hold Shift", 1);
+    d.r.say("{\"execute\":\"system_reset\"}");
+    for start in 1..=2 {
+        d.said("kernel ready", start);
+        assert!(!d.log().contains("> "), "{}", d.log());
+        d.r.say("{\"execute\":\"system_reset\"}");
+    }
+    d.said("> Safe start", 1);
+    d.said("Safe start begins in 25 seconds if no key is pressed.", 1);
+    keep_picture(&mut d, "start-menu-by-itself");
+    has(&d.log(), &["AXIOM stopped soon after it started, at least three times in a row."]);
+    d.keys("up");
+    d.said("> Start AXIOM", 1);
+    d.keys("down");
+    let pressed = Instant::now();
+    d.said("[axiom] safe start: no network", 1);
+    let waited = pressed.elapsed().as_secs_f64();
+    assert!((29.0..40.0).contains(&waited), "it waited {waited} seconds after the last key");
+    assert_eq!(d.log().matches("Hold Shift").count(), 3, "{}", d.log());
+    d.appears(3);
+    shows(&mut d, "The desktop", &["This is a safe start. The network is off, and the size", "AXIOM stopped unexpectedly last time. What it said last"], &draw::UI);
+    keep_picture(&mut d, "safe-start-by-itself");
+    d.menu(0);
+    d.off("turning off");
+    let _ = fs::remove_file(data);
+}
+/// Nobody is there to answer, however the starts before went.
+#[test]
+fn a_script_is_never_asked() {
+    if !ready() { return; }
+    let mut d = desk_starting("asked", None, &[], &["-fw_cfg", "name=opt/axiom/script,string=busybox sleep 100"]);
+    for start in 1..=3 { d.said("kernel ready", start); d.r.say("{\"execute\":\"system_reset\"}"); }
+    d.said("kernel ready", 4);
+    let t = d.log();
+    assert!(t.contains(" bytes kept, 3 early") && !t.contains("Hold Shift") && !t.contains("> "), "{t}");
 }
 
 /// Not a test of its own: the next test runs this inside AXIOM.

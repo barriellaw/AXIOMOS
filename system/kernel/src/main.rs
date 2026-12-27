@@ -53,6 +53,9 @@ static SCRIPTED: Global<bool> = Global::new(false);
 /// The ports for turning off and restarting, worked out at the start so that a crashed kernel can still use them.
 static POWER: Global<acpi::Power> = Global::new(acpi::Power { off: None, reset: None });
 
+/// Whether this is a safe start: someone asked for one, or three starts in a row failed. What the desktop can do without stays off.
+pub fn safe() -> bool { INFO.get().as_ref().is_some_and(|b| b.flags & SAFE != 0) }
+
 /// Settings the virtual computer passes in (used by the tests to run a script).
 fn setting(name: &str) -> Option<Vec<u8>> {
     let sel = |n: u16| arch::outw(0x510, n);
@@ -136,6 +139,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
     } else { desktop::welcome(); }
     let mut unexpected = script.is_none() && before.is_some_and(|(end, early, _)| end != kept::ON_PURPOSE || early > 1);
+    let mut safely = script.is_none() && safe();
     let (mut settled, since) = (false, arch::now_ns());
     loop {
         desktop::tick();
@@ -146,6 +150,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
             let place = if written { " What it said last is in /var/log/last-start.txt." } else { "" };
             desktop::message("AXIOM stopped unexpectedly", &format!("AXIOM stopped unexpectedly last time.{place}"));
         }
+        if core::mem::take(&mut safely) { desktop::message("Safe start", "This is a safe start. The network is off, and the size of the screen wasn't changed. Restart AXIOM to start it the usual way."); }
         if !settled && arch::now_ns() - since > 60_000_000_000 { settled = true; tty::settled(); }
         task::alarms();
         clock::check();

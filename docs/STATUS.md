@@ -181,6 +181,9 @@ packages, Windows scripts.
   processor time. The task number, 8212 of about 8,256, puts it in a child process of the last part, which checks that
   all memory comes back. A child that fails there never ends, hence the wait. Error 105 (little memory) or 24 (too many
   open files) would fit; the number wasn't kept. The test prints it now.
+- Seen once on 2026-12-26, in a run of all tests: `a_program_is_asked_to_close` failed because its first program was never asked. The save disk shows
+  that no file was lost (2 saves, 3 in a good run). It looks the same when Terminal doesn't open or Alt+F4 doesn't arrive, so a click or a key was
+  probably missed. 372 more runs of it, also with far too few processors, didn't show it again. The cause isn't known.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all

@@ -91,7 +91,9 @@ fn garbage() {
         s.set_nonblocking(true).unwrap();
         let mut most = 1_000_000.min(left);
         'one: while most > 0 {
-            let b: Vec<u8> = (0..512).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).take(most).collect();
+            let mut b: Vec<u8> = (0..512).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).take(most).collect();
+            // And of those, every other time they are requests of XInput with nonsense in them, which chance alone hardly makes.
+            if turn % 4 == 0 { for r in b.chunks_exact_mut(64) { (r[0], r[1], r[2], r[3]) = (129, r[1] % 64, 16, 0); } }
             let (mut at, mut stuck) = (0, 0);
             while at < b.len() {
                 match s.write(&b[at..]) {

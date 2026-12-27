@@ -12,6 +12,9 @@ mod proto;
 #[path = "../system/userland/src/bin/xserver/tree.rs"]
 #[allow(dead_code)]
 mod tree;
+#[path = "../system/userland/src/bin/xserver/xi.rs"]
+#[allow(dead_code)]
+mod xi;
 use std::collections::BTreeMap;
 use tree::{Desktop, Server};
 
@@ -78,7 +81,7 @@ impl P {
     fn hear(&self, s: &mut S) -> Vec<Vec<u8>> {
         let b: Vec<u8> = s.output(self.who).drain(..).collect();
         let (mut out, mut at) = (vec![], 0);
-        while at < b.len() { let n = 32 + if b[at] == 1 { u32at(&b, at + 4) as usize * 4 } else { 0 }; out.push(b[at..at + n].to_vec()); at += n; }
+        while at < b.len() { let n = 32 + if b[at] == 1 || b[at] & 127 == 35 { u32at(&b, at + 4) as usize * 4 } else { 0 }; out.push(b[at..at + n].to_vec()); at += n; }
         out
     }
     fn ask(&self, s: &mut S, q: Q) -> Vec<u8> { self.say(s, q); let r = self.hear(s); r.into_iter().find(|r| r[0] <= 1).expect("no answer") }
@@ -731,6 +734,260 @@ fn a_menu_opened_by_a_held_button() {
     let e: Vec<_> = p.hear(&mut s).iter().map(|e| input(e)).filter(|e| matches!(e.0, 5 | 6 | 7)).map(|e| (e.0, e.2, e.4, e.5)).collect();
     assert_eq!(e, [(7, m, 10, 20), (6, m, 10, 20), (5, m, 10, 20)]);
 }
+// ---- XInput 2 ----
+const XI: u8 = 129;
+/// Chooses what a window is told: a bit for each kind of event, for one device or 0 for all and 1 for both main ones.
+fn choose(w: u32, device: u16, mask: u32) -> Q { q(XI, 46).w(w).h(1).h(0).h(device).h(1).w(mask) }
+/// An event as its kind, the device, what it is about, the window, the child, the place in the window, the buttons and the keys that shift.
+type Xi = (u16, u16, u32, u32, u32, i32, i32, u32, u32);
+fn xi(e: &[u8]) -> Xi {
+    assert_eq!((e[0], e[1], u32at(e, 20), e.len()), (35, XI, ROOT, 84), "{e:?}");
+    // One group of buttons, no other values, and the device it comes from. The keys that shift are those held and those that lock.
+    assert_eq!((u16at(e, 48), u16at(e, 50), u16at(e, 52)), (1, 0, u16at(e, 10)));
+    assert_eq!(u32at(e, 72), u32at(e, 60) | u32at(e, 64) | u32at(e, 68));
+    (u16at(e, 8), u16at(e, 10), u32at(e, 16), u32at(e, 24), u32at(e, 28), u32at(e, 40) as i32 >> 16, u32at(e, 44) as i32 >> 16, u32at(e, 80), u32at(e, 72))
+}
+#[test]
+fn xinput_says_what_there_is() {
+    let mut s = server();
+    let p = P::new(&mut s);
+    let r = p.ask(&mut s, q(98, 0).h(15).h(0).b(b"XInputExtension"));
+    assert_eq!(r[8..12], [1, XI, 64, 128]);
+    let r = p.ask(&mut s, q(99, 0));
+    assert_eq!((r[1], &r[32..60]), (2, &b"\x0cBIG-REQUESTS\x0fXInputExtension"[..28]));
+    // The older version's question comes first. Then the lower of what is asked for and what there is.
+    let r = p.ask(&mut s, q(XI, 1).h(15).h(0).b(b"XInputExtension"));
+    assert_eq!((r[1], u16at(&r, 8), r[12]), (1, 2, 1));
+    let mut version = |a, b| { let r = p.ask(&mut s, q(XI, 47).h(a).h(b)); (r[0], u16at(&r, 8), u16at(&r, 10)) };
+    assert_eq!([version(2, 4), version(2, 0), version(3, 1)], [(1, 2, 0); 3]);
+    assert_eq!(p.error(&mut s, q(XI, 47).h(1).h(9)), 2);
+    // One pointer and one keyboard, which belong together.
+    let mut list = |d: u16| { let r = p.ask(&mut s, q(XI, 48).h(d).h(0)); let mut at = 32; (0..u16at(&r, 8)).map(|_| {
+        let (id, kind, with, classes, name, on) = (u16at(&r, at), u16at(&r, at + 2), u16at(&r, at + 4), u16at(&r, at + 6), u16at(&r, at + 8) as usize, r[at + 10]);
+        at += 12 + name.next_multiple_of(4);
+        let mut have = vec![];
+        for _ in 0..classes { have.push(u16at(&r, at)); assert_eq!(u16at(&r, at + 4), id); at += u16at(&r, at + 2) as usize * 4; }
+        assert_eq!(on, 1);
+        (id, kind, with, have)
+    }).collect::<Vec<_>>() };
+    let (mouse, keys) = ((2, 1, 3, vec![1, 2, 2]), (3, 2, 2, vec![0]));
+    assert_eq!([list(0), list(1), list(2), list(3)], [vec![mouse.clone(), keys.clone()], vec![mouse.clone(), keys.clone()], vec![mouse], vec![keys]]);
+    assert_eq!([4, 0xFFFF].map(|d| p.error(&mut s, q(XI, 48).h(d).h(0))), [128; 2]);
+    let r = p.ask(&mut s, q(XI, 45).w(0));
+    assert_eq!((r[8], u16at(&r, 10)), (1, 2));
+    // What a device is called and so on: nothing.
+    let r = p.ask(&mut s, q(XI, 59).h(2).b(&[0, 0]).ws(&[1, 0, 0, 100]));
+    assert_eq!((r[0], u32at(&r, 8), u32at(&r, 16)), (1, 0, 0));
+    assert_eq!(u16at(&p.ask(&mut s, q(XI, 56).h(3).h(0)), 8), 0);
+    assert_eq!([0, 39, 61, 62, 255].map(|n| p.error(&mut s, q(XI, n))), [1; 5]);
+}
+#[test]
+fn xinput_events_come_instead_of_the_others() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    // Both kinds are wanted, on both windows.
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[KEYS | CLICKS | MOVES]);
+    let a = p.window(&mut s, w, [10, 10, 20, 20], EVENTS, &[CLICKS]);
+    p.fine(&mut s, choose(w, 1, 0b1111100));
+    p.map(&mut s, a);
+    p.map(&mut s, w);
+    p.hear(&mut s);
+    let hear = |s: &mut S| p.hear(s).iter().map(|e| xi(e)).collect::<Vec<_>>();
+    happens(&mut s, 1, 2, &[50, 60, 0]);
+    happens(&mut s, 1, 3, &[50, 60, 1, 0]);
+    happens(&mut s, 1, 2, &[-7i32 as u32, 61, 1]);
+    happens(&mut s, 1, 4, &[-7i32 as u32, 61, 1]);
+    assert_eq!(hear(&mut s), [(6, 2, 0, w, 0, 50, 60, 0, 0), (4, 2, 1, w, 0, 50, 60, 0, 0), (6, 2, 0, w, 0, -7, 61, 2, 0), (5, 2, 1, w, 0, -7, 61, 2, 0)]);
+    happens(&mut s, 1, 1, &[42, 0, 1]);
+    happens(&mut s, 1, 1, &[30, b'A' as u32, 1]);
+    happens(&mut s, 1, 6, &[30, 0, 1]);
+    assert_eq!(hear(&mut s).iter().map(|e| (e.0, e.1, e.2, e.3, e.8)).collect::<Vec<_>>(), [(2, 3, 50, w, 0), (2, 3, 38, w, 1), (3, 3, 38, w, 1)]);
+    // The wheel, with the pointer back inside.
+    happens(&mut s, 1, 2, &[50, 60, 0]);
+    happens(&mut s, 1, 7, &[1, 0, 0]);
+    assert_eq!(hear(&mut s).iter().map(|e| (e.0, e.2)).collect::<Vec<_>>(), [(6, 0), (4, 5), (5, 5)]);
+    happens(&mut s, 1, 6, &[42, 0, 0]);
+    p.hear(&mut s);
+    // The innermost window that wants to know comes first, in whichever way it does.
+    happens(&mut s, 1, 3, &[15, 16, 1, 0]);
+    happens(&mut s, 1, 4, &[15, 16, 1]);
+    let e: Vec<_> = p.hear(&mut s).iter().filter(|e| e[0] != 35).map(|e| input(e)).collect();
+    assert_eq!(e, [(4, 1, a, 0, 5, 6, 0), (5, 1, a, 0, 5, 6, 0x100)]);
+    // And moves, which it didn't ask for, go to the one around it.
+    happens(&mut s, 1, 2, &[16, 16, 0]);
+    assert_eq!(hear(&mut s), [(6, 2, 0, w, a, 16, 16, 0, 0)]);
+    // Chosen again, less. Then the others come back.
+    let r = p.ask(&mut s, q(XI, 60).w(w));
+    assert_eq!((u16at(&r, 8), u16at(&r, 32), u16at(&r, 34), u32at(&r, 36)), (1, 1, 1, 0b1111100));
+    p.fine(&mut s, choose(w, 1, 0));
+    assert_eq!(u16at(&p.ask(&mut s, q(XI, 60).w(w)), 8), 0);
+    happens(&mut s, 1, 2, &[50, 61, 0]);
+    assert_eq!(kinds(&p.hear(&mut s)), [6]);
+    // Where the pointer is.
+    let r = p.ask(&mut s, q(XI, 40).w(a).h(2).h(0));
+    assert_eq!((u32at(&r, 8), u32at(&r, 12), u32at(&r, 24) as i32 >> 16, u32at(&r, 28) as i32 >> 16, r[32], u16at(&r, 34), r.len()), (ROOT, 0, 40, 51, 1, 1, 60));
+}
+#[test]
+fn xinput_tells_what_is_entered_and_who_has_the_keyboard() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[CROSSINGS | FOCUS]);
+    p.fine(&mut s, choose(w, 2, 0b11 << 7));
+    p.fine(&mut s, choose(w, 3, 0b11 << 9));
+    p.map(&mut s, w);
+    // Kind, device, mode and way, window, place, and the window with the keyboard.
+    let look = |e: &Vec<u8>| { assert_eq!((e[0], e[1], u32at(e, 20), e.len(), u16at(e, 50)), (35, XI, ROOT, 76, 1)); (u16at(e, 8), u16at(e, 10), e[18], e[19], u32at(e, 24), u32at(e, 40) as i32 >> 16, u32at(e, 44) as i32 >> 16, e[48], e[49]) };
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(look).map(|e| (e.0, e.1, e.2, e.4)).collect::<Vec<_>>(), [(9, 3, 0, w)]);
+    happens(&mut s, 1, 2, &[5, 6, 0]);
+    happens(&mut s, 1, 2, &[-5i32 as u32, 6, 0]);
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(look).map(|e| (e.0, e.1, e.2, e.4, e.5, e.6, e.7, e.8)).collect::<Vec<_>>(), [(7, 2, 0, w, 5, 6, 1, 1), (8, 2, 0, w, -5, 6, 1, 1)]);
+    let mut o = P::new(&mut s);
+    shown(&mut s, &mut o, 0);
+    assert_eq!(p.hear(&mut s).iter().map(look).map(|e| (e.0, e.1, e.4)).collect::<Vec<_>>(), [(10, 3, w)]);
+    assert_eq!(u32at(&p.ask(&mut s, q(XI, 50).h(3).h(0)), 8), 1);
+    happens(&mut s, 1, 3, &[5, 6, 1, 0]);
+    assert_eq!(u32at(&p.ask(&mut s, q(XI, 50).h(3).h(0)), 8), w);
+    p.fine(&mut s, q(XI, 49).w(0).w(0).h(3).h(0));
+    assert_eq!(u32at(&p.ask(&mut s, q(XI, 50).h(3).h(0)), 8), 0);
+}
+#[test]
+fn xinput_grabs() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[KEYS | CLICKS | MOVES]);
+    let a = p.window(&mut s, w, [10, 10, 20, 20], EVENTS, &[CLICKS | MOVES]);
+    for x in [a, w] { p.map(&mut s, x); }
+    p.fine(&mut s, choose(a, 2, 0b1110000));
+    p.hear(&mut s);
+    let hear = |s: &mut S| p.hear(s).iter().map(|e| if e[0] == 35 { let e = xi(e); (e.0 + 100, e.3, e.5, e.6) } else { let e = input(e); (e.0 as u16, e.2, e.4 as i32, e.5 as i32) }).collect::<Vec<_>>();
+    // A held button keeps the mouse where it was pressed, in the same way.
+    happens(&mut s, 1, 3, &[12, 12, 1, 0]);
+    happens(&mut s, 1, 2, &[60, 60, 1]);
+    happens(&mut s, 1, 4, &[60, 60, 1]);
+    happens(&mut s, 1, 2, &[61, 60, 0]);
+    assert_eq!(hear(&mut s), [(106, a, 2, 2), (104, a, 2, 2), (106, a, 50, 50), (105, a, 50, 50), (6, w, 61, 60)]);
+    // A program that takes the mouse and the keyboard gets them this way, wherever they go.
+    let grab = |w: u32, device: u16, mask: u32| q(XI, 51).w(w).w(0).w(0).h(device).b(&[1, 1, 0, 0]).h(1).w(mask);
+    assert_eq!((p.ask(&mut s, grab(w, 2, 0b1110000))[8], p.ask(&mut s, grab(w, 3, 0b1100))[8]), (0, 0));
+    p.hear(&mut s);
+    happens(&mut s, 1, 2, &[15, 15, 0]);
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    assert_eq!(hear(&mut s).iter().map(|e| (e.0, e.1)).collect::<Vec<_>>(), [(106, w), (102, w)]);
+    // The old way to change what a grab hears doesn't fit this one.
+    p.fine(&mut s, q(30, 0).w(0).w(0).h(0).h(0));
+    happens(&mut s, 1, 2, &[15, 16, 0]);
+    assert_eq!(hear(&mut s), [(106, w, 15, 16)]);
+    // The old way of letting go doesn't matter to which way it was taken.
+    p.fine(&mut s, q(XI, 52).w(0).h(2).h(0));
+    p.fine(&mut s, q(32, 0).w(0));
+    p.hear(&mut s);
+    happens(&mut s, 1, 6, &[30, 97, 0]);
+    happens(&mut s, 1, 2, &[60, 15, 0]);
+    assert_eq!(hear(&mut s), [(3, w, 15, 16), (6, w, 60, 15)]);
+    // Taken the old way, it isn't told the new way.
+    assert_eq!(p.ask(&mut s, q(26, 0).w(w).h(MOVES as u16).b(&[1, 1]).ws(&[0, 0, 0]))[1], 0);
+    p.hear(&mut s);
+    happens(&mut s, 1, 2, &[15, 15, 0]);
+    assert_eq!(hear(&mut s), [(6, w, 15, 15)]);
+    p.fine(&mut s, q(27, 0).w(0));
+    // From a key on: Ctrl+A, which is 38, until it is let go. The answer names those that couldn't be had: none.
+    let from = |n: u8, detail: u32, kind: u8, mods: &[u32]| q(XI, n).ws(&if n == 54 { vec![0, w, 0, detail] } else { vec![w, detail] }).h(if kind == 0 { 2 } else { 3 }).h(mods.len() as u16);
+    let r = p.ask(&mut s, from(54, 38, 1, &[4]).h(1).b(&[1, 1, 1, 0, 0, 0]).w(0b1100).w(4));
+    assert_eq!((r[0], u16at(&r, 8)), (1, 0));
+    p.hear(&mut s);
+    for (kind, k) in [(1, 30), (6, 30)] { happens(&mut s, 1, kind, &[k, 0, 2]); }
+    happens(&mut s, 1, 1, &[31, 0, 2]);
+    assert_eq!(hear(&mut s).iter().map(|e| e.0).collect::<Vec<_>>(), [102, 103, 2]);
+    p.fine(&mut s, from(55, 38, 1, &[4]).b(&[1, 0, 0, 0]).w(4));
+    happens(&mut s, 1, 1, &[30, 0, 2]);
+    assert_eq!(hear(&mut s).iter().map(|e| e.0).collect::<Vec<_>>(), [2]);
+    // Devices and windows that aren't there.
+    let mut o = P::new(&mut s);
+    let ow = o.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
+    assert_eq!([grab(w, 9, 0), grab(ow, 2, 0), choose(ow, 0, 4), choose(w, 9, 4), q(XI, 52).w(0).h(1).h(0)].map(|r| p.error(&mut s, r)), [128, 3, 3, 128, 128]);
+    // One that ends while it has the mouse and the keyboard has them no more.
+    assert_eq!((p.ask(&mut s, grab(w, 2, !0))[8], p.ask(&mut s, grab(w, 3, !0))[8]), (0, 0));
+    s.gone(p.who);
+    let ow = shown(&mut s, &mut o, CLICKS | KEYS);
+    happens(&mut s, 2, 3, &[5, 5, 1, 0]);
+    happens(&mut s, 2, 4, &[5, 5, 1]);
+    happens(&mut s, 2, 1, &[30, 97, 0]);
+    assert_eq!(o.hear(&mut s).iter().map(|e| (e[0], u32at(e, 12))).collect::<Vec<_>>(), [(4, ow), (5, ow), (2, ow)]);
+}
+/// Asking to be told everything, from the outermost window, tells a program only what is its own.
+#[test]
+fn xinput_doesnt_listen_in() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    p.fine(&mut s, choose(ROOT, 0, !0));
+    p.fine(&mut s, choose(ROOT, 1, !0));
+    let ow = shown(&mut s, &mut o, KEYS | CLICKS | MOVES);
+    let does = |s: &mut S, win: u32| {
+        for (kind, v) in [(2, [20, 20, 0, 0]), (2, [23, 18, 0, 0]), (3, [23, 18, 1, 0]), (4, [23, 18, 1, 0]), (7, [1, 0, 0, 0]), (1, [30, 97, 0, 0]), (6, [30, 97, 0, 0])] { happens(s, win, kind, &v); }
+    };
+    does(&mut s, 1);
+    assert_eq!((o.hear(&mut s).iter().filter(|e| u32at(e, 12) == ow).count(), p.hear(&mut s).len()), (8, 0));
+    // Its own it gets, besides what windows are told: how far the mouse went, buttons and keys.
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[KEYS | CLICKS | MOVES]);
+    p.map(&mut s, w);
+    p.hear(&mut s);
+    does(&mut s, 2);
+    let raw: Vec<_> = p.hear(&mut s).iter().filter(|e| e[0] == 35 && u16at(e, 8) >= 13).map(|e| (u16at(e, 8), u16at(e, 10), u32at(e, 16), if u16at(e, 22) > 0 { (u32at(e, 32), u32at(e, 36) as i32, u32at(e, 44) as i32, e.len()) } else { (0, 0, 0, e.len()) })).collect();
+    let none = (0, 0, 0, 32);
+    assert_eq!(raw[1..], [(17, 2, 0, (3, 3, -2, 68)), (15, 2, 1, none), (16, 2, 1, none), (15, 2, 5, none), (16, 2, 5, none), (13, 3, 38, none), (14, 3, 38, none)]);
+    assert_eq!(raw[0].0, 17);
+    assert_eq!(o.hear(&mut s).iter().filter(|e| matches!(e[0], 2..=6 | 35)).count(), 0);
+}
+#[test]
+fn xinput_keeps_to_a_programs_own_windows() {
+    let mut s = server();
+    let (p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let ow = shown(&mut s, &mut o, KEYS | CLICKS);
+    let grab = |w: u32| q(XI, 54).ws(&[0, w, 0, 38]).h(3).h(1).h(1).b(&[1, 1, 1, 0, 0, 0]).w(0b1100).w(0);
+    let give = |w: u32| q(XI, 49).w(w).w(0).h(3).h(0);
+    let all = [choose(ow, 0, 4), q(XI, 60).w(ow), q(XI, 40).w(ow).h(2).h(0), grab(ow), give(ow), q(42, 1).w(ow).w(0), q(XI, 51).w(ow).w(0).w(0).h(2).b(&[1, 1, 0, 0]).h(1).w(4)];
+    assert_eq!(all.map(|r| p.error(&mut s, r)), [3; 7]);
+    // What is held down while the pointer is in the other one's window.
+    happens(&mut s, 1, 3, &[5, 5, 1, 0]);
+    happens(&mut s, 1, 1, &[42, 0, 1]);
+    let state = |s: &mut S, p: &P| { let (a, b) = (p.ask(s, q(XI, 40).w(ROOT).h(2).h(0)), p.ask(s, q(38, 0).w(ROOT))); (u32at(&a, 56), u32at(&a, 48), u16at(&b, 24)) };
+    assert_eq!((state(&mut s, &o), state(&mut s, &p)), ((2, 1, 0x101), (0, 0, 0)));
+}
+#[test]
+fn xinput_has_limits() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
+    // Lengths that lie: of a mask, of how many there are, and of the names of shift keys.
+    assert_eq!(p.error(&mut s, q(XI, 46).w(w).h(1).h(0).h(2).h(0xFFFF).w(4)), 16);
+    assert_eq!(p.error(&mut s, q(XI, 46).w(w).h(0xFFFF).h(0).h(2).h(1).w(4)), 16);
+    assert_eq!(p.error(&mut s, q(XI, 51).w(w).w(0).w(0).h(2).b(&[1, 1, 0, 0]).h(0xFFFF).w(4)), 16);
+    let mods = |n: u16, k: u32| (0..k).fold(q(XI, 54).ws(&[0, w, 0, 38]).h(3).h(n).h(1).b(&[1, 1, 1, 0, 0, 0]).w(12), |q, m| q.w(m % 256));
+    assert_eq!(p.error(&mut s, mods(0xFFFF, 3)), 16);
+    big(&mut s, &p);
+    assert_eq!(p.error(&mut s, mods(5000, 5000)), 11);
+    assert_eq!(p.error(&mut s, q(XI, 54).ws(&[0, w, 0, 256]).h(3).h(0).h(0).b(&[1, 1, 1, 0, 0, 0])), 2);
+    // A long mask is fine, and what it asks for that there isn't is left out.
+    p.fine(&mut s, q(XI, 46).w(w).h(1).h(0).h(0).h(3).ws(&[!0, !0, !0]));
+    // More choices than anybody makes, and what a window chose goes with it.
+    let kids: Vec<u32> = (0..2000).map(|_| p.window(&mut s, w, [0, 0, 1, 1], 0, &[])).collect();
+    let mut codes = vec![];
+    for _ in 0..2 {
+        codes.push(kids.iter().flat_map(|k| (0..4).map(|d| (*k, d)).collect::<Vec<_>>()).map(|(k, d)| p.error(&mut s, choose(k, d, 4))).fold([0; 12], |mut n, e| { n[e as usize] += 1; n }));
+        for k in &kids { p.fine(&mut s, choose(*k, 0, 0)); }
+        for d in 1..4 { for k in &kids { p.fine(&mut s, choose(*k, d, 0)); } }
+    }
+    assert!(codes[0] == codes[1] && codes[0][0] > 4000 && codes[0][11] > 1000, "{codes:?}");
+    for k in &kids { p.error(&mut s, choose(*k, 0, 4)); }
+    p.fine(&mut s, q(5, 0).w(w));
+    let w = p.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
+    let kids: Vec<u32> = (0..2000).map(|_| p.window(&mut s, w, [0, 0, 1, 1], 0, &[])).collect();
+    assert!(kids.iter().flat_map(|k| [(*k, 1), (*k, 2)]).all(|(k, d)| p.error(&mut s, choose(k, d, 4)) == 0));
+    // An event as long as it says can't be made up, or the program would read what comes after it as part of it.
+    for kind in [0, 1, 35] { let mut e = [0; 32]; (e[0], e[4]) = (kind, 200); assert_eq!(p.error(&mut s, q(25, 0).w(w).w(0).b(&e)), 2, "{kind}"); }
+}
 #[test]
 fn the_wheel_has_two_directions() {
     let mut s = server();
@@ -1270,14 +1527,14 @@ fn a_hostile_program_does_no_harm() {
         for r in [q(1, 0).w(p.base + 1).w(ROOT).hs(&[0, 0, 200, 100]).h(1).h(1).w(0).w(EVENTS).w(!0 & !(1 << 20 | 1 << 18)), q(1, 0).w(p.base + 2).w(p.base + 1).hs(&[5, 5, 50, 50]).h(1).h(1).w(0).w(0), q(53, 24).w(p.base + 3).w(ROOT).hs(&[30, 30]), q(53, 1).w(p.base + 4).w(ROOT).hs(&[8, 8]), q(55, 0).w(p.base + 5).w(p.base + 3).w(0), q(45, 0).w(p.base + 6).h(1).h(0).b(b"*"), q(8, 0).w(p.base + 1), q(8, 0).w(p.base + 2)] { p.say(&mut s, r); }
         for _ in 0..400 {
             let op = d.n(0, 256) as u8;
-            let op = if op > 135 { d.n(1, 78) as u8 } else { op };
-            let mut r = q(op, if d.n(0, 2) == 0 { d.n(0, 4) } else { d.n(0, 256) } as u8);
+            let op = if op > 200 { XI } else if op > 135 { d.n(1, 78) as u8 } else { op };
+            let mut r = q(op, if op == XI { d.n(38, 64) } else if d.n(0, 2) == 0 { d.n(0, 4) } else { d.n(0, 256) } as u8);
             for _ in 0..d.n(0, 14) { r = r.w(match d.n(0, 10) { 0..=4 => p.base + d.n(0, 9) as u32, 5 => good.base + d.n(0, 4) as u32, 6 | 7 => odd[d.n(0, odd.len() as i32) as usize], 8 => (d.n(0, 300) | d.n(0, 300) << 16) as u32, _ => d.n(0, i32::MAX) as u32 }); }
             let mut b = r.done();
             // Sometimes the length is a lie.
             if d.n(0, 12) == 0 { let n = d.n(0, 40) as u16; b[2..4].copy_from_slice(&n.to_le_bytes()); }
             if !s.feed(p.who, &b) { break; }
-            if d.n(0, 20) == 0 { let v: Vec<u32> = (0..4).map(|_| if d.n(0, 2) == 0 { d.n(-50, 300) as u32 } else { odd[d.n(0, 12) as usize] }).collect(); happens(&mut s, d.n(0, 400) as u32, d.n(0, 10) as u32, &v); }
+            if d.n(0, 20) == 0 { let v: Vec<u32> = (0..4).map(|_| if d.n(0, 2) == 0 { d.n(-50, 300) as u32 } else { odd[d.n(0, 12) as usize] }).collect(); let (win, kind) = (d.n(0, 400) as u32, d.n(0, 10) as u32); /* The person doesn't close the other one's window. */ if (win, kind) != (1, 5) { happens(&mut s, win, kind, &v); } }
             if d.n(0, 9) == 0 { s.flush(); s.output(p.who).clear(); }
         }
         times += 1;

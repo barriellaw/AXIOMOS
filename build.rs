@@ -82,5 +82,6 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_STUCK={}", dirs[2].join("stuck").display());
     println!("cargo:rustc-env=AXIOM_HELLO_X={}", dirs[2].join("hello-x").display());
     println!("cargo:rustc-env=AXIOM_MONO={}", fonts.join("mono.bin").display());
+    println!("cargo:rustc-env=AXIOM_FONTS={}", fonts.display());
     println!("cargo:rustc-env=AXIOM_SOCKETS={}", dirs[3].join("sockets.exe").display());
 }

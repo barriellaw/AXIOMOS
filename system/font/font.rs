@@ -1,5 +1,6 @@
 //! AXIOM's own lettering. Every glyph is a handful of pen strokes (original to this
-//! project); the build turns them into smooth bitmaps at the sizes the system uses.
+//! project); the build turns ASCII into smooth bitmaps at the sizes the system uses, and ships the strokes of
+//! every letter in `strokes.bin`, which `draw.rs` draws when needed.
 //!
 //! Units: capitals run from y=0 to y=10 (the baseline), small letters start at y=3.4,
 //! tails reach y=13. Commands: M/L move and line, Q curve, A cx cy rx ry from to (degrees,
@@ -134,7 +135,40 @@ pub fn render(cell_w: usize, cell_h: usize, scale: f64, weight: f64, mono: bool)
     out
 }
 
-/// Writes the three fonts the system uses into `dir`.
+/// Every letter: its strokes, joined up, and how much room it takes.
+fn letters() -> Vec<(char, Vec<Seg>, f64)> {
+    let room = |s: &[Seg]| if s.is_empty() { 2.4 } else { s.iter().fold(f64::MIN, |m, s| m.max(s.0).max(s.2)) - s.iter().fold(f64::MAX, |m, s| m.min(s.0).min(s.2)) } + 2.24;
+    let mut v: Vec<_> = GLYPHS.iter().map(|g| (g.0, strokes(g.1))).chain([(' ', vec![])]).map(|(c, s)| { let r = room(&s); (c, s, r) }).collect();
+    v.sort_by_key(|l| l.0);
+    assert!(v.is_sorted_by(|a, b| a.0 < b.0), "a letter is there twice");
+    v
+}
+/// All letters as the points a pen goes through, for `draw.rs`, which says how it reads them.
+pub fn strokes_file() -> Vec<u8> {
+    let all = letters();
+    let mut out = b"AXPEN001".to_vec();
+    out.extend((all.len() as u32).to_le_bytes());
+    let mut points: Vec<u8> = Vec::new();
+    let from = out.len() + all.len() * 12;
+    let whole = |v: f64| (v * 1000.0).round() as i16;
+    for (c, segs, room) in &all {
+        let at = points.len();
+        let mut pen = None;
+        for s in segs {
+            let (a, z) = ((whole(s.0), whole(s.1)), (whole(s.2), whole(s.3)));
+            for (kind, p) in [(0, a), (1, z)] { if kind == 1 || pen != Some(p) { points.push(kind); points.extend(p.0.to_le_bytes()); points.extend(p.1.to_le_bytes()); } }
+            pen = Some(z);
+        }
+        out.extend((*c as u32).to_le_bytes());
+        out.extend(((from + at) as u32).to_le_bytes());
+        out.extend((((points.len() - at) / 5) as u16).to_le_bytes());
+        out.extend((whole(*room) as u16).to_le_bytes());
+    }
+    out.extend(points);
+    out
+}
+
+/// Writes the fonts the system uses into `dir`: ready-made ASCII in four sizes, and the strokes of every letter.
 pub fn write_all(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let put = |name: &str, data: Vec<u8>| {
@@ -146,5 +180,6 @@ pub fn write_all(dir: &std::path::Path) -> std::io::Result<()> {
     put("mono.bin", render(9, 18, 1.12, 1.35, true))?;
     put("ui.bin", render(15, 20, 1.14, 1.35, false))?;
     put("bold.bin", render(16, 20, 1.14, 2.0, false))?;
-    put("big.bin", render(40, 48, 3.0, 4.2, false))
+    put("big.bin", render(40, 48, 3.0, 4.2, false))?;
+    put("strokes.bin", strokes_file())
 }

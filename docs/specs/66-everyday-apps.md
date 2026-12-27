@@ -21,7 +21,7 @@ presses Print Screen, gets nothing.
 
 ## Out of scope
 
-- Writing a mail program or a player. Editing films. Games.
+- Writing a mail program or a player. Editing films. Games: 83 and 91. Clips of games: 92.
 - Messaging apps: WhatsApp, Signal, Slack and Teams through Brave first, by their web pages. An app
   of their own gets a recipe like any other when someone asks.
 - Films that need Widevine, and decoding by the graphics chip: 46. Reading aloud: 58.

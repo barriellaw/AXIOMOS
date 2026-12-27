@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 37.
-**Needed by:** 58 (scale and magnifying).
+**Needed by:** 58 (scale and magnifying), 84, 85, 87.
 
 ## Why
 
@@ -17,13 +17,11 @@ that ask for 3D get nothing.
 - Scale: everything at 100% to 300%, sharp.
 - Choosing sizes and using several screens, in QEMU and on the reference PC.
 - Brightness, and night colours.
-- OpenGL for Linux programs, drawn by the processor.
 
 ## Out of scope
 
-- 3D by the graphics chip, video decoding by it, other makers' chips. Vulkan, DirectX
-  (`docs/ROADMAP.md`, "Deferred").
-- HDR, more than four screens, screens over the network.
+- 3D, by the processor or the chip: 84 to 86. Films made by the chip: 92. Other makers' chips: 86 for AMD.
+- HDR, variable refresh, and showing a program's picture without copying it: 87. More than four screens, screens over the network.
 - Text itself: 30. How the desktop draws only what changed: 29.
 
 ## Design
@@ -40,7 +38,7 @@ their size in points when they move between screens.
 
 **3D by the processor, with an existing library.** Mesa's software drawing runs as part of a Linux
 program, not as part of AXIOM, so no rule is bent. Brave was seen to open its window on Linux with
-the display's 3D extension off, so this is for programs that insist, not for the browser.
+the display's 3D extension off, so this is for programs that insist, not for the browser. 84 builds it.
 
 ## Where it goes
 
@@ -88,8 +86,7 @@ the display's 3D extension off, so this is for programs that insist, not for the
 3. **Several screens** in QEMU (`max_outputs=2`).
 4. **Intel: take over and brightness.**
 5. **Intel: sizes, then a second screen.**
-6. **OpenGL by the processor:** the GLX part of spec 07's server that hands finished pictures
-   over; Mesa as a support file from this computer (spec 11). `glxgears`, then a real program.
+6. **OpenGL by the processor:** moved to 84, stage 1.
 7. **Night colours:** warmer from sunset or a set time, by the display's colour table when a
    driver has one.
 

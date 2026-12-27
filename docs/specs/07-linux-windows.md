@@ -53,9 +53,9 @@ calls (`0xA000` to `0xA009`), which no existing Linux program knows.
 
 - Wayland. Later, on top of spec 03's shared memory and file passing; many toolkits will use
   X11 when Wayland is absent.
-- 3D (GLX, DRI). No graphics driver exists. Spec 42, stage 6 draws it with the processor.
+- 3D (GLX, DRI3, Present): 84. Its stage 1 draws with the processor.
 - The shared-memory picture extension (MIT-SHM). It needs System V shared memory, which spec
-  03 leaves out. Programs fall back to sending pictures over the socket.
+  03 leaves out. Programs fall back to sending pictures over the socket. 84, stage 1 adds both.
 - Being a window manager for X11 programs. The desktop in `desktop.rs` already places, moves
   and closes windows.
 - Fonts beyond AXIOM's own bitmaps on the server side. Modern toolkits draw their own text.

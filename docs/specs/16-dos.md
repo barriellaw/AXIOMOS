@@ -31,9 +31,8 @@ Reading `system/userland/src/bin/dosrun/main.rs` shows what a real program would
 
 ## Out of scope
 
-- AdLib and Sound Blaster music synthesis (FM). It is a synthesiser in its own right; give it
-  its own spec if wanted.
-- CD-ROM, joystick (`port_in(0x201)` answers `0xFF`, meaning none), networks, printers.
+- AdLib and Sound Blaster music synthesis (FM), and the joystick: 83, stage 4.
+- CD-ROM, networks, printers.
 - Windows 3 and other programs that are their own operating system on top of DOS.
 - Exact timing. Programs that measure the processor's speed with loops may run fast.
 

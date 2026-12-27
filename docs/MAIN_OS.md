@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 82 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 96 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -11,9 +11,11 @@ runs in a virtual computer only and is safe for trusted programs only.**
 |---|---|
 | Techies | It starts on their own PC. Their files are safe. A browser, a terminal, compilers and git work. When something breaks, they can find out why |
 | Everyone else | It installs without help, looks after itself, asks before anything risky, and can undo a mistake. Their printer, photos and messages work, in their language |
+| People who play games | Their games are there and run as well as before. They know beforehand which don't. A controller works, the picture is even, and a save is never lost |
 | Companies | All of that on many computers at once, run from one place, with proof: what is on each computer, who did what, how long it is supported, and what an outside reviewer found |
 
-They come in that order. Techies forgive gaps and report them well, so AXIOM is ready for the
+Techies, everyone else and companies come in that order; people who play have a gate of their own beside them (the owner's decision of
+2026-12-26), and nothing in the other three waits for it. Techies forgive gaps and report them well, so AXIOM is ready for the
 others sooner. Each group is a gate: work for a later gate may start early, but a gate is passed
 only when every check in its table has passed.
 
@@ -100,6 +102,28 @@ These are other people's programs. They run unchanged, get the same questions as
 | The next person finds nothing | A marked text typed, saved, printed and opened at a shared computer is nowhere on its disk or in its memory after `Finish`, and after pulling the plug | 81 |
 | It doesn't end with its makers | A stranger makes and signs a version from the published source alone, and a computer takes it, with nothing asked of the owner | 82 |
 
+## Gate G: someone who plays can use it
+
+It stands beside the others. A row on a real PC still needs what that PC needs from gate 1. "Than Linux" means: the same game, the same Mesa and the same PC, three times
+each, in turns.
+
+| Check | How someone else repeats it | Spec |
+|---|---|---|
+| Old and small games are there | Six of the seven programs spec 83 names, each played for an hour | 83 |
+| 3D works at all | A named open-source 3D game in QEMU; after 1,000 starts and kills no page of memory is missing | 84 |
+| 3D works on a real PC | Three named games for an hour each on the reference PC, with at least 0.9 of the pictures a second that Linux makes; a program that hangs the chip doesn't stop the game beside it | 85 |
+| A current game works | The same on a named AMD card, with three games of the last five years | 86 |
+| Pictures come evenly and quickly | The slowest hundredth takes at most a tenth longer than on Linux; no more than 1 in 1,000 misses its beat; button to screen at most 2 ms slower | 87 |
+| Controllers work | Ten named ones, every button the same as on Linux; a program in the back reads nothing | 88 |
+| **People's games run** | Twenty named Steam games for an hour each; at least 18 with nothing changed by hand | 89 |
+| Work in the background doesn't disturb a game | Four busy threads beside it: the slowest hundredth takes at most a tenth longer, and the four still get a tenth | 90 |
+| It can be used from the sofa | Five people with a controller only: from off to playing within 2 minutes, and off again | 91 |
+| People can show what they play | An hour's stream; nobody finds anything in it that wasn't the game | 92 |
+| No save is lost, and no mod ruins a game | A deleted save is back within a minute; of 50 mods one is broken, and one press gets the game going | 93 |
+| **People know before they switch** | The checker is right for 45 of 50 games that somebody else picked | 94 |
+| The game that can't work here can still be played | From a PC in the same house, an hour, less than 1 picture in 1,000 missing | 95 |
+| One handheld does everything | Ten named games; 100 times asleep and awake during a game, 99 go on; back to the maker's system by the page alone | 96 |
+
 ## Promises to the person using it
 
 Every spec keeps these. A design that breaks one is wrong, even if it is easier.
@@ -138,6 +162,11 @@ that no spec makes its own. Each can be changed here.
 | A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |
 | The owner: to decide quickly | Companies: nobody who can't be replaced | One person may decide; two of three must sign, once there are three | 82 |
 
+| A player: every program out of the game's way | Everyone: the download, the backup and the call go on | The game in front goes first, the rest keeps at least a tenth. Nothing is closed for it | 90 |
+| A maker of games: proof that nobody cheats, by a driver in the kernel | The person: nobody else's code in the kernel | No driver, no pretending. AXIOM says which games that costs | 94 |
+| A player: hear and see nothing but the game | Safety: AXIOM's questions and the way out | Notices wait. The Windows key, the sign button and the system's questions always work | 88, 91 |
+| Someone who streams: no marks on the picture | The person beside them: to know that it's recorded | A small dot stays as long as something looks | 92 |
+
 When a new case comes up: the promises above come first, then the person at the computer, then the
 owner of the computer, then us.
 
@@ -154,6 +183,10 @@ owner of the computer, then us.
 | "All right", of a computer (78) | Only with the list of what was looked at. "Clean": never |
 | That an assistant can do no harm (79) | Never. Say what it can reach |
 | "Looked after for years" | At least two people can make a release (62, 82) |
+| "A gaming OS", "for gamers" | Gate G's checks for 85, 87, 88, 89 and 94 pass on a named PC. Until then: which games were played, and where |
+| "Runs Steam", "runs Windows games" | 89's stage 5. Then with the number of games tried and the number that work |
+| That a game works | `games/list.toml` has its mark with a date and version (94) |
+| "Faster than" Linux or Windows | The same scene measured by someone else, with the numbers published. "Boosts": never |
 | "Meets" a law, standard or certificate | The body that decides has said so |
 
 ## Keeping this page true

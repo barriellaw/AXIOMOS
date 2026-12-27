@@ -5,7 +5,8 @@ What AXIOM does not have yet, why each gap matters, and the order to close them.
 from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
 those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
-what was left out everywhere or listed as in no spec. Every item
+what was left out everywhere or listed as in no spec. Items 83 to 96 were written at `694f24f`, so that AXIOM can be
+what people who play games choose. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -19,6 +20,7 @@ from one.
 - **Completeness**, **new kinds of program** and **quality** are gaps found by reading the code.
 - **Gates 1 to 3** are what a main OS needs, for techies, then everyone, then companies.
   `docs/MAIN_OS.md` has the checks that pass each gate.
+- **Gate G** is what people who play games need. It stands beside the other three and doesn't move anything in them.
 - **Deferred** items have a reason and no spec.
 
 ## What the code shows is missing
@@ -67,6 +69,11 @@ from one.
 | Two files become one when their names aren't text; a dead thread's lock is never given on | `sys::text`; arm 273 in `sys::call`. Spec 75 |
 | Nothing knows of proxies or of networks that want a sign-in | No word of either in `system/` or, before spec 76, in `docs/` |
 | Pointer shapes, wallpaper and shortcuts are fixed | `SetCursor` in `winrun/gui.rs` does nothing; `wallpaper` in `desktop.rs`. Spec 72 |
+| **No game that needs a graphics card runs, and no game has been tried** | No `/dev/dri`, no GLX or DRI3 in the X11 server (`tree.rs`, request 98). `docs/STATUS.md` names none. Specs 83 to 86 |
+| Controllers don't exist, and the mouse stops at the edge of the screen | No `/dev/input`; `ps2::Event::Mouse` leads to event 2 only, a place. Spec 88 |
+| A program in front gets no more of the processor than one in the back, and waits end up to 1 ms late | `task::run_all`; `arch::idle`. Spec 90 |
+| Nothing says when a picture was shown; each is copied twice | `win_paint` and `Desk::paint` in `desktop.rs`. Spec 87 |
+| Steam's closed room can't be made | No arms for 155, 165, 166 and 272 in `sys::call`. Spec 89 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -117,6 +124,14 @@ Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app 
 Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
          gate 1, 47 ──► 68 whole systems             44, 63 ──► 76 company networks
          61 ──► 81 shared computers                  82 without its makers, stage 1   (alone)
+
+Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which games work   (each alone)
+         11 ──► 84 3D for programs ──┬─► 85 Intel ──► 86 AMD ◄── a card to try it on
+                37, 42 ──────────────┘
+         29 ──► 87 frames on time ──► 92 numbers, clips, streams ◄── 66
+         07, 10, 11, 12, 26, 46 ──► 89 Steam and Proton ◄── 84, 88, 90 (stage 3)
+         35, 88 ──► 91 the game page     40 ──► 93 saves and mods     44, 46, 88 ──► 95 playing from elsewhere
+         43, 86, 88, 91 ──► 96 handheld PCs
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -223,6 +238,30 @@ It also needs 14, 20 and 35.
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 47, 49, 50, 51, 52, 53, 60, 61, 63; 58, 59 for stage 4; 69, 74 for stage 5; 76 | medium | Classrooms, libraries, front desks |
 | 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 37, 52, 53, 55, 57 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
+### Gate G: people who play
+
+Beside the other gates, by the owner's decision of 2026-12-26: nothing above waits for it.
+
+| # | Spec | Needs first | Size | Why now |
+|---|---|---|---|---|
+| 83 | [Games that need no graphics card](specs/83-games-without-a-card.md) | none for stages 1 and 2; 10 for stage 3; 16 for stage 4; 88, 11, 56 | medium | **The first thing a player can try,** long before a real card works |
+| 84 | [3D for programs](specs/84-3d-for-programs.md) | 11; 42 for stage 2 on; 52 before a real card | very large | Everything with 3D stands on it. Stage 1 needs no card |
+| 85 | [3D on Intel graphics](specs/85-intel-3d.md) | 37, 42, 84; 52 | very large | The one card family there is a PC to try on |
+| 86 | [3D on AMD graphics](specs/86-amd-3d.md) | 85 | very large | What most PCs for games and handhelds have. Needs a card to be bought |
+| 87 | [Frames on time](specs/87-frames.md) | 29; 42, 84 for stage 3 on; 85 for stages 5 and 6 | large | 31 ms from program to desktop today; 16.7 is the most there may be |
+| 88 | [Controllers and the mouse in games](specs/88-controllers.md) | none for stages 1 to 3; 38 for stage 4; 45 for stage 5; 51 | medium | No controller, and no game where the mouse turns the head |
+| 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 07, 10, 11, 12, 26, 46; 02, 40, 45, 84, 88, 90 for stage 3 on; 08 for stage 6 | very large | That is where people's games are |
+| 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 to 3; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
+| 91 | [The game page, and playing from the sofa](specs/91-game-home.md) | 35, 88; 56, 89, 90, 93, 94 for stage 2 on; 43 for stage 4; 58 for stage 3 | large | Games lie between a calculator and a terminal |
+| 92 | [Numbers, clips, streams and talking](specs/92-overlay-clips-and-streams.md) | 66, 87; 45, 46, 51 for stage 3 on; 85 for stage 5 | large | People show each other what they play |
+| 93 | [Saves, mods and big game libraries](specs/93-saves-shaders-and-mods.md) | 40; 89 for stage 3; 54, 56, 91 for stages 4 and 5 | medium | No other system looks after saves |
+| 94 | [Which games work, and anti-cheat](specs/94-which-games-work.md) | none for stages 1 and 2; 89 for stage 3; 55, 56, 91 for stage 4 | medium | "Will my games work?" is the first question, and the answer usually comes too late |
+| 95 | [Playing from another computer](specs/95-playing-from-elsewhere.md) | 44, 46, 88; 45, 87 for stage 3; 84 for stage 4 | medium | The way out for games that can't work here |
+| 96 | [Handheld PCs for games](specs/96-handheld-pcs.md) | 43, 86, 88, 91; 38, 45, 53, 55, 65 | large | Where people already play on something that isn't Windows |
+
+In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
+then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
+
 Suggested order, if one agent works alone: stage 4 of 07 first, then 30, 19 and 27, and stage 1 of 37. 23, stage 1
 of 28 and stages 1 and 2 of 07 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
@@ -282,6 +321,10 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 | 75 | All stages; names first | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
+| 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
+| 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Shares `PLAY` and `Proc::family` with 90: whoever is second takes what is there |
+| 90 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
+| 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of
 75: it is small, and a file is lost without it. In order of weight: 75, stage 1 of 82
@@ -299,7 +342,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    `system/kernel/Cargo.toml` has no dependencies today. The network stack, the disk format and the
    drivers are AXIOM's own. Cryptography is not written here, because mistakes in it don't show. Only
    the libraries on spec 49's list may be used, each pinned to an exact version. The owner decided
-   this on 2026-12-26.
+   this on 2026-12-26. Decision 14 adds a second exception, for graphics cards.
 2. **Devices are polled, not interrupt-driven, at first.** The kernel runs with interrupts off
    except in `arch::idle`, and the tick already polls the keyboard a thousand times a second.
    Polling devices the same way needs no change to that rule. Spec 01 keeps device interrupts
@@ -342,8 +385,10 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA020` | `POINTER` | 72 |
    | `0xA021` | `TRY` | 73 |
    | `0xA022` | `FLOWS` | 74 |
+   | `0xA023` | `FRAMES` | 87 |
+   | `0xA024` | `PLAY` | 90 |
 
-   Take the next free number after `0xA022` for anything new and add it to this table.
+   Take the next free number after `0xA024` for anything new and add it to this table.
 
    Kinds of window event (the second value of what `WIN_EVENT` gives) are given out the same way:
 
@@ -359,6 +404,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | 10 | The window's scale changed (it moved to a sharper screen) | 42 |
    | 11 | Text from an input method | 59 |
    | 12 | An assistant asks to press or change a control | 58 |
+   | 13 | How far the mouse moved while a window holds the pointer, or that it was let go | 88 |
 
    And so are the bits of a page entry the processor leaves to the kernel: 9 "there is a page here"
    (built), 10 "never free this page here"
@@ -385,7 +431,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | AXIOM files | `df584374-097d-49c2-b799-cb68f3cea23f` |
    | AXIOM recovery | `924cc067-6f48-46d3-a673-1bec6efbb2c2` |
 
-10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61 and 67 to 81: `files`,
+10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61, 67 to 81, 88, 89, 92 and 95: `files`,
     `network`, `local-network`, `camera`, `microphone`, `screen`, `input`, `bluetooth`, `usb`,
     `printer`, `card`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`, `machines`. Spec 51
     says what each allows (`machines`: 68). A new one is added here first.
@@ -396,6 +442,27 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 12. **One real PC first**: the one named in spec 37. Every hardware spec has two sets of checks: a test
     in QEMU that runs with `cargo test`, and a list to go through by hand on that PC. Neither stands in
     for the other.
+13. **Windows games run through Steam and Proton, unchanged.** They are other people's Linux programs (decision 11), and so is Mesa,
+    which draws. AXIOM offers what they ask Linux for: `/dev/dri`, `/dev/input`, `/dev/ntsync`, mount rooms. `winrun` gets no DirectX; it
+    stays for small Windows programs, which run with it alone. Writing our own was turned down: Wine, DXVK and
+    VKD3D-Proton are many years of work by many people, and doing the same again would never catch up.
+14. **Graphics cards are the second exception to decision 1.** The owner decided this on 2026-12-26. For 3D and screens only, under
+    `system/kernel/src/drm/` and `system/kernel/src/screen/`: lists of registers and driver code may be taken over when their licence is MIT, BSD or Apache 2.0. Each
+    piece keeps its licence text and has a row in `system/kernel/src/drm/ORIGIN.md` with address and version. **Never code that is under the GPL
+    only,** and a file whose licence isn't clear isn't opened. A card's firmware may be used unchanged when its licence allows
+    passing it on; otherwise the person fetches it. `docs/specs/README.md` has the same exception.
+15. **A card may reach more than its driver's own pages, under these rules.** For every other device the rule in `AGENTS.md` stands.
+    - A buffer's pages belong to the driver and are mapped into the program. The card never gets pages that a program had first.
+    - Each program has page tables of its own in the card, so it reaches its own buffers only.
+    - A page goes back only when no program has it, the last work that names it is done, and the card has said it forgot the
+      address (84, `free_now`). If a card can't say so any more, the pages are lost until the next start, on purpose.
+    - Nothing is believed that is read from memory a program or the card can write.
+    - A card that hangs is reset, with the programs beside it going on. It never stops AXIOM.
+16. **AXIOM doesn't get round protection against cheating, and doesn't pretend to be another system for it.** Where a maker allows Proton, its Linux part runs
+    like any program. Where it doesn't, AXIOM says so by name and date (94), before somebody switches if it can. No one's kernel part is
+    ever loaded.
+17. **`/dev/input` has controllers only.** Keyboards and mice aren't there: a file with every key would be a way to read passwords. Only the family of
+    programs in front reads a controller, and making up a keyboard or mouse takes 51's `input` (88).
 
 ## Deferred, with reasons
 
@@ -405,17 +472,24 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | macOS and Android programs | The owner has excluded them for now |
 | .NET, Java | Each needs a whole runtime, far larger than a translator. Revisit after 06 and 08, when an existing runtime built for Linux could simply be run |
 | 16-bit Windows | Needs 16-bit protected mode inside a 64-bit kernel and a second Windows interface. Low use |
-| Graphics cards' 3D, DirectX | Spec 42 draws 3D with the processor. Each maker's 3D hardware is a project of its own; look again when gate 1 has passed |
+| DirectX of our own | Proton brings it as an ordinary program (decision 13) |
+| NVIDIA's cards | Newer ones need about 60 MB of closed firmware that runs a system of its own (**not confirmed**), and the part in Mesa that would use an open driver (`nvk`) is young. After 86. Until then the firmware's screen, 84's drawing by the processor, and 95 |
 | Phones, tablets and ARM laptops | One PC family first (decision 12) |
 | Dictation and voice commands | They need speech recognition, which is a large model made by others and hours of tuning for each language. When 45 and 66 have run, an existing Linux program can be tried by recipe. It must work without sending the voice anywhere |
-| Games with 3D | They need the graphics card (above) and Windows' DirectX. 68 doesn't help, because a guest gets no card either |
+| Games protected by a driver for Windows' kernel | Their makers' choice, not ours (decision 16). 94 says so, 95 is the way round, and 68 isn't one: such games refuse whole systems in a window too |
+| Virtual reality | Headsets need a screen of their own with exact beats, and few people have one. After 87 on a real card |
+| Lighting on keyboards, cards and fans | Every maker does it differently, mostly unpublished. An outside program can, through `usb` (51) |
+| A shop for games, friends, points | People have those where they bought their games. It would also mean knowing who plays what (promise 1) |
+| "Game boosters" | Closing programs and changing settings without a measured gain. 90 gives the gain and 87 the measure |
+| Making up pictures between a game's own | Games and drivers bring that themselves. Done by the system it adds delay and hides a low number |
+| AXIOM as the computer that others play from | After 86 and 92, with the program Sunshine (95) |
 | A cloud of AXIOM's own, for files, settings or reaching computers | It would hold people's lives, cost money each month and need someone awake at night. 54, 69 and 71 work without one |
 | Turning off with everything kept (hibernation) | Memory with its keys would lie on the disk, and each driver would have to start again in the state it was in. 43 saves and turns off when the battery is nearly empty |
 | Mobile modems in laptops | Each maker's differs, and a phone by cable or its hotspot does it (44) |
 | Several disks as one (RAID) | A laptop has one disk. Copies elsewhere (54) also help against theft and mistakes, which a second disk doesn't |
 | Writing NTFS | A mistake there loses somebody's Windows. Reading is in 55 and 60; exFAT carries files both ways |
 | Firmware of docks and other devices | Each maker has its own way, and a failed one can't be undone. 53 does the PC's own first |
-| Films decoded by the graphics chip | It comes with the chip's driver (42). The processor does it until then, at the cost of battery |
+| Films decoded by the graphics chip | It comes after the chip's driver (85); 92 makes films with it first. The processor does it until then, at the cost of battery |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
 

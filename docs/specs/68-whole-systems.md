@@ -24,7 +24,7 @@ with the default "not before gate 1 has passed", which stays.
 
 - Windows itself: the person brings their own copy and licence. AXIOM never fetches, includes or
   unlocks one.
-- Giving a graphics card to a guest; 3D in it. Moving a running system to another computer. Macs'
+- Giving a graphics card to a guest; 3D in it. 84 to 86 are for AXIOM's own programs. Games in a guest: 95 is the better way. Moving a running system to another computer. Macs'
   system.
 - A system inside a system inside AXIOM.
 

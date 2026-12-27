@@ -60,7 +60,7 @@ handles: a missing file, no network, no camera.
 | `local-network` | Computers and printers nearby can't be reached | `<app> wants to find devices on your network.` |
 | `camera`, `microphone` | None is there | `<app> wants to use the camera.` |
 | `screen` | A picture of the app's own windows only | `<app> wants to record your screen.` The person picks which window |
-| `input` | Keys only while its window is in front | `<app> wants to see everything you type.` In red |
+| `input` | Keys, and controllers (88), only while its window is in front; no made-up keyboard or mouse | `<app> wants to see everything you type.` In red |
 | `bluetooth`, `usb`, `printer` | None is there | `<app> wants to use <device>.` |
 | `card` (77) | None is there | `<app> wants to use your card to prove who you are.` |
 | `location` | Error | `<app> wants to know where you are.` |

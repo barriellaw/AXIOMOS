@@ -128,14 +128,14 @@ Anything else: 22. **This stage stands alone and should be built at once.**
 ### Rooms (`unshare`, `clone` flags)
 
 User (`0x10000000`), process numbers (`0x20000000`), network (`0x40000000`), and `chroot` inside a
-user room. Other kinds: 22. In a user room a program has all rights over that room and none
+user room. Mount rooms (`0x20000`): 89, stage 2. Other kinds: 22. In a user room a program has all rights over that room and none
 outside. Its map of users (`/proc/N/uid_map`) can be written once, with one line for the user who
 made it. A network room starts with nothing in it, not even a way to itself.
 
 ### Files these programs read
 
 `/sys/devices/system/cpu/{possible,present,online}`, `/sys/fs/cgroup` absent, `/sys/dev/char` and
-`/dev/dri` empty, `/etc/machine-id` made at first start and different for each install,
+`/dev/dri` empty until 84, `/etc/machine-id` made at first start and different for each install,
 `/etc/fonts` with AXIOM's own settings, `/usr/share/X11/xkb`, `/usr/share/zoneinfo`,
 `/etc/ssl/certs`. D-Bus: a session bus that `dbus-daemon` serves (it has run, see
 `docs/STATUS.md`).

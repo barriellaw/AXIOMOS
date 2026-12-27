@@ -217,11 +217,12 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
-`docs/ROADMAP.md` gives the full list of 82 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built, and
 of 07 (Linux programs with windows) the first two stages.
-The other 74 are not. Parts 37 to 82 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
+The other 88 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is

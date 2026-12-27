@@ -1,0 +1,188 @@
+# 84. 3D for programs
+
+**Status:** Not built.
+**Needs first:** 11 (part A); 42, stage 2 for stage 2 on; 52, stage 5 before a real card is used by anyone but its builder.
+**Needed by:** 85, 87, 89.
+
+## Why
+
+No game that draws in three dimensions can run. `/dev/dri` doesn't exist, the X11 server answers "no" to every
+extension but BIG-REQUESTS (`tree.rs`, request 98), and `sys::ioctl` knows terminals and sockets only. Decision 13 in
+`docs/ROADMAP.md` says that Steam, Proton and Mesa run as they are, so AXIOM has to offer what they already ask for.
+
+Traced on this PC on 2026-12-26 (Mesa 25.2.8, UHD 770):
+
+| Program | Asked the display for | Asked the kernel for |
+|---|---|---|
+| `glxgears`, drawn by the processor | GLX, MIT-SHM, XKEYBOARD, Generic Event | nothing on `/dev/dri`. `shmget`, `shmat`, `shmctl` |
+| `glxgears`, drawn by the card | GLX, DRI3, Present, XFIXES, XKEYBOARD | the server's open card file, 20 kinds of `ioctl`, `/sys/dev/char/226:1/device/` |
+| `vkcube`, by the processor | DRI3, Present, MIT-SHM, RANDR, SYNC, XFIXES | nothing on `/dev/dri` |
+| `vkcube`, by the card | DRI3, Present, RANDR, SYNC, XFIXES | `/dev/dri/renderD128` |
+
+## In scope
+
+- Mesa drawing with the processor, in a window, through today's X11 server.
+- `/dev/dri/renderD128` as Linux offers it: buffers, passing them to other programs, and fences.
+- The first card behind it: QEMU's virtio graphics card with 3D.
+- The X11 extensions 3D programs ask for.
+
+## Out of scope
+
+- Real cards: 85, 86. Showing a picture without copying it, full screen, pacing: 87.
+- `/dev/dri/card0`, which chooses screen modes. The desktop owns the screens (42). Whoever opens it gets error 2.
+- Cards for guests: 68. Films decoded by the card: 92.
+- DirectX. Proton's own parts turn it into Vulkan (89).
+
+## Design
+
+**Linux's interface, not one of ours.** Mesa has a driver for each card and each talks to the kernel in that card's own
+dialect behind `/dev/dri/renderD128`. Offering the same means Mesa, Steam's copy of Mesa and Proton run unchanged. An
+interface of AXIOM's own was turned down: someone would have to write and keep a Mesa driver for it, and the copy
+inside Steam's container would never have it.
+
+**The kernel moves buffers; the card's driver in userland thinks.** The kernel gives out memory, checks numbers, hands
+commands to the card, says when they are done, and cleans up. It doesn't read or judge what is drawn.
+
+**Memory follows decision 15.** A buffer's pages belong to the driver. The program maps the driver's pages; the driver
+never takes the program's. So the rule in `AGENTS.md` still holds for all other devices.
+
+**Fences are polled,** like all devices (decision 2): from `dev::poll`, once each turn of the main loop while the card is
+busy.
+
+## Where it goes
+
+| File | Change |
+|---|---|
+| `system/kernel/src/drm/mod.rs` | **new**. Card files, buffers, the common `ioctl`s |
+| `system/kernel/src/drm/table.rs` | **new**. Handles, limits, who still uses a buffer. No kernel types; tested on the host |
+| `system/kernel/src/drm/sync.rs` | **new**. Fences and sync objects. No kernel types; tested on the host |
+| `system/kernel/src/drm/virtio.rs` | **new**. The 3D commands of the card that 42 finds |
+| `system/kernel/src/dev.rs` | `drm::poll()` in `poll` |
+| `system/kernel/src/fs.rs` | `Dev::Render`; `What::{Card, Buffer, Fence}`; `/dev/dri`, and the lines under `/sys` below |
+| `system/kernel/src/mem.rs` | `Back::Buffer`: a mapping of a buffer's pages; `Space::fault` and `let_go` for it |
+| `system/kernel/src/sys.rs` | `mmap` and `ioctl` of the new kinds; `shmget`, `shmat`, `shmctl`, `shmdt` (29 to 31, 67) |
+| `system/userland/src/bin/xserver/gl.rs` | **new**. GLX, DRI3, Present, SYNC, MIT-SHM. No system calls |
+| `system/userland/src/bin/xserver/main.rs`, `tree.rs` | Open files that arrive with a request; the `Desktop` trait learns `map` and `trigger` |
+| `src/lib.rs` | `--3d` for `cargo run` |
+| `tests/card.rs` | **new**. `table.rs` and `sync.rs` under nonsense, without QEMU |
+
+## Contracts
+
+### Files
+
+- `/dev/dri/renderD128`: character device 226:128, mode 666, there only when a driver started. `/dev/dri/by-path` isn't
+  made.
+- Under `/sys/dev/char/226:128/device/`: `vendor`, `device`, `subsystem_vendor`, `subsystem_device`, `revision` (as
+  `0x1af4` and a new line), `uevent` with `DRIVER`, `PCI_ID`, `PCI_SLOT_NAME`, and `subsystem`, a link whose last part is
+  `pci`. The same folder under `/sys/devices/pci0000:00/<slot>/`, with `drm/renderD128`. Mesa read exactly these. They
+  tell of the graphics card only.
+
+### `ioctl`
+
+The number carries the size of what it points to. Take the smaller of that and the kernel's own size, fill the rest with
+zeros, and write back the same number of bytes. A size above 256: 22. An unknown number: 22. One that only `card0`
+answers: 13. All numbers and layouts are in `drm.h` and `virtgpu_drm.h` (MIT), in `/usr/include/drm/` on this PC.
+
+| Common | What it does here |
+|---|---|
+| `VERSION` 0x00 | Name `virtio_gpu`, 0.1.0. The name chooses Mesa's driver |
+| `GET_CAP` 0x0c | `PRIME` 3, `SYNCOBJ` 1, `SYNCOBJ_TIMELINE` 1, `TIMESTAMP_MONOTONIC` 1. Others: 0, answered as success |
+| `GEM_CLOSE` 0x09 | The program's name for the buffer goes; the buffer goes with its last user |
+| `PRIME` 0x2d, 0x2e | A buffer as an open file and back. The same buffer twice in one card file gives the same handle |
+| `SYNCOBJ` 0xbf to 0xc5, 0xca to 0xcd, 0xcf | Create, destroy, to and from a file, wait, reset, signal, and the timeline kinds |
+
+- `SYNCOBJ_WAIT` and `TIMELINE_WAIT` take a time on the monotonic clock, not a delay. Too late: 62. They wait with
+  `task::doze`, and a fence that is done clears `wake_at` of who waits for it.
+- A buffer's file answers `lseek` to its end with its size, `mmap`, and `DMA_BUF_IOCTL_SYNC` (`0x40086200`). Beginning
+  to read brings the picture back from the card first. A fence's file is ready to read when it is done; merging two is
+  `SYNC_IOC_MERGE`.
+
+### Buffers
+
+- Whole pages, filled with zeros before anyone sees them. At most 65,536 handles for each open card file, 1 GB for one
+  buffer. All buffers together: half the memory. `mem::tight` is asked first. Past any of them: 12, and never a stop.
+- **A buffer's pages go back only when all four are true:** no handle, no open file and no mapping is left; the last
+  fence that names it is done; the card has taken it out of its tables; and the card has said that it forgot the old
+  address. `table.rs` holds that rule in one function, `free_now`.
+- A mapping's entries carry `NOT_OURS` and leave through `let_go`. `fork` shares them. Making a mapping of a buffer
+  executable: 13.
+- `I915_GEM_USERPTR` and its like, which let a card reach a program's own memory, answer 19, for every card.
+
+### virtio
+
+- PCI number `0x1050`, features 3D (bit 0) and context (bit 4) when offered. The queue belongs to `screen/virtio.rs`
+  (42); 3D sends through it, and the desktop's own pictures go first.
+- `virtgpu` numbers 0x01 to 0x0b. `EXECBUFFER` copies the commands into a page of the driver's before sending, at most 1
+  MB; the program can't change them afterwards. At most 64 pieces of work wait for each program; the next one waits,
+  or gets 11 when the file says not to wait.
+- `GETPARAM`: 1 and 2 are true; 3 (`RESOURCE_BLOB`), 4 and 6 as the card offers; 7 the sets it lists; others 22.
+- A card that says nothing for 5 seconds while work waits: it is reset, every program's fences are done with an error,
+  and the log says which program's work it was. A second time within a minute: 3D is off until the next start:
+  `The graphics card stopped answering. Programs that draw in 3D need to be opened again.`
+
+### The X11 server
+
+- Requests may bring open files. `main.rs` reads with `recvmsg` and hands `tree.rs` numbers; `gl.rs` says when to close
+  them. At most 16 wait for one program. A file that no request claims is closed.
+- **DRI3 1.2:** `Open` gives a **new** opening of the card file, never the server's own: handles belong to an opening.
+  `PixmapFromBuffer(s)` with one plane and no special layout. `FenceFromFD`: a page of shared memory whose first number
+  is a futex; `trigger` writes 1 and wakes everyone.
+- **Present 1.2:** `Pixmap` waits for its fence, copies, then sends `CompleteNotify` and `IdleNotify`. Until 87 the beat is
+  60 a second by the clock, and `QueryCapabilities` answers 0.
+- **GLX 1.4, direct drawing only:** the requests that ask for versions, names and configurations, contexts, windows and
+  their attributes. `Render` and `RenderLarge`, which would make the server draw: `BadRequest`.
+- **MIT-SHM:** 16 million bytes at most for one picture. The server checks the size of the piece before each use, since the
+  program may have made it smaller.
+- Everything is charged to `Meter`. Each new request gets a line in `costs`.
+
+### Starting
+
+`cargo run -- --3d` adds the 3D card and QEMU's 3D window. QEMU without it: `This computer's QEMU has no 3D graphics card,
+so programs draw with the processor.` and AXIOM starts all the same.
+
+**On this PC it doesn't load:** QEMU 8.2.2 says `failed to open module ... undefined symbol: qemu_egl_display` for `virtio-vga-gl` and
+`virtio-gpu-gl-pci`. The missing name is in the module `ui-opengl`; stage 2 begins by finding out whether `-display gtk,gl=on` or
+`-display egl-headless` loads that first. The module there says `blobs and virgl are not compatible (yet)`, so Vulkan through
+Venus needs a newer QEMU. **Not confirmed:** 9.2 or later (docs.mesa3d.org, "Virtio-GPU Venus").
+
+## Stages
+
+1. **Mesa with the processor.** GLX and MIT-SHM in the server, the four shared memory calls, Mesa and its files by 11.
+   `glxgears`, then `vkcube` with lavapipe. This is what 42 had as its stage 6.
+2. **The card file and buffers:** `table.rs`, `sync.rs`, passing buffers between two programs. OpenGL through virgl,
+   by a program without a window that reads its picture back.
+3. **DRI3 and Present:** `glxgears` in a window, drawn by this PC's card.
+4. **Vulkan through Venus,** where QEMU offers it. `vkcube`.
+5. **A day of it:** three programs at once, one killed while it draws, for an hour, with no page lost.
+
+## Done when
+
+- `glmark2` and a named open-source 3D game draw the same picture in AXIOM as on this PC's Linux in QEMU with the same card.
+- `vkcube` runs with lavapipe on a computer without any card.
+- After 1,000 starts and kills of a program that draws, the count of free pages is what it was.
+
+## Tests
+
+- `three_d_by_the_processor`: a program from here draws one triangle with Mesa; pixels at three places.
+- `three_d_by_the_card`: the same with `--3d`. `SKIPPED: a 3D card in QEMU` where it doesn't load.
+- `tests/card.rs`: 100,000 random orders of create, share, map, submit, finish, close and reset against a simple model;
+  `free_now` is never true while the model says someone uses the buffer. Taking any of its four conditions out fails it.
+- `tests/xserver.rs`: each new request with every length wrong; files that nobody claims; a shared piece made smaller.
+- `attack`: each `ioctl` with a kernel address, with the size field at 0 and at its greatest; handles of another opening;
+  `mmap` past a buffer's end; a buffer's file closed while mapped and drawing; 65,537 handles; a wait that ends at `u64::MAX`.
+
+## Open questions
+
+- **MIT-SHM or not?** Default: yes, here. Both software drawers asked for it, and 46 left it to measuring.
+- **A list of allowed layouts (modifiers)?** Default: only the plain one until 85 needs more.
+- **What does a program get when AXIOM has no 3D at all?** Default: no `/dev/dri`. Mesa then draws with the processor by
+  itself.
+
+## Documents to write from
+
+- `drm.h`, `drm_mode.h`, `virtgpu_drm.h` (MIT). Linux's "DRM Userland Interfaces" and "Buffer Sharing and Synchronization",
+  docs.kernel.org.
+- Virtual I/O Device (VIRTIO) Version 1.2, section 5.7, with the 3D commands.
+- The protocol texts of DRI3, Present, SYNC, MIT-SHM and GLX, x.org. The numbers are in
+  the headers of the package `x11proto-dev` (MIT), which this PC doesn't have installed.
+- docs.mesa3d.org: "Environment Variables", "LLVMpipe", "VirGL", "Virtio-GPU Venus".

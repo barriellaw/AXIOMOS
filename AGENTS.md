@@ -3,7 +3,8 @@
 AXIOM is an operating system written from scratch in Rust: its own UEFI boot loader, its own
 x86-64 kernel, and translators that let it run programs made for Linux, Windows and DOS. It
 runs in QEMU only. The long-term goal is a main OS that anyone can trust and find easy, from
-beginners to large companies, and that runs programs made for any system. `docs/MAIN_OS.md` says
+beginners to large companies, and that runs programs made for any system. People who play games
+are one of the groups it is for (gate G). `docs/MAIN_OS.md` says
 what that takes.
 
 Git history up to `21f1d38` describes a different project (a Fedora-based, documentation-only
@@ -110,6 +111,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
+- Graphics cards follow decision 15 in `docs/ROADMAP.md` instead of the next rule. No other device does.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
@@ -184,7 +186,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 - Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
 - AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
-  after `0xA00A`: those up to `0xA022` are promised to specs. The same constant goes in
+  after `0xA00A`: those up to `0xA024` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
 - X11 request: `run` in `system/userland/src/bin/xserver/tree.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.

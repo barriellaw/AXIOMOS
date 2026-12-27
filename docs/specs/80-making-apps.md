@@ -6,10 +6,11 @@
 
 ## Why
 
-A system is used for its programs. AXIOM runs those made for others, and 35 gives its own authors a kit.
-But 35 leaves out "a kit in C or for programs written elsewhere", and 56 covers handing in an app that is
-finished. **Someone with an idea and a Linux laptop has no page that tells them how to begin, no way to see
-their app in AXIOM without learning to build AXIOM, and no list of what will still be there next year.**
+A system is used for its programs. AXIOM runs those made for others, and 35 gives its own authors a
+kit. But 35 leaves out "a kit in C or for programs written elsewhere", and 56 covers handing in an
+app that is finished. **Someone with an idea and a Linux laptop has no page that tells them how to
+begin, no way to see their app in AXIOM without learning to build AXIOM, and no list of what will
+still be there next year.**
 
 ## In scope
 
@@ -26,9 +27,9 @@ their app in AXIOM without learning to build AXIOM, and no list of what will sti
 
 ## Design
 
-**An ordinary Linux program is the first-class way.** It runs elsewhere too, its author knows how, and
-AXIOM needs no favours. Asking for a program written for AXIOM only would get few of them. What AXIOM adds
-(permissions, notices, the file box) is reached by the ways Linux programs already use.
+**An ordinary Linux program is the first-class way.** It runs elsewhere too, its author knows how,
+and AXIOM needs no favours. Asking for a program written for AXIOM only would get few of them. What
+AXIOM adds (permissions, notices, the file box) is reached by the ways Linux programs already use.
 
 **The kit is for small apps that want to look at home here.** It is Rust, and AXIOM's own apps are its
 test.
@@ -36,8 +37,10 @@ test.
 **Running it must not need AXIOM's source.** The author downloads one program and one image. The
 "workshop" (`src/`) already packs disks and starts QEMU, so the tool is that, with fewer words.
 
-**A list of promises that is short.** It says what to build on. 62 promises more, that what ran goes on running, but
-nobody can test what nobody has written down: what isn't on the list may break unnoticed, and is then mended as a flaw. A long list would tie AXIOM's hands; none would make every app a gamble.
+**A list of promises that is short.** It says what to build on. 62 promises more, that what ran goes
+on running, but nobody can test what nobody has written down: what isn't on the list may break
+unnoticed, and is then mended as a flaw. A long list would tie AXIOM's hands; none would make every
+app a gamble.
 
 ## Where it goes
 
@@ -68,25 +71,29 @@ nobody can test what nobody has written down: what isn't on the list may break u
 | `axiom-app pack` | What `apps/` wants: the packed file, its sum, the recipe with it filled in |
 
 - It fetches the newest `axiom.iso` once, checks its signature (49, purpose 1), and keeps it in
-  `~/.cache/axiom`. `--image FILE` for one's own. Until 53 signs releases: the sum on the website, and it
-  says so.
-- **How an app gets in without the store.** The image is signed and isn't changed. `axiom-app` makes a second, small disk
-  (FAT32) with the packed app, its recipe and `allow`, the answers of `--allow`.
-- **Developer mode** is on only if QEMU hands over `opt/org.getaxiomos/developer` (its `fw_cfg` device), which only whoever
-  starts the virtual computer can do. No disk, file or program can turn it on, and on a real PC it doesn't exist.
-  Then `apps` treats the recipe on that disk as if it were in the signed list, the app's number comes from the
-  **recipe's name** and not from the file's sum, so a new build keeps its home and its answers, and `allow` is read. The
-  taskbar shows `Developer mode`.
+  `~/.cache/axiom`. `--image FILE` for one's own. Until 53 signs releases: the sum on the website,
+  and it says so.
+- **How an app gets in without the store.** The image is signed and isn't changed. `axiom-app` makes
+  a second, small disk (FAT32) with the packed app, its recipe and `allow`, the answers of
+  `--allow`.
+- **Developer mode** is on only if QEMU hands over `opt/org.getaxiomos/developer` (its `fw_cfg`
+  device), which only whoever starts the virtual computer can do. No disk, file or program can turn
+  it on, and on a real PC it doesn't exist. Then `apps` treats the recipe on that disk as if it were
+  in the signed list, the app's number comes from the **recipe's name** and not from the file's sum,
+  so a new build keeps its home and its answers, and `allow` is read. The taskbar shows `Developer
+  mode`.
 - `run` keeps the app's files from one time to the next in `.axiom/` beside the source; `--fresh` starts
   without. It never touches `axiom-data.img`.
-- **As the person will have it:** a home of its own and no permissions, with 51's questions. So the author
-  sees them first. `--allow camera,files` answers them beforehand, and `test` doesn't have it.
-- Libraries an app needs and doesn't bring are named, not silently copied from this computer:
-  `Your app needs libfoo.so.3, which AXIOM doesn't have. Put it in the app, in lib/.` An app is started with
-  `LD_LIBRARY_PATH` on its own `lib/`. `glibc` and the X11 libraries come with AXIOM's image, one named version for
-  each release: today `build.rs` copies them from whatever computer builds it, so stage 3 pins them first.
-- Calls the app asked for and didn't get, and those that were told yes and did nothing, are listed at the
-  end (21). `Your app asked for 3 things AXIOM doesn't have. It may still work.`
+- **As the person will have it:** a home of its own and no permissions, with 51's questions. So the
+  author sees them first. `--allow camera,files` answers them beforehand, and `test` doesn't have
+  it.
+- Libraries an app needs and doesn't bring are named, not silently copied from this computer: `Your
+  app needs libfoo.so.3, which AXIOM doesn't have. Put it in the app, in lib/.` An app is started
+  with `LD_LIBRARY_PATH` on its own `lib/`. `glibc` and the X11 libraries come with AXIOM's image,
+  one named version for each release: today `build.rs` copies them from whatever computer builds it,
+  so stage 3 pins them first.
+- Calls the app asked for and didn't get, and those that were told yes and did nothing, are listed
+  at the end (21). `Your app asked for 3 things AXIOM doesn't have. It may still work.`
 - Needs `qemu-system-x86_64` and its firmware, and says how to get them on Debian, Fedora and Arch. On
   Windows and macOS: not yet.
 - Every message says what to do next.
@@ -103,8 +110,8 @@ nobody can test what nobody has written down: what isn't on the list may break u
 7. `test.expect`, if there is one.
 
 Answer 0 or 1, one line each, `ok` or what is wrong. The store runs the same command (56), **so what
-fails there fails here first.** 56 asks for more than a machine can say: licence, the maker's address, two people who
-have read it. The two that need eyes are marked `look:`.
+fails there fails here first.** 56 asks for more than a machine can say: licence, the maker's
+address, two people who have read it. The two that need eyes are marked `look:`.
 
 ### `docs/APP_PROMISES.md`
 
@@ -123,10 +130,10 @@ have read it. The two that need eyes are marked `look:`.
 
 ### The page
 
-`docs/MAKING_APPS.md`, in this order: a window in ten minutes; what a person sees of an app; asking for
-things; saving files; words (short, plain, 59's sentences); working for everyone (58); testing; handing it
-in; when it doesn't work. Each part ends with a command that shows it. No part supposes that another was
-read.
+`docs/MAKING_APPS.md`, in this order: a window in ten minutes; what a person sees of an app; asking
+for things; saving files; words (short, plain, 59's sentences); working for everyone (58); testing;
+handing it in; when it doesn't work. Each part ends with a command that shows it. No part supposes
+that another was read.
 
 ## Stages
 
@@ -135,8 +142,8 @@ read.
 3. **`APP_PROMISES.md` with its test.**
 4. **`test` and `pack`,** and the store using them.
 5. **The kit as a crate,** with its template.
-6. **Three people** who never worked on AXIOM make an app each, from the page alone. What they had to ask
-   goes into the page.
+6. **Three people** who never worked on AXIOM make an app each, from the page alone. What they had
+   to ask goes into the page.
 
 ## Done when
 
@@ -147,26 +154,27 @@ read.
 
 ## Tests
 
-- `the_page_is_true`: takes every command between ``` marks in `docs/MAKING_APPS.md`, runs them in an empty
-  folder in order, and looks for the lines the page shows.
+- `the_page_is_true`: takes every command between ``` marks in `docs/MAKING_APPS.md`, runs them in
+  an empty folder in order, and looks for the lines the page shows.
 - `every_promise_has_a_test`: names in `docs/APP_PROMISES.md` against the test files.
 - `each_template_starts`: `new`, `test`, for all three.
-- `tests/making_apps.rs`: a recipe with each line missing or wrong; an app that never opens a window, one
-  that doesn't close, one that writes outside its home. Each gives its own message.
+- `tests/making_apps.rs`: a recipe with each line missing or wrong; an app that never opens a
+  window, one that doesn't close, one that writes outside its home. Each gives its own message.
 - An image with a wrong signature isn't started.
-- `attack`: the second disk without developer mode: nothing is taken from it. A program that asks for `--again`'s
-  address with another word.
+- `attack`: the second disk without developer mode: nothing is taken from it. A program that asks
+  for `--again`'s address with another word.
 
 ## Open questions
 
 - Kits for other languages? Default: no. GTK, Qt and Electron already are, once 07 and 46 run them. Ask
   again if ten people ask for the same one.
-- Where does `axiom-app` come from? Default: a release on GitHub, and `cargo install` from the repository.
-  Publishing the kit on crates.io is the owner's decision; until then by address in `Cargo.toml`.
-- Which licence have the templates? Default: "do what you like" (0BSD), so that nobody's app carries ours.
-  AXIOM itself is Apache-2.0.
-- Making Windows programs for AXIOM? Default: no page of its own; one paragraph: make it for Windows, and
-  try it with `axiom-app run PROGRAM.exe`.
+- Where does `axiom-app` come from? Default: a release on GitHub, and `cargo install` from the
+  repository. Publishing the kit on crates.io is the owner's decision; until then by address in
+  `Cargo.toml`.
+- Which licence have the templates? Default: "do what you like" (0BSD), so that nobody's app carries
+  ours. AXIOM itself is Apache-2.0.
+- Making Windows programs for AXIOM? Default: no page of its own; one paragraph: make it for
+  Windows, and try it with `axiom-app run PROGRAM.exe`.
 
 ## Documents to write from
 

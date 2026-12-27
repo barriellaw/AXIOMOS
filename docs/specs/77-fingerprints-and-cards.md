@@ -19,8 +19,8 @@ leave out fingerprints, cards or both, and **none says where they went.**
 
 ## Out of scope
 
-- Faces: a camera that can't tell depth can be shown a photo, and which PCs have one that can isn't known
-  here. Voices.
+- Faces: a camera that can't tell depth can be shown a photo, and which PCs have one that can isn't
+  known here. Voices.
 - Readers that send a picture of the finger to the computer. See Design.
 - Security keys and passkeys: 67. A PIN with the computer's own chip: 50 and 52. Paying with a card,
   door cards, NFC.
@@ -38,15 +38,16 @@ relax.
 disk. Readers that hand over the picture are turned down: a stolen password is replaced in a minute, a
 stolen fingerprint never.
 
-**The reader's program is somebody else's, in a closed room.** Makers don't publish how their readers
-talk. The `libfprint` project has worked many out; it is under the LGPL. The library runs
-unchanged in a small program of its own, `finger-reader`, and none of its code goes into the rest of AXIOM. The project's
-own service, `fprintd`, was looked at and turned down: its answers carry no number that ties them to a question, and
-it has no way to list what the reader holds. It can reach one USB
-device and one socket. **Only a reader that is built in.** A USB stick can say it is a reader and that every finger is right. So AXIOM takes only one
-on a port that the PC's firmware (ACPI `_UPC`, `_PLD`) calls internal, and remembers port, maker and number when the first
-finger is learned; another one there later: password, and `The fingerprint reader isn't the one you set up.` Whoever
-opens the computer and puts in a false one isn't stopped by this.
+**The reader's program is somebody else's, in a closed room.** Makers don't publish how their
+readers talk. The `libfprint` project has worked many out; it is under the LGPL. The library runs
+unchanged in a small program of its own, `finger-reader`, and none of its code goes into the rest of
+AXIOM. The project's own service, `fprintd`, was looked at and turned down: its answers carry no
+number that ties them to a question, and it has no way to list what the reader holds. It can reach
+one USB device and one socket. **Only a reader that is built in.** A USB stick can say it is a
+reader and that every finger is right. So AXIOM takes only one on a port that the PC's firmware
+(ACPI `_UPC`, `_PLD`) calls internal, and remembers port, maker and number when the first finger is
+learned; another one there later: password, and `The fingerprint reader isn't the one you set up.`
+Whoever opens the computer and puts in a false one isn't stopped by this.
 
 **What this leaves:** if that program is taken over, it can say "the right finger"
 when there was none. So a finger unlocks a screen and says yes to 67, and nothing more.
@@ -81,65 +82,72 @@ all a password does.
 | Administrator (50's window), changing a password, showing one, the recovery key | No |
 | Starting a computer locked by 52 | No |
 
-- **Back to the password** after: a start; 5 fingers that weren't right, in a row; 48 hours without the
-  password; waking from hibernation, should it ever exist; 78's "I think something bad happened" was begun; a sleep that wiped the key (52); or when the person
-  wants it: **pressing the power key twice within a second, or `Lock without finger`** in the menu, locks and
-  turns fingers off until the next password. (Holding it isn't used: the PC reports a press, not its length, and
-  after 4 seconds cuts the power, 43.) In all these cases the screen is the same: no picture of a finger, and
-  `Use your password this time.` So it can't be seen that it was done on purpose.
+- **Back to the password** after: a start; 5 fingers that weren't right, in a row; 48 hours without
+  the password; waking from hibernation, should it ever exist; 78's "I think something bad happened"
+  was begun; a sleep that wiped the key (52); or when the person wants it: **pressing the power key
+  twice within a second, or `Lock without finger`** in the menu, locks and turns fingers off until
+  the next password. (Holding it isn't used: the PC reports a press, not its length, and after 4
+  seconds cuts the power, 43.) In all these cases the screen is the same: no picture of a finger,
+  and `Use your password this time.` So it can't be seen that it was done on purpose.
 - A finger that isn't right: `That didn't match. Try again, or type your password.` The field is always
   there; nobody has to press anything to get to it.
 - The lock shows a small picture of a finger only when one would work now.
 - Learning a finger needs the password first. At most 5 for each person, with names they choose. The
-  reader's memory is shared by all who use the computer: it holds a number for each, never a name. `libfprint` writes a user's name into what it stores if it is given one;
-  it is given the number. Read its header for the exact calls before stage 3.
+  reader's memory is shared by all who use the computer: it holds a number for each, never a name.
+  `libfprint` writes a user's name into what it stores if it is given one; it is given the number.
+  Read its header for the exact calls before stage 3.
 - `Delete` clears it in the reader and asks the reader for its list to see that it is gone. Removing an
   account (50), resetting (54) and erasing (61) do the same. If the reader doesn't answer:
   `The reader still holds <n> fingers. AXIOM couldn't delete them.`
-- **Two people:** a finger of another person of this computer unlocks nothing. It doesn't say whose it is.
+- **Two people:** a finger of another person of this computer unlocks nothing. It doesn't say whose
+  it is.
 - A match counts only if AXIOM asked for one within the last 30 seconds, by a number made at random for
   each question. An answer nobody asked for is noted in 74 as `trouble`.
-- Children (70): a parent may turn it off. In many countries a company may not ask for fingerprints; 61's
-  rule can forbid them or allow them, **never demand them.**
+- Children (70): a parent may turn it off. In many countries a company may not ask for fingerprints;
+  61's rule can forbid them or allow them, **never demand them.**
 - Settings shows: `Your fingerprints stay in the reader. AXIOM never sees them.` Only where the reader's
   kind is known to work that way. No such reader: the page says
   `The fingerprint reader in this computer can't be used yet: <why>.`
 
 ### `/dev/bus/usb/BUS/DEVICE`
 
-For programs that drive a device themselves. Only what `libusb` needs: read the descriptors, claim and
-release an interface, control, bulk and interrupt transfers (at most 1 MB each, 16 at a time, 16 MB in
-all), and take one back. An interface that one of the kernel's drivers has: 16. Keyboards and disks
-  can never be claimed: 13. Readers for fingers and cards: 13 for all but the two programs named above, whatever `usb` says. Pages for the device are the driver's own (`AGENTS.md`), so data is
+For programs that drive a device themselves. Only what `libusb` needs: read the descriptors, claim
+and release an interface, control, bulk and interrupt transfers (at most 1 MB each, 16 at a time, 16
+MB in all), and take one back. An interface that one of the kernel's drivers has: 16. Keyboards and
+disks can never be claimed: 13. Readers for fingers and cards: 13 for all but the two programs named
+above, whatever `usb` says. Pages for the device are the driver's own (`AGENTS.md`), so data is
 copied. The device is pulled out: every wait ends with 19. Error numbers and layouts as Linux's
 `usbdevfs`.
 
 ### Cards
 
-- Readers of USB class `0x0B` (CCID 1.1): power on, exchange, power off, card in and out. Cards that speak
-  T=1 and T=0. An answer of the card is at most 64 KB, put together from pieces.
-- Kind of card at first: **PIV** (NIST SP 800-73-5), which the US government's cards follow and which many
-  security keys can play. The slots, the PIN's rules and the answers are read from its part 1 and 2 when
-  building. Other countries' cards differ; one at a time, when someone brings one.
+- Readers of USB class `0x0B` (CCID 1.1): power on, exchange, power off, card in and out. Cards that
+  speak T=1 and T=0. An answer of the card is at most 64 KB, put together from pieces.
+- Kind of card at first: **PIV** (NIST SP 800-73-5), which the US government's cards follow and
+  which many security keys can play. The slots, the PIN's rules and the answers are read from its
+  part 1 and 2 when building. Other countries' cards differ; one at a time, when someone brings one.
 - **The PIN** is asked for by AXIOM's own window, never by a program, and goes to the reader and nowhere
   else. Before each try the card is asked how many are left. `2 tries left. After that the card locks
   itself, and only the people who gave it to you can help.` AXIOM never uses the last try by itself.
-- **Signing in:** the card's certificate must lead to a maker the company named (61), be in date, and not
-  be taken back (OCSP or a list; a server that can't be reached: the rule says whether that is a no;
-  default no after 7 days). Then 32 random bytes are signed by the card and checked. **Whose card it is:** the account's line in `/etc/accounts` holds the
-  SHA-256 of the card's public key, put there after the password when it is first used, or by a rule that names the
-  person as the certificate does. A valid card of a colleague opens nothing.
-- **The person's key** (52) is wrapped once more, for the card's own key for that purpose, beside the copies that 52
-  keeps for the password and for security keys. **Not the disk's key:** the kernel asks for that before Files is open,
-  when no program for cards runs. So a computer is started with the chip or a password, and then the card signs in. The password and the recovery key stay beside it
-  unless the company's rule says otherwise; the recovery key always stays.
+- **Signing in:** the card's certificate must lead to a maker the company named (61), be in date,
+  and not be taken back (OCSP or a list; a server that can't be reached: the rule says whether that
+  is a no; default no after 7 days). Then 32 random bytes are signed by the card and checked.
+  **Whose card it is:** the account's line in `/etc/accounts` holds the SHA-256 of the card's public
+  key, put there after the password when it is first used, or by a rule that names the person as the
+  certificate does. A valid card of a colleague opens nothing.
+- **The person's key** (52) is wrapped once more, for the card's own key for that purpose, beside
+  the copies that 52 keeps for the password and for security keys. **Not the disk's key:** the
+  kernel asks for that before Files is open, when no program for cards runs. So a computer is
+  started with the chip or a password, and then the card signs in. The password and the recovery key
+  stay beside it unless the company's rule says otherwise; the recovery key always stays.
 - **Card taken out:** lock, by default. A rule can say nothing or sign out.
-- **For programs:** a PKCS #11 library, `/usr/lib/axiom-pkcs11.so`, that asks `/axiom/cards` for the list
-  of certificates and for signatures. Brave and LibreOffice can load one. An app is asked about once
-  (51): `<app> wants to use your card to prove who you are.` Each signature on a document asks for the PIN
-  again if the card wants that.
-- The window for the PIN is the kernel's: `ACCOUNT` (`0xA014`, 50) op 6, only for `/axiom/cards`. To programs the library says
-  that the reader asks for the PIN itself (PKCS #11's "protected authentication path"), so none asks for it.
+- **For programs:** a PKCS #11 library, `/usr/lib/axiom-pkcs11.so`, that asks `/axiom/cards` for the
+  list of certificates and for signatures. Brave and LibreOffice can load one. An app is asked about
+  once (51): `<app> wants to use your card to prove who you are.` Each signature on a document asks
+  for the PIN again if the card wants that.
+- The window for the PIN is the kernel's: `ACCOUNT` (`0xA014`, 50) op 6, only for `/axiom/cards`. To
+  programs the library says that the reader asks for the PIN itself (PKCS #11's "protected
+  authentication path"), so none asks for it.
 - `cards` in the terminal lists readers, cards and certificates with their dates.
   `Your card stops working on <date>.` comes 30 days before.
 
@@ -158,18 +166,19 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 - On a named PC the owner unlocks 100 times with a finger, at least 95 at the first try; 20 fingers of
   others open nothing.
 - After the power key was pressed twice, the right finger opens nothing until the password.
-- A PIV card signs in, opens a page that asks for a certificate, and signs a PDF that another system calls
-  valid.
+- A PIV card signs in, opens a page that asks for a certificate, and signs a PDF that another system
+  calls valid.
 
 ## Tests
 
-- `a_finger_only_unlocks`: a pretend service that always says yes. After a start, for an administrator and
-  after five misses it gets nothing.
+- `a_finger_only_unlocks`: a pretend service that always says yes. After a start, for an
+  administrator and after five misses it gets nothing.
 - `tests/cards.rs`: a card made of code: right PIN, wrong PIN, one try left, answers in pieces, a card
   pulled out in the middle, lengths that lie. Then `vsmartcard` or a real key through QEMU, `SKIPPED` if
   missing.
-- `attack`: `/dev/bus/usb` with kernel addresses, sizes that wrap, a transfer taken back twice, claiming
-  the keyboard; the finger service's socket from another program; a USB device that plays a reader; a valid card of somebody else.
+- `attack`: `/dev/bus/usb` with kernel addresses, sizes that wrap, a transfer taken back twice,
+  claiming the keyboard; the finger service's socket from another program; a USB device that plays a
+  reader; a valid card of somebody else.
 - On the reference PC, by hand: 20 locks and unlocks, sleep between them, a wet finger. Not run yet.
 
 ## Open questions
@@ -177,8 +186,8 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 - Which reader has the T14 Gen 2, and does it compare on its chip? Default: treat it as not usable until
   stage 2 has looked. The project's list of supported readers names over thirty by Synaptics (`06cb:`),
   read on 2026-12-26; which of them is in this PC, and how it compares: **not confirmed**.
-- May AXIOM ship the LGPL service? Default: yes, as an app with its source beside it (62). Let the lawyer
-  of 62 look at it with the rest.
+- May AXIOM ship the LGPL service? Default: yes, as an app with its source beside it (62). Let the
+  lawyer of 62 look at it with the rest.
 - A USB reader for desktop PCs? Default: no. AXIOM can't tell a real one from one that always says yes.
 - Is 48 hours right? Default: yes; it is short enough that nobody forgets their password.
 

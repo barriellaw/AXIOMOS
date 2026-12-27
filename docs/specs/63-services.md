@@ -109,11 +109,11 @@ files = 256
   so. Nothing within 30 seconds counts as an end: it is stopped and `again` decides. Services that
   name it in `after` start when it is ready, or when it is given up, with a line in their logs.
 - **Starting:** file 0 is `/dev/null`, 1 and 2 a pipe to the watcher, which puts the time in front
-  of each line and writes the log. The folder is `/`; its own session; no terminal; signals at
-  their defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH`, `HOME`, `USER`, the lines of `/run/axiom/proxy.env` if there is one (76), and for
-  `person` also `XDG_RUNTIME_DIR=/run/user/<number>`. The watcher makes that folder (mode 700, that
-  person's) before the first of them starts and empties it after sign-out. **49, 45 and 71 mean
-  this folder.**
+  of each line and writes the log. The folder is `/`; its own session; no terminal; signals at their
+  defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH`, `HOME`, `USER`, the lines of
+  `/run/axiom/proxy.env` if there is one (76), and for `person` also
+  `XDG_RUNTIME_DIR=/run/user/<number>`. The watcher makes that folder (mode 700, that person's)
+  before the first of them starts and empties it after sign-out. **49, 45 and 71 mean this folder.**
 - **Before 50** there is one person, number 0, signed in from start, and every service runs as 0
   whatever `as` says. `services` then has a line on top:
   `Everything here runs as the administrator until AXIOM has accounts.` The person's folder is read

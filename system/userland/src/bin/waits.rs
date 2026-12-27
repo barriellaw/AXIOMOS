@@ -205,6 +205,31 @@ fn sleeping() {
     println!("two threads waited and used next to no processor time: {}", used < 2_000_000);
     if long.is_some() { println!("{used} ns"); }
 }
+/// One call that changes a number, wakes whoever waits for one address and, if the old number was right, for another.
+fn wake_two() {
+    let code = |op: u32, with: i32, cmp: u32, than: i32| op << 28 | cmp << 24 | (with as u32 & 0xFFF) << 12 | than as u32 & 0xFFF;
+    let (first, second) = (AtomicU32::new(0), AtomicU32::new(0));
+    let both = |c: u32| call!(202, first.as_ptr(), 5 | 128, 1, 1, second.as_ptr(), c);
+    // Bit 3 of the operation makes the number a bit's place.
+    for (name, op, with) in [("set", 0, 7), ("set below 0", 0, -2), ("add", 1, 5), ("add below 0", 1, -20), ("or", 2, 0x15), ("and not", 3, 6), ("xor", 4, 0xFF), ("set a bit", 8, 5), ("or a bit", 10, 31), ("a bit too far", 8, 33), ("a bit much too far", 9, -1)] {
+        second.store(10, SeqCst);
+        println!("wake two, {name}: {} {:x}", both(code(op, with, 0, 0)), second.load(SeqCst));
+    }
+    for (op, cmp) in [(5, 0), (7, 0), (0, 6), (0, 15)] { println!("wake two, nonsense {op} {cmp}: {}", both(code(op, 1, cmp, 0))); }
+    println!("wake two, crooked: {}", call!(202, first.as_ptr(), 5 | 128, 1, 1, second.as_ptr() as u64 + 1, 0));
+    // Equal, not, less, at most, more, at least: against a number below, the same and above. All wait at once.
+    let tries: Vec<(u32, i32)> = (0..6).flat_map(|c| [-3, -2, -1].map(|n| (c, n))).collect();
+    let spots: Vec<[AtomicU32; 2]> = tries.iter().map(|_| [AtomicU32::new(0), AtomicU32::new(-2i32 as u32)]).collect();
+    thread::scope(|s| {
+        for p in spots.iter().flatten() { let was = p.load(SeqCst); thread::Builder::new().stack_size(1 << 16).spawn_scoped(s, move || call!(202, p.as_ptr(), 128, was, 0, 0, 0)).unwrap(); }
+        thread::sleep(Duration::from_millis(300));
+        for ((c, n), [a, b]) in tries.iter().zip(&spots) {
+            let r = call!(202, a.as_ptr(), 5 | 128, 9, 9, b.as_ptr(), code(1, 1, *c, *n));
+            println!("wake two, -2 against {n} by {c}: {r}, then {}", b.load(SeqCst) as i32);
+            call!(202, b.as_ptr(), 1 | 128, 9, 0, 0, 0);
+        }
+    });
+}
 fn main() {
     edges();
     lists();
@@ -214,4 +239,5 @@ fn main() {
     signals();
     alarms();
     sleeping();
+    wake_two();
 }

@@ -534,7 +534,7 @@ pub fn futex_wake(a: u64, n: u32) -> u64 {
     for t in task::tasks().iter() { if k < n && t.futex.get() == a && (a & EVERYONE != 0 || Rc::ptr_eq(&t.space(), &me)) { t.futex.set(0); t.wake_at.set(0); k += 1; } }
     k as u64
 }
-fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
+fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
     if a >= mem::USER_TOP { return Err(14); }
     match op & 0x7F {
         0 | 9 => {
@@ -556,6 +556,18 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64) -> Res {
         3 | 4 => { // wake some, wake the rest too: allowed, they just check again
             let _ = a2;
             Ok(futex_wake(a, u32::MAX))
+        }
+        5 => { // change the second number, wake for the first and, if the second was right before, for the second too
+            if a2 % 4 != 0 { return Err(22); }
+            let old: u32 = get(a2)?;
+            // Two signed numbers of 12 bits. The first may name a bit instead, and any number may come there.
+            let (with, than) = ((how << 8) as i32 >> 20, (how << 20) as i32 >> 20);
+            let with = if how >> 31 != 0 { 1u32 << (with & 31) } else { with as u32 };
+            let new = match how >> 28 & 7 { 0 => with, 1 => old.wrapping_add(with), 2 => old | with, 3 => old & !with, 4 => old ^ with, _ => return Err(38) };
+            put(a2, new)?;
+            let was = old as i32;
+            let right = match how >> 24 & 15 { 0 => was == than, 1 => was != than, 2 => was < than, 3 => was <= than, 4 => was > than, 5 => was >= than, _ => return Err(38) };
+            Ok(futex_wake(a, v) + if right { futex_wake(a2, ts as u32) } else { 0 })
         }
         _ => Err(38),
     }
@@ -1027,7 +1039,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             }
             0
         }
-        202 => futex(a[0], a[1], a[2] as u32, a[3], a[4])?,
+        202 => futex(a[0], a[1], a[2] as u32, a[3], a[4], a[5] as u32)?,
         204 => { if a[1] < 8 { return Err(22); } put(a[2], 1u64)?; 8 }
         218 => { t.clear_tid.set(a[0]); t.tid as u64 }
         // Flags these don't know are refused; 0o2004000 is "don't wait" and "close on exec".

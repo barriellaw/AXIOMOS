@@ -1,12 +1,12 @@
 //! Recognising a program and starting it.
 //!
-//! Linux programs are loaded directly. Windows and DOS programs are handed to their
-//! translator (`/axiom/winrun`, `/axiom/dosrun`), itself an ordinary program.
+//! Linux programs are loaded directly. Windows and DOS programs and packages are handed to their
+//! translator (`/axiom/winrun`, `/axiom/dosrun`, `/axiom/unpack`), itself an ordinary program.
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use crate::{arch::{Frame, UCS, UDS}, fs::{self, NodeRef}, mem::{self, Back, R, Space, W, X}, task};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Other, Document }
+pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document }
 pub struct About { pub family: Family, pub label: String, pub gui: bool, pub problem: Option<String> }
 
 fn u16at(b: &[u8], o: usize) -> u32 { b.get(o..o + 2).map_or(0, |s| u16::from_le_bytes([s[0], s[1]]) as u32) }
@@ -61,7 +61,7 @@ pub fn identify(name: &str, b: &[u8]) -> About {
         return no(Family::Document, "Zip archive", "This is a bundle of files, not a program. The unzip command in the Terminal can open it.");
     }
     if ext == "dmg" { return no(Family::Mac, "macOS disk image", "macOS programs are planned for a later version of AXIOM."); }
-    if b.starts_with(b"!<arch>\ndebian") { return no(Family::Linux, "Linux installer package (.deb)", "AXIOM can't open installer packages yet. The program inside may still work on its own."); }
+    if b.starts_with(b"!<arch>\ndebian") { return ok(Family::Package, "Linux package (.deb)"); }
     if b.starts_with(b"#!") {
         let line = b[2..].split(|c| *c == b'\n').next().unwrap_or(&[]);
         let line = String::from_utf8_lossy(line);
@@ -138,8 +138,8 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
         if hops > 5 { return Err(oops(40)); }
         match about.family {
             Family::Linux => { let e = node.with(Elf::parse).map_err(oops)?; break (node, real, e); }
-            Family::Windows | Family::Dos => {
-                let run = if about.family == Family::Dos { "/axiom/dosrun" } else { "/axiom/winrun" };
+            Family::Windows | Family::Dos | Family::Package => {
+                let run = match about.family { Family::Dos => "/axiom/dosrun", Family::Package => "/axiom/unpack", _ => "/axiom/winrun" };
                 if argv.is_empty() { argv.push(Vec::new()); }
                 argv[0] = path.clone().into_bytes();
                 argv.insert(0, run.as_bytes().to_vec());

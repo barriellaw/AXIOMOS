@@ -20,6 +20,7 @@ pub const LOCALS: &str = env!("AXIOM_LOCALS");
 pub const NETS: &str = env!("AXIOM_NETS");
 /// The program that behaves badly on purpose, for the tests of the desktop.
 pub const STUCK: &str = env!("AXIOM_STUCK");
+pub const UNPACK: &str = env!("AXIOM_UNPACK");
 /// A small X11 program, for the tests of windows of Linux programs.
 pub const HELLO_X: &str = env!("AXIOM_HELLO_X");
 /// AXIOM's letters of one width, which its X11 server draws with.

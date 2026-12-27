@@ -252,3 +252,55 @@ fn missing(name: &str, text: &str) {
     let all: Found = fs::read_dir(&dir).unwrap().flatten().filter_map(|f| fs::read_to_string(f.path()).ok()).flat_map(|t| t.lines().filter_map(|l| l.split('\t').map(String::from).collect::<Vec<_>>().try_into().ok()).collect::<Vec<_>>()).collect();
     fs::write(dir.with_extension("txt"), report(&all)).unwrap();
 }
+
+// ---- Packages made here, without any tool, so that they can also be made wrong ----
+
+/// Kind as `tar` writes it, name, mode, where a link leads, contents.
+pub type Piece<'a> = (u8, &'a str, u32, &'a str, &'a [u8]);
+pub fn tar_of(all: &[Piece]) -> Vec<u8> {
+    let mut t = vec![];
+    for (kind, name, mode, to, data) in all {
+        let mut h = [0u8; 512];
+        let mut put = |at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
+        (put(0, name.as_bytes()), put(100, format!("{mode:07o}").as_bytes()), put(124, format!("{:011o}", data.len()).as_bytes()), put(136, b"07346545000"), put(148, b"        "), put(156, &[*kind]), put(157, to.as_bytes()), put(257, b"ustar  "));
+        let sum: u32 = h.iter().map(|b| *b as u32).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        t.extend(h);
+        t.extend(*data);
+        t.resize(t.len().next_multiple_of(512), 0);
+    }
+    t.resize(t.len() + 1024, 0);
+    t
+}
+/// gzip that packs nothing.
+pub fn gz(b: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255];
+    let n = b.len().div_ceil(65535).max(1);
+    for i in 0..n { let c = &b[i * 65535..b.len().min((i + 1) * 65535)]; out.push((i + 1 == n) as u8); out.extend((c.len() as u16).to_le_bytes()); out.extend((!(c.len() as u16)).to_le_bytes()); out.extend(c); }
+    let crc = !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+    out.extend(crc.to_le_bytes());
+    out.extend((b.len() as u32).to_le_bytes());
+    out
+}
+/// `n` zeros packed as small as gzip can.
+pub fn bomb(n: usize) -> Vec<u8> {
+    let mut out = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255];
+    let (mut hold, mut have) = (0u64, 0);
+    // The last block, with the usual codes: a zero (00110000), then over and over "the last byte 258 times" (11000101, 00000).
+    let mut put = |v: u64, bits: u32| { hold |= v << have; have += bits; while have >= 8 { out.push(hold as u8); hold >>= 8; have -= 8; } };
+    (put(0b011, 3), put(0b00001100, 8));
+    for _ in 0..n / 258 { put(0b10100011, 13); }
+    put(0, 14);
+    out.extend([0; 8]);
+    out
+}
+pub fn deb_of(control: &str, data: &[u8], ending: &str) -> Vec<u8> {
+    let mut d = b"!<arch>\n".to_vec();
+    for (name, b) in [("debian-binary", b"2.0\n".to_vec()), ("control.tar.gz", gz(&tar_of(&[(b'0', "./control", 0o644, "", control.as_bytes())]))), (&format!("data.tar{ending}"), data.to_vec())] {
+        d.extend(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 100644, b.len()).bytes());
+        d.extend(&b);
+        if b.len() % 2 == 1 { d.push(b'\n'); }
+    }
+    d
+}
+pub fn deb(name: &str, version: &str, all: &[Piece]) -> Vec<u8> { deb_of(&format!("Package: {name}\nVersion: {version}\nArchitecture: amd64\nDepends: libc6 (>= 2.35), libone | libtwo\n"), &gz(&tar_of(all)), ".gz") }

@@ -1289,6 +1289,138 @@ fn save_disk(name: &str, kb: u64) -> std::path::PathBuf {
     axiom_host::new_save(&p, kb * 1024).unwrap();
     p
 }
+/// Files for AXIOM's disk that exist only in this test.
+fn with_files(name: &str, script: &str, files: &[(&str, &[u8])], data: Option<&Path>) -> String {
+    let here: Vec<_> = files.iter().enumerate().map(|(i, f)| { let p = temp(&format!("{name}-{i}")); fs::write(&p, f.1).unwrap(); p }).collect();
+    let t = inside_with(name, script, &files.iter().zip(&here).map(|(f, p)| (f.0, p.as_path())).collect::<Vec<_>>(), data);
+    for p in here { let _ = fs::remove_file(p); }
+    t
+}
+/// What a script printed between two of its lines.
+fn part<'a>(t: &'a str, from: &str, to: &str) -> &'a str { t.split_once(&format!("\n{from}\n")).unwrap_or_else(|| panic!("no {from} in\n{t}")).1.split_once(&format!("{to}\n")).unwrap_or_else(|| panic!("no {to} in\n{t}")).0 }
+#[test]
+fn packages_are_opened_and_taken_out() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("deb", 32 << 10);
+    let hello = fs::read(Path::new(axiom_host::SYSTEM).join("programs/hello-linux")).unwrap();
+    let one = |v: &str| deb("hello-package", v, &[(b'5', "./", 0o755, "", b""), (b'5', "./usr/", 0o755, "", b""), (b'5', "./usr/share/hello/", 0o755, "", b""), (b'0', "./usr/share/hello/note", 0o644, "", b"note\n"), (b'0', "./usr/share/hello/other", 0o644, "", b"other\n"),
+        (b'0', "./usr/bin/hello-package", 0o4755, "", &hello), (b'2', "./usr/bin/hello-again", 0o777, "hello-package", b""), (b'1', "./usr/share/hello/twin", 0o644, "./usr/share/hello/note", b""), (b'0', "./etc/mine", 0o644, "", b"theirs\n")]);
+    let (first, second) = (one("1.0"), one("2.0"));
+    let two = deb("two", "1", &[(b'0', "usr/local/bin/two-a", 0o755, "", b"#!/bin/sh\necho two-a runs\n"), (b'0', "usr/games/two-b", 0o755, "", b"#!/bin/sh\n"), (b'0', "opt/My App/run", 0o755, "", b"#!/bin/sh\n"), (b'0', "usr/share/applications/two.desktop", 0o644, "", b"[Desktop Entry]\nExec=\"/opt/My App/run\" %U\n"), (b'0', "usr/share/applications/a.desktop", 0o644, "", b"[Desktop Entry]\nExec=two-a\n"), (b'0', "etc/mine", 0o644, "", b"two's\n")]);
+    // Of several programs, the one that its .desktop files name is the one a person wants. The endless one is only a trap.
+    let menu = deb("menu", "1", &[(b'0', "usr/bin/menu-help", 0o755, "", b"#!/bin/sh\necho help runs\n"), (b'0', "usr/bin/menu-main", 0o755, "", b"#!/bin/sh\necho main runs $1\n"), (b'0', "usr/share/applications/menu.desktop", 0o644, "", b"[Desktop Entry]\nExec=menu-main %U\n"), (b'2', "usr/share/applications/endless.desktop", 0o777, "/dev/zero", b"")]);
+    let none = deb("none", "1", &[(b'0', "usr/share/none/x", 0o755, "", b"x")]);
+    // A start of AXIOM that ended halfway through placing.
+    let half = b"axiom package 1\tunfinished\nname\tnone\t1\nd\t/usr/share/none\nf\t/usr/share/none/x\t1\t8cdc1683\nf\t/usr/share/none/y\t1\t8cdc1683\n";
+    let files: &[(&str, &[u8])] = &[("/programs/h.deb", &first), ("/programs/h2.deb", &second), ("/programs/two.deb", &two), ("/programs/none.deb", &none), ("/programs/menu.deb", &menu), ("/etc/mine", b"mine\n"), ("/var/lib/axiom/packages/none.files", half), ("/usr/share/none/x", b"x")];
+    let t = with_files("deb1", "echo A\n/programs/h.deb\necho code $?\necho B\nhello-package\necho C\n/programs/h.deb\necho D\n/programs/h2.deb\necho code $?\necho E\n/programs/two.deb\ntwo-a\necho F\n/programs/none.deb\necho G\nunpack --installed\nbusybox stat -c '%a %Y %n' /usr/bin/hello-package /usr/share/hello/note\nls -l /usr/bin/hello-again\ncat /etc/mine\necho H\n/programs/menu.deb first\nunpack --remove menu\necho I\n", files, Some(&data));
+    let a = part(&t, "A", "B");
+    has(a, &["hello-package 1.0: 5 files added.\n1 was already here and was left alone.\nTo take it out again: unpack --remove hello-package\nIt may also need: libc6, libone or libtwo.\n", "Hello from a Linux program!", "code 0"]);
+    has(part(&t, "B", "C"), &["Hello from a Linux program!"]);
+    let c = part(&t, "C", "D");
+    assert!(c.contains("Hello from a Linux program!") && !c.contains("files added"), "{c}");
+    assert_eq!(part(&t, "D", "E"), "hello-package 1.0 is already here. To take it out first: unpack --remove hello-package\ncode 1\n");
+    has(part(&t, "E", "F"), &["It brought these programs: two-a, two-b, /opt/My App/run. Run one by typing its name.\n", "two-a runs\n"]);
+    has(part(&t, "H", "I"), &["menu 1: 4 files added.\n", "main runs first\n"]);
+    has(part(&t, "F", "G"), &["none 1: 1 file added.\n", "It brought no programs, only files other programs use.\n"]);
+    has(part(&t, "G", "H"), &["hello-package 1.0\nnone 1\ntwo 1\n", "755 1000000000 /usr/bin/hello-package\n644 1000000000 /usr/share/hello/note\n", "-> hello-package", "mine\n"]);
+    // It is still there after turning off. Of what was changed, only the length is the same.
+    let look = "busybox find /usr/share/hello /usr/bin/hello-package /usr/bin/hello-again /usr/local /usr/games /opt /etc/mine /var/lib/axiom/packages\n";
+    let t = with_files("deb2", &format!("echo A\nhello-package\necho B\necho MINE > /usr/share/hello/note\nunpack --remove hello-package\necho C\nunpack --remove two\nunpack --remove two\necho code $?\necho D\n{look}cat /etc/mine\necho E\n/programs/h2.deb\necho F\n"), files, Some(&data));
+    has(part(&t, "A", "B"), &["Hello from a Linux program!"]);
+    // The twin is a file of its own after turning off, so it is unchanged.
+    assert_eq!(part(&t, "B", "C"), "hello-package: 4 files removed.\n1 was changed since and was left.\n");
+    assert_eq!(part(&t, "C", "D"), "two: 5 files removed.\nThere's no package called two here.\ncode 1\n");
+    let d = part(&t, "D", "E");
+    has(d, &["/usr/share/hello/note\n", "/etc/mine\n", "/var/lib/axiom/packages/none.files\n", "\nmine\n"]);
+    for gone in ["/other", "/twin", "/usr/bin/hello", "two", "My App", "hello-package.files"] { assert!(!d.lines().any(|l| l.starts_with('/') && l.contains(gone)), "{gone} is still there\n{d}"); }
+    has(part(&t, "E", "F"), &["hello-package 2.0: 4 files added.\n2 were already here", "Hello from a Linux program!"]);
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn a_harmful_package_does_nothing() {
+    if !ready() || !tools() { return; }
+    let good: Piece = (b'0', "usr/bin/good", 0o755, "", b"#!/bin/sh\necho it ran\n");
+    let bad = |all: &[Piece]| deb("bad", "1", &[&[good], all].concat());
+    let outside = "isn't safe to unpack: it tries to write outside its own folders.";
+    let all: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("up", bad(&[(b'0', "../../axiom/kernel.elf", 0o644, "", b"x")]), outside),
+        ("link", bad(&[(b'2', "x", 0o777, "/etc", b""), (b'0', "x/passwd", 0o644, "", b"x")]), outside),
+        ("link-after", bad(&[(b'0', "x/passwd", 0o644, "", b"x"), (b'2', "x", 0o777, "/etc", b"")]), outside),
+        ("link-folder", bad(&[(b'2', "x", 0o777, "/etc", b""), (b'5', "x", 0o755, "", b""), (b'0', "x/new", 0o644, "", b"x")]), outside),
+        ("hard", bad(&[(b'1', "usr/share/mine", 0o644, "/etc/passwd", b"")]), outside),
+        ("hard-self", bad(&[(b'1', "usr/share/mine", 0o644, "usr/share/mine", b"")]), outside),
+        ("own", bad(&[(b'0', "axiom/new", 0o644, "", b"x")]), outside),
+        ("folder", bad(&[(b'5', "axiom/new", 0o755, "", b"")]), outside),
+        ("record", bad(&[(b'0', "var/lib/axiom/packages/other.files", 0o644, "", b"x")]), outside),
+        ("line", bad(&[(b'0', "usr/a\nf\t/etc/passwd", 0o644, "", b"x")]), "isn't safe to unpack: it has a name that can't be shown."),
+        ("target", bad(&[(b'2', "usr/a", 0o777, "b\nf\t/etc/passwd", b"")]), "isn't safe to unpack: it has a name that can't be shown."),
+        ("device", bad(&[(b'3', "usr/a", 0o666, "", b"")]), "isn't safe to unpack: it holds something that isn't a file, a folder or a link."),
+        ("name", deb("../../x", "1", &[good]), "isn't safe to unpack: it doesn't have a proper name."),
+        ("arm", deb_of("Package: bad\nVersion: 1\nArchitecture: arm64\n", &gz(&tar_of(&[good])), ".gz"), "was made for a different kind of processor (arm64)."),
+        ("size", { let mut t = tar_of(&[good]); t.truncate(520); deb_of("Package: bad\nVersion: 1\nArchitecture: all\n", &gz(&t), ".gz") }, "is damaged: it ends too early."),
+        ("bomb", deb_of("Package: bad\nVersion: 1\nArchitecture: all\n", &bomb(1 << 30), ".gz"), "and the save disk has room for 11 MB. Nothing was added."),
+        ("lie", deb_of("Package: bad\nVersion: 1\nArchitecture: all\nInstalled-Size: 999999\n", &gz(&tar_of(&[good])), ".gz"), "needs 977 MB, and the save disk has room for 11 MB. Nothing was added."),
+        ("cut", { let mut d = bad(&[]); d.truncate(d.len() - 100); d }, "is damaged: it ends too early."),
+        ("twice", bad(&[(b'0', "usr/a", 0o644, "", b"x"), (b'0', "./usr/a", 0o644, "", b"y")]), "is damaged: two things in it have the same name."),
+        ("both", bad(&[(b'0', "usr/a", 0o644, "", b"x"), (b'0', "usr/a/b", 0o644, "", b"y")]), "is damaged: two things in it have the same name."),
+        ("folders", { let n: Vec<String> = (0..5000).map(|i| format!("{i}/{}x", "a/".repeat(46))).collect(); bad(&n.iter().map(|n| (b'0', &n[..], 0o644, "", &b""[..])).collect::<Vec<_>>()) }, "isn't safe to unpack: it holds more files and folders than AXIOM can keep track of."),
+        ("odd", deb_of("Package: bad\nVersion: 1\nArchitecture: all\n", b"x", ".rar"), "is packed in a way AXIOM can't open yet (rar)."),
+    ];
+    let data = save_disk("harm", 32 << 10);
+    let state = "busybox md5sum /etc/passwd /axiom/kernel.elf\nbusybox find / -path /proc -prune -o -path /dev -prune -o -print\n";
+    let mut script = format!("echo root > /etc/passwd\necho A\n{state}echo B\n");
+    for (n, ..) in &all { script += &format!("/programs/{n}.deb\necho {n} gave $?\n"); }
+    script += &format!("echo C\n{state}echo D\nunpack --remove ../../../home/x\nunpack --remove .\necho E\n");
+    let names: Vec<String> = all.iter().map(|a| format!("/programs/{}.deb", a.0)).collect();
+    let files: Vec<(&str, &[u8])> = all.iter().zip(&names).map(|(a, n)| (n.as_str(), &a.1[..])).collect();
+    let t = with_files("harm", &script, &files, Some(&data));
+    for (n, _, why) in &all { has(&t, &[&format!("{n}.deb {why}\n{n} gave 1\n").replace("deb and the", "deb needs more than 11 MB, and the")]); }
+    assert!(!t.contains("it ran"), "{t}");
+    assert_eq!(part(&t, "A", "B"), part(&t, "C", "D"));
+    assert_eq!(part(&t, "D", "E"), "There's no package called ../../../home/x here.\nThere's no package called . here.\n");
+    let _ = fs::remove_file(data);
+}
+#[test]
+#[ignore = "runs inside AXIOM, started by packages_wait_for_each_other"]
+fn holds_on() {
+    if !Path::new("/axiom/unpack").exists() { return; }
+    let f = fs::File::open("/axiom/unpack").unwrap();
+    f.lock().unwrap();
+    println!("holding");
+    std::thread::sleep(Duration::from_secs(1));
+    println!("let go");
+}
+/// The first package on an AXIOM that has no /var/lib yet; two started at once; and nothing half-made under its real name.
+#[test]
+fn packages_wait_for_each_other() {
+    if !ready() || !tools() { return; }
+    let state = deb("state", "1", &[(b'5', "./var/", 0o755, "", b""), (b'5', "./var/lib/", 0o755, "", b""), (b'0', "./var/lib/state/x", 0o644, "", b"x"), (b'0', "./usr/bin/state", 0o755, "", b"#!/bin/sh\necho state runs\n")]);
+    let t = with_files("wait", "echo A\nbusybox sh -c '/programs/hold --ignored --exact holds_on --nocapture & busybox sleep 0.4; /programs/state.deb; wait'\necho B\n/programs/state.deb\necho C\nunpack --remove state\nbusybox ls -a /var/lib /var/lib/axiom/packages\necho D\n", &[("/programs/state.deb", &state), ("/programs/hold", &fs::read(std::env::current_exe().unwrap()).unwrap())], None);
+    let a = part(&t, "A", "B");
+    let at = |w: &str| a.find(w).unwrap_or_else(|| panic!("no {w} in\n{t}"));
+    assert!(at("holding") < at("let go") && at("let go") < at("state 1: 2 files added.") && at("files added") < at("state runs"), "{t}");
+    assert_eq!(part(&t, "B", "C"), "state runs\n");
+    let c = part(&t, "C", "D");
+    assert!(c.starts_with("state: 2 files removed.\n") && !c.contains(".part") && !c.contains("state.files"), "{c}");
+}
+/// When the save disk is full nothing at all is kept, so a package must not fill it.
+#[test]
+fn a_package_that_cannot_be_kept_is_refused() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("large", 4 << 10);
+    let noise = |n: usize| (0..n).map(|i| (i * i >> 7) as u8).collect::<Vec<u8>>();
+    let (large, fits) = (deb("large", "1", &[(b'0', "usr/share/large", 0o644, "", &noise(1_700_000))]), deb("fits", "1", &[(b'0', "usr/share/fits", 0o644, "", &noise(1_000_000))]));
+    let files: &[(&str, &[u8])] = &[("/programs/large.deb", &large), ("/programs/fits.deb", &fits)];
+    let t = with_files("large1", "echo A\n/programs/large.deb\necho B\n/programs/fits.deb\necho C\necho kept > /home/later\n", files, Some(&data));
+    assert_eq!(part(&t, "A", "B"), "large.deb needs more than 1 MB, and the save disk has room for 1 MB. Nothing was added.\n");
+    has(part(&t, "B", "C"), &["fits 1: 1 file added.\n"]);
+    let t = with_files("large2", "cat /home/later\nbusybox ls /usr/share\n", files, Some(&data));
+    assert!(t.contains("\nkept\n") && t.contains("fits") && !t.contains("large\n"), "{t}");
+    // Without a save disk there is only memory, and a person has to know.
+    has(&with_files("large3", "/programs/large.deb\n", files, None), &["large 1: 1 file added.\n", "It will be gone when AXIOM is turned off.\n"]);
+    let _ = fs::remove_file(data);
+}
 /// Programs ask how much is free before they write a lot. On the save disk that is far less than in memory.
 #[test]
 fn free_space_is_what_can_be_kept() {

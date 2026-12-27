@@ -149,7 +149,7 @@ fn list(path: &str) -> Vec<Item> {
 }
 fn size(n: u64) -> String { if n < 1024 { format!("{n} bytes") } else if n < 1 << 20 { format!("{} KB", n >> 10) } else { format!("{}.{} MB", n >> 20, (n >> 10 & 1023) * 10 / 1024) } }
 fn badge(f: Family) -> (&'static str, u32) {
-    match f { Family::Linux => ("LX", 0xF2B84B), Family::Windows => ("W", 0x4AA3FF), Family::Dos => ("C:", 0x8C9BC4), Family::Script => ("#!", 0x6FD69A), Family::Mac => ("mac", 0xB9C0D4), Family::Android => ("and", 0x8FD46A), Family::Other => ("?", 0xC58CF5), Family::Document => ("=", 0x5A6684) }
+    match f { Family::Linux => ("LX", 0xF2B84B), Family::Windows => ("W", 0x4AA3FF), Family::Dos => ("C:", 0x8C9BC4), Family::Script => ("#!", 0x6FD69A), Family::Mac => ("mac", 0xB9C0D4), Family::Android => ("and", 0x8FD46A), Family::Package => ("deb", 0xE58FB0), Family::Other => ("?", 0xC58CF5), Family::Document => ("=", 0x5A6684) }
 }
 fn tile(g: &mut Canvas, x: i32, y: i32, s: i32, col: u32, label: &str) {
     g.round(x, y, s, s, s / 4, col, 255);

@@ -177,6 +177,24 @@ impl<W: FnMut(u64, &[u8]) -> Result<(), i32>> Writer<W> {
     pub fn add(&mut self, kind: u8, mode: u32, mtime: u64, path: &[u8], data: &[u8]) -> Result<(), i32> { self.add_pieces(kind, mode, mtime, path, data.len() as u64, core::iter::once(data)) }
     /// The same for data that isn't in one piece. The pieces are gone through twice and have to add up to `len`.
     pub fn add_pieces<'a>(&mut self, kind: u8, mode: u32, mtime: u64, path: &[u8], len: u64, data: impl Iterator<Item = &'a [u8]> + Clone) -> Result<(), i32> {
+        let pad = self.begin(kind, mode, mtime, path, len, |c| Ok(data.clone().fold(c, crc)))?;
+        for part in data { self.put(part)?; }
+        self.put(&[0; SECTOR][..pad])
+    }
+    /// The same for data that has to be fetched, which is done twice. When that fails, nothing more can be added: the writer has to be dropped, and the batch never counts.
+    pub fn add_from(&mut self, kind: u8, mode: u32, mtime: u64, path: &[u8], len: u64, mut fetch: impl FnMut(u64, &mut [u8]) -> Result<(), i32>) -> Result<(), i32> {
+        let mut b = alloc::vec![0; PIECE.min(len as usize)];
+        let mut all = |f: &mut dyn FnMut(&[u8]) -> Result<(), i32>| -> Result<(), i32> {
+            let mut at = 0;
+            while at < len { let n = (len - at).min(PIECE as u64) as usize; fetch(at, &mut b[..n])?; f(&b[..n])?; at += n as u64; }
+            Ok(())
+        };
+        let pad = self.begin(kind, mode, mtime, path, len, |mut c| { all(&mut |b| { c = crc(c, b); Ok(()) })?; Ok(c) })?;
+        all(&mut |b| self.put(b))?;
+        self.put(&[0; SECTOR][..pad])
+    }
+    /// Writes everything that comes before the data, and says how many zeros have to follow it.
+    fn begin(&mut self, kind: u8, mode: u32, mtime: u64, path: &[u8], len: u64, sum: impl FnOnce(u32) -> Result<u32, i32>) -> Result<usize, i32> {
         let n = size(path.len() as u64, len);
         if !allowed(kind, path.len() as u64, len) || n > self.log.room() { return Err(28); }
         let mut h = [0; HEAD];
@@ -187,13 +205,12 @@ impl<W: FnMut(u64, &[u8]) -> Result<(), i32>> Writer<W> {
         h[20..24].copy_from_slice(&(mode & 0o7777).to_le_bytes());
         h[24..32].copy_from_slice(&len.to_le_bytes());
         h[32..40].copy_from_slice(&mtime.to_le_bytes());
-        self.log.crc = data.clone().fold(crc(crc(self.log.crc, &h), path), crc);
+        self.log.crc = sum(crc(crc(self.log.crc, &h), path))?;
         h[40..].copy_from_slice(&self.log.crc.to_le_bytes());
         self.log.at += n;
         self.put(&h)?;
         self.put(path)?;
-        for part in data { self.put(part)?; }
-        self.put(&[0; SECTOR][..(n as usize * SECTOR) - HEAD - path.len() - len as usize])
+        Ok((n * SECTOR as u64 - HEAD as u64 - path.len() as u64 - len) as usize)
     }
     fn put(&mut self, mut b: &[u8]) -> Result<(), i32> {
         while !b.is_empty() {

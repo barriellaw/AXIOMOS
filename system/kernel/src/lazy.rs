@@ -23,8 +23,8 @@ type Key = (usize, u64, u64);
 /// A place in the table. Empty when its first page is 0. `fresh`: used since `give_back` last came by.
 #[derive(Clone, Copy)]
 struct Slot { key: Key, frames: [u64; PAGES], used: u64, fresh: bool }
-/// `spare` takes a piece that there is no memory to keep.
-struct Cache { slots: Vec<Slot>, full: u64, clock: u64, hand: usize, spare: [u64; PAGES] }
+/// `spare` takes a piece that there is no memory to keep, and `held` says which one it has: small reads mostly follow each other.
+struct Cache { slots: Vec<Slot>, full: u64, clock: u64, hand: usize, spare: [u64; PAGES], held: Option<Key> }
 static CACHE: Global<Option<Cache>> = Global::new(None);
 
 /// How many pages could be given back.
@@ -52,6 +52,7 @@ fn set(c: &Cache, key: Key) -> core::ops::Range<usize> {
 fn find(key: Key) -> Option<[u64; PAGES]> {
     let c = CACHE.get().as_mut()?;
     c.clock += 1;
+    if c.held == Some(key) { return Some(c.spare); }
     let (at, now) = (set(c, key), c.clock);
     let s = c.slots[at].iter_mut().find(|s| s.frames[0] != 0 && s.key == key)?;
     (s.used, s.fresh) = (now, true);
@@ -79,7 +80,7 @@ fn room() -> Option<[u64; PAGES]> {
 fn piece(key: Key) -> Result<[u64; PAGES], i32> {
     if let Some(f) = find(key) { return Ok(f); }
     let own = room();
-    let to = match own { Some(f) => f, None => CACHE.get().as_ref().ok_or(5)?.spare };
+    let to = match own { Some(f) => f, None => { let c = CACHE.get().as_mut().ok_or(5)?; c.held = None; c.spare } };
     if let Err(e) = blk::read_pages(key.0, key.1, (key.2 as usize).next_multiple_of(blk::SECTOR), &to) {
         for p in own.into_iter().flatten() { mem::free_frame(p); }
         return Err(e);
@@ -87,7 +88,7 @@ fn piece(key: Key) -> Result<[u64; PAGES], i32> {
     // Behind the file's end the disk has something else.
     let end = key.2 as usize;
     for (i, p) in to.iter().enumerate() { let from = end.saturating_sub(i * 4096).min(4096); unsafe { core::ptr::write_bytes(mem::p2v(*p).add(from), 0, 4096 - from) } }
-    if let Some(f) = own { enter(key, f); }
+    match own { Some(f) => enter(key, f), None => if let Some(c) = CACHE.get().as_mut() { c.held = Some(key) } }
     Ok(to)
 }
 
@@ -133,6 +134,6 @@ pub fn init(list: &'static [u8]) -> Option<impl Iterator<Item = (&'static str, L
     // At most half of memory.
     let n = (mem::usage().1 / 2 / PIECE) as usize / WAYS * WAYS;
     let slots = alloc::vec![Slot { key: (0, 0, 0), frames: [0; PAGES], used: 0, fresh: false }; n.max(WAYS)];
-    *CACHE.get() = Some(Cache { slots, full: 0, clock: 0, hand: 0, spare });
+    *CACHE.get() = Some(Cache { slots, full: 0, clock: 0, hand: 0, spare, held: None });
     Some(l.files().map(move |f| (f.path, Later { disk, sector: start + f.sector, len: f.len })))
 }

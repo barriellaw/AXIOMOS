@@ -7,14 +7,15 @@
 mod format;
 use core::ops::Bound::{Excluded, Unbounded};
 use alloc::{collections::{BTreeMap, BTreeSet}, format, string::String, vec::Vec};
-use crate::{arch::{self, Global}, blk, desktop, fs::{self, Data, Kind, Node, NodeRef}, log, mem};
+use crate::{arch::{self, Global}, blk, desktop, fs::{self, Data, Kind, Node, NodeRef}, lazy, log, mem};
 use format::*;
 
 /// What tells one state of a file from another: its number, version, mode and time.
 type State = (u64, u64, u32, u64);
 type Tree = BTreeMap<String, State>;
+/// `bad` are the files, by number and version, that are left out because the start-up disk can't be read there, and `warned` those the person knows of.
 /// `base` is the tree as the start-up disk had it, `last` as it was last written.
-struct Save { disk: usize, log: Log, base: Tree, last: Tree, stopped: Option<i32>, full: bool, told: bool, done: u64, seen: u64, quiet: u64, first: u64 }
+struct Save { disk: usize, log: Log, base: Tree, last: Tree, stopped: Option<i32>, full: bool, told: bool, done: u64, seen: u64, quiet: u64, first: u64, bad: BTreeSet<(u64, u64)>, warned: BTreeSet<(u64, u64)> }
 static SAVE: Global<Option<Save>> = Global::new(None);
 /// A title and a text for the person, kept until there is a desktop to show it on.
 static TELL: Global<Option<(&str, &str)>> = Global::new(None);
@@ -22,7 +23,8 @@ static TELL: Global<Option<(&str, &str)>> = Global::new(None);
 const NONE: (&str, &str) = ("Files won't be kept", "AXIOM was started without a save disk, so new and changed files will be lost when it is turned off.");
 const FULL: (&str, &str) = ("The save disk is full", "There is no room left to keep new changes. Delete files you don't need; until then, new changes will be lost when AXIOM is turned off.");
 const FAILED: (&str, &str) = ("Saving stopped working", "The save disk gave an error. Changes from now on will be lost when AXIOM is turned off.");
-const LEFT: (&str, &str) = ("A file couldn't be saved", "A changed file couldn't be read, or there isn't enough memory for it, so its change will be lost when AXIOM is turned off. Everything else is saved.");
+const LEFT: (&str, &str) = ("A file couldn't be saved", "A file that was moved or changed can't be read from the start-up disk. When AXIOM is turned off, it will be back where it was before. Everything else is saved.");
+const NEEDED: (&str, &str) = ("Saving stopped working", "A part of the start-up disk that is needed for saving can't be read any more. What was saved before is safe, but new changes will be lost when AXIOM is turned off.");
 const PARTLY: (&str, &str) = ("Some files weren't brought back", "The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new changes will be gone when AXIOM is turned off.");
 
 /// `/axiom` is left out so that a damaged system file is whole again at the next start.
@@ -113,7 +115,7 @@ pub fn init() {
     let f = replay(head, blk::sectors(disk), |at, b| blk::read(disk, at, b), || mem::usage().0 / 3, |batch| for e in batch { put_back(e); });
     log!("[axiom] save disk: {} saves put back, {} of {} KB used", f.batches, f.log.at / 2, head.half / 2);
     let now = fs::changes();
-    let mut s = Save { disk, log: f.log, base, last: tree(&walk()), stopped: None, full: false, told: false, done: now, seen: now, quiet: 0, first: 0 };
+    let mut s = Save { disk, log: f.log, base, last: tree(&walk()), stopped: None, full: false, told: false, done: now, seen: now, quiet: 0, first: 0, bad: BTreeSet::new(), warned: BTreeSet::new() };
     if !f.whole || blk::locked(disk) { s.stop(30, PARTLY); }
     *SAVE.get() = Some(s);
 }
@@ -134,36 +136,75 @@ impl Save {
         used += self.base.keys().filter(|p| { let up = fs::split(p).0; !there.contains(p.as_str()) && (up == "/" || there.contains(up)) }).map(|p| size(p.len() as u64, 0)).sum::<u64>();
         (log.room().saturating_sub(used) * SECTOR as u64, log.room() * SECTOR as u64)
     }
+    /// `now` as it can be saved: files in `bad` stay as they were in `was`, with the folders they were in.
+    fn without_bad(&self, all: &[(String, NodeRef)], now: &Tree, was: &Tree) -> Tree {
+        let bad = |s: &State| self.bad.iter().any(|b| b.0 == s.0);
+        let mut can: Tree = now.iter().filter(|(_, s)| !self.bad.contains(&(s.0, s.1))).map(|(p, s)| (p.clone(), *s)).collect();
+        for (path, s) in was.iter().filter(|(_, s)| bad(s)) {
+            // Where something else has its name now, or is in the way, that is what gets saved.
+            if can.contains_key(path) { continue; }
+            let (mut up, mut add) = (fs::split(path).0, alloc::vec![(path.clone(), *s)]);
+            while up != "/" && !can.contains_key(up) { if let Some(s) = was.get(up) { add.push((up.into(), *s)); } up = fs::split(up).0; }
+            if up == "/" || all.iter().any(|(p, n)| p == up && n.is_dir()) || was.get(up).is_some_and(|s| can.get(up) == Some(s)) { can.extend(add); }
+        }
+        // What a file that is left out has taken the place of stays as well.
+        for (p, s) in now.iter().filter(|(_, s)| self.bad.contains(&(s.0, s.1))) { if let Some(old) = was.get(p).filter(|o| *o != s) { can.entry(p.clone()).or_insert(*old); } }
+        can
+    }
     fn save(&mut self) -> Result<(), i32> {
         if let Some(e) = self.stopped { return Err(e); }
         (self.done, self.first) = (fs::changes(), 0);
         let all = walk();
-        let mut now = tree(&all);
-        let new = |was: &Tree| -> Vec<&(String, NodeRef)> { all.iter().filter(|(p, n)| was.get(p) != Some(&state(n))).collect() };
-        let (mut old, mut fresh) = (gone(&self.last, &now), new(&self.last));
+        let now = tree(&all);
+        // What was deleted, or has new contents, is no trouble any more.
+        self.bad.retain(|b| now.values().any(|s| (s.0, s.1) == *b));
+        // Each round leaves out one more file, so this ends.
+        loop {
+            match self.batch(&all, &now) {
+                Ok(None) => break,
+                Ok(Some(file)) => { self.bad.insert(file); }
+                Err(e) => return Err(e),
+            }
+        }
+        if !self.bad.is_subset(&self.warned) { let told = self.told; self.tell(LEFT); (self.told, self.warned) = (told, self.bad.clone()); }
+        Ok(())
+    }
+    /// Writes one batch. When a file can't be read, says which: what was written until then doesn't count, and the next batch goes over it.
+    fn batch(&mut self, all: &[(String, NodeRef)], now: &Tree) -> Result<Option<(u64, u64)>, i32> {
+        let mut can = self.without_bad(all, now, &self.last);
+        // What is kept as it was isn't in `now` that way, and there is nothing to write for it.
+        let new = |can: &Tree, was: &Tree| -> Vec<&(String, NodeRef)> { all.iter().filter(|(p, n)| can.get(p) == Some(&state(n)) && was.get(p) != Some(&state(n))).collect() };
+        let (mut old, mut fresh) = (gone(&self.last, &can), new(&can, &self.last));
         // Nothing is waiting to be saved, so the next time the disk is full is news again.
-        if old.is_empty() && fresh.is_empty() { (self.full, self.told) = (false, false); return Ok(()); }
+        if old.is_empty() && fresh.is_empty() { (self.full, self.told) = (false, false); return Ok(None); }
         let mut log = self.log;
         let compact = sectors(&old, &fresh) > log.room();
         if compact {
-            // A whole new copy goes to the other half. This one counts until the header changes.
-            (old, fresh, log) = (gone(&self.base, &now), new(&self.base), Log::new(log.head.next()));
+            // A whole new copy goes to the other half. This one counts until the header changes. What only this one has of a file
+            // that can't be read would be lost with it.
+            if self.last.iter().any(|(p, s)| self.bad.iter().any(|b| b.0 == s.0) && self.base.get(p) != Some(s)) { self.stop(5, NEEDED); return Err(5); }
+            can = self.without_bad(all, now, &self.base);
+            (old, fresh, log) = (gone(&self.base, &can), new(&can, &self.base), Log::new(log.head.next()));
             if sectors(&old, &fresh) > log.room() {
                 if !self.full { self.full = true; self.tell(FULL); }
                 return Err(28);
             }
         }
         let disk = self.disk;
-        let mut left = Vec::new();
+        let mut unread = None;
         let written = (|| -> Result<Log, i32> {
             let mut w = Writer::new(log, |at, b: &[u8]| blk::write(disk, at, b));
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
-                // A start-up file with a new mode is saved whole. What is wrong with it must not keep the others from being saved.
-                let whole = match &*n.kind.borrow() { Kind::File(d @ Data::Later(_)) => match d.bytes() { Ok(b) => Some(b.into_owned()), Err(_) => { left.push(p.clone()); continue; } }, _ => None };
-                if let Some(b) = whole { w.add(FILE, n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes(), &b)?; continue; }
                 let (mode, time, p) = (n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes());
-                match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes()?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
+                match &*n.kind.borrow() {
+                    // A start-up file with a new name or mode is saved whole.
+                    Kind::File(Data::Later(l)) => w.add_from(FILE, mode, time, p, l.len, |at, b| lazy::read(*l, at, b).map(|_| ()).inspect_err(|_| unread = Some((n.ino, n.ver.get()))))?,
+                    Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?,
+                    Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes()?)?,
+                    Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?,
+                    _ => w.add(FOLDER, mode, time, p, &[])?,
+                }
             }
             let end = w.finish()?;
             blk::flush(disk)?;
@@ -171,15 +212,8 @@ impl Save {
             Ok(end)
         })();
         match written {
-            Ok(end) => {
-                // On the save disk they are still as they were.
-                let was = if compact { &self.base } else { &self.last };
-                for p in &left { match was.get(p) { Some(s) => { now.insert(p.clone(), *s); } None => { now.remove(p); } } }
-                if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full, self.told) = (end, now, false, self.told && !left.is_empty());
-                if left.is_empty() { return Ok(()); }
-                if !self.told { self.tell(LEFT); }
-                Err(5)
-            }
+            Ok(end) => { if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full, self.told) = (end, can, false, false); Ok(None) }
+            Err(_) if unread.is_some() => Ok(unread),
             Err(_) => { self.stop(5, FAILED); Err(5) }
         }
     }
@@ -190,7 +224,15 @@ impl Save {
 pub fn now() -> Result<(), i32> { SAVE.get().as_mut().map_or(Ok(()), |s| s.save()) }
 /// Before turning off from the menu. False: something won't be kept and the person hasn't been told
 /// yet, so AXIOM stays on to say it.
-pub fn may_stop() -> bool { let told = SAVE.get().as_ref().is_none_or(|s| s.told); now().is_ok() || told }
+pub fn may_stop() -> bool {
+    let Some(s) = SAVE.get() else { return true };
+    let (told, warned) = (s.told, s.warned.clone());
+    // The last chance for what couldn't be read before.
+    s.bad.clear();
+    (s.save().is_ok() || told) && s.bad.is_subset(&warned)
+}
+/// Whether this file isn't one of those that are left out.
+pub fn kept(n: &Node) -> bool { SAVE.get().as_ref().is_none_or(|s| !s.bad.contains(&(n.ino, n.ver.get()))) }
 /// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept.
 pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| s.space()) }
 /// For /proc/mounts: whether files are being kept.

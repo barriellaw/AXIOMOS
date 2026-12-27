@@ -919,7 +919,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 _ => return Err(22),
             }
         }
-        74 | 75 | 306 => { file(a[0])?; crate::save::now()?; 0 }
+        74 | 75 | 306 => { let o = file(a[0])?; crate::save::now()?; if let What::Node(n) = &o.what && !crate::save::kept(n) { return Err(5); } 0 }
         162 => { let _ = crate::save::now(); 0 }
         // A lock on the whole file belongs to the open file. On what isn't a file it does nothing, and says yes.
         73 => {

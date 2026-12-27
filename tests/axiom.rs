@@ -185,10 +185,13 @@ fn a_start_up_disk_that_fails_is_explained() {
     let entry = at(24);
     let first = (0..program[56] as usize).map(|i| 64 + i * 56).find(|&p| program[p] == 1 && (at(p + 16)..at(p + 16) + at(p + 32)).contains(&entry)).map(|p| entry - at(p + 16) + at(p + 8)).unwrap();
     assert!(first >= 65536, "its first instruction is read together with its header");
-    let extra: [(&str, &Path); 2] = [("/programs/fails", &hello), ("/programs/data", &data)];
-    let t = hard_times("fails", 1024, &[("/programs/fails", first), ("/programs/data", 200_000)],
+    let extra: [(&str, &Path); 3] = [("/programs/fails", &hello), ("/programs/data", &data), ("/programs/unread", &data)];
+    let t = hard_times("fails", 1024, &[("/programs/fails", first), ("/programs/data", 200_000), ("/programs/unread", 200_000)],
         "/programs/fails\necho program $?\nbusybox cat /programs/data > /dev/null\necho cat $?\nbusybox head -c 65536 /programs/data > /dev/null\necho head $?\nbusybox sh -c 'echo x >> /programs/data'\necho append $?\n\
-         echo kept > /home/note\nbusybox chmod 700 /programs/data\nbusybox sync\necho more > /home/second\nbusybox sync\nbusybox sh -c ': > /programs/data'\necho cut $?\n/programs/hello-linux\n", &extra, Some(&save));
+         echo kept > /home/note\nbusybox chmod 700 /programs/data\nbusybox sync\necho more > /home/second\nbusybox sync\nbusybox sh -c ': > /programs/data'\necho cut $?\n/programs/hello-linux\n\
+         busybox grep MemFree /proc/meminfo\nbusybox sh -c 'i=0; while [ $i -lt 1000 ]; do /programs/fails; busybox dd if=/programs/unread bs=1 skip=200000 count=1; i=$((i + 1)); done' > /dev/null 2> /dev/null\nbusybox grep MemFree /proc/meminfo\n", &extra, Some(&save));
+    let free: Vec<i64> = t.lines().filter_map(|l| l.strip_prefix("MemFree:")?.split_whitespace().next()?.parse().ok()).collect();
+    assert!(free.len() == 2 && free[0] - free[1] < 2048, "{free:?} kB free before and after 1000 failures of each kind");
     has(&t, &["needed a part of its file that couldn't be read from the disk and was closed. AXIOM and your other programs are fine.", "program 135\n", "Input/output error", "cat 1\n", "head 0\n", "append 1\n", "cut 0\n", "Hello from a Linux program!", "script finished with 0"]);
     assert_eq!(t.matches("a file couldn't be saved").count(), 1, "{t}");
     // The file that can't be read must not keep the others from being saved.
@@ -201,6 +204,36 @@ fn a_start_up_disk_that_fails_is_explained() {
     for f in [hello, data, save] { let _ = fs::remove_file(f); }
 }
 
+/// `save` writes a start-up file only when it got another name or mode. It must not take the old name away before it has the contents.
+#[test]
+fn a_moved_start_up_file_is_never_lost() {
+    if !as_needed() || !tools() { return; }
+    let (bad, good, game) = (pattern("moved-bad", 1), pattern("moved-good", 2), pattern("moved-game", 60));
+    let extra: [(&str, &Path); 5] = [("/programs/bad", &bad), ("/programs/box/bad", &bad), ("/programs/box/good", &good), ("/programs/last", &bad), ("/programs/game", &game)];
+    let sums = [&bad, &good, &game].map(|p| sum(p));
+    for (name, broken) in [("bad", &[("/programs/bad", 200_000u64), ("/programs/box/bad", 200_000), ("/programs/last", (1 << 20) - 1)][..]), ("full", &[])] {
+        let save = temp(&format!("moved-{name}.save"));
+        axiom_host::new_save(&save, 256 << 20).unwrap();
+        // Without room in memory for the whole file it has to be saved all the same.
+        let fill = if broken.is_empty() { "busybox sh -c 'mkdir /tmp/big; cd /tmp/big; i=0; while head -c 4000000 /dev/zero > f$i 2> /dev/null; do i=$((i + 1)); done'\n" } else { "" };
+        let t = hard_times(&format!("moved-{name}"), 256, broken, &format!("{fill}echo saved before > /home/last\nbusybox sync\nmv /programs/bad /home/bad\nmv /programs/box /home/box\nmv /programs/last /home/last\nmv /programs/game /home/game\necho note > /home/note\nbusybox sync\nbusybox dd if=/dev/null of=/home/bad conv=notrunc,fsync\necho itself $?\n\
+            busybox dd if=/dev/zero of=/home/zero bs=1 count=1 conv=fsync\necho fsync $?\nbusybox sh -c 'i=0; while [ $i -lt 50 ]; do busybox dd if=/dev/zero of=/tmp/zero bs=1 count=1 conv=fsync 2> /dev/null; i=$((i + 1)); done'\n"), &extra, Some(&save));
+        has(&t, &[if broken.is_empty() { "itself 0\n" } else { "itself 1\n" }, "fsync 0\n", "script finished with 0"]);
+        assert_eq!(t.matches("a file couldn't be saved").count(), broken.len().min(1), "{t}");
+        let t = hard_times(&format!("moved-{name}-after"), 1024, &[], "cat /home/note\nbusybox head -c 12 /home/last\necho\nbusybox md5sum /programs/bad /home/bad /programs/box/bad /home/box/bad /programs/box/good /home/box/good /programs/last /home/last /programs/game /home/game 2> /dev/null\n", &extra, Some(&save));
+        let _ = fs::remove_file(&save);
+        let at = |p: &str| t.lines().find(|l| l.ends_with(&format!("  {p}"))).map(|l| l[..32].to_string());
+        let bads = if broken.is_empty() { ["/home/bad", "/home/box/bad", "/home/last"] } else { ["/programs/bad", "/programs/box/bad", "/programs/last"] };
+        for p in bads { assert_eq!(at(p).as_ref(), Some(&sums[0]), "{name} {p}\n{t}"); }
+        assert_eq!((at("/home/box/good").as_ref(), at("/home/game").as_ref(), at("/programs/game")), (Some(&sums[1]), Some(&sums[2]), None), "{name}\n{t}");
+        has(&t, &["note\n"]);
+        assert_eq!(t.contains("saved before"), !broken.is_empty(), "{t}");
+        // Fifty times nothing to save is nothing to write.
+        let saves: u32 = t.split_once(" saves put back").unwrap().0.rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(saves < 12, "{saves} saves\n{t}");
+    }
+    for f in [bad, good, game] { let _ = fs::remove_file(f); }
+}
 /// The loader reads everything itself when the kernel couldn't: from a disk that isn't virtio, from one whose files were moved, and when asked to.
 #[test]
 fn a_disk_the_kernel_cannot_read_is_read_at_the_start() {
@@ -236,9 +269,12 @@ fn a_disk_the_kernel_cannot_read_is_read_at_the_start() {
     let sata = |a: String| if a.starts_with("if=virtio") { vec![a.replace("if=virtio", "if=none,id=d0"), "-device".into(), "ide-hd,drive=d0".into()] } else { vec![a] };
     let old = |a: String| if a.starts_with("if=virtio") { vec![a.replace("if=virtio", "if=none,id=d0"), "-device".into(), "virtio-blk-pci,drive=d0,disable-modern=on".into()] } else { vec![a] };
     let asked = |a: String| if a == "-display" { vec!["-fw_cfg".into(), "name=opt/axiom/readall,string=1".into(), a] } else { vec![a] };
-    let all: [(&str, &Path, &dyn Fn(String) -> Vec<String>); 5] = [("sata", &disk, &sata), ("old", &disk, &old), ("asked", &disk, &asked), ("moved", &moved, &same), ("bent", &bent, &same)];
+    // A second set of devices that the kernel doesn't look for. Below it, a disk that wants its addresses to go through the computer's translation.
+    let far = |a: String| if a.starts_with("if=virtio") { [&a.replace("if=virtio", "if=none,id=d0")[..], "-device", "pxb-pcie,id=far,bus_nr=128,bus=pcie.0", "-device", "pcie-root-port,id=behind,bus=far,chassis=1", "-device", "virtio-blk-pci,drive=d0,bus=behind"].map(String::from).to_vec() } else { vec![a] };
+    let guarded = |a: String| if a.starts_with("if=virtio") { vec![a.replace("if=virtio", "if=none,id=d0"), "-device".into(), "virtio-blk-pci,drive=d0,iommu_platform=on,disable-legacy=on".into()] } else { vec![a] };
+    let all: [(&str, &Path, &dyn Fn(String) -> Vec<String>); 6] = [("far", &disk, &far), ("sata", &disk, &sata), ("old", &disk, &old), ("asked", &disk, &asked), ("moved", &moved, &same), ("bent", &bent, &same)];
     for (n, d, c) in all { let t = start(n, d, c); has(&t, &["Reading every file now."]); }
-    has(&start("new", &disk, &same), &["Files are read when they are needed."]);
+    for (n, c) in [("new", &same as &dyn Fn(String) -> Vec<String>), ("guarded", &guarded)] { has(&start(n, &disk, c), &["Files are read when they are needed."]); }
     for f in [disk, sc, moved, bent] { let _ = fs::remove_file(f); }
 }
 

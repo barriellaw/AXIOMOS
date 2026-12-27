@@ -85,9 +85,12 @@ fn read_all_asked() -> bool {
     (0..n.min(512)).any(|_| { let e: [u8; 64] = core::array::from_fn(|_| rd()); e[8..].starts_with(b"opt/axiom/readall\0") })
 }
 /// Whether the kernel will be able to read the disk that this volume is on: a virtio disk of the new kind that the kernel's
-/// search of the PCI bus finds, with nothing but an ordinary partition in between.
+/// search of the PCI bus finds, with nothing but an ordinary partition in between. That search begins at bus 0, so the disk has to
+/// be behind the first of the computer's root bridges: large computers have more.
 fn kernel_can_read(volume: usize) -> Option<()> {
     let (mut path, mut bus) = (offers(volume, &DEVICE_PATH)?, 0usize);
+    let root = unsafe { core::slice::from_raw_parts(path as *const u8, 12) };
+    if root[..6] != [2, 1, 12, 0, 0xD0, 0x41] || !matches!(root[6..8], [3 | 8, 10]) || root[8..] != [0; 4] { return None; }
     if efi!(bs(), 184, (*const Guid, *mut usize, *mut usize), &PCI_IO, &mut path, &mut bus) != 0 { return None; }
     // What is left of the path: a partition of a disk with the old kind of partition table, and the end.
     let node = unsafe { core::slice::from_raw_parts(path as *const u8, 46) };

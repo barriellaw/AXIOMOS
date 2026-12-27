@@ -43,7 +43,8 @@ impl Device {
             v.status(3);
             let mut offered = 0u64;
             for half in 0..2u32 { set(common, 0, half); offered |= (get::<u32>(common, 4) as u64) << (32 * half); }
-            v.agreed = offered & (want | 1 << 32);
+            // 33: the device's addresses go the way the computer's own do. Nothing here translates them, so they stay the same.
+            v.agreed = offered & (want | 1 << 32 | 1 << 33);
             for half in 0..2u32 { set(common, 8, half); set(common, 12, (v.agreed >> (32 * half)) as u32); }
             v.status(11);
             if !v.has(32) || get::<u8>(common, 20) & 8 == 0 { v.status(128); return no("it didn't agree on how to talk"); }

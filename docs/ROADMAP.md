@@ -207,8 +207,8 @@ It also needs 14, 20 and 35.
 | 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
 | 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51; 44, 57, 63, 74; 31 | large | "Is this program all right?" has no answer anywhere |
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
-| 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 49, 50, 52, 63, 67; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
-| 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 51, 63 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
+| 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 49, 50, 51, 52, 63, 67; 43 for stages 3 and 4; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
+| 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 40, 44, 49, 50, 51, 56, 63, 69 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
 | 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 58, 61, 76 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
 | 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 62, 51 | medium | Nobody outside can begin |
 
@@ -387,7 +387,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 
 10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61 and 67 to 81: `files`,
     `network`, `local-network`, `camera`, `microphone`, `screen`, `input`, `bluetooth`, `usb`,
-    `printer`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`, `machines`. Spec 51
+    `printer`, `card`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`, `machines`. Spec 51
     says what each allows (`machines`: 68). A new one is added here first.
 11. **Other people's apps are apps, not parts of AXIOM.** Brave, the ArtCraft launcher and LibreOffice
     run unchanged as Linux programs. Their recipes live in `apps/` (spec 46); their source and built

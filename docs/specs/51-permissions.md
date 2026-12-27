@@ -62,6 +62,7 @@ handles: a missing file, no network, no camera.
 | `screen` | A picture of the app's own windows only | `<app> wants to record your screen.` The person picks which window |
 | `input` | Keys only while its window is in front | `<app> wants to see everything you type.` In red |
 | `bluetooth`, `usb`, `printer` | None is there | `<app> wants to use <device>.` |
+| `card` (77) | None is there | `<app> wants to use your card to prove who you are.` |
 | `location` | Error | `<app> wants to know where you are.` |
 | `notices` | Its notices go to the list, silently | `<app> wants to show you notices.` |
 | `background` | Stopped a minute after its last window closes | `<app> wants to keep running after you close it.` |

@@ -1,7 +1,8 @@
 # 78. Is this computer all right?
 
 **Status:** Not built.
-**Needs first:** 52, 53, 54, 57, 74; 39 for the disk's health; 51 and 63 for what runs by itself.
+**Needs first:** 52, 53, 54, 57, 74; 39, 40, 44, 56 and 69 for their lines; 49 for names of passwords;
+50 for `ACCOUNT`; 51 and 63 for what runs by itself. A line whose spec isn't built is `unknown`.
 **Needed by:** none.
 
 ## Why
@@ -77,20 +78,22 @@ Asked in this order; the page shows what isn't right first, then the rest folded
 | Your apps | 56 | One is known to be harmful; updates failed for 14 days | `Remove it`, `Try again` |
 | The lock | 50, 52 | No password; the disk isn't encrypted; the check at start is off | `Set a password`, `Encrypt`, `Look at it` |
 | Who can get in | 69, 44 | Someone may reach this computer from elsewhere (69); a rule of 44's lets connections in on a public network | `Look at it` |
-| Runs by itself | 51, 63 | An app starts by itself or stays, and nobody has pressed `I know it` for that app yet. Not for those that came with AXIOM. No time takes it away: waiting would be a way to hide | `Look at it` |
+| Runs by itself | 51, 63 | An app, or a service somebody added (`services add`), starts by itself or stays, and nobody has pressed `I know it` for that app yet. Not for those that came with AXIOM. No time takes it away: waiting would be a way to hide | `Look at it` |
 
 - Each line is a sentence on what is, and one on why it matters:
   `Your files aren't copied anywhere. If this disk breaks, they are gone.`
-- On top, one of three:
+- On top, one of four:
   - `AXIOM looked at 7 things, and they are all right.`
   - `One thing needs you.` or `<n> things need you.`
-  - `AXIOM couldn't look at everything.` with which, if a part didn't answer within 3 seconds. **A
+  - `AXIOM looked at 7 things. 6 are all right, 1 is your choice.`
+  - `AXIOM couldn't look at everything.` with which, if a part didn't answer within 3 seconds and
+    nothing else is wrong. If something is, that comes first and this under it. **A
     silence is never counted as all right.**
 - Beneath: `Looked at just now.`, `Look again`, `I think something bad happened`, and `More`, which
   has all answers word for word, for techies.
 - **`That is how I want it`** on a line for things that are a choice (no encryption, reached from
   elsewhere). It is then folded under `Your choices`, with the date, never hidden, and counts as
-  looked at: `AXIOM looked at 7 things. 6 are all right, 1 is your choice.` Not for the disk or a
+  looked at. Not for the disk or a
   harmful app. **Neither this nor `I know it` can be pressed from afar** (69), or a helper could
   wave their own way in through.
 - Each button leads to the place where the thing is done, and back to the page, which looks again. The
@@ -101,9 +104,9 @@ Asked in this order; the page shows what isn't right first, then the rest folded
   if something else couldn't be asked, 2 when nothing is wrong but something couldn't be asked.
 - **Nothing is sent.** Kept on this computer: the choices with their dates, and for 7 days how far
   the path was gone.
-- It may ask what others may not: `ALLOW` op 2 (51) and the names in the keeper (49) are open to
-  `/axiom/care`, known by its place on the checked system disk as Settings is. It can change
-  neither.
+- It may ask what others may not: `ALLOW` op 2 (51) and, after the person's password, the names in
+  the keeper (49) are open to `/axiom/care`, known by its place on the checked system disk as
+  Settings is. It can change neither.
 
 ### "I think something bad happened"
 
@@ -113,29 +116,38 @@ Under it:
 
 - **Offline** is a state of the kernel's own, not a setting: nothing goes out, nothing comes in,
   whichever card or cable; ways to this computer from elsewhere (69) end at once. Only the person
-  turns it on again, from the taskbar or here, by a press in a window that the kernel draws. `ACCOUNT` (`0xA014`, 50), only for `/axiom/care`: op 7
-  goes offline at once; op 8 makes the kernel ask `Go online again?`, op 9 `Let only the backup
-  through?`. Each answers 0 for yes, 1 for no. **No call answers the question or goes online without
-  it.** It survives a restart: a byte in 53's record on the start partition, written by
-  the kernel alone and read before any card is started. It isn't a line in the settings, since a
-  person's own settings go before the computer's (72) and a program could write one. Programs on
-  this computer still reach each other through `127.0.0.1`. The taskbar shows `Offline` until then.
-  The company's rules (61) can't refuse it: a lost connection must be possible for anyone.
+  turns it on again, from the taskbar or here, by a press in a window that the kernel draws.
+  `ACCOUNT` (`0xA014`, 50), only for `/axiom/care`: op 7 goes offline at once; op 8 makes the kernel
+  ask `Go online again?`, op 9, with `{ address[16], port u16, length u16, name }`, `Let only the
+  backup to <name> through?`. Each answers 0 for yes, 1 for no. **No call answers the question or
+  goes online without it.** After op 9 only `/axiom/backup` reaches that address, and AXIOM itself
+  what is needed to find it: DHCP, ARP and the look-up of that one name. It ends when
+  `/axiom/backup` ends, after 12 hours, or at a restart. **Offline survives a restart:** a byte in
+  53's record on the start partition, written by the kernel alone and read before any card is
+  started. Started from a CD there is no such record: then it lasts until the restart, and the
+  window says so. It isn't a line in the settings, since a person's own settings go before the
+  computer's (72) and a program could write one. Programs on this computer still reach each other
+  through `127.0.0.1`. The taskbar shows `Offline` until then. The company's rules (61) can't refuse
+  it: a lost connection must be possible for anyone.
 
 Then: `What happened?` One press:
 
 | Choice | What follows, in this order |
 |---|---|
 | `Someone called me, or was in my computer` | End all ways in (69). What changed since: 74's list from an hour before the time the person picks. Passwords. Bank |
-| `I opened or installed something` | Which: the newest apps, downloads and tries on top. `Stop and remove it` (56). What 74 knows of it: names it reached, permissions, that it starts by itself; `Undo` where
-74 has one. Its changes to files aren't known unless it ran in a try (73): the page says so, and
-offers the next choice. Passwords, if it ran outside a try (73) or had `input`, `screen` or `files`
-|
-| `My files are changed or gone` | **First stop what does it:** every app but AXIOM's own stands still, and those that wrote most in the last hour are on top (`/proc/N/io`), each with `Stop and remove it` or `Let it go on`. Pause backups at once, so that good copies aren't pushed out. This computer's own snapshots first (40), as they need no disk and no network; then an outside disk; then, if the copy is on the network, `Let only the backup through`: offline stays, but for 54's program and its one address. The newest copy **before** many files changed at once (54). Bring back beside the present ones, never over them |
+| `I opened or installed something` | Which: the newest apps, downloads and tries on top. `Stop and remove it` (56). What 74 knows of it: names it reached, permissions, that it starts by itself; `Undo` where 74 has one. Its changes to files aren't known unless it ran in a try (73): the page says so, and offers the next choice. Passwords, if it ran outside a try (73) or had `input`, `screen` or `files` |
+| `My files are changed or gone` | **First keep what is good:** no snapshot goes any more (40, op 4), and backups pause. **Then stop what does it:** everything stands still ("Holding", below), and what wrote most in the last hour is on top (74, op 6), each with `Stop and remove it` or `Let it go on`. Then bring back: this computer's own snapshots first (40), as they need no disk and no network; then an outside disk; then, if the copy is on the network, `Let only the backup through`: offline stays, but for 54's program and its one address. The newest copy **before** many files changed at once (54): before the first hour in which a third of them did; the person can pick another time. Bring back beside the present ones, never over them. That needs room: too little, and it says how much, and offers an outside disk. **It never makes room by letting a snapshot go** |
 | `Someone knows my password` | This one: change it now. Others: the list for another device |
 | `The computer was lost or stolen` | Shown from the printed page and on another AXIOM: what 52 protects and what it doesn't, the accounts to close first |
 | `I don't know. It behaves oddly` | 74's question about the day; then 74's lines of kind `trouble`, crashes among them; then the page above |
 
+- **Holding:** `ACCOUNT` op 10, `{ on u32, app u32 }`, only for `/axiom/care`. With 1 and app 0
+  every program stands still, and new ones too, but for a list in the kernel: what draws the
+  desktop, `care`, `backup`, `happened`, `services`, `sign-in`, the reader (58). **What was started
+  in Terminal is held as well,** though 51 counts it as Terminal. With 0 the kernel asks `Let <app>
+  go on?`, for app 0 `Let all go on?`. It is kept beside the offline byte, so a restart frees
+  nothing; the taskbar shows `Apps are held` with the same question. Programs aren't told, and
+  nothing in them is lost.
 - **Passwords:** `Change these from your phone or another computer, not from this one.` A list to write
   down or print, in this order: mail, bank, then others the keeper (49, 67) has names for: **names only,
   never the passwords.** `This one` for the account on this computer.
@@ -145,7 +157,8 @@ offers the next choice. Passwords, if it ran outside a try (73) or had `input`, 
   copy. Apps aren't brought back by themselves, **and neither is anything in 51's list "What runs
   later, or lets someone in"**: `.bashrc`, what starts at sign-in, `~/.ssh`. It is put into a folder
   `Set aside`, or the reset would bring back what it was meant to end.
-- After each step a line in 74, kind `trouble`, so that a helper (69) or the help desk sees what was
+- After each step a line in 74, kind `system`, not `trouble`, or the path would find its own steps as
+  signs of something bad; so that a helper (69) or the help desk sees what was
   done. The path can be left and gone on with for 7 days.
 - At the end, only what is true: `These things were done: … AXIOM can't tell you that nobody is in
   this computer. If you ran something as administrator, reset it.` **Never `Your computer is
@@ -180,9 +193,11 @@ offers the next choice. Passwords, if it ran outside a try (73) or had `input`, 
 - `offline_means_offline`: every card in QEMU's network is watched. After the switch no frame
   leaves, not even AXIOM's own, also after a restart.
 - `scrambled_files_come_back`: a folder of 1000 files is written over; the path brings back all, and the
-  scrambled ones are still there beside them.
+  scrambled ones are still there beside them. Again with one that was started in Terminal, with one that
+  has ended before the path is opened, with one that fills the disk, and with a restart in the middle.
 - `attack`: turning the network on again from a program, also as administrator, by the settings of
-  the person and of the computer, and by the start partition; the page's window covered or pressed
+  the person and of the computer, and by the start partition, raw and as files, also while
+  `/axiom/update` installs; ops 7 to 10 from another program; the page's window covered or pressed
   by a program (51).
 
 ## Open questions

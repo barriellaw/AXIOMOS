@@ -95,10 +95,10 @@ moving anything.
   waiting at once share one flush.
 - Without `fsync`, changes reach the disk within 5 seconds. A rename over an old file never shows
   an empty file after a cut.
-- **A wrong sum:** the read answers 5, the kernel logs the path, 74's list gets a line of kind `trouble`, and the person is told once:
-  `Part of <path> is damaged on the disk. The rest of your files are fine.` Never hand out the
-  wrong bytes. If a tree block has a good second copy, that one is used and the bad one is written
-  new elsewhere.
+- **A wrong sum:** the read answers 5, the kernel logs the path, 74's list gets a line of kind
+  `trouble`, and the person is told once: `Part of <path> is damaged on the disk. The rest of your
+  files are fine.` Never hand out the wrong bytes. If a tree block has a good second copy, that one
+  is used and the bad one is written new elsewhere.
 - **Full:** 64 MB are held back so that deleting always works. A write answers 28.
 - **Memory:** the cache may use all memory nobody else wants; changed pages at most a quarter.
   `mem::tight` sees it as free, less the changed pages.
@@ -106,11 +106,13 @@ moving anything.
 
 ### `SNAPSHOT` (`0xA016`)
 
-`SNAPSHOT(op, name, name_len, buf, len)`: 0 make, 1 list (`name<TAB>time<TAB>bytes only it
-holds`), 2 remove, 3 bring one file or folder back (`buf` holds its path) beside the present one
-as `<name> (from <date>)`. `/.snapshots/<name>/` shows each, read-only. AXIOM makes one an hour
-while files change, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the
-disk is free. People see them as "earlier versions".
+`SNAPSHOT(op, name, name_len, buf, len)`: 0 make, 1 list (`name<TAB>time<TAB>bytes only it holds`),
+2 remove, 3 bring one file or folder back (`buf` holds its path) beside the present one as `<name>
+(from <date>)`. `/.snapshots/<name>/` shows each, read-only. AXIOM makes one an hour while files
+change, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the disk is free. 4
+keep all, `buf` holds `{ on u32 }`: while on, none goes, not by 2 and not for lack of room; a full
+disk then answers 28. Only for `/axiom/care` (78) and `/axiom/backup`. People see them as "earlier
+versions".
 
 ## Stages
 

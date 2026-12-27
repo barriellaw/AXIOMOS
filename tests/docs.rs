@@ -84,6 +84,21 @@ fn every_spec_has_its_parts() {
 }
 
 #[test]
+fn tables_are_whole() {
+    let mut wrong = vec![];
+    for d in ["docs", "docs/specs"] {
+        for p in fs::read_dir(root().join(d)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md")) {
+            let mut code = false;
+            for (n, l) in fs::read_to_string(&p).unwrap().lines().enumerate() {
+                if l.trim_start().starts_with("```") { code = !code; }
+                if !code && l.starts_with('|') && (l.trim_end().len() < 2 || !l.trim_end().ends_with('|')) { wrong.push(format!("{}:{}: a row of a table is broken", p.strip_prefix(root()).unwrap().display(), n + 1)); }
+            }
+        }
+    }
+    check(wrong);
+}
+
+#[test]
 fn links_lead_somewhere() {
     let mut files: Vec<PathBuf> = vec![root().join("AGENTS.md"), root().join("README.md")];
     for d in ["docs", "docs/specs"] { files.extend(fs::read_dir(root().join(d)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md"))); }

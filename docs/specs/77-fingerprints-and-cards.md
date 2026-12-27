@@ -1,7 +1,8 @@
 # 77. Fingerprints and smart cards
 
 **Status:** Not built.
-**Needs first:** 38, 49, 50, 52, 63, 67; 46, stage 4 for the closed room; 61 for stage 5.
+**Needs first:** 38, 49, 50, 51, 52, 63, 67; 43, stage 1 for stage 3 and its stage 3 for stage 4;
+46, stage 4 for the closed room; 61 for stage 5.
 **Needed by:** none.
 
 ## Why
@@ -42,8 +43,10 @@ stolen fingerprint never.
 readers talk. The `libfprint` project has worked many out; it is under the LGPL. The library runs
 unchanged in a small program of its own, `finger-reader`, and none of its code goes into the rest of
 AXIOM. The project's own service, `fprintd`, was looked at and turned down: its answers carry no
-number that ties them to a question, and it has no way to list what the reader holds. It can reach
-one USB device and one socket. **Only a reader that is built in.** A USB stick can say it is a
+number that ties them to a question, and it has no way to list what the reader holds.
+`finger-reader` can reach one USB device and one pipe.
+
+**Only a reader that is built in.** A USB stick can say it is a
 reader and that every finger is right. So AXIOM takes only one on a port that the PC's firmware
 (ACPI `_UPC`, `_PLD`) calls internal, and remembers port, maker and number when the first finger is
 learned; another one there later: password, and `The fingerprint reader isn't the one you set up.`
@@ -60,12 +63,14 @@ all a password does.
 | File | Change |
 |---|---|
 | `system/kernel/src/usb/raw.rs` | **new**. `/dev/bus/usb`: one device for one program, for those that hold it by `usb` (51). Fingerprint readers only for `finger-reader`, card readers only for `/axiom/cards` |
-| `apps/finger-reader/` | **new**. `recipe.toml`, `libfprint` unchanged, and one file in C that takes questions from a pipe: learn, compare, list, delete |
+| `system/kernel/src/sock.rs` | Family 16, protocol 15: a socket that tells when something is plugged in or out, in Linux's words. `libusb` doesn't start without one |
+| `apps/finger-reader/` | **new**. `recipe.toml`, `libfprint` and what it needs (GLib, `gusb`, `libusb`) unchanged, and one file in C that takes questions from a pipe: learn, compare, list, delete |
 | `system/userland/src/bin/finger.rs` | **new**. `/axiom/finger`: speaks with that program, keeps the rules, answers `sign-in` |
 | `system/services/finger.service` | **new**. Its own user, `on = "no"` until a finger is learned |
 | `system/userland/src/ccid.rs` | **new**. USB card readers. No system calls |
 | `system/userland/src/piv.rs` | **new**. The card's own language. No system calls |
 | `system/userland/src/bin/cards.rs` | **new**. `/axiom/cards`: readers, PIN, signing; the socket for browsers |
+| `system/services/cards.service` | **new**. As user 0, since it calls `ACCOUNT` op 6; `on = "no"` until a card is set up |
 | `system/userland/src/bin/sign-in.rs` | From 50. Asks both |
 | `tests/cards.rs` | **new**. Both files above against made-up cards |
 | `docs/COMPUTERS.md` | From 65. Which reader is in which computer, and whether it works |
@@ -89,6 +94,11 @@ all a password does.
   the next password. (Holding it isn't used: the PC reports a press, not its length, and after 4
   seconds cuts the power, 43.) In all these cases the screen is the same: no picture of a finger,
   and `Use your password this time.` So it can't be seen that it was done on purpose.
+- **The kernel keeps "no finger",** one mark for each session, not `/axiom/finger`, which could
+  crash and forget it. Set at the start, by the two presses, the menu, and `ACCOUNT` op 2 with `{
+  no-finger u32 }`, which `sign-in` uses after 5 misses and 48 hours. Op 3, unlock, says how: `{ how
+  u32 }`, 1 password, 2 PIN, 3 finger, 4 card. While the mark is set, 3 answers 1. Only 1 and 4 take
+  it away; a PIN (50) unlocks, but doesn't start the 48 hours anew.
 - A finger that isn't right: `That didn't match. Try again, or type your password.` The field is always
   there; nobody has to press anything to get to it.
 - The lock shows a small picture of a finger only when one would work now.
@@ -97,7 +107,9 @@ all a password does.
   `libfprint` writes a user's name into what it stores if it is given one; it is given the number.
   Read its header for the exact calls before stage 3.
 - `Delete` clears it in the reader and asks the reader for its list to see that it is gone. Removing an
-  account (50), resetting (54) and erasing (61) do the same. If the reader doesn't answer:
+  account (50), resetting (54) and erasing (61) do the same, before the restart, while
+  `finger-reader` can still run. Reset or erased from recovery, where it can't, and with a reader that
+  doesn't answer, the rest goes on: an erase never waits for a reader. If the reader doesn't answer:
   `The reader still holds <n> fingers. AXIOM couldn't delete them.`
 - **Two people:** a finger of another person of this computer unlocks nothing. It doesn't say whose
   it is.
@@ -111,13 +123,15 @@ all a password does.
 
 ### `/dev/bus/usb/BUS/DEVICE`
 
-For programs that drive a device themselves. Only what `libusb` needs: read the descriptors, claim
-and release an interface, control, bulk and interrupt transfers (at most 1 MB each, 16 at a time, 16
-MB in all), and take one back. An interface that one of the kernel's drivers has: 16. Keyboards and
-disks can never be claimed: 13. Readers for fingers and cards: 13 for all but the two programs named
-above, whatever `usb` says. Pages for the device are the driver's own (`AGENTS.md`), so data is
-copied. The device is pulled out: every wait ends with 19. Error numbers and layouts as Linux's
-`usbdevfs`.
+For programs that drive a device themselves. Only what `libusb` needs: read the descriptors, say
+what is possible (`GET_CAPABILITIES`), claim and release an interface, set a configuration and an
+interface's setting, clear a halt, reset, control, bulk and interrupt transfers (at most 1 MB each,
+16 at a time, 16 MB in all), and take one back. A reset is refused (16) while a driver of the kernel
+has a part of the device. There is no `/sys`; `libusb` then looks in `/dev/bus/usb`. An interface
+that one of the kernel's drivers has: 16. Keyboards and disks can never be claimed: 13. Readers for
+fingers and cards: 13 for all but the two programs named above, whatever `usb` says. Pages for the
+device are the driver's own (`AGENTS.md`), so data is copied. The device is pulled out: every wait
+ends with 19. Error numbers and layouts as Linux's `usbdevfs`.
 
 ### Cards
 
@@ -135,7 +149,8 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
   **Whose card it is:** the account's line in `/etc/accounts` holds the SHA-256 of the card's public
   key, put there after the password when it is first used, or by a rule that names the person as the
   certificate does. A valid card of a colleague opens nothing.
-- **The person's key** (52) is wrapped once more, for the card's own key for that purpose, beside
+- **The person's key** (52) is wrapped once more, for the card's own key for that purpose (PIV's slot
+  9D; signing in uses 9A; a card without 9D signs in, and the password is asked for the files), beside
   the copies that 52 keeps for the password and for security keys. **Not the disk's key:** the
   kernel asks for that before Files is open, when no program for cards runs. So a computer is
   started with the chip or a password, and then the card signs in. The password and the recovery key
@@ -143,9 +158,13 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 - **Card taken out:** lock, by default. A rule can say nothing or sign out.
 - **For programs:** a PKCS #11 library, `/usr/lib/axiom-pkcs11.so`, that asks `/axiom/cards` for the
   list of certificates and for signatures. Brave and LibreOffice can load one. An app is asked about
-  once (51): `<app> wants to use your card to prove who you are.` Each signature on a document asks
-  for the PIN again if the card wants that.
-- The window for the PIN is the kernel's: `ACCOUNT` (`0xA014`, 50) op 6, only for `/axiom/cards`. To
+  once (51, the permission `card`): `<app> wants to use your card to prove who you are.` Each
+  signature on a document asks for the PIN again if the card wants that. After one PIN a card signs
+  with 9A as often as it is asked: so each use by an app is a line in 74, and a notice the first
+  time each day.
+- The window for the PIN is the kernel's: `ACCOUNT` (`0xA014`, 50) op 6, only for
+  `/axiom/cards`: in `{ tries u32, length u32, the card's name }`, out over it the PIN; 0, or 125 when
+  the person says no. To
   programs the library says that the reader asks for the PIN itself (PKCS #11's "protected
   authentication path"), so none asks for it.
 - `cards` in the terminal lists readers, cards and certificates with their dates.
@@ -171,8 +190,9 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 
 ## Tests
 
-- `a_finger_only_unlocks`: a pretend service that always says yes. After a start, for an
-  administrator and after five misses it gets nothing.
+- `a_finger_only_unlocks`: a pretend `finger-reader` that always says yes gets nothing after a
+  start, for an administrator, after the two presses and after `/axiom/finger` was ended and started
+  again. A second one says no five times and then yes: the yes opens nothing.
 - `tests/cards.rs`: a card made of code: right PIN, wrong PIN, one try left, answers in pieces, a card
   pulled out in the middle, lengths that lie. Then `vsmartcard` or a real key through QEMU, `SKIPPED` if
   missing.
@@ -186,7 +206,7 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 - Which reader has the T14 Gen 2, and does it compare on its chip? Default: treat it as not usable until
   stage 2 has looked. The project's list of supported readers names over thirty by Synaptics (`06cb:`),
   read on 2026-12-26; which of them is in this PC, and how it compares: **not confirmed**.
-- May AXIOM ship the LGPL service? Default: yes, as an app with its source beside it (62). Let the
+- May AXIOM ship the LGPL library? Default: yes, as an app with its source beside it (62). Let the
   lawyer of 62 look at it with the rest.
 - A USB reader for desktop PCs? Default: no. AXIOM can't tell a real one from one that always says yes.
 - Is 48 hours right? Default: yes; it is short enough that nobody forgets their password.
@@ -196,5 +216,6 @@ copied. The device is pulled out: every wait ends with 19. Error numbers and lay
 - USB, "Device Class: Smart Card CCID", revision 1.1. ISO/IEC 7816-3 and 7816-4.
 - NIST SP 800-73-5, parts 1 and 2 (July 2024); SP 800-78-5 for the kinds of key; SP 800-63B on what a
   fingerprint is worth.
-- fprint.freedesktop.org: the list of readers, and the D-Bus calls of `fprintd`.
+- fprint.freedesktop.org: the list of readers, and the functions of `libfprint` for comparing,
+  listing and deleting on the reader.
 - OASIS, PKCS #11 version 3.1. RFC 6960 (OCSP).

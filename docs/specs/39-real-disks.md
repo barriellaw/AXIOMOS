@@ -72,6 +72,9 @@ disk says otherwise. This is what keeps someone's Windows alive while AXIOM is y
 and state. 1 open for writing (needs `admin`, spec 51; until then any program, and the kernel logs
 it). 2 read, 3 write, in whole sectors. 4 health.
 
+The start partition of the running system can be written only by `/axiom/update`, and the sectors of
+53's record on it by nobody but the kernel: 1.
+
 ### Laying out a whole disk
 
 | Part | Kind | Size |
@@ -119,7 +122,8 @@ holds the format of spec 05.
 - Power cuts at every write of `disks install`: afterwards the disk either starts or has no valid
   table. It never starts half.
 - `tests/partitions.rs`: every field wrong in turn; compare a good table with `sfdisk --json`.
-- `attack`: `DISKS` with addresses, sectors and lengths that wrap; op 3 without op 1.
+- `attack`: writing 53's record through `DISKS`, also as administrator; `DISKS` with addresses,
+  sectors and lengths that wrap; op 3 without op 1.
 - **On the reference PC, by hand. Not run yet.** Read the whole disk and compare its sum with one
   made by another system; install; 1000 files written, power held off, start again.
 

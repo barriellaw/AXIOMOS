@@ -53,34 +53,37 @@ answer, and a computer decides for itself whether it is its turn.
 
 - **The record,** on the start partition, twice, with a sum: for each copy its version, `tries`
   left (0 to 3), `good` (yes or no). The loader takes the newest that is good or has tries left,
-  takes one try off before starting it, and else the other. Neither: recovery. Beside them one byte,
-  `offline` (78): only the kernel changes it; the loader and `/axiom/update` write it back as it was.
+  takes one try off before starting it, and else the other. Neither: recovery. Beside them one byte for
+  78: 1 offline, 2 programs are held. **While AXIOM runs only the kernel writes the record;**
+  `/axiom/update` asks for its part by op 3. The loader changes `tries` and nothing else.
 - **The loader is outside both copies, so it has its own two:** `EFI/AXIOM/a.efi` and `b.efi` on
   the start partition, each with a start entry in the firmware. A new loader is written over the
   one not in use, flushed, read back, and tried once with the firmware's `BootNext`. If that start
   is found good, `BootOrder` puts it first; if not, the next start has the old one again by itself.
   `EFI/BOOT/BOOTX64.EFI`, which some firmware insists on, is replaced last. A new loader must be
   able to start the older system copy, and is only sent when it changed.
-- `SYSTEM_COPY(op)` (`0xA017`): 0 state, 1 "this one is good", 2 "start the other one next". 1 and
-  2 only from user 0.
+- `SYSTEM_COPY(op, version)` (`0xA017`): 0 state, 1 "this one is good", 2 "start the other one next",
+  3 "the other one is now `version`, with 3 tries". 1 and 2 only from user 0, 3 only from
+  `/axiom/update`.
 - **Good** is said by `/axiom/update` when, within 10 minutes, someone has signed in, or the
   welcome screen has been up for 2 minutes; files can be written; and no service of AXIOM's was
   given up.
 - **At the address:** `latest` (signed, purpose 1): version, date, the oldest version still
   allowed, size, sum, words for people, share of computers in percent. Then the image, whole, and
   differences from the last three versions in 4 KB pieces.
-- With 82, `latest` also names the number of the newest list of keys, is signed by as many keys as that list asks for,
-  and "oldest allowed" is taken over only from a version that was installed and found good.
+- With 82, `latest` also names the number of the newest list of keys, is signed by as many keys as
+  that list asks for, and "oldest allowed" is taken over only from a version that was installed and
+  found good.
 - **Never backwards** by an attacker: a version older than "oldest allowed" isn't started, except
   by the person in recovery with the password. A `latest` older than 30 days:
   `AXIOM hasn't heard about updates since <date>.`
 - **Share:** each computer picks a number from 0 to 99 by itself for each version, tells nobody,
   and waits until the share is above it. Security fixes start at 100.
-- **When:** fetched at once unless the network costs money or the battery is under 30%. Installed
-  in the background with little effort. Started at the next restart that happens anyway. After 7
-  days: `An update is ready. Restart when it suits you. It takes about a minute.` **AXIOM never
-  restarts a computer on its own while someone is signed in,** but for a station (81), which restarts after each use. For a hole that is being used by
-  attackers, the message is red and comes daily.
+- **When:** fetched at once unless the network costs money or the battery is under 30%. Installed in
+  the background with little effort. Started at the next restart that happens anyway. After 7 days:
+  `An update is ready. Restart when it suits you. It takes about a minute.` **AXIOM never restarts a
+  computer on its own while someone is signed in,** but for a station (81), which restarts after
+  each use. For a hole that is being used by attackers, the message is red and comes daily.
 - **After it:** one notice, `AXIOM was updated to <version>.` with `What changed`. After going
   back:
   `The update to <version> didn't work on this computer, so the version you had is back. Your files are as they were.`

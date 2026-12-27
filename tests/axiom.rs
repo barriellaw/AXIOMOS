@@ -480,6 +480,17 @@ fn attack() {
     // Numbers that look like what the kernel calls a futex in shared memory.
     for p in 0..64u64 { assert!(call!(202, 1 << 63 | p << 12, 1, i32::MAX, 0, 0, 0) < 0); }
     assert!(call!(202, 1u64 << 63, 0, 0, 0, 0, 0) < 0);
+    // The same for the second address of the call that wakes two, which is also written to. Nobody is woken when it can't be.
+    let first = Box::leak(Box::new(0u32)) as *mut u32 as u64;
+    let waiting = std::thread::spawn(move || call!(202, first, 0, 0, 0, 0, 0));
+    std::thread::sleep(Duration::from_millis(100));
+    for bad in [KERNEL, NOWHERE, 1 << 63, u64::MAX - 3, only as u64] { assert!(call!(202, first, 5, 1, 1, bad, 0x1000) < 0 && std::io::Error::last_os_error().raw_os_error() == Some(14), "{bad:x}"); }
+    for bad in [KERNEL, 1 << 63] { assert!(call!(202, bad, 5, 1, 1, first, 0x1000) < 0); }
+    assert_eq!(unsafe { (first as *const u32).read_volatile() }, 0);
+    let far = Box::leak(Box::new(0u32)) as *mut u32 as u64;
+    for by in 0..4096u32 { call!(202, far, 5, 1, 1, far, 1u32 << 31 | (by % 8) << 28 | by << 12 | by); }
+    assert_eq!(call!(202, first, 1, 1, 0, 0, 0), 1);
+    waiting.join().unwrap();
     // Files made longer until memory is low, at once and bit by bit. The old bytes and the new ones need room.
     for bits in [false, true] {
         let name = c"/tmp/attack-long".as_ptr();

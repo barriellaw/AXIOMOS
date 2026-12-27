@@ -77,7 +77,7 @@ top. What it writes goes to a layer of its own. Turning a mod off is leaving its
 
 - A mod is a folder in the person's own home, `/home/<person>/.local/share/axiom/mods/<id>/<number>/`, with `mod.toml` (`name`, `from`, `added`, `on`, `order`, `into`) and `files/<into>/...`. Only `files` is the layer, so
   the game never sees `mod.toml`. Folders have numbers and never the mod's own name, which could hold signs that `mount` reads.
-- Adding: a `.zip`, `.7z` or folder dropped on the game's page. Unpacked by 19's rules: no `..`, no links to outside, at most 200,000 files.
+- Adding: a `.zip`, `.7z` or folder dropped on the game's page. Unpacked by 19's rules: no `..`, nothing placed through a link, at most 200,000 files and folders.
 - **What it would change is shown first,** as `<n> files, <m> of them also in <other mod>`, and a program file (`.exe`, `.dll`, `.so`) is named by itself:
   `This mod brings programs. They can do anything the game can.`
 - The room: `lowerdir=` the `files` of the mods that are on, the highest first, then the game; `upperdir` is `.written` beside the mods, `workdir` is `.work`. The helper makes it outside of Steam's rooms. For 51, layers of a room made by `/axiom/games`

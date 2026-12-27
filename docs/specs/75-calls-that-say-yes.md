@@ -221,7 +221,7 @@ save.
 ## Open questions
 
 - Names as bytes, as Linux has them? Default: not here. 40 stores bytes on the disk, so it can be done
-  later without a new format. Until then `unpack` (19) offers to give such files readable names.
+  later without a new format. Until then `unpack` (19) refuses packages with such names.
 - Does a program exist that counts on `flock` between the two ends of a pipe? None is known. Default: it works
   all the same, because Linux does it.
 - Does a program notice that reading times are lost at a restart? Default: no; mail programs that use

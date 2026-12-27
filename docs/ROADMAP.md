@@ -297,7 +297,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 16 | Stages 1 to 3 | none | Sound waits for 10 |
 | 17 | All stages | `desktop.rs` | Little contact with others |
 | 18 | All stages | `desktop.rs` | Little contact with others |
-| 19 | Stages 1 to 5 | `desktop.rs` | Little contact with others |
+| 19 | Stages 1 to 5 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
 | 25 | Stages 1 to 3 | none | The jobs wait for 24 |

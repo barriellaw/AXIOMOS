@@ -58,8 +58,8 @@ busy.
 | `system/kernel/src/drm/sync.rs` | **new**. Fences and sync objects. No kernel types; tested on the host |
 | `system/kernel/src/drm/virtio.rs` | **new**. The 3D commands of the card that 42 finds |
 | `system/kernel/src/dev.rs` | `drm::poll()` in `poll` |
-| `system/kernel/src/fs.rs` | `Dev::Render`; `What::{Card, Buffer, Fence}`; `/dev/dri`, and the lines under `/sys` below |
-| `system/kernel/src/mem.rs` | `Back::Buffer`: a mapping of a buffer's pages. `Space::{fault, split, protect}`, `sys::mremap` and `let_go` must each know it: `split` moves the offset by an `if let` that names `File` and `Shared` only, so the compiler won't tell. `alloc_run(pages)`, **new**: pages that lie together |
+| `system/kernel/src/fs.rs` | `Dev::Render`; `What::{Card, Buffer, Fence, SyncObj}`; `/dev/dri`, and the lines under `/sys` below |
+| `system/kernel/src/mem.rs` | `Back::Buffer`: a mapping of a buffer's pages. `Space::{fault, split, protect}`, `sys::mremap` and `let_go` must each know it: `split` moves the offset by an `if let` that names `File` and `Shared` only, so the compiler won't tell. `alloc_run(pages)`, **new**: pages that lie together. `free_frame` gives single pages back to a list and never joins them, so runs would be used up for good: runs that come back get a list of their own, and neighbouring free pages are joined again |
 | `system/kernel/src/virtio.rs` | Capability kind 8, the region where the card shows its own memory (stage 4) |
 | `system/kernel/src/sys.rs` | `mmap` and `ioctl` of the new kinds; `shmget`, `shmat`, `shmctl`, `shmdt` (29 to 31, 67) |
 | `system/userland/src/bin/xserver/gl.rs` | **new**. GLX, DRI3, Present, SYNC, MIT-SHM, Generic Event, XFIXES' regions. No system calls |
@@ -93,11 +93,13 @@ today, since programs take that as "no such call" and go another way. One that o
 | `PRIME` 0x2d, 0x2e | A buffer as an open file and back. The same buffer twice in one card file gives the same handle |
 | `SYNCOBJ` 0xbf to 0xc5, 0xca to 0xcd, 0xcf | Create, destroy, to and from a file, wait, reset, signal, and the timeline kinds |
 
-- `SYNCOBJ_WAIT` and `TIMELINE_WAIT` take a time on the monotonic clock, not a delay. The time is signed: one
-  below now, so also -1, answers 62 at once. An object without work yet, and no `WAIT_FOR_SUBMIT`: 22. They wait with `task::doze`, and a fence that is done clears `wake_at` of who waits for it.
+- `SYNCOBJ_WAIT` and `TIMELINE_WAIT` take a time on the monotonic clock, not a delay. **Look first:** what is done answers 0 whatever the time, also 0 and -1 (tried on
+  this PC). Only if it isn't done and the time, which is signed, is past: 62. An object without work yet, and no `WAIT_FOR_SUBMIT`: 22. They wait with
+  `task::doze`; a fence that is done clears `wake_at` of who waits for it, and so does handing in work for who waits with `WAIT_FOR_SUBMIT` or `WAIT_AVAILABLE`.
+- `HANDLE_TO_FD` gives a file of the object itself, which shows later work too; with the flag `EXPORT_SYNC_FILE`, one of the fence that it holds now.
 - A buffer's file answers `lseek` to its end with its size, `mmap`, and `DMA_BUF_IOCTL_SYNC` (`0x40086200`). Beginning
-  to read brings the picture back from the card first. **The file is ready to read when the last work that writes to the buffer is
-  done,** so that a server can wait for it in `epoll`. A fence's file is ready to read when it is done; merging two is
+  to read waits for the work and, on virtio, where the picture lies with the host, brings it back by the size and format kept from `RESOURCE_CREATE`. **On a file opened not to wait it starts that and answers 11,
+  and the file is ready to read when it is done,** so that a server can wait in `epoll`. Every buffer that a piece of work names counts as written by it, since the list doesn't tell. A fence's file is ready to read when it is done; merging two is
   `SYNC_IOC_MERGE`.
 
 ### Buffers
@@ -123,13 +125,13 @@ today, since programs take that as "no such call" and go another way. One that o
 - **Programs are kept apart by the card's contexts,** which here take the place of page tables of their own (decision 15). Each opening has one. A buffer is attached to
   it when the opening gets a handle and detached when the last handle goes. Work names its opening's context, never one from the program.
 - `virtgpu` numbers 0x01 to 0x0b. `EXECBUFFER` copies the commands into a run of the driver's pages before sending, at most 1
-  MB; the program can't change them afterwards. At most 64 pieces of work wait for each program; the next one waits,
+  MB (such runs are taken once, when the driver starts, and used again: 1 MB in single pages would be 256 parts, and the queue takes 128); the program can't change them afterwards. At most 64 pieces of work wait for each program; the next one waits,
   or gets 11 when the file says not to wait.
 - `GETPARAM`: `value` is the **address** of an `i32`, though the header shows a number. 1 and 2 are true; 3 (`RESOURCE_BLOB`), 4 and 6 as the card offers; 7 the sets it lists; others 22.
 - **Memory that the card shows** (stage 4, `HOST_VISIBLE`) lies in its region and not in the driver's pages. It is a second kind of buffer: `RESOURCE_MAP_BLOB`, mapped by address,
   its place free again after the answer to `UNMAP_BLOB`. `free_now` asks for that answer instead of the fourth condition.
 - A card that says nothing for 5 seconds while work waits is reset. **On virtio that ends everybody's 3D work,** with an error on each fence, and 42 sets its screen up again at once.
-  The program whose work it was can't open the card again until it is started anew, and the log names it. Only when the reset itself fails is 3D off for all:
+    The blame goes to the program that handed in the work, not to who opened the file, which for windows is the X11 server: its work is refused on every opening (5) until it is started anew, and the log names it. Only when the reset itself fails is 3D off for all:
   `The graphics card stopped answering. Programs that draw in 3D need to be opened again.`
 
 ### The X11 server
@@ -139,18 +141,21 @@ today, since programs take that as "no such call" and go another way. One that o
 - **DRI3 1.2:** `Open` gives a **new** opening of the card file, never the server's own: handles belong to an opening.
   `PixmapFromBuffer(s)` with one plane and no special layout. `FenceFromFD`: a page of shared memory whose first number
   is a futex; `trigger` writes 1 and wakes everyone.
-- `PixmapFromBuffer` takes only a card's buffer, asked of the kernel by `VERSION` of the file's kind: else `BadAlloc`.
+- `PixmapFromBuffer` takes only a card's buffer, asked by `PRIME_FD_TO_HANDLE` on an opening of the server's own, which refuses anything else: `BadAlloc`. The handle is closed with
+  the pixmap. Such a buffer can't change its size, so the server maps it, after comparing `lseek` with stride times height.
 - **The server never touches a page that a program can take away.** A shared piece could shrink between a check and the reading, and the server would end for everyone.
-  Pictures that come as a file are read with `pread`; a short read is `BadAccess`. The fence's page is one that the kernel holds (`mmap` of a file
-  sealed with `F_SEAL_SHRINK`; `memfd` learns seals here).
-- **Present 1.2:** `Pixmap` waits for its fence, or without one for the buffer's file, in the server's `epoll` and never by `DMA_BUF_IOCTL_SYNC`: it has one thread. Then it copies, then sends `CompleteNotify` and `IdleNotify`. Until 87 the beat is
+    MIT-SHM therefore answers 1.1, without `AttachFd`. The fence's file: the server itself puts `F_SEAL_SHRINK` on it, then checks that it holds 4 bytes, then maps it; if it can't be sealed, `BadMatch`. Programs don't seal it: `libxshmfence` on this PC
+  makes it with the flag that allows sealing and leaves it so. `memfd_create` and `fcntl` learn seals here.
+- **Present 1.2:** `Pixmap` waits for its fence, whose number is looked at on every beat, since it is a futex in memory and no file gets ready. Then it calls `DMA_BUF_IOCTL_SYNC` on the buffer's file, opened not to wait, and waits for that in `epoll`: the server has one thread. Then it copies, then sends `CompleteNotify` and `IdleNotify`. Until 87 the beat is
   60 a second by the clock, and `QueryCapabilities` answers 0.
 - **GLX 1.4, direct drawing only:** the requests that ask for versions, names and configurations, contexts, windows and
   their attributes. `Render` and `RenderLarge`, which would make the server draw: `BadRequest`.
 - **Generic Event 1.0,** which carries Present's events, and **XFIXES 2,** regions only. RANDR and XKEYBOARD: "no", tried with each program.
 - **MIT-SHM:** 16 million bytes at most for one picture. System V pieces can't change their size, so those are mapped.
-- **`shmget` and its kin:** at most 4,096 pieces, together a quarter of the memory. Mode bits as for files. `IPC_RMID` hides a piece, which goes with its last mapping. One whose maker has
-  ended and that nobody maps goes too. Programs of two apps don't see each other's (51).
+- **`shmget` and its kin:** at most 4,096 pieces, together a quarter of the memory. Mode bits as for files. `IPC_RMID` takes away the key only: the number works for `shmat` and `IPC_STAT` as long as somebody maps the piece, because Mesa
+  removes it before the server has attached it (traced here). It goes with its last mapping. One whose maker has
+  ended and that nobody maps goes too. Programs of two apps don't see each other's (51). The X11 server may attach any, but does so only when the piece's maker (`IPC_STAT`) belongs to the same app as the program that asks
+  (`SO_PEERCRED`), else `BadAccess`: otherwise one program could have the server read another's memory for it.
 - Everything is charged to `Meter`. Each new request gets a line in `costs`.
 
 ### Starting
@@ -166,7 +171,7 @@ Venus needs a newer QEMU. **Not confirmed:** 9.2 or later (docs.mesa3d.org, "Vir
 ## Stages
 
 1. **Mesa with the processor.** GLX and MIT-SHM in the server, the four shared memory calls, Mesa and its files by 11.
-   `glxgears`. `vkcube` with lavapipe only if it draws on this PC with DRI3 off (`LIBGL_DRI3_DISABLE=1`), else in stage 3. This is what 42 had as its stage 6.
+   `glxgears`. `vkcube` with lavapipe if it draws without DRI3 and Present, else in stage 3. Under Xvfb, which has no DRI3, it ended with 0 here; without Present it is untried. This is what 42 had as its stage 6.
 2. **The card file and buffers:** `table.rs`, `sync.rs`, passing buffers between two programs. OpenGL through virgl,
    by a program without a window that reads its picture back.
 3. **DRI3 and Present:** `glxgears` in a window, drawn by this PC's card.
@@ -188,7 +193,7 @@ Venus needs a newer QEMU. **Not confirmed:** 9.2 or later (docs.mesa3d.org, "Vir
   `free_now` is never true while the model says someone uses the buffer. Taking any of its four conditions out fails it.
 - `tests/xserver.rs`: each new request with every length wrong; files that nobody claims; a shared piece made smaller.
 - `attack`: each `ioctl` with a kernel address, with the size field at 0 and at its greatest; handles and offsets of another opening;
-  `mmap` past a buffer's end; `mprotect` of a buffer to executable (13); the middle of a mapping taken out and both ends read; 65,537 sync objects; an ordinary `memfd` as a pixmap and one made smaller while it is shown; a buffer's file closed while mapped and drawing; 65,537 handles; a wait that ends at `u64::MAX` (62).
+  `mmap` past a buffer's end; `mprotect` of a buffer to executable (13); the middle of a mapping taken out and both ends read; 65,537 sync objects; an ordinary `memfd` as a pixmap (`BadAlloc`); a fence's file made smaller after it was handed over (1); the number of another app's shared piece in `ShmAttach` (`BadAccess`); a buffer's file closed while mapped and drawing; 65,537 handles; a wait that ends at `u64::MAX` (62), and the same for an object that is done (0).
 
 ## Open questions
 

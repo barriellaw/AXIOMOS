@@ -112,8 +112,10 @@ moving anything.
 change, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the disk is free. 4
 keep all, `buf` holds `{ on u32 }`: while on, none goes, not by 2 and not for lack of room; a full
 disk then answers 28. Only for `/axiom/care` (78) and `/axiom/backup`. 5
-has anything of the person's changed since the snapshot `name`: 1 or 0, by the tree's own numbers. Ops 0, 3 and 5 are
-also for `/axiom/games` (93). `name` may begin with `<disk>:` for another disk of this format; without it, the system's. People see them as "earlier
+has anything of the person's changed since the snapshot `name`: 1 or 0, by the tree's own numbers. 6 the empty folder `buf` begins a part
+of the set `games`: only for `/axiom/games`, and only at places a recipe names, since no snapshot takes it in. `rename`
+between sets on one disk works. Ops 0, 1, 3 and 5 are also for `/axiom/games` (93), and 2 for names that begin with `game-`.
+Op 2 otherwise: only AXIOM's own programs, after the person's yes. `name` may begin with `<disk>:` for another disk of this format; without it, the system's. People see them as "earlier
 versions".
 
 ## Stages

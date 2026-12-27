@@ -48,7 +48,7 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 | File | Change |
 |---|---|
 | `system/kernel/src/rooms.rs` | **new**. The table of mounts. No kernel types; tested on the host |
-| `system/kernel/src/fs.rs` | An open file, the working folder and the root each hold a mount and a node instead of a path as text (`Open`, `path_at`, `normalize`); `resolve` walks through the table; `/proc/self/mountinfo`, `/proc/self/mounts` |
+| `system/kernel/src/fs.rs` | An open file, the working folder and the root each hold a mount and a node instead of a path as text (`Open`, `path_at`, `normalize`); `resolve` walks through the table; each folder's `Node` gets a weak link to the folder it lies in, set by `insert` and `take`; `/proc/self/mountinfo`, `/proc/self/mounts` |
 | `system/kernel/src/sys.rs` | `mount` 165, `umount2` 166, `pivot_root` 155, and the flag `0x20000` in `unshare` and `clone`; what stage 1 finds |
 | `system/kernel/src/task.rs` | A program's room; `Proc::cwd` as above; who a program is (below) |
 | `apps/steam/recipe.toml` | **new**. Fetched from Valve; `licence = "Valve's own"`; nothing kept in AXIOM's image |
@@ -61,23 +61,25 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 
 ### Mount rooms
 
-- Made with `CLONE_NEWNS` in a user room (46), or by an administrator (50). Without either: 1.
+- Made with `CLONE_NEWNS` in a user room (46), or by an administrator (50). Without either: 1. Until 50 is built nobody counts as an administrator, though every program is user 0 today.
 - **`mount`:** binding a file or folder, also with everything below it; `tmpfs`; `proc` (shows only the room's own processes); `devpts`; changing one to
   read-only, `nosuid`, `nodev`, `noexec`; and `MS_PRIVATE` and `MS_SLAVE`, which are accepted and mean what is already so, since rooms never
   tell each other. `MS_SHARED`: 22. Any real file system, `overlay`, `mqueue`, `sysfs`: 19; 93 adds `overlay`.
 - **Who a program is goes by the file itself on the system disk, never by its path in a room.** A room can put any file at `/axiom/games`. All rights that go by place (`PLAY`, `ALLOW`, 40, 73 and others) are asked
-  of the node. And a program started in a room that no administrator made has none of them, even the real one: its `/etc` and libraries may be false.
+  of the node. And a program started in a user or mount room, or after `chroot`, that no administrator made has none of them, even the real one: its `/etc` and libraries may be false.
 - **Read-only holds by the mount, not by the file:** two ways to the same file can differ. The mount through which a file or folder was opened decides, as on Linux: opened through a read-only one, it stays so; opened
   outside and handed in, it reaches what it reached outside.
 - **What a room got from the one round it is locked:** such a mount can't be unmounted by itself, nor its folder bound without what lies on it: 22. Its read-only, `nosuid`, `nodev` and `noexec` can't be taken off: 1.
+  **Binding it somewhere else copies these four and their locks,** also in a deeper room; else the copy could be made writable. A whole tree may be let go from its top with `MNT_DETACH`, as `bwrap` does with the old root; only a part of it may not.
 - Two mounts may lie at the same place; the last is on top. `bwrap` relies on it: it opens `/`, goes to the new root, calls `pivot_root(".", ".")`, goes back to the opened one and calls `umount2(".", MNT_DETACH)`.
 - Each `devpts` mount has its own numbers (`newinstance`), which 04's single table doesn't: change that there.
-- **`..`** is walked, not cut from the text beforehand. At a mount's root it goes to where that is mounted, and never above the room's root. `pivot_root` as its manual says; the old root is then
+- **`..`** is walked, not cut from the text beforehand. At a mount's root it goes to where that is mounted, and never above the room's root. It is found by the link in the node. Before it is followed,
+  the way up must meet the mount's root; if it doesn't, because the folder was moved out from under it, the answer is 2. `getcwd`, `/proc/N/cwd` and 51's real path are worked out from the same links. `pivot_root` as its manual says; the old root is then
   at a place in the new one until `umount2` with `MNT_DETACH`.
 - Limits: 4,096 mounts for a room, 65,536 in all rooms together, 1,024 rooms, 32 deep: 28. `mem::tight` is asked before each: 12. A mount of a mount of itself doesn't loop: the table is a list, and binding copies the
   part of it below.
-- All `tmpfs` together take at most half of the memory: 28. One belongs to its room and goes when the last program of the room has ended.
-- Rooms made for one app can't widen what 51 allows: 51 looks at the real path, after the room.
+- All `tmpfs` together take at most half of the memory: 28. One goes when no room and no open file has it any more.
+- Rooms made for one app can't widen what 51 allows, with one exception: 93's layers, for that one `<id>`: 51 looks at the real path, after the room.
 
 ### Steam in AXIOM
 
@@ -91,6 +93,9 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 - **Each game starts through AXIOM's helper:** its launch option in Steam is `/axiom/games run steam-<number> -- %command%`. The helper makes 93's copies and room, gives the game a family inside Steam's (`PLAY` op 5) and waits for
   its end. `/axiom/games` writes that option into Steam's file (`userdata/<number>/config/localconfig.vdf`, **not confirmed**) only while Steam is closed, keeps what a person wrote there, and has a switch to leave it alone. A room of
   Steam's lies inside the helper's, so the helper runs outside of any room.
+- **`run` takes only an `<id>` that belongs to the app that started it:** `steam-<number>` from Steam, `app-<recipe>` from that app, anything from the page or the Terminal. Else it answers 1 and makes neither copy nor layers. Otherwise any program could
+  run itself with another game's layer and leave a `.dll` there.
+- Where the helper finds itself in a room after all (stage 1's trace shows whether Valve's newer client is in one), it starts the game all the same, and the page says `<game> ran without a copy of its saves and without mods.`
 
 ### What Proton needs
 
@@ -133,7 +138,8 @@ address. The byte is read by `mem::get` at each call: 0 lets it through, anythin
   opened in the room. All: 30. A folder opened outside and handed in can be written, as on Linux.
 - With `AXIOM_APPS=1`: Steam's window opens as far as the sign-in, without an account.
 - `attack`: `mount` with kernel addresses, 4,097 mounts, a room 33 deep, `..` out of the new root, `pivot_root` on a file, making a read-only place
-  writable (1), a user room inside that unmounts what was laid over a file (22), its own file bound over `/axiom/games` that then calls `PLAY` op 4 (1), the real `/axiom/games` started in a room (1), 65,537 mounts
+  writable (1), a user room inside that unmounts what was laid over a file (22), a locked read-only folder bound elsewhere and the copy made writable (1), a folder moved out of a bound one while a program stands in it, then `..` (2), its own file bound over `/axiom/xserver` and the real `/axiom/xserver` started in a room (neither
+  is one of AXIOM's own, asked of a function `task::is_ours` that is tested by itself; the same with `/axiom/games` and `PLAY` is added by whoever builds op 4, and must first be seen to succeed outside a room), 65,537 mounts
   in twenty rooms (28), a `tmpfs` filled to the end (28), `prctl` 59 with a kernel address, a range that wraps, and a byte whose page is then taken away.
 - **By hand, on a real PC. Not run yet.** Stage 7.
 

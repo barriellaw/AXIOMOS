@@ -1,8 +1,8 @@
 # 83. Games that need no graphics card
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1 and 2; 10 for stage 3; 16 (stages 1 to 3) for stage 4; 88 for controllers; 11 (part A) for data files; 56 for the store.
-**Needed by:** none.
+**Needs first:** nothing for stages 1 and 2; 10 for stage 3; 16 (stages 1 to 3) and 88 (stage 1) for stage 4; 07 (stage 4) for the puzzles; 11 (part A), 46 and 56 for stage 5.
+**Needed by:** 91.
 
 ## Why
 
@@ -64,29 +64,38 @@ They run as programs of their own; none of their code goes into AXIOM (decision 
 
 ### How a game is judged
 
-`docs/GAMES.md`'s marks (94). `Works` needs: an hour's play by a person; the right speed (its own counter within 1 in 100); no key stuck
-after changing windows ten times; its save is there after a restart of AXIOM.
+`docs/GAMES.md`'s marks (94). `Works` needs: an hour's play by a person; the right speed (its own counter within 1 in 100); sound; no key stuck
+after changing windows ten times; its save is there after a restart of AXIOM. So before stage 3 the best mark is
+`works-except`, `no sound`. A program without a counter: its clock or an animation against a stopwatch, over 5 minutes.
 
 ### FM
 
-- Ports `0x388`, `0x389` (first set), `0x38A`, `0x38B` (second, OPL3). Reading `0x388`: the timers' bits, so that games find the chip. 18 voices, two or four
-  parts each, 8 shapes, the rhythm voices.
+- It is an OPL3. Ports `0x388`, `0x389` (first set), `0x38A`, `0x38B` (second). The same chip answers at `0x220` to `0x223`, `0x228` and `0x229`, because 16 announces a
+  Sound Blaster there. Reading `0x388`: the timers' bits; bits 1 and 2 are 0, which tells an OPL3 from an OPL2 (**not confirmed** here, check in the manual).
+- 18 voices of two parts, of which six pairs can be joined to four parts; 8 shapes; the rhythm voices.
+- **Time for the FM timers and the joystick is a count,** because games wait by reading a port a few dozen times, which takes `dosrun` almost no real time: each
+  instruction adds 0.2 microseconds, each port read 1, and the count never falls behind real time. Timer 1 counts in steps of 80 microseconds, timer 2 of 320.
+- **Channel 0 of the PC's timer,** which music drivers speed up and `dosrun` ignores today (`port_out`, always 18.2 a second): ports `0x43` and `0x40` set how often
+  interrupt 8 comes, up to 2,000 a second, and `0x40` reads the count. The clock at `0x46C` moves only when the program's own handler passes the interrupt on.
 - Made at the chip's own 49,716 samples a second, then turned into the mixer's rate. In whole numbers only, as the chip did.
 - At most a tenth of one processor of this PC for all 18.
 
 ### The joystick
 
-Port `0x201`: a write starts four counters, which fall to 0 after a time that grows with the axis, by the emulated clock; the upper four bits are the buttons.
-No controller: `0xFF`, as today. Service `0x15`, function `0x84`, answers from the same.
+Port `0x201`: a write sets the lower four bits; each falls to 0 after 24 + 1,100 × axis microseconds (axis from 0 to 1), by the count above. The upper four bits are
+the buttons, and **pressed reads 0**. No controller: `0xFF`, as today. Service `0x15`, function `0x84`: DX 0 gives the buttons in AL, bits 4 to 7; DX 1 the axes in AX, BX, CX, DX; no
+controller: carry set. Times and bits are to be checked against IBM's reference.
 
 ### Opening game files
 
-`.scummvm`, and folders that ScummVM knows; discs and cartridges by their endings, with RetroArch. A file that needs a console's own software that
-isn't there: `This game needs the software that came inside the <console>. AXIOM can't provide it.`
+By 46's `opens`: a table in each recipe of ending to program (and core), the path given as one argument after `--`, so that a name can't become an option. Endings that
+belong to one console only; for `.iso` and `.bin` the person picks. A folder: `scummvm --auto-detect --path=<folder>`. Before RetroArch starts, AXIOM looks for the files
+that core's recipe lists; if one is missing: `This game needs the software that came inside the <console>. AXIOM can't provide it.`
 
 ## Stages
 
-1. **Look:** each program copied from a Linux PC, started, its missing calls and requests written down (`target/axiom-missing.txt`). Speeds.
+1. **Look:** each program copied from a Linux PC, folders by `--add`, one program for each start of AXIOM (the whole disk is read into memory, and Wesnoth's data alone
+   is 193 MB here). The puzzles wait for 07. Each is started, its missing calls and requests written down (`target/axiom-missing.txt`). Speeds.
 2. **Without sound:** the list plays, by keyboard and mouse.
 3. **With sound,** on 10. If a program knows only newer ways, 45's.
 4. **FM and the joystick** in `dosrun`; three old shareware games that may be passed on.
@@ -95,13 +104,14 @@ isn't there: `This game needs the software that came inside the <console>. AXIOM
 ## Done when
 
 - Six of the seven named programs have the mark `Works`, each played by a person for an hour, 1024 by 768 or their own size, in QEMU with KVM.
-- Someone who has their own old game on a disc plays it within 15 minutes, with only what is on the screen to help.
+- Someone who has copied their own old game from its disc to a folder on another computer plays it within 15 minutes, with only what is on the screen to help.
 
 ## Tests
 
-- `tests/games.rs`: starts each, sends the keys in its file, compares the picture at three times with a recorded one. Needs the programs;
+- `tests/games.rs`: starts each, sends the keys in `tests/games/<name>.keys`, waits up to 60 seconds for one fixed scene (a menu, or a recorded demo with a set seed)
+  and compares one named rectangle, at most 2 in 100 dots different. Only a grey picture of 32 by 32 is kept, never the game's own. Needs the programs;
   `SKIPPED: <name>`.
-- `tests/fm.rs`: 40 tones against recordings from an emulator known to be exact, made once on Linux and kept as sums; every port with every
+- `tests/fm.rs`: 40 tones against recordings from Nuked-OPL3, run once on Linux at a version written beside them: pitch within 0.2%, loudness of each part within 1 dB; every port with every
   value a million times at random.
 - Which chip a game finds: a small program in `system/dos/` that looks for it as games did.
 
@@ -113,4 +123,5 @@ isn't there: `This game needs the software that came inside the <console>. AXIOM
 ## Documents to write from
 
 - Yamaha's "YM3812" and "YMF262" application manuals. The "AdLib Music Synthesizer Card" manual. IBM's "Game Control Adapter" reference.
+- Gambrell and Niemitalo, "OPLx decapsulated": the chip's two inner tables, which the manuals probably lack.
 - Each program's own user manual. No code is read.

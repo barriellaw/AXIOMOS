@@ -1,7 +1,7 @@
 # 91. The game page, and playing from the sofa
 
 **Status:** Not built.
-**Needs first:** 35, 88 (stage 1); 56, 89, 90, 93, 94 for stage 2 on; 43 for stage 4; 58 for stage 3.
+**Needs first:** 35, 88 (stage 1), 90 (stage 2); 56, 83 (stage 5), 89, 93, 94 for stage 2 on; 50 and 58 for stage 3; 43 for stage 4.
 **Needed by:** 96.
 
 ## Why
@@ -65,21 +65,27 @@ Read again when the page opens and when a folder changes (02, stage 4). A name s
 - `Go on` (the last five), `All`, a search. For each: name, when last played, how long, its mark (94), and `Play`.
 - Its picture: from the game's own files, or Steam's folder `appcache/librarycache`. Else its name in large letters. Never fetched.
 - How long somebody played is kept in `~/.local/state/axiom/games`, and leaves the computer only by 70's rules for a child, who is told.
-- `Play` tells `PLAY` op 3 for the new family (the page starts it, so it is the family's first program and says it for itself), makes 93's copy, applies the settings below.
+- `Play` makes 93's copy, applies the settings below, then starts the game's first process, which calls `PLAY` op 5 (a family of its own) and op 3 (this is a game) before `exec`. Without op 5 the game would
+  belong to the page's family, and pausing it would pause the page.
+- **A Steam game belongs to Steam's family,** because an open Steam starts it itself. 89 finds how to tell the programs of one game (Steam gives each a number in its environment, **not confirmed**). Until
+  then `Pause` isn't offered for them, and 93 takes the end of the game's window as its end.
 
 ### Settings for a game
 
 `When pictures are shown` (87), `At most <n> pictures a second`, `Size` (enlarged by whole steps or smoothly), `Numbers on the screen` (92), `Mods` (93), `Speed` (43's plan while it
-plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They are lines in 14's settings file: `game.<number>.limit = 60`.
+plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They are lines in 14's settings file: `game.<id>.limit = 60`. `<id>` is `steam-<number>`, `app-<recipe>`,
+or `file-` and the first 16 digits of the path's SHA-256.
 
 ### With a controller
 
 - Cross or stick moves; the lower button chooses, the right one goes back; the upper ones change the row. Everything can be reached in both directions, and the
   chosen thing is always in view.
-- Letters: a keyboard on the screen, for searching. **A password is never typed there** unless the person says so: others in the room can see it.
+- Letters: a keyboard on the screen, for searching. For a password too, at the sign-in and in set-up: the letters lie in a new order each time, the chosen one isn't shown or marked, and only a dot
+  appears. For unlocking, 50's PIN works the same way where 50 allows one.
 - **The sign button, held for a second:** `Go on`, `Pause and leave`, `End the game`, the sound, the battery, `Turn off`. It works in every game, and no program can
   take it away. Steam uses a short press; that stays Steam's.
-- AXIOM's own questions (51, 57) can be answered with it. Their button for "no" is marked first when a controller is used, and the half second in 51 holds.
+- AXIOM's own questions (51, 57) can be answered with it. `Don't allow` is marked first when a controller is used, and the half second in 51 holds.
+- **AXIOM's questions, the sign-in and the held sign button listen only to real controllers,** never to one made through `/dev/uinput` (88). Otherwise a program could press `Allow` for itself.
 - `Start with the game page`: a setting, off. On, the page opens after signing in. The desktop is one line away in it.
 
 ### Pausing (`PLAY` op 4)
@@ -94,8 +100,8 @@ plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They ar
 
 ## Stages
 
-1. **The page,** with DOS and store games, by mouse, keyboard and a made-up controller.
-2. **Steam's games,** marks, saves, settings.
+1. **The page,** with DOS games and programs added by hand, by mouse, keyboard and a made-up controller.
+2. **The store's and Steam's games,** marks, saves, settings.
 3. **By controller alone,** from signing in to turning off, with letters on the screen. It reads itself aloud (58).
 4. **Pausing,** then over sleep.
 
@@ -110,7 +116,8 @@ plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They ar
 - `tests/games_list.rs` (94) for the sources. `rows.rs`: from every place, every other can be reached; nothing is reached that isn't seen.
 - `a_paused_game_stands_still`: 88's `pads`, a program that counts; paused 5 seconds; the count stood still, its files are whole, signal 9 ends it.
 - `the_sign_button_always_works`: with a program that grabs the controller, holds the pointer and fills the screen.
-- `attack`: `PLAY` op 4 from another program, for a family that isn't there, for the page itself, for the one with the X11 server.
+- `attack`: `PLAY` op 4 from another program, for a family that isn't there, for the page itself, for the one with the X11 server. Op 5 from a program that isn't a new
+  child of the page. A made-up controller that answers a question of 51, holds the sign button, signs in: nothing happens.
 
 ## Open questions
 

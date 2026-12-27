@@ -130,7 +130,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
                 37, 42 ──────────────┘
          29 ──► 87 frames on time ──► 92 numbers, clips, streams ◄── 66
          07, 10, 11, 12, 26, 46 ──► 89 Steam and Proton ◄── 84, 88, 90 (stage 3)
-         35, 88 ──► 91 the game page     40 ──► 93 saves and mods     44, 46, 88 ──► 95 playing from elsewhere
+         35, 88, 90 ──► 91 the game page     40 ──► 93 saves and mods     44, 46, 88 ──► 95 playing from elsewhere
          38, 43, 65, 88, 91 ──► 96 handheld PCs ◄── 86, 87 (stage 3)
 ```
 
@@ -244,7 +244,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
-| 83 | [Games that need no graphics card](specs/83-games-without-a-card.md) | none for stages 1 and 2; 10 for stage 3; 16 for stage 4; 88, 11, 56 | medium | **The first thing a player can try,** long before a real card works |
+| 83 | [Games that need no graphics card](specs/83-games-without-a-card.md) | none for stages 1 and 2; 10 for stage 3; 16, 88 for stage 4; 07; 11, 46, 56 for stage 5 | medium | **The first thing a player can try,** long before a real card works |
 | 84 | [3D for programs](specs/84-3d-for-programs.md) | 11; 42 for stage 2 on; 52 before a real card | very large | Everything with 3D stands on it. Stage 1 needs no card |
 | 85 | [3D on Intel graphics](specs/85-intel-3d.md) | 37, 42, 84; 52 | very large | The one card family there is a PC to try on |
 | 86 | [3D on AMD graphics](specs/86-amd-3d.md) | 85 | very large | What most PCs for games and handhelds have. Needs a card to be bought |
@@ -252,7 +252,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 | 88 | [Controllers and the mouse in games](specs/88-controllers.md) | none for stages 1 to 3; 38 for stage 4; 45 for stage 5; 51 | medium | No controller, and no game where the mouse turns the head |
 | 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 07, 10, 11, 12, 26, 46; 02, 40, 45, 84, 88, 90 for stage 3 on; 08 for stage 6 | very large | That is where people's games are |
 | 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 to 3; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
-| 91 | [The game page, and playing from the sofa](specs/91-game-home.md) | 35, 88; 56, 89, 90, 93, 94 for stage 2 on; 43 for stage 4; 58 for stage 3 | large | Games lie between a calculator and a terminal |
+| 91 | [The game page, and playing from the sofa](specs/91-game-home.md) | 35, 88, 90; 56, 83, 89, 93, 94 for stage 2 on; 50, 58 for stage 3; 43 for stage 4 | large | Games lie between a calculator and a terminal |
 | 92 | [Numbers, clips, streams and talking](specs/92-overlay-clips-and-streams.md) | 66, 87; 43; 45, 46, 51, 84 for stage 2 on; 85 for stage 5 | large | People show each other what they play |
 | 93 | [Saves, mods and big game libraries](specs/93-saves-shaders-and-mods.md) | 40; 89 for stage 3; 54, 56, 91 for stages 4 and 5 | medium | No other system looks after saves |
 | 94 | [Which games work, and anti-cheat](specs/94-which-games-work.md) | none for stages 1 and 2; 89 for stage 3; 55, 56, 91 for stage 4 | medium | "Will my games work?" is the first question, and the answer usually comes too late |

@@ -47,9 +47,11 @@ reason, and the owner can write to the maker.
 | `src/games.rs` | **new**. Reads Steam's files; compares; prints. Also makes `docs/GAMES.md` |
 | `src/lib.rs`, `src/main.rs` | `cargo run -- --games [FOLDER]` |
 | `tools/game-check/` | **new**, stage 2. The same as one small program for Windows and Linux, with a window |
+| `Cargo.toml` | `exclude` gets `tools` beside `system`, else cargo refuses the new crate |
 | `tests/games_list.rs` | **new**. The list's rules, and damaged Steam files |
 
-`src/games.rs` has no use of AXIOM's other parts, so that `tools/game-check` can take it as it is.
+`src/games.rs` has no use of AXIOM's other parts and none of `std`, only `core` and `alloc`: it gets the bytes of files and gives back games and text. Finding and opening files is the
+business of `src/main.rs` and `tools/game-check`. So both, and 91, can take it as it is.
 
 ## Contracts
 
@@ -57,17 +59,24 @@ reason, and the owner can write to the maker.
 
 ```
 [[game]]
-steam = 220                   name = "Half-Life 2"
+id = "steam-220"              # needed: steam-<number>, or app-<recipe> for a game that isn't in Steam
+steam = 220                   # only for those in Steam
+name = "Half-Life 2"
+maker = "Valve"
 mark = "untried"              # works, works-except, not-yet, cannot, untried
 version = ""                  # the game's own, or its build number
-tried = ""                    # 2027-03-01, and then `by`, `on` (a row of docs/COMPUTERS.md), `axiom` (a commit), `proton`
+tried = ""                    # 2027-03-01, and then `by`, `on`, `graphics`, `axiom` (a commit), `proton`
 except = ""                   # one sentence, for works-except, not-yet and cannot
-protection = ""               # its name, and `protection-said`: an address and a date where the maker says what it allows
+protection = ""               # its name
+why = ""                      # for cannot: windows-kernel, not-switched-on, refuses
+protection-said = ""          # the https address where the maker says so
+protection-date = ""          # 2027-03-01
 ```
 
 - `works`, `works-except`, `not-yet`: with `tried`, `version`, `by`, `on` and `axiom`, or `tests/games_list.rs` fails. `cannot`: with `protection-said`, or `tried`.
 - `works` means 83's rule: an hour, the right speed, sound, saves that are there after a restart.
-- A mark older than 12 months, or than two big versions of AXIOM, is shown with `Tried long ago`.
+- `on` is a row of `docs/COMPUTERS.md` (65); until that is there, plain text such as `QEMU 8.2 with KVM, Core i7-12700`.
+- `docs/GAMES.md` shows dates only, so that it doesn't go stale by itself. The checker adds `Tried long ago` to a mark older than 12 months.
 - A game that isn't in the list is `untried`. Never guess from a game that is like it.
 - The list starts with what is known without trying: **the most played games with protection that needs Windows' kernel,** each with the maker's own page as
   proof. None is entered from memory.
@@ -76,19 +85,29 @@ protection = ""               # its name, and `protection-said`: an address and 
 
 | Mark | What a person sees |
 |---|---|
-| works | `Works. Tried on <date> with version <version>.` |
-| works-except | `Works, except: <except>` |
+| works | `Works. Tried on <date> with version <version>, on <computer> with <graphics>.` |
+| works-except | `Works, except: <except>`, and the same second sentence |
 | not-yet | `Doesn't work yet: <except>` |
-| cannot | `Can't work on AXIOM. <maker> protects it with <protection>, which only runs inside Windows. AXIOM can't change that. You can play it from another computer (Playing from elsewhere).` |
+| cannot, windows-kernel | `Can't work on AXIOM. <maker> protects it with <protection>, which only runs inside Windows. AXIOM can't change that.` |
+| cannot, not-switched-on | `Can't work on AXIOM. <protection> has a version for Linux, but <maker> hasn't switched it on for this game.` |
+| cannot, refuses | `Can't work on AXIOM. <protection> starts here and refuses AXIOM. Tried on <date>.` |
 | untried | `Nobody has tried this yet.` |
 
-The end: `<a> of your <n> games work, <b> can't, and <c> haven't been tried. This list is from <date>.` **Never a percentage and never "ready to
-switch".**
+After `cannot`, once 95 is built: `You can play it from another computer.` Not before.
+
+Before the list, when no mark was made with this computer's kind of graphics: `AXIOM hasn't been tried on a computer like yours. What works elsewhere may not work on it.`
+
+The end: `Of the <n> games installed here, <a> work, <e> work with an exception, <d> don't work yet, <b> can't, and <c> haven't been tried. This list is from <date>.` The five
+numbers add up to `<n>`. **Never a percentage and never "ready to switch".**
 
 ### Reading a library
 
-- Looked for: Windows' registry `HKCU\Software\Valve\Steam`, `SteamPath`; on Linux `~/.steam/root`, `~/.local/share/Steam`, `~/.steam/debian-installation`, and Flatpak's place. Or
-  the folder that is given.
+- Looked for: Windows' registry `HKCU\Software\Valve\Steam`, `SteamPath`; on Linux `~/.steam/root`, `~/.local/share/Steam`, `~/.steam/debian-installation`, Flatpak's
+  `~/.var/app/com.valvesoftware.Steam/.local/share/Steam` and Snap's `~/snap/steam/common/.local/share/Steam` (both **not confirmed**). Or the folder that is given. These are often links to
+  each other: places are compared by their real path and games by `appid`, and each counts once.
+- **The files name folders to open, and may lie.** A path that begins with `\\` or `//`, or lies on a network drive, isn't opened, since Windows would connect to that computer and offer the person's
+  sign-in: `<n> libraries on other computers weren't looked at.` Only ordinary files are opened, never pipes or devices, and reading stops at 16 MB.
+- Names are cut to 100 letters; control characters and those that turn the direction of writing are taken out before printing.
 - `steamapps/libraryfolders.vdf` for all places, and `steamapps/appmanifest_*.acf` in each: `appid`, `name`, `buildid`. That is what is **installed**. What is only owned lies in files whose
   form Valve doesn't publish: it isn't read, and the result says `installed games`.
 - The form: `"key" "value"` and `"key" { }`, with `\\`, `\"`, `\n`, `\t`. At most 16 MB, 64 deep, 100,000 entries. Damaged: `<file> can't be read, so its games are missing here.`
@@ -98,7 +117,8 @@ switch".**
 ### The program for Windows
 
 One `.exe` under 5 MB, no installer, no administrator, no connection, nothing written. It says that at the top. Its source is in this repository, and 62 makes it so that
-others can build the same bytes.
+others can build the same bytes. Built the way `build.rs` and `system/samples/build.rs` build the Windows samples: `x86_64-pc-windows-msvc`, no `std`, `/nodefaultlib`, windows by Win32 directly.
+On Linux it prints in the terminal.
 
 ## Stages
 
@@ -117,8 +137,8 @@ others can build the same bytes.
 ## Tests
 
 - `tests/games_list.rs`: each rule of the list; `docs/GAMES.md` is what the list makes; Steam files cut at every byte, 65 deep, with 100,001 entries, in other alphabets, with paths
-  that lead back to themselves.
-- The Windows program under `strace` in Wine or in AXIOM: it opens no connection and writes no file.
+  that lead back to themselves, to `\\host\share`, to a pipe. A library reached by two links is counted once.
+- The Windows program names nothing from `ws2_32`, `winhttp` or `wininet`. Under Wine with `strace` it opens no socket of family 2 or 10 and changes nothing outside Wine's own folder.
 
 ## Open questions
 

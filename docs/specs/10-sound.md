@@ -31,7 +31,7 @@ Sixth on the owner's list. AXIOM is silent:
   silent, and that is stated plainly in `docs/STATUS.md`.
 - DirectSound, XAudio2, WASAPI. They sit behind Windows' component system, which AXIOM does
   not have. Spec 33 describes it; they can follow once both are built.
-- Sound Blaster and AdLib for DOS. Spec 16.
+- Sound Blaster for DOS: spec 16. AdLib (FM): spec 83, stage 4.
 - MIDI.
 
 ## Design

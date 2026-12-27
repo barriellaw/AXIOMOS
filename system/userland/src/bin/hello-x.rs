@@ -1,6 +1,6 @@
 //! A small X11 program that speaks the protocol without any library, for the tests. `hello-x` opens a blue window, says
 //! `shown`, and says `closed` when it is closed. `hello-x --check` only sees whether the display server answers, and
-//! `hello-x --garbage` sends it ten million random bytes.
+//! `hello-x --garbage` sends it ten million random bytes. `hello-x --speed` says how long a large picture takes.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -41,6 +41,7 @@ fn main() {
     let (base, root) = greet(&mut s);
     if a == "--check" { s.write_all(&request(43, 0, &[], &[])).unwrap(); assert_eq!(heard(&mut s)[0], 1); println!("server alive"); return; }
     let (window, gc) = (base + 1, base + 2);
+    if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
     s.write_all(&request(1, 0, &[window, root, 0, 200 << 16 | 300, 1 << 16, 0, 2 | 1 << 11, 0xFFFFFF, 1 << 15], &[])).unwrap();
@@ -58,6 +59,26 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// A picture of 1024 by 768, again and again. The second question is answered only once the first picture was handed on.
+fn speed(s: &mut UnixStream, window: u32, gc: u32, root: u32) {
+    let ask = |s: &mut UnixStream| { s.write_all(&request(43, 0, &[], &[])).unwrap(); while heard(s)[0] != 1 {} };
+    s.write_all(&request(1, 0, &[window, root, 0, 768 << 16 | 1024, 1 << 16, 0, 0], &[])).unwrap();
+    s.write_all(&request(55, 0, &[gc, window, 0], &[])).unwrap();
+    s.write_all(&request(8, 0, &[window], &[])).unwrap();
+    ask(s);
+    let mut times = vec![];
+    for i in 0..30u8 {
+        let strips: Vec<u8> = (0..24).flat_map(|y| request(72, 2, &[window, gc, 32 << 16 | 1024, (y * 32) << 16, 24 << 8], &vec![i * 8; 1024 * 32 * 4])).collect();
+        let start = Instant::now();
+        s.write_all(&strips).unwrap();
+        ask(s);
+        ask(s);
+        times.push(start.elapsed());
+    }
+    times.sort();
+    println!("a picture of 1024 by 768: {:?} as a rule, {:?} at most", times[15], times[29]);
 }
 
 fn garbage() {

@@ -188,6 +188,13 @@ pub fn add_libraries(files: &mut Files) {
             if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
         }
     }
+    // The library for windows looks up languages in files of its own, and complains without them.
+    if files.keys().any(|k| k.contains("/libX11.so")) {
+        for f in ["locale.alias", "locale.dir", "compose.dir", "C/XLC_LOCALE"] {
+            let at = format!("/usr/share/X11/locale/{f}");
+            if !files.contains_key(&at) && let Ok(b) = fs::read(&at) { files.insert(at, b); }
+        }
+    }
 }
 
 #[cfg(test)]

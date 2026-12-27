@@ -819,6 +819,7 @@ fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk {
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
+    axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
     let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
@@ -1035,6 +1036,68 @@ fn a_linux_program_opens_a_window() {
     d.off("turning off after a Linux program's window");
     has(&inside_with("hellox2", "cat /home/said\n", &[], Some(&data)), &["\nshown\nclosed\n"]);
     let _ = fs::remove_file(data);
+}
+
+/// Ten million bytes that mean nothing, half of them from programs that were let in. The server is there afterwards.
+#[test]
+fn garbage_does_not_stop_the_display_server() {
+    if !ready() { return; }
+    let t = inside("garbage", "/axiom/xserver &\n/programs/hello-x --check\n/programs/hello-x --garbage\n/programs/hello-x --check\n", &[("/programs/hello-x", Path::new(axiom_host::HELLO_X))]);
+    assert_eq!(t.matches("server alive").count(), 2, "{t}");
+    has(&t, &["\nsent after ", "script finished with 0"]);
+}
+/// Opens one of this computer's own programs, which draws in this red, looks at it, and closes it.
+const RED: [u8; 3] = [0xCD, 0, 0];
+fn a_real_program(name: &str, look: impl Fn(&mut Desk, &dyn Fn(&mut Desk) -> (usize, usize, usize))) {
+    if !ready() { return; }
+    let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
+    let data = save_disk(name, 1024);
+    let mut d = desk_with(name, &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/a", format!("/axiom/{name} -fg red3 2> /home/said\necho gave $? >> /home/said\n").as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    d.r.find(RED);
+    // How many red pixels there are, and the middle of them, once two pictures in a row agree.
+    look(&mut d, &|d| {
+        let mut last = (0, 0, 0);
+        loop {
+            let (n, x, y) = d.r.picture().chunks(3).enumerate().filter(|p| p.1 == RED).fold((0, 0, 0), |(n, x, y), (i, _)| (n + 1, x + i % 1280, y + i / 1280));
+            let now = (n, x / n.max(1), y / n.max(1));
+            if n > 0 && now == last { return now; }
+            last = now;
+            d.r.wait("the program to stop drawing");
+        }
+    });
+    if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); }
+    d.keys("alt+f4");
+    while d.r.picture().chunks(3).any(|p| p == RED) { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after a program that wasn't written for AXIOM");
+    // It ended by itself, and found what it needs to know about languages.
+    let t = inside_with(&format!("{name}2"), "cat /home/said\n", &[], Some(&data));
+    has(&t, &["\ngave 0\n"]);
+    assert!(!t.contains("locale"), "{t}");
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn xeyes_looks_at_the_mouse() {
+    a_real_program("xeyes", |d, red| {
+        // From one corner of its window to the other: both pupils go along.
+        let (_, x, y) = red(d);
+        d.r.click(x as u32 - 55, y as u32 - 25, 0);
+        let (_, left, up) = red(d);
+        d.r.click(x as u32 + 65, y as u32 + 40, 0);
+        let (n, right, down) = red(d);
+        assert!(n > 100 && right > left + 10 && down > up + 10, "{n} pixels, from {left}, {up} to {right}, {down}");
+    });
+}
+#[test]
+fn xclock_shows_a_clock() { a_real_program("xclock", |d, red| { let (n, ..) = red(d); assert!(n > 100, "{n}"); }); }
+#[test]
+fn xlogo_shows_its_x() {
+    a_real_program("xlogo", |d, red| {
+        let (n, x, y) = red(d);
+        // The strokes meet in the middle, and there is nothing beside it.
+        assert!(n > 1500 && d.r.colour(x - 40, y) == [255; 3] && d.r.colour(x + 40, y) == [255; 3], "{n} around {x}, {y}");
+    });
 }
 
 /// Turning off when something can't be kept: AXIOM stays on to say so, once.

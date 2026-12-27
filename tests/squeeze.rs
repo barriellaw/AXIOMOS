@@ -193,6 +193,16 @@ fn unpacking_into_a_folder_leaves_what_is_there() {
     std::fs::remove_dir_all(dir).unwrap();
     std::fs::remove_file(file).unwrap();
 }
+/// Inside AXIOM the file already takes its size in memory once. The program may take it once more, not twice.
+#[test]
+fn a_large_package_is_read_once() {
+    let file = temp("large.deb");
+    std::fs::write(&file, common::deb_of("Package: x\nVersion: 1\nArchitecture: all\n", &vec![7; 64 << 20], ".rar")).unwrap();
+    let o = Command::new("sh").args(["-c", "ulimit -v 100000; exec \"$0\" --list \"$1\""]).arg(axiom_host::UNPACK).arg(&file).output().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(said.ends_with("is packed in a way AXIOM can't open yet (rar).\n"), "{said}");
+}
 /// A few hundred kB of names must not keep the program busy for minutes.
 #[test]
 fn many_needs_are_read_quickly() {

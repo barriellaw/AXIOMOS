@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 206 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 207 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -150,6 +150,7 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
 - By hand on 2026-12-27, with packages not made for AXIOM. **rclone** 1.75.0 (91 MB): `rclone version` ran 0.5 seconds after Enter, and at once the second time;
   taken out, all its room was free again. **caca-utils** (zstd): placed; `img2txt` names the library it lacks, `libImlib2.so.1`. **ArtCraft launcher** 0.21.3: placed;
   it lacks `libgcc_s.so.1`. **wkhtmltox** (xz): refused, because its 137 MB don't fit on the save disk.
+  **Zoom** (290 MB) and **Docker Desktop** (432 MB): refused with the reason, and what was written after that was still there at the next start.
 - `unpack` is a Linux program: on this computer it unpacks 39 of 39 real packages for this processor exactly as `dpkg-deb` does.
 - Limits: a package has to fit on the save disk, which holds 128 MB, with 16 MB left for the person. What a package needs is only named. Without any
   program that uses shared libraries in `/programs` the disk has none, and then most packaged programs can't start.
@@ -173,7 +174,7 @@ packages, Windows scripts.
   read whole at every start.
 - Packages: install scripts don't run, and what was installed isn't in the menu yet (56). The same version with other contents starts the old program. When a later
   AXIOM brings a file that a package placed before, taking the package out hides AXIOM's own file too. `.rpm` and AppImage are stages 3 and 4 of spec 19.
-  Found in review and left: without a save disk a very large package fails with the wrong words; a program with two names in one file counts as two after a
+  Found in review and left: without a save disk, a package with one file larger than a third of the free memory fails with "No space left on device"; a program with two names in one file counts as two after a
   restart; `Pre-Depends` isn't named; a file time before 1970 refuses the package; `statfs` walks all files each time (10 ms with 40,000).
 - Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.

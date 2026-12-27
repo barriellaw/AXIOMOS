@@ -29,14 +29,18 @@ fn main() {
     if let Err(why) = done { eprintln!("{why}"); std::process::exit(1); }
 }
 
-struct Package { file: String, says: Control, data: Vec<u8>, ending: String }
+/// `data` says where in `whole` the packed files are: a second copy of a large package wouldn't fit in memory.
+struct Package { file: String, says: Control, whole: Vec<u8>, data: std::ops::Range<usize>, ending: String }
 /// The last part of a path, for messages.
 fn short(p: &Path) -> String { p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().chars().filter(|c| !c.is_control()).collect() }
 fn wrong(file: &str, b: Bad) -> String { match b { Bad::Damaged(w) => format!("{file} is damaged: {w}."), Bad::Unsafe(w) => format!("{file} isn't safe to unpack: {w}.") } }
 impl Package {
     fn open(path: &Path) -> Result<Package, String> {
         let file = short(path);
-        let b = fs::read(path).map_err(|e| format!("{file} can't be read: {e}."))?;
+        let unread = |e| format!("{file} can't be read: {e}.");
+        let (needs, free) = (fs::metadata(path).map_err(unread)?.len(), (2 * Room::at(Path::new("/")).memory).saturating_sub(64 * MB));
+        if needs > free { return Err(format!("{file} needs {} MB, and AXIOM has memory for {} MB. Nothing was added.", needs.div_ceil(MB), free / MB)); }
+        let b = fs::read(path).map_err(unread)?;
         let bad = |b| wrong(&file, b);
         let all = members(&b).map_err(bad)?;
         if !all.first().is_some_and(|m| m.0 == "debian-binary" && m.1.starts_with(b"2.")) { return Err(bad(Bad::Damaged("it isn't a .deb package of a kind AXIOM knows"))); }
@@ -48,12 +52,15 @@ impl Package {
         let says = control(says).map_err(bad)?;
         if !["amd64", "all"].contains(&says.made_for.as_str()) { return Err(format!("{file} was made for a different kind of processor ({}).", says.made_for)); }
         let (ending, data) = find("data.tar")?;
-        Ok(Package { says, data: data.to_vec(), ending: ending.into(), file })
+        let at = data.as_ptr() as usize - b.as_ptr() as usize;
+        let (data, ending) = (at..at + data.len(), ending.to_string());
+        drop(all);
+        Ok(Package { says, data, ending, file, whole: b })
     }
     /// The archive inside, if it fits.
     fn tar(&self, room: &Room) -> Result<Vec<u8>, String> {
         if self.says.size > room.least() { return Err(room.short(&self.file, Some(self.says.size))); }
-        plain(&self.file, &self.ending, &self.data, room.least() as usize)?.map_err(|w| if w == squeeze::BIG { room.short(&self.file, None) } else { wrong(&self.file, Bad::Damaged(w)) })
+        plain(&self.file, &self.ending, &self.whole[self.data.clone()], room.least() as usize)?.map_err(|w| if w == squeeze::BIG { room.short(&self.file, None) } else { wrong(&self.file, Bad::Damaged(w)) })
     }
 }
 /// The outer error is for a way of packing that AXIOM doesn't know, the inner one for what is wrong with the data.

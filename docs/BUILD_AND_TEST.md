@@ -184,7 +184,7 @@ wrap around, and programs that wait for each other in a circle.
 ### `tests/squeeze.rs`
 
 Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd` and `tar` pack comes back; a changed or cut file is an
-error; 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
+error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
 `cargo test --test squeeze ten_million -- --ignored`.
 
 ### `tests/xserver.rs`

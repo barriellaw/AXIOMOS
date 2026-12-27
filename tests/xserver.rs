@@ -582,6 +582,27 @@ fn keys_go_where_the_keyboard_is() {
     assert_eq!((focus(&mut s, &p), p.error(&mut s, q(42, 2).w(kid).w(0))), (w, 8));
 }
 #[test]
+fn held_keys_are_told_only_to_whom_they_were_typed() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let held = |s: &mut S, p: &P| { let r = p.ask(s, q(44, 0)); (0..256).filter(|k| r[8 + k / 8] >> (k % 8) & 1 == 1).collect::<Vec<_>>() };
+    shown(&mut s, &mut p, KEYS);
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    assert_eq!((held(&mut s, &p), held(&mut s, &o)), (vec![38], vec![]));
+    happens(&mut s, 1, 6, &[30, 97, 0]);
+    assert_eq!(held(&mut s, &p), []);
+    // A menu of the first is open when the other one shows a window. What is typed into the menu stays the first one's.
+    let menu = p.window(&mut s, ROOT, [0, 0, 9, 9], OVERRIDE | EVENTS, &[1, KEYS]);
+    p.map(&mut s, menu);
+    shown(&mut s, &mut o, KEYS);
+    happens(&mut s, 2, 1, &[31, 115, 0]);
+    assert_eq!((held(&mut s, &p), held(&mut s, &o)), (vec![39], vec![]));
+    // Where a key is let go after the keyboard went elsewhere isn't known, so nothing stays held.
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    happens(&mut s, 3, 1, &[32, 100, 0]);
+    assert_eq!((held(&mut s, &p), held(&mut s, &o)), (vec![], vec![40]));
+}
+#[test]
 fn programs_that_take_the_keyboard_themselves() {
     let mut s = server();
     let mut p = P::new(&mut s);

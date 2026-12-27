@@ -20,7 +20,7 @@ pub struct Input {
     active: u32, focus: u32, back: u8, focus_time: u32,
     /// The window without a parent the pointer was last in, the place on the screen, and the innermost window there.
     top: u32, at: (i32, i32), over: u32,
-    buttons: u16, mods: u16, lock: bool, down: [u8; 32],
+    buttons: u16, mods: u16, lock: bool,
     selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
 }
 impl Input {
@@ -128,7 +128,8 @@ impl<D: Desktop> Server<D> {
         // The shift keys count from the event after their own.
         if !SHIFT_KEYS.iter().flatten().any(|s| *s == k) { self.input.mods = new; }
         let state = self.state();
-        if down { self.input.down[k as usize / 8] |= 1 << (k % 8); } else { self.input.down[k as usize / 8] &= !(1 << (k % 8)); }
+        // Each program knows only of keys that were pressed for it.
+        if let Some(b) = self.client(who).and_then(|c| c.down.get_mut(k as usize / 8)) { if down { *b |= 1 << (k % 8); } else { *b &= !(1 << (k % 8)); } }
         self.input.mods = new;
         let (kind, bit, pos) = (if down { 2 } else { 3 }, if down { 1 } else { 2 }, self.input.at);
         let focus = if self.input.focus != 0 && self.owner(self.input.focus) == who { self.input.focus } else { 0 };
@@ -148,7 +149,7 @@ impl<D: Desktop> Server<D> {
     /// Gives the keyboard to a window the person or the program brought to the front, the way window managers do.
     pub fn focus_on(&mut self, id: u32) {
         self.input.active = id;
-        self.input.down = [0; 32];
+        for c in self.clients.iter_mut().flatten() { c.down = [0; 32]; }
         let who = self.owner(id);
         let hints = self.window(id).and_then(|w| w.props.get(&WM_HINTS)).map(|p| p.data.iter().take(8).copied().collect::<Vec<_>>()).unwrap_or_default();
         let wants = hints.len() < 8 || hints[0] & 1 == 0 || hints[4..8] != [0; 4];
@@ -447,7 +448,7 @@ impl<D: Desktop> Server<D> {
                 Ok(())
             }
             43 => { let own = self.input.focus != 0 && self.owner(self.input.focus) == who; let (f, b) = if own { (self.input.focus, self.input.back) } else { (1, 0) }; self.answer(who, reply(b, W::default().w(f))) }
-            44 => { let own = self.input.active != 0 && self.owner(self.input.active) == who; let k = if own { self.input.down } else { [0; 32] }; self.answer(who, reply(0, W::default().b(&k))) }
+            44 => { let k = self.client(who).map_or([0; 32], |c| c.down); self.answer(who, reply(0, W::default().b(&k))) }
             101 => {
                 let (first, n) = (r.u8()?, r.u8()?);
                 if first < 8 || first as usize + n as usize > 256 { return Err((VALUE, first as u32)); }

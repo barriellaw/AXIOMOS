@@ -57,7 +57,7 @@ pub struct Client {
     /// Its own view of the root window's properties, and what it wants to hear about that window.
     root: BTreeMap<u32, Prop>, pub root_mask: u32, /** Where the pointer was when it last heard of it. */ pub pointer: (i32, i32),
     /// When it was asked to close a window, and whether it said anything since.
-    pub asked: Option<u32>, pub heard: bool, pub grab: Option<Grab>, pub keys: Option<Grab>, pub waits: Vec<Passive>,
+    pub asked: Option<u32>, pub heard: bool, pub grab: Option<Grab>, pub keys: Option<Grab>, /** The keys it holds down, one bit each. */ pub down: [u8; 32], pub waits: Vec<Passive>,
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
@@ -100,7 +100,7 @@ impl<D: Desktop> Server<D> {
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, waits: vec![] };
+        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![] };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));

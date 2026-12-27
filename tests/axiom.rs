@@ -1486,7 +1486,7 @@ fn free_space_is_what_can_be_kept() {
     if !ready() || !tools() { return; }
     let data = save_disk("room", 1024);
     let look = |p: &str| format!("busybox stat -f -c '{p} %t %b %a' {p}\n");
-    let script = [look("/home"), "busybox head -c 200000 /dev/zero > /home/big\n".into(), look("/home"), look("/tmp"), "rm /home/big\n".into(), look("/home/"), "busybox stat -f /nothing\n".into()].concat();
+    let script = [look("/home"), "busybox head -c 200000 /dev/zero > /home/big\n".into(), look("/home"), look("/tmp"), "rm /home/big\n".into(), look("/home/"), "rm /etc/passwd\nrm -r /programs\nmkdir -p /home/a/b/c\necho x > /home/a/b/c/d\nbusybox ln -s nowhere /home/a/link\nchmod 700 /home\n".into(), look("/home/a"), "busybox stat -f /nothing\n".into()].concat();
     let t = inside_with("room", &script, &[], Some(&data));
     let see = |t: &str, p: &str| -> Vec<(String, u64, u64)> { t.lines().filter_map(|l| l.strip_prefix(&format!("{p} "))).map(|l| { let w: Vec<&str> = l.split(' ').collect(); (w[0].into(), w[1].parse().unwrap(), w[2].parse().unwrap()) }).collect() };
     let home = [see(&t, "/home"), see(&t, "/home/")].concat();

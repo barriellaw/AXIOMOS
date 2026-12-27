@@ -5,7 +5,8 @@
 //! has to go through `fs::Node`. Folders can be 2,000 deep, so nothing here may call itself once
 //! per folder.
 mod format;
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use core::ops::Bound::{Excluded, Unbounded};
+use alloc::{collections::{BTreeMap, BTreeSet}, format, string::String, vec::Vec};
 use crate::{arch::{self, Global}, blk, desktop, fs::{self, Data, Kind, Node, NodeRef}, log, mem};
 use format::*;
 
@@ -48,6 +49,25 @@ fn walk() -> Vec<(String, NodeRef)> {
         i += 1;
     }
     all
+}
+/// Shows everything that `walk` gives, but keeps only the way to where it is: any program can ask for this, and can have made a great many files.
+fn each(mut f: impl FnMut(&str, &Node)) {
+    let (mut path, mut way) = (String::new(), alloc::vec![(fs::root(), 0, None::<String>)]);
+    while let Some((node, len, last)) = way.last_mut() {
+        path.truncate(*len);
+        let next = match (&*node.kind.borrow(), &*last) {
+            (Kind::Dir(m), None) => m.iter().next().map(|(k, n)| (k.clone(), n.clone())),
+            (Kind::Dir(m), Some(l)) => m.range::<str, _>((Excluded(l.as_str()), Unbounded)).next().map(|(k, n)| (k.clone(), n.clone())),
+            _ => None,
+        };
+        let Some((name, n)) = next else { way.pop(); continue };
+        (path.push('/'), path.push_str(&name));
+        *last = Some(name);
+        let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) => continue };
+        if unsaved(&path) || !allowed(kind, path.len() as u64, if kind == FOLDER { 0 } else { n.len() }) { continue; }
+        f(&path, &n);
+        if kind == FOLDER { way.push((n, path.len(), None)); }
+    }
 }
 /// The names in `was` that no longer exist. What was inside a folder that is gone goes with it.
 fn gone<'a>(was: &'a Tree, now: &Tree) -> Vec<&'a String> {
@@ -103,9 +123,14 @@ impl Save {
 
     /// What a whole new copy could still take, and could take in all, in bytes.
     fn space(&self) -> (u64, u64) {
-        let (all, log) = (walk(), Log::new(self.log.head.next()));
-        let now = tree(&all);
-        let used = sectors(&gone(&self.base, &now), &all.iter().filter(|(p, n)| self.base.get(p) != Some(&state(n))).collect::<Vec<_>>());
+        let (log, mut used, mut there) = (Log::new(self.log.head.next()), 1, BTreeSet::new());
+        each(|p, n| {
+            let was = self.base.get_key_value(p);
+            if let Some((p, _)) = was { there.insert(p.as_str()); }
+            if was.is_none_or(|(_, s)| *s != state(n)) { used += size(p.len() as u64, n.len()); }
+        });
+        // As in `gone`: what was inside a folder that is gone goes with it.
+        used += self.base.keys().filter(|p| { let up = fs::split(p).0; !there.contains(p.as_str()) && (up == "/" || there.contains(up)) }).map(|p| size(p.len() as u64, 0)).sum::<u64>();
         (log.room().saturating_sub(used) * SECTOR as u64, log.room() * SECTOR as u64)
     }
     fn save(&mut self) -> Result<(), i32> {
@@ -153,9 +178,8 @@ pub fn now() -> Result<(), i32> { SAVE.get().as_mut().map_or(Ok(()), |s| s.save(
 /// Before turning off from the menu. False: something won't be kept and the person hasn't been told
 /// yet, so AXIOM stays on to say it.
 pub fn may_stop() -> bool { let told = SAVE.get().as_ref().is_none_or(|s| s.told); now().is_ok() || told }
-/// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept. Counting takes memory, and any
-/// program can ask: with little left the answer is none.
-pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| if mem::tight(32 << 20) { (0, s.log.room() * SECTOR as u64) } else { s.space() }) }
+/// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept.
+pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| s.space()) }
 /// For /proc/mounts: whether files are being kept.
 pub fn working() -> bool { SAVE.get().as_ref().is_some_and(|s| s.stopped.is_none()) }
 

@@ -61,12 +61,12 @@ in the terminal is AXIOM's own and asks `/axiom/sign-in`.
   times.
 - **Wrong password:** `That isn't the right password.` After 5: a wait of 30 seconds, doubling up
   to 15 minutes. It never says whether the name exists.
-- `ACCOUNT(op, buf, len)` (`0xA014`), only for user 0 except op 0: 0 who am I, which kind
-  of account and which session, 1
-  start a session for a number, 2 lock, 3 unlock, 4 end, 5 ask for the administrator (draws the
-  question), 6 ask for a card's PIN (77; only for `/axiom/cards`), 7 to 10
-  offline, back, and holding programs (78; only for `/axiom/care`). 6 to 10 go by the program on the
-  checked system disk (52), whoever its user is. 2 and 3 say how it was locked and unlocked (77).
+- `ACCOUNT(op, buf, len)` (`0xA014`), only for user 0 except op 0: 0 who am I, which kind of account
+  and which session, 1 start a session for a number, 2 lock, 3 unlock, 4 end, 5 ask for the
+  administrator (draws the question), 6 ask for a card's PIN (77; only for `/axiom/cards`), 7 to 10
+  offline, back, and holding programs (78; only for `/axiom/care`), 11 what a station may start (81;
+  only for `/axiom/sign-in`). 6 to 11 go by the program on the checked system disk (52), whoever its
+  user is. 2 and 3 say how it was locked and unlocked (77).
 - **Rights checked** as in `man 7 path_resolution`: search on each folder, the sticky bit, owner
   for `chmod`, 0 for `chown`. Error 13 or 1, as Linux. User 0 may do all, inside its room (46).
 - **`setuid` and its kin** change what they say or answer 1. After giving up rights there is no

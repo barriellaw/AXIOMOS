@@ -36,8 +36,9 @@ So that several agents, who can't see each other, build without undoing each oth
    stage, what must it guess, what contradicts another spec, what can't work or is open to attack? Mend the spec
    first, in a commit of its own. `cargo test --test docs` finds none of that: it only checks that the papers
    agree. All of 75 to 82 passed it, and such readers still found serious faults in each, among them a teacher's
-   secret key that every pupil could read. 75 and 79 were read again after mending; **76, 77, 78, 80, 81 and 82
-   were not,** and of 01 to 74 no such reading is written down.
+   secret key that every pupil could read. All eight were read a second time after mending; in 76, 77, 78, 80, 81 and 82 the new readers again found
+   things that would have stopped a builder or done harm. **What was mended after that hasn't been read by anyone new,** and of 01
+   to 74 no such reading is written down.
 4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
    `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
    at once can make each other's time limits run out: before you call a test broken, run it alone.

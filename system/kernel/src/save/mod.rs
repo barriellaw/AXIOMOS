@@ -54,6 +54,9 @@ fn gone<'a>(was: &'a Tree, now: &Tree) -> Vec<&'a String> {
     was.keys().filter(|p| !now.contains_key(*p)).filter(|p| { let up = fs::split(p).0; up == "/" || now.contains_key(up) }).collect()
 }
 
+/// What these take in a log.
+fn sectors(old: &[&String], new: &[&(String, NodeRef)]) -> u64 { old.iter().map(|p| size(p.len() as u64, 0)).sum::<u64>() + new.iter().map(|(p, n)| size(p.len() as u64, n.len())).sum::<u64>() + 1 }
+
 fn put_back(e: Entry) {
     let Ok(path) = String::from_utf8(e.path) else { return };
     let path = fs::normalize("/", &path);
@@ -98,13 +101,19 @@ impl Save {
     fn tell(&mut self, what: (&'static str, &'static str)) { log!("[axiom] {}", what.0.to_lowercase()); *TELL.get() = Some(what); self.told = true; }
     fn stop(&mut self, e: i32, what: (&'static str, &'static str)) { self.stopped = Some(e); self.tell(what); }
 
+    /// What a whole new copy could still take, and could take in all, in bytes.
+    fn space(&self) -> (u64, u64) {
+        let (all, log) = (walk(), Log::new(self.log.head.next()));
+        let now = tree(&all);
+        let used = sectors(&gone(&self.base, &now), &all.iter().filter(|(p, n)| self.base.get(p) != Some(&state(n))).collect::<Vec<_>>());
+        (log.room().saturating_sub(used) * SECTOR as u64, log.room() * SECTOR as u64)
+    }
     fn save(&mut self) -> Result<(), i32> {
         if let Some(e) = self.stopped { return Err(e); }
         (self.done, self.first) = (fs::changes(), 0);
         let all = walk();
         let now = tree(&all);
         let new = |was: &Tree| -> Vec<&(String, NodeRef)> { all.iter().filter(|(p, n)| was.get(p) != Some(&state(n))).collect() };
-        let sectors = |old: &[&String], new: &[&(String, NodeRef)]| old.iter().map(|p| size(p.len() as u64, 0)).sum::<u64>() + new.iter().map(|(p, n)| size(p.len() as u64, n.len())).sum::<u64>() + 1;
         let (mut old, mut fresh) = (gone(&self.last, &now), new(&self.last));
         // Nothing is waiting to be saved, so the next time the disk is full is news again.
         if old.is_empty() && fresh.is_empty() { (self.full, self.told) = (false, false); return Ok(()); }
@@ -144,6 +153,8 @@ pub fn now() -> Result<(), i32> { SAVE.get().as_mut().map_or(Ok(()), |s| s.save(
 /// Before turning off from the menu. False: something won't be kept and the person hasn't been told
 /// yet, so AXIOM stays on to say it.
 pub fn may_stop() -> bool { let told = SAVE.get().as_ref().is_none_or(|s| s.told); now().is_ok() || told }
+/// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept.
+pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| s.space()) }
 /// For /proc/mounts: whether files are being kept.
 pub fn working() -> bool { SAVE.get().as_ref().is_some_and(|s| s.stopped.is_none()) }
 

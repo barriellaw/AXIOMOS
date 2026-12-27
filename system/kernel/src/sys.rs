@@ -1025,7 +1025,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         137 | 138 => {
             let (free, total) = mem::usage();
-            put(a[1], [0x858458F6u64, 4096, total / 4096, free / 4096, free / 4096, 0, 0, 0, 255, 4096, 0, 0, 0, 0, 0])?;
+            let path = if n == 137 { fs::resolve(&at(cwd, a[0])?, true)?.1 } else { file(a[0])?.path.clone() };
+            // Where nothing is kept it is a file system in memory, and says so.
+            let (kind, free, total) = match crate::save::space(&path) { Some((f, t)) => (0x858458F6u64, f.min(free), t.min(total)), None => (0x01021994, free, total) };
+            put(a[1], [kind, 4096, total / 4096, free / 4096, free / 4096, 0, 0, 0, 255, 4096, 0, 0, 0, 0, 0])?;
             0
         }
         158 => {

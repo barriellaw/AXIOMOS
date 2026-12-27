@@ -686,6 +686,13 @@ fn attack() {
         (round(), round());
         lost.push(before - free());
     }
+    // How much is free: where to look and where to write it are both the program's.
+    let mut free = [0u64; 32];
+    for at in [KERNEL, NOWHERE, u64::MAX - 8, 0] {
+        assert!(call!(137, at, free.as_mut_ptr()) < 0);
+        assert!(call!(137, c"/home".as_ptr(), at) < 0 && call!(138, 0, at) < 0);
+    }
+    assert!(call!(138, u64::MAX, free.as_mut_ptr()) < 0 && free == [0; 32]);
     println!("every attack was refused");
 }
 
@@ -1281,6 +1288,27 @@ fn save_disk(name: &str, kb: u64) -> std::path::PathBuf {
     let _ = fs::remove_file(&p);
     axiom_host::new_save(&p, kb * 1024).unwrap();
     p
+}
+/// Programs ask how much is free before they write a lot. On the save disk that is far less than in memory.
+#[test]
+fn free_space_is_what_can_be_kept() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("room", 1024);
+    let look = |p: &str| format!("busybox stat -f -c '{p} %t %b %a' {p}\n");
+    let script = [look("/home"), "busybox head -c 200000 /dev/zero > /home/big\n".into(), look("/home"), look("/tmp"), "rm /home/big\n".into(), look("/home/"), "busybox stat -f /nothing\n".into()].concat();
+    let t = inside_with("room", &script, &[], Some(&data));
+    let see = |t: &str, p: &str| -> Vec<(String, u64, u64)> { t.lines().filter_map(|l| l.strip_prefix(&format!("{p} "))).map(|l| { let w: Vec<&str> = l.split(' ').collect(); (w[0].into(), w[1].parse().unwrap(), w[2].parse().unwrap()) }).collect() };
+    let home = [see(&t, "/home"), see(&t, "/home/")].concat();
+    assert_eq!(home.len(), 3, "{t}");
+    // Half of 1 MB in pages, less what AXIOM keeps by itself; 200,000 bytes are 49 pages.
+    assert!(home[0].1 <= 128 && (100..128).contains(&home[0].2) && (49..=50).contains(&(home[0].2 - home[1].2)) && home[2].2 == home[0].2, "{t}");
+    let tmp = &see(&t, "/tmp")[0];
+    assert!(tmp.0 == "1021994" && home[0].0 != "1021994" && tmp.2 > 50_000, "{t}");
+    has(&t, &["/nothing"]);
+    // Without a save disk only memory counts, and nothing lasts.
+    let t = inside("noroom", &look("/home"), &[]);
+    assert!(see(&t, "/home")[0].0 == "1021994" && see(&t, "/home")[0].2 > 50_000, "{t}");
+    let _ = fs::remove_file(data);
 }
 fn head(p: &Path) -> axiom_host::save::Header { axiom_host::save::Header::newest(&fs::read(p).unwrap()).unwrap() }
 /// These tests use `sync`, `ln` and `chmod`, which come from BusyBox.

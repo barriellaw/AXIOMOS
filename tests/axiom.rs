@@ -2032,8 +2032,9 @@ fn windows_programs_show_other_alphabets() {
 }
 
 /// Runs a script on a changed virtual computer and gives back what was said once every one of `until` has been said as often as
-/// asked, or once the computer has stopped. AXIOM says how it tries to turn off or restart before each try.
-fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> String {
+/// asked, or once the computer has stopped by itself, which the second answer says. AXIOM says how it tries to turn off or
+/// restart before each try.
+fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
     axiom_host::make_disk(&disk, &[]).unwrap();
     fs::write(&sc, script).unwrap();
@@ -2044,19 +2045,21 @@ fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, un
     let end = Instant::now() + limit();
     let said = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).replace('\r', "");
     while c.try_wait().unwrap().is_none() && said().matches(until.0).count() < until.1 && Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
+    let stopped = c.try_wait().unwrap().is_some();
     let _ = c.kill();
     let _ = c.wait();
     let t = said();
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }
-    t
+    (t, stopped)
 }
-const NEVER: (&str, usize) = ("\0", 1);
 
 /// `q35` answers on the port AXIOM once had written into it, so the other kind of computer is used: there nothing does but the tables.
 #[test]
 fn turning_off_goes_through_the_acpi_tables() {
     if !ready() { return; }
-    let t = power_run("off-pc", "poweroff\n", &[("q35", "pc")], false, NEVER);
+    // Left able to restart: a computer that was reset where it should have turned off would start again.
+    let (t, stopped) = power_run("off-pc", "poweroff\n", &[("q35", "pc")], true, ("kernel ready", 2));
+    assert!(stopped && t.matches("kernel ready").count() == 1, "{t}");
     has(&t, &["[axiom] ACPI tables: ", "turning off: ACPI tables, port 0xb004, value 0x2001"]);
     assert!(!t.contains("turning off: the firmware"), "{t}");
 }
@@ -2064,12 +2067,12 @@ fn turning_off_goes_through_the_acpi_tables() {
 #[test]
 fn restarting_goes_through_the_acpi_tables() {
     if !ready() { return; }
-    let t = power_run("restart-q35", "restart\n", &[], true, ("kernel ready", 2));
+    let (t, _) = power_run("restart-q35", "restart\n", &[], true, ("kernel ready", 2));
     has(&t, &["restarting: ACPI tables, port 0xcf9, value 0xf"]);
     assert_eq!(t.matches("kernel ready").count(), 2, "{t}");
     assert!(!t.contains("restarting: port") && !t.contains("restarting: triple"), "{t}");
     // This kind has no reset register.
-    let t = power_run("restart-pc", "restart\n", &[("q35", "pc")], true, ("kernel ready", 2));
+    let (t, _) = power_run("restart-pc", "restart\n", &[("q35", "pc")], true, ("kernel ready", 2));
     has(&t, &["restarting: port 0xcf9, value 0x6"]);
     assert_eq!(t.matches("kernel ready").count(), 2, "{t}");
     assert!(!t.contains("restarting: ACPI") && !t.contains("restarting: triple"), "{t}");

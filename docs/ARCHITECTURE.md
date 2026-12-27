@@ -243,6 +243,13 @@ Rules the drivers follow:
   `Program` is a window owned by a running program, painted through AXIOM's own system calls.
 - The tests assume a 1280 by 800 screen.
 
+## Turning off and restarting
+
+The loader hands the kernel the address of the firmware's ACPI tables (`BootInfo.acpi`). `acpi.rs` reads them at the
+start and `main::power` keeps only the ports. Off: the sleep registers, then the firmware. Restart: the reset
+register, then port `0xCF9`, then a triple fault. Each way is logged before it is tried, and a crash in a script's run
+turns off the same way.
+
 ## AXIOM's own system calls
 
 Numbers are in `system/kernel/src/sys.rs`; the same constants are in

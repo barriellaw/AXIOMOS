@@ -167,10 +167,20 @@ fn find_power(b: &BootInfo) {
 fn turn_off(s: acpi::Sleep) {
     // Some computers listen only once ACPI has been switched on.
     if let Some((port, value)) = s.switch && arch::inw(s.a) & 1 == 0 {
+        log!("[axiom] turning off: switching ACPI on, port {port:#x}, value {value:#x}");
         arch::outb(port, value);
         let end = arch::rdtsc() + 3 * INFO.get().map_or(0, |b| b.tsc_hz);
         while arch::inw(s.a) & 1 == 0 && arch::rdtsc() < end {}
     }
+    // Nothing that happened before may wake the computer again: no event counts, and what was noted is wiped.
+    for (port, len) in s.events.into_iter().flatten() {
+        for i in 0..len as u16 / 2 {
+            arch::outb(port + len as u16 / 2 + i, 0);
+            arch::outb(port + i, 0xFF);
+        }
+    }
+    // A bit is wiped by writing it back.
+    for port in s.status.into_iter().flatten() { arch::outw(port, arch::inw(port)); }
     // Which sleep, and go, leaving the register's other bits as they are.
     let word = |port: u16, value: u8| arch::inw(port) & !(7 << 10) | (value as u16) << 10 | 1 << 13;
     let first = word(s.a, s.values.0);

@@ -39,7 +39,12 @@ pub fn table<'a>(read: &Read<'a>, rsdp: u64, name: &[u8; 4]) -> Option<&'a [u8]>
 
 /// What turning off takes: the two registers (`b` may not be there), what to put in each, and how to switch ACPI on first.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sleep { pub a: u16, pub b: Option<u16>, pub values: (u8, u8), pub switch: Option<(u16, u8)> }
+pub struct Sleep {
+    pub a: u16, pub b: Option<u16>, pub values: (u8, u8), pub switch: Option<(u16, u8)>,
+    /// Where events that already happened are noted, and the blocks that say which events count (port, length in bytes:
+    /// the first half notes, the second lets through). Left as they are, one could wake the computer at once.
+    pub status: [Option<u16>; 2], pub events: [Option<(u16, u8)>; 2],
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Power { pub off: Option<Sleep>, pub reset: Option<(u16, u8)> }
 
@@ -87,7 +92,10 @@ pub fn power<'a>(read: &Read<'a>, rsdp: u64) -> Power {
         let register = |new: usize, old: usize| described(f, new).or_else(|| number(f, old, 4).and_then(port));
         let code = number(f, 140, 8).filter(|a| *a != 0).or_else(|| number(f, 40, 4))?;
         let switch = number(f, 48, 4).and_then(port).zip(f.get(52).copied().filter(|v| *v != 0));
-        Some(Sleep { a: register(172, 64)?, b: register(184, 68), values: sleep_values(&whole(read, code).filter(|t| &t[..4] == b"DSDT")?[HEADER..])?, switch })
+        let status = [register(148, 56), register(160, 60)];
+        let block = |new: usize, old: usize, len: usize| register(new, old).zip(f.get(len).copied()).filter(|&(p, n)| n > 0 && p.checked_add(n as u16 - 1).is_some());
+        let events = [block(220, 80, 92), block(232, 84, 93)];
+        Some(Sleep { a: register(172, 64)?, b: register(184, 68), values: sleep_values(&whole(read, code).filter(|t| &t[..4] == b"DSDT")?[HEADER..])?, switch, status, events })
     }).flatten();
     Power { off, reset }
 }

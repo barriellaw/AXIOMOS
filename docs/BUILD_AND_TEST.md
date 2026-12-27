@@ -139,6 +139,12 @@ reaches the real Internet; every test uses it unless it says otherwise. `Net::No
 
 `cargo test` runs the unit tests in `src/` and the files in `tests/`.
 
+### `tests/acpi_tables.rs`
+
+Includes `acpi.rs` directly and hands it ACPI tables as QEMU writes them, then with every byte, length and address
+wrong. In `tests/axiom.rs`, `turning_off_goes_through_the_acpi_tables` and `restarting_goes_through_the_acpi_tables`
+use a virtual computer of the older kind (`-machine pc`) where needed, because on `q35` the old fixed port still works.
+
 ### `tests/packets.rs`
 
 Includes `net/wire.rs` and `net/tcp.rs` directly. Millions of random and damaged packets go through the reader,

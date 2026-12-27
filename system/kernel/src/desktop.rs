@@ -43,7 +43,7 @@ enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
     wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64,
-    minute: u64, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>,
+    minute: u64, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
 }
@@ -72,7 +72,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new() });
+        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -403,7 +403,8 @@ impl Desk {
         if names.len() > 6 { let more = names.len() - 5; names.truncate(5); names.push(format!("and {more} more")); }
         self.ask(if restart { "Restart" } else { "Turn off" }, &format!("Notes has changes that aren't saved: {}.", names.join(", ")), &["Save all", if restart { "Restart anyway" } else { "Turn off anyway" }, "Cancel"], 0, None, Then::Stop(restart));
     }
-    fn stop(&mut self, restart: bool) { if crate::save::may_stop() { crate::power(restart) } }
+    /// Turning off draws on the screen itself, so it waits for `tick` to be done with the desktop.
+    fn stop(&mut self, restart: bool) { if crate::save::may_stop() { self.stopping = Some(restart) } }
     /// Brings a window to the front. A question and the window it is about come together, the question on top.
     fn raise(&mut self, id: u64) {
         let from = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Ask { from, .. } => from, _ => None });
@@ -795,6 +796,7 @@ pub fn tick() {
     let d = desk();
     for _ in 0..64 { match ps2::event() { Some(Event::Mouse { abs, x, y, buttons, wheel }) => d.mouse(abs, x, y, buttons, wheel), Some(Event::Key(k)) => d.key(k), None => break } }
     for a in core::mem::take(&mut d.queue) { d.act(a); }
+    if let Some(restart) = d.stopping.take() { crate::power(restart) }
     let now = arch::now_ns();
     if now < d.frame { return; }
     if fs::unix_ns() / 60_000_000_000 != d.minute { d.minute = fs::unix_ns() / 60_000_000_000; d.dirty = true; }

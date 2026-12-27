@@ -32,7 +32,7 @@ Deeper reference, read when the task needs it:
 | `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
@@ -56,6 +56,7 @@ Deeper reference, read when the task needs it:
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
+| `tests/acpi_tables.rs` | Damaged ACPI tables at `acpi.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -88,6 +89,7 @@ cargo test --test outside         # programs from elsewhere, from .expect files
 cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
+cargo test --test acpi_tables     # only reading ACPI tables (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
@@ -137,6 +139,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Nothing that `dev::poll` calls may use `task::cur()`: no program is running then. Packets between programs here
   wait in a queue that `net::settle` empties, and never call back in.
 - TCP takes every byte it promised room for, whatever the socket's queue says by then. Otherwise transfers stall.
+- `acpi.rs` imports nothing from the kernel. Whatever is newly believed from a table needs a lie about it in `damaged_tables_do_no_harm`.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.

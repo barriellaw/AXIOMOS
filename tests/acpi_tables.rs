@@ -32,7 +32,10 @@ fn facp(len: usize, change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     set(&mut f, 40, &(DSDT as u32).to_le_bytes());
     set(&mut f, 48, &0xB2u32.to_le_bytes());
     f[52] = 2;
+    set(&mut f, 56, &0x600u32.to_le_bytes());
     set(&mut f, 64, &0x604u32.to_le_bytes());
+    set(&mut f, 80, &0x620u32.to_le_bytes());
+    (f[88], f[92]) = (4, 16);
     set(&mut f, 112, &(1u32 << 10).to_le_bytes());
     set(&mut f, 116, &[1, 8, 0, 0]);
     set(&mut f, 120, &0xCF9u64.to_le_bytes());
@@ -60,7 +63,7 @@ fn with<R>(m: &[u8], f: impl FnOnce(&Read) -> R) -> R {
     f(&|at, len| m.get(at.checked_sub(BASE)? as usize..)?.get(..len))
 }
 fn power_of(m: &[u8]) -> Power { with(m, |read| power(read, RSDP)) }
-const Q35: Sleep = Sleep { a: 0x604, b: None, values: (0, 0), switch: Some((0xB2, 2)) };
+const Q35: Sleep = Sleep { a: 0x604, b: None, values: (0, 0), switch: Some((0xB2, 2)), status: [Some(0x600), None], events: [Some((0x620, 16)), None] };
 
 #[test]
 fn good_tables_give_the_ports() {
@@ -143,4 +146,35 @@ fn damaged_tables_do_no_harm() {
     m[(FACP - BASE) as usize + 9] ^= 1;
     assert_eq!(power_of(&m), Power::default());
     assert_eq!(with(&good, |read| tables(read, RSDP + 1).count()), 0);
+}
+
+/// Events left over from before would wake a computer at once, so the registers that hold them are wanted too.
+#[test]
+fn the_event_registers_are_found_and_checked() {
+    let off = |change: &dyn Fn(&mut Vec<u8>)| power_of(&memory(2, 244, S5, change)).off.unwrap();
+    let s = off(&|f| { f[60..64].copy_from_slice(&0x700u32.to_le_bytes()); f[84..88].copy_from_slice(&0x720u32.to_le_bytes()); f[93] = 8; });
+    assert_eq!((s.status, s.events), ([Some(0x600), Some(0x700)], [Some((0x620, 16)), Some((0x720, 8))]));
+    assert_eq!(off(&|f| f[92] = 0).events[0], None, "a block of no length");
+    assert_eq!(off(&|f| f[80..84].copy_from_slice(&0xFFF8u32.to_le_bytes())).events[0], None, "past the last port");
+}
+/// The limits on a table's length and on the root's entries, which the small memory above never reaches.
+#[test]
+fn too_long_and_too_many_are_refused() {
+    let mut m = memory(2, 244, S5, |_| {});
+    m.resize((2 << 20) + 0x1000, 0);
+    let big = BASE + 0x1000;
+    for (len, taken) in [(1 << 20, 1), ((1 << 20) + 1, 0)] {
+        table_at(&mut m, big, b"BIGT", &vec![0; len - 36]);
+        table_at(&mut m, ROOT, b"XSDT", &big.to_le_bytes());
+        assert_eq!(with(&m, |read| tables(read, RSDP).count()), taken, "a table of {len} bytes");
+    }
+    for (entries, found) in [(128, true), (129, false)] {
+        let mut list = vec![0u8; (entries - 1) * 8];
+        list.extend(FACP.to_le_bytes());
+        let root = BASE + 0x800;
+        table_at(&mut m, root, b"XSDT", &list);
+        put(&mut m, RSDP + 24, &root.to_le_bytes());
+        sum(&mut m, RSDP, 36, 32);
+        assert_eq!(with(&m, |read| table(read, RSDP, b"FACP").is_some()), found, "{entries} entries");
+    }
 }

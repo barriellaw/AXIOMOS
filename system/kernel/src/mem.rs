@@ -81,13 +81,13 @@ pub fn init(b: &BootInfo) -> *mut u32 {
 }
 
 /// `len` bytes at `at` where firmware leaves its tables: memory that is never handed out and that `PHYS` shows. Not
-/// device memory, where reading can do things.
+/// device memory, where reading can do things, and "reserved" memory, which can be that.
 pub fn firmware(b: &BootInfo, at: u64, len: usize) -> Option<&'static [u8]> {
     let end = at.checked_add(len as u64).filter(|end| *end <= b.max_phys)?;
     (0..b.map_len / b.map_desc).any(|i| {
         let d = p2v(b.map + i * b.map_desc);
         let (ty, start, n) = unsafe { (*(d as *const u32), *(d.add(8) as *const u64), *(d.add(24) as *const u64)) };
-        matches!(ty, 0 | 5 | 6 | 9 | 10) && at >= start && end <= start.saturating_add(n.saturating_mul(PAGE))
+        matches!(ty, 5 | 6 | 9 | 10) && at >= start && end <= start.saturating_add(n.saturating_mul(PAGE))
     }).then(|| unsafe { core::slice::from_raw_parts(p2v(at), len) })
 }
 /// Makes a device's registers reachable, uncached. `PHYS` won't do: it is cached and ends long

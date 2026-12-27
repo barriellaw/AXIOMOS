@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 222 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 230 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -161,6 +161,13 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
   from loader to ready). On every test run: a computer with 256 MB of memory reads a 300 MB file correctly and then runs programs.
 - By hand on 2026-12-27: a file of 1500 MB has the right `md5sum`, twice. `bash` starts in 2.2 ms the first time, 1.6 when everything was read before.
 - A part of the disk that can't be read closes the program that needs it, with the reason. Other files are still saved, and one that was moved isn't lost.
+
+**Turning off and restarting, in QEMU only**
+
+- Through the firmware's ACPI tables: off on `-machine pc`, restart on `q35` (the reset register) and on `pc` (port `0xCF9`). Tried once by
+  hand with the earlier ways switched off: the firmware turns the computer off, and a triple fault restarts it. Never on a real PC, where
+  turning off without the tables' own programs (spec 43) may not work. The tests never
+  run the switching of ACPI on: QEMU's firmware has done it already (tried once by the reviewer).
 
 **From a USB stick, in QEMU only**
 

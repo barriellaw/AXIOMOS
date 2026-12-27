@@ -1,6 +1,6 @@
 # 37. Starting on a real PC
 
-**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stages 2 to 5 aren't.
+**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stages 3 to 5 aren't.
 **Needs first:** nothing.
 **Needed by:** 38, 39, 41, 42, 43, 48, 68. 44 and 45 stand on 38.
 
@@ -9,6 +9,8 @@
 - `tests/iso.rs` changes the arguments of the virtual computer itself; `src/lib.rs` still makes every `.iso` a CD.
 - The unit test of the table is in `src/iso.rs`, not in a file of its own.
 - `src/image.rs` changed too: the volume's table of clusters was one sector short at some sizes.
+- Stage 2: `acpi::table` takes the memory to read from and the root's address, not only the name. Later code calls it with `mem::firmware`
+  and `BootInfo.acpi`; that memory is never handed out, so no table is copied or kept.
 
 ## Why
 
@@ -104,7 +106,7 @@ crashing was turned down: it could damage the files.
 - **Tables read:** `XSDT` (or `RSDT`), `FACP`, `APIC`, `HPET`, `MCFG`, `DMAR` (its presence only), and the `DSDT`, which `FACP` leads to
   (offset 140, else 40). The root comes from the firmware's list: the ACPI 2.0 entry, else the 1.0 one. No alignment is assumed. The
   root's first 20 bytes sum to zero, and from revision 2 its whole length too. A table is read only if its header, and then all of it, lie in
-  memory the kernel never hands out and already maps (not device memory); its length is at most 1 MB and its sum is checked; a root table has
+  memory the kernel never hands out and already maps (not device memory, and not the "reserved" kind, which can be that); its length is at most 1 MB and its sum is checked; a root table has
   at most 128 entries. `acpi::table(name: &[u8; 4])` gives the first of that name. A table that is wrong is treated as missing. What was found
   is logged once. The reader imports nothing from the kernel and gets memory through a function, so that `tests/acpi_tables.rs` can use it.
   A field of `FACP` exists only if the table's length covers it.
@@ -128,7 +130,9 @@ crashing was turned down: it could damage the files.
   it doesn't promise one, with KVM or without.
 - **Turn off:** first the sleep registers of `FACP`: PM1a at 64 (or the address at 176 if 172 says port space), PM1b at 68 (188, 184); 0 means
   there is none. If bit 0 (`SCI_EN`) of PM1a is clear and `SMI_CMD` (48) isn't 0, write `ACPI_ENABLE` (52) there and wait for the bit. Then keep
-  the other bits, put the sleep value in bits 10 to 12 and set bit 13. The values come from `_S5_` in the `DSDT`, until spec 43 reads it
+  the other bits, put the sleep value in bits 10 to 12 and set bit 13. Just before that, nothing that happened earlier may be left to wake the
+  computer: clear the enables of both `GPE` blocks (80 and 84, lengths 92 and 93, the second half of each block) and wipe their status and
+  the `PM1` status registers (56 and 60) by writing back. The values come from `_S5_` in the `DSDT`, until spec 43 reads it
   properly: `08`, optionally `5C`, `_S5_`, `12`, a length of 1 to 4 bytes, a count, then values written `00`, `01` or `0A xx`. Both values are
   below 8. No match, or two that differ: don't write, a wrong value can mean sleep. A PC with reduced hardware (bit 20 of the flags at 112) is
   treated as having none. If that did nothing: say `You can turn the computer off now.`, then ask the firmware (`ResetSystem`), which should

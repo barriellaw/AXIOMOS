@@ -1,4 +1,6 @@
 //! Packs files into a startable disk image: one FAT32 partition, as UEFI firmware expects.
+#[path = "../system/list.rs"]
+pub mod list;
 use std::{collections::{BTreeMap, HashSet}, fs, io, path::{Path, PathBuf}};
 
 /// What goes on the disk: path on the disk to contents.
@@ -9,7 +11,8 @@ const RESERVED: usize = 32;
 
 enum Tree<'a> { Dir(BTreeMap<String, Tree<'a>>), File(&'a [u8]) }
 
-struct Fat { fat: Vec<u32>, data: Vec<u8>, cluster: usize }
+/// `places` says in which cluster each file begins, 0 for an empty one.
+struct Fat { fat: Vec<u32>, data: Vec<u8>, cluster: usize, places: BTreeMap<String, (u32, usize)> }
 impl Fat {
     fn store(&mut self, bytes: &[u8]) -> u32 {
         let first = self.fat.len() as u32;
@@ -21,14 +24,14 @@ impl Fat {
         }
         if bytes.is_empty() { 0 } else { first }
     }
-    fn dir(&mut self, d: &BTreeMap<String, Tree>, parent: Option<u32>) -> u32 {
+    fn dir(&mut self, d: &BTreeMap<String, Tree>, at: &str, parent: Option<u32>) -> u32 {
         let mut out = Vec::new();
         if parent.is_none() { out.extend(entry(*b"AXIOM      ", 8, 0, 0)); }
         // The directory's own number is only known once it is stored, so `.` and `..`
         // are given placeholders; nothing that reads this disk follows them.
         else { out.extend(entry(*b".          ", 0x10, 0, 0)); out.extend(entry(*b"..         ", 0x10, parent.unwrap(), 0)); }
         for (n, (name, t)) in d.iter().enumerate() {
-            let (attr, first, len) = match t { Tree::Dir(d) => (0x10, self.dir(d, Some(0)), 0), Tree::File(b) => (0x20, self.store(b), b.len()) };
+            let (attr, first, len) = match t { Tree::Dir(d) => (0x10, self.dir(d, &format!("{at}/{name}"), Some(0)), 0), Tree::File(b) => { let first = self.store(b); self.places.insert(format!("{at}/{name}"), (first, b.len())); (0x20, first, b.len()) } };
             // Every file gets a generated short name; the real one is in the long entries.
             // The firmware looks for its two fixed names, so those stay as they are.
             let short = match name.as_str() { "EFI" => *b"EFI        ", "BOOT" => *b"BOOT       ", "BOOTX64.EFI" => *b"BOOTX64 EFI", _ => { let mut s = *b"AX~00000   "; s[3..8].copy_from_slice(format!("{n:05}").as_bytes()); s } };
@@ -63,10 +66,22 @@ fn entry(name: [u8; 11], attr: u8, first: u32, len: u32) -> [u8; 32] {
     e
 }
 
+/// The loader leaves these out too.
+fn listed(p: &str) -> bool { !p.split('/').find(|p| !p.is_empty()).is_some_and(|p| p.eq_ignore_ascii_case("EFI") || p == "NvVars") }
+/// A disk to start from, with a list of its files, so that they can be read when they are needed.
 pub fn build(files: &Files) -> io::Result<Vec<u8>> {
+    if let Some(p) = files.keys().find(|p| p.len() > list::LONGEST) { return Err(io::Error::other(format!("{p}: a name with all its folders can't be longer than {} bytes", list::LONGEST))); }
+    // Where things lie is known only when everything has its place, so the list gets room first and is written last.
+    let room = vec![0; list::size(files.keys().filter(|p| listed(p)).map(|p| &p[..]))];
+    if files.contains_key(list::PATH) { return Err(io::Error::other(format!("{} is AXIOM's own list of files", list::PATH))); }
+    lay_out(files, Some(&room))
+}
+/// The same without the list: for a disc, where the kernel can't read files itself.
+pub fn build_plain(files: &Files) -> io::Result<Vec<u8>> { lay_out(files, None) }
+fn lay_out(files: &Files, room: Option<&[u8]>) -> io::Result<Vec<u8>> {
     let mut root = BTreeMap::new();
     let mut seen = HashSet::new();
-    for (path, data) in files {
+    for (path, data) in files.iter().map(|(p, d)| (&p[..], &d[..])).chain(room.map(|r| (list::PATH, r))) {
         // FAT treats A and a as the same name; losing a file silently would be worse than stopping.
         if !seen.insert(path.to_lowercase()) { return Err(io::Error::other(format!("two files differ only in capital letters: {path}"))); }
         if data.len() as u64 >= u32::MAX as u64 { return Err(io::Error::other(format!("{path} is too big (4 GB or more)"))); }
@@ -79,12 +94,23 @@ pub fn build(files: &Files) -> io::Result<Vec<u8>> {
     }
     let total: usize = files.values().map(|d| d.len() + 4096).sum();
     let per = if total < 200 << 20 { 1 } else { 8 };
-    let mut f = Fat { fat: vec![0x0FFF_FFF8, 0x0FFF_FFFF], data: Vec::new(), cluster: per * SECTOR };
-    let first = f.dir(&root, None);
+    let mut f = Fat { fat: vec![0x0FFF_FFF8, 0x0FFF_FFFF], data: Vec::new(), cluster: per * SECTOR, places: BTreeMap::new() };
+    let first = f.dir(&root, "", None);
     // FAT32 needs at least 65525 clusters to be recognised as such.
     let clusters = (f.fat.len() + 1000).max(66_000);
     let fat_sectors = (clusters * 4).div_ceil(SECTOR);
     let sectors = RESERVED + fat_sectors * 2 + clusters * per;
+    let mut serial = 0xA210_2026u32;
+    if let Some(r) = room {
+        let place = |c: u32| if c == 0 { 0 } else { (RESERVED + fat_sectors * 2 + (c as usize - 2) * per) as u64 };
+        let mut own = vec![0; r.len()];
+        // The same files give the same number, on every computer.
+        let mut contents = std::hash::DefaultHasher::new();
+        for d in files.values() { std::hash::Hasher::write(&mut contents, d); }
+        serial = list::write(&mut own, std::hash::Hasher::finish(&contents), files.keys().filter_map(|p| f.places.get(p).filter(|_| listed(p)).map(|&(c, len)| list::File { path: p, sector: place(c), len: len as u64 })));
+        let at = (f.places[list::PATH].0 as usize - 2) * f.cluster;
+        f.data[at..at + own.len()].copy_from_slice(&own);
+    }
     let mut img = vec![0u8; (START + sectors) * SECTOR];
     // Partition table with one EFI system partition.
     img[446 + 4] = 0xEF;
@@ -102,7 +128,7 @@ pub fn build(files: &Files) -> io::Result<Vec<u8>> {
     p[36..40].copy_from_slice(&(fat_sectors as u32).to_le_bytes());
     p[44..48].copy_from_slice(&first.to_le_bytes());
     (p[48], p[50], p[64], p[66]) = (1, 6, 0x80, 0x29);
-    p[67..71].copy_from_slice(&0xA210_2026u32.to_le_bytes());
+    p[67..71].copy_from_slice(&serial.to_le_bytes());
     p[71..90].copy_from_slice(b"AXIOM      FAT32   ");
     p[510..512].copy_from_slice(&[0x55, 0xAA]);
     let info = &mut p[SECTOR..SECTOR * 2];

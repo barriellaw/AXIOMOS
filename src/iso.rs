@@ -30,7 +30,7 @@ fn record(name: &[u8], at: usize, len: usize, folder: bool) -> Vec<u8> {
 
 /// Makes the disc. `about` is what `BUILD.TXT` says.
 pub fn build(files: &image::Files, about: &str) -> io::Result<Vec<u8>> {
-    let disk = image::build(files)?;
+    let disk = image::build_plain(files)?;
     let volume = &disk[image::START * image::SECTOR..];
     let boot = TEXT + about.len().div_ceil(BLOCK).max(1);
     let blocks = boot + volume.len().div_ceil(BLOCK);

@@ -31,6 +31,7 @@ Deeper reference, read when the task needs it:
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
 | `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
+| `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
@@ -57,6 +58,7 @@ Deeper reference, read when the task needs it:
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/acpi_tables.rs` | Damaged ACPI tables at `acpi.rs`, without QEMU |
+| `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -90,6 +92,7 @@ cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test acpi_tables     # only reading ACPI tables (no QEMU needed)
+cargo test --test kept            # only the messages kept over a restart (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
@@ -134,6 +137,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
   `free_frame` directly.
 - The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program.
+- What `log!` says outlives a restart and ends up in a file that every program can read. A line with a file's or a program's name, an
+  address on a network or a person's words uses `log_passing!`. A panic's text is kept too: never put such a thing in one.
+- Nothing `panic` calls may ask for memory. Nothing may be logged between `arch::wbinvd` and the reset after it.
+- `system/kept.rs` imports nothing. Whatever is newly believed from that memory needs a lie about it in `tests/kept.rs`; a new layout needs a new `MARK`.
 - A socket may hold open files, sockets included. Whatever puts files in a queue asks `Sock::may_take`, and
   files are let go only when no queue and no table of files is borrowed.
 - Nothing that `dev::poll` calls may use `task::cur()`: no program is running then. Packets between programs here

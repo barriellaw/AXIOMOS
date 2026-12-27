@@ -109,7 +109,7 @@ cargo run -- --cd FILE.iso      # start from an ISO file; goes with --script, --
 ```
 
 Without `--log`, the kernel's messages from the last window are in `target/axiom-last.log`. If the kernel crashed,
-`cargo run` says so and names the functions. That log stops at 16 MB; `busybox dmesg` inside AXIOM has the newest 256 KB.
+`cargo run` says so and names the functions. That log stops at 16 MB for each start; `busybox dmesg` inside AXIOM has the newest 256 KB.
 
 `axiom-data.img` is in the repository's folder and ignored by git. It is 256 MB long but only takes
 up what is used. Delete it to start over. A script keeps nothing unless `--data` is given, so that
@@ -147,6 +147,14 @@ use a virtual computer of the older kind (`-machine pc`) where needed, because o
 `a_computer_that_lacks_something_is_refused_with_the_reason` and `a_wrong_clock_is_put_right` take features away from the
 virtual processor and make the clock's figures wrong with `opt/axiom/tsc` and `opt/axiom/drift`. Tests that run AXIOM with
 less than 900 MB set `opt/axiom/anymemory`.
+
+### `tests/kept.rs`
+
+Includes `system/kept.rs` directly and hands it memory as a restart may leave it: noise, every field wrong, and every 97th byte of the text.
+It also reads the kernel's own code: lines with names in them have to use `log_passing!`. In
+`tests/axiom.rs` the setting `opt/axiom/crash` with the value `once` makes AXIOM crash only when nothing was kept, and restart even when a
+script is to run, so that one run of QEMU has a crash and the start after it. `later` does so after the desktop was drawn, `twice` crashes
+again while it reports, `full` uses up all memory first. Any other value crashes and turns off.
 
 ### `tests/packets.rs`
 
@@ -237,6 +245,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
 | `calls_can_be_traced` | `AXIOM_TRACE=calls` writes a program's calls to the log, wrong paths included, and nothing without it. It runs `traced` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
+| `a_crash_leaves_its_reason` | AXIOM crashes, restarts by itself, and the reason is in `/var/log/last-start.txt`, with addresses that can be named. Also after the desktop, and when it crashes again on the way |
+| `a_crash_waits_for_a_key` | With no memory left the crash's screen still says why, and stays until a new key, not one pressed at once or held. The desktop then says what happened, and names no file that isn't there. After a restart from the menu it says nothing |
+| `a_crash_doesnt_wait_for_ever` | With nobody there it restarts after 30 seconds. Without a save disk two messages follow, and both can be read |
+| `the_last_start_takes_nobodys_place` | A folder named like the file stays, and a nearly full save disk keeps its room for the person's files |
+| `a_reset_is_noticed` | A reset from outside is reported at the next start. The file stays on the save disk, and no question AXIOM asked is in it. `AXIOM_PICTURES=FOLDER` keeps pictures, as in the test above |
+| `names_and_traces_are_not_kept` | Neither traced calls nor a program's name outlive a restart. It runs `ask` and `falls` inside AXIOM |
 | `a_second_disk_keeps_what_is_written` | AXIOM's disk driver, asked for with the `fw_cfg` entry `opt/axiom/disktest`. The test reads the disk's file itself, then starts AXIOM again on it |
 | `files_survive_power_off` | Three starts on one save disk: new, changed, renamed, linked and deleted files, modes, a compact copy, and a file that was made bigger |
 | `a_power_cut_at_any_write_leaves_a_whole_save` | QEMU logs every disk write in order. The test cuts the power after each, also with unflushed writes missing |
@@ -358,6 +372,8 @@ without: nearly every Linux program asks for 334 (`rseq`), for example.
   negative number. A script gets at most 20,000 of them, and `= ?` means that the call never came back. The names of
   the numbers are in `tests/common/calls.txt`.
 - `AXIOM didn't start`: the loader or early kernel failed; the serial text is printed.
+- With a window AXIOM restarts after a crash. What it said before is in `/var/log/last-start.txt` inside AXIOM, and in
+  `target/axiom-last.log` here.
 - `KERNEL PANIC` in the output: in script mode the kernel powers off straight after logging
   it, so the message is the last thing printed. Below it the kernel logs `called from:` and
   the addresses on its stack. The tests and `--script` turn those into names, innermost first:

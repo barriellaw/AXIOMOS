@@ -2131,11 +2131,11 @@ fn a_crash_leaves_its_reason() {
 #[test]
 fn a_crash_waits_for_a_key() {
     if !ready() { return; }
-    let data = save_disk("waits", 1024);
+    let data = save_disk("key", 1024);
     // Where the file goes there is something else.
-    inside_with("waits-before", "busybox mkdir -p /var\nbusybox rm -rf /var/log\necho mine > /var/log\n", &[], Some(&data));
+    inside_with("key-before", "busybox mkdir -p /var\nbusybox rm -rf /var/log\necho mine > /var/log\n", &[], Some(&data));
     // And no memory is left when it crashes.
-    let mut d = desk_starting("waits", Some(&data), &[], &["-fw_cfg", "name=opt/axiom/crash,string=full"]);
+    let mut d = desk_starting("key", Some(&data), &[], &["-fw_cfg", "name=opt/axiom/crash,string=full"]);
     d.said("[axiom] called from: ", 1);
     let crashed = Instant::now();
     // Someone was typing, and holds a key.
@@ -2198,12 +2198,12 @@ fn the_last_start_takes_nobodys_place() {
     assert!(t.contains("[axiom] last start: state 3, ") && t.matches("\nmine\n").count() == 2, "{t}");
     let _ = fs::remove_file(data);
     // There would be room for it, but then hardly any for the next file.
-    let data = save_disk("room", 1024);
+    let data = save_disk("last-room", 1024);
     let fill = "busybox sh -c 'n=$(busybox df -k /home | busybox tail -1 | busybox awk \"{print \\$4}\"); busybox dd if=/dev/zero of=/home/big bs=1024 count=$((n-2))'\nbusybox df -k /home\n";
-    has(&inside_with("room-before", fill, &[], Some(&data)), &["script finished with 0"]);
-    let t = again("room", &data, "busybox sh -c 'test -e /var/log/last-start.txt && echo written; echo mine > /home/small; busybox sync; echo saved'\nrestart\n", ("\nsaved\n", 2));
+    has(&inside_with("last-room-before", fill, &[], Some(&data)), &["script finished with 0"]);
+    let t = again("last-room", &data, "busybox sh -c 'test -e /var/log/last-start.txt && echo written; echo mine > /home/small; busybox sync; echo saved'\nrestart\n", ("\nsaved\n", 2));
     assert!(t.contains("[axiom] last start: state 3, ") && t.matches("\nsaved\n").count() == 2 && !t.contains("\nwritten\n") && !t.contains("the save disk is full"), "{t}");
-    has(&inside_with("room-after", "cat /home/small\n", &[], Some(&data)), &["\nmine\n"]);
+    has(&inside_with("last-room-after", "cat /home/small\n", &[], Some(&data)), &["\nmine\n"]);
     let _ = fs::remove_file(data);
 }
 /// A reset from outside, such as the computer's own button, is no crash, but nobody asked AXIOM for it either.

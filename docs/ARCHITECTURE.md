@@ -23,6 +23,7 @@ windows on the desktop.
 
 1. **Firmware** loads `EFI/BOOT/BOOTX64.EFI` from the FAT32 disk.
 2. **Loader** (`system/loader/src/main.rs`, `efi_main`):
+   - sets aside 64 KB where the kernel's messages outlive a restart, at a fixed place (`keep`, `system/kept.rs`);
    - reads the list of files, `/axiom/files`, if the kernel will be able to read this disk by itself
      (`files_for_later`: a virtio disk, in QEMU). If it won't, or anything about the list is wrong, it
      reads every file into memory now (`read_dir`). A start from a CD always goes this second way;
@@ -32,10 +33,10 @@ windows on the desktop.
      `PHYS` (`0xFFFF_8000_0000_0000`), in 2 MB pages; the kernel's segments at the addresses
      its ELF header asks for;
    - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
-3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `arch::init`,
+3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `tty::keep` (takes over what the last start said), `arch::init`,
    `mem::init`, `desktop::init` (so that there is a screen to say what goes wrong), `dev::disks`,
    `lazy::init`, `fs::init`, `ps2::init`, `dev::network`, `desktop::letter` (the welcome text),
-   `save::init`.
+   `save::init`, and then `/var/log/last-start.txt`, if anything was kept.
 4. Then one of two modes:
    - **Desktop**: `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
@@ -43,6 +44,13 @@ windows on the desktop.
      `script finished with N` and powers off. The tests use this.
 5. The main loop repeats `desktop::tick()`, `save::tick()`, `task::run_all()`, and `arch::idle()` when
    nothing was busy.
+
+**After a crash** `panic` notes it in the kept memory, logs the reason, shows it for 30 seconds or until a key, and restarts the
+computer. The next start finds the messages in that memory, because a restart leaves memory as it is; losing power doesn't. It believes
+nothing there before `Kept::sound` has checked it, and even then whatever ran before may have written it. `power` notes that the stop was
+on purpose, and the first picture of the desktop that the start came that far, so the next start can tell a crash, a reset and a wish apart.
+The text stays with the start that said it: if the next one ends in the loader, the one after that still reports it.
+A start counts as failed until the desktop has been up for a minute.
 
 `BootInfo` (`system/bootinfo.rs`) is the whole contract between loader and kernel. Both
 compile the same source file through `#[path]`. Change it in one place and both follow.

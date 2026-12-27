@@ -1,6 +1,6 @@
 # 37. Starting on a real PC
 
-**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stage 3a built 2026-12-27 (`aa50004`): the start-up checks and the clock, in QEMU. 3b, 3c, 4 and 5 aren't.
+**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stage 3a built 2026-12-27 (`aa50004`): the start-up checks and the clock, in QEMU. Stage 3b built 2026-12-27 (`e574468`, `cf2382c`): messages kept over a restart, and the restart after a crash, in QEMU. 3c, 4 and 5 aren't.
 **Needs first:** nothing.
 **Needed by:** 38, 39, 41, 42, 43, 48, 68. 44 and 45 stand on 38.
 
@@ -118,16 +118,17 @@ crashing was turned down: it could damage the files.
   else `0x8000000`, else none (`kept_len` 0). `{ mark u64, state u32, early u32, end u64, sum u32, last u32, ring }`. `mark` is `AXIOMK01`; a
   change of the layout changes it. `end` counts all bytes ever written into the ring, so a full ring keeps the last lines; `sum` is the
   wrapping sum of the ring's bytes, kept up as they go in (the byte that goes is taken off). `state`: 1 starting, 2 desktop drawn, 3 stopped
-  on purpose, 4 crashed. `last`: the `state` the start before this one ended in.
+  on purpose, 4 crashed. `last`: the `state` in which the start ended whose text this is; 0 once a kernel has taken the text over.
   - **Whatever is found there may be anything:** check the mark, `state` 1 to 4, `last` at most 4, `early` at most 3, `end` at most 2^40 and
     the sum, before any of it is believed. Not sound: treated as nothing kept, as after a cold start.
   - **Sound doesn't mean true:** whatever ran before can write a sound record. Nothing but the message below and the start menu (3c) may
     depend on it.
-  - **The loader,** as soon as it has the memory and when it is sound, sets `last` to `state`, `state` to 1 and adds 1 to `early`, up to 3,
-    and flushes the header (`clflush`). When it isn't, it changes nothing. It never prints the text. **How many starts in a row failed is
+  - **The loader** takes the memory first. Once the computer isn't refused, and if the memory is sound, it sets `last` to `state` where `last`
+    is 0, `state` to 1, adds 1 to `early`, up to 3, and flushes the header (`clflush`). A start that ends in the loader leaves the text and
+    `last` as they were, so the next kernel still reports the crash before it. When it isn't, it changes nothing. It never prints the text. **How many starts in a row failed is
     `early` before the loader adds to it:** the start in progress is counted in what it stores.
   - **The kernel** copies the old text into a static buffer as the first thing it does, before `arch::init`, which already logs. So no line
-    of this start is in it, and a crash early on is kept too. Then it empties the ring: ring, `end` and `sum` to 0. If nothing sound was
+    of this start is in it, and a crash early on is kept too. Then it empties the ring: ring, `end`, `sum` and `last` to 0. If nothing sound was
     there it writes the header anew (`state` 1, `early` 1, `last` 0), the mark last. `state` 2 comes when the desktop is first drawn. `early`
     goes to 0 once it has been up for a minute (a crash right after the desktop would otherwise go on for ever), or by `power`, which sets
     `state` 3 after the last save.
@@ -138,13 +139,18 @@ crashing was turned down: it could damage the files.
   - After saved files are back it writes `/var/log/last-start.txt`. The first line says how that start ended and when this was written. It
     logs `[axiom] last start: state <last>, <n> bytes kept, <early> early`. If `last` is 1, 2 or 4, a desktop also gets a message titled
     `AXIOM stopped unexpectedly`, after its first round, whose windows would cover it: `AXIOM stopped unexpectedly last time. What it said
-    last is in /var/log/last-start.txt.` If the file can't be written, only the first sentence.
+    last is in /var/log/last-start.txt.` The same if `last` is 3 and `early` more than 1: a start has ended in the loader since. If the file
+    isn't written, only the first sentence. It isn't when a folder has its name, when `/var/log` is no folder, or when it would take more than
+    an eighth of what is free on the save disk: a full save disk saves nothing more, and a person's files come first.
   - Nothing kept: it logs `[axiom] last start: nothing kept`, writes and says nothing, and an older file stays. Losing power loses all of it.
 - **After a crash (3b):** the count of crashes goes up before anything else, then `state` 4, then the reason in the log. The screen, `AXIOM
   had to stop`, shows the reason for 30 seconds or until a key, then AXIOM restarts without writing files: `Something went wrong inside the
-  system itself. AXIOM starts again in 30 seconds, or when you press a key.` With a script, or before there is a screen, it restarts at once.
+  system itself. AXIOM starts again in 30 seconds, or when you press a key.` Before there is a screen it restarts at once. With a script it turns off,
+  so that a test's computer doesn't stay on, unless a test asked for the crash. A crash while saving or turning off restarts too: the reason
+  would be lost with the power.
   - None of this asks for memory, because having none is a reason to crash: the reason goes through a static buffer (a stack overflow is
-    reported on a stack of 16 KB). A second crash on the way goes straight to the reset, a third one halts.
+    reported on a stack of 16 KB). A second crash on the way goes straight to the reset and logs nothing, since the log may be
+    what is broken; a third one halts.
   - For the first 2 seconds keys are read and thrown away, so that someone who was typing sees the reason. After that a key counts if it
     wasn't held already. Letting go of one and the mouse don't count.
   - The reset ways are a function of their own, which `power` and `panic` share and which saves nothing. After a crash, port `0xCF9` with 2,
@@ -154,6 +160,8 @@ crashing was turned down: it could damage the files.
 - **Never keep** typed text, file contents or programs' output there: only the kernel's own lines. Lines that start `[trace]`, the questions
   AXIOM asks, lines with the name of a file or a program (which is a file's name) and the computer's addresses on a network aren't kept: the
   kernel logs those with a macro of their own, `log_passing!`, because the log arrives in pieces that can't be told apart by how they start.
+  This keeps them out of the file and off the save disk. It doesn't wipe them: whatever starts next can still find the ordinary log, and other
+  things that were in memory, until something is written over them.
 - **The start (3c).** The loader says `Hold Shift for a safe start, or press Escape for choices.` and looks for a key for one second, not at
   all when a script is to run. Shift counts from the key's shift state when the firmware calls it valid, also with no key. Escape held from
   power-on may open the firmware's own setup, so it is asked for after the message. The menu: `Start AXIOM`, `Safe start`, `Turn off`; arrows
@@ -228,7 +236,9 @@ crashing was turned down: it could damage the files.
   memory first. Any other value crashes and turns off, as in stage 2. Only what the second start says counts: both write to one log.
   `a_crash_leaves_its_reason` prints the file in the second start. `a_crash_waits_for_a_key`, with `full` and a desktop: a held key, one
   pressed at once and the mouse don't restart it, a new key does. `a_reset_is_noticed`: QMP `system_reset`. `names_and_traces_are_not_kept`:
-  an ordinary restart after a traced program that makes an unknown call, and one that faults. An ordinary restart isn't called unexpected.
+  an ordinary restart after a traced program that makes an unknown call, and one that faults. `a_crash_waits_for_a_key` ends with a restart from
+  the menu, which isn't called unexpected. `a_crash_doesnt_wait_for_ever`: nobody presses a key, and there is no save disk, so there are two
+  messages. `the_last_start_takes_nobodys_place`: a folder with the file's name, and a save disk that is nearly full.
   `tests/kept.rs`, on the computer, throws damaged kept memory at its reader. QEMU can't show whether `clflush` and `wbinvd` are enough.
 - 3c: keys through QMP: Shift held before the start, Escape after the message.
 - **On the reference PC, by hand. Not run yet.** For each: date, commit, firmware version, result.

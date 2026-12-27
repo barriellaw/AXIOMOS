@@ -180,9 +180,9 @@ impl Save {
         let mut log = self.log;
         let compact = sectors(&old, &fresh) > log.room();
         if compact {
-            // A whole new copy goes to the other half. This one counts until the header changes. What only this one has of a file
-            // that can't be read would be lost with it.
-            if self.last.iter().any(|(p, s)| self.bad.iter().any(|b| b.0 == s.0) && self.base.get(p) != Some(s)) { self.stop(5, NEEDED); return Err(5); }
+            // A whole new copy goes to the other half. This one counts until the header changes. What can't be written now and isn't on
+            // the start-up disk that way is only here, and would be lost.
+            if can.iter().any(|(p, s)| (now.get(p) != Some(s) || self.bad.contains(&(s.0, s.1))) && self.base.get(p) != Some(s)) { self.stop(5, NEEDED); return Err(5); }
             can = self.without_bad(all, now, &self.base);
             (old, fresh, log) = (gone(&self.base, &can), new(&can, &self.base), Log::new(log.head.next()));
             if sectors(&old, &fresh) > log.room() {

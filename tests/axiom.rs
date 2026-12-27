@@ -234,6 +234,27 @@ fn a_moved_start_up_file_is_never_lost() {
     }
     for f in [bad, good, game] { let _ = fs::remove_file(f); }
 }
+/// A small save disk is written anew when it is full. What only the old copy has must not get lost on the way.
+#[test]
+fn a_new_copy_of_the_saves_drops_nothing() {
+    if !as_needed() || !tools() { return; }
+    let (bad, save) = (pattern("anew-bad", 1), save_disk("anew", 4096));
+    let extra: [(&str, &Path); 1] = [("/programs/bad", &bad)];
+    let script = "echo saved before > /home/last\nbusybox sync\nmv /programs/bad /home/last\nbusybox sync\n\
+        busybox sh -c 'i=0; while [ $i -lt 25 ]; do head -c 100000 /dev/zero > /home/often; echo $i >> /home/often; busybox sync; i=$((i + 1)); done'\n";
+    let t = hard_times("anew", 256, &[("/programs/bad", 200_000)], script, &extra, Some(&save));
+    has(&t, &["a file couldn't be saved", "saving stopped working", "script finished with 0"]);
+    let t = hard_times("anew-after", 256, &[], "cat /home/last\nbusybox tail -c 3 /home/often\nbusybox md5sum /programs/bad\n", &extra, Some(&save));
+    has(&t, &["saved before\n", &sum(&bad)]);
+    // Without a file in the way it is written anew, and goes on.
+    let _ = fs::remove_file(&save);
+    let save = save_disk("anew", 4096);
+    let t = hard_times("anew-good", 256, &[], script, &extra, Some(&save));
+    has(&t, &["made compact"]);
+    let t = hard_times("anew-good-after", 256, &[], "busybox tail -c 3 /home/often\nbusybox md5sum /home/last\n", &extra, Some(&save));
+    has(&t, &["24\n", &sum(&bad)]);
+    for f in [bad, save] { let _ = fs::remove_file(f); }
+}
 /// The loader reads everything itself when the kernel couldn't: from a disk that isn't virtio, from one whose files were moved, and when asked to.
 #[test]
 fn a_disk_the_kernel_cannot_read_is_read_at_the_start() {

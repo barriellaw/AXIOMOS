@@ -168,6 +168,10 @@ Compiles `save/format.rs` directly. 20,000 rounds of saves cut short with random
 and 20,000 of damaged ones. What comes back is always some number of whole saves, and never less
 than what was flushed.
 
+### `tests/files_list.rs`
+
+No QEMU. Compares the start-up disk's list of files with the disk, and throws damaged lists at its reader.
+
 ### `tests/font.rs`
 
 Uses `draw.rs`, and the kernel's own `gfx.rs` and `term.rs`, without a virtual computer. It holds the ready-made letters still by a checksum, compares
@@ -229,6 +233,13 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `shared_files_survive_power_off` | Files whose bytes programs shared, moved to `/home`, one of them mostly holes |
 | `a_damaged_save_disk_is_survived` | Cut short, bytes flipped, random bytes, harmful paths, folders 2,000 deep |
 | `a_full_save_disk_is_explained` | Full: said once, `fsync` fails, and it goes on after a file is deleted |
+| `large_and_odd_programs_are_recognised` | Programs whose important parts lie far into a large file get the same answer as small ones |
+| `a_disk_larger_than_memory_starts` | A computer with 256 MB reads a 300 MB file correctly, then runs programs |
+| `memory_comes_back_from_the_disk_cache` | What was kept of files counts as free memory, and is given back when a program needs it |
+| `a_start_up_disk_that_fails_is_explained` | A part that can't be read closes only the program that needs it, says why, and loses no memory |
+| `a_disk_the_kernel_cannot_read_is_read_at_the_start` | On other kinds of disk, and with a list that doesn't fit, the loader reads everything itself |
+| `a_moved_start_up_file_is_never_lost` | A file that is moved but can't be read, or is larger than the free memory, is there after a restart |
+| `a_new_copy_of_the_saves_drops_nothing` | Writing the save disk anew never loses what only the old copy had |
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
 | `turning_off_waits_when_something_cannot_be_saved` | Turning off with a full save disk: AXIOM stays on to say so, and turns off the second time |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |

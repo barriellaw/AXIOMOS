@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 217 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 218 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -181,12 +181,16 @@ packages, Windows scripts.
 - Started from an ISO file, or from any disk that isn't virtio, AXIOM still reads everything at the start, and all of it has to fit in memory. The
   kernel has no driver for other disks yet: specs 38 and 39.
 - `a_hostile_program_cannot_reach_the_kernel` ran into its 50 seconds once on 2026-12-27, in a run of all tests, where it usually needs about 31. What it
-  printed was lost. 60 runs of it alone and 11 of all tests didn't show it again. Not explained.
+  printed was lost. 60 runs of it alone and 20 of all tests didn't show it again. Not explained.
 - **Typed letters can get lost while AXIOM saves.** The kernel stands still until the save disk has answered, and QEMU holds only 16 bytes of keys. Seen on
   2026-12-27 with 28 virtual computers at once: tests that type a line failed in 7 of 112 runs, before and after spec 27 alike. Pictures of three show missing letters, about when the
   first save is due. That the save is the cause isn't proven. A slow disk would do the same to a person. Not fixed.
-- A start-up file that can't be read keeps its old name when it is moved, and AXIOM says so. If the start-up disk fails halfway and the save disk is
-  full of old copies, saving stops with a message; that case has never run.
+- `a_linux_program_opens_a_window` failed twice on 2026-12-27 in another way, with 18 virtual computers at once: the window's top row had its colour, lower
+  spots didn't. A picture taken while the window was half drawn would explain it. That isn't proven, and it wasn't seen before spec 27.
+- In 1 of the last 9 runs of all tests on 2026-12-27 five tests ran out of time together. One of them uses neither QEMU nor the kernel, so the computer
+  itself probably stood still for a while; a later watch saw its disk take half a second for 4 KB.
+- A start-up file that can't be read keeps its old name when it is moved, and AXIOM says so. When the save disk then has to be written anew and would lose
+  something by it, saving stops with a message. A start-up disk that works at first and fails later has never been tried.
 - Packages: install scripts don't run, and what was installed isn't in the menu yet (56). The same version with other contents starts the old program. When a later
   AXIOM brings a file that a package placed before, taking the package out hides AXIOM's own file too. `.rpm` and AppImage are stages 3 and 4 of spec 19.
   Found in review and left: without a save disk, a package with one file larger than a third of the free memory fails with "No space left on device"; a program with two names in one file counts as two after a

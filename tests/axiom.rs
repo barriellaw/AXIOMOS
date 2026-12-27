@@ -1090,6 +1090,17 @@ fn a_real_program(name: &str, look: impl Fn(&mut Desk, &dyn Fn(&mut Desk) -> (us
     assert!(!t.contains("locale"), "{t}");
     let _ = fs::remove_file(data);
 }
+/// A number of its own for each AXIOM, the same at every start, and not this computer's.
+#[test]
+fn a_computer_keeps_its_name() {
+    if !ready() { return; }
+    let data = save_disk("name", 1024);
+    let name = |n: &str, data| { let t = inside_with(n, "echo id:\ncat /etc/machine-id\nbusybox sleep 1\n", &[], data); t.lines().skip_while(|l| *l != "id:").nth(1).unwrap().to_string() };
+    let (first, again, other) = (name("name1", Some(&*data)), name("name2", Some(&*data)), name("name3", None));
+    assert!(first.len() == 32 && first.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{first}");
+    assert!(first == again && first != other && fs::read_to_string("/etc/machine-id").ok().is_none_or(|h| h.trim() != first), "{first} {again} {other}");
+    let _ = fs::remove_file(data);
+}
 #[test]
 fn xeyes_looks_at_the_mouse() {
     a_real_program("xeyes", |d, red| {

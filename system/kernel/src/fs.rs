@@ -440,6 +440,14 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
 const PIPE_MAX: usize = 65536;
 
 static SEED: Global<u64> = Global::new(0x9E37_79B9_7F4A_7C15);
+/// Programs tell computers apart by this number. It's made up on the first start, never on the disk AXIOM comes on, which many may
+/// have. Call it once kept files are back: then it is kept too.
+pub fn name_computer() {
+    if lookup("/etc/machine-id").is_ok() { return; }
+    let mut b = [0; 16];
+    random(&mut b);
+    put("/etc/machine-id", (b.iter().map(|b| alloc::format!("{b:02x}")).collect::<String>() + "\n").into_bytes());
+}
 /// Uses the processor's random generator when it has one, stirred with the clock.
 pub fn random(out: &mut [u8]) {
     let hw = core::arch::x86_64::__cpuid(1).ecx & 1 << 30 != 0;

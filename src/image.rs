@@ -186,6 +186,9 @@ pub fn add_libraries(files: &mut Files) {
             let to = if name.starts_with('/') { name.clone() } else { format!("/lib/x86_64-linux-gnu/{name}") };
             if files.contains_key(&to) { continue; }
             if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
+            // Qt opens windows through this one, looks for it here, and has it in no list. It needs libraries of its own.
+            const WINDOWS: &str = "/usr/lib/x86_64-linux-gnu/qt5/plugins/platforms/libqxcb.so";
+            if name == "libQt5Gui.so.5" && !files.contains_key(WINDOWS) && library(Path::new(WINDOWS)) && let Ok(b) = fs::read(WINDOWS) { files.insert(WINDOWS.into(), b.clone()); todo.push((WINDOWS.into(), b)); }
         }
     }
     // The library for windows looks up languages in files of its own, and complains without them.
@@ -195,11 +198,46 @@ pub fn add_libraries(files: &mut Files) {
             if !files.contains_key(&at) && let Ok(b) = fs::read(&at) { files.insert(at, b); }
         }
     }
+    // The library that finds letters needs to know where, and something to find. One kind of them: every file on the disk takes memory.
+    if files.keys().any(|k| k.contains("/libfontconfig.so")) {
+        files.entry("/etc/fonts/fonts.conf".into()).or_insert_with(|| FONTS.into());
+        for at in ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/doc/fonts-dejavu-core/copyright"] {
+            if !files.contains_key(at) && let Ok(b) = fs::read(at) { files.insert(at.into(), b); }
+        }
+    }
 }
+const FONTS: &str = r#"<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>/usr/share/fonts</dir>
+  <dir>/home/fonts</dir>
+  <cachedir>/var/tmp/fontconfig</cachedir>
+</fontconfig>
+"#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Programs for windows need files that no list in them names.
+    #[test]
+    fn qt_and_letters_come_along() {
+        let with = |p: &str| {
+            let Ok(b) = fs::read(p) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{p} is missing"); println!("SKIPPED: {p} is missing"); return None };
+            let mut files = Files::from([("/programs/p".into(), b)]);
+            add_libraries(&mut files);
+            Some(files)
+        };
+        let plain = |f: &Files| !f.keys().any(|k| k.contains("libqxcb") || k.contains("font") || k.contains("machine-id"));
+        if let Some(f) = with("/bin/bash") { assert!(plain(&f), "{:?}", f.keys()); }
+        if let Some(f) = with("/usr/bin/kcalc") {
+            assert!(f.contains_key("/usr/lib/x86_64-linux-gnu/qt5/plugins/platforms/libqxcb.so"));
+            // Only that one names this library.
+            assert!(f.contains_key("/lib/x86_64-linux-gnu/libQt5XcbQpa.so.5"));
+            assert!(f["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].starts_with(&[0, 1, 0, 0]));
+            assert!(f["/etc/fonts/fonts.conf"].windows(16).any(|w| w == b"/usr/share/fonts"));
+            assert!(!f.keys().any(|k| k.contains("machine-id")));
+        }
+    }
     #[test]
     fn only_what_was_offered_goes_on_the_disk() {
         let d = std::env::temp_dir().join(format!("axiom-image-{}", std::process::id()));

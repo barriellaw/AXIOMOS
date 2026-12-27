@@ -66,7 +66,9 @@ given to anyone else, every processor that may remember it is told and has answe
   call `forget` for it before they return; a processor that still holds the old entry would write without setting
   the mark again, and the change would never be saved. A program can also write while its file is being saved:
   take the marks off **before** reading the pages, so that a later write marks them anew and the next save
-  has it.
+  has it. Bit 6 is cleared in one step that can't be parted (`lock and`). **Where a page is taken away or its rights
+  change,** that isn't enough, because another processor can set the mark once more before the entry goes: swap the
+  whole entry out (`xchg`), call `forget`, and read the mark from the old one.
 - `sched_setaffinity` (203) keeps the list from here on; 75 answered for one processor.
 - Page fault, `clone`, `futex`: the word a futex compares is read once, under the lock that its
   wakers take.

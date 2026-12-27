@@ -66,10 +66,10 @@ save.
 | `system/kernel/src/sock.rs` | `full_path` refuses names that aren't text |
 | `system/kernel/src/task.rs` | `Task::robust`; `finish` calls `sys::robust_end` **before** it lets go of the memory |
 | `system/kernel/src/exec.rs` | The same before the new program's memory takes over, beside `t.clear_tid.set(0)` |
-| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `place` measures the last name |
-| `system/kernel/src/mem.rs` | `Space::collect`, for a range of one program; `written`, for all programs; `poke` sets the mark itself |
+| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `place` and `resolve` answer 36; `Drop` for `Open` lets go of a pipe's lock |
+| `system/kernel/src/mem.rs` | `Space::collect`, for a range of one program; `written`, for all programs; a helper that sets the mark on one page, for `sys::poke`, since `mem::entry` is private |
 | `system/kernel/src/save/mod.rs` | `tick` and `save` call `mem::written`; `init` sets the times last |
-| `system/userland/src/bin/winrun/base.rs`, `system/userland/src/bin/winrun/kernel.rs` | File names go through a `wstr` that refuses halves of letters |
+| `system/userland/src/bin/winrun/base.rs`, `system/userland/src/bin/winrun/kernel.rs`, `system/userland/src/bin/winrun/crt.rs` | File names go through a `wstr` and an `astr` that refuse what isn't text |
 | `system/userland/src/bin/files.rs`, `system/userland/src/bin/waits.rs` | New parts, run on Linux too, so that both answers are compared |
 | `tests/axiom.rs` | `file_calls_do_what_they_say`, `waiting_works_as_it_does_on_linux`, `what_a_program_misses_is_written_down`, `attack` |
 | `docs/ARCHITECTURE.md`, `docs/STATUS.md` | The sentence that only files which aren't kept can be shared; the gaps that are gone |
@@ -103,19 +103,21 @@ save.
   goes on as it is. `name` is used for every path and for the text of a link. It answers 84 ("illegal byte
   sequence") for what isn't UTF-8, and 36 for 4096 bytes or more, also above the megabyte where `mem::cstr`
   itself gives up with 7.
-- A part longer than 255 bytes: 36, unless that very name is there (below). Measured in `path_at`, **before** `long/..` is folded away, for every call
-  that takes a path. `rename` uses `fs::place` and never `fs::create`, so a check in `create` alone is not
-  enough.
+- A part longer than 255 bytes: 36, unless that very name is there. In three places: `path_at`, for a part that
+  `..` is about to fold away, since nobody sees it afterwards; `resolve`, which answers 2 today for any name that
+  isn't there; and `place`, for a new last name. `rename` uses `place` and never `create`, so a check in
+  `create` alone is not enough.
 - `sock::full_path` answers 84 as well. Hidden names (a first byte of 0) are bytes, not text, and stay allowed.
 - Noted once for each program in a third list beside `DECLINED` and printed with it when a script ends, never at
   once: the line would land in the middle of what a program prints.
   `[axiom] <program> used a file name that isn't text, which AXIOM can't keep yet`.
 - `winrun` turns 36 into 206. Windows names are pairs of bytes, and half a letter among them can't be written as
-  UTF-8; `wstr` puts one sign for all of them, so two names become one there too. For file names it answers 123
-  (`GetLastError`) instead.
+  UTF-8; `wstr` puts one sign for all of them, so two names become one there too. `astr` does the same for the calls that end
+  in `A` and for the C functions. For file names all three answer 123 (`GetLastError`), and C functions `EILSEQ`
+  (42 there).
 - Nothing on a save disk can break this: names there were made by the kernel. One that is too long,
-  from an older AXIOM, is put back and can be opened, renamed and deleted: `path_at` only notes that a part is too long, and
-  36 is answered where the name isn't found or would be made.
+  from an older AXIOM, is put back and can be opened, renamed and deleted: `resolve` and `place` look for
+  the name first.
 
 ### Times
 
@@ -133,8 +135,9 @@ save.
   time of the last change, as now. **`save/format.rs` doesn't change.**
 - A folder's new time is part of `save::State`, so a new file in a folder writes the folder's entry
   again. That is one entry of 512 bytes. `put_back` must not set times at once, or the next file put
-  back would make its folder new: `init` keeps a list of node and time, and sets them after `replay` and before
-  `last` is worked out. The outermost folder, `/`, isn't saved, so its time is that of the start.
+  back would make its folder new: `init` keeps a list of **folders** and their times, and sets them after `replay` and
+  before `last` is worked out. The list holds them by `Weak`: with `Rc` it would keep everything in folders that were
+  replaced, and the start could run out of memory. A file's time is set at once. The outermost folder, `/`, isn't saved, so its time is that of the start.
 
 ### Memory and the disk
 
@@ -152,7 +155,8 @@ save.
   - `Space::collect(start, end)`: for this program's writable `Back::Shared` ranges, clears bit 6 where it is set,
     calls `arch::invlpg`, and once for each file sets `mtime` and `ctime` and raises its version and
     `fs::changes()`. It touches only this `Space` and cells of the nodes, so it can run while the `Space` is
-    borrowed. Called inside whatever drops or changes pages: unmapping, also by `mmap` at a fixed place,
+    borrowed. It skips nodes without a name (`links` 0): shared memory without a file is a node too, and each write
+    to it would otherwise make `save` walk the whole tree. Called inside whatever drops or changes pages: unmapping, also by `mmap` at a fixed place,
     `mremap`, `discard`, `protect`, and `Drop` for `Space` (which covers `exec` and the end of a program).
   - `mem::written()`: `collect` for all of every program. It borrows each `Space`, so **nobody may call it while
     holding one.** Only `save::tick`, `Save::save`, `msync` and `fsync` do.
@@ -173,8 +177,10 @@ save.
   the program's: 14, asked first; no such thread: 3, asked next. True while
   there is one processor; 41 takes it over.
 - `flock` on a pipe, socket or device is a real lock on Linux (tried on 2026-12-26: 0), so it is one here: a
-  table in `sys.rs` from the thing's own address to a set of locks from `lock.rs`. `sys::shut` takes an entry out
-  when the last one who has the thing open lets go, or a new pipe at the same address would find it locked.
+  table in `sys.rs` from the thing's own address to a set of locks from `lock.rs`. `Drop` for `Open`
+  in `fs.rs`, where locks on files go too, lets go of it. Not `sys::shut`: that sees a number closed, but a program's
+  end, a `fork` and a socket's queue keep or drop files without it. A device has no address of its own; its key
+  is its kind (`Dev`).
 
 ## Stages
 

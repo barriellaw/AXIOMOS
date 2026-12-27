@@ -38,7 +38,7 @@ These are other people's programs. They run unchanged, get the same questions as
 
 | Check | How someone else repeats it | Spec |
 |---|---|---|
-| It starts on a real PC | Copy the ISO to a USB stick, start the reference PC from it, 20 times out of 20 | 37 |
+| It starts on a real PC | Write the ISO to a USB stick block for block, start the reference PC from it, 20 times out of 20 | 37 |
 | Keyboard, mouse and touchpad work | The checklist in spec 38, on the reference PC | 38 |
 | It lives on the computer's own disk | Install, take the stick out, start | 39 |
 | No file is lost | Cut the power 100 times while files are being written; every file that was reported saved is whole | 40 |

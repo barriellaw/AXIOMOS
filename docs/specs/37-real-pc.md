@@ -83,10 +83,16 @@ crashing was turned down: it could damage the files.
 
 ## Contracts
 
-- **Stick.** A protective old-style partition table, a GPT at block 1 and a copy at the end. One
-  entry of kind "EFI system partition" (`C12A7328-F81F-11D2-BA4B-00A0C93EC93B`) covering
-  `AXIOM.IMG`. The CD structures stay where they are. GPT blocks are 512 bytes, the CD's are 2048:
-  the file's length is a multiple of 2048 and the volume starts on such a boundary.
+- **Stick.** A protective old-style partition table (one entry, `0xEE`, from block 1, of the file's blocks less one), a GPT at
+  block 1 and a copy at the end of the file. 128 entries of 128 bytes; the first block a partition may have is 34. One entry, attributes 0,
+  of kind "EFI system partition" (`C12A7328-F81F-11D2-BA4B-00A0C93EC93B`) covering `AXIOM.IMG`: from its first block to its last, which is the
+  first plus the FAT32 volume's own count of sectors, less one. The volume's "hidden sectors" says where the partition starts. The CD structures
+  stay where they are. GPT blocks are 512 bytes, the CD's are 2048: the file's length is a multiple of 2048 and the volume starts on such a
+  boundary. The second copy takes 9 CD blocks, which the CD's size field counts. The disk's and the partition's numbers are derived from the
+  volume, differ from each other, and are the same for the same files: they name a build, not one stick.
+- **Writing a stick** means block for block (`dd`, or a tool's "DD mode"), which erases it. Copying the file onto a stick doesn't work. A stick
+  is larger than the file, so the second copy of the table isn't in its last block, where UEFI wants it: accepted. The first copy is used.
+  Nothing on a stick is verified before spec 52, and spec 39 moves the writer of the table into `system/partitions.rs`.
 - **Tables read:** `XSDT` (or `RSDT`), `FACP`, `APIC`, `HPET`, `MCFG`, `DMAR` (its presence only).
   Each is copied before use, its length limited to 1 MB and its sum checked. `acpi::table(name:
   &[u8; 4]) -> Option<&'static [u8]>`. A table that is wrong is treated as missing and logged
@@ -134,8 +140,10 @@ crashing was turned down: it could damage the files.
 
 ## Tests
 
-- `tests/iso.rs`: the same file as `-cdrom` and as `usb-storage`. Check both partition tables with
-  `sfdisk --verify`, or print `SKIPPED` without it.
+- `tests/iso.rs`: the same file as `-cdrom` and as `usb-storage` (`qemu-xhci`, `removable=on`, read-only, so that firmware can't mend it). The
+  firmware also reads the CD's start-up list from a stick, so a start with the CD's blocks 16 to 18 zeroed is what shows the partition table works.
+  Also one on a copy made 64 MB longer, as on a larger stick. `sfdisk --verify` and `--dump`, or `SKIPPED` without it; it exits 0 on a damaged
+  table, so what it says is read. A unit test checks both tables' sums.
 - `tests/acpi_tables.rs`: every length and offset wrong in turn; tables that point at each other.
 - New test `a_crash_leaves_its_reason`: `crash_on_purpose`, restart without a new QEMU, read the
   file.

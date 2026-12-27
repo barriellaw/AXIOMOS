@@ -504,9 +504,9 @@ impl Desk {
         v
     }
     fn menu_box(&self) -> (i32, i32, i32, i32) { let n = self.menu.as_ref().map_or(0, |m| m.len()) as i32; let h = n * 32 + 20; (8, self.h - BAR - h - 8, 250, h) }
-    fn task_x(&self, i: usize) -> (i32, i32) { let w = task_width(self.w, self.wins.len()); (116 + i as i32 * w, w - 6) }
-    /// Taskbar order stays put while windows change places on screen.
-    fn by_age(&self) -> Vec<u64> { let mut v: Vec<u64> = self.wins.iter().map(|w| w.id).collect(); v.sort(); v }
+    fn task_x(&self, i: usize) -> (i32, i32) { let w = task_width(self.w, self.by_age().len()); (116 + i as i32 * w, w - 6) }
+    /// Taskbar order stays put while windows change places on screen. A program's menus have no place there.
+    fn by_age(&self) -> Vec<u64> { let mut v: Vec<u64> = self.wins.iter().filter(|w| !w.bare).map(|w| w.id).collect(); v.sort(); v }
 
     fn click(&mut self, right: bool) {
         let (x, y) = (self.mx, self.my);

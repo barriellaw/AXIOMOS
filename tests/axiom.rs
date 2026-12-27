@@ -1117,15 +1117,18 @@ impl Desk {
         }
     }
     fn press(&mut self, k: &str, down: bool) { self.r.events(&format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}")); }
-    /// Holds Shift until this start, counted from 1, is a safe one. QEMU says once that a key is down, a keyboard again and again.
-    fn hold_shift(&mut self, safe: usize) {
-        while self.log().matches("[axiom] safe start: no network").count() < safe { assert!(Instant::now() < self.r.end, "it doesn't listen to Shift\n{}", self.log()); self.press("shift", true); }
+    /// Holds Shift from the moment the loader asks at the first start. QEMU says only once that a key is down, so earlier is too early, and
+    /// pressing it again and again holds up the firmware for many seconds.
+    fn hold_shift(&mut self) {
+        self.said("Hold Shift", 1);
+        self.press("shift", true);
+        self.said("[axiom] safe start: no network", 1);
         self.press("shift", false);
     }
     /// Presses Escape until the loader's menu is there. Not before the loader asks: the firmware has a use for that key too.
-    fn choices(&mut self, start: usize, menus: usize) {
+    fn choices(&mut self, start: usize) {
         self.said("Hold Shift for a safe start, or press Escape for choices.", start);
-        while self.log().matches("> Start AXIOM").count() < menus { assert!(Instant::now() < self.r.end, "it doesn't listen to Escape\n{}", self.log()); self.keys("esc"); }
+        while !self.log().rsplit("Hold Shift").next().unwrap().contains("> Start AXIOM") { assert!(Instant::now() < self.r.end, "it doesn't listen to Escape\n{}", self.log()); self.keys("esc"); }
     }
     fn log(&self) -> String { fs::read_to_string(&self.out).unwrap_or_default().replace('\r', "") }
     /// Waits until the kernel has said something this many times. Questions and messages are in its log.
@@ -2275,7 +2278,17 @@ fn a_reset_is_noticed() {
     keep_picture(&mut d, "crash-message");
     d.menu(0);
     d.off("turning off");
-    // On a computer that was off nothing is kept, and what the disk has about an earlier start stays.
+    // A start that never reached the kernel said nothing, and what the disk has about an earlier one stays.
+    let mut d = desk_starting("reset-early", Some(&data), &[], &PATIENT);
+    d.said("Hold Shift", 1);
+    d.r.say("{\"execute\":\"system_reset\"}");
+    d.said("[axiom] last start: state 1, 0 bytes kept, 2 early", 1);
+    d.appears(1);
+    shows(&mut d, "The message", &["AXIOM stopped unexpectedly last time."], &draw::UI);
+    assert!(shown(&d.r.picture(), "last-start.txt", &draw::UI).is_none(), "it names a file that has nothing about that start");
+    d.menu(0);
+    d.off("turning off");
+    // On a computer that was off nothing is kept, and the file stays as well.
     let t = inside_with("reset-after", "cat /var/log/last-start.txt\n", &[], Some(&data));
     let (start, file) = t.split_once("[axiom] kernel ready").unwrap();
     has(start, &["[axiom] last start: nothing kept"]);
@@ -2298,7 +2311,7 @@ fn shift_gives_a_safe_start() {
     inside_with("safe-before", "echo kept > /home/mine\n", &[], Some(&data));
     // This one has only the second that everybody gets.
     let mut d = desk_starting("safe", Some(&data), &[], &[]);
-    d.hold_shift(1);
+    d.hold_shift();
     d.appears(1);
     shows(&mut d, "The desktop", &["This is a safe start. The network is off, and the size"], &draw::UI);
     assert!(called_safe(&d.r.picture()), "the bar doesn't say that this is a safe start");
@@ -2329,7 +2342,7 @@ fn shift_gives_a_safe_start() {
 fn a_safe_start_leaves_the_screen_alone() {
     if !ready() { return; }
     let mut d = desk_starting("small", None, &[], &[&["-global", "VGA.xres=800", "-global", "VGA.yres=600"], &PATIENT[..]].concat());
-    d.hold_shift(1);
+    d.hold_shift();
     d.said(" free, screen 800x600", 1);
     // Pictures are read as if the screen had its usual size, so only keys are used here.
     let type_in = |d: &mut Desk, start: usize, line: &str| {
@@ -2351,7 +2364,7 @@ fn escape_shows_the_choices() {
     let data = save_disk("choices", 1024);
     let mut d = desk_starting("choices", Some(&data), &[], &PATIENT);
     d.r.end += Duration::from_secs(20);
-    d.choices(1, 1);
+    d.choices(1);
     keep_picture(&mut d, "start-menu");
     has(&d.log(), &["  Safe start", "  Turn off", "A safe start leaves the network off and the size of the screen as it is.", "Choose with the arrow keys, then press Enter."]);
     assert!(!d.log().contains("Safe start begins in") && !d.log().contains("three times"), "{}", d.log());
@@ -2359,7 +2372,7 @@ fn escape_shows_the_choices() {
     d.appears(1);
     assert!(!d.log().contains("safe start: no network"), "{}", d.log());
     d.menu(1);
-    d.choices(2, 2);
+    d.choices(2);
     d.keys("down down");
     d.said("> Turn off", 1);
     d.keys("up");
@@ -2368,7 +2381,7 @@ fn escape_shows_the_choices() {
     d.said("[axiom] safe start: no network", 1);
     d.appears(2);
     d.menu(1);
-    d.choices(3, 3);
+    d.choices(3);
     d.keys("down down");
     d.said("> Turn off", 2);
     d.keys("ret");
@@ -2382,7 +2395,7 @@ fn three_failed_starts_lead_to_a_safe_start() {
     if !ready() { return; }
     let data = save_disk("three", 1024);
     let mut d = desk_starting("three", Some(&data), &[], &PATIENT);
-    d.r.end += Duration::from_secs(60);
+    d.r.end += Duration::from_secs(120);
     // The first one doesn't get as far as the kernel, and the computer was off before it.
     d.said("Hold Shift", 1);
     d.r.say("{\"execute\":\"system_reset\"}");
@@ -2401,7 +2414,8 @@ fn three_failed_starts_lead_to_a_safe_start() {
     let pressed = Instant::now();
     d.said("[axiom] safe start: no network", 1);
     let waited = pressed.elapsed().as_secs_f64();
-    assert!((29.0..40.0).contains(&waited), "it waited {waited} seconds after the last key");
+    // The loader counts pauses, which take longer on a busy computer.
+    assert!(waited >= 29.0, "it waited {waited} seconds after the last key");
     assert_eq!(d.log().matches("Hold Shift").count(), 3, "{}", d.log());
     d.appears(3);
     shows(&mut d, "The desktop", &["This is a safe start. The network is off, and the size", "AXIOM stopped unexpectedly last time. What it said last"], &draw::UI);

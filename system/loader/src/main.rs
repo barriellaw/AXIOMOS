@@ -323,8 +323,8 @@ fn screen(safe: bool) -> (u64, u32, u32, u32, u32) {
     // the current mode is tiny; otherwise keep what the screen is already using.
     let info: usize = unsafe { at(mode, 8) };
     let (cw, ch, kind): (u32, u32, u32) = unsafe { (at(info, 4), at(info, 8), at(info, 12)) };
-    // A safe start keeps a small one, too, if it is of a kind that AXIOM can draw on.
-    if (cw < 1024 || ch < 700) && !(safe && kind <= 1) {
+    // A safe start keeps a small one, too, if AXIOM can draw on it and a person can use it.
+    if (cw < 1024 || ch < 700) && !(safe && kind <= 1 && cw >= 640 && ch >= 480) {
         let (mut best, mut pick) = (0u32, cur);
         for m in 0..max {
             let (mut sz, mut inf) = (0usize, 0usize);

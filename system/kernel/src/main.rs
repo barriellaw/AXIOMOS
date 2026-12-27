@@ -116,8 +116,9 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         let ((y, m, d), minute) = (clock::date(fs::unix_ns() / 1_000_000_000), fs::unix_ns() / 60_000_000_000);
         let head = format!("{how} Noted at the start after it, {y}-{m:02}-{d:02} {:02}:{:02} UTC. What it said last:\n", minute / 60 % 24, minute % 60);
         let (path, all) = ("/var/log/last-start.txt", [head.as_bytes(), text].concat());
+        // A start that ended in the loader said nothing, and the file may still hold what an earlier one said.
         // When the save disk is full nothing more is saved, so this may never be what fills it.
-        written = save::space(path).is_none_or(|(free, _)| all.len() as u64 <= free / 8) && fs::put(path, all);
+        written = !text.is_empty() && save::space(path).is_none_or(|(free, _)| all.len() as u64 <= free / 8) && fs::put(path, all);
         log!("[axiom] last start: state {end}, {} bytes kept, {early} early", text.len());
     } else { log!("[axiom] last start: nothing kept"); }
     log!("[axiom] kernel ready: {count} files, {} MB free, screen {}x{}", mem::usage().0 >> 20, b.width, b.height);

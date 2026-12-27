@@ -1,7 +1,7 @@
 # 85. 3D on Intel graphics
 
 **Status:** Not built.
-**Needs first:** 37, 42 (stage 4), 84; 52, stage 5 before anyone but its builder uses it.
+**Needs first:** 37, 42 (stage 4), 84; 52, stage 5 before anyone but its builder uses it; 43 and 90 for stage 6.
 **Needed by:** 86, 87.
 
 ## Why
@@ -60,10 +60,13 @@ Linux's `i915` files carry the MIT licence; a file that doesn't isn't opened.
 - **`ioctl`s** (`DRM_COMMAND_BASE` + number, `i915_drm.h`, MIT): `GETPARAM`, `QUERY`, `GEM_CREATE`, `GEM_CREATE_EXT`, `GEM_MMAP_OFFSET`,
   `GEM_SET_DOMAIN`, `GEM_BUSY`, `GEM_WAIT`, `GEM_MADVISE`, `GEM_SET_TILING` and `GET_TILING`, `GEM_GET_APERTURE`, `GEM_CONTEXT_CREATE_EXT`, `DESTROY`,
   `GETPARAM`, `SETPARAM`, `GEM_VM_CREATE`, `DESTROY`, `GEM_EXECBUFFER2`, `REG_READ` (the one time counter only), `GET_RESET_STATS`. `GEM_USERPTR`: 19. Others: 22.
-- **`GEM_EXECBUFFER2`:** every buffer has a place chosen by the program (`EXEC_OBJECT_PINNED`); work that wants the kernel to choose places or
+- **`GEM_EXECBUFFER2`:** every buffer has a place chosen by the program (`EXEC_OBJECT_PINNED`); `GTT_SIZE` answers 2^47, so that it chooses there; work that wants the kernel to choose places or
   to mend addresses: 22. At most 4,096 buffers and 64 fences. Places must be on a page, below 2^47, and not lie in each other: 22.
+- **Lists of extensions** (`next_extension`, in `GEM_CREATE_EXT`, `GEM_CONTEXT_CREATE_EXT`, `GEM_VM_CREATE`, `GEM_EXECBUFFER2`): at most 32 in a chain, else 7, because one may point to itself. An unknown name: 22.
+- **Without a working IOMMU (52)** the driver doesn't start and there is no `/dev/dri`, unless AXIOM was started with `card-without-iommu`. The log and the start screen then say so.
 - **Addresses:** 48 bits in four levels, pages of 4 KB; larger ones once 26's successor has them. An entry is written only by
-  `table.rs`. An empty place points to one page of zeros that can't be written.
+  `table.rs`. An empty place points to an empty page that belongs to that table alone. **One page of zeros for all would be a way to
+  pass data between programs:** read-only pages don't hold on generations 11 and 12, for which reason Linux turns them off (`gen8_ppgtt.c`).
 - **Taking a buffer out:** wait for its last fence; clear the entries; have the chip forget old addresses (its TLB, for each kind of
   engine); only then `free_now` (84) may be true. In that order, and `tests/card.rs` checks it.
 - **Work:** a round of at most 2 queued for each engine, 64 waiting for each program. The family in front (90) goes first; another family's work
@@ -98,12 +101,12 @@ code. `cargo test --test card` compares the rows with the files.
 ## Tests
 
 - `tests/card.rs`: tables under random orders; a place taken out is never readable before the forgetting; each page belongs to one
-  program or is the page of zeros.
+  program; the empty page too.
 - **There is no test in QEMU:** it has no Intel graphics. This chip could be given to QEMU (`vfio-pci`) only while this PC's own screen
   does without it; ask the owner first.
 - **By hand, on the reference PC. Not run yet.** Khronos' `vk-gl-cts` for Vulkan, the parts of 1.3; every failure compared with Linux's. A
   program that reads the whole of its own space of addresses finds nobody else's bytes.
-- `attack`: each `ioctl` as in 84; places that wrap, that overlap, on the last page; 4,097 buffers; a buffer closed while its work waits;
+- `attack`: each `ioctl` as in 84; places that wrap, that overlap, on the last page; 4,097 buffers; a chain of extensions that points to itself; a buffer closed while its work waits;
   a context of another opening.
 
 ## Open questions

@@ -246,8 +246,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 |---|---|---|---|---|
 | 83 | [Games that need no graphics card](specs/83-games-without-a-card.md) | none for stages 1 and 2; 10 for stage 3; 16, 88 for stage 4; 07; 11, 46, 56 for stage 5 | medium | **The first thing a player can try,** long before a real card works |
 | 84 | [3D for programs](specs/84-3d-for-programs.md) | 11; 42 for stage 2 on; 52 before a real card | very large | Everything with 3D stands on it. Stage 1 needs no card |
-| 85 | [3D on Intel graphics](specs/85-intel-3d.md) | 37, 42, 84; 52 | very large | The one card family there is a PC to try on |
-| 86 | [3D on AMD graphics](specs/86-amd-3d.md) | 85 | very large | What most PCs for games and handhelds have. Needs a card to be bought |
+| 85 | [3D on Intel graphics](specs/85-intel-3d.md) | 37, 42, 84; 52; 43, 90 for stage 6 | very large | The one card family there is a PC to try on |
+| 86 | [3D on AMD graphics](specs/86-amd-3d.md) | 85; 52 for stage 2 on; 42, 87 for stage 4; 43, 90 for stage 5 | very large | What most PCs for games and handhelds have. Needs a card to be bought |
 | 87 | [Frames on time](specs/87-frames.md) | 29; 42, 84 for stage 3 on; 85 for stages 5 and 6 | large | 31 ms from program to desktop today; 16.7 is the most there may be |
 | 88 | [Controllers and the mouse in games](specs/88-controllers.md) | none for stages 1 to 3; 38 for stage 4; 45 for stage 5; 51 | medium | No controller, and no game where the mouse turns the head |
 | 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 04, 07, 10, 11, 12, 26, 46; 02, 08, 40, 45, 51, 56, 84, 88, 90 for stage 3 on | very large | That is where people's games are |
@@ -453,11 +453,13 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
     passing it on; otherwise the person fetches it. `docs/specs/README.md` has the same exception.
 15. **A card may reach more than its driver's own pages, under these rules.** For every other device the rule in `AGENTS.md` stands.
     - A buffer's pages belong to the driver and are mapped into the program. The card never gets pages that a program had first.
-    - Each program has page tables of its own in the card, so it reaches its own buffers only.
+    - Each program has page tables of its own in the card, so it reaches its own buffers only. On QEMU's card, which has none, a context of its own does that (84).
     - A page goes back only when no program has it, the last work that names it is done, and the card has said it forgot the
       address (84, `free_now`). If a card can't say so any more, the pages are lost until the next start, on purpose.
-    - Nothing is believed that is read from memory a program or the card can write.
-    - A card that hangs is reset, with the programs beside it going on. It never stops AXIOM.
+    - Nothing is believed that is read from memory a program or the card can write. One exception: the number of the last finished work, in a page no
+      program can reach, and only when it goes forward and not past the last one given out.
+    - A card that hangs is reset, with the programs beside it going on. It never stops AXIOM. On QEMU's card a reset ends all 3D work, and the
+      desktop goes on.
 16. **AXIOM doesn't get round protection against cheating, and doesn't pretend to be another system for it.** Where a maker allows Proton, its Linux part runs
     like any program. Where it doesn't, AXIOM says so by name and date (94), before somebody switches if it can. No one's kernel part is
     ever loaded.

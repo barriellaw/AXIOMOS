@@ -41,7 +41,7 @@ in the terminal is AXIOM's own and asks `/axiom/sign-in`.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/task.rs` | `Proc` gets real, effective and saved user and group, and groups |
+| `system/kernel/src/task.rs` | `Proc` gets real, effective and saved user and group, and groups, which `getgroups` (115) then tells |
 | `system/kernel/src/fs.rs` | One function, `may(node, who, what)`, asked by `resolve`, `create` and everything that changes a name |
 | `system/kernel/src/sys.rs` | 102, 104 to 108, 113 to 120 and 90 to 95 become real; `kill`, `ptrace` and `/proc/N` check; `0xA014` `ACCOUNT` |
 | `system/kernel/src/sock.rs` | Rights on a socket's name; who is at the other end (`SO_PEERCRED`) tells the truth |

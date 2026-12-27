@@ -76,7 +76,7 @@ small files, and the result can be checked: same bytes as on Linux (62).
     up at `mmap`.
   - **Deleted:** a character device 0:0 of that name in U. A folder deleted and made again has the
     attribute `trusted.overlay.opaque` = `y`. Both are kept by 40 like any file.
-  - Renaming a folder that is also in A or B answers 18 (another disk), as Linux does unless told
+  - Renaming a folder that is also in A or B (not in an assistant's layer: 79) answers 18 (another disk), as Linux does unless told
     otherwise; `mv` then copies.
   - A full U answers 28. U or W inside another layer: 22.
 - Speed, measured against the same reference PC running Linux: starting 1000 programs at most 2

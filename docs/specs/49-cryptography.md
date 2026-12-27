@@ -58,6 +58,7 @@ one, and never take one that isn't in the table.
 | 47, Debian | Nothing here: the first image is checked by a SHA-256 sum in our recipe, then `apt` checks its own | Covered |
 | 52, chip | HMAC and SHA-256; P-256 for a protected talk with the chip | The last not chosen yet |
 | 54, SFTP | X25519, Ed25519, AES-GCM, SHA-2 are here; RSA for older servers | RSA not chosen: such servers are refused at first |
+| 76, stage 4 (sign-in to a company's Wi-Fi by name and password) | MD4 and DES: old and weak, wanted by MS-CHAPv2. Only inside the TLS tunnel, and by nothing else | Not chosen yet |
 | 54, S3 | HMAC-SHA256, `rustls` | Covered |
 | 60, Windows shares | AES-CMAC, AES-GCM, SHA-512; signing in also needs MD4 and MD5 | Not chosen yet. The last two are broken and used for nothing else |
 | 61, WireGuard | X25519, ChaCha20-Poly1305 are here; BLAKE2s | `BLAKE2s` not chosen yet |

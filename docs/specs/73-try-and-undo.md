@@ -81,7 +81,7 @@ press yes, and a program that is refused behaves differently from one that isn't
   9 to every member, found by number and not by family.
 - **The layer** is `/.tries/<number>/`: `up/` (47's upper folder), `work/`, and `page`, a text file
   that `/axiom/try` writes every 10 seconds and at the end from ops 2 and 3. Only that person's
-  `/axiom/try` can open the folder. It lies in the set of files `tries` (40), which snapshots leave
+  `/axiom/try`, and `/axiom/assist` for tries with flag 4, can open the folder. It lies in the set of files `tries` (40), which snapshots leave
   out, so that throwing away gives the space back, and is encrypted with the person's key (52).
   After power-off a try isn't running, but its page is still there. Unanswered for 7 days: the
   daily service throws it away, with a notice the day before. Not for an assistant's (79): that is someone's
@@ -150,7 +150,8 @@ in 0.
 - Op 0: a limit of 0 is this spec's own; more than half of memory, 20 GB or 512 programs: 22. `door`: -1, or the
   number of a listening socket on `127.0.0.1` that the caller has open. Then connecting to `127.0.0.1`, port 8118,
   inside the try reaches that socket, **and nothing else outside is ever reached.** The number itself is
-  closed on entering.
+  closed on entering. From then on the kernel lets **only programs in that try** connect to that socket: anyone
+  else on this computer gets 111, or they could use the addresses allowed there.
 - Kinds of path: 1 given (readable, writes go to the layer), 2 a folder to work in (the same, and at most four;
   only with flag 4), 3 hidden (as if it weren't there).
 - Kinds of change: 1 new file, 2 new folder, 3 changed, 4 deleted, 5 renamed (the new name; the old

@@ -48,14 +48,14 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 - By outside programs, on every test run: a server and a client in perl, and `socat`.
 - Ran once by hand: `dbus-daemon`, answering `dbus-send`, and `node` as above.
 - Did not work: SQLite with a write-ahead log (`journal_mode=wal`) for a database in `/home`. It says "disk I/O error", because
-  a file that is kept can't be shared for writing (below).
+  a file that is kept can't be shared for writing (below). Spec 75, stage 6.
 - Limits, sockets: everybody may connect to everybody. The names of sockets and named pipes are gone
   after turning off. Some ways of passing sockets through sockets that Linux allows are refused with
   error 109: a socket that already has sockets waiting in it, a socket to itself, and a socket to one
   that is itself on its way. At most 1024 open files can be on their way in all of AXIOM.
 - Limits, memory: a file that is kept between starts, such as one in `/home`, can't be shared for writing
   (error 19). A shared file moved there from `/tmp` is saved, but what programs write to it through memory
-  afterwards may not be. A page a program already uses stays readable after its file gets shorter; Linux
+  afterwards may not be (both: spec 75, stage 6). A page a program already uses stays readable after its file gets shorter; Linux
   would stop the program.
 
 **The Internet**

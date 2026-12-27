@@ -62,6 +62,12 @@ given to anyone else, every processor that may remember it is told and has answe
   order.
 - **`forget`:** the sender waits until all have answered. A processor waiting for the kernel lock
   answers while it waits, or two will wait for each other for ever.
+- **Files changed through memory** (75, stage 6): `mem::written` and `Space::collect` take a mark off a page, so they
+  call `forget` for it before they return; a processor that still holds the old entry would write without setting
+  the mark again, and the change would never be saved. A program can also write while its file is being saved:
+  take the marks off **before** reading the pages, so that a later write marks them anew and the next save
+  has it.
+- `sched_setaffinity` (203) keeps the list from here on; 75 answered for one processor.
 - Page fault, `clone`, `futex`: the word a futex compares is read once, under the lock that its
   wakers take.
 - `Space` counts the processors using it; its last page table is freed only at zero.

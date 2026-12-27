@@ -84,7 +84,9 @@ program can draw.
 `assist [--in FOLDER] [--also FILE] [--to NAME[,NAME]] [--for 2h] [--direct] PROGRAM...` in the terminal. In
 Files, right button on a folder: `Let an assistant work here`. **A program whose recipe says
 `assistant = true` is always started this way,** by the kernel in `exec`, and so also from bash, from a script
-or by its full path; not when `/axiom/assist` itself starts it.
+or by its full path. Not when the caller is `/axiom/assist`, nor when it is in a try already:
+assistants start themselves again, and stay in the limits they are in. What `--none` starts carries a mark, passed
+on to its children, that says so too.
 
 ```
 Claude Code will work in  ~/projects/klok  for up to 2 hours.
@@ -131,7 +133,7 @@ tools, a hook. `TRY` op 0 gives that; there is no list of commands to keep up to
 ### Addresses by name
 
 - `/axiom/assist` opens a listening socket on `127.0.0.1`, hands it to op 0 as `door`, and `names.rs` answers
-  there. Inside, `http_proxy` and `https_proxy` are `http://127.0.0.1:8118`. All else has no network.
+  there. Only programs in this try can connect to it (73). Inside, `http_proxy` and `https_proxy` are `http://127.0.0.1:8118`. All else has no network.
 - It knows `CONNECT` to port 443 and plain requests to port 80. Another port only when the list says
   `name:port`.
 - **In this order:** the name is made small and its last dot taken off; a number instead of a name is refused; the
@@ -278,7 +280,7 @@ ask for those), **not its conversation and not its files.**
 ## Tests
 
 - `an_assistant_stays_in_its_folder`: a program made to be misled: it reads for a hundred names of keys after 20,000
-  other wishes, writes a hook, a service, `.bashrc` in the real home, connects to an address, to a name that isn't
+  other wishes, writes a hook, a service, `.bashrc` in the real home, starts itself again, connects to an address, to a name that isn't
   allowed, to `127.0.0.1`, to a name that leads there. Outside the layer nothing is changed; the keys are on
   the page.
 - `nothing_waits_for_the_next_task`: it writes a line into its own settings; thrown away, the next task in this and in
@@ -293,7 +295,7 @@ ask for those), **not its conversation and not its files.**
 - `tests/assist.rs`: `names.rs` with names in capitals, a dot at the end, numbers written as names, port 22,
   a first TLS message in many pieces, with another name, with none.
 - `attack`: op 0 with a folder of someone else's, with a link that leads out, with `..`, with five folders, with a
-  `door` that isn't a listening socket or isn't the caller's; ops 8 and 9 from inside; a window that draws a
+  `door` that isn't a listening socket or isn't the caller's; another program connecting to the door; ops 8 and 9 from inside; a window that draws a
   frame like AXIOM's.
 
 ## Open questions

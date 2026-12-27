@@ -23,7 +23,7 @@ nothing else. Without it AXIOM starts on a real PC and can't be used.
 - Network adapters: 44. Cameras and headsets: 45. Phones and what a person sees when a stick is
   plugged in: 60.
 - Programs driving USB devices themselves (`/dev/bus/usb`). Spec 51 has a name for it (`usb`);
-  nothing needs it yet.
+  77 builds it, for readers of fingers and cards.
 
 ## Design
 

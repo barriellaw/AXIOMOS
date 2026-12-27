@@ -167,6 +167,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 
 **Git**
 
+- To build a stage of a spec, follow "From a stage to a commit" in `docs/specs/README.md`: a branch and a worktree of
+  its own, then merged into `dev`. `cargo test --test docs what_to_build_next -- --ignored --nocapture` says what can be started.
 - Work on `dev`. `testing` is the review branch. Do not push to `main` unless the owner says
   the work is production-ready.
 - `builds/` is public once pushed and adds about 6 MB per build for good. Run `save-build.sh` only when

@@ -1,6 +1,6 @@
 //! Keyboard, mouse and what programs copy from each other, for the X11 server. The desktop says little: which of its
 //! windows a key or a click went to, never where that window is or which one has the keyboard. The rest is worked out here.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::{proto::*, tree::*};
 
 /// Who gets what the mouse or the keyboard does until they let go of it. Each program can only take what is its own.
@@ -24,6 +24,8 @@ pub struct Input {
     selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
 }
 impl Input {
+    /// The window with a frame that is in front, or 0.
+    pub fn front(&self) -> u32 { self.active }
     pub fn lent(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window) }
     pub fn lent_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window && l.names.contains(&(name, true))) }
     pub fn watch(&mut self, to: u32, window: u32, on: bool) { for l in &mut self.lent { if l.to == to && l.window == window { l.watch = on; } } }
@@ -44,6 +46,7 @@ impl Input {
         self.selections.retain(|_, s| s.who != who);
         self.lent.retain(|l| l.to != who && l.by != who && left.contains(&l.window));
         if !left.contains(&self.top) { (self.top, self.buttons) = (0, 0); }
+        if !left.contains(&self.active) { self.mods = 0; }
         for w in [&mut self.active, &mut self.focus, &mut self.over] { if !left.contains(w) { *w = 0; } }
     }
 }
@@ -85,7 +88,8 @@ impl<D: Desktop> Server<D> {
         let Some(top) = self.window(ROOT).and_then(|r| r.kids.iter().copied().find(|k| self.window(*k).and_then(|w| w.top.as_ref()).is_some_and(|t| t.desk == win as u64))) else { return };
         let who = self.owner(top);
         let menu = self.window(top).is_some_and(|w| w.menu);
-        if matches!(kind, 1 | 3) && !menu && self.input.active != top { self.focus_on(top); }
+        // A click also gives the keyboard back to a window that had let go of it.
+        if matches!(kind, 1 | 3) && !menu && (self.input.active != top || kind == 3 && self.input.focus == 0) { self.focus_on(top); }
         match kind {
             1 | 6 => self.key(who, kind == 1, a, b as u8, c),
             2 | 3 | 4 | 8 => {
@@ -192,7 +196,10 @@ impl<D: Desktop> Server<D> {
     fn moved(&mut self, who: u32, top: u32, at: (i32, i32)) {
         let size = |s: &Self, t: u32| { let o = s.on_screen(t); s.window(t).is_some_and(|w| at.0 >= o.0 && at.1 >= o.1 && at.0 < o.0 + w.w && at.1 < o.1 + w.h) };
         // Beside this window there may be another one of the same program: under a menu, or while a button is held.
-        let hit = if size(self, top) { top } else { self.window(ROOT).and_then(|r| r.kids.iter().rev().copied().find(|k| self.owner(*k) == who && self.window(*k).is_some_and(|w| w.mapped && w.top.is_some()) && size(self, *k))).unwrap_or(0) };
+        // While a button is held, the desktop tells the window it was pressed in, also when the pointer is on a menu of that window.
+        let base = self.framed(who, top);
+        let menu = self.window(ROOT).map(|r| r.kids.clone()).unwrap_or_default().into_iter().filter(|k| *k != top && size(self, *k)).filter_map(|k| { let t = self.window(k)?.top.as_ref()?; (t.of.is_some() && t.of == base).then_some((t.desk, k)) }).max();
+        let hit = if let Some((_, m)) = menu.filter(|m| self.window(top).and_then(|w| w.top.as_ref()).is_none_or(|t| t.of.is_none() || t.desk < m.0 || !size(self, top))) { m } else if size(self, top) { top } else { self.window(ROOT).and_then(|r| r.kids.iter().rev().copied().find(|k| self.owner(*k) == who && self.window(*k).is_some_and(|w| w.mapped && w.top.is_some()) && size(self, *k))).unwrap_or(0) };
         let over = if hit == 0 { 0 } else { self.innermost(hit, at) };
         let still = self.input.at == at && self.input.top == top;
         (self.input.top, self.input.at) = (top, at);
@@ -211,13 +218,22 @@ impl<D: Desktop> Server<D> {
     }
     fn crossed(&mut self, from: u32, to: u32, mode: u8) {
         let (at, state, now) = (self.input.at, self.state(), self.now);
-        for (enters, id, how) in self.crossing(from, to) {
+        let list = self.crossing(from, to);
+        if list.is_empty() { return; }
+        // Where each of them is, and whether the keyboard is in it or around it, from the outermost inwards.
+        let mut places = HashMap::new();
+        for id in [from, to] {
+            let (mut line, mut id) = (vec![], id);
+            while id > ROOT && let Some(w) = self.window(id) { line.push((id, w.x + w.border, w.y + w.border)); id = w.parent; }
+            let (mut o, mut focus) = ((0, 0), false);
+            for (id, x, y) in line.into_iter().rev() { o = (o.0 + x, o.1 + y); focus |= id == self.input.focus; places.insert(id, (o, focus)); }
+        }
+        for (enters, id, how) in list {
             let who = self.owner(id);
             let g = self.client(who).and_then(|c| c.grab.clone());
             let mask = match g { Some(g) if mode == 0 && !g.shared => if g.window == id { g.mask } else { 0 }, _ => self.mask(who, id) };
             if mask >> if enters { 4 } else { 5 } & 1 == 0 { continue; }
-            let o = self.on_screen(id);
-            let focus = self.input.focus != 0 && self.within(id, self.input.focus);
+            let (o, focus) = places.get(&id).copied().unwrap_or_default();
             self.tell(who, event(if enters { 7 } else { 8 }, how, W::default().w(now).w(ROOT).w(id).w(0).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(mode).u8(2 | focus as u8)));
         }
     }
@@ -293,10 +309,11 @@ impl<D: Desktop> Server<D> {
             if !seen(self, w) && let Some(c) = self.client(who) { *pick(c) = None; }
         }
         if self.within(self.input.top, id) { (self.input.top, self.input.buttons) = (0, 0); }
-        if self.within(self.input.active, id) { self.input.active = 0; }
-        let next = |s: &Self, w: u32| { let mut w = w; while w != 0 && w != ROOT && !seen(s, w) { w = s.window(w).map_or(0, |w| w.parent); } if w == ROOT { 0 } else { w } };
+        if self.within(self.input.active, id) { (self.input.active, self.input.mods) = (0, 0); }
+        // The nearest one around it that is still shown.
+        let next = |s: &Self, w: u32| { let mut line = vec![]; let mut w = w; while w > ROOT && let Some(v) = s.window(w) { line.push((w, v.mapped)); w = v.parent; } line.iter().rev().take_while(|l| l.1).last().map_or(0, |l| l.0) };
         if self.within(self.input.over, id) { let to = next(self, id); self.cross(to, 0); }
-        if self.within(self.input.focus, id) { let to = if self.input.back == 2 { next(self, id) } else { 0 }; self.focus_to(to, self.input.back); }
+        if self.within(self.input.focus, id) { let to = match self.input.back { 2 => next(self, id), 1 => self.input.active, _ => 0 }; self.focus_to(to, self.input.back); }
     }
     /// A window is about to be gone for good.
     pub fn lost(&mut self, id: u32) {
@@ -444,7 +461,8 @@ impl<D: Desktop> Server<D> {
                 if id > 1 { self.mine(who, id)?; if id != ROOT && !self.place(id).is_some_and(|p| p.3) { return Err((MATCH, id)); } }
                 // Only the program in front has the keyboard to give.
                 if self.input.active != 0 && self.owner(self.input.active) != who || later(time, now) || later(self.input.focus_time, time) { return Ok(()); }
-                self.focus_to(if id <= 1 || id == ROOT { 0 } else { id }, d);
+                // Where the pointer is, and everywhere, both mean the window in front: only that has the keyboard here.
+                self.focus_to(if id == 1 || id == ROOT { self.input.active } else { id }, d);
                 Ok(())
             }
             43 => { let own = self.input.focus != 0 && self.owner(self.input.focus) == who; let (f, b) = if own { (self.input.focus, self.input.back) } else { (1, 0) }; self.answer(who, reply(b, W::default().w(f))) }

@@ -1,7 +1,7 @@
 //! The X11 server's core: programs and what they own, windows inside windows, names and properties, and the table of
 //! requests. It knows no sockets and no AXIOM: `Desktop` is all it asks for, so tests can run it anywhere. A program never
 //! gets at another's windows, pictures or keys.
-use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, rc::Rc};
+use std::{cell::Cell, collections::{BTreeMap, HashMap, HashSet, VecDeque}, rc::Rc};
 use crate::{draw::*, input::*, proto::*};
 
 /// What the desktop does for windows without a parent. `menu` is the window it belongs to and the place in it.
@@ -30,6 +30,8 @@ const FULL: usize = 1 << 20;
 const HELD: usize = 128 << 20;
 /// How many pixels are drawn for a program before others get their turn.
 const TURN: u64 = 1 << 25;
+/// What looking up a window costs, counted in pixels.
+const STEP: u64 = 16;
 
 // What windows can be told about, as bits of their masks.
 pub const ON_STRUCTURE: u32 = 1 << 17;
@@ -45,7 +47,7 @@ pub struct Prop { pub kind: u32, pub format: u8, pub data: Vec<u8>, /** Who wrot
 /// A name with a number. `used` has a bit for each program that knows it; without any it goes, unless it is the server's own.
 struct Atom { name: Rc<str>, used: u64, own: bool }
 /// A window the desktop shows: its pixels and which window each of them belongs to.
-pub struct Top { pub desk: u64, face: Picture, owner: Vec<u32>, _cost: Charge, dirty: bool, stale: bool }
+pub struct Top { pub desk: u64, /** For a menu, the window with a frame it belongs to. */ pub of: Option<u32>, face: Picture, owner: Vec<u32>, _cost: Charge, dirty: bool, stale: bool }
 pub struct Window {
     pub parent: u32, /** From the lowest to the topmost. */ pub kids: Vec<u32>, pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub border: i32, pub only_input: bool, pub mapped: bool, pub menu: bool,
     back: Fill, edge: Fill, gravity: u8, bit_gravity: u8, pub mask: u32, pub stops: u32, pub props: BTreeMap<u32, Prop>, pub top: Option<Top>,
@@ -61,7 +63,7 @@ pub struct Client {
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
-    pictures: Meter, texts: Meter, pub now: u32, pub input: Input, work: u64, placed: i32, dropped: Vec<u32>,
+    pictures: Meter, texts: Meter, pub now: u32, pub input: Input, work: u64, /** Windows looked at since the work was last counted. */ steps: Cell<u64>, placed: i32, dropped: Vec<u32>,
     /// What to tell whoever runs the server, each once.
     pub log: Vec<String>, said: HashSet<String>,
 }
@@ -73,6 +75,7 @@ const ATOM_ATOM: u32 = 4;
 const ATOM_WINDOW: u32 = 33;
 pub const WM_HINTS: u32 = 35;
 const WM_NAME: u32 = 39;
+const WM_TRANSIENT_FOR: u32 = 68;
 /// The font's full name.
 const FONT_FULL: &str = "-axiom-fixed-medium-r-normal--18-180-72-72-c-90-iso8859-1";
 
@@ -91,7 +94,7 @@ impl<D: Desktop> Server<D> {
         let none = Window { parent: 0, kids: vec![], x: 0, y: 0, w: screen.0 as i32, h: screen.1 as i32, border: 0, only_input: false, mapped: true, menu: false, back: Fill::None, edge: Fill::None, gravity: 1, bit_gravity: 0, mask: 0, stops: 0, props: BTreeMap::new(), top: None };
         let mut s = Server {
             desk, screen, font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], free: VecDeque::new(), numbers: HashMap::new(),
-            pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), work: 0, placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
+            pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), work: 0, steps: Cell::new(0), placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
         };
         s.things.insert(ROOT, Thing { owner: !0, what: What::Window(Box::new(none)) });
         s.things.insert(COLOURS, Thing { owner: !0, what: What::Colours });
@@ -147,9 +150,9 @@ impl<D: Desktop> Server<D> {
             let whole = &input[at..at + if n == 0 { 4 } else { n }];
             at += whole.len();
             let (op, d) = (whole[0], whole[1]);
-            self.work = 0;
+            (self.work, _) = (0, self.steps.take());
             let r = match whole.get(body..) { Some(b) if n >= body => self.request(who, op, d, R(b)), _ => Err((LENGTH, 0)) };
-            spent += self.work + 1000;
+            spent += self.work + self.steps.take() * STEP + 1000;
             match r {
                 Ok(()) => {}
                 Err(TIRED) => { self.say(format!("a program asked for more drawing at once than there is time for (request {op}) and was let go")); alive = false; break; }
@@ -230,7 +233,7 @@ impl<D: Desktop> Server<D> {
     pub fn mask(&mut self, who: u32, id: u32) -> u32 { if id == ROOT { self.client(who).map_or(0, |c| c.root_mask) } else { self.window(id).map_or(0, |w| w.mask) } }
 
     // ---- finding things ----
-    pub fn window(&self, id: u32) -> Option<&Window> { match self.things.get(&id) { Some(Thing { what: What::Window(w), .. }) => Some(w), _ => None } }
+    pub fn window(&self, id: u32) -> Option<&Window> { self.steps.set(self.steps.get() + 1); match self.things.get(&id) { Some(Thing { what: What::Window(w), .. }) => Some(w), _ => None } }
     pub fn window_mut(&mut self, id: u32) -> Option<&mut Window> { match self.things.get_mut(&id) { Some(Thing { what: What::Window(w), .. }) => Some(w), _ => None } }
     pub fn owner(&self, id: u32) -> u32 { self.things.get(&id).map_or(!0, |t| t.owner) }
     /// A window this program may ask about: its own or the root.
@@ -376,7 +379,12 @@ impl<D: Desktop> Server<D> {
             }
         }
         // How each window's bare pixels look.
-        let looks: HashMap<u32, (Fill, i32, i32)> = list.iter().map(|(id, _, x, y)| (*id, self.look(*id, *x, *y))).collect();
+        // The lowest first, because one that takes its parent's look finds it there already.
+        let mut looks: HashMap<u32, (Fill, i32, i32)> = HashMap::new();
+        for (id, _, x, y) in list.iter().rev() {
+            let up = self.window(*id).filter(|w| matches!(w.back, Fill::Parent)).and_then(|w| looks.get(&w.parent)).cloned();
+            looks.insert(*id, up.unwrap_or_else(|| self.look(*id, *x, *y)));
+        }
         let Some(t) = self.window_mut(top).and_then(|w| w.top.as_mut()) else { return Ok(()) };
         let mut seen: HashMap<u32, Rect> = HashMap::new();
         for y in 0..th {
@@ -464,19 +472,28 @@ impl<D: Desktop> Server<D> {
     }
 
     // ---- showing and hiding ----
-    /// The newest ordinary window of a program that the desktop shows: menus belong to it.
-    pub fn newest(&self, who: u32) -> Option<u32> { self.window(ROOT)?.kids.iter().rev().copied().find(|k| self.owner(*k) == who && self.window(*k).is_some_and(|w| w.top.is_some() && !w.menu)) }
+    /// The window with a frame that a window without a parent is, or belongs to.
+    pub fn framed(&self, who: u32, id: u32) -> Option<u32> { let t = self.window(id).filter(|_| self.owner(id) == who)?.top.as_ref()?; Some(t.of.unwrap_or(id)) }
+    /// The one a menu belongs to: which it says itself, or else the one in front, or else the newest.
+    fn belongs(&self, who: u32, id: u32) -> Option<u32> {
+        let says = self.window(id)?.props.get(&WM_TRANSIENT_FOR).and_then(|p| p.data.first_chunk::<4>()).and_then(|b| self.place(u32::from_le_bytes(*b)));
+        says.and_then(|p| self.framed(who, p.0)).or_else(|| self.framed(who, self.input.front())).or_else(|| self.newest(who))
+    }
+    /// The newest ordinary window of a program that the desktop shows.
+    fn newest(&self, who: u32) -> Option<u32> { self.window(ROOT)?.kids.iter().rev().copied().find(|k| self.owner(*k) == who && self.window(*k).is_some_and(|w| w.top.is_some() && !w.menu)) }
     /// Makes the desktop's window for one without a parent.
     fn open(&mut self, who: u32, id: u32) -> Res {
         let Some(w) = self.window(id) else { return Ok(()) };
         let (ww, wh, menu, at) = (w.w, w.h, w.menu, (w.x + w.border, w.y + w.border));
         let m = self.client(who).ok_or((ALLOC, id))?.pictures.clone();
+        self.work += ww as u64 * wh as u64 * 4;
         let face = Picture::new(&m, ww, wh, 24)?;
         let (cost, owner) = (m.take(face.px.len() * 4)?, room(face.px.len(), 0u32)?);
-        let of = if menu { self.newest(who).and_then(|o| { let (x, y) = self.on_screen(o); Some((self.window(o)?.top.as_ref()?.desk, at.0 - x, at.1 - y)) }) } else { None };
+        let of = if menu { self.belongs(who, id) } else { None };
+        let place = of.and_then(|o| { let (x, y) = self.on_screen(o); Some((self.window(o)?.top.as_ref()?.desk, at.0 - x, at.1 - y)) });
         let title = self.title(id);
-        let desk = self.desk.create(&title, ww as u16, wh as u16, of).ok_or((ALLOC, id))?;
-        if let Some(w) = self.window_mut(id) { w.top = Some(Top { desk, face, owner, _cost: cost, dirty: true, stale: true }); }
+        let desk = self.desk.create(&title, ww as u16, wh as u16, place).ok_or((ALLOC, id))?;
+        if let Some(w) = self.window_mut(id) { w.top = Some(Top { desk, of, face, owner, _cost: cost, dirty: true, stale: true }); }
         Ok(())
     }
     fn shut(&mut self, id: u32) { if let Some(t) = self.window_mut(id).and_then(|w| w.top.take()) { self.desk.close(t.desk); } }
@@ -560,10 +577,11 @@ impl<D: Desktop> Server<D> {
                 let moved = menu && (new.0, new.1) != (old.0, old.1);
                 if sized && !moved {
                     let m = self.client(who).ok_or((ALLOC, id))?.pictures.clone();
+                    self.work += new.2 as u64 * new.3 as u64 * 4;
                     let face = Picture::new(&m, new.2, new.3, 24)?;
                     let (cost, owner) = (m.take(face.px.len() * 4)?, room(face.px.len(), 0u32)?);
                     if !self.desk.size(desk, new.2 as u16, new.3 as u16) { return Err((ALLOC, id)); }
-                    if let Some(w) = self.window_mut(id) { w.top = Some(Top { desk, face, owner, _cost: cost, dirty: true, stale: true }); }
+                    if let Some(w) = self.window_mut(id) { let of = w.top.as_ref().and_then(|t| t.of); w.top = Some(Top { desk, of, face, owner, _cost: cost, dirty: true, stale: true }); }
                 }
                 let w = self.own(who, id)?;
                 (w.x, w.y, w.w, w.h, w.border) = new;
@@ -585,7 +603,8 @@ impl<D: Desktop> Server<D> {
             let Some(w) = self.window_mut(k) else { continue };
             let g = w.gravity as i32;
             if !(2..=9).contains(&g) { continue; }
-            (w.x, w.y) = (w.x + (g - 1) % 3 * dw / 2, w.y + (g - 1) / 3 * dh / 2);
+            let near = |v: i32| v.clamp(i16::MIN as i32, i16::MAX as i32); // as far as a program itself could put it
+            (w.x, w.y) = (near(w.x + (g - 1) % 3 * dw / 2), near(w.y + (g - 1) / 3 * dh / 2));
             let (x, y) = (w.x, w.y);
             self.notify(k, |on| event(24, 0, W::default().w(on).w(k).h(x).h(y)));
         }
@@ -817,6 +836,7 @@ impl<D: Desktop> Server<D> {
                 if w.max(h) > LARGEST { return Err((ALLOC, id)); }
                 let m = self.client(who).ok_or((ALLOC, id))?.pictures.clone();
                 self.add(who, id, What::Font)?;
+                self.work += w as u64 * h as u64;
                 match Picture::new(&m, w, h, d) {
                     Ok(p) => { if let Some(t) = self.things.get_mut(&id) { t.what = What::Picture(Rc::new(p.into())); } Ok(()) }
                     Err(e) => self.remove(who, id, PIXMAP, |_| true).and(Err((e.0, id))),
@@ -998,18 +1018,19 @@ impl<D: Desktop> Server<D> {
                 let mut r = r;
                 let (mut x, y) = (r.i()?, r.i()?);
                 let f = self.font.clone();
-                let mut parts = vec![];
                 // Each piece says how long it is and how far to move first. 255 means another font, and there is only one.
-                while r.0.len() > 1 {
-                    let n = r.u8()? as usize;
-                    if n == 255 { r.take(4.min(r.0.len()))?; continue; }
-                    x += r.u8()? as i8 as i32;
-                    let s = letters(r.take(n * if op == 75 { 2 } else { 1 })?, op == 75);
-                    let w = s.len() as i32 * f.w;
-                    parts.push((x, s));
-                    x += w;
-                }
-                self.draw(who, id, &g, |t| { for (x, s) in parts { t.text(&f, &g, x, y, &s, false)?; } Ok(()) })
+                self.draw(who, id, &g, |t| {
+                    while r.0.len() > 1 {
+                        t.costs(16)?;
+                        let n = r.u8()? as usize;
+                        if n == 255 { r.take(4.min(r.0.len()))?; continue; }
+                        x = step((x, 0), r.u8()? as i8 as i32, 0).0;
+                        let s = letters(r.take(n * if op == 75 { 2 } else { 1 })?, op == 75);
+                        t.text(&f, &g, x, y, &s, false)?;
+                        x = step((x, 0), s.len() as i32 * f.w, 0).0;
+                    }
+                    Ok(())
+                })
             }
             _ => { let mut r = r; let (x, y) = (r.i()?, r.i()?); let s = letters(r.take(d as usize * if op == 77 { 2 } else { 1 })?, op == 77); let f = self.font.clone(); self.draw(who, id, &g, |t| t.text(&f, &g, x, y, &s, true)) }
         }

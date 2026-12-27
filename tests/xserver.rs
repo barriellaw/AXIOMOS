@@ -461,6 +461,32 @@ fn menus_belong_to_the_newest_window() {
     assert_eq!(s.desk.wins.len(), 3);
 }
 #[test]
+fn menus_belong_to_the_window_they_were_opened_from() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let mut o = P::new(&mut s);
+    let [a, b] = [[400, 300], [200, 100]].map(|[w, h]| { let id = p.window(&mut s, ROOT, [0, 0, w, h], EVENTS, &[CLICKS]); p.map(&mut s, id); id });
+    let mut open = |s: &mut S, from: u32, transient: Option<u32>| {
+        let r = p.ask(s, q(40, 0).w(from).w(ROOT).i(10).i(20));
+        let m = p.window(s, ROOT, [i16at(&r, 12), i16at(&r, 14), 50, 60], OVERRIDE | EVENTS, &[1, CLICKS]);
+        if let Some(t) = transient { p.set(s, 0, m, 68, 33, 32, &t.to_le_bytes()); }
+        p.map(s, m);
+        (m, s.desk.wins.values().last().unwrap().menu)
+    };
+    // The newest is in front, until the person clicks the other.
+    assert_eq!(open(&mut s, b, None).1, Some((2, 10, 20)));
+    happens(&mut s, 1, 3, &[10, 20, 2, 0]);
+    happens(&mut s, 1, 4, &[10, 20, 2]);
+    let (m, of) = open(&mut s, a, None);
+    assert_eq!(of, Some((1, 10, 20)));
+    // A menu of a menu, and one that says itself where it belongs.
+    assert_eq!(open(&mut s, a, Some(m)).1, Some((1, 10, 20)));
+    assert_eq!(open(&mut s, b, Some(b)).1, Some((2, 10, 20)));
+    // Not to a window of somebody else, or to none.
+    let ow = shown(&mut s, &mut o, 0);
+    for t in [ow, 0, ROOT, 12345] { assert_eq!(open(&mut s, b, Some(t)).1, Some((2, 10, 20))); }
+}
+#[test]
 fn programs_cannot_touch_each_other() {
     let mut s = server();
     let (mut a, mut b) = (P::new(&mut s), P::new(&mut s));
@@ -582,6 +608,39 @@ fn keys_go_where_the_keyboard_is() {
     assert_eq!((focus(&mut s, &p), p.error(&mut s, q(42, 2).w(kid).w(0))), (w, 8));
 }
 #[test]
+fn a_click_brings_the_keyboard_back() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    let kid = p.window(&mut s, w, [0, 0, 20, 20], EVENTS, &[KEYS]);
+    let types = |s: &mut S| { p.hear(s); happens(s, 1, 1, &[30, 97, 0]); happens(s, 1, 6, &[30, 97, 0]); p.hear(s).iter().filter(|e| e[0] == 2).map(|e| u32at(e, 12)).collect::<Vec<_>>() };
+    // The one with the keyboard goes, and it is to follow the pointer: that is the window in front.
+    p.map(&mut s, kid);
+    p.fine(&mut s, q(42, 1).w(kid).w(0));
+    assert_eq!(types(&mut s), [kid]);
+    p.fine(&mut s, q(10, 0).w(kid));
+    assert_eq!(types(&mut s), [w]);
+    for to in [1, ROOT] { p.fine(&mut s, q(42, 0).w(to).w(0)); assert_eq!(types(&mut s), [w], "{to}"); }
+    // Given to nobody, it stays there until the person clicks.
+    p.fine(&mut s, q(42, 0).w(0).w(0));
+    assert_eq!(types(&mut s), []);
+    happens(&mut s, 1, 3, &[50, 50, 1, 0]);
+    happens(&mut s, 1, 4, &[50, 50, 1]);
+    assert_eq!(types(&mut s), [w]);
+}
+#[test]
+fn a_window_that_closes_holds_no_shift_key() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let (_w, last) = (shown(&mut s, &mut p, CLICKS), shown(&mut s, &mut p, CLICKS));
+    // Alt goes down for the last one, which closes. Whoever is in front then hears that Alt is up, and that may be nobody here.
+    happens(&mut s, 2, 1, &[56, 0, 4]);
+    p.fine(&mut s, q(4, 0).w(last));
+    p.hear(&mut s);
+    happens(&mut s, 1, 3, &[5, 5, 1, 0]);
+    assert_eq!(input(&p.hear(&mut s)[0]).6, 0);
+}
+#[test]
 fn held_keys_are_told_only_to_whom_they_were_typed() {
     let mut s = server();
     let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
@@ -652,6 +711,23 @@ fn a_held_button_keeps_the_mouse() {
     happens(&mut s, 1, 4, &[90, 70, 2]);
     happens(&mut s, 1, 2, &[91, 70, 0]);
     assert_eq!(hear(&mut s), [(4, 1, a, 0, 2, 2, 0), (6, 0, a, 0, 80, 60, 0x100), (6, 0, a, 0, -15, 190, 0x100), (6, 0, a, 0, 80, 60, 0x100), (4, 3, a, 0, 80, 60, 0x100), (5, 1, a, 0, 80, 60, 0x500), (5, 3, a, 0, 80, 60, 0x400), (6, 0, w, 0, 91, 70, 0)]);
+}
+#[test]
+fn a_menu_opened_by_a_held_button() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, CLICKS | CROSSINGS | MOVES);
+    let r = p.ask(&mut s, q(40, 0).w(w).w(ROOT).i(10).i(20));
+    let m = p.window(&mut s, ROOT, [i16at(&r, 12), i16at(&r, 14), 50, 50], OVERRIDE | EVENTS, &[1, CLICKS | CROSSINGS | MOVES]);
+    happens(&mut s, 1, 3, &[10, 10, 1, 0]);
+    // It opens while the button is down, and takes the mouse. The desktop still tells the window where the press was.
+    p.map(&mut s, m);
+    assert_eq!(p.ask(&mut s, q(26, 1).w(m).h((CLICKS | CROSSINGS) as u16).b(&[1, 1]).ws(&[0, 0, 0]))[1], 0);
+    p.hear(&mut s);
+    happens(&mut s, 1, 2, &[20, 40, 1]);
+    happens(&mut s, 1, 4, &[20, 40, 1]);
+    let e: Vec<_> = p.hear(&mut s).iter().map(|e| input(e)).filter(|e| matches!(e.0, 5 | 6 | 7)).map(|e| (e.0, e.2, e.4, e.5)).collect();
+    assert_eq!(e, [(7, m, 10, 20), (6, m, 10, 20), (5, m, 10, 20)]);
 }
 #[test]
 fn the_wheel_has_two_directions() {
@@ -925,6 +1001,103 @@ fn costly_drawing_does_not_stop_others() {
     let mut p = P::new(&mut s);
     let g = p.gc(&mut s, ROOT, 0, &[]);
     assert_eq!(p.error(&mut s, q(58, 0).w(g).h(0).h(5000).b(&[1; 5000])), 11);
+}
+/// How long this test has kept the processor, in milliseconds. What else runs on this computer doesn't count.
+fn worked() -> u64 { std::fs::read_to_string("/proc/thread-self/schedstat").unwrap().split(' ').next().unwrap().parse::<u64>().unwrap() / 1_000_000 }
+/// Sends all this and gives the longest that others had to wait for their turn.
+fn longest(s: &mut S, p: &P, b: &[u8]) -> u64 {
+    let turn = |s: &mut S, b: &[u8]| { let t = worked(); let on = s.feed(p.who, b); s.flush(); let t = worked() - t; s.output(p.who).clear(); (on, t) };
+    let (mut on, mut worst) = turn(s, b);
+    for _ in 0..4 { if on && s.busy(p.who).0 { let t = turn(s, &[]); (on, worst) = (t.0, worst.max(t.1)); } }
+    worst
+}
+#[test]
+fn nobody_waits_long_for_another() {
+    let mut s = server();
+    let good = P::new(&mut s);
+    let mut waits = vec![];
+    // Little to say, and much to do each time: as much of it as is read from a program at once.
+    let fill = |r: Vec<u8>| r.repeat((256 << 10) / r.len());
+    let mut p = P::new(&mut s);
+    let id = p.id();
+    waits.push(("pictures", longest(&mut s, &p, &fill([q(53, 24).w(id).w(ROOT).h(4096).h(4095).done(), q(54, 0).w(id).done()].concat()))));
+    let top = p.window(&mut s, ROOT, [0, 0, 2800, 2800], 0, &[]);
+    waits.push(("showing", longest(&mut s, &p, &fill([q(8, 0).w(top).done(), q(10, 0).w(top).done()].concat()))));
+    p.map(&mut s, top);
+    waits.push(("sizes", longest(&mut s, &p, &fill([2800, 2799].map(|w| q(12, 0).w(top).h(4).h(0).w(w).done()).concat()))));
+    s.gone(p.who);
+    // Four thousand windows, each in the one before, that take their looks from one another.
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 50, 50], 0, &[]);
+    let mut at = top;
+    for _ in 0..4000 { let id = p.id(); p.say(&mut s, q(1, 0).w(id).w(at).hs(&[0, 0, 50, 50]).h(0).h(1).w(0).w(1 | EVENTS).w(1).w(CROSSINGS | FOCUS)); p.map(&mut s, id); at = id; s.output(p.who).clear(); while s.busy(p.who).0 { s.feed(p.who, &[]); } }
+    p.map(&mut s, top);
+    s.flush();
+    let desk = *s.desk.wins.keys().last().unwrap() as u32;
+    let t = worked();
+    happens(&mut s, desk, 2, &[5, 5, 0]);
+    waits.push(("the mouse", worked() - t));
+    let g = p.gc(&mut s, at, 0, &[]);
+    waits.push(("grabs", longest(&mut s, &p, &fill([q(26, 0).w(top).h(0).b(&[1, 1]).ws(&[0, 0, 0]).done(), q(27, 0).w(0).done()].concat()))));
+    waits.push(("places", longest(&mut s, &p, &fill(q(40, 0).w(at).w(at).i(0).i(0).done()))));
+    waits.push(("focus", longest(&mut s, &p, &fill([q(42, 2).w(at).w(0).done(), q(10, 0).w(top).done(), q(8, 0).w(top).done()].concat()))));
+    waits.push(("looks", longest(&mut s, &p, &fill([q(10, 0).w(at).done(), q(8, 0).w(at).done(), q(64, 0).w(at).w(g).hs(&[1, 1]).done()].concat()))));
+    s.gone(p.who);
+    // One request each, over and over the same large picture.
+    let mut p = P::new(&mut s);
+    let big = pixmap(&mut s, &mut p, 3000, 3000, 24);
+    let (tile, dots) = (pixmap(&mut s, &mut p, 7, 7, 24), pixmap(&mut s, &mut p, 7, 7, 1));
+    let kinds: [(&str, u8, u32, Vec<u32>, Vec<i16>); 9] = [
+        ("discs", 71, 0, vec![], vec![0, 0, 3000, 3000, 0, 360 * 64]), ("slices", 71, 0, vec![], vec![0, 0, 3000, 3000, 0, 200 * 64]), ("rings", 68, 1 << 4, vec![900], vec![0, 0, 3000, 3000, 0, 360 * 64]), ("bows", 68, 1 << 4, vec![900], vec![0, 0, 3000, 3000, 0, 200 * 64]), ("thin rings", 68, 0, vec![], vec![0, 0, 3000, 3000, 0, 360 * 64]),
+        ("plain", 70, 0, vec![], vec![0, 0, 3000, 3000]), ("tiles", 70, 1 << 8 | 1 << 10, vec![1, tile], vec![0, 0, 3000, 3000]), ("stipples", 70, 1 << 8 | 1 << 11, vec![2, dots], vec![0, 0, 3000, 3000]), ("lines", 66, 1 << 4, vec![300], vec![0, 0, 3000, 3000]),
+    ];
+    for (what, op, mask, v, shape) in kinds {
+        let g = p.gc(&mut s, big, mask, &v);
+        let r = q(op, 0).w(big).w(g).hs(&shape.repeat(1000)).done();
+        waits.push((what, longest(&mut s, &p, &r)));
+        // It asked for too much, so it is another one that asks for the next.
+        if let Some(c) = &mut s.clients[p.who as usize] { c.over = false; }
+    }
+    s.gone(p.who);
+    // Pixels that belong to a different window each time.
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 2000, 2000], 0, &[]);
+    for x in 0..2000 { let id = p.id(); p.say(&mut s, q(1, 0).w(id).w(top).hs(&[x, 0, 1, 2000]).h(0).h(1).w(0).w(0)); p.map(&mut s, id); }
+    while s.busy(p.who).0 { s.feed(p.who, &[]); }
+    p.map(&mut s, top);
+    let g = p.gc(&mut s, top, 1 << 15, &[1]);
+    waits.push(("stripes", longest(&mut s, &p, &q(70, 0).w(top).w(g).hs(&[0i16, 0, 2000, 2000].repeat(200)).done())));
+    println!("milliseconds others wait: {waits:?}");
+    assert!(waits.iter().all(|w| w.1 < 2000), "{:?}", waits.iter().filter(|w| w.1 >= 2000).collect::<Vec<_>>());
+    assert_eq!(good.ask(&mut s, q(43, 0))[0], 1);
+}
+#[test]
+fn children_stay_where_numbers_reach() {
+    // A child that keeps to the right edge while its parent grows, and to the left one while it shrinks, moves on and on.
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 1, 50], 0, &[]);
+    let kid = p.window(&mut s, top, [0, 0, 100, 20], 0, &[]);
+    let side = |v: u32| q(2, 0).w(kid).w(1 << 5).w(v).done();
+    let size = |v: u32| q(12, 0).w(top).h(4).h(0).w(v).done();
+    let round = [side(3), size(16384), side(1), size(1)].concat().repeat(1000);
+    for _ in 0..140 { assert!(s.feed(p.who, &round)); while s.busy(p.who).0 { assert!(s.feed(p.who, &[])); } }
+    assert_eq!(i16at(&p.ask(&mut s, q(14, 0).w(kid)), 12), i16::MAX);
+    p.map(&mut s, kid);
+    p.map(&mut s, top);
+    s.flush();
+    assert_eq!(p.ask(&mut s, q(43, 0))[0], 1);
+}
+#[test]
+fn text_in_many_pieces_takes_no_memory() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    big(&mut s, &p);
+    let d = pixmap(&mut s, &mut p, 10, 10, 24);
+    let g = p.gc(&mut s, d, 0, &[]);
+    let r = q(74, 0).w(d).w(g).hs(&[0, 0]).b(&[1, 0, b'a', 0].repeat(3 << 20));
+    let used = most(|| { long(&mut s, &p, r); });
+    assert!(used < 40 << 20, "{} MB", used >> 20);
 }
 #[test]
 fn names_do_not_run_out() {

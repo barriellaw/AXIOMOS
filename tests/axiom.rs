@@ -1009,13 +1009,15 @@ fn alt_f4_closes_the_window_in_sight() {
     let mut d = desk_with("two", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck two /home/closed\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     let (x, y) = d.r.find([0, 255, 0]);
+    // Once around all four windows. Each time Alt goes down in one and up when another is in front, and the first one hears of both.
+    for _ in 0..4 { d.keys("alt+tab"); std::thread::sleep(Duration::from_millis(300)); }
     d.r.click(x as u32 + 300 - 50, y as u32 - 17, 1);
     while d.r.colour(x + 150, y + 100) == [0, 255, 0] { d.r.wait("the green window to go"); }
     d.keys("alt+f4");
     std::thread::sleep(Duration::from_millis(500));
     d.menu(0);
     d.off("turning off after closing one of two");
-    has(&inside_with("two2", "cat /home/closed\n", &[], Some(&data)), &["\nred"]);
+    has(&inside_with("two2", "cat /home/closed\n", &[], Some(&data)), &["\nred, Alt: green red"]);
     let _ = fs::remove_file(data);
 }
 
@@ -1080,13 +1082,13 @@ fn a_real_program(name: &str, look: impl Fn(&mut Desk, &dyn Fn(&mut Desk) -> (us
 #[test]
 fn xeyes_looks_at_the_mouse() {
     a_real_program("xeyes", |d, red| {
-        // From one corner of its window to the other: both pupils go along.
+        // At first they look at the corner of the screen, where the pointer isn't. To one corner of the window, and then to the
+        // other: both pupils go along, sooner or later.
         let (_, x, y) = red(d);
-        d.r.click(x as u32 - 55, y as u32 - 25, 0);
-        let (_, left, up) = red(d);
         d.r.click(x as u32 + 65, y as u32 + 40, 0);
-        let (n, right, down) = red(d);
-        assert!(n > 100 && right > left + 10 && down > up + 10, "{n} pixels, from {left}, {up} to {right}, {down}");
+        let (right, down) = loop { let (n, r, l) = red(d); if n > 100 && r > x + 10 && l > y + 10 { break (r, l); } d.r.wait("the pupils to go down"); };
+        d.r.click(x as u32 - 55, y as u32 - 25, 0);
+        while { let (n, left, up) = red(d); n <= 100 || left + 10 >= right || up + 10 >= down } { d.r.wait("the pupils to go up"); }
     });
 }
 #[test]

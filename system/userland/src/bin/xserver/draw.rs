@@ -82,19 +82,21 @@ fn rule(how: u8, s: u32, d: u32) -> u32 {
 pub struct Seen<'a> { owner: &'a [u32], id: u32, more: Option<Family> }
 impl<'a> Seen<'a> {
     pub fn new(owner: &'a [u32], id: u32, more: Option<Family>) -> Self { Seen { owner, id, more } }
+    /// What asking cost since this was last called.
+    pub fn cost(&self) -> usize { self.more.as_ref().map_or(0, |m| m.2.take() * 12) }
     pub fn is(&self, i: usize) -> bool { self.owner.get(i).is_some_and(|o| *o == self.id || self.more.as_ref().is_some_and(|m| m.has(*o))) }
 }
 /// Windows, asked for once a pixel. The next pixel is nearly always the same one's, so the last answer is kept.
-pub struct Family(HashSet<u32>, Cell<(u32, bool)>);
+pub struct Family(HashSet<u32>, Cell<(u32, bool)>, /** How often it wasn't. */ Cell<usize>);
 impl Family {
-    pub fn new(ids: impl Iterator<Item = u32>) -> Family { Family(ids.collect(), Cell::new((0, false))) }
+    pub fn new(ids: impl Iterator<Item = u32>) -> Family { Family(ids.collect(), Cell::new((0, false)), Cell::new(0)) }
     pub fn len(&self) -> usize { self.0.len() }
-    pub fn has(&self, id: u32) -> bool { let last = self.1.get(); if last.0 == id { return last.1; } let is = self.0.contains(&id); self.1.set((id, is)); is }
+    pub fn has(&self, id: u32) -> bool { let last = self.1.get(); if last.0 == id { return last.1; } let is = self.0.contains(&id); self.1.set((id, is)); self.2.set(self.2.get() + 1); is }
 }
 /// The pixels being drawn on. `at` is where the drawable begins in them, `size` how large it is, and `work` counts what this costs.
 pub struct Target<'a> { pub px: &'a mut [u32], pub stride: i32, pub at: (i32, i32), pub size: (i32, i32), pub depth: u8, pub seen: Option<Seen<'a>>, pub work: &'a mut u64 }
 /// One request may cost this much before the program that sent it is let go.
-pub const TOO_MUCH: u64 = 1 << 30;
+pub const TOO_MUCH: u64 = 1 << 28;
 /// More corners in one request aren't believed.
 pub const CORNERS: usize = 1 << 18;
 /// A longer pattern of dashes isn't either.
@@ -132,6 +134,8 @@ impl Target<'_> {
                 let (Some(s), Some(d)) = (colour(x), self.px.get_mut(i)) else { continue };
                 *d = (rule(g.how, s, *d) & mask | *d & !mask) & all;
             }
+            let more = self.seen.as_ref().map_or(0, |s| s.cost());
+            self.costs(more)?;
         }
         Ok(())
     }
@@ -139,6 +143,8 @@ impl Target<'_> {
     pub fn span(&mut self, g: &Gc, y: i32, x0: i32, x1: i32) -> Res {
         if x0 >= x1 { return self.costs(0); }
         let (ox, oy) = g.from;
+        // Finding the place in a pattern takes longer than the pixel does.
+        if g.fill != 0 { let b = self.bounds(); self.costs((x1.min(b.x + b.w) - x0.max(b.x)).max(0) as usize * 2)?; }
         match (g.fill, &g.tile, &g.stipple) {
             (1, Some(t), _) => { let t = t.borrow(); self.row(g, y, x0, x1, &mut |x| Some(t.tiled(x - ox, y - oy))) }
             (2 | 3, _, Some(t)) => { let t = t.borrow(); self.row(g, y, x0, x1, &mut |x| if t.tiled(x - ox, y - oy) & 1 == 1 { Some(g.fg) } else if g.fill == 3 { Some(g.bg) } else { None }) }
@@ -215,7 +221,7 @@ impl Target<'_> {
         let out = half.ceil() as i32 + 1;
         let r = Rect::new(x - out, y - out, w + 2 * out + 1, h + 2 * out + 1).and(self.bounds());
         if r.empty() || far == 0 { return self.costs(0); }
-        self.costs(r.w as usize * r.h as usize * 4)?;
+        self.costs(r.w as usize * r.h as usize / 8)?;
         let (from, far) = if far < 0 { (from as f64 + far as f64, -far as f64) } else { (from as f64, far as f64) };
         let (from, far) = ((from / 64.0).to_radians(), (far / 64.0).to_radians());
         let whole = far >= std::f64::consts::TAU - 1e-9;
@@ -230,21 +236,32 @@ impl Target<'_> {
         }
         let within = |t: f64| whole || (t - from).rem_euclid(std::f64::consts::TAU) <= far + 1e-9;
         let (a, b) = (point(from), point(from + far));
-        for py in r.y..r.y + r.h { for px in r.x..r.x + r.w {
-            let (dx, dy) = (px as f64 - cx, py as f64 - cy);
-            let far_out = |rx: f64, ry: f64| if rx <= 0.0 || ry <= 0.0 { f64::MAX } else { (dx / rx).powi(2) + (dy / ry).powi(2) };
-            let o = far_out(rx + half, ry + half);
-            // On the very edge, the right and lower sides are outside, as for rectangles.
-            if o > 1.0 || o == 1.0 && (dx > 0.0 || dx == 0.0 && dy > 0.0) { continue; }
-            if !filled && far_out(rx - half, ry - half) < 1.0 { continue; }
-            let turned = (-dy / ry.max(1e-9)).atan2(dx / rx.max(1e-9));
-            let yes = if whole { true } else if !filled || g.pie { within(turned) } else {
-                // Cut off by a straight line from one end to the other: on the arc's side of it.
-                let side = (b.0 - a.0) * (py as f64 - a.1) - (b.1 - a.1) * (px as f64 - a.0);
-                side >= 0.0
-            };
-            if yes { m.dot(px, py); }
-        } }
+        // How far an ellipse reaches to both sides of its middle in a row.
+        let reach = |rx: f64, ry: f64, dy: f64| if rx <= 0.0 || ry <= 0.0 || dy.abs() > ry { None } else { Some(rx * (1.0 - (dy / ry).powi(2)).max(0.0).sqrt()) };
+        for py in r.y..r.y + r.h {
+            // Only pixels near the shape are looked at closely, with one to spare: not those outside it or in its hole.
+            let dy = py as f64 - cy;
+            let Some(o) = reach(rx + half, ry + half, dy) else { self.costs(8)?; continue };
+            let (a0, z0) = (r.x.max((cx - o).floor() as i32 - 1), (r.x + r.w).min((cx + o).ceil() as i32 + 2));
+            let hole = if filled { None } else { reach(rx - half, ry - half, dy) }.map_or((z0, z0), |i| ((cx - i).ceil() as i32 + 1, (cx + i).floor() as i32 - 1));
+            let (a1, z1) = if hole.0 < hole.1 { (hole.0.clamp(a0, z0.max(a0)), hole.1.clamp(a0, z0.max(a0))) } else { (z0, z0) };
+            self.costs(8 + ((a1 - a0).max(0) + (z0 - z1).max(0)) as usize * if whole { 6 } else { 16 })?;
+            for px in (a0..a1).chain(z1..z0) {
+                let (dx, dy) = (px as f64 - cx, py as f64 - cy);
+                let far_out = |rx: f64, ry: f64| if rx <= 0.0 || ry <= 0.0 { f64::MAX } else { (dx / rx).powi(2) + (dy / ry).powi(2) };
+                let o = far_out(rx + half, ry + half);
+                // On the very edge, the right and lower sides are outside, as for rectangles.
+                if o > 1.0 || o == 1.0 && (dx > 0.0 || dx == 0.0 && dy > 0.0) { continue; }
+                if !filled && far_out(rx - half, ry - half) < 1.0 { continue; }
+                let turned = (-dy / ry.max(1e-9)).atan2(dx / rx.max(1e-9));
+                let yes = if whole { true } else if !filled || g.pie { within(turned) } else {
+                    // Cut off by a straight line from one end to the other: on the arc's side of it.
+                    let side = (b.0 - a.0) * (py as f64 - a.1) - (b.1 - a.1) * (px as f64 - a.0);
+                    side >= 0.0
+                };
+                if yes { m.dot(px, py); }
+            }
+        }
         self.stamp(g, &m)
     }
 

@@ -24,7 +24,7 @@ A window opens with AXIOM's desktop. To add a program, copy it into `programs/` 
 
 | Made for | Runs now | Not yet |
 |---|---|---|
-| Linux (64-bit) | Terminal programs, including ones that use shared libraries, threads and the Internet | Programs with their own window, sound |
+| Linux (64-bit) | Terminal programs, including ones that use shared libraries, threads and the Internet; simple programs with windows (X11) | Most apps with windows (GTK, Qt), sound |
 | Windows (64-bit) | Many terminal programs; small programs with windows, menus and dialog boxes | Large apps, installers, .NET, 32-bit, sound, programs that need the Visual C++ add-on files |
 | DOS | 16-bit .com and .exe programs, text and 320x200 pictures | Programs that need a 386 or more memory than the first PCs had |
 | macOS, Android | Nothing | Planned for later |
@@ -48,6 +48,7 @@ AXIOM is on the Internet when you start it with `cargo run`. Programs in AXIOM c
 - `system/loader`: starts from the PC's firmware and loads the kernel.
 - `system/kernel`: memory, programs, files, keyboard, mouse, screen and desktop. Programs talk to it the way Linux programs talk to Linux, so those run directly.
 - `system/userland/src/bin/winrun`: loads Windows programs and answers their Windows calls.
+- `system/userland/src/bin/xserver`: shows the windows of Linux programs.
 - `system/userland/src/bin/dosrun`: models the first PC's processor and answers DOS calls.
 - `system/samples`, `system/dos`: small Windows and DOS programs to try.
 - `src`: packs everything into a disk image and opens the virtual computer.

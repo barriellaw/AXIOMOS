@@ -5,7 +5,7 @@ Last checked 2026-12-26. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-26
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 89 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
+`cargo test` with `AXIOM_NO_SKIP=1`: 146 passed, 3 ignored (`attack`, `ask` and `traced`, which run inside
 AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -81,6 +81,18 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
   from the keyboard with the C library, others can't print with it. No certificate store. Names in
   other alphabets aren't rewritten for the network.
 - Only QEMU's virtio network card has been tried.
+
+**Linux, 64-bit, with windows (X11)**
+
+- On every test run, this computer's own `xeyes`, `xclock` and `xlogo` open on the desktop, draw, and end when they are closed. The pupils of `xeyes` follow
+  the mouse. Also AXIOM's own `hello-x`.
+- Ran once by hand: `xev`, `xmessage` (two programs at once), and `ffplay` (SDL), which played its test picture.
+- Did not run: `kcalc` (Qt) hangs before its window, and `zenity` (GTK 3) ends at once. Spec 07, stage 4, says what each needs.
+- A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
+- Limits: a person can't resize a window (spec 29). `xeyes` sees the mouse only over its own window. The mouse pointer never changes shape (spec 72).
+  Copying works between X11 programs only (spec 13). One font. A program started from Programs also gets a terminal. One program can take all 64
+  connections, and then no other X11 program starts until it ends. If the server itself ended, X11 windows would come back only after a restart. A button
+  under the pointer may stay lit when the pointer goes to the desktop. Programs that look closely find no window manager.
 
 **Windows, 64-bit**
 
@@ -166,7 +178,7 @@ packages, Windows scripts.
 - Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
 - No sound.
-- Linux programs cannot open windows.
+- Linux programs made with Qt or GTK 3 don't open their windows. Spec 07, stage 4.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
   a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.
@@ -192,7 +204,7 @@ packages, Windows scripts.
 
 In the order the last handoff gave, most valuable first. Each has a spec to build from:
 
-1. Linux programs with windows. `docs/specs/07-linux-windows.md`
+1. What Qt and GTK programs need for their windows: a futex operation in the kernel, then XInput 2. `docs/specs/07-linux-windows.md`, stage 4
 2. 32-bit programs. `docs/specs/08-32-bit.md`
 3. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
@@ -202,7 +214,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 74 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built.
+(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built, and
+of 07 (Linux programs with windows) the first two stages.
 The other 66 are not. Parts 37 to 74 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

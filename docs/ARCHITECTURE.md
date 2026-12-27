@@ -15,7 +15,7 @@ DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kern
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
-The kernel adds eleven calls of its own (`0xA000` to `0xA00A`) so that translators can put
+The kernel adds twelve calls of its own (`0xA000` to `0xA00A`, and `0xA00F`) so that translators can put
 windows on the desktop.
 
 ## From power-on to desktop
@@ -251,6 +251,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA008` | `SCREEN` | Screen size |
 | `0xA009` | `WIN_SIZE` | Resizes a window |
 | `0xA00A` | `TIME_PAGE` | Maps the time page at `mem::CLOCK` |
+| `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
 
 ## The Windows translator
 
@@ -270,6 +271,21 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 - `gui.rs` and `res.rs` implement windows, controls, menus, dialogs and drawing, on top of
   AXIOM's window system calls.
 - Windows paths map onto AXIOM's files: the whole disk is drive `C:` (`base::unix_path`).
+
+## The X11 server
+
+`system/userland/src/bin/xserver/`. Linux programs with windows talk to it over `/tmp/.X11-unix/X0`. The desktop starts it, and `task::spawn`
+gives every program `DISPLAY=:0`.
+
+- `main.rs` is the only file that makes system calls: the socket, the programs' connections, and AXIOM's windows. It waits for all of them with
+  epoll and `WIN_WAIT`.
+- The other four know nothing of AXIOM. `tests/xserver.rs` compiles them on this computer, compares the drawing with Xvfb, and lets this computer's
+  own programs talk to them. `Desktop` in `tree.rs` is all they need from outside.
+- `proto.rs` reads requests and writes answers. Every read is checked and may fail; nothing takes a number from a program for granted.
+- `tree.rs` has the programs, what each of them owns, windows inside windows, properties, and `run`, where every request is carried out.
+- `draw.rs` has drawing contexts, shapes, text and colours. `Meter` counts memory and `spend` counts work, so that one program can't use up either.
+- `input.rs` has the keyboard, the mouse, grabs, focus and selections.
+- All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.
 
 ## The DOS translator
 

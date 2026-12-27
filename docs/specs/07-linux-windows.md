@@ -1,8 +1,38 @@
 # 07. Linux programs with windows
 
-**Status:** Not built.
+**Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 3 waits for spec 13. Stage 4 is
+measured, not built.
 **Needs first:** 02 (epoll), 03 (local sockets).
 **Needed by:** 46, 66.
+
+## Where what was built differs
+
+Where this list and the rest of this page disagree, this list is right.
+
+1. **Every core request is answered.** The libraries end a program on any error, so requests that AXIOM can do nothing with are taken and
+   logged once, and those that want an answer get a true or an empty one. Error 17 is only for numbers that aren't core requests.
+2. **Memory and work have limits,** because one picture of the largest size would take all of AXIOM's memory. A program may hold 64 MB of
+   pictures (all together 256), 4 MB of properties (64), 256 KB of names, and 16 MB that it hasn't read. A request that would draw far too
+   much ends its program, and long work lets other programs have their turn. In the worst cases tried, others wait about two thirds of a
+   second.
+3. **`hello-x` isn't in `/programs`,** where it would be a line in the menu. Tests get it from `axiom_host::HELLO_X`.
+4. **A program that hangs can be closed.** If it was asked to close and says nothing for 5 seconds, closing its window again ends it.
+5. **Places on the screen are made up,** as the desktop doesn't say where a window is. They fit together, so menus open where they belong.
+   A menu belongs to the window it names itself (`WM_TRANSIENT_FOR`), or else the one in front, or else the newest.
+6. **Programs can't reach each other.** Pictures, keys, windows and properties of another program are refused as if they weren't there, apart from
+   what a selection needs. Spec 51 asks for this.
+
+What the desktop really sends, which the table under "Window events" didn't have right:
+
+| Event | What is so | So the server |
+|---|---|---|
+| 2 moved | Only over the window, or while dragging from it | Keeps the last place. `xeyes` looks at the mouse only there |
+| 4 button up | Only when both buttons are up | Lets go of every button it had pressed |
+| 7 wheel | Down is positive, and there is no place | Uses the last place |
+| 8 click beside a menu | Comes instead of the click, and no button up follows | Finds the window under it and adds the button up |
+| 1 and 6 keys | Go to the window on top, which may be a menu. A key let go is told to the window it was pressed in | Gives them to the window that has X11's keyboard focus |
+| Focus | There is no event | Works it out from showing, clicks and keys |
+| Caps Lock | Isn't among the modifiers | Compares the letter with Shift |
 
 ## Why
 
@@ -168,8 +198,17 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
    is built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
    kinds of program.
 4. **What toolkits ask for.** Run an SDL, a GTK and a Qt program; read the logged extension
-   names; add the ones that stop the program from starting. Expect the picture-compositing
-   extension (RENDER) first. Each addition is its own small stage with its own test.
+   names; add the ones that stop the program from starting. Each addition is its own small stage
+   with its own test. Tried on 2026-12-26, one program each, and RENDER stopped none of them:
+
+   | Kind | Program | What happened | Build |
+   |---|---|---|---|
+   | SDL | `ffplay` with its own test picture | Plays in a window. No sound | Nothing for the window. Sound is spec 10 |
+   | Qt | `kcalc` | Hangs before its window. The same server code shows it whole on this computer | In the kernel: futex operation 5 (`FUTEX_WAKE_OP`), which gets error 38. Then look again: `/etc/machine-id` and fonts are missing too |
+   | GTK 3 | `zenity --info` | Ends at once: "XInput2 support not found on display" | XInput 2 (`XInputExtension`). Then look again |
+
+   In that order. All of them also asked for XKEYBOARD, RANDR and MIT-SHM, and Qt for XFIXES, SHAPE, SYNC, RENDER and XINERAMA; they went on
+   without. Programs need files besides their libraries: Qt its `platforms/libqxcb.so`, and `ffplay` a library in a folder of its own.
 
 ## Done when
 

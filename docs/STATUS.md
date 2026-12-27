@@ -196,6 +196,8 @@ packages, Windows scripts.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
   (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14. Windows programs get one size of text. Spec 30,
   stages 3 and 4, and spec 59.
+- In a program that reads whole lines (`cat`), Backspace clears one cell too many right after a letter has filled the last column. The line itself stays
+  right. In AXIOM's shell the cursor can stand a row too high when the next thing at a row's edge is a mark that AXIOM leaves out. Seen on 2026-12-27.
 - Old-style X11 text, drawn by AXIOM's X server and not by the program, still shows `?` for letters outside ASCII. Spec 30.
 - BusyBox's own limits, the same on Linux: its `ls` shows `?` for letters past U+02FF (Greek, Cyrillic), and its `vi` takes every byte for a letter. bash and
   GNU `ls` get both right.

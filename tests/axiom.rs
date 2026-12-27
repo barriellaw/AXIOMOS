@@ -1545,11 +1545,14 @@ fn letters_of_other_alphabets_are_shown() {
     if !ready() || !tools() { return; }
     let data = save_disk("letters", 1024);
     let text = "- Żółć Ελλάδα Привет ┌─┐ 世x \u{e000}é\n";
-    let mut d = desk_with("letters", &data, &[("/home/notes.txt", text.as_bytes()), ("/home/Źdźbło Ωμέγα Мир", b"1"), ("/axiom/a", b"cat /home/notes.txt\nbusybox ls /home\n")]);
+    let mut d = desk_with("letters", &data, &[("/home/notes.txt", text.as_bytes()), ("/home/Źdźbło Ωμέγα Мир", b"1"), ("/home/d/Письма", b"1"), ("/home/d/Письмо", b"1"), ("/axiom/a", b"cat /home/notes.txt\nbusybox ls /home\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     let words = ["Żółć", "Ελλάδα", "Привет", "┌─┐", "世x", "\u{e000}é"];
     shows(&mut d, "Terminal", &words, &draw::MONO);
     shows(&mut d, "The list of names", &["Źdźbło"], &draw::MONO); // This BusyBox knows no letter past U+02FF, on Linux either.
+    // Tab goes as far as both names agree. Their last letters differ, but begin with the same byte.
+    d.keys("e c h o spc slash h o m e slash d slash tab");
+    shows(&mut d, "Tab", &["/home/d/Письм"], &draw::MONO);
     d.keys("alt+f4");
     d.menu(9);
     shows(&mut d, "Notes", &words, &draw::MONO);

@@ -246,6 +246,8 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                 v.dedup();
                 if let Some(f) = v.first() {
                     let n = v.iter().fold(f.len(), |n, o| f.bytes().zip(o.bytes()).take(n).take_while(|(a, b)| a == b).count());
+                    // Two letters can begin with the same bytes. Only whole ones count.
+                    let n = (0..=n).rev().find(|n| f.is_char_boundary(*n)).unwrap_or(0);
                     let mut add = f.get(p.len()..n).unwrap_or("").to_string();
                     if v.len() == 1 && !f.ends_with('/') { add.push(' '); }
                     if add.is_empty() { println!(); println!("{}", v.iter().take(60).cloned().collect::<Vec<_>>().join("  ")); rows = 0; }

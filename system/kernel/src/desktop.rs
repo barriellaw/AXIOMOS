@@ -825,8 +825,8 @@ pub fn panic_screen(why: &str) {
     let mut y = 170;
     for l in why.split('\n') { let mut s = l; while !s.is_empty() {
         let n = s.char_indices().nth(110).map_or(s.len(), |c| c.0);
-        // Only what is ready made: nothing may ask for memory here.
-        for (i, c) in s[..n].chars().enumerate() { g.glyph(&MONO, 62 + i as i32 * 9, y, if c.is_ascii() { c } else { '?' }, 0xA895B5); }
+        // Only what is ready made: drawing a letter asks for memory, and there may be none.
+        for (i, c) in s[..n].chars().enumerate() { g.glyph(&MONO, 62 + i as i32 * 9, y, if (' '..='~').contains(&c) { c } else { '?' }, 0xA895B5); }
         s = &s[n..];
         y += 20;
     } }

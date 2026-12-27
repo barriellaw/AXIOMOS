@@ -144,6 +144,8 @@ fn letters_can_be_told_apart() {
         } }
     } }
     assert!(out.is_empty(), "{out}");
+    // The sign for one function after another stands at half height, a degree at the top.
+    assert_ne!(paint(STROKES, place(STROKES, '∘'), &MONO).dots, paint(STROKES, place(STROKES, '°'), &MONO).dots);
 }
 
 /// Not a check: a picture of every letter to look at, in target/letters.ppm.

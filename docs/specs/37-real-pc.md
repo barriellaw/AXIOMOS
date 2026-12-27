@@ -86,13 +86,14 @@ crashing was turned down: it could damage the files.
 | `system/loader/src/main.rs` | Finds the ACPI root table in the firmware's list; sets aside the kept memory; the start menu; checks |
 | `system/kernel/src/acpi.rs` | **new**. Finds a table by name, checks its sum. No other kernel file reads raw tables |
 | `system/kernel/src/arch.rs` | Sets every processor feature it relies on, instead of assuming it |
-| `system/kernel/src/main.rs` | `power` through the tables; `panic` writes the kept messages |
+| `system/kernel/src/main.rs` | `power` through the tables; `panic` writes the kept messages; `safe` (3c) |
 | `system/kernel/src/pci.rs` | The larger settings area, through the `MCFG` table |
 | `tests/iso.rs` | Starts the ISO as a USB stick |
 | `system/kernel/src/clock.rs` | **new**, 3a. The counter against the `HPET` or ACPI timer |
 | `system/kept.rs`, `tests/kept.rs` | **new**, 3b. The kept memory's layout and the loader's part, shared by loader and kernel, without either's imports; and its test |
 | `build.rs` | `system/kept.rs` in the list of files that cause a rebuild |
 | `system/kernel/src/tty.rs`, `desktop.rs` | 3b and 3c. Kept lines, the crash's wait, `Safe start` |
+| `system/kernel/src/dev.rs` | 3c. No network in a safe start |
 | `tests/acpi_tables.rs` | **new**. Throws damaged tables at the reader, without QEMU |
 
 ## Contracts
@@ -125,8 +126,9 @@ crashing was turned down: it could damage the files.
     depend on it.
   - **The loader** takes the memory first. Once the computer isn't refused, and if the memory is sound, it sets `last` to `state` where `last`
     is 0, `state` to 1, adds 1 to `early`, up to 3, and flushes the header (`clflush`). A start that ends in the loader leaves the text and
-    `last` as they were, so the next kernel still reports the crash before it. When it isn't, it changes nothing. It never prints the text. **How many starts in a row failed is
-    `early` before the loader adds to it:** the start in progress is counted in what it stores.
+    `last` as they were, so the next kernel still reports the crash before it. When it isn't, it writes the header anew, as the kernel does (3c):
+    a start that never reaches the kernel has to count, also the first one after the computer was off. It never prints
+    the text. **How many starts in a row failed is `early` before the loader adds to it:** the start in progress is counted in what it stores.
   - **The kernel** copies the old text into a static buffer as the first thing it does, before `arch::init`, which already logs. So no line
     of this start is in it, and a crash early on is kept too. Then it empties the ring: ring, `end`, `sum` and `last` to 0. If nothing sound was
     there it writes the header anew (`state` 1, `early` 1, `last` 0), the mark last. `state` 2 comes when the desktop is first drawn. `early`
@@ -162,12 +164,39 @@ crashing was turned down: it could damage the files.
   kernel logs those with a macro of their own, `log_passing!`, because the log arrives in pieces that can't be told apart by how they start.
   This keeps them out of the file and off the save disk. It doesn't wipe them: whatever starts next can still find the ordinary log, and other
   things that were in memory, until something is written over them.
-- **The start (3c).** The loader says `Hold Shift for a safe start, or press Escape for choices.` and looks for a key for one second, not at
-  all when a script is to run. Shift counts from the key's shift state when the firmware calls it valid, also with no key. Escape held from
-  power-on may open the firmware's own setup, so it is asked for after the message. The menu: `Start AXIOM`, `Safe start`, `Turn off`; arrows
-  and Enter. When three starts in a row failed (`early` was 3 before the loader added to it) it opens by itself and takes `Safe start` after 30 seconds, so that nobody has to be there.
-- **Safe start (3c):** bit 0 of `flags`. One processor, the screen mode left as the firmware has it, no network, and of the programs that
-  start by themselves only `xserver`, which is part of the desktop. Saved files are put back. The desktop says `Safe start`.
+- **The start (3c).** After it has counted the start, and before it reads any file, the loader says `Hold Shift for a safe start, or press
+  Escape for choices.` and looks for a key 100 times, 10 ms apart, so that a slow first answer doesn't use up the second. Other keys don't end it.
+  When a script is to run there is no message, no wait and no menu, also after failed starts: nobody is there to answer. `opt/axiom/patient`, which
+  only a virtual computer can set, makes it 5 seconds, for the tests that press Escape. The one for Shift goes without.
+  - **Keys** come from `EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL` on the console's input handle. Shift counts from the key's shift state when the
+    firmware calls it valid, also when it says that there is no key: so in edk2. **Not confirmed** for other firmware; stage 4 tries it. Without that
+    protocol, or when `CheckEvent` calls its event for keys an invalid parameter (firmware that only pretends to have it may freeze when asked for a
+    key): no message and no wait, and after three failed starts the menu opens all the same and takes `Safe start` after its 30 seconds. Escape held
+    from power-on may open the firmware's own setup, so it is asked for after the message; one that the firmware kept from before counts.
+  - **The menu:** `Start AXIOM`, `Safe start`, `Turn off`; arrows and Enter. Above them `A safe start leaves the network off and the size of the
+    screen as it is.`, below them `Choose with the arrow keys, then press Enter.` The chosen line has `> ` in front, not only another colour. Keys
+    from before the menu are thrown away once, at most 100, so that an old Enter chooses nothing. Escape does nothing in it, and the arrows stop at
+    the ends.
+  - Opened with Escape, `Start AXIOM` is chosen at first, and it waits for as long as it takes.
+  - **It opens by itself** when three starts in a row failed: when `early` was 3 before the loader added to it, which is what `Kept::starting`
+    gives back. There is no message and no second before it. It begins with `AXIOM stopped soon after it started, at least three times in a
+    row.`, `Safe start` is chosen at first and is taken after 30 seconds without a key, so that nobody has to be there: `Safe start begins in 30
+    seconds if no key is pressed.`, counting down. Each key starts the 30 seconds anew. A key that is stuck holds it up for ever: accepted,
+    because such a keyboard is of no use on the desktop either.
+  - `Turn off` asks the firmware (`ResetSystem`). If that returns: `You can turn the computer off now.` The start stays counted as one that
+    failed; a computer that is off forgets it.
+  - Whichever way a safe start was chosen, the loader then says `This is a safe start.`
+- **Safe start (3c):** bit 0 of `flags`, a `u64`; the other bits are 0 until 52. One processor, the screen mode left as the firmware has it
+  (unless its pixel format is neither 0 nor 1, which AXIOM can't draw on: then as in an ordinary start), no network, and of the programs that
+  start by themselves only `xserver`, which is part of the desktop; from 63 on AXIOM's own services too, without the network's. Saved files are
+  put back. Today only the screen and the network need code: there is one processor, and nothing else starts by itself. Only `dev::network` is
+  left out, so the network card isn't touched at all, and programs here still reach each other. The kernel logs `[axiom] safe start: no network`.
+  The desktop says `Safe start` beside the clock, where the bar then keeps 250 dots free, by one function for drawing and for clicks, Monitor
+  says `No network: this is a safe start`, and a message titled `Safe start` says `This is a safe start. The network is off, and the size of the
+  screen wasn't changed. Restart AXIOM to start it the usual way.`, after the desktop's first round and after the message about the last start.
+  It counts as failed or good like any other start, so after a good one the next is an ordinary one. One that nobody chose stays until someone
+  restarts AXIOM: accepted while nothing outside can connect to AXIOM. The crash's screen breaks its lines where the screen ends, because now it
+  can be a small one.
 - **The loader refuses (3a),** with the reason on the screen, when something AXIOM needs is missing: `AXIOM can't start on this computer:
   <what>. It needs <what it needs>.` Needed: NX, SMEP, 4-level paging (`CR4.LA57` off), and 900 MB in the firmware's map that programs may use
   (kinds 3, 4 and 7 above 1 MB), counted before files are read. Checked before anything that depends on them is switched on. A test that
@@ -240,14 +269,19 @@ crashing was turned down: it could damage the files.
   the menu, which isn't called unexpected. `a_crash_doesnt_wait_for_ever`: nobody presses a key, and there is no save disk, so there are two
   messages. `the_last_start_takes_nobodys_place`: a folder with the file's name, and a save disk that is nearly full.
   `tests/kept.rs`, on the computer, throws damaged kept memory at its reader. QEMU can't show whether `clflush` and `wbinvd` are enough.
-- 3c: keys through QMP: Shift held before the start, Escape after the message.
+- 3c, in `tests/axiom.rs`, with keys through QMP. QEMU doesn't repeat a held key as a keyboard does, so Shift is pressed again and again.
+  `shift_gives_a_safe_start`, with a saved file, neither a network nor a look for its card in the log, and an ordinary start after it.
+  `a_safe_start_leaves_the_screen_alone`: a first screen of 800 by 600 (`-global VGA.xres=800 -global VGA.yres=600`), read from the log, because
+  the helpers for pictures expect 1280 by 800. `escape_shows_the_choices`: each of the three. `three_failed_starts_lead_to_a_safe_start`: three
+  resets, the first one while the loader of a computer that was off still listens; no menu before the third; and one key in the menu.
+  `a_script_is_never_asked`: the same resets with a script.
 - **On the reference PC, by hand. Not run yet.** For each: date, commit, firmware version, result.
   1. Start from the stick 20 times, from cold and by restart.
   2. The memory size in Monitor agrees with the PC's setup screen, less what the firmware keeps.
   3. The clock is right after an hour, to one second.
   4. Turn off, restart, hold the power button.
   5. Crash on purpose, restart, read the reason. Then press the reset button, or hold the power button, while AXIOM runs, and see what is kept.
-  6. Safe start.
+  6. Safe start: hold Shift, then at another start press Escape. Is one second enough, and does this firmware report Shift alone?
 
 ## Open questions
 

@@ -115,9 +115,12 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
   431. At most 1000 connections, else 503. It never opens encrypted traffic itself.
 - **Who asks:** `getsockopt(fd, 0xA0, 2)` on an accepted connection from this computer gives `{ app
   u32, person u32, may u32, length u32, name }`; the kernel knows, since it carries both ends.
-  `may`: 1 `network`, 2 `local-network`, as 51 has them now for that app; one that would have to be
-  asked for is asked for first. The name is the one set by "on behalf of" on that connection, or
-  empty. For others than `/axiom/proxy`: 1.
+  `may`: 1 `network`, 2 `local-network`, as 51 has them now for that app, and 4 and 8 for the same
+  two if the person would have to be asked. **This only reports and never asks.** When the real
+  target is known and needs a permission that isn't decided yet, option 3, `setsockopt(fd, 0xA0, 3,
+  { which u32 })` on the same connection, puts 51's question for that app and waits: 0 yes, 13 no.
+  So an app that opens a public page is never asked about the local network. The name is the one set
+  by "on behalf of" on that connection, or empty. For others than `/axiom/proxy`: 1.
 - Only apps that may use the `network` (51) are served; others get 403 with the sentence below.
   Without this a refused app would have a way out. **The proxy is no way round anything else
   either:** this computer itself (`localhost`, 127.0.0.0/8, its own addresses) is refused for all;
@@ -130,13 +133,14 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
   chose only if `proxy-hosts` names it. Otherwise whoever can change the script would be sent the
   password.
 - **"On behalf of":** `setsockopt(fd, 0xA0, 1, { app u32, person u32, flags u32, length u32, name
-  })` before `connect`, the name at most 255 bytes. Flag 1: this goes to the company's proxy. Then
-  the kernel asks only for that app's `network`, since the proxy itself mostly has an address of the
-  company's network; `/axiom/proxy` has looked at `local-network` for the real target before. Other
-  flags: 22. The kernel asks that app's permissions and counts the connection for it, under that
-  name (74, flag 8). Only for `/axiom/proxy`, and for `/axiom/assist` about the assistant it looks
-  after (79); else 1. If the proxy passes on such a connection, it keeps the first name. So the list
-  of connections stays true with a proxy in the way.
+  })` before `connect`, the name at most 255 bytes. Flag 1, only for `/axiom/proxy`, else 1: this
+  goes to the company's proxy. Then the kernel asks only for that app's `network`, since the proxy
+  itself mostly has an address of the company's network; `/axiom/proxy` has looked at
+  `local-network` for the real target before. Other flags: 22. The kernel asks that app's
+  permissions and counts the connection for it, under that name (74, flag 8). Only for
+  `/axiom/proxy`, and for `/axiom/assist` about the assistant it looks after (79); else 1. If the
+  proxy passes on such a connection, it keeps the first name. So the list of connections stays true
+  with a proxy in the way.
 - Its answers are pages a person can read. 502: `The company's proxy, <host>, didn't answer.` 502
   too, never 407, when the company's proxy refuses the password: `<host> didn't accept the name or
   password.` (A 407 makes a browser ask for a password, which would be dropped.) Browsers don't show
@@ -182,14 +186,15 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 - **The network must prove itself first,** with a certificate from a maker named in the setting
   **and** a server name that is in it. A name alone or a maker alone isn't enough: with a public
   maker anybody can get a certificate (RFC 9190, 2.2 says so too). Nothing is sent inside before
-  both hold. **Taken-back certificates:** AXIOM doesn't ask for
-  the answer to be sent along (OCSP stapling): RFC 9190, 5.4 only recommends it, but who asks and gets
-  none must break off, and many company servers have none. So it does what the same part demands
-  instead: after joining, before any other traffic, it asks the certificate's maker over HTTPS. Taken
-  back: it leaves the network, says `This network's certificate was taken back. Change the password
-  you used for it.` and doesn't join again. No HTTPS address in the certificate, or no answer in 10
-  seconds: it goes on, and the network's page says `AXIOM couldn't check whether this network's
-  certificate was taken back.` That is less than the RFC wants, and `docs/NETWORKS.md` says so.
+  both hold. **Taken-back certificates:** AXIOM doesn't ask for the answer to be sent along (OCSP
+  stapling): RFC 9190, 5.4 only recommends it, but who asks and gets none must break off, and many
+  company servers have none. So it does what the same part demands instead: after joining, before
+  any other traffic, it asks the certificate's maker over HTTPS, through this network's proxy if it
+  has one. Taken back: it leaves the network, says `This network's certificate was taken back.
+  Change the password you used for it.` and doesn't join again. No HTTPS address in the certificate,
+  or no answer in 10 seconds: it goes on, and the network's page says `AXIOM couldn't check whether
+  this network's certificate was taken back.` That is less than the RFC wants, and
+  `docs/NETWORKS.md` says so.
 - Set by hand, without either: AXIOM shows what the network presents and doesn't go on by itself.
   `This network says it is <name>, confirmed by <maker>. Ask the people who run it whether that is right.`
   `It is right`, `Don't join`. After `It is right`, that name and maker are kept, and another one
@@ -202,7 +207,8 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
   password kept on this computer.
 - **Which wire is this?** With 802.1X the server's name tells. Without, the router's address and
   hardware address do, which anyone can imitate: so a wire recognised only like that gets its
-  settings, but never `proxy-plain`.
+  settings, but never `proxy-plain`. Settings says so where it is switched on: `On a wired network
+  this only works if the network asks computers to sign in.`
 - Refused by the network: `The network didn't let this computer in. It says: <text>.` or, without a
   text, `It didn't say why.` Three times with the same password, then ask again: more would lock the
   account in many companies.

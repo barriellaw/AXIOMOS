@@ -62,8 +62,11 @@ account with its own apps and files, and can erase that and nothing else.
   rises, and a date. At first: least password length; time to lock; encryption must be on; apps
   allowed, refused, installed; each permission (51) fixed or left; updates: at once, or held up to
   30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules; networks;
-  certificates; VPN; Brave's own policies file; `ptrace`; whether another list of keys may be put in (82); proxy, networks and inside names (76);
-  fingers allowed or not, never demanded, and cards (77); backup place; the message at sign-in.
+  certificates; VPN; Brave's own policies file; `ptrace`; whether another list of keys may be put in
+  (82); proxy, networks and inside names (76); fingers allowed or not, never demanded, and cards
+  (77); backup place; the message at sign-in.
+- **Where they lie:** the newest rules in `/var/lib/axiom/keep/rules/`, the record below in
+  `/var/lib/axiom/keep/audit/`. A station (81) throws away all else in `/var` after each use.
 - **What can't be a rule:** hiding from the person, reading their files or keys, turning off
   updates for good, taking away accessibility, hiding that opened traffic can be read (76), refusing
   `Go offline` (78), looking at a screen without a frame (69, 81). Lines for a station and a room: 81.
@@ -73,10 +76,13 @@ account with its own apps and files, and can erase that and nothing else.
   computer that hasn't been able to ask for a time the company sets (at least 7 days) locks itself,
   if that rule is on.
 - **Report:** name, model, version of AXIOM and of apps, encryption, rules applied, last backup,
-  free space, problems with the disk. Not: files, pages visited, times of use, place. Settings
-  shows the last one word for word.
-- **Lock:** `This computer was locked by <company>. Call <number>.` **Erase:** deletes the fingers in the reader (77), wipes the key slots
-  (52), then says it did, once.
+  free space, problems with the disk; in a room, the public half of the station's key and its
+  address (81). Not: files, pages visited, times of
+  use, place. Settings shows the last one word for word.
+- **For a room (81)** the server gives a teacher's computer, known by its key in `room-teacher`, the
+  stations' keys and addresses, and gives the stations the teacher's address.
+- **Lock:** `This computer was locked by <company>. Call <number>.` **Erase:** deletes the fingers
+  in the reader (77), wipes the key slots (52), then says it did, once.
 - **Company accounts:** OpenID Connect in a window with only that page, with whatever second step
   the company uses. Afterwards a password for this computer, so that it works offline, for as long
   as the rule allows. Which groups are administrators is a rule. LDAP and Kerberos: only if a first

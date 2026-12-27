@@ -75,11 +75,14 @@ answer, and a computer decides for itself whether it is its turn.
 - With 82, new lists of keys are fetched before `latest`, which names the number of the newest as a
   hint, is signed by as many keys as that list asks for, and "oldest allowed" is taken over only
   from a version that was installed and found good.
-- **Never backwards** by an attacker: a version older than "oldest allowed" isn't started, except
-  by the person in recovery with the password. A `latest` older than 30 days:
+- **Never backwards** by an attacker: a version older than "oldest allowed" isn't started, and one
+  older than the running one isn't taken, except by the person in recovery with the password, and when a
+  key that signed the running one is `gone` (82). A `latest` older than 30 days:
   `AXIOM hasn't heard about updates since <date>.`
 - **Share:** each computer picks a number from 0 to 99 by itself for each version, tells nobody,
   and waits until the share is above it. Security fixes start at 100.
+- What was fetched and the newest `latest` lie in `/var/lib/axiom/keep/update/`: a station (81) throws
+  away all else in `/var`.
 - **When:** fetched at once unless the network costs money or the battery is under 30%. Installed in
   the background with little effort. Started at the next restart that happens anyway. After 7 days:
   `An update is ready. Restart when it suits you. It takes about a minute.` **AXIOM never restarts a

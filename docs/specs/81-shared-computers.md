@@ -76,16 +76,21 @@ child who is looked at without knowing it learns that computers do that.
 - **What it can write to** is its layer over the home, a `/tmp` of its own and a stick.
   `/home/shared` isn't there for it. Answers to questions about permissions (51) lie in the layer.
   Services write no names of files or pages into their logs (63, 74).
-- **The system's own files too.** If `/etc/axiom/station` or the company's rules
-  say that this is a station, the kernel lays a
-  layer over `/etc` and `/var` before the first program starts. So what any service keeps, a network's
-  password, a page waiting to be printed, a log, goes with it, and nobody needs a list of services.
-  **One folder is left out, `/var/lib/axiom/keep/`:** the record (`AUDIT`), what `/axiom/update` has
-  fetched, the company's newest rules, and the station's own key. Only the kernel, `/axiom/update`,
-  `/axiom/manage` and `/axiom/room` write there, each in its own part, and
-  nothing in it may name a file, page or app that a person used.
+- **The system's own files too.** If `/etc/axiom/station` or the company's rules say that this is a
+  station, the kernel lays a layer over `/etc` and `/var` before the first program starts. So what
+  any service keeps, a network's password, a page waiting to be printed, a log, goes with it, and
+  nobody needs a list of services. **One folder is left out, `/var/lib/axiom/keep/`:** the record
+  (`AUDIT`), what `/axiom/update` has fetched, the company's newest rules, and the station's own
+  key. `/axiom/apps`' list and its numbers (56) are there too; apps themselves lie in `/apps`, which
+  has no layer and which a station can't write to. Only the kernel, `/axiom/update`, `/axiom/apps`,
+  `/axiom/manage` and `/axiom/room` write there, each in its own part, and nothing in it may name a
+  file, page or app that a person used.
 - **To change such a computer,** an administrator chooses `Change this computer` after their password.
-  It restarts once without layers and without a station, and says so in a yellow frame.
+  It
+  restarts once without layers and without a station, and says so in a yellow frame. The kernel keeps
+  that wish in `/var/lib/axiom/keep/change`, which it alone can write, on `ACCOUNT` op 12, only for
+  `/axiom/sign-in` after an administrator's password. At the next start it deletes the file first and
+  then acts on it, so a power cut can't leave the computer open.
 - **Its home:** `/home/.station/<name>/`, prepared by an administrator with `Prepare it`, in a start
   of that kind: it signs in with the folder itself in place of the layer, and the frame says `What
   you do here stays for everyone.`
@@ -160,10 +165,9 @@ reader (58) starts with its usual key.
 ### The room
 
 - `/axiom/room` on the teacher's computer lists the computers with the same `room`: free, in use,
-  off, offline. Found through the company's server (61), or on the local network. **A teacher is
+  off, offline. How they come together is under "Between the computers". **A teacher is
   known by a key** that is in the teacher's keeper (49); the rule on the pupils' computers has only
-  its public half, since everyone may read the rules. Nobody else is listened to; how is under
-  "Between the computers".
+  its public half, since everyone may read the rules. Nobody else is listened to.
 - What a teacher can do: `Open this page` or file on all; `Hand out` a file; `Collect` what a pupil
   hands in by pressing `Hand in`; `Look at the front` (dims the screens, with the sentence `Your
   teacher would like you to look up.`); `Finish all`.
@@ -183,9 +187,10 @@ reader (58) starts with its usual key.
 
 ### Between the computers
 
-- **A pupil's computer calls the teacher's,** port 48130, never the other way round: 44 lets nobody in.
-  The teacher's lets that port in, from its own network, while the page is open. A wrong address found
-  on the network does no harm, since the key decides.
+- **A pupil's computer calls the teacher's,** port 48130, never the other way round: 44 lets nobody
+  in. The teacher's lets that port in, from its own network, while the page is open. It learns the
+  address from the company's server (61), or by mDNS, `_axiom-room._tcp`, as 60 finds printers; the
+  teacher's side answers with the room's name. A wrong address does no harm, since the key decides.
 - **TLS 1.3 by `rustls`, both sides with a key.** Each shows a certificate it made itself, of which only
   the key counts. The pupil's side goes on only if the key is in `room-teacher`. So nobody can read
   along, and an old request can't be played again: each connection has fresh keys. No early data
@@ -247,8 +252,8 @@ it opens traffic, 76's sentence.
   `/var`, names of files and snapshots. Searching the locked disk would find nothing even if all had
   stayed. The same search during the use, with the layers' key as well, must find the text, or it
   proves nothing.
-- `an_unused_station_stays_still`: `by-itself`, an hour without a key: no restart, and an update is
-  taken.
+- `an_unused_station_stays_still`: `by-itself`, an hour without a key: no restart. With an update
+  waiting: exactly one.
 - `a_station_always_ends`: a program that holds a file and ignores being ended; a film that plays
   for ever.
 - `only_what_is_on_the_list_starts`: from each place named above, a renamed copy on a stick, the
@@ -259,8 +264,8 @@ it opens traffic, 76's sentence.
 - `tests/fleet.rs`: 30 stations, a file to all, the teacher's computer pulled out in the middle.
 - `attack`: asking for the administrator from a station; `/axiom/room` with a wrong key, with the
   public one, everything one connection said played into another, a computer that isn't let in, a
-  file named `../x`, `ACCOUNT` op 11 from a program and twice, a name of 4 GB and 30,000 computers
-  in one room.
+  file named `../x`, `ACCOUNT` op 11 and 12 from a program, op 11 twice, writing `keep/change` by
+  hand, a name of 4 GB and 30,000 computers in one room.
 
 ## Open questions
 

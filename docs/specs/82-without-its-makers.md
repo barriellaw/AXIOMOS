@@ -103,9 +103,9 @@ work sent in by others each commit says `Signed-off-by` (the Developer Certifica
 **A person signs that, for what their agent wrote too; an agent never signs it by itself or in
 somebody's name.** The owner's own commits don't need it. Then how long an answer takes, where to
 ask, and how to report a flaw. What the owner hasn't said yet stands there as it is: `No time is
-promised yet.` And until 62, stage 1, there is a `SECURITY.md`: `There is no private address for
-flaws yet.` No contract to sign that hands rights to the owner: it would let one person close what
-all have written.
+promised yet.` And until 62, stage 1, has made `SECURITY.md`, this page itself says: `There is no
+private address for flaws yet.` No contract to sign that hands rights to the owner: it would let one
+person close what all have written.
 
 ### The list of keys
 
@@ -227,7 +227,9 @@ Each part is numbered steps with what one sees after each, and a time.
   `RUNTIME_ACCESS`), and takes no other list by hand. One of that name **with** the attribute was
   made by somebody else's system: the loader deletes it and takes it for none. Beside it stands the
   highest number of a list ever seen: if the newer lists were deleted, the loader starts and
-  `/axiom/update` says `AXIOM's list of keys was set back. It is being fetched again.` Lists that
+  `/axiom/update` says `AXIOM's list of keys was set back. It is being fetched again.` When
+  a list is taken by hand, or by `update keys back`, this number starts again with that list's: somebody
+  else's first list has the number 1. Lists that
   follow from the built-in one need no such thing: the loader checks the chain of signatures.
 - **The firmware's key:** if the list has another `boot` key, and Secure Boot is on, the new key
   must be put into the PC as at set-up (52), before the new system is started. `docs/CARRYING_ON.md`

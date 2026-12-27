@@ -51,7 +51,8 @@ rule rather than a hole in this one.
 ## Contracts
 
 - **The list:** one file, under 10 MB packed, signed (49, purpose 2), with a number that only rises
-  and a date. When a key that signed it is `gone` (82), its number is forgotten. Older than 14 days:
+  and a date. When a key that signed it is `gone` (82), its number is forgotten. It lies with
+  that number in `/var/lib/axiom/keep/apps/`, which outlives a station's use (81). Older than 14 days:
   `The app list is old. AXIOM will try again when you're online.`
 - **An app's page** says: what it does, in its maker's words; who made it; who put it here;
   licence, and whether its source is open; size; what it will ask for; whether it costs or sells

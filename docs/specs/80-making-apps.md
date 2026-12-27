@@ -81,16 +81,21 @@ app a gamble.
   whoever knows the word: `GET /WORD/app`, a `tar` with the packed app, its recipe and `allow`, the
   answers of `--allow`; and `GET /WORD/next?after=N`, which waits up to 30 seconds for a build newer
   than the N-th and gives it the same way, else 204. Without a recipe it makes the smallest one that
-  can be read, and says so. `/axiom/apps` asks the first at start and then the second for as long as it
-  runs. `test` starts QEMU with `restrict=on` and `guestfwd` to that port alone.
+  can be read, and says so. `/axiom/apps` asks the first at start and then the second for as long as
+  it runs. `test` has no network but this: QEMU with
+  `restrict=on,guestfwd=tcp:10.0.2.100:9000-cmd:axiom-app pipe PORT`, which starts one `axiom-app
+  pipe` for each connection. (Tried with QEMU 8.2.2 on 2026-12-26: a `guestfwd` on 10.0.2.2 is
+  refused, and the form `-tcp:` connects once, before the computer starts, so it can't carry
+  several.)
 - **Developer mode** is on only if QEMU hands over `opt/org.getaxiomos/developer` (its `fw_cfg`
-  device), `10.0.2.2:PORT WORD`, the word 32 random hex digits, new at each start. Only whoever
-  starts the virtual computer can do that. The kernel writes it to `/run/axiom/developer`, mode 600,
-  of user 0, so no app reads it; the device itself can't be reached by programs. No disk, file or
-  program can turn it on, and on a real PC it doesn't exist. Then `apps` treats the recipe it
-  fetched as if it were in the signed list, the app's number comes from the **recipe's name** and
-  not from the file's sum, so a new build keeps its home and its answers, and `allow` is read. The
-  taskbar shows `Developer mode`.
+  device), `ADDRESS:PORT WORD`, for `run` `10.0.2.2` and the free port, for `test`
+  `10.0.2.100:9000`; the word is 32 random hex digits, new at each start. Only whoever starts the
+  virtual computer can do that. The kernel writes it to `/run/axiom/developer`, mode 600, of user 0,
+  so no app reads it; the device itself can't be reached by programs. No disk, file or program can
+  turn it on, and on a real PC it doesn't exist. Then `apps` treats the recipe it fetched as if it
+  were in the signed list, the app's number comes from the **recipe's name** and not from the file's
+  sum, so a new build keeps its home and its answers, and `allow` is read. The taskbar shows
+  `Developer mode`.
 - `run` keeps the app's files from one time to the next in `.axiom/` beside the source; `--fresh` starts
   without. It never touches `axiom-data.img`.
 - **As the person will have it:** a home of its own and no permissions, with 51's questions. So the

@@ -158,7 +158,7 @@ impl Save {
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
                 let (mode, time, p) = (n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes());
-                match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes().ok_or(5)?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
+                match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes()?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
             }
             let end = w.finish()?;
             blk::flush(disk)?;

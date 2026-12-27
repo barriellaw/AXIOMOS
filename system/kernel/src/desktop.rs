@@ -136,12 +136,28 @@ pub fn message(title: &str, text: &str) {
     d.open(title, 450, h, Body::Message { lines });
 }
 
+/// Whether a file is text, without taking all of it into memory. `old`: also in other alphabets' old encodings, which have no zeros.
+fn is_text(n: &fs::Node, old: bool) -> Result<bool, i32> {
+    let (mut b, mut at, mut kept, mut utf8, mut zero) = (alloc::vec![0; 1 << 16], 0, 0, true, false);
+    loop {
+        let k = n.read_at(at, &mut b[kept..])?;
+        if k == 0 { return Ok(utf8 && kept == 0 || old && !zero); }
+        at += k as u64;
+        let end = kept + k;
+        zero |= b[kept..end].contains(&0);
+        // A letter of several bytes may go on in the next piece.
+        kept = match core::str::from_utf8(&b[..end]) { Ok(_) => 0, Err(e) => { utf8 &= e.error_len().is_none(); end - e.valid_up_to() } };
+        if !utf8 { if zero || !old { return Ok(false); } kept = 0; }
+        b.copy_within(end - kept..end, 0);
+    }
+}
+
 fn list(path: &str) -> Vec<Item> {
     let mut v: Vec<Item> = fs::lookup(path).map(|n| n.list()).unwrap_or_default().into_iter().filter(|(n, _)| !(path == "/programs" && n == "README.txt")).map(|(name, _)| {
         let full = fs::normalize(path, &name);
         let n = fs::lookup(&full).ok();
         let dir = n.as_ref().is_some_and(|n| n.is_dir());
-        Item { dir, size: n.as_ref().map_or(0, |n| n.len()), about: n.filter(|n| n.is_file()).map(|n| n.with(|b| exec::identify(&name, b))), name }
+        Item { dir, size: n.as_ref().map_or(0, |n| n.len()), about: n.filter(|n| n.is_file()).map(|n| exec::identify(&name, &n)), name }
     }).collect();
     v.sort_by_key(|i| (!i.dir, i.name.to_ascii_lowercase()));
     if path != "/" { v.insert(0, Item { name: "..".into(), dir: true, size: 0, about: None }); }
@@ -191,7 +207,7 @@ fn brief(n: &str) -> String {
 }
 fn short(path: &str) -> String { brief(fs::split(path).1) }
 /// Why a text can't be opened or saved.
-fn trouble(e: i32) -> &'static str { if matches!(e, 12 | 20 | 21 | 28) { crate::sys::explain(e) } else { "The file can't be used." } }
+fn trouble(e: i32) -> &'static str { if matches!(e, 5 | 12 | 20 | 21 | 28) { crate::sys::explain(e) } else { "The file can't be used." } }
 const ICONS: [(&str, i32); 5] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4)];
 fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), _ => Do::Monitor } }
 
@@ -419,9 +435,11 @@ impl Desk {
         let Ok(n) = fs::lookup(path) else { return };
         if !n.is_file() { return message(name, "It isn't a file with text in it."); }
         // Text in other alphabets' old encodings can be looked at. A picture can't: it has zeros in it.
-        let Some((a, text)) = n.read(|b| { let a = exec::identify(name, b); let t = a.family == Family::Document && (core::str::from_utf8(b).is_ok() || a.label == "Document" && !b.contains(&0)); (a, t) }) else { return message(name, "There isn't enough free memory to open this. Close something and try again.") };
+        let a = exec::identify(name, &n);
+        let text = if a.family == Family::Document { is_text(&n, a.label == "Document") } else { Ok(false) };
         match a.problem {
-            Some(_) if text => self.notes(path),
+            _ if text.is_err() => message(name, trouble(5)),
+            Some(_) if text == Ok(true) => self.notes(path),
             Some(p) => message(&format!("{name} can't run yet"), &format!("{}. {p}", a.label)),
             None if a.gui => {
                 let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
@@ -442,8 +460,9 @@ impl Desk {
             None => (Text::open(b""), 0o644, None),
             Some((n, real)) => {
                 // The lines take more room here than in the file. An empty window would be worse than none: saving it would lose the file.
-                let read = n.read(|b| (!mem::tight(Text::cost(b, mem::heap_cost) as usize)).then(|| (Text::open(b), core::str::from_utf8(b).is_ok()))).flatten();
-                let Some((text, utf8)) = read else { return cant(&format!("There isn't enough free memory to open {}. Close something and try again.", short(path))) };
+                let read = n.read(|b| (!mem::tight(Text::cost(b, mem::heap_cost) as usize)).then(|| (Text::open(b), core::str::from_utf8(b).is_ok())));
+                if read.as_ref().is_err_and(|e| *e == 5) { return cant(trouble(5)); }
+                let Ok(Some((text, utf8))) = read else { return cant(&format!("There isn't enough free memory to open {}. Close something and try again.", short(path))) };
                 (text, n.mode.get(), if real.starts_with("/proc/") { Some("AXIOM makes this file itself, so it can only be read here.") }
                     else if n.len() > 4 << 20 { Some("This file is too big to change here.") }
                     else if !utf8 { Some("This file isn't plain text AXIOM can write, so it can only be read here.") } else { None })

@@ -118,6 +118,33 @@ fn trouble_is_explained_and_stays_contained() {
 }
 
 /// Git keeps its history with links, times, locks and swapped names. The same is asked of it here and in AXIOM.
+/// What a file is can depend on its length, and on bytes far into it.
+#[test]
+fn large_and_odd_programs_are_recognised() {
+    if !ready() { return; }
+    let Ok(mut far) = fs::read("/usr/bin/true") else { return skip("/usr/bin/true is missing") };
+    // The name of its loader comes last, 20 MB in.
+    let n = (0..far[56] as usize).map(|i| 64 + i * 56).find(|&p| far[p] == 3).expect("true needs no loader here");
+    let (from, len) = (u64::from_le_bytes(far[n + 8..n + 16].try_into().unwrap()) as usize, far[n + 32] as usize);
+    let name = far[from..from + len].to_vec();
+    far.resize(20 << 20, 0);
+    far[n + 8..n + 16].copy_from_slice(&(20u64 << 20).to_le_bytes());
+    far.extend(name);
+    let cut = far[..far.len() - 1 - len].to_vec();
+    let mut arm = vec![0u8; 80_000];
+    arm[..2].copy_from_slice(b"MZ");
+    arm[0x3C..0x40].copy_from_slice(&70_000u32.to_le_bytes());
+    arm[70_000..70_006].copy_from_slice(b"PE\0\0\x64\xAA");
+    let zip = |at: usize| { let mut b = vec![b'x'; 1_200_000]; b[..4].copy_from_slice(b"PK\x03\x04"); b[at..at + 19].copy_from_slice(b"AndroidManifest.xml"); b };
+    let com = |len: usize| { let mut b = vec![0u8; len]; b[..5].copy_from_slice(&[0xB8, 7, 0x4C, 0xCD, 0x21]); b };
+    let all = [("far", far), ("cut", cut), ("arm.exe", arm), ("app.zip", zip(900_000)), ("last.zip", zip((1 << 20) - 19)), ("late.zip", zip((1 << 20) - 18)), ("full.com", com(0xFE00)), ("over.com", com(0xFE01))].map(|(n, b)| { let f = temp(n); fs::write(&f, b).unwrap(); (format!("/programs/{n}"), f) });
+    let script: String = all.iter().map(|(at, _)| format!("{at}\necho {at} gave $?\n")).collect();
+    let t = inside("odd", &script, &all.iter().map(|(at, f)| (&at[..], f.as_path())).collect::<Vec<_>>());
+    for (_, f) in &all { let _ = fs::remove_file(f); }
+    let said = |n: &str| t.split(&format!("/programs/{n} gave ")).next().unwrap().rsplit(" gave ").next().unwrap().to_string();
+    has(&t, &["/programs/far gave 0\n", "/programs/cut gave 126\n", "/programs/arm.exe gave 126\n", "/programs/full.com gave 7\n", "/programs/over.com gave 126\n"]);
+    for (n, what) in [("cut", "The file is incomplete or damaged."), ("arm.exe", "It was made for ARM computers."), ("app.zip", "Android apps are planned"), ("last.zip", "Android apps are planned"), ("late.zip", "This is a bundle of files"), ("over.com", "This file isn't a program.")] { assert!(said(n).contains(what), "{n}: {t}"); }
+}
 #[test]
 fn git_keeps_a_history() {
     if !ready() { return; }

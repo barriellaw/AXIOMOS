@@ -117,7 +117,7 @@ own mark, so the two can't be mixed up.
 - The first write reads the whole file, as it copies the whole file today. If there
   isn't room, error 28, as today. Cutting a file to nothing (`O_TRUNC`) reads nothing.
 - `read_at` returns a `Result`: a failed read is error 5, never a short file. In a page fault it is signal 7 with the story
-  `<name> needed a part of its file that couldn't be read from the disk, and was closed.` The page taken for it goes back first: a program can try for ever.
+  `<name> needed a part of its file that couldn't be read from the disk and was closed.` The page taken for it goes back first: a program can try for ever.
 - A start-up file that got a new mode is saved with its contents. If those can't be read, or there is no memory for them, `save` leaves out that file only, says so once, and tries again with the
   next change. It must not end all saving, and must not save an empty file.
 - The name of a program's loader (`PT_INTERP`) and the `#!` line are looked at up to 4096 bytes: a file can be larger than memory.

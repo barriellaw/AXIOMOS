@@ -9,7 +9,7 @@ const RESTART: i32 = 512;
 pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
-    match n { 2 => "There is no file with that name.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
+    match n { 2 => "There is no file with that name.", 5 => "The file couldn't be read from the disk.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
         13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 21 => "That's a folder, not a file.", 28 => "There isn't enough space left.", _ => "The program couldn't be started." }
 }
 
@@ -1135,7 +1135,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Why a file can't run, in words; empty when it can.
         0xA005 => {
             let path = at(cwd, a[0])?;
-            let s = match fs::lookup(&path) { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => nd.with(|b| exec::identify(&path, b)).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
+            let s = match fs::lookup(&path) { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => exec::identify(&path, &nd).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
             let k = s.len().min(a[2] as usize);
             user_mut(a[1], k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64

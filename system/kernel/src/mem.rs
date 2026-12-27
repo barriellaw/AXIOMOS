@@ -166,7 +166,7 @@ pub enum Back {
 /// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
 const NOT_OURS: u64 = 1 << 10;
 #[derive(PartialEq)]
-pub enum Fault { Ready, Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd }
+pub enum Fault { Ready, Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable }
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
@@ -262,7 +262,10 @@ impl Space {
         let Some(p) = alloc_user() else { return Refused };
         if let Back::File { node, off, len } = &r.back {
             let d = page - r.start;
-            if d < *len { node.read_at(off + d, unsafe { core::slice::from_raw_parts_mut(p2v(p), (len - d).min(4096) as usize) }); }
+            if d < *len && node.read_at(off + d, unsafe { core::slice::from_raw_parts_mut(p2v(p), (len - d).min(4096) as usize) }).is_err() {
+                free_frame(p); // a program can come back here as often as it likes
+                return Unreadable;
+            }
         }
         *e = p | bits(r.prot);
         Ready
@@ -351,7 +354,7 @@ fn check(a: u64, len: u64, write: bool) -> Result<(), i32> {
     let mut p = down(a);
     while p < end {
         let ok = entry(s.cr3, p, false).is_some_and(|e| *e & 5 == 5 && (!write || *e & 2 != 0));
-        if !ok && s.fault(p, write, false) != Fault::Ready { return Err(EFAULT); }
+        if !ok { match s.fault(p, write, false) { Fault::Ready => {} Fault::Unreadable => return Err(5), _ => return Err(EFAULT) } }
         p += PAGE;
     }
     Ok(())

@@ -2,30 +2,61 @@
 //!
 //! Linux programs are loaded directly. Windows and DOS programs and packages are handed to their
 //! translator (`/axiom/winrun`, `/axiom/dosrun`, `/axiom/unpack`), itself an ordinary program.
+use core::cell::Cell;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use crate::{arch::{Frame, UCS, UDS}, fs::{self, NodeRef}, mem::{self, Back, R, Space, W, X}, task};
+use crate::{arch::{Frame, UCS, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, task};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document }
 pub struct About { pub family: Family, pub label: String, pub gui: bool, pub problem: Option<String> }
 
-fn u16at(b: &[u8], o: usize) -> u32 { b.get(o..o + 2).map_or(0, |s| u16::from_le_bytes([s[0], s[1]]) as u32) }
-fn u32at(b: &[u8], o: usize) -> u32 { b.get(o..o + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap())) }
-fn u64at(b: &[u8], o: usize) -> u64 { b.get(o..o + 8).map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap())) }
+/// A file looked at a little at a time, because it can be larger than memory.
+struct Peek<'a> { node: &'a Node, len: u64, /** What went wrong with reading, if anything did. */ bad: Cell<Option<i32>> }
+impl<'a> Peek<'a> {
+    fn new(node: &'a Node) -> Self { Peek { node, len: node.len(), bad: Cell::new(None) } }
+    /// Fills `out` as far as the file goes. A part that can't be read looks like the file's end, and `bad` tells the two apart.
+    fn read(&self, at: u64, out: &mut [u8]) -> usize { self.node.read_at(at, out).unwrap_or_else(|e| { self.bad.set(Some(e)); 0 }) }
+    fn get<const N: usize>(&self, at: u64) -> Option<[u8; N]> { let mut b = [0; N]; (self.read(at, &mut b) == N).then_some(b) }
+    fn starts_with(&self, b: &[u8]) -> bool { let mut own = [0; 16]; self.read(0, &mut own[..b.len()]) == b.len() && own[..b.len()] == *b }
+    /// Up to 4096 bytes: nothing that is read this way may be longer, and a file can say it is.
+    fn some(&self, at: u64, len: usize) -> Vec<u8> { let mut b = vec![0; len.min(4096)]; let n = self.read(at, &mut b); b.truncate(n); b }
+    /// What follows the `#!` of a script.
+    fn first_line(&self) -> String { String::from_utf8_lossy(self.some(2, 4096).split(|c| *c == b'\n').next().unwrap_or(&[])).trim().to_string() }
+    /// Whether the first megabyte has these bytes in it.
+    fn has(&self, needle: &[u8]) -> bool {
+        let (mut b, mut at, end) = (vec![0; 16384], 0, self.len.min(1 << 20));
+        while at + needle.len() as u64 <= end {
+            let n = b.len().min((end - at) as usize);
+            let n = self.read(at, &mut b[..n]);
+            if b[..n].windows(needle.len()).any(|w| w == needle) { return true; }
+            if n < needle.len() { return false; }
+            at += (n - needle.len() + 1) as u64;
+        }
+        false
+    }
+}
+fn u16at(b: &Peek, o: u64) -> u32 { b.get(o).map_or(0, u16::from_le_bytes) as u32 }
+fn u32at(b: &Peek, o: u64) -> u32 { b.get(o).map_or(0, u32::from_le_bytes) }
+fn u64at(b: &Peek, o: u64) -> u64 { b.get(o).map_or(0, u64::from_le_bytes) }
 
 /// Works out what a file is and, if AXIOM can't run it, why not, in plain words.
-pub fn identify(name: &str, b: &[u8]) -> About {
+pub fn identify(name: &str, node: &Node) -> About {
+    let b = Peek::new(node);
+    let about = recognise(name, &b);
+    if b.bad.get().is_none() { return about; }
+    About { family: Family::Other, label: "Unreadable file".into(), gui: false, problem: Some("A part of it couldn't be read from the disk.".into()) }
+}
+fn recognise(name: &str, b: &Peek) -> About {
     let lower = name.to_ascii_lowercase();
     let ext = lower.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or("", |x| x.1);
     let ok = |family, label: &str| About { family, label: label.into(), gui: false, problem: None };
     let no = |family, label: &str, why: &str| About { family, label: label.into(), gui: false, problem: Some(why.into()) };
-    let has = |needle: &[u8]| b[..b.len().min(1 << 20)].windows(needle.len()).any(|w| w == needle);
     if b.starts_with(b"\x7fELF") {
-        if b.get(4) == Some(&1) { return no(Family::Linux, "32-bit Linux program", "It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far."); }
+        if b.get(4) == Some([1]) { return no(Family::Linux, "32-bit Linux program", "It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far."); }
         if u16at(b, 18) != 62 { return no(Family::Linux, "Linux program for another processor", "It was made for a different kind of processor (such as ARM). Look for a version marked x86-64 or amd64."); }
-        if b.get(7) == Some(&9) { return no(Family::Other, "FreeBSD program", "AXIOM doesn't have a FreeBSD translator yet."); }
-        if b.get(8..10) == Some(b"AI") { return no(Family::Linux, "AppImage", "AppImages unpack themselves with a feature of the Linux kernel that AXIOM doesn't have yet."); }
-        let elf = match Elf::parse(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
+        if b.get(7) == Some([9]) { return no(Family::Other, "FreeBSD program", "AXIOM doesn't have a FreeBSD translator yet."); }
+        if b.get(8) == Some(*b"AI") { return no(Family::Linux, "AppImage", "AppImages unpack themselves with a feature of the Linux kernel that AXIOM doesn't have yet."); }
+        let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }
             if fs::lookup(i).is_err() { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {i}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.")); }
@@ -33,8 +64,8 @@ pub fn identify(name: &str, b: &[u8]) -> About {
         return ok(Family::Linux, "Linux program");
     }
     if b.starts_with(b"MZ") {
-        let pe = u32at(b, 0x3C) as usize;
-        if b.get(pe..pe + 4) == Some(b"PE\0\0") {
+        let pe = u32at(b, 0x3C) as u64;
+        if b.get(pe) == Some(*b"PE\0\0") {
             let (machine, opt) = (u16at(b, pe + 4), pe + 24);
             if u16at(b, pe + 22) & 0x2000 != 0 { return no(Family::Windows, "Windows library (DLL)", "This is a library that other programs use, not a program."); }
             if machine == 0x14C { return no(Family::Windows, "32-bit Windows program", "It was made for 32-bit Windows. AXIOM runs 64-bit Windows programs so far; many programs also offer an x64 version."); }
@@ -43,11 +74,11 @@ pub fn identify(name: &str, b: &[u8]) -> About {
             let gui = u16at(b, opt + 68) == 2;
             return About { family: Family::Windows, label: if gui { "Windows app" } else { "Windows program" }.into(), gui, problem: None };
         }
-        if b.get(pe..pe + 2) == Some(b"NE") && pe != 0 { return no(Family::Windows, "16-bit Windows or OS/2 program", "It was made for Windows 3 or OS/2, which AXIOM can't run yet."); }
-        if matches!(b.get(pe..pe + 2), Some(b"LE" | b"LX")) && pe != 0 { return no(Family::Dos, "32-bit DOS or OS/2 program", "It needs a DOS extender (protected mode), which AXIOM's DOS side doesn't have yet."); }
+        if b.get(pe) == Some(*b"NE") && pe != 0 { return no(Family::Windows, "16-bit Windows or OS/2 program", "It was made for Windows 3 or OS/2, which AXIOM can't run yet."); }
+        if matches!(b.get(pe), Some([b'L', b'E' | b'X'])) && pe != 0 { return no(Family::Dos, "32-bit DOS or OS/2 program", "It needs a DOS extender (protected mode), which AXIOM's DOS side doesn't have yet."); }
         return ok(Family::Dos, "DOS program");
     }
-    match b.get(..4).map(|m| u32::from_be_bytes(m.try_into().unwrap())) {
+    match b.get(0).map(u32::from_be_bytes) {
         Some(0xCAFEBABE) if u32at(b, 4).swap_bytes() > 40 => return no(Family::Other, "Java class", "It needs Java, which isn't part of AXIOM yet."),
         Some(0xCFFAEDFE | 0xCEFAEDFE | 0xFEEDFACF | 0xFEEDFACE | 0xCAFEBABE) => return no(Family::Mac, "macOS program", "macOS programs are planned for a later version of AXIOM."),
         Some(0x0061736D) => return no(Family::Other, "WebAssembly program", "AXIOM doesn't have a WebAssembly translator yet."),
@@ -56,20 +87,19 @@ pub fn identify(name: &str, b: &[u8]) -> About {
         _ => {}
     }
     if b.starts_with(b"PK\x03\x04") {
-        if ext == "apk" || has(b"AndroidManifest.xml") { return no(Family::Android, "Android app", "Android apps are planned for a later version of AXIOM."); }
+        if ext == "apk" || b.has(b"AndroidManifest.xml") { return no(Family::Android, "Android app", "Android apps are planned for a later version of AXIOM."); }
         if ext == "jar" { return no(Family::Other, "Java program", "It needs Java, which isn't part of AXIOM yet."); }
         return no(Family::Document, "Zip archive", "This is a bundle of files, not a program. The unzip command in the Terminal can open it.");
     }
     if ext == "dmg" { return no(Family::Mac, "macOS disk image", "macOS programs are planned for a later version of AXIOM."); }
     if b.starts_with(b"!<arch>\ndebian") { return ok(Family::Package, "Linux package (.deb)"); }
     if b.starts_with(b"#!") {
-        let line = b[2..].split(|c| *c == b'\n').next().unwrap_or(&[]);
-        let line = String::from_utf8_lossy(line);
+        let line = b.first_line();
         let interp = line.split_whitespace().next().unwrap_or("");
         if fs::lookup(interp).is_err() { return no(Family::Script, "Script", &format!("It needs {interp}, which isn't on this AXIOM disk.")); }
         return ok(Family::Script, "Script");
     }
-    if ext == "com" && !b.is_empty() && b.len() <= 0xFE00 { return ok(Family::Dos, "DOS program"); }
+    if ext == "com" && (1..=0xFE00).contains(&b.len) { return ok(Family::Dos, "DOS program"); }
     if ext == "bat" || ext == "cmd" || ext == "ps1" { return no(Family::Windows, "Windows script", "AXIOM doesn't understand Windows script files yet."); }
     if ext == "sh" { return ok(Family::Script, "Script"); }
     no(Family::Document, "Document", "This file isn't a program.")
@@ -81,18 +111,20 @@ pub const STACK: u64 = mem::USER_TOP - (8 << 20);
 struct Seg { ty: u32, flags: u32, off: u64, va: u64, fsz: u64, msz: u64 }
 struct Elf { kind: u32, entry: u64, phoff: u64, segs: Vec<Seg>, interp: Option<String> }
 impl Elf {
-    fn parse(b: &[u8]) -> Result<Elf, i32> {
+    fn parse(node: &Node) -> Result<Elf, i32> { let b = Peek::new(node); let e = Self::take_apart(&b); b.bad.get().map_or(e, Err) }
+    fn take_apart(b: &Peek) -> Result<Elf, i32> {
         if !b.starts_with(b"\x7fELF\x02\x01") || u16at(b, 18) != 62 || u16at(b, 54) != 56 { return Err(8); }
-        let (phoff, n) = (u64at(b, 32), u16at(b, 56) as usize);
-        if n > 128 || phoff as usize > b.len() || phoff as usize + n * 56 > b.len() { return Err(8); }
+        let (phoff, n) = (u64at(b, 32), u16at(b, 56) as u64);
+        if n > 128 || phoff > b.len || phoff + n * 56 > b.len { return Err(8); }
         let mut e = Elf { kind: u16at(b, 16), entry: u64at(b, 24), phoff, segs: Vec::new(), interp: None };
         for i in 0..n {
-            let p = phoff as usize + i * 56;
+            let p = phoff + i * 56;
             let s = Seg { ty: u32at(b, p), flags: u32at(b, p + 4), off: u64at(b, p + 8), va: u64at(b, p + 16), fsz: u64at(b, p + 32), msz: u64at(b, p + 40) };
-            if s.ty == 1 && (s.off.checked_add(s.fsz).is_none_or(|e| e > b.len() as u64) || s.fsz > s.msz || s.va.checked_add(s.msz).is_none_or(|e| e >= mem::USER_TOP) || s.va % 4096 != s.off % 4096) { return Err(8); }
+            if s.ty == 1 && (s.off.checked_add(s.fsz).is_none_or(|e| e > b.len) || s.fsz > s.msz || s.va.checked_add(s.msz).is_none_or(|e| e >= mem::USER_TOP) || s.va % 4096 != s.off % 4096) { return Err(8); }
             if s.ty == 3 {
-                let raw = b.get(s.off as usize..(s.off.saturating_add(s.fsz)) as usize).ok_or(8)?;
-                e.interp = Some(String::from_utf8_lossy(raw).trim_end_matches('\0').to_string());
+                let raw = b.some(s.off, s.fsz as usize);
+                if raw.len() as u64 != s.fsz { return Err(8); }
+                e.interp = Some(String::from_utf8_lossy(&raw).trim_end_matches('\0').to_string());
             }
             e.segs.push(s);
         }
@@ -132,12 +164,12 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     let (node, real, elf) = loop {
         let (node, real) = fs::resolve(&path, true).map_err(oops)?;
         if !node.is_file() { return Err((13, "That's a folder, not a program.".into())); }
-        let about = node.with(|b| identify(&path, b));
+        let about = identify(&path, &node);
         if let Some(p) = about.problem { return Err((8, p)); }
         hops += 1;
         if hops > 5 { return Err(oops(40)); }
         match about.family {
-            Family::Linux => { let e = node.with(Elf::parse).map_err(oops)?; break (node, real, e); }
+            Family::Linux => { let e = Elf::parse(&node).map_err(oops)?; break (node, real, e); }
             Family::Windows | Family::Dos | Family::Package => {
                 let run = match about.family { Family::Dos => "/axiom/dosrun", Family::Package => "/axiom/unpack", _ => "/axiom/winrun" };
                 if argv.is_empty() { argv.push(Vec::new()); }
@@ -146,7 +178,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
                 path = run.into();
             }
             _ => {
-                let line = node.with(|b| if b.starts_with(b"#!") { String::from_utf8_lossy(b[2..].split(|c| *c == b'\n').next().unwrap()).trim().to_string() } else { "/bin/sh".into() });
+                let line = { let b = Peek::new(&node); if b.starts_with(b"#!") { b.first_line() } else { "/bin/sh".into() } };
                 let (interp, arg) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
                 let mut v = vec![interp.as_bytes().to_vec()];
                 if !arg.trim().is_empty() { v.push(arg.trim().as_bytes().to_vec()); }
@@ -158,7 +190,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
         }
     };
     let ld = match &elf.interp {
-        Some(i) => { let n = fs::lookup(i).map_err(oops)?; let e = n.with(Elf::parse).map_err(oops)?; Some((n, e)) }
+        Some(i) => { let n = fs::lookup(i).map_err(oops)?; let e = Elf::parse(&n).map_err(oops)?; Some((n, e)) }
         None => None,
     };
     if argv.iter().chain(&envp).map(|a| a.len() + 9).sum::<usize>() > 2 << 20 { return Err(oops(7)); }

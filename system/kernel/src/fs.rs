@@ -93,12 +93,12 @@ impl Pages {
 impl Drop for Pages { fn drop(&mut self) { for p in self.frames.values() { mem::free_frame(*p); } } }
 impl Data {
     pub fn len(&self) -> u64 { match self { Data::Disk(d) => d.len() as u64, Data::Own(v) => v.len() as u64, Data::Shared(p) => p.len } }
-    /// Everything in one piece, which is a copy for shared files. None: there isn't enough memory for one.
-    pub fn bytes(&self) -> Option<Cow<'_, [u8]>> {
-        Some(match self {
+    /// Everything in one piece, which is a copy for shared files. Error 12: there isn't enough memory for one.
+    pub fn bytes(&self) -> Result<Cow<'_, [u8]>, i32> {
+        Ok(match self {
             Data::Disk(d) => Cow::Borrowed(d),
             Data::Own(v) => Cow::Borrowed(v),
-            Data::Shared(p) if mem::tight(p.len as usize) => return None,
+            Data::Shared(p) if mem::tight(p.len as usize) => return Err(12),
             Data::Shared(p) => { let mut v = alloc::vec![0; p.len as usize]; p.read(0, &mut v); Cow::Owned(v) }
         })
     }
@@ -127,14 +127,15 @@ impl Node {
     pub fn len(&self) -> u64 {
         match &*self.kind.borrow() { Kind::File(d) => d.len(), Kind::Link(s) => s.len() as u64, _ => 0 }
     }
-    pub fn read_at(&self, off: u64, out: &mut [u8]) -> usize {
+    /// How much was read: less than asked for only where the file ends. An error is a part the disk didn't give.
+    pub fn read_at(&self, off: u64, out: &mut [u8]) -> Result<usize, i32> {
         let k = self.kind.borrow();
-        let Kind::File(d) = &*k else { return 0 };
-        let b = match d { Data::Shared(p) => return p.read(off, out), Data::Disk(b) => b, Data::Own(v) => &v[..] };
-        if off >= b.len() as u64 { return 0; }
+        let Kind::File(d) = &*k else { return Ok(0) };
+        let b = match d { Data::Shared(p) => return Ok(p.read(off, out)), Data::Disk(b) => b, Data::Own(v) => &v[..] };
+        if off >= b.len() as u64 { return Ok(0); }
         let n = out.len().min(b.len() - off as usize);
         out[..n].copy_from_slice(&b[off as usize..][..n]);
-        n
+        Ok(n)
     }
     fn change<T>(&self, own: impl FnOnce(&mut Vec<u8>) -> Result<T, i32>, shared: impl FnOnce(&mut Pages) -> Result<T, i32>) -> Result<T, i32> {
         let mut k = self.kind.borrow_mut();
@@ -199,11 +200,8 @@ impl Node {
         if from >= to { return Ok(()); }
         self.change(|v| { v[from as usize..to as usize].fill(0); Ok(()) }, |p| { p.zero(from, to); Ok(()) })
     }
-    pub fn to_vec(&self) -> Vec<u8> { self.with(|b| b.to_vec()) }
-    pub fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T { match &*self.kind.borrow() { Kind::File(d) => f(&d.bytes().unwrap_or_default()), _ => f(&[]) } }
-    /// The same for a file, but None when there isn't enough memory to look, where `with` shows an empty one. Also None
-    /// for what isn't a file.
-    pub fn read<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Option<T> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().map(|b| f(&b)), _ => None } }
+    /// Shows all of a file at once. Error 12: there isn't enough memory for that. 5: it can't be read. 22: it isn't a file.
+    pub fn read<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Result<T, i32> { match &*self.kind.borrow() { Kind::File(d) => d.bytes().map(|b| f(&b)), _ => Err(22) } }
     pub fn get(&self, name: &str) -> Option<NodeRef> { match &*self.kind.borrow() { Kind::Dir(m) => m.get(name).cloned(), _ => None } }
     pub fn insert(&self, name: &str, n: NodeRef) -> bool {
         match &mut *self.kind.borrow_mut() { Kind::Dir(m) => { changed(); n.named(); if let Some(old) = m.insert(name.to_owned(), n) { old.unnamed(); } true } _ => false }
@@ -333,7 +331,7 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8]
     put("/etc/services", b"ftp 21/tcp\nssh 22/tcp\ntelnet 23/tcp\nsmtp 25/tcp\ndomain 53/tcp\ndomain 53/udp\ntftp 69/udp\nhttp 80/tcp www\npop3 110/tcp\nntp 123/udp\nimap2 143/tcp\nhttps 443/tcp\nimaps 993/tcp\nirc 6667/tcp\n".to_vec());
     put("/etc/os-release", b"NAME=\"AXIOM OS\"\nID=axiom\nVERSION_ID=0.1\nPRETTY_NAME=\"AXIOM OS 0.1\"\n".to_vec());
     // One line per link: where it is, a space, what it points at.
-    let links = lookup("/axiom/links").map(|n| n.to_vec()).unwrap_or_default();
+    let links = lookup("/axiom/links").and_then(|n| n.read(|b| b.to_vec())).unwrap_or_default();
     for l in String::from_utf8_lossy(&links).lines() {
         if let Some((at, to)) = l.split_once(' ') {
             let d = mkdirs(split(at).0);
@@ -489,7 +487,7 @@ impl Open {
         Ok(match &self.what {
             What::Node(n) => {
                 if n.is_dir() { return Err(21); }
-                let got = n.read_at(at.unwrap_or(self.off.get()), out);
+                let got = n.read_at(at.unwrap_or(self.off.get()), out)?;
                 if at.is_none() { self.off.set(self.off.get() + got as u64); }
                 got
             }

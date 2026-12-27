@@ -208,9 +208,11 @@ extern "C" fn trap(f: &mut Frame) {
         if user && task::slice_over() { task::yield_now(false); }
         if user { task::cur().space().borrow().show_time(); }
     } else if user {
-        let past_end = f.vec == 14 && match mem::user_fault(read_cr2(), f.err & 2 != 0, f.err & 16 != 0) { mem::Fault::Ready => return, f => f == mem::Fault::PastEnd };
+        let why = if f.vec == 14 { mem::user_fault(read_cr2(), f.err & 2 != 0, f.err & 16 != 0) } else { mem::Fault::Refused };
+        if why == mem::Fault::Ready { return; }
         let (sig, what) = match f.vec {
-            14 if past_end => (7, "used memory past the end of the file it stands for"),
+            _ if why == mem::Fault::PastEnd => (7, "used memory past the end of the file it stands for"),
+            _ if why == mem::Fault::Unreadable => (7, "needed a part of its file that couldn't be read from the disk"),
             0 | 16 | 19 => (8, "did an impossible calculation"),
             3 | 1 => (5, "hit a debugging stop"),
             6 => (4, "used an instruction this computer doesn't have"),

@@ -50,9 +50,9 @@ rule rather than a hole in this one.
 
 ## Contracts
 
-- **The list:** one file, under 10 MB packed, signed (49, purpose 2), with a number that only
-  rises and a date. Older than 14 days: `The app list is old. AXIOM will try again when you're
-  online.`
+- **The list:** one file, under 10 MB packed, signed (49, purpose 2), with a number that only rises
+  and a date. When a key that signed it is `gone` (82), its number is forgotten. Older than 14 days:
+  `The app list is old. AXIOM will try again when you're online.`
 - **An app's page** says: what it does, in its maker's words; who made it; who put it here;
   licence, and whether its source is open; size; what it will ask for; whether it costs or sells
   anything; what was tried in AXIOM, when, by whom: `Works`, `Works, except <what>`, `Doesn't work
@@ -70,9 +70,9 @@ rule rather than a hole in this one.
 - **Removing** asks `Also delete <name>'s own files (<size>)?` and by default keeps them 30 days.
 - **A recipe gets in when:** the licence allows it; the address is the maker's; a machine built or
   fetched it twice with the same sum; it was started in AXIOM and a picture taken; two people have
-  read it, one of them not its author. What a machine can check is one command, `axiom-app test` (80), the same for
-  authors and for the store. A maker can prove an address is theirs and then sign new
-  versions themselves.
+  read it, one of them not its author. What a machine can check is one command, `axiom-app test`
+  (80), the same for authors and for the store. A maker can prove an address is theirs and then sign
+  new versions themselves.
 
 ### Brave and the ArtCraft launcher
 

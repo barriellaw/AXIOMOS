@@ -210,7 +210,7 @@ It also needs 14, 20 and 35.
 | 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 49, 50, 51, 52, 63, 67; 43 for stages 3 and 4; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
 | 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 40, 44, 49, 50, 51, 56, 63, 69 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
 | 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 58, 61, 76 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
-| 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 62, 51 | medium | Nobody outside can begin |
+| 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 51, 57, 58, 62 | medium | Nobody outside can begin |
 
 ### Gate 3: a company can depend on it
 
@@ -221,7 +221,7 @@ It also needs 14, 20 and 35.
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 | 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49, 63; 51; 46, 74 for stage 2; 52 for stage 3; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 47, 50, 51, 52, 53, 61; 58, 59 for stage 4; 69, 74 for stage 5; 76 | medium | Classrooms, libraries, front desks |
-| 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 52, 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
+| 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 37, 52, 53, 55, 57 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
 Suggested order, if one agent works alone: stage 4 of 07 first, then 30, 19 and 27, and stage 1 of 37. 23, stage 1
 of 28 and stages 1 and 2 of 07 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.

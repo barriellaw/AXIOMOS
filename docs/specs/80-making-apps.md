@@ -1,7 +1,8 @@
 # 80. Making apps for AXIOM
 
 **Status:** Not built.
-**Needs first:** 35, 56; 62 for the promise; 51 for `ask`.
+**Needs first:** 35, 56; 51 for its questions about permissions; 57 for notices and 58 for large text;
+62 for the promise.
 **Needed by:** none.
 
 ## Why
@@ -49,9 +50,11 @@ app a gamble.
 | `docs/MAKING_APPS.md` | **new**. The page. Each command on it is run by a test |
 | `docs/APP_PROMISES.md` | **new**. What an app may rely on |
 | `tools/axiom-app/` | **new**. `axiom-app`: `new`, `run`, `test`, `pack`. A crate of its own, outside the workspace: the host crate's `build.rs` builds all of AXIOM, and `src/lib.rs` looks for it in a build folder |
-| `src/image.rs` | Made usable by both: it takes no path of the build. `tools/axiom-app` includes the file |
-| `system/kernel/src/dev.rs` | Developer mode: what QEMU hands over, below |
-| `system/userland/src/bin/apps.rs` | From 56. Takes an app from the second disk in developer mode only |
+| `Cargo.toml` | `exclude` gets `tools`, or cargo takes the new crate for a part of the workspace |
+| `src/qemu.rs` | **new**. Starting QEMU, taken out of `src/lib.rs`, with every path as an argument. `tools/axiom-app` includes the file |
+| `src/libs.rs` | **new**. Which version of `glibc` and the X11 libraries an image has: packages of Debian by name, version and SHA-256. Takes the place of `add_libraries` in `src/image.rs` for images that are given out |
+| `system/kernel/src/main.rs` | Developer mode: reads what QEMU hands over with `setting`, and writes `/run/axiom/developer` |
+| `system/userland/src/bin/apps.rs` | From 56. In developer mode only: fetches an app from the computer that started QEMU |
 | `apps/templates/linux/` | **new**. A small window in C with X11 |
 | `apps/templates/kit/` | **new**. 30 lines with the kit |
 | `apps/templates/terminal/` | **new**. A program for the terminal, in Rust |
@@ -66,22 +69,28 @@ app a gamble.
 |---|---|
 | `axiom-app new NAME [--kit, --terminal]` | A folder with a program that runs, `recipe.toml` and a test |
 | `axiom-app run [PATH]` | Builds it if there is a `Cargo.toml` or `Makefile`, starts AXIOM in a window with it **installed as an app**, and opens it. What it prints comes to this terminal |
-| `axiom-app run --again` | The same AXIOM, still open: puts the new build in, in under 3 seconds. In developer mode `apps` fetches it from this computer over QEMU's own network, from the address and with the one-time word that QEMU handed over |
+| `axiom-app run --again` | The same AXIOM, still open: puts the new build in, in under 3 seconds. It leaves the build in `.axiom/`, and the first `run`, which is still going, hands it on |
 | `axiom-app test` | Without a window: 56's checks and the app's own `test.expect` (`docs/BUILD_AND_TEST.md`) |
 | `axiom-app pack` | What `apps/` wants: the packed file, its sum, the recipe with it filled in |
 
 - It fetches the newest `axiom.iso` once, checks its signature (49, purpose 1), and keeps it in
   `~/.cache/axiom`. `--image FILE` for one's own. Until 53 signs releases: the sum on the website,
   and it says so.
-- **How an app gets in without the store.** The image is signed and isn't changed. `axiom-app` makes
-  a second, small disk (FAT32) with the packed app, its recipe and `allow`, the answers of
-  `--allow`.
+- **How an app gets in without the store.** The image is signed and isn't changed. The first
+  `axiom-app run` listens on 127.0.0.1, on a free port, and answers two questions over HTTP/1.1 to
+  whoever knows the word: `GET /WORD/app`, a `tar` with the packed app, its recipe and `allow`, the
+  answers of `--allow`; and `GET /WORD/next?after=N`, which waits up to 30 seconds for a build newer
+  than the N-th and gives it the same way, else 204. Without a recipe it makes the smallest one that
+  can be read, and says so. `/axiom/apps` asks the first at start and then the second for as long as it
+  runs. `test` starts QEMU with `restrict=on` and `guestfwd` to that port alone.
 - **Developer mode** is on only if QEMU hands over `opt/org.getaxiomos/developer` (its `fw_cfg`
-  device), which only whoever starts the virtual computer can do. No disk, file or program can turn
-  it on, and on a real PC it doesn't exist. Then `apps` treats the recipe on that disk as if it were
-  in the signed list, the app's number comes from the **recipe's name** and not from the file's sum,
-  so a new build keeps its home and its answers, and `allow` is read. The taskbar shows `Developer
-  mode`.
+  device), `10.0.2.2:PORT WORD`, the word 32 random hex digits, new at each start. Only whoever
+  starts the virtual computer can do that. The kernel writes it to `/run/axiom/developer`, mode 600,
+  of user 0, so no app reads it; the device itself can't be reached by programs. No disk, file or
+  program can turn it on, and on a real PC it doesn't exist. Then `apps` treats the recipe it
+  fetched as if it were in the signed list, the app's number comes from the **recipe's name** and
+  not from the file's sum, so a new build keeps its home and its answers, and `allow` is read. The
+  taskbar shows `Developer mode`.
 - `run` keeps the app's files from one time to the next in `.axiom/` beside the source; `--fresh` starts
   without. It never touches `axiom-data.img`.
 - **As the person will have it:** a home of its own and no permissions, with 51's questions. So the
@@ -90,8 +99,10 @@ app a gamble.
 - Libraries an app needs and doesn't bring are named, not silently copied from this computer: `Your
   app needs libfoo.so.3, which AXIOM doesn't have. Put it in the app, in lib/.` An app is started
   with `LD_LIBRARY_PATH` on its own `lib/`. `glibc` and the X11 libraries come with AXIOM's image,
-  one named version for each release: today `build.rs` copies them from whatever computer builds it,
-  so stage 3 pins them first.
+  one named version for each release: today `add_libraries` in `src/image.rs` copies them from
+  whatever computer builds it, and only those that a program on the disk asks for. So stage 2 begins
+  with `src/libs.rs`. A program built for a newer one: `Your app was built for glibc 2.41, and AXIOM
+  has 2.36. Build it on an older system, for example in a container of Debian 12.`
 - Calls the app asked for and didn't get, and those that were told yes and did nothing, are listed
   at the end (21). `Your app asked for 3 things AXIOM doesn't have. It may still work.`
 - Needs `qemu-system-x86_64` and its firmware, and says how to get them on Debian, Fedora and Arch. On
@@ -102,16 +113,19 @@ app a gamble.
 
 1. The recipe can be read, and nothing in it is missing.
 2. It starts, and a window or its text is there within 10 seconds. A picture is kept.
-3. When the window's cross is pressed it ends, or opens a new window, within 5 seconds.
-4. With every permission refused it says so in words and doesn't crash.
-5. It writes only in its home.
-6. Text at 200% (58) and in "strong contrast": a picture of each, to be looked at. An ordinary X11
-   program needn't follow 58 and doesn't fail here.
+3. If it has a window: when the cross is pressed it ends, or opens a new window, within 5 seconds.
+4. With every permission refused it doesn't crash. `look:` whether it says so in words, if it asked
+   for any.
+5. It tried to write nowhere but in its home and `/tmp`. 51 refuses the rest, so this reads the
+   refusals in the kernel's log.
+6. `look:` text at 200% (58) and in "strong contrast", a picture of each, if it has a window. An
+   ordinary X11 program needn't follow 58 and doesn't fail here.
 7. `test.expect`, if there is one.
 
 Answer 0 or 1, one line each, `ok` or what is wrong. The store runs the same command (56), **so what
 fails there fails here first.** 56 asks for more than a machine can say: licence, the maker's
-address, two people who have read it. The two that need eyes are marked `look:`.
+address, two people who have read it. What needs eyes is marked `look:` and doesn't change the
+answer. Until stage 4 the store does these by hand.
 
 ### `docs/APP_PROMISES.md`
 
@@ -125,7 +139,8 @@ address, two people who have read it. The two that need eyes are marked `look:`.
 | The kit's functions, by the version in `Cargo.toml` | Its pictures dot by dot |
 
 - Each row has the version it is true from and the test that keeps it. **A row without a test isn't
-  allowed in.** A test reads the page and looks for each name.
+  allowed in.** A test reads the page and looks for each name: the test must exist and may not be
+  `ignored`.
 - The page is written from what has run (`docs/STATUS.md`), so at first it is short.
 
 ### The page
@@ -137,8 +152,10 @@ that another was read.
 
 ## Stages
 
-1. **`axiom-app run`** for a program that exists, from the image and a second disk, in developer mode.
-2. **`new` with the Linux and terminal templates,** and the page's first half.
+1. **`axiom-app run`** for a program that exists, from the image, in developer mode, with `--image`
+   until a release has it.
+2. **The libraries by version** (`src/libs.rs`), then **`new` with the Linux and terminal
+   templates,** and the page's first half.
 3. **`APP_PROMISES.md` with its test.**
 4. **`test` and `pack`,** and the store using them.
 5. **The kit as a crate,** with its template.
@@ -155,14 +172,17 @@ that another was read.
 ## Tests
 
 - `the_page_is_true`: takes every command between ``` marks in `docs/MAKING_APPS.md`, runs them in
-  an empty folder in order, and looks for the lines the page shows.
+  an empty folder in order, without a window, with `--image` of this build and no network, and looks
+  for the lines the page shows. A command with `# by hand` behind it (handing in, fetching a
+  release) is left out, and the test says which and how many.
 - `every_promise_has_a_test`: names in `docs/APP_PROMISES.md` against the test files.
 - `each_template_starts`: `new`, `test`, for all three.
 - `tests/making_apps.rs`: a recipe with each line missing or wrong; an app that never opens a
   window, one that doesn't close, one that writes outside its home. Each gives its own message.
 - An image with a wrong signature isn't started.
-- `attack`: the second disk without developer mode: nothing is taken from it. A program that asks
-  for `--again`'s address with another word.
+- `attack`: without developer mode nothing is fetched. With it: a program that reads
+  `/run/axiom/developer`, asks the address with another word, or answers in its place; a `tar` with
+  `../` and with links that lead out.
 
 ## Open questions
 

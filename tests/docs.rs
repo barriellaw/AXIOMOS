@@ -100,7 +100,7 @@ fn tables_are_whole() {
 
 #[test]
 fn links_lead_somewhere() {
-    let mut files: Vec<PathBuf> = vec![root().join("AGENTS.md"), root().join("README.md")];
+    let mut files: Vec<PathBuf> = fs::read_dir(root()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
     for d in ["docs", "docs/specs"] { files.extend(fs::read_dir(root().join(d)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md"))); }
     let mut wrong = vec![];
     for f in files {

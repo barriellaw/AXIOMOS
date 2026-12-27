@@ -51,11 +51,12 @@ answer, and a computer decides for itself whether it is its turn.
 
 ## Contracts
 
-- **The record,** on the start partition, twice, with a sum: for each copy its version, `tries`
-  left (0 to 3), `good` (yes or no). The loader takes the newest that is good or has tries left,
-  takes one try off before starting it, and else the other. Neither: recovery. Beside them one byte for
-  78: 1 offline, 2 programs are held. **While AXIOM runs only the kernel writes the record;**
-  `/axiom/update` asks for its part by op 3. The loader changes `tries` and nothing else.
+- **The record,** on the start partition, twice, with a sum: for each copy its version, when it was
+  put in (a number that rises by one), `tries` left (0 to 3), `good` (yes or no). The loader takes
+  the one installed last that is good or has tries left, takes one try off before starting it, and
+  else the other. Neither: recovery. Beside them one byte for 78: 1 offline, 2 programs are held.
+  **While AXIOM runs only the kernel writes the record;** `/axiom/update` asks for its part by op 3.
+  The loader changes `tries` and nothing else.
 - **The loader is outside both copies, so it has its own two:** `EFI/AXIOM/a.efi` and `b.efi` on
   the start partition, each with a start entry in the firmware. A new loader is written over the
   one not in use, flushed, read back, and tried once with the firmware's `BootNext`. If that start
@@ -71,9 +72,9 @@ answer, and a computer decides for itself whether it is its turn.
 - **At the address:** `latest` (signed, purpose 1): version, date, the oldest version still
   allowed, size, sum, words for people, share of computers in percent. Then the image, whole, and
   differences from the last three versions in 4 KB pieces.
-- With 82, `latest` also names the number of the newest list of keys, is signed by as many keys as
-  that list asks for, and "oldest allowed" is taken over only from a version that was installed and
-  found good.
+- With 82, new lists of keys are fetched before `latest`, which names the number of the newest as a
+  hint, is signed by as many keys as that list asks for, and "oldest allowed" is taken over only
+  from a version that was installed and found good.
 - **Never backwards** by an attacker: a version older than "oldest allowed" isn't started, except
   by the person in recovery with the password. A `latest` older than 30 days:
   `AXIOM hasn't heard about updates since <date>.`

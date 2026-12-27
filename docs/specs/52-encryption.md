@@ -63,11 +63,11 @@ signed. Checking everything at start would take minutes.
   this.
 - **Each person's key:** 32 random bytes, for their folder and their keeper (49). It is stored
   twice, wrapped: by their password (Argon2id, own salt), and for recovery; and once more for each
-  security key (67) or card (77) that may stand in for the password. A new password wraps the same key again;
-  nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the public half is stored
-  openly, the secret half only wrapped by the recovery key. So a person can be added later without
-  the recovery key at hand. **Whoever has the recovery key can open every person's files on this
-  computer.** Set-up says so. An administrator alone can't.
+  security key (67) or card (77) that may stand in for the password. A new password wraps the same
+  key again; nothing is encrypted anew. For recovery, set-up makes an X25519 pair: the public half
+  is stored openly, the secret half only wrapped by the recovery key. So a person can be added later
+  without the recovery key at hand. **Whoever has the recovery key can open every person's files on
+  this computer.** Set-up says so. An administrator alone can't.
 - **At start the kernel asks, not the loader:** the system parts aren't encrypted, only signed, so
   the kernel, its keyboards and the reader (58) are there before Files is opened, and no key is
   ever handed over in `BootInfo`. `Password for this computer:` takes the password of any person
@@ -92,8 +92,10 @@ signed. Checking everything at start would take minutes.
 - **Tree of sums:** SHA-256 over 4 KB, 128 to a block; the top, the size and the version are signed
   (49, purpose 1). A block that doesn't fit answers 5; if it is one that AXIOM needs:
   `AXIOM's own files were changed or damaged. Starting the other copy.` (53)
-- **Secure Boot:** the loader is one signed file. It starts only a kernel signed with the same key,
-  unless Secure Boot is off, and then it says so on the screen for two seconds and in Settings.
+- **Secure Boot:** the loader is one signed file, with the `boot` key that the firmware knows
+  (X.509, RSA-2048; 82). The loader starts only a system whose tree is signed by AXIOM's working
+  keys (49, purpose 1; how many: 82), unless Secure Boot is off, and then it says so on the screen
+  for two seconds and in Settings.
 - **Techies:** `Settings > Security > Allow my own system` turns the checks off, after the password
   and a warning; the start screen then always says so. Never hidden, never removed.
 - **IOMMU:** from the `DMAR` table. Each device reaches only its driver's pages. Thunderbolt

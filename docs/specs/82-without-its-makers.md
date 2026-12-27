@@ -1,7 +1,7 @@
 # 82. AXIOM without its makers
 
 **Status:** Not built.
-**Needs first:** nothing for stage 1; 49 for stages 2 and 3; 52 and 53 for stage 4; 62 for stage 5.
+**Needs first:** nothing for stage 1; 49 for stages 2 and 3; 37, 52, 53, 55 and 57 for stage 4; 62 for stage 5.
 **Needed by:** none.
 
 ## Why
@@ -44,8 +44,8 @@ from pieces was turned down as well: at that moment it is whole on one computer.
 **The list of keys is itself signed, by the old holders and the new.** So a holder can be replaced
 without touching the computers that are out there, and a thief with one **root** key can do nothing
 alone. A working key is another matter: with `need-work 1`, whoever has it can put out a version
-alone until its date or until it is `gone`. That is so today, and `docs/GOVERNANCE.md` says it. With
-three holders `need-work` is 2.
+alone until its date or until it is `gone`. So it will be from the first signed release on, as long as
+there is one holder, and `docs/GOVERNANCE.md` will say it then. With three holders `need-work` is 2.
 
 **If everything fails, the person at the computer decides, not a back door.** There is no secret way
 for the makers to put in a new root key. An administrator can, by hand, with a warning. This also is
@@ -78,15 +78,17 @@ It gets older, and says so.
 - **Who can do what:** a table with the rows push to `dev`, to `testing`, to `main`; make a build;
   sign a release; answer a report of a flaw; spend money; change this page. Its columns: who today,
   what happens if they can't for a month.
-- **It is true or it is changed.** Each release checks it (62's list of steps gets the line). At
-  first the first column says "the owner" in every row, and the second says "nothing happens",
-  because that is so.
+- **It is true or it is changed.** Each release checks it (62's list of steps gets the line). At first
+  the first column says "the owner" and the second "nothing happens", but for one row: `sign a release`
+  says **"Nobody. Nothing is signed yet"** until 49 and 53 are built. Until 62 has its list of steps,
+  the page has the date it was last checked.
 - **How decisions are made:** `docs/ROADMAP.md`, "Decisions that shape several specs", is the
   record. A decision changes there, in a commit that says why. Who may: the owner; with three or
   more people who have each done stages for six months, two of three.
 - **How someone becomes one of them:** ten stages or fixes taken in, over at least three months;
-  asked by one, agreed by all. Leaving is a line, not a drama. After six months of silence a
-  person's rights end, and come back when they ask.
+  asked by one, agreed by all. Leaving is a line, not a drama. After six months of silence
+  a person's rights to push end, and come back when they ask. Not for the only one who has them, and a
+  holder of a key who signs once a year isn't silent.
 - **Agents** write code and papers. They hold no key, can't be a holder, and don't count as a second
   reader **of a release**. A person stands behind each. For an app's recipe 56's rule holds until
   there is a second person: the owner, and a checking run by an agent.
@@ -96,14 +98,18 @@ It gets older, and says so.
 ### `CONTRIBUTING.md`
 
 One page: what to begin with (`docs/ROADMAP.md`, "What can be started now"); how to say that you
-have begun; what must pass; that contributions are under Apache-2.0, as `LICENSE` says, and each
-commit says `Signed-off-by` (the Developer Certificate of Origin 1.1); how long an answer takes,
-with a true number; where to ask; how to report a flaw (`SECURITY.md`, 62). No contract to sign that
-hands rights to the owner: it would let one person close what all have written.
+have begun; what must pass; that contributions are under Apache-2.0, as `LICENSE` says, and that in
+work sent in by others each commit says `Signed-off-by` (the Developer Certificate of Origin 1.1).
+**A person signs that, for what their agent wrote too; an agent never signs it by itself or in
+somebody's name.** The owner's own commits don't need it. Then how long an answer takes, where to
+ask, and how to report a flaw. What the owner hasn't said yet stands there as it is: `No time is
+promised yet.` And until 62, stage 1, there is a `SECURITY.md`: `There is no private address for
+flaws yet.` No contract to sign that hands rights to the owner: it would let one person close what
+all have written.
 
 ### The list of keys
 
-A text file, so that a person can read what they are trusting. In `name value` lines, sorted:
+A text file, so that a person can read what they are trusting. In `name value` lines, in this order:
 
 ```
 AXKEYS1
@@ -112,6 +118,7 @@ made 2027-05-01
 need 2
 need-work 2
 from https://example.org/axiom/
+boot 2d5e...
 root 4f1c... first holder, since 2027-02-01
 root 90ab... second holder, since 2027-02-01
 root c77e... third holder, since 2027-05-01
@@ -129,32 +136,42 @@ gone 73aa... 2027-04-20 lost
   roots of the **old** list, and by `need` different roots of the new one. Two signatures by one key
   count once. A computer that missed some takes them one after the other; the website keeps all of
   them for ever.
-- `from`: where `latest` is (53). `boot`: the public half of the key that the PC's firmware must
-  know (52), if it isn't the one before. A key's number is the first 8 bytes of its public half's
-  SHA-256.
+- `from`: where `latest` is (53). `boot`: the SHA-256 of the certificate that the PC's firmware must
+  know (52). A key's number is the first 8 bytes of its public half's SHA-256.
 - `work`: the purpose (49), the key, its last day. `need-work`: how many different working keys must
-  sign `latest` and an image. At least 2 as soon as there are 3 roots.
+  sign `latest`, an image and the list of apps (56). At least 2 as soon as there are 3 roots.
 - A working key signs for its purpose until its date. **A signature holds no date that could be
   believed:** whoever has an old key can write any. So over the network only keys whose date hasn't
   passed count. From a stick in the person's hand an older one is taken after `This was signed with
   a key that is no longer in use.`
 - `gone` counts at once for everything that is fetched or put in, **not for a system copy that is on
   the disk already:** otherwise a stolen key would stop every computer. So the loader checks the
-  signature and leaves `gone` to `/axiom/update`, which won't write such a copy. If the running one
-  was signed only by keys that are gone, Settings and one notice say `Update soon: the key this
-  version was signed with is no longer trusted.`
-- What was signed by a stolen key before the theft and after can't be told apart, so **all releases
-  that count are signed anew.** The page has that as a step.
-- **`latest` names the number of the newest list.** A higher one than the computer has: fetch the
-  list first. The holders make a list at least every 12 months, changed or not.
-- **"Oldest allowed" (53) can be poisoned** by a stolen key: a number so high that nothing true may
-  start. So it is taken over only from a `latest` whose image has been installed and found good, is
-  never higher than that image's own version, and is forgotten when a new list marks the key that
-  signed it as `gone`.
+  signature and leaves `gone` to `/axiom/update`, which won't write such a copy. If fewer than
+  `need-work` of the keys that signed the running one are still good, Settings and one notice say
+  `Update soon: the key this version was signed with is no longer trusted.`
+- What was signed by a stolen key before the theft and after can't be told apart, so **all
+  releases that count are signed anew, as a new version with the next number.** The page has that as a
+  step.
+- **Lists come first.** `/axiom/update` asks for the list after its own, and the one after that, until
+  there is none; only then does it read `latest`. So a computer that was off for years finds its way:
+  `latest` is signed with keys that its old list may not know. The number of the newest list in
+  `latest` is a hint, nothing more, or a thief could send computers looking for one that isn't there.
+- **The holders make a list every 10 months,** changed or not. Working keys last 12, so for two months
+  the old and the new ones both count.
+- **Numbers that only rise can be poisoned** by a stolen key: one so high that nothing true comes after
+  it. That holds for "oldest allowed", for versions (53) and for the list of apps (56). So each is kept
+  with the keys that signed it, and **when a list makes one of these `gone`, the number is forgotten:**
+  the next good one is taken, higher or lower. A system copy with such a signature may be followed by a
+  lower version. The loader takes the copy that was installed last, not the one with the highest number
+  (53). And "oldest allowed" is taken over only from a `latest` whose image was installed and found
+  good, and is never higher than that image's version.
 - **What stays open, and `docs/KEYS.md` says it:** whoever has a stolen working key *and* controls a
-  computer's network can keep the new list from it, for 13 months at most; then it says `AXIOM's
-  list of keys is old.` And former holders, `need` of them together, can make a different next list
-  for computers that haven't seen the true one yet.
+  computer's network can keep the new list from it until that key's date, 12 months at most; after
+  13 it says `AXIOM's list of keys is old.` Whoever has such a key *and* can write to a computer's
+  disk can put a system there that the loader starts, since it doesn't look at `gone`. Dates need a
+  clock: it is never taken to be earlier than the newest signed thing the computer has seen. And
+  former holders, `need` of them together, can make a different next list for computers that haven't
+  seen the true one yet.
 - Names of holders are what they choose to be called. Where a key is kept is never written down in the
   repository.
 
@@ -164,8 +181,12 @@ Each part is numbered steps with what one sees after each, and a time.
 
 | Part | In short |
 |---|---|
-| Making | Each holder alone, on a computer that is never online, started from a checked AXIOM stick. `axkeys make` shows the secret half as 24 words, to be written on two sheets; signing asks for them, and nothing is kept on the disk. Hardware tokens: later, when one has been tried; the public half and a signature over a given sentence go to the others, who compare it by voice |
-| Signing once a year | Two holders, each at home. The file goes there and back; the keys don't travel |
+| Making | Each holder alone, on a computer that is never online, started from a checked AXIOM stick. `axkeys make` shows the secret half as 24 words, to be written on two sheets, each whole (English words of BIP 39, which hold 32 bytes and a check); signing asks for them, and nothing is kept on the disk. Hardware tokens: later, when one has been tried; the public half and a signature over a given sentence go to the others, who compare it by voice |
+| Signing a list, every 10 months | Two holders, each at home. The file goes there and back; the keys don't travel |
+| Working keys | One for each purpose and person, on a stick that is only plugged in to sign, never on GitHub. `latest` is signed anew at least every 3 weeks and the list of apps every 10 days, or computers call them old (53, 56). With `need-work 2` that takes two people each time: say so to whoever thinks of becoming one |
+| The `boot` key | One, with one holder, on paper like a root. Only needed when the loader changes, which is seldom |
+| The `boot` key is lost | Loaders stay as they are. A new one goes into the next list, and into each PC by hand |
+| The `boot` key is stolen | Whoever has it and can write to a PC's start partition can put a loader there that checks nothing. From afar it is no use alone. New key, new list, and people are asked to put it into their PC and take the old one out |
 | **The only one is lost** (today's case, `need 1`) | The working key goes on until its date. Within that time a new list, put in by hand on each computer, below. No list that they take by themselves is possible |
 | **The only one is stolen** (today's case) | The thief can do all that the owner can. As "two are stolen" |
 | One is lost | The two others sign a list without it and with a new one. Within 30 days. No hurry: nobody has it |
@@ -191,16 +212,23 @@ Each part is numbered steps with what one sees after each, and a time.
 - `What can I do?` opens a help page (57) that is on the disk already: keep using it; how to take
   all files elsewhere (55, "Leaving again"); how to follow someone who carries on.
 - **Putting in a list by hand:** `update keys FILE`, or Settings, `Updates > More > Who makes
-  AXIOM`. Needs the administrator's password. Shows for each root its name and six words to compare
-  (as 61 does at joining), then: `From now on these people decide what runs on this computer.
-  Compare the words with them in another way than the one this file came by.` `Trust them`, `Don't`,
-  half a minute before the first one can be pressed. **Then once more before AXIOM starts:** the
-  loader shows the same words and waits for a key. No program runs then, so none can press it.
+  AXIOM`. Needs the administrator's password. **It must be signed by `need` of its own roots;** else
+  anybody could put their own working keys beside true roots. Shows the names of the roots and **six
+  words made from the SHA-256 of the whole file,** so that they stand for every line of it, then:
+  `From now on these people decide what runs on this computer. Compare the words with them in
+  another way than the one this file came by.` `Trust them`, `Don't`, half a minute before the first
+  one can be pressed. **Then once more before AXIOM starts:** the loader shows the same words and
+  `Press F10 to trust them.` Nothing pressed for 30 seconds, or another key: the list from before
+  stays, and AXIOM starts. No program runs then, so none can press it, and a computer that nobody
+  sits at isn't stopped.
 - **Where it is kept:** the list by hand and those that follow it lie on the start partition, twice,
   as 53's record does. That can be written from outside, so the loader keeps the list's SHA-256 in a
   firmware variable that can only be reached before the system starts (without the attribute
-  `RUNTIME_ACCESS`), and takes no other list by hand. Lists that follow from the built-in one need
-  no such thing: the loader checks the chain of signatures.
+  `RUNTIME_ACCESS`), and takes no other list by hand. One of that name **with** the attribute was
+  made by somebody else's system: the loader deletes it and takes it for none. Beside it stands the
+  highest number of a list ever seen: if the newer lists were deleted, the loader starts and
+  `/axiom/update` says `AXIOM's list of keys was set back. It is being fetched again.` Lists that
+  follow from the built-in one need no such thing: the loader checks the chain of signatures.
 - **The firmware's key:** if the list has another `boot` key, and Secure Boot is on, the new key
   must be put into the PC as at set-up (52), before the new system is started. `docs/CARRYING_ON.md`
   leads through it; the old key stays until a start with the new one was good.
@@ -226,7 +254,8 @@ Each part is numbered steps with what one sees after each, and a time.
 
 1. **Papers for today:** `docs/GOVERNANCE.md`, `CONTRIBUTING.md`, and links to them. One person,
    said plainly. No code. `docs/SUPPORT.md` is 62's; until it exists, the sentence stands in
-   `docs/GOVERNANCE.md`.
+   `docs/GOVERNANCE.md`. **Stay on a branch that isn't pushed until the owner has read both,** and
+   list what only the owner can answer: times, places, who gets the letter.
 2. **The list of keys,** `axkeys`, two of three, in `tests/keys.rs` with practice keys.
 3. **`docs/KEYS.md`,** and the first practice, with three people or one playing three, and saying which.
 4. **On the computer:** new lists, the messages, `update keys`, the loader's question. With 52's
@@ -246,15 +275,20 @@ Each part is numbered steps with what one sees after each, and a time.
 
 ## Tests
 
+- `tests/docs.rs` also looks at the links in `CONTRIBUTING.md`; that is all that can be tested of
+  stage 1.
 - `tests/keys.rs`: a list with a number too high, too low, the same; signed by one root twice; by
   old ones only; by new ones only; by a `gone` one; `need 0`; a hundred roots; a wrong purpose; cut
-  at each byte; marked practice keys. Three lists in a row, the middle one missing.
+  at each byte; marked practice keys. Three lists in a row, the middle one missing. A computer five
+  lists behind, whose own keys have all passed their date. True roots with somebody else's working
+  keys, by hand.
 - `updates_have_stopped`: the clock at 31, 91 and 366 days; what is said, how often, and that all
   else works.
 - `someone_else_carries_on`: a second set of keys, put in by hand; then `latest` by the old holders is
   refused, and after `update keys back` it isn't.
 - `a_stolen_key_ends`: signed with a key that is `gone`, or past its date, over the network and from
-  a stick; an "oldest allowed" of 9999; the running copy signed by a key that is gone still starts.
+  a stick; an "oldest allowed", a version and a list of apps with the number 9999, and that true
+  ones are taken after the new list; the running copy signed by a key that is gone still starts.
 - `attack`: `update keys` without 50's window; a program that presses `Trust them`; writing the list
   on the start partition directly (the loader's sum notices); writing the firmware variable from the
   running system.

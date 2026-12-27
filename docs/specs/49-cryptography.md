@@ -62,6 +62,7 @@ one, and never take one that isn't in the table.
 | 54, S3 | HMAC-SHA256, `rustls` | Covered |
 | 60, Windows shares | AES-CMAC, AES-GCM, SHA-512; signing in also needs MD4 and MD5 | Not chosen yet. The last two are broken and used for nothing else |
 | 61, WireGuard | X25519, ChaCha20-Poly1305 are here; BLAKE2s | `BLAKE2s` not chosen yet |
+| 52, the loader | X.509 with RSA-2048, the only kind PC firmware is sure to take. Made on Linux with `sbsign` by whoever puts out a release; the firmware checks it | Nothing here: AXIOM neither makes nor checks it |
 | 77, cards | Checking signatures by RSA and P-256; wrapping a key for the card: RSA-OAEP, or agreeing by P-256 (ECDH). The card signs and unwraps | RSA not chosen yet; userland only |
 | 67, passkeys | Signing with P-256 (ES256), SHA-256 | P-256 not chosen yet. One choice should serve 44, 45, 52 and this |
 

@@ -312,7 +312,7 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: &Rc<Tty>) -> Result<Rc
     let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, Frame::default());
     let mut argv = vec![path.as_bytes().to_vec()];
     argv.extend(args.iter().map(|a| a.as_bytes().to_vec()));
-    let env = ["PATH=/bin:/usr/bin:/programs", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh"].iter().map(|s| s.as_bytes().to_vec()).collect();
+    let env = ["PATH=/bin:/usr/bin:/programs", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0"].iter().map(|s| s.as_bytes().to_vec()).collect();
     let before = CUR.get().replace(t.clone());
     let r = crate::exec::exec(path, argv, env, t.frame());
     *CUR.get() = before;

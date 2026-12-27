@@ -51,7 +51,7 @@ fn main() {
     let put = |from: PathBuf, to: &str| { let to = disk.join(to); fs::create_dir_all(to.parent().unwrap()).unwrap(); fs::copy(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display())); };
     put(dirs[0].join("loader.efi"), "EFI/BOOT/BOOTX64.EFI");
     put(dirs[1].join("kernel"), "axiom/kernel.elf");
-    for p in ["shell", "winrun", "dosrun"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
+    for p in ["shell", "winrun", "dosrun", "xserver"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
     put(dirs[2].join("hello-linux"), "programs/hello-linux");
     for p in ["hello-windows", "clicker"] { put(dirs[3].join(format!("{p}.exe")), &format!("programs/{p}.exe")); }
     let mut links = String::new();
@@ -80,5 +80,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_LOCALS={}", dirs[2].join("locals").display());
     println!("cargo:rustc-env=AXIOM_NETS={}", dirs[2].join("nets").display());
     println!("cargo:rustc-env=AXIOM_STUCK={}", dirs[2].join("stuck").display());
+    println!("cargo:rustc-env=AXIOM_HELLO_X={}", dirs[2].join("hello-x").display());
+    println!("cargo:rustc-env=AXIOM_MONO={}", fonts.join("mono.bin").display());
     println!("cargo:rustc-env=AXIOM_SOCKETS={}", dirs[3].join("sockets.exe").display());
 }

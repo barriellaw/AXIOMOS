@@ -1018,6 +1018,25 @@ fn alt_f4_closes_the_window_in_sight() {
     let _ = fs::remove_file(data);
 }
 
+/// A program that speaks X11, the way Linux programs open windows.
+#[test]
+fn a_linux_program_opens_a_window() {
+    if !ready() { return; }
+    let data = save_disk("hellox", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_with("hellox", &data, &[("/axiom/hello-x", &hello), ("/axiom/a", b"/axiom/hello-x > /home/said\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    let (x, y) = d.r.find([0x20, 0x60, 0xC0]);
+    // All of it, but for the corners, which the desktop rounds.
+    assert_eq!([(299, 0), (0, 180), (299, 180), (20, 199)].map(|(i, j)| d.r.colour(x + i, y + j)), [[0x20, 0x60, 0xC0]; 4]);
+    d.keys("alt+f4");
+    while d.r.colour(x + 150, y + 100) == [0x20, 0x60, 0xC0] { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after a Linux program's window");
+    has(&inside_with("hellox2", "cat /home/said\n", &[], Some(&data)), &["\nshown\nclosed\n"]);
+    let _ = fs::remove_file(data);
+}
+
 /// Turning off when something can't be kept: AXIOM stays on to say so, once.
 #[test]
 fn turning_off_waits_when_something_cannot_be_saved() {

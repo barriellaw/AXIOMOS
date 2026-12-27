@@ -1,0 +1,86 @@
+//! A small X11 program that speaks the protocol without any library, for the tests. `hello-x` opens a blue window, says
+//! `shown`, and says `closed` when it is closed. `hello-x --check` only sees whether the display server answers, and
+//! `hello-x --garbage` sends it ten million random bytes.
+use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
+
+const PLACE: &str = "/tmp/.X11-unix/X0";
+const HELLO: [u8; 12] = [b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+fn connect() -> UnixStream {
+    // The server may have been started a moment ago.
+    let start = Instant::now();
+    loop { match UnixStream::connect(PLACE) { Ok(s) => return s, Err(e) if start.elapsed() > Duration::from_secs(20) => { eprintln!("hello-x: no display server: {e}"); std::process::exit(1) } Err(_) => std::thread::sleep(Duration::from_millis(50)) } }
+}
+fn u32at(b: &[u8], i: usize) -> u32 { u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) }
+/// Says hello. Gives the first number for this program's own things, and the root window.
+fn greet(s: &mut UnixStream) -> (u32, u32) {
+    s.write_all(&HELLO).unwrap();
+    let mut h = [0; 8];
+    s.read_exact(&mut h).unwrap();
+    let mut b = vec![0; u16::from_le_bytes([h[6], h[7]]) as usize * 4];
+    s.read_exact(&mut b).unwrap();
+    assert_eq!(h[0], 1, "refused: {}", String::from_utf8_lossy(&b));
+    let vendor = (u16::from_le_bytes([b[16], b[17]]) as usize).next_multiple_of(4);
+    (u32at(&b, 4), u32at(&b, 32 + vendor + b[21] as usize * 8))
+}
+fn request(op: u8, d: u8, words: &[u32], text: &[u8]) -> Vec<u8> {
+    let mut v = vec![op, d, 0, 0];
+    v.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+    v.extend(text);
+    v.resize(v.len().next_multiple_of(4), 0);
+    let n = (v.len() / 4) as u16;
+    v[2..4].copy_from_slice(&n.to_le_bytes());
+    v
+}
+fn heard(s: &mut UnixStream) -> [u8; 32] { let mut e = [0; 32]; if s.read_exact(&mut e).is_err() { eprintln!("hello-x: the display server closed the connection"); std::process::exit(1); } e }
+fn atom(s: &mut UnixStream, name: &str) -> u32 { s.write_all(&request(16, 0, &[name.len() as u32], name.as_bytes())).unwrap(); u32at(&heard(s), 8) }
+
+fn main() {
+    let a = std::env::args().nth(1).unwrap_or_default();
+    let mut s = connect();
+    if a == "--garbage" { return garbage(); }
+    let (base, root) = greet(&mut s);
+    if a == "--check" { s.write_all(&request(43, 0, &[], &[])).unwrap(); assert_eq!(heard(&mut s)[0], 1); println!("server alive"); return; }
+    let (window, gc) = (base + 1, base + 2);
+    let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
+    // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
+    s.write_all(&request(1, 0, &[window, root, 0, 200 << 16 | 300, 1 << 16, 0, 2 | 1 << 11, 0xFFFFFF, 1 << 15], &[])).unwrap();
+    s.write_all(&request(18, 0, &[window, 39, 31, 8, 5], b"Hello")).unwrap();
+    s.write_all(&request(18, 0, &[window, protocols, 4, 32, 1, delete], &[])).unwrap();
+    s.write_all(&request(55, 0, &[gc, window, 4, 0x2060C0], &[])).unwrap();
+    s.write_all(&request(8, 0, &[window], &[])).unwrap();
+    let mut shown = false;
+    loop {
+        let e = heard(&mut s);
+        match e[0] & 127 {
+            0 => { eprintln!("hello-x: error {} for request {}", e[1], e[10]); std::process::exit(1); }
+            12 => { s.write_all(&request(70, 0, &[window, gc, 0, 200 << 16 | 300], &[])).unwrap(); if !std::mem::replace(&mut shown, true) { println!("shown"); } }
+            33 if u32at(&e, 8) == protocols && u32at(&e, 12) == delete => { println!("closed"); return; }
+            _ => {}
+        }
+    }
+}
+
+fn garbage() {
+    let (mut x, mut left, mut turn, mut answers) = (0x9E37_79B9_7F4A_7C15u64, 10_000_000usize, 0u32, vec![0; 1 << 16]);
+    while left > 0 {
+        let mut s = connect();
+        // Every other time it is let in first, so that the bytes are taken for requests.
+        if turn % 2 == 1 { greet(&mut s); }
+        turn += 1;
+        s.set_nonblocking(true).unwrap();
+        let mut most = 1_000_000.min(left);
+        'one: while most > 0 {
+            let b: Vec<u8> = (0..512).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).take(most).collect();
+            let (mut at, mut stuck) = (0, 0);
+            while at < b.len() {
+                match s.write(&b[at..]) {
+                    Ok(n) => { (at, stuck) = (at + n, 0); (left, most) = (left - n, most - n); }
+                    // It may be waiting for its answers to be read.
+                    Err(e) if e.kind() == ErrorKind::WouldBlock && stuck < 2000 => { stuck += 1; match s.read(&mut answers) { Ok(0) => break 'one, Ok(_) => stuck = 0, Err(_) => std::thread::sleep(Duration::from_millis(1)) } }
+                    Err(_) => break 'one,
+                }
+            }
+        }
+    }
+    println!("sent after {turn} connections");
+}

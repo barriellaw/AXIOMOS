@@ -1,0 +1,435 @@
+//! Keyboard, mouse and what programs copy from each other, for the X11 server. The desktop says little: which of its
+//! windows a key or a click went to, never where that window is or which one has the keyboard. The rest is worked out here.
+use std::collections::{BTreeMap, HashSet};
+use crate::{proto::*, tree::*};
+
+/// Who gets what the mouse or the keyboard does until they let go of it. Each program can only take what is its own.
+#[derive(Clone)]
+pub struct Grab { window: u32, mask: u32, /** Its windows get what is theirs first. */ shared: bool, /** Ends when all buttons are up. */ held: bool, /** Ends when this key is up. */ key: u8, time: u32 }
+/// A grab that begins with a button or a key. 0 stands for any, and `0x8000` for any shift keys.
+pub struct Passive { window: u32, keys: bool, detail: u8, mods: u16, mask: u32, shared: bool }
+struct Selection { who: u32, window: u32, time: u32 }
+/// A window that another program may put a property on, because it asked for what that program has.
+struct Lent { to: u32, window: u32, names: Vec<u32>, watch: bool }
+#[derive(Default)]
+pub struct Input {
+    /// The desktop's front window as far as is known, and the X11 window that gets the keys: 0 for none.
+    active: u32, focus: u32, back: u8, focus_time: u32,
+    /// The window without a parent the pointer was last in, the place on the screen, and the innermost window there.
+    top: u32, at: (i32, i32), over: u32,
+    buttons: u16, mods: u16, lock: bool, down: [u8; 32],
+    selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
+}
+impl Input {
+    pub fn lent(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window) }
+    pub fn lent_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window && l.names.contains(&name)) }
+    pub fn watch(&mut self, to: u32, window: u32, on: bool) { for l in &mut self.lent { if l.to == to && l.window == window { l.watch = on; } } }
+    /// Programs that want to know when a property they put on this window changes.
+    pub fn watchers(&self, window: u32, name: u32) -> Vec<u32> { let l: HashSet<u32> = self.lent.iter().filter(|l| l.window == window && l.watch && l.names.contains(&name)).map(|l| l.to).collect(); l.into_iter().collect() }
+    /// A program has ended. `left` are the things that are still there.
+    pub fn forget(&mut self, who: u32, left: &HashSet<u32>) {
+        self.selections.retain(|_, s| s.who != who);
+        self.lent.retain(|l| l.to != who && left.contains(&l.window));
+        if !left.contains(&self.top) { (self.top, self.buttons) = (0, 0); }
+        for w in [&mut self.active, &mut self.focus, &mut self.over] { if !left.contains(w) { *w = 0; } }
+    }
+}
+const ANY_MODS: u16 = 0x8000;
+const PRESS: u32 = 1 << 2;
+const FOCUS: u32 = 1 << 21;
+/// For how long a program that was asked to close may say nothing, in milliseconds.
+const PATIENCE: u32 = 5000;
+fn later(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
+
+// ---- keys ----
+const PLAIN: &[u8; 58] = b"\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+const SHIFT: &[u8; 58] = b"\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+/// Keys the kernel marks with the top bit: its number, X11's number, and what X11 calls it.
+const EXTRA: [(u8, u8, u32); 18] = [
+    (0x9C, 104, 0xFF8D), (0x9D, 105, 0xFFE4), (0xB5, 106, 0xFFAF), (0xB7, 107, 0xFF61), (0xB8, 108, 0xFFEA), (0xC7, 110, 0xFF50), (0xC8, 111, 0xFF52), (0xC9, 112, 0xFF55), (0xCB, 113, 0xFF51),
+    (0xCD, 114, 0xFF53), (0xCF, 115, 0xFF57), (0xD0, 116, 0xFF54), (0xD1, 117, 0xFF56), (0xD2, 118, 0xFF63), (0xD3, 119, 0xFFFF), (0xDB, 133, 0xFFEB), (0xDC, 134, 0xFFEC), (0xDD, 135, 0xFF67),
+];
+/// The kernel's number for a key as X11's.
+fn code(scan: u32) -> Option<u8> { match scan { 1..=0x58 => Some(scan as u8 + 8), _ => EXTRA.iter().find(|k| k.0 as u32 == scan).map(|k| k.1) } }
+/// What a key means without and with Shift.
+fn meaning(code: u8) -> [u32; 2] {
+    if let Some(k) = EXTRA.iter().find(|k| k.1 == code) { return [k.2; 2]; }
+    let scan = code.wrapping_sub(8) as usize;
+    let pad = |c: u8| [match c { b'0'..=b'9' => 0xFFB0 + (c - b'0') as u32, c => 0xFF80 + c as u32 }; 2];
+    match scan {
+        1 => [0xFF1B; 2], 14 => [0xFF08; 2], 15 => [0xFF09, 0xFE20], 28 => [0xFF0D; 2], 29 => [0xFFE3; 2], 42 => [0xFFE1; 2], 54 => [0xFFE2; 2], 55 => pad(b'*'), 56 => [0xFFE9; 2], 58 => [0xFFE5; 2],
+        59..=68 => [0xFFBE + scan as u32 - 59; 2], 69 => [0xFF7F; 2], 70 => [0xFF14; 2], 71..=83 => pad(b"789-456+1230."[scan - 71]), 86 => [b'<' as u32, b'>' as u32], 87 | 88 => [0xFFC8 + scan as u32 - 87; 2],
+        _ => match (PLAIN.get(scan), SHIFT.get(scan)) { (Some(a), Some(b)) => [*a as u32, *b as u32], _ => [0; 2] },
+    }
+}
+/// The keys for Shift, Lock, Control and Alt, in the order of their bits. The other four have none.
+const SHIFT_KEYS: [[u8; 2]; 8] = [[50, 62], [66, 0], [37, 105], [64, 108], [0; 2], [0; 2], [0; 2], [0; 2]];
+
+impl<D: Desktop> Server<D> {
+    /// What the desktop says happened, as `WIN_EVENT` gives it.
+    pub fn event(&mut self, [win, kind, a, b, c, _]: [u32; 6], now_ms: u32) {
+        self.tick(now_ms);
+        let Some(top) = self.window(ROOT).and_then(|r| r.kids.iter().copied().find(|k| self.window(*k).and_then(|w| w.top.as_ref()).is_some_and(|t| t.desk == win as u64))) else { return };
+        let who = self.owner(top);
+        let menu = self.window(top).is_some_and(|w| w.menu);
+        if matches!(kind, 1 | 3) && !menu && self.input.active != top { self.focus_on(top); }
+        match kind {
+            1 | 6 => self.key(who, kind == 1, a, b as u8, c),
+            2 | 3 | 4 | 8 => {
+                let o = self.on_screen(top);
+                self.moved(who, top, (o.0.saturating_add(a as i32), o.1.saturating_add(b as i32)));
+                match kind {
+                    3 => self.press(who, if c == 2 { 3 } else { 1 }),
+                    // Only told once both buttons are up.
+                    4 => for n in [1, 3] { if self.input.buttons >> (n - 1) & 1 == 1 { self.release(who, n); } },
+                    8 => { self.press(who, 1); self.release(who, 1); }
+                    _ => {}
+                }
+            }
+            7 => {
+                if self.input.top != top { let (o, w) = (self.on_screen(top), self.window(top).map_or((0, 0), |w| (w.w / 2, w.h / 2))); self.moved(who, top, (o.0 + w.0, o.1 + w.1)); }
+                let n = if (a as i32) < 0 { 4 } else { 5 };
+                for _ in 0..(a as i32).unsigned_abs().min(20) { self.press(who, n); self.release(who, n); }
+            }
+            5 => self.close_asked(who, top),
+            _ => {}
+        }
+    }
+    fn close_asked(&mut self, who: u32, top: u32) {
+        let (kind, delete, now) = (self.atom(b"WM_PROTOCOLS"), self.atom(b"WM_DELETE_WINDOW"), self.now);
+        let knows = self.list(top, "WM_PROTOCOLS").contains(&delete);
+        let Some(c) = self.client(who) else { return };
+        // One that was asked before and has said nothing since hangs. So does one that can't be asked, as good as.
+        if !knows || !c.heard && c.asked.is_some_and(|t| now.wrapping_sub(t) >= PATIENCE) { c.over = true; return; }
+        if c.heard || c.asked.is_none() { c.asked = Some(now); }
+        c.heard = false;
+        self.tell(who, event(33, 32, W::default().w(top).w(kind).w(delete).w(now)));
+    }
+
+    // ---- the keyboard ----
+    fn key(&mut self, who: u32, down: bool, scan: u32, ch: u8, mods: u32) {
+        let Some(k) = code(scan) else { return };
+        let new = (mods & 1 | (mods & 2) << 1 | (mods & 4) << 1) as u16;
+        // The desktop doesn't say whether Caps Lock is on, but a letter shows it.
+        if down && ch.is_ascii_alphabetic() { self.input.lock = ch.is_ascii_uppercase() != (new & 1 == 1); }
+        // The shift keys count from the event after their own.
+        if !SHIFT_KEYS.iter().flatten().any(|s| *s == k) { self.input.mods = new; }
+        let state = self.state();
+        if down { self.input.down[k as usize / 8] |= 1 << (k % 8); } else { self.input.down[k as usize / 8] &= !(1 << (k % 8)); }
+        self.input.mods = new;
+        let (kind, bit, pos) = (if down { 2 } else { 3 }, if down { 1 } else { 2 }, self.input.at);
+        let focus = if self.input.focus != 0 && self.owner(self.input.focus) == who { self.input.focus } else { 0 };
+        // Keys go to the window the pointer is in, if that is inside the one with the keyboard.
+        let from = if focus != 0 && self.within(self.input.over, focus) { self.input.over } else { focus };
+        if down && self.client(who).is_some_and(|c| c.keys.is_none()) && let Some(g) = self.waiting(who, from, true, k, state) { if let Some(c) = self.client(who) { c.keys = Some(Grab { key: k, ..g }); } }
+        match self.client(who).and_then(|c| c.keys.clone()) {
+            Some(g) => {
+                if !g.shared || from == 0 || self.spread(who, from, focus, bit, kind, k, pos, state).is_none() { self.report(who, kind, k, g.window, g.window, pos, state); }
+                if !down && g.key == k && let Some(c) = self.client(who) { c.keys = None; }
+            }
+            None => if from != 0 { self.spread(who, from, focus, bit, kind, k, pos, state); }
+        }
+    }
+    /// The state of shift keys and buttons, as events carry it.
+    fn state(&self) -> u16 { self.input.mods | (self.input.lock as u16) << 1 | self.input.buttons << 8 }
+    /// Gives the keyboard to a window the person or the program brought to the front, the way window managers do.
+    pub fn focus_on(&mut self, id: u32) {
+        self.input.active = id;
+        self.input.down = [0; 32];
+        let who = self.owner(id);
+        let hints = self.window(id).and_then(|w| w.props.get(&WM_HINTS)).map(|p| p.data.iter().take(8).copied().collect::<Vec<_>>()).unwrap_or_default();
+        let wants = hints.len() < 8 || hints[0] & 1 == 0 || hints[4..8] != [0; 4];
+        let (kind, take, now) = (self.atom(b"WM_PROTOCOLS"), self.atom(b"WM_TAKE_FOCUS"), self.now);
+        // One that already has it inside keeps it there.
+        if wants && !self.within(self.input.focus, id) { self.focus_to(id, 2); }
+        if self.list(id, "WM_PROTOCOLS").contains(&take) { self.tell(who, event(33, 32, W::default().w(id).w(kind).w(take).w(now))); }
+    }
+    fn focus_to(&mut self, to: u32, back: u8) {
+        let from = std::mem::replace(&mut self.input.focus, to);
+        (self.input.back, self.input.focus_time) = (back, self.now);
+        for (enters, id, how) in self.crossing(from, to) { let who = self.owner(id); if self.mask(who, id) & FOCUS != 0 { self.tell(who, event(if enters { 9 } else { 10 }, how, W::default().w(id).u8(0))); } }
+    }
+    /// Which windows are left and entered on the way from one to another, and how: 0 upwards, 1 on the way, 2 downwards, 3 and 4 the same between branches.
+    fn crossing(&self, from: u32, to: u32) -> Vec<(bool, u32, u8)> {
+        if from == to { return vec![]; }
+        let up = |id: u32| { let (mut l, mut id) = (vec![], id); while id > ROOT && let Some(w) = self.window(id) { l.push(id); id = w.parent; } l };
+        let (a, b) = (up(from), up(to));
+        let common: HashSet<u32> = a.iter().copied().collect::<HashSet<_>>().intersection(&b.iter().copied().collect()).copied().collect();
+        let (down, rise) = (common.contains(&from), common.contains(&to));
+        let (end, way) = if down || rise { (if down { 2 } else { 0 }, 1) } else { (3, 4) };
+        let mut out = vec![];
+        if let Some(f) = a.first() { out.push((false, *f, end)); }
+        out.extend(a.iter().skip(1).filter(|i| !common.contains(i)).map(|i| (false, *i, way)));
+        out.extend(b.iter().skip(1).rev().filter(|i| !common.contains(i)).map(|i| (true, *i, way)));
+        if let Some(t) = b.first() { out.push((true, *t, if down { 0 } else if rise { 2 } else { 3 })); }
+        out
+    }
+
+    // ---- the mouse ----
+    /// The innermost window at a place on the screen, in this one.
+    fn innermost(&self, top: u32, (x, y): (i32, i32)) -> u32 {
+        let (mut at, (mut ox, mut oy)) = (top, self.on_screen(top));
+        while let Some(w) = self.window(at) {
+            let Some((k, w)) = w.kids.iter().rev().filter_map(|k| Some((*k, self.window(*k)?))).find(|(_, w)| w.mapped && x >= ox + w.x && y >= oy + w.y && x < ox + w.x + w.w + 2 * w.border && y < oy + w.y + w.h + 2 * w.border) else { break };
+            (at, ox, oy) = (k, ox + w.x + w.border, oy + w.y + w.border);
+        }
+        at
+    }
+    fn moved(&mut self, who: u32, top: u32, at: (i32, i32)) {
+        let size = |s: &Self, t: u32| { let o = s.on_screen(t); s.window(t).is_some_and(|w| at.0 >= o.0 && at.1 >= o.1 && at.0 < o.0 + w.w && at.1 < o.1 + w.h) };
+        // Beside this window there may be another one of the same program: under a menu, or while a button is held.
+        let hit = if size(self, top) { top } else { self.window(ROOT).and_then(|r| r.kids.iter().rev().copied().find(|k| self.owner(*k) == who && self.window(*k).is_some_and(|w| w.mapped && w.top.is_some()) && size(self, *k))).unwrap_or(0) };
+        let over = if hit == 0 { 0 } else { self.innermost(hit, at) };
+        let still = self.input.at == at && self.input.top == top;
+        (self.input.top, self.input.at) = (top, at);
+        if let Some(c) = self.client(who) { c.pointer = at; }
+        self.cross(over, 0);
+        if still { return; }
+        let (held, state) = (self.input.buttons, self.state());
+        // Moving at all, moving with any button, or with a certain one.
+        let bits = 1 << 6 | if held != 0 { 1 << 13 | (held as u32 & 31) << 8 } else { 0 };
+        self.pointer(who, bits, 6, 0, state);
+    }
+    /// The pointer is in another window now. `mode` is 1 and 2 when only a grab begins or ends.
+    fn cross(&mut self, to: u32, mode: u8) {
+        let from = std::mem::replace(&mut self.input.over, to);
+        self.crossed(from, to, mode);
+    }
+    fn crossed(&mut self, from: u32, to: u32, mode: u8) {
+        let (at, state, now) = (self.input.at, self.state(), self.now);
+        for (enters, id, how) in self.crossing(from, to) {
+            let who = self.owner(id);
+            let g = self.client(who).and_then(|c| c.grab.clone());
+            let mask = match g { Some(g) if mode == 0 && !g.shared => if g.window == id { g.mask } else { 0 }, _ => self.mask(who, id) };
+            if mask >> if enters { 4 } else { 5 } & 1 == 0 { continue; }
+            let o = self.on_screen(id);
+            let focus = self.input.focus != 0 && self.within(id, self.input.focus);
+            self.tell(who, event(if enters { 7 } else { 8 }, how, W::default().w(now).w(ROOT).w(id).w(0).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(mode).u8(2 | focus as u8)));
+        }
+    }
+    fn press(&mut self, who: u32, n: u8) {
+        let state = self.state();
+        let source = if self.input.over == 0 { ROOT } else { self.input.over };
+        if self.client(who).is_some_and(|c| c.grab.is_none()) {
+            if let Some(g) = self.waiting(who, source, false, n, state) {
+                self.crossed(source, g.window, 1);
+                if let Some(c) = self.client(who) { c.grab = Some(g); }
+                self.pointer(who, PRESS, 4, n, state);
+            } else if let Some((window, mask)) = self.spread(who, source, ROOT, PRESS, 4, n, self.input.at, state) {
+                // Until the button is up, everything goes there.
+                let time = self.now;
+                if let Some(c) = self.client(who) { c.grab = Some(Grab { window, mask, shared: mask >> 24 & 1 == 1, held: true, key: 0, time }); }
+            }
+        } else { self.pointer(who, PRESS, 4, n, state); }
+        self.input.buttons |= 1 << (n - 1);
+    }
+    fn release(&mut self, who: u32, n: u8) {
+        let state = self.state();
+        self.pointer(who, 1 << 3, 5, n, state);
+        self.input.buttons &= !(1 << (n - 1));
+        if self.input.buttons == 0 && let Some(c) = self.client(who) && c.grab.as_ref().is_some_and(|g| g.held) { c.grab = None; }
+    }
+    /// Something the mouse did, for the windows of the program it happened in.
+    fn pointer(&mut self, who: u32, bits: u32, kind: u8, n: u8, state: u16) {
+        let (at, source) = (self.input.at, if self.input.over == 0 { ROOT } else { self.input.over });
+        match self.client(who).and_then(|c| c.grab.clone()) {
+            Some(g) => if (!g.shared || self.spread(who, source, ROOT, bits, kind, n, at, state).is_none()) && g.mask & bits != 0 { self.report(who, kind, n, g.window, source, at, state); },
+            None => { self.spread(who, source, ROOT, bits, kind, n, at, state); }
+        }
+    }
+    /// Tells the first window that wants to know, from `source` outwards to `last`. Gives that window and what it listens for.
+    #[allow(clippy::too_many_arguments)]
+    fn spread(&mut self, who: u32, source: u32, last: u32, bits: u32, kind: u8, n: u8, at: (i32, i32), state: u16) -> Option<(u32, u32)> {
+        let mut id = source;
+        loop {
+            let mask = self.mask(who, id);
+            if mask & bits != 0 { self.report(who, kind, n, id, source, at, state); return Some((id, mask)); }
+            let w = self.window(id)?;
+            if id == last || id == ROOT || w.stops & bits != 0 { return None; }
+            id = w.parent;
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn report(&mut self, who: u32, kind: u8, n: u8, on: u32, source: u32, at: (i32, i32), state: u16) {
+        // Which child of the window it happened in.
+        let mut child = source;
+        while child != on && let Some(w) = self.window(child) && w.parent != on { child = w.parent; }
+        if child == on || self.window(child).is_none() { child = 0; }
+        let o = self.on_screen(on);
+        self.tell(who, event(kind, n, W::default().w(self.now).w(ROOT).w(on).w(child).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(1)));
+    }
+    /// A grab that begins with this button or key, from the outermost window inwards.
+    fn waiting(&mut self, who: u32, source: u32, keys: bool, n: u8, state: u16) -> Option<Grab> {
+        let (mut line, mut id) = (vec![], source);
+        while let Some(w) = self.window(id) { line.push(id); id = w.parent; }
+        let c = self.client(who)?;
+        if c.waits.is_empty() { return None; }
+        let p = line.iter().rev().find_map(|id| c.waits.iter().find(|p| p.window == *id && p.keys == keys && (p.detail == 0 || p.detail == n) && (p.mods & ANY_MODS != 0 || p.mods == state & 0xFF)))?;
+        let (window, mask, shared) = (p.window, p.mask, p.shared);
+        Some(Grab { window, mask, shared, held: true, key: 0, time: self.now })
+    }
+
+    // ---- windows that go ----
+    /// A window isn't shown any more, and so neither is what is in it.
+    pub fn hidden(&mut self, id: u32) {
+        let who = self.owner(id);
+        let seen = |s: &Self, w: u32| w == ROOT || s.place(w).is_some_and(|p| p.3);
+        for pick in [|c: &mut Client| &mut c.grab, |c: &mut Client| &mut c.keys] as [fn(&mut Client) -> &mut Option<Grab>; 2] {
+            let Some(w) = self.client(who).and_then(|c| pick(c).as_ref().map(|g| g.window)) else { continue };
+            if !seen(self, w) && let Some(c) = self.client(who) { *pick(c) = None; }
+        }
+        if self.within(self.input.top, id) { (self.input.top, self.input.buttons) = (0, 0); }
+        if self.within(self.input.active, id) { self.input.active = 0; }
+        let next = |s: &Self, w: u32| { let mut w = w; while w != 0 && w != ROOT && !seen(s, w) { w = s.window(w).map_or(0, |w| w.parent); } if w == ROOT { 0 } else { w } };
+        if self.within(self.input.over, id) { let to = next(self, id); self.cross(to, 0); }
+        if self.within(self.input.focus, id) { let to = if self.input.back == 2 { next(self, id) } else { 0 }; self.focus_to(to, self.input.back); }
+    }
+    /// A window is about to be gone for good.
+    pub fn lost(&mut self, id: u32) {
+        let who = self.owner(id);
+        self.input.selections.retain(|_, s| s.window != id);
+        self.input.lent.retain(|l| l.window != id);
+        if let Some(c) = self.client(who) { c.waits.retain(|p| p.window != id); }
+    }
+
+    // ---- requests ----
+    pub fn asks(&mut self, who: u32, op: u8, d: u8, r: &mut R) -> Res {
+        let now = self.now;
+        let when = |t: u32| if t == 0 { now } else { t };
+        match op {
+            22 => {
+                let (id, name, t) = (r.u32()?, r.u32()?, when(r.u32()?));
+                if id != 0 { self.mine(who, id)?; }
+                self.known(name)?;
+                let old = self.input.selections.get(&name);
+                if later(t, now) || old.is_some_and(|s| later(s.time, t)) { return Ok(()); }
+                // Nobody can say that somebody else has nothing.
+                if id == 0 && old.is_none_or(|s| s.who != who) { return Ok(()); }
+                if let Some(s) = old && s.who != who { let e = event(29, 0, W::default().w(t).w(s.window).w(name)); let to = s.who; self.tell(to, e); }
+                if id == 0 { self.input.selections.remove(&name); } else { self.input.selections.insert(name, Selection { who, window: id, time: t }); }
+                Ok(())
+            }
+            23 => { let name = r.u32()?; self.known(name)?; let w = self.input.selections.get(&name).map_or(0, |s| s.window); self.answer(who, reply(0, W::default().w(w))) }
+            24 => {
+                let (id, name, target, prop, t) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+                if self.owner(id) != who { return Err((WINDOW, id)); }
+                self.known(name)?;
+                self.known(target)?;
+                if prop != 0 { self.known(prop)?; }
+                // One that doesn't read what it is told isn't told more.
+                let has = self.input.selections.get(&name).map(|s| (s.who, s.window)).filter(|s| self.client(s.0).is_some_and(|c| c.out.len() < 1 << 20));
+                let Some((to, window)) = has else { self.tell(who, event(31, 0, W::default().w(t).w(id).w(name).w(target).w(0))); return Ok(()) };
+                let mut names = vec![if prop == 0 { target } else { prop }];
+                // Several things at once: the property lists pairs of what and where.
+                if self.atom(b"MULTIPLE") == target { let l = self.props(who, id, prop)?.get(&prop).map(|p| p.data.chunks_exact(8).take(64).map(|b| u32::from_le_bytes([b[4], b[5], b[6], b[7]])).collect::<Vec<_>>()); names.extend(l.unwrap_or_default()); }
+                if to != who {
+                    let l = &mut self.input.lent;
+                    if l.len() >= 1024 { l.remove(0); }
+                    // The last few are enough, however often a program asks.
+                    if let Some(i) = l.iter().position(|l| l.to == to && l.window == id) { let mut e = l.remove(i); e.names.retain(|n| !names.contains(n)); let n = e.names.len(); e.names.drain(..n.saturating_sub(256)); names.splice(0..0, e.names); l.push(Lent { to, window: id, names, watch: e.watch }); }
+                    else { l.push(Lent { to, window: id, names, watch: false }); }
+                }
+                self.tell(to, event(30, 0, W::default().w(t).w(window).w(id).w(name).w(target).w(prop)));
+                Ok(())
+            }
+            25 => {
+                let (to, mask) = (r.u32()?, r.u32()?);
+                let mut e: [u8; 32] = r.take(32)?.try_into().map_err(|_| (LENGTH, 0))?;
+                e[0] |= 0x80;
+                let to = match to { 0 => self.input.over, 1 => self.input.focus, w => w };
+                // To the window manager, which is the desktop: it does what it does.
+                if to == ROOT || to == 0 { return Ok(()); }
+                let other = self.owner(to);
+                if other != who {
+                    // Another program only hears that what it asked for is there.
+                    if e[0] & 127 == 31 && self.input.lent(who, to) { if self.client(other).is_some_and(|c| c.out.len() < 1 << 20) { self.tell(other, e); } return Ok(()); }
+                    return Err((WINDOW, to));
+                }
+                self.mine(who, to)?;
+                if mask == 0 { self.tell(who, e); return Ok(()); }
+                let mut id = to;
+                while let Some(w) = self.window(id).filter(|_| id != ROOT) {
+                    if w.mask & mask != 0 { self.tell(who, e); break; }
+                    if d == 0 || w.stops & mask != 0 { break; }
+                    id = w.parent;
+                }
+                Ok(())
+            }
+            26 | 31 => {
+                let (window, mask) = (r.u32()?, if op == 26 { let m = r.u16()?; r.take(10)?; m as u32 } else { 0 });
+                let time = when(r.u32()?);
+                self.mine(who, window)?;
+                let seen = window == ROOT || self.place(window).is_some_and(|p| p.3);
+                let c = self.client(who).ok_or((WINDOW, window))?;
+                let slot = if op == 26 { &mut c.grab } else { &mut c.keys };
+                let status = if !seen { 3 } else if later(time, now) || slot.as_ref().is_some_and(|g| !g.held && later(g.time, time)) { 2 } else { 0 };
+                if status == 0 {
+                    *slot = Some(Grab { window, mask, shared: d != 0, held: false, key: 0, time });
+                    if op == 26 { let over = self.input.over; if self.owner(over) == who { self.crossed(over, window, 1); } }
+                }
+                self.answer(who, reply(status, W::default()))
+            }
+            27 | 32 => {
+                let time = when(r.u32()?);
+                let Some(c) = self.client(who) else { return Ok(()) };
+                let slot = if op == 27 { &mut c.grab } else { &mut c.keys };
+                if let Some(g) = slot && !later(time, now) && !later(g.time, time) { let w = g.window; *slot = None; if op == 27 { let over = self.input.over; if self.owner(over) == who { self.crossed(w, over, 2); } } }
+                Ok(())
+            }
+            28 | 33 => {
+                let window = r.u32()?;
+                let (mask, mods, detail) = if op == 28 { let m = r.u16()?; r.take(10)?; let b = r.u8()?; r.u8()?; (m as u32, r.u16()?, b) } else { let m = r.u16()?; (0, m, r.u8()?) };
+                self.mine(who, window)?;
+                if mods & !(ANY_MODS | 0xFF) != 0 { return Err((VALUE, mods as u32)); }
+                let c = self.client(who).ok_or((WINDOW, window))?;
+                let new = Passive { window, keys: op == 33, detail, mods, mask, shared: d != 0 };
+                c.waits.retain(|p| (p.window, p.keys, p.detail, p.mods) != (new.window, new.keys, new.detail, new.mods));
+                if c.waits.len() >= 1024 { return Err((ALLOC, window)); }
+                c.waits.push(new);
+                Ok(())
+            }
+            29 | 34 => {
+                let (window, mods) = (r.u32()?, r.u16()?);
+                self.mine(who, window)?;
+                if let Some(c) = self.client(who) { c.waits.retain(|p| !(p.window == window && p.keys == (op == 34) && (d == 0 || p.detail == d) && (mods & ANY_MODS != 0 || p.mods == mods))); }
+                Ok(())
+            }
+            30 => { let (_, time, mask) = (r.u32()?, when(r.u32()?), r.u16()?); if let Some(g) = self.client(who).and_then(|c| c.grab.as_mut()) && !later(time, now) && !later(g.time, time) { g.mask = mask as u32; } Ok(()) }
+            // Nothing is ever held back, so there is nothing to let go.
+            35 => { r.u32()?; if d > 7 { Err((VALUE, d as u32)) } else { Ok(()) } }
+            36 | 37 => Ok(()),
+            38 => {
+                let id = r.u32()?;
+                self.mine(who, id)?;
+                // Where it was when this program last heard of it. Where it is in others' windows is theirs.
+                let (at, o) = (self.client(who).map_or((0, 0), |c| c.pointer), self.on_screen(id));
+                let here = self.owner(self.input.top) == who;
+                let mut child = if here { self.input.over } else { 0 };
+                while child != id && let Some(w) = self.window(child) && w.parent != id { child = w.parent; }
+                if child == id || self.window(child).is_none() { child = 0; }
+                let state = if here { self.state() } else { 0 };
+                self.answer(who, reply(1, W::default().w(ROOT).w(child).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32)))
+            }
+            39 => { let id = r.u32()?; self.mine(who, id)?; self.answer(who, reply(0, W::default())) }
+            41 => { self.say("a program would like to move the pointer, which it can't".into()); Ok(()) }
+            42 => {
+                let (id, time) = (r.u32()?, when(r.u32()?));
+                if d > 2 { return Err((VALUE, d as u32)); }
+                if id > 1 { self.mine(who, id)?; if id != ROOT && !self.place(id).is_some_and(|p| p.3) { return Err((MATCH, id)); } }
+                // Only the program in front has the keyboard to give.
+                if self.input.active != 0 && self.owner(self.input.active) != who || later(time, now) || later(self.input.focus_time, time) { return Ok(()); }
+                self.focus_to(if id <= 1 || id == ROOT { 0 } else { id }, d);
+                Ok(())
+            }
+            43 => { let own = self.input.focus != 0 && self.owner(self.input.focus) == who; let (f, b) = if own { (self.input.focus, self.input.back) } else { (1, 0) }; self.answer(who, reply(b, W::default().w(f))) }
+            44 => { let own = self.input.active != 0 && self.owner(self.input.active) == who; let k = if own { self.input.down } else { [0; 32] }; self.answer(who, reply(0, W::default().b(&k))) }
+            101 => {
+                let (first, n) = (r.u8()?, r.u8()?);
+                if first < 8 || first as usize + n as usize > 256 { return Err((VALUE, first as u32)); }
+                self.answer(who, reply(2, (0..n).flat_map(|i| meaning(first + i)).fold(W::default().zeros(24), |v, s| v.w(s))))
+            }
+            117 => self.answer(who, reply(5, W::default().zeros(24).b(&[1, 2, 3, 4, 5]))),
+            _ => self.answer(who, reply(2, W::default().zeros(24).b(SHIFT_KEYS.as_flattened()))),
+        }
+    }
+}

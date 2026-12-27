@@ -77,6 +77,9 @@ pub fn letter() {
     fs::put("/home/welcome.txt", b"Welcome to AXIOM.\n\nThis system runs programs made for different systems side by side.\n\n- Open Programs on the desktop to see what's on this disk.\n- Open Terminal to type commands: try  help\n- To add your own programs, put them in the project's\n  programs folder and build AXIOM again.\n\nTurn AXIOM off from its menu to keep your files. It says so if they can't be kept.\n".to_vec());
 }
 pub fn welcome() {
+    // Linux programs open their windows through this one. It has no window, and says so if it stops.
+    let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
+    match task::spawn("/axiom/xserver", &[], "/", &tty) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log!("[axiom] Linux programs can't open windows: {e}") }
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }

@@ -33,7 +33,7 @@ Deeper reference, read when the task needs it:
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
-| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`) |
+| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
@@ -216,7 +216,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-26
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, simple X11 programs, and 16-bit DOS `.com` and `.exe` programs.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs.
 Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
-GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
+large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

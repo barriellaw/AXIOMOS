@@ -12,7 +12,7 @@
   the basics.
 - Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq`, `rg`, `gh` and `timeout` in
   `/usr/bin`, used by another.
-- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`) and `Xvfb`, used by the tests for Linux programs with windows.
+- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows.
 
 No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 

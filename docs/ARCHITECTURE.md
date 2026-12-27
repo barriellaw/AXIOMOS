@@ -279,12 +279,13 @@ gives every program `DISPLAY=:0`.
 
 - `main.rs` is the only file that makes system calls: the socket, the programs' connections, and AXIOM's windows. It waits for all of them with
   epoll and `WIN_WAIT`.
-- The other four know nothing of AXIOM. `tests/xserver.rs` compiles them on this computer, compares the drawing with Xvfb, and lets this computer's
+- The other five know nothing of AXIOM. `tests/xserver.rs` compiles them on this computer, compares the drawing with Xvfb, and lets this computer's
   own programs talk to them. `Desktop` in `tree.rs` is all they need from outside.
 - `proto.rs` reads requests and writes answers. Every read is checked and may fail; nothing takes a number from a program for granted.
 - `tree.rs` has the programs, what each of them owns, windows inside windows, properties, and `run`, where every request is carried out.
 - `draw.rs` has drawing contexts, shapes, text and colours. `Meter` counts memory and `spend` counts work, so that one program can't use up either.
-- `input.rs` has the keyboard, the mouse, grabs, focus and selections.
+- `input.rs` has the keyboard, the mouse, grabs, focus and selections. It decides who hears what, for the core events and for XInput 2 alike, so that nothing
+  arrives twice. `xi.rs` has what XInput 2 adds: its requests, what a program chose, and how its longer events look.
 - All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.
 
 ## The DOS translator

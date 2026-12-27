@@ -53,7 +53,7 @@ shared by `fork` carries only 11 and is counted.
 | File | Change |
 |---|---|
 | `system/kernel/src/mem.rs` | The table; `share_frame`; `free_frame` counts down first; `Space::{fork, fault, protect, resident}`; `Drop for Space`; `Fault` |
-| `system/kernel/src/fs.rs` | `Node::frame(off) -> Option<u64>`: the page behind a page-aligned offset of a `Data::Disk` file |
+| `system/kernel/src/fs.rs` | `Node::frame(off) -> Option<u64>`: the page behind a page-aligned offset of a `Data::Disk` or `Data::Later` file |
 | `system/kernel/src/arch.rs` | Page faults act on the three answers of `fault` |
 | `system/kernel/src/sys.rs` | `mmap`, `clone` |
 | `system/kernel/src/task.rs` | The new story |

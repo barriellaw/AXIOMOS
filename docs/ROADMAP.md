@@ -302,7 +302,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
 | 25 | Stages 1 to 3 | none | The jobs wait for 24 |
 | 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4, or 27, stage 2 |
-| 27 | Stages 1 to 3 | `fs.rs`, `mem.rs` | Stage 1 touches the host only |
+| 27 | Both stages | `arch.rs`, `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 1 touches the host only |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 30 | Stages 3 and 4 | `gui.rs` | Sizes for Windows programs, then font files |

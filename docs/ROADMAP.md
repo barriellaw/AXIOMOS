@@ -280,7 +280,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
-| 75 | All stages; names first | `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
+| 75 | All stages; names first | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of

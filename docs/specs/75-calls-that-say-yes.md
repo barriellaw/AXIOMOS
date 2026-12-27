@@ -30,13 +30,12 @@ share a kept file for writing (error 19). Many programs keep their data that way
 - Names: too long, and not text.
 - Times: folders, when read, when made.
 - `msync`, and sharing a kept file for writing.
-- `fadvise64` (221) and `sched_setaffinity` (203), which can be true with a line each.
+- `fadvise64` (221), `sched_setaffinity` (203), and `flock` (73) on what isn't a file.
 
 ## Out of scope
 
 - Limits (160, 302) and priorities (140, 141): 24. `prctl` (157): 46, stage 1. Owners (92 to 94, 260)
-  and `getgroups` (115): 50. Choosing among several processors: 41. `flock` on what isn't a file: it
-  stays listed in `docs/STATUS.md`.
+  and `getgroups` (115): 50. Choosing among several processors: 41.
 - Two names for one file after a restart: 40.
 - Futexes that lend priority (operations 6 and 7). They go on answering 38.
 
@@ -63,14 +62,16 @@ save.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/sys.rs` | Arms 273, 274, 221, 203, 26; `text`; `mmap` stops answering 19; `put_stat` and arm 332 (`statx`) give three times; `robust_end` |
+| `system/kernel/src/sys.rs` | Arms 273, 274, 221, 203, 73, 26; `name`, beside `text`; `path_at`; `rename`; `mmap`; `put_stat` and arm 332 (`statx`) give three times; `robust_end` |
+| `system/kernel/src/sock.rs` | `full_path` refuses names that aren't text |
 | `system/kernel/src/task.rs` | `Task::robust`; `finish` calls `sys::robust_end` **before** it lets go of the memory |
 | `system/kernel/src/exec.rs` | The same before the new program's memory takes over, beside `t.clear_tid.set(0)` |
-| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `resolve` and `create` measure names |
-| `system/kernel/src/mem.rs` | `written`: collects the marks; `let_go`'s callers collect them before a page leaves a program |
-| `system/kernel/src/save/mod.rs` | Calls `mem::written` before `fs::changes()` is read |
+| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `place` measures the last name |
+| `system/kernel/src/mem.rs` | `Space::collect`, for a range of one program; `written`, for all programs; `poke` sets the mark itself |
+| `system/kernel/src/save/mod.rs` | `tick` and `save` call `mem::written`; `init` sets the times last |
+| `system/userland/src/bin/winrun/base.rs`, `system/userland/src/bin/winrun/kernel.rs` | File names go through a `wstr` that refuses halves of letters |
 | `system/userland/src/bin/files.rs`, `system/userland/src/bin/waits.rs` | New parts, run on Linux too, so that both answers are compared |
-| `tests/axiom.rs` | `file_calls_do_what_they_say`, `waiting_works_as_it_does_on_linux`, `attack` |
+| `tests/axiom.rs` | `file_calls_do_what_they_say`, `waiting_works_as_it_does_on_linux`, `what_a_program_misses_is_written_down`, `attack` |
 | `docs/ARCHITECTURE.md`, `docs/STATUS.md` | The sentence that only files which aren't kept can be shared; the gaps that are gone |
 
 ## Contracts
@@ -79,7 +80,7 @@ save.
 
 - `set_robust_list(head, length)` (273): `length` must be 24, else 22. The address is kept in
   `Task::robust` and not looked at before the thread ends. A new thread or process starts with none.
-- `get_robust_list(pid, head, length)` (274): for 0 or a thread of the same program, writes both
+- `get_robust_list(pid, head, length)` (274), before any was set: head 0, length 24. For 0 or a thread of the same program, writes both
   words. Another program's: 1. No such thread: 3.
 - The head is three words: the first entry; a signed distance from an entry to its lock; an entry being
   added or taken out just now, or 0. An entry's first word leads to the next; the last leads back to
@@ -87,34 +88,43 @@ save.
   lock, and take the bit off before going on.
 - **When a thread ends**, for each entry and then for the third word: read the lock (a `u32`). If its
   low 30 bits are this thread's number, write `lock & 0x8000_0000 | 0x4000_0000`, and if bit 31 was set,
-  `futex_wake(lock, 1)`. Else leave it.
+  `futex_wake(lock, 1)`. Else leave it, with one exception: the **third** word's lock is 0. Then the thread was
+  stopped between letting go and waking, so `futex_wake(lock, 1)`. Linux does so too (tried on 2026-12-26); its paper doesn't say it.
 - **This list is the program's own and may be a lie.** Read and write with `mem::get` and `mem::put`
   only. Stop at the first error, at an address that isn't a multiple of 4 for a lock or 8 for an
-  entry, and after 2048 entries. No message.
+  entry, and after 2048 entries (Linux's `ROBUST_LIST_LIMIT`). No message.
 - Every way a thread ends goes through `task::finish`: its own exit, `exit_group`, a signal, a fault.
 - `finish` runs with the dying program's memory still in place. After
   `arch::load_cr3(mem::kernel_cr3())` it is too late.
 
 ### Names
 
-- A part of a path longer than 255 bytes: 36. A whole path of 4096 bytes or more: 36. For every call that
-  takes a path, also when it only looks.
-- Not UTF-8: 84 ("illegal byte sequence"), for every path, for the text of a link, and for the names of
-  sockets. The kernel logs once for each program:
+- **A path is read by `sys::name`, not by `text`.** `text` also reads window titles, messages and arguments, and
+  goes on as it is. `name` is used for every path and for the text of a link. It answers 84 ("illegal byte
+  sequence") for what isn't UTF-8, and 36 for 4096 bytes or more, also above the megabyte where `mem::cstr`
+  itself gives up with 7.
+- A part longer than 255 bytes: 36, unless that very name is there (below). Measured in `path_at`, **before** `long/..` is folded away, for every call
+  that takes a path. `rename` uses `fs::place` and never `fs::create`, so a check in `create` alone is not
+  enough.
+- `sock::full_path` answers 84 as well. Hidden names (a first byte of 0) are bytes, not text, and stay allowed.
+- Noted once for each program in a third list beside `DECLINED` and printed with it when a script ends, never at
+  once: the line would land in the middle of what a program prints.
   `[axiom] <program> used a file name that isn't text, which AXIOM can't keep yet`.
-- `winrun` turns 36 into 206 and 84 into 123 (`GetLastError`).
+- `winrun` turns 36 into 206. Windows names are pairs of bytes, and half a letter among them can't be written as
+  UTF-8; `wstr` puts one sign for all of them, so two names become one there too. For file names it answers 123
+  (`GetLastError`) instead.
 - Nothing on a save disk can break this: names there were made by the kernel. One that is too long,
-  from an older AXIOM, is put back and can be opened, renamed and deleted: `resolve` asks the length
-  only of names it doesn't find.
+  from an older AXIOM, is put back and can be opened, renamed and deleted: `path_at` only notes that a part is too long, and
+  36 is answered where the name isn't found or would be made.
 
 ### Times
 
 | Time | Set to now when |
 |---|---|
-| Folder, changed (`mtime`, `ctime`) | A name is added, taken away or renamed in it. For a move, both folders |
-| File, read (`atime`) | `read` and its kin give at least one byte, or `execve` starts it, **and** it is not newer than `mtime` or `ctime`, or is older than 24 hours. Not with `O_NOATIME` (`0o1000000`) |
+| Folder, changed (`mtime`, `ctime`) | A name is added, taken away or renamed in it; for a move, both folders. Not when nothing was there to take |
+| File, read (`atime`) | `read` and its kin, also at the end when they give nothing (tried on Linux on 2026-12-26), or `execve` starts it, **and** it is not newer than `mtime` or `ctime`, or is older than 24 hours. Not with `O_NOATIME` (`0o1000000`) |
 | Folder, read | `getdents64`, by the same rule |
-| Made (`born`) | `Node::new`. Never changed by a program |
+| Made (`born`) | `Node::new`, **once `save::init` has ended**. Before that it is 0, "unknown": what comes from the start-up disk or the save disk wasn't made at the start. Never changed by a program |
 
 - `utimensat` (280) and the older forms set `atime` as well as `mtime`. Today they check it and drop it.
 - `statx`: bit `0x800` ("made") is in the answer's mask only while it is known. For a file put back from
@@ -122,33 +132,49 @@ save.
 - `atime` raises no version and no count: reading alone saves nothing. After a restart it is the
   time of the last change, as now. **`save/format.rs` doesn't change.**
 - A folder's new time is part of `save::State`, so a new file in a folder writes the folder's entry
-  again. That is one entry of a few bytes. `put_back` must set the times **after** all entries of the
-  start are in, or putting a file back would make its folder new.
+  again. That is one entry of 512 bytes. `put_back` must not set times at once, or the next file put
+  back would make its folder new: `init` keeps a list of node and time, and sets them after `replay` and before
+  `last` is worked out. The outermost folder, `/`, isn't saved, so its time is that of the start.
 
 ### Memory and the disk
 
-- `msync(address, length, flags)` (26): address not on a page, flags other than 1, 2, 4, or 1 with 4:
-  22. Any page in it not mapped: 12. Flag 4 and a shared part of a kept file in it: collect the marks,
-  then `save::now()`, and answer what that answers. Else 0.
-- `mmap`, shared, writable, for a kept file: works. Error 13 stays when the file wasn't opened for
-  writing.
-- `mem::written()`: for each program's writable `Back::Shared` part of a kept file, clears bit 6 where
-  it is set, forgets the processor's copy (`arch::invlpg`), and once for each such file sets `mtime` and
-  raises its version and the count. Called by `save` before it looks, by `msync` and `fsync`, and by
-  `munmap`, `mremap`, `mprotect`, `fork` and the end of a program for the pages concerned.
-- While no such part exists, `written` costs one comparison. Keep a count of them.
-- Pages that several programs share: whoever's mark is set counts. With more than one processor the
-  other processors' copies must be forgotten too: 41 lists this function.
-- `save` reads such a file with `Node::read`, page by page. A program may write meanwhile, so what is
-  saved can be a mixture, as on Linux without `msync`. **After `msync` with flag 4 has answered 0, what
-  was written before it is on the disk.**
+- `msync(address, length, flags)` (26): address not on a page, bits other than 1, 2 and 4, or 1 with 4: 22.
+  Tried on Linux on 2026-12-26: 0, 3 and 6 are fine. A length that wraps: 12. Length 0: 0. Flag 4: write out what
+  is mapped in the range, then 12 if some of it wasn't. Else 0.
+- With flag 4, for a shared part of a file: `mem::written()`, then `save::now()`, and its answer. **After 0, what was
+  written before is on the disk,** if the file is one that is kept and there is a save disk. Without one, or for
+  a file in `/tmp`, 0 means what it means there for `fsync`: nothing is kept, and `/proc/mounts` says so.
+- `mmap`, shared, for a file opened for reading and writing: works everywhere. **Three places in that arm change
+  together:** the line that answers 19 goes; `!(n.on_disk() && (ro || kept))` becomes `!(n.on_disk() && ro)`; and
+  `ro: ro || kept` becomes `ro`. With only the first changed, a file of the start-up disk would be mapped as a
+  private copy and every write lost without a word. Error 13 stays for a file not opened for writing.
+- **Two functions collect the marks, because one would stop the kernel.**
+  - `Space::collect(start, end)`: for this program's writable `Back::Shared` ranges, clears bit 6 where it is set,
+    calls `arch::invlpg`, and once for each file sets `mtime` and `ctime` and raises its version and
+    `fs::changes()`. It touches only this `Space` and cells of the nodes, so it can run while the `Space` is
+    borrowed. Called inside whatever drops or changes pages: unmapping, also by `mmap` at a fixed place,
+    `mremap`, `discard`, `protect`, and `Drop` for `Space` (which covers `exec` and the end of a program).
+  - `mem::written()`: `collect` for all of every program. It borrows each `Space`, so **nobody may call it while
+    holding one.** Only `save::tick`, `Save::save`, `msync` and `fsync` do.
+- `poke` writes by another address, so the processor sets no mark: `poke` sets bit 6 itself.
+- **How often:** `save::tick` calls `written` once a second, before it compares counts; `Save::save` always does.
+  Skip programs without a writable shared range of a file: ask each `Space` for that when its regions change, not by a
+  counter for all, which `fork`, splitting and dropping would put wrong.
+- It goes by the file and not by its path: a file mapped in `/tmp` and moved to `/home` afterwards is saved too,
+  which closes the gap in `docs/STATUS.md`.
+- With more than one processor the other processors' copies must be forgotten too, and a program can write while
+  the file is saved: 41 lists both. Today neither can happen.
 
 ### Advice and processors
 
-- `fadvise64`: advice 0 to 5: 0. Other: 22. A pipe or socket: 29. Not open: 9. It is advice; Linux too
+- `fadvise64`: not open: 9. A pipe: 29. Advice above 5, or a negative length: 22. Else 0, for a socket too. It is advice; Linux too
   may do nothing. No note in the log.
-- `sched_setaffinity`: a list with processor 0 in it: 0. Without: 22. No such thread: 3. True while
+- `sched_setaffinity`: a list with processor 0 in it: 0. Without: 22. An address that isn't
+  the program's: 14, asked first; no such thread: 3, asked next. True while
   there is one processor; 41 takes it over.
+- `flock` on a pipe, socket or device is a real lock on Linux (tried on 2026-12-26: 0), so it is one here: a
+  table in `sys.rs` from the thing's own address to a set of locks from `lock.rs`. `sys::shut` takes an entry out
+  when the last one who has the thing open lets go, or a new pipe at the same address would find it locked.
 
 ## Stages
 
@@ -156,7 +182,7 @@ save.
 2. **Folder times.**
 3. **Read and made times.**
 4. **Robust locks.**
-5. **`fadvise64`, `sched_setaffinity`.** Every caller of `pretend` that is left has a comment with the
+5. **`fadvise64`, `sched_setaffinity`, `flock`.** Every caller of `pretend` that is left has a comment with the
    spec that owns it.
 6. **Sharing kept files, and `msync`.** Read 26 first: both change `mem.rs`.
 
@@ -173,9 +199,13 @@ save.
   `not text: 84 84, files: 0`; on Linux that line differs, so the test names it as a known difference.
 - `waiting_works_as_it_does_on_linux`: `waits` gets `the owner died`: a thread ends with the lock; a
   program that is killed ends with one in shared memory; both must print 130, on Linux too.
-- `outside/`: an `.expect` file for `sqlite3` with a write-ahead log in `/home`. The one in `/tmp` stays.
-- `a_second_disk_keeps_what_is_written`: bytes written through memory with `msync`, power off without
+- `outside/linux/sqlite.expect`, new: a write-ahead log in `/home`, and one in `/tmp`.
+- `sqlite_survives_power_off`, new: a save disk, `synchronous=FULL`, the plug pulled after the last answer.
+- `shared_files_survive_power_off`: bytes written through memory with `msync`, power off without
   warning, start again. And a folder whose time was 2020 still says 2020 after two starts.
+- `what_a_program_misses_is_written_down` counts on 221 being a false yes. Give it another call that is one.
+- `attack` says today that a kept file can't be shared for writing (`/home/attack-shared`). Stage 6 turns that
+  step round: it can, and what was written is there afterwards.
 - `attack`: 273 with a kernel address, a list that leads to itself, one that leads into the kernel, a
   distance that wraps round, a lock on the last bytes before unmapped memory, a lock with another
   thread's number (must stay as it is); 26 with a length that wraps; a path of 4096 bytes and one of a
@@ -186,8 +216,8 @@ save.
 
 - Names as bytes, as Linux has them? Default: not here. 40 stores bytes on the disk, so it can be done
   later without a new format. Until then `unpack` (19) offers to give such files readable names.
-- How many robust locks may one thread hold? Default: 2048. The kernel's own paper says a million;
-  AXIOM can't be stopped while it walks, and no program that holds more is known.
+- Does a program exist that counts on `flock` between the two ends of a pipe? None is known. Default: it works
+  all the same, because Linux does it.
 - Does a program notice that reading times are lost at a restart? Default: no; mail programs that use
   them compare with the time of the last change, which is right after a start.
 

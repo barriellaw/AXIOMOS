@@ -910,6 +910,23 @@ fn the_desktop_can_be_used_with_a_mouse() {
     let _ = fs::remove_file(data);
 }
 
+/// A person opens a package like a program: a window appears with what it added and what its program says.
+#[test]
+fn a_package_opens_with_the_mouse() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("mouse", 1024);
+    let a = deb("a-package", "1.0", &[(b'0', "usr/bin/a-package", 0o755, "", b"#!/bin/sh\necho 'Hello from a package!'\necho yes > /home/ran\nread x\n")]);
+    let mut d = desk_with("mouse", &data, &[("/programs/a-package.deb", &a)]);
+    d.r.click(380, 210, 2); // the first in the list
+    std::thread::sleep(Duration::from_secs(1));
+    if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/package.ppm")).unwrap(); }
+    d.keys("ret");
+    d.menu(0);
+    d.off("turning off after a package");
+    has(&inside_with("mouse2", "cat /home/ran\nunpack --installed\n", &[], Some(&data)), &["\nyes\n", "a-package 1.0\n"]);
+    let _ = fs::remove_file(data);
+}
+
 /// What was typed is asked about, and what wasn't touched stays as it was: tabs, line ends, the end of the file, its mode.
 #[test]
 fn notes_keeps_what_was_typed() {

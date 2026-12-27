@@ -186,6 +186,9 @@ packages, Windows scripts.
   file was lost (2 saves on the disk, 3 in a good run). `the_desktop_can_be_used_with_a_mouse`, with 24 more virtual computers running beside all
   tests: AXIOM didn't turn off from the menu. A click in the menu that was missed would explain both. That isn't proven: 372 more runs of the first,
   also with far too few processors, didn't show it again.
+- On 2026-12-27 `attack` failed once on GitHub: after its last part 4 kB less was free than before. It passed 40 of 40 times on the owner's computer,
+  and 560 further rounds of that part lost nothing. The kernel never gives back the pages its small objects once needed, so a rare new peak would
+  explain it. That isn't proven. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all

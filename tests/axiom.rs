@@ -678,9 +678,14 @@ fn attack() {
     }); };
     round();
     (round(), free(), round()); // reading how much is free makes the files in /proc, and they stay
-    let before = free();
-    (round(), round());
-    assert_eq!(free(), before);
+    // The kernel keeps the pages its small objects once needed, so a rare new peak costs one for good. A leak costs some every time.
+    let mut lost = vec![];
+    while lost.last() != Some(&0) {
+        assert!(lost.len() < 5, "memory is lost every time, in kB: {lost:?}");
+        let before = free();
+        (round(), round());
+        lost.push(before - free());
+    }
     println!("every attack was refused");
 }
 

@@ -69,13 +69,13 @@ Asked in this order; the page shows what isn't right first, then the rest folded
 
 | Asked | Of | Not right when | Button |
 |---|---|---|---|
-| The disk | 39 | It says it is wearing out, or a file couldn't be read | `Copy my files now` |
-| Copies of your files | 54 | None ever; or none for 14 days | `Set up a backup`, `Back up now` |
+| The disk | 39, 74 | It says it is wearing out (39), or a file couldn't be read in the last 30 days (40 puts that in 74's list, kind `trouble`) | `Copy my files now` |
+| Copies of your files | 54 | None ever; or none for 7 days, as in 54's own message | `Set up a backup`, `Back up now` |
 | AXIOM itself | 53 | An update is ready for more than 7 days; no news for 30; support ends (62) | `Restart and update`, `Look now` |
 | Your apps | 56 | One is known to be harmful; updates failed for 14 days | `Remove it`, `Try again` |
 | The lock | 50, 52 | No password; the disk isn't encrypted; the check at start is off | `Set a password`, `Encrypt`, `Look at it` |
-| Who can get in | 69, 44 | Someone may reach this computer from elsewhere; a program accepts connections on a public network | `Look at it` |
-| Runs by itself | 51, 63 | An app starts by itself or stays that wasn't there 7 days ago | `Look at it` |
+| Who can get in | 69, 44 | Someone may reach this computer from elsewhere (69); a rule of 44's lets connections in on a public network | `Look at it` |
+| Runs by itself | 51, 63 | An app starts by itself or stays, and nobody has pressed `I know it` for that app yet. Not for those that came with AXIOM. No time takes it away: waiting would be a way to hide | `Look at it` |
 
 - Each line is a sentence on what is, and one on why it matters:
   `Your files aren't copied anywhere. If this disk breaks, they are gone.`
@@ -88,23 +88,28 @@ Asked in this order; the page shows what isn't right first, then the rest folded
   answers word for word, for techies.
 - **`That is how I want it`** on a line for things that are a choice (no encryption, reached from
   elsewhere). It is then folded under `Your choices`, with the date, never hidden, and counts as looked
-  at. Not for the disk or a harmful app.
+  at: `AXIOM looked at 7 things. 6 are all right, 1 is your choice.` Not for the disk or a harmful app. **Neither this
+  nor `I know it` can be pressed from afar** (69), or a helper could wave their own way in through.
 - Each button leads to the place where the thing is done, and back to the page, which looks again. The
   page itself changes nothing.
 - On a company's computer (61) what a rule decides is marked `Set by <company>.`, without a button.
 - `care` in the terminal prints the same as text; `care --plain`: `name<TAB>ok|not|unknown|chosen<TAB>words`.
-  Answer 0 when all is right or chosen, 1 when not, 2 when something couldn't be asked.
-- Nothing about it is kept or sent.
+  Answer 0 when all is right or chosen, 1 when not, also if something else couldn't be asked, 2 when nothing is wrong
+  but something couldn't be asked.
+- **Nothing is sent.** Kept on this computer: the choices with their dates, and for 7 days how far the path was gone.
+- It may ask what others may not: `ALLOW` op 2 (51) and the names in the keeper (49) are open to `/axiom/care`, known by
+  its place on the checked system disk as Settings is. It can change neither.
 
 ### "I think something bad happened"
 
 First page, before any question: `Turn off the network now?` `Yes, go offline`, `No, stay online`. Under it:
 `This stops anyone who is in it from outside. Your files stay where they are.`
 
-- **Offline** is a switch in the kernel: nothing goes out, nothing comes in, whichever card or cable; ways
+- **Offline** is a state of the kernel's own, not a setting: nothing goes out, nothing comes in, whichever card or cable; ways
   to this computer from elsewhere (69) end at once. Only the person turns it on again, from the taskbar or
-  here, not a program. It survives a restart: the line `offline yes`
-  in `/etc/axiom/settings` (14), read before any card is started. Programs on this computer still reach each
+  here, by a press in a window that the kernel draws; there is no call for it. It survives a restart: a byte in 53's
+  record on the start partition, written by the kernel alone and read before any card is started. It isn't a line in
+  the settings, since a person's own settings go before the computer's (72) and a program could write one. Programs on this computer still reach each
   other through `127.0.0.1`. The taskbar shows `Offline` until then. The company's rules
   (61) can't refuse it: a lost connection must be possible for anyone.
 
@@ -113,23 +118,27 @@ Then: `What happened?` One press:
 | Choice | What follows, in this order |
 |---|---|
 | `Someone called me, or was in my computer` | End all ways in (69). What changed since: 74's list from an hour before the time the person picks. Passwords. Bank |
-| `I opened or installed something` | Which: the newest apps, downloads and tries on top. `Stop and remove it` (56). What it did (74: files, connections, starts by itself), each with `Undo`. Passwords, if it ran outside a try (73) or had `input`, `screen` or `files` |
-| `My files are changed or gone` | Pause backups at once, so that good copies aren't pushed out. The newest copy **before** many files changed at once (54). Bring back beside the present ones, never over them |
+| `I opened or installed something` | Which: the newest apps, downloads and tries on top. `Stop and remove it` (56). What 74 knows of it: names it reached, permissions, that it starts by itself; `Undo` where
+74 has one. Its changes to files aren't known unless it ran in a try (73): the page says so, and offers the next choice. Passwords, if it ran outside a try (73) or had `input`, `screen` or `files` |
+| `My files are changed or gone` | **First stop what does it:** every app but AXIOM's own stands still, and those that wrote most in the last hour are on top (`/proc/N/io`), each with `Stop and remove it` or `Let it go on`. Pause backups at once, so that good copies aren't pushed out. This computer's own snapshots first (40), as they need no disk and no network; then an outside disk; then, if the copy is on the network, `Let only the backup through`: offline stays, but for 54's program and its one address. The newest copy **before** many files changed at once (54). Bring back beside the present ones, never over them |
 | `Someone knows my password` | This one: change it now. Others: the list for another device |
 | `The computer was lost or stolen` | Shown from the printed page and on another AXIOM: what 52 protects and what it doesn't, the accounts to close first |
-| `I don't know. It behaves oddly` | 74's question about the day; then 48's list of crashes; then the page above |
+| `I don't know. It behaves oddly` | 74's question about the day; then 74's lines of kind `trouble`, crashes among them; then the page above |
 
 - **Passwords:** `Change these from your phone or another computer, not from this one.` A list to write
   down or print, in this order: mail, bank, then others the keeper (49, 67) has names for: **names only,
   never the passwords.** `This one` for the account on this computer.
 - **Starting afresh:** for anyone who ran something as administrator, or isn't sure:
   `AXIOM can't know everything a program did with an administrator's rights. The sure way is to reset this
-  computer and bring your files back.` That leads to 54's reset, after a copy, with programs not brought
-  back by themselves.
+  computer and bring your files back.` That leads to 54's `Start afresh, keep my files`, after a copy. Apps aren't
+  brought back by themselves, **and neither is anything in 51's list "What runs later, or lets someone in"**: `.bashrc`,
+  what starts at sign-in, `~/.ssh`. It is put into a folder `Set aside`, or the reset would bring back what it was
+  meant to end.
 - After each step a line in 74, kind `trouble`, so that a helper (69) or the help desk sees what was done.
   The path can be left and gone on with for 7 days.
 - At the end, only what is true: `These things were done: … AXIOM can't tell you that nobody is in this
-  computer. If you ran something as administrator, reset it.` **Never `Your computer is clean`.**
+  computer. If you ran something as administrator, reset it.` **Never `Your computer is clean`.** Files changed slowly, a few each day, aren't noticed by 54's rule of a third in an
+  hour; the help page says so, and that yearly copies are kept for that.
 - It never asks for a password on its first page, and never offers a number to call but the company's
   (61): people who pretend to help are often the cause.
 - Bank and police: one sentence each, with no names of offices, as these differ by country:
@@ -137,7 +146,7 @@ Then: `What happened?` One press:
 
 ## Stages
 
-1. **`care` in the terminal,** with the parts that exist by then. A part that isn't built is `unknown`.
+1. **`care` in the terminal,** A part that doesn't answer is `unknown`.
 2. **The page.**
 3. **Offline.** Useful alone.
 4. **`My files are changed or gone`,** with a program that scrambles files.
@@ -159,13 +168,13 @@ Then: `What happened?` One press:
   even AXIOM's own, also after a restart.
 - `scrambled_files_come_back`: a folder of 1000 files is written over; the path brings back all, and the
   scrambled ones are still there beside them.
-- `attack`: turning the network on again from a program, also as administrator without 50's window; the
+- `attack`: turning the network on again from a program, also as administrator, by the settings of the person and of the
+  computer, and by the start partition; the
   page's window covered or pressed by a program (51).
 
 ## Open questions
 
-- Is 14 days right for "no backup"? Default: yes; 54 makes one each day when it can, so two weeks means
-  something is stuck.
+
 - Say it once a month, `Everything is all right`? Default: no. See Design.
 - May a helper (69) see the page? Default: yes, like any window, while they are let in. Ending their way in
   is the first step of the first choice.

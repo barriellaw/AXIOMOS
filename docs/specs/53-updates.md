@@ -68,6 +68,8 @@ answer, and a computer decides for itself whether it is its turn.
 - **At the address:** `latest` (signed, purpose 1): version, date, the oldest version still
   allowed, size, sum, words for people, share of computers in percent. Then the image, whole, and
   differences from the last three versions in 4 KB pieces.
+- With 82, `latest` also names the number of the newest list of keys, is signed by as many keys as that list asks for,
+  and "oldest allowed" is taken over only from a version that was installed and found good.
 - **Never backwards** by an attacker: a version older than "oldest allowed" isn't started, except
   by the person in recovery with the password. A `latest` older than 30 days:
   `AXIOM hasn't heard about updates since <date>.`

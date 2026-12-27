@@ -70,7 +70,8 @@ rule rather than a hole in this one.
 - **Removing** asks `Also delete <name>'s own files (<size>)?` and by default keeps them 30 days.
 - **A recipe gets in when:** the licence allows it; the address is the maker's; a machine built or
   fetched it twice with the same sum; it was started in AXIOM and a picture taken; two people have
-  read it, one of them not its author. A maker can prove an address is theirs and then sign new
+  read it, one of them not its author. What a machine can check is one command, `axiom-app test` (80), the same for
+  authors and for the store. A maker can prove an address is theirs and then sign new
   versions themselves.
 
 ### Brave and the ArtCraft launcher

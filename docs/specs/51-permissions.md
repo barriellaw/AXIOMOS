@@ -123,7 +123,7 @@ it through `/axiom/assist` (79).
 ### `ALLOW(op, buf, len)` (`0xA015`)
 
 0 what may I do, as lines `name=yes|no|ask`. 1 ask for a name now. 2 list all apps, 3 change one:
-only for Settings, which is known by its place on the checked system disk (52).
+only for Settings, which is known by its place on the checked system disk (52); 2 also for `/axiom/care` (78).
 
 ## Stages
 

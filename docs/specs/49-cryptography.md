@@ -125,7 +125,8 @@ not made.` No button to go on.
 
 A local socket, `$XDG_RUNTIME_DIR/keys`. `put name bytes`, `get name`, `list`, `drop name`. Kept
 encrypted with a key that comes from signing in (50). Each program sees only what it put (51 says
-which program is asking; until then: which file it was started from). Also answers the "Secret
+which program is asking; until then: which file it was started from). `/axiom/care` (78) may `list` all names, after the
+person's password, and get none. Also answers the "Secret
 Service" D-Bus interface, so that Brave keeps its passwords there.
 
 ## Stages

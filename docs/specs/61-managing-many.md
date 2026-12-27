@@ -61,7 +61,7 @@ account with its own apps and files, and can erase that and nothing else.
   rises, and a date. At first: least password length; time to lock; encryption must be on; apps
   allowed, refused, installed; each permission (51) fixed or left; updates: at once, or held up to
   30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules; networks;
-  certificates; VPN; Brave's own policies file; `ptrace`; backup place; the message at sign-in.
+  certificates; VPN; Brave's own policies file; `ptrace`; whether another list of keys may be put in (82); backup place; the message at sign-in.
 - **What can't be a rule:** hiding from the person, reading their files or keys, turning off
   updates for good, taking away accessibility, hiding that opened traffic can be read (76), refusing
   `Go offline` (78), looking at a screen without a frame (69, 81). Lines for a station and a room: 81.

@@ -97,7 +97,7 @@ relay or VPN (61), or a relay that the helper runs. The relay sees only sealed b
   minutes, after which it asks again.
 - **The person goes first:** when their mouse or keys move, the helper's are ignored for 2 seconds.
 - **Never shown, drawn grey:** sign-in, the lock, the system's questions (50, 51), `Passwords`
-  (67), fields a program marks as passwords. **Never possible from afar:** pressing a button in one
+  (67), fields a program marks as passwords. **Never possible from afar:** `That is how I want it` and `I know it` (78); pressing a button in one
   of those, becoming administrator, turning off the warning, starting a second session, changing
   backups or keys, typing in Terminal, starting a program from outside the store, installing,
   services (63), shortcuts (72), permissions. **And from the yes of step 5 until `Stop` the kernel

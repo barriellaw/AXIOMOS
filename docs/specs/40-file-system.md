@@ -95,7 +95,7 @@ moving anything.
   waiting at once share one flush.
 - Without `fsync`, changes reach the disk within 5 seconds. A rename over an old file never shows
   an empty file after a cut.
-- **A wrong sum:** the read answers 5, the kernel logs the path, and the person is told once:
+- **A wrong sum:** the read answers 5, the kernel logs the path, 74's list gets a line of kind `trouble`, and the person is told once:
   `Part of <path> is damaged on the disk. The rest of your files are fine.` Never hand out the
   wrong bytes. If a tree block has a good second copy, that one is used and the bad one is written
   new elsewhere.

@@ -81,15 +81,43 @@ fn acpi_root() -> u64 {
     let (n, list): (usize, usize) = unsafe { (at(st(), 104), at(st(), 112)) };
     [NEWER, OLDER].iter().find_map(|g| (0..n.min(1024)).map(|i| list + i * 24).find(|&e| unsafe { at::<Guid>(e, 0) } == *g)).map_or(0, |e| unsafe { at(e, 16) })
 }
-/// Whether the person outside a virtual computer asked for every file to be read first. The kernel's `setting` explains the ports.
-fn read_all_asked() -> bool {
+/// What AXIOM needs and this computer hasn't got. It stays on the screen.
+fn refuse(what: &str, needs: &str) -> ! {
+    print(&alloc::format!("AXIOM can't start on this computer: {what}. It needs {needs}."));
+    loop { efi!(bs(), 248, (usize), 10_000_000); }
+}
+/// The memory the firmware's map says programs may use, above the first megabyte.
+fn memory_for_programs() -> u64 {
+    let mut map = alloc::vec![0u64; 8192];
+    let (mut size, mut key, mut desc, mut version) = (8192 * 8usize, 0usize, 0usize, 0u32);
+    if efi!(bs(), 56, (*mut usize, *mut u64, *mut usize, *mut usize, *mut u32), &mut size, map.as_mut_ptr(), &mut key, &mut desc, &mut version) != 0 { die("the memory layout is unreadable"); }
+    let base = map.as_ptr() as usize;
+    (0..size / desc).map(|i| {
+        let d = base + i * desc;
+        let (ty, start, n): (u32, u64, u64) = unsafe { (at(d, 0), at(d, 8), at(d, 24)) };
+        if matches!(ty, 3 | 4 | 7) { (start + n * 4096).saturating_sub(start.max(1 << 20)) } else { 0 }
+    }).sum()
+}
+/// Looked at before anything that depends on it is switched on.
+fn check_computer() {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    if __cpuid(0x8000_0001).edx & 1 << 20 == 0 { refuse("the processor can't keep data from being run as a program (NX)", "a processor that can"); }
+    if __cpuid_count(7, 0).ebx & 1 << 7 == 0 { refuse("the processor can't keep the system from running a program's code (SMEP)", "a processor from about 2012 or later"); }
+    let cr4: u64;
+    unsafe { asm!("mov {}, cr4", out(reg) cr4) }
+    if cr4 & 1 << 12 != 0 { refuse("its firmware set up memory in a way AXIOM can't use (5-level paging)", "that turned off in the computer's setup"); }
+    let mb = memory_for_programs() >> 20;
+    if mb < 900 && !asked(b"opt/axiom/anymemory\0") { refuse(&alloc::format!("it has {mb} MB of memory for programs"), "900 MB"); }
+}
+/// Whether the person outside a virtual computer asked for this. The kernel's `setting` explains the ports.
+fn asked(name: &[u8]) -> bool {
     let sel = |n: u16| unsafe { asm!("out dx, ax", in("dx") 0x510u16, in("ax") n) };
     let rd = || { let b: u8; unsafe { asm!("in al, dx", in("dx") 0x511u16, out("al") b) }; b };
     sel(0);
     if [rd(), rd(), rd(), rd()] != *b"QEMU" { return false; }
     sel(0x19);
     let n = u32::from_be_bytes([rd(), rd(), rd(), rd()]);
-    (0..n.min(512)).any(|_| { let e: [u8; 64] = core::array::from_fn(|_| rd()); e[8..].starts_with(b"opt/axiom/readall\0") })
+    (0..n.min(512)).any(|_| { let e: [u8; 64] = core::array::from_fn(|_| rd()); e[8..].starts_with(name) })
 }
 /// Whether the kernel will be able to read the disk that this volume is on: a virtio disk of the new kind that the kernel's
 /// search of the PCI bus finds, with nothing but an ordinary partition in between. That search begins at bus 0, so the disk has to
@@ -145,7 +173,7 @@ fn fill(h: usize, size: usize) -> Option<u64> {
 /// The list of files, if the kernel can read them by itself. Any doubt means reading them all now: once the kernel runs, there
 /// is no way back.
 fn files_for_later(volume: usize, root: usize) -> Option<&'static [u8]> {
-    if read_all_asked() { return None; }
+    if asked(b"opt/axiom/readall\0") { return None; }
     kernel_can_read(volume)?;
     let l = load(root, list::PATH)?;
     // The volume's own number says whether this list was made for it. Files copied to another disk lie elsewhere.
@@ -238,6 +266,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     unsafe { ST = system };
     efi!(bs(), 256, (usize, u64, usize, usize), 0, 0, 0, 0); // no watchdog
     print("Starting AXIOM...");
+    check_computer();
     let dev: usize = unsafe { at(protocol(image, &LOADED_IMAGE), 24) };
     let fs = protocol(dev, &FILE_SYSTEM);
     let mut root = 0usize;

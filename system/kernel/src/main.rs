@@ -3,6 +3,7 @@
 #![no_main]
 extern crate alloc;
 mod acpi;
+mod clock;
 mod arch;
 mod blk;
 #[path = "../../bootinfo.rs"]
@@ -69,9 +70,12 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     // kernel's own view from here on, because the loader's low mapping goes away.
     let screen = mem::init(&b);
     *INFO.get() = Some(b);
-    find_power(&b);
+    let clocks = find_power(&b);
     // Whoever is waiting for a script to end wants to know at once when something stops the start.
     *SCRIPTED.get() = setting("opt/axiom/script").is_some();
+    // Tests make the loader's figure, and later the rate in use, wrong by so many percent.
+    let percent = |name| setting(name).and_then(|s| core::str::from_utf8(&s).ok()?.trim().parse::<u64>().ok()).filter(|p| (1..=1000).contains(p));
+    clock::init(clocks, b.tsc_hz * percent("opt/axiom/tsc").unwrap_or(100) / 100, percent("opt/axiom/drift"));
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
     dev::disks();
     let bytes = |p: u64, n: u64| if n == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(mem::p2v(p), n as usize) } };
@@ -103,6 +107,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         desktop::tick();
         save::tick();
         task::alarms();
+        clock::check();
         let more = dev::poll();
         let busy = task::run_all() || more;
         if let Some((p, t)) = &script {
@@ -156,11 +161,13 @@ pub fn power(restart: bool) -> ! {
 }
 
 /// How this computer turns off and restarts, from the firmware's tables.
-fn find_power(b: &BootInfo) {
+fn find_power(b: &BootInfo) -> acpi::Clocks {
     let read = |at: u64, len: usize| mem::firmware(b, at, len);
     let found: Vec<&str> = if b.acpi == 0 { Vec::new() } else { acpi::tables(&read, b.acpi).filter_map(|t| core::str::from_utf8(&t[..4]).ok()).collect() };
     log!("[axiom] ACPI tables: {}", if found.is_empty() { "none".to_string() } else { found.join(" ") });
-    if b.acpi != 0 { *POWER.get() = acpi::power(&read, b.acpi); }
+    if b.acpi == 0 { return acpi::Clocks::default(); }
+    *POWER.get() = acpi::power(&read, b.acpi);
+    acpi::clocks(&read, b.acpi)
 }
 
 /// Turns off through the registers the tables name. Returns if that did nothing.

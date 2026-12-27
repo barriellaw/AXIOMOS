@@ -3,7 +3,7 @@
 //! The kernel runs with interrupts off everywhere except while idling, on one CPU. That
 //! rule is what makes the plain `Global` cells below sound: nothing can run in between.
 use core::{arch::{asm, global_asm}, cell::UnsafeCell};
-use crate::{mem, task};
+use crate::{log, mem, task};
 
 pub struct Global<T>(UnsafeCell<T>);
 unsafe impl<T> Sync for Global<T> {}
@@ -143,11 +143,14 @@ pub fn triple_fault() -> ! {
 /// Sleep until the next tick. The only place interrupts are ever on inside the kernel.
 pub fn idle() { unsafe { asm!("sti", "hlt", "cli") } }
 
-static CLOCK: Global<(u64, u64)> = Global::new((1, 0)); // ticks per second, start value
-pub fn now_ns() -> u64 { let (hz, t0) = *CLOCK.get(); ((rdtsc() - t0) as u128 * 1_000_000_000 / hz as u128) as u64 }
+static CLOCK: Global<(u64, u64, u64)> = Global::new((1, 0, 0)); // ticks per second, and the counter and the time when that was last set
+pub fn now_ns() -> u64 { let (hz, t0, ns0) = *CLOCK.get(); ns0 + ((rdtsc() - t0) as u128 * 1_000_000_000 / hz as u128) as u64 }
+pub fn rate() -> u64 { CLOCK.get().0 }
+/// A better figure for the counter. The time goes on from where it was.
+pub fn set_rate(hz: u64) { *CLOCK.get() = (hz.max(1), rdtsc(), now_ns()); }
 
 pub fn init(tsc_hz: u64) {
-    *CLOCK.get() = (tsc_hz.max(1), rdtsc());
+    *CLOCK.get() = (tsc_hz.max(1), rdtsc(), 0);
     let tss = TSS.get();
     tss.ist[0] = FAULT_STACK.get() as *const _ as u64 + 16384;
     let t = tss as *const _ as u64;
@@ -167,23 +170,25 @@ pub fn init(tsc_hz: u64) {
         asm!("lgdt [{g}]", "lidt [{i}]", "push 0x08", "lea {t}, [rip + 2f]", "push {t}", "retfq", "2:",
             "mov ax, 0x10", "mov ds, ax", "mov es, ax", "mov ss, ax", "xor eax, eax", "mov fs, ax", "mov gs, ax",
             "mov ax, 0x28", "ltr ax", g = in(reg) &gp, i = in(reg) &ip, t = out(reg) _, out("rax") _);
-        // SSE on, FXSAVE on, XSAVE deliberately off: programs then stick to registers we save.
-        asm!("mov rax, cr0", "and eax, 0xFFFFFFF3", "or eax, 0x10022", "mov cr0, rax",
-             "mov rax, cr4", "or eax, 0x600", "and eax, 0xFFFAFFFF", "mov cr4, rax", out("rax") _);
-        let smep = core::arch::x86_64::__cpuid_count(7, 0).ebx & 1 << 7 != 0;
-        if smep { asm!("mov rax, cr4", "or eax, 0x100000", "mov cr4, rax", out("rax") _); }
+        // Written whole, not patched over what the firmware left. SSE and FXSAVE on, XSAVE deliberately off, so that programs
+        // stick to registers we save; SMEP on, which the loader has seen the processor has.
+        asm!("mov cr0, {a}", "mov cr4, {b}", a = in(reg) 0x8001_0033u64, b = in(reg) 0x10_0660u64);
     }
+    let (cr0, cr4): (u64, u64);
+    unsafe { asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4) }
+    log!("[axiom] processor: cr0 {cr0:#x} cr4 {cr4:#x}");
     wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
     wrmsr(0xC000_0081, 0x08 << 32 | 0x10 << 48);
     wrmsr(0xC000_0082, syscall_entry as *const () as u64);
     wrmsr(0xC000_0084, 0x40700);
-    // Slot 4 of the memory-type table becomes write-combining, for the screen.
-    wrmsr(0x277, rdmsr(0x277) & !(0xFF << 32) | 1 << 32);
+    // The memory-type table as the processor starts with it, except that slot 4 is write-combining, for the screen.
+    wrmsr(0x277, 0x0007_0401_0007_0406);
     outb(0x21, 0xFF);
     outb(0xA1, 0xFF);
     // Tick timer: measured against the clock, then set to 1000 per second.
     let base = rdmsr(0x1B);
     wrmsr(0x1B, base | 0x800);
+    lapic(0x80, 0);
     lapic(0xF0, 0x1FF);
     lapic(0x3E0, 3);
     lapic(0x320, 1 << 16);

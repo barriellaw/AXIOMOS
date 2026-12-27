@@ -117,9 +117,11 @@ fn damaged_tables_do_no_harm() {
             let mut m = good.clone();
             m[at] = v;
             let _ = power_of(&m);
+            let c = with(&m, |read| clocks(read, RSDP));
+            assert!(c.hpet.is_none_or(|a| a >= 0xF000_0000 && a < 1 << 32));
         }
     }
-    for n in 0..0x500 { let _ = power_of(&good[..n]); }
+    for n in 0..0x500 { let _ = power_of(&good[..n]); let _ = with(&good[..n], |read| clocks(read, RSDP)); }
     // Lengths and addresses that lie, with the sums put right again, so that only the checks on them stand.
     for bad in [0u32, 1, 35, 37, 4096, 1 << 20, (1 << 20) + 1, u32::MAX] {
         for (at, name_len) in [(ROOT, 44), (FACP, 244), (DSDT, 36 + S5.len())] {
@@ -176,5 +178,24 @@ fn too_long_and_too_many_are_refused() {
         put(&mut m, RSDP + 24, &root.to_le_bytes());
         sum(&mut m, RSDP, 36, 32);
         assert_eq!(with(&m, |read| table(read, RSDP, b"FACP").is_some()), found, "{entries} entries");
+    }
+}
+
+#[test]
+fn the_clocks_are_found_and_checked() {
+    let timer = |f: &mut Vec<u8>| { f[76..80].copy_from_slice(&0x608u32.to_le_bytes()); f[91] = 4; };
+    let found = |m: &[u8]| with(m, |read| clocks(read, RSDP));
+    assert_eq!(found(&memory(2, 244, S5, timer)), Clocks { hpet: None, timer: Some((0x608, 24)) });
+    assert_eq!(found(&memory(2, 244, S5, |f| { timer(f); f[113] |= 1; })).timer, Some((0x608, 32)));
+    assert_eq!(found(&memory(2, 244, S5, |f| { timer(f); f[91] = 0; })).timer, None);
+    // An HPET in place of the DSDT's neighbour: the root lists it, and only a chipset's address is believed.
+    for (space, at, ok) in [(0u8, 0xFED0_0000u64, true), (1, 0xFED0_0000, false), (0, 0x10_0000, false), (0, 0xFED0_0001, false), (0, 1 << 32, false), (0, 0, false)] {
+        let mut m = memory(2, 244, S5, |_| {});
+        let mut body = vec![0u8; 20];
+        body[4] = space;
+        body[8..16].copy_from_slice(&at.to_le_bytes());
+        table_at(&mut m, BASE + 0xC00, b"HPET", &body);
+        table_at(&mut m, ROOT, b"XSDT", &[FACP.to_le_bytes(), (BASE + 0xC00).to_le_bytes()].concat());
+        assert_eq!(found(&m).hpet, ok.then_some(at), "space {space}, address {at:#x}");
     }
 }

@@ -134,14 +134,16 @@ crashing was turned down: it could damage the files.
   start by themselves only `xserver`, which is part of the desktop. Saved files are put back. The desktop says `Safe start`.
 - **The loader refuses (3a),** with the reason on the screen, when something AXIOM needs is missing: `AXIOM can't start on this computer:
   <what>. It needs <what it needs>.` Needed: NX, SMEP, 4-level paging (`CR4.LA57` off), and 900 MB in the firmware's map that programs may use
-  (kinds 3, 4 and 7 above 1 MB), counted before files are read. Checked before anything that depends on them is switched on.
+  (kinds 3, 4 and 7 above 1 MB), counted before files are read. Checked before anything that depends on them is switched on. A test that
+  is about running short of memory sets `opt/axiom/anymemory`, which only a virtual computer can.
 - **The processor's state (3a)** is written whole, not patched over what the firmware left: `CR0` `0x80010033`, `CR4` `0x100660` (PAE, MCE,
   OSFXSR, OSXMMEXCPT, SMEP), the page attribute table `0x0007040100070406`, task priority 0. The kernel logs both registers.
 - **The clock (3a):** the processor's counter is measured against the `HPET`, else the ACPI timer, for 100 ms at start, and that rate is
   used: the loader's own figure can be 300 parts in a million off. Without the promise of a steady counter ("invariant TSC", CPUID
   `0x80000007`, bit 8 of EDX) AXIOM **warns and goes on**, and compares again about every second; above 200 parts in a million it takes the
   new rate and starting point together, so that the time never goes back. A comparison after more than 3 seconds starts over, because a
-  24-bit ACPI timer wraps. No reference, or one that stands still: log it and go on. **Never refuse for this:** QEMU as the tests start it
+  24-bit ACPI timer wraps. The `HPET` is written to, so only an address from `0xF0000000` to 4 GB is believed, on a 1 KB boundary, and only
+  when it says how long its ticks are. No reference, or one that stands still: log it and go on. **Never refuse for this:** QEMU as the tests start it
   makes no promise.
 - **Turn off:** first the sleep registers of `FACP`: PM1a at 64 (or the address at 176 if 172 says port space), PM1b at 68 (188, 184); 0 means
   there is none. If bit 0 (`SCI_EN`) of PM1a is clear and `SMI_CMD` (48) isn't 0, write `ACPI_ENABLE` (52) there and wait for the bit. Then keep

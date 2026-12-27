@@ -133,7 +133,8 @@ fn hard_times(name: &str, memory: u32, broken: &[(&str, u64)], script: &str, ext
         from = format!("blkdebug:{}:{}", conf.display(), disk.display()).into();
     }
     fs::write(&sc, script).unwrap();
-    let mut c = axiom_host::scripted(&from, &sc, data).unwrap().args(["-m", &memory.to_string(), "-serial"]).arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    // AXIOM refuses a computer with less than 900 MB; these tests are about what happens when memory runs short.
+    let mut c = axiom_host::scripted(&from, &sc, data).unwrap().args(["-fw_cfg", "name=opt/axiom/anymemory,string=1", "-m", &memory.to_string(), "-serial"]).arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     let done = ended(&mut c, limit());
     let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, conf, sc, out] { let _ = fs::remove_file(f); }
@@ -2034,14 +2035,16 @@ fn windows_programs_show_other_alphabets() {
 /// Runs a script on a changed virtual computer and gives back what was said once every one of `until` has been said as often as
 /// asked, or once the computer has stopped by itself, which the second answer says. AXIOM says how it tries to turn off or
 /// restart before each try.
-fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> (String, bool) {
+fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> (String, bool) { changed_run(name, script, change, &[], reboot, until) }
+/// The same with more arguments for the virtual computer.
+fn changed_run(name: &str, script: &str, change: &[(&str, &str)], more: &[&str], reboot: bool, until: (&str, usize)) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
     axiom_host::make_disk(&disk, &[]).unwrap();
     fs::write(&sc, script).unwrap();
     let made = axiom_host::scripted(&disk, &sc, None).unwrap();
     let args = made.get_args().map(|a| a.to_str().unwrap().to_string()).filter(|a| !(reboot && a == "-no-reboot"))
         .map(|a| change.iter().find(|c| c.0 == a).map_or(a, |c| c.1.to_string()));
-    let mut c = Command::new(made.get_program()).args(args).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let mut c = Command::new(made.get_program()).args(args).args(more).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let said = || String::from_utf8_lossy(&fs::read(&out).unwrap_or_default()).replace('\r', "");
     while c.try_wait().unwrap().is_none() && said().matches(until.0).count() < until.1 && Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
@@ -2076,4 +2079,35 @@ fn restarting_goes_through_the_acpi_tables() {
     has(&t, &["restarting: port 0xcf9, value 0x6"]);
     assert_eq!(t.matches("kernel ready").count(), 2, "{t}");
     assert!(!t.contains("restarting: ACPI") && !t.contains("restarting: triple"), "{t}");
+}
+
+#[test]
+fn a_computer_that_lacks_something_is_refused_with_the_reason() {
+    if !ready() { return; }
+    for (name, change, what) in [("nx", &[("host", "host,-nx"), ("max", "max,-nx")][..], "(NX)"), ("smep", &[("host", "host,-smep"), ("max", "max,-smep")][..], "(SMEP)"), ("memory", &[("1024", "900")][..], "893 MB of memory")] {
+        let (t, _) = power_run(&format!("refused-{name}"), "poweroff\n", change, false, ("It needs", 1));
+        has(&t, &["AXIOM can't start on this computer: ", what, ". It needs "]);
+        assert!(!t.contains("kernel ready"), "{t}");
+    }
+    let (t, _) = power_run("enough", "poweroff\n", &[("1024", "950")], false, ("kernel ready", 1));
+    has(&t, &["kernel ready", "[axiom] processor: cr0 0x80010033 cr4 0x100660"]);
+}
+/// The number before " kHz" after `before`.
+fn khz(t: &str, before: &str) -> f64 {
+    let rest = t.split_once(before).unwrap_or_else(|| panic!("missing: {before}\n{t}")).1;
+    rest.split_once(" kHz").unwrap().0.parse().unwrap()
+}
+#[test]
+fn a_wrong_clock_is_put_right() {
+    if !ready() || !tools() { return; }
+    for (name, change, reference) in [("hpet", &[][..], "the HPET"), ("acpi", &[("q35", "q35,hpet=off")][..], "the ACPI timer")] {
+        // The figure the start came with is half as large again as it should be, and later the same happens once more.
+        let (t, _) = changed_run(&format!("clock-{name}"), "busybox sleep 4\n", change, &["-fw_cfg", "name=opt/axiom/tsc,string=150", "-fw_cfg", "name=opt/axiom/drift,string=150"], false, ("script finished", 1));
+        let (measured, said) = (khz(&t, "[axiom] clock: "), khz(&t, "the start said "));
+        // The loader's own figure, made wrong here, can be some percent high besides, when this computer is busy.
+        assert!(said / measured > 1.4, "{t}");
+        assert!(t.contains(&format!("by {reference} (")) && t.contains("doesn't promise a steady counter"), "{t}");
+        let again = khz(&t, "[axiom] clock: now ");
+        assert!((again / measured - 1.0).abs() < 0.001, "{t}");
+    }
 }

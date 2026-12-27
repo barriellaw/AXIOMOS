@@ -82,6 +82,22 @@ fn described(t: &[u8], at: usize) -> Option<u16> {
 }
 fn port(v: u64) -> Option<u16> { u16::try_from(v).ok().filter(|p| *p != 0) }
 
+/// Clocks whose rate is known, for checking the processor's counter: where the `HPET` lies in memory, and the port of the
+/// ACPI timer with how many bits it counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clocks { pub hpet: Option<u64>, pub timer: Option<(u16, u32)> }
+
+pub fn clocks<'a>(read: &Read<'a>, rsdp: u64) -> Clocks {
+    // It will be written to, so only where a chipset puts it: below 4 GB and far above any memory.
+    let hpet = table(read, rsdp, b"HPET").and_then(|t| (*t.get(40)? == 0).then(|| number(t, 44, 8)).flatten()).filter(|a| (0xF000_0000..0xFFFF_0000).contains(a) && a % 1024 == 0);
+    let timer = table(read, rsdp, b"FACP").and_then(|f| {
+        let bits = if number(f, 112, 4).unwrap_or(0) >> 8 & 1 != 0 { 32 } else { 24 };
+        let at = described(f, 208).or_else(|| number(f, 76, 4).and_then(port))?;
+        (f.get(91) == Some(&4)).then_some((at, bits))
+    });
+    Clocks { hpet, timer }
+}
+
 /// How to turn off and restart, as the `FACP` says.
 pub fn power<'a>(read: &Read<'a>, rsdp: u64) -> Power {
     let Some(f) = table(read, rsdp, b"FACP") else { return Power::default() };

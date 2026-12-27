@@ -179,7 +179,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
-| 37 | [Starting on a real PC](specs/37-real-pc.md) | none | large | Nothing else on real PCs can be tried before it |
+| 37 | [Starting on a real PC](specs/37-real-pc.md) | none | large | Stage 1 built 2026-12-27: the ISO starts as a stick |
 | 38 | [USB, and the laptop's own keyboard and touchpad](specs/38-usb.md) | 37 | large | No keyboard or mouse on most PCs without it |
 | 39 | [Real disks and partitions](specs/39-real-disks.md) | 37 | medium | AXIOM can't be kept on a PC |
 | 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39; 49, stage 2 | very large | Files must fit in memory today |
@@ -262,7 +262,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stage 1 of 37. 23, 27, stage 1
+Suggested order, if one agent works alone: stage 2 of 37. 23, 27, stage 1
+of 37, stage 1
 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -310,7 +311,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 35 | Stages 1 to 4 | `desktop.rs` | 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
-| 37 | Stages 1 to 3 in QEMU | `arch.rs` | Stage 4 needs the owner and the reference PC |
+| 37 | Stages 2 and 3 in QEMU | `arch.rs` | Stage 4 needs the owner and the reference PC |
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |

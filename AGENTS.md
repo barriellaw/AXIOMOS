@@ -42,12 +42,12 @@ Deeper reference, read when the task needs it:
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
-| `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD |
+| `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
 | `site/` | The website, getaxiomos.org: pages made from `builds/`, and the Cloudflare Worker for downloads. Uses Bun, not cargo. Ignored here, because it is its own git repository, `barriellaw/axiomossite` on GitHub: commit its changes there, and **never delete it**. `site/README.md` says how to test and publish it. Publish only when the owner asks |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
-| `tests/iso.rs` | Starts AXIOM from an ISO file |
+| `tests/iso.rs` | Starts AXIOM from an ISO file, as a CD and as a USB stick |
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |

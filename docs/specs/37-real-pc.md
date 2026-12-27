@@ -1,10 +1,17 @@
 # 37. Starting on a real PC
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stages 2 to 5 aren't.
 **Needs first:** nothing.
 **Needed by:** 38, 39, 41, 42, 43, 48, 68. 44 and 45 stand on 38.
 
+## Where what was built differs
+
+- `tests/iso.rs` changes the arguments of the virtual computer itself; `src/lib.rs` still makes every `.iso` a CD.
+- The unit test of the table is in `src/iso.rs`, not in a file of its own.
+
 ## Why
+
+Before stage 1:
 
 AXIOM has only ever run in QEMU (`docs/STATUS.md`). Four things stand between it and a real PC,
 before any driver:

@@ -162,6 +162,12 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
 - By hand on 2026-12-27: a file of 1500 MB has the right `md5sum`, twice. `bash` starts in 2.2 ms the first time, 1.6 when everything was read before.
 - A part of the disk that can't be read closes the program that needs it, with the reason. Other files are still saved, and one that was moved isn't lost.
 
+**From a USB stick, in QEMU only**
+
+- The ISO, plugged in as a USB stick, starts, runs programs and keeps files on a second disk, also on a stick larger than the file. Never tried: a
+  real stick or PC. Nothing from the stick itself is kept, and AXIOM reads all of it at the start.
+- The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). The firmware tried doesn't mind.
+
 **From an ISO file**
 
 - Notes opens a file and saves it byte for byte, with its mode, and asks before text is lost: when it is closed, when
@@ -254,8 +260,8 @@ packages, Windows scripts.
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
 - The clock shows UTC.
-- Only QEMU has been tried. A real PC would need drivers for its disk and USB, and a start-up disk
-  its firmware finds. None exists. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC
+- Only QEMU has been tried. A real PC would need drivers for its disk and USB. The ISO has a partition table that a PC's
+  firmware can find on a stick; no PC has tried it. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC
   family first. Specs 37 to 45.
 - The kernel's address checks were hardened after one security review and are tested by
   `attack`. That review did not cover every system call. Run trusted programs only.

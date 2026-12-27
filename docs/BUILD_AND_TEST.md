@@ -86,8 +86,9 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 It never commits.
 
 `src/iso.rs` writes the disc. The start-up volume is too long for the length field in the disc's
-start-up list, so the length is 0, which UEFI reads as "to the end of the disc". The volume must
-therefore stay the last thing on the disc.
+start-up list, so the length is 0, which UEFI reads as "to the end of the disc". Only the second
+copy of the stick's partition table follows the volume, which has its own size. `cargo test --test iso`
+starts the file as a CD and as a USB stick.
 
 ## Running
 

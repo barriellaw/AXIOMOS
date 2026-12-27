@@ -1170,6 +1170,46 @@ fn a_qt_program_adds_two_numbers() {
     has(&inside_with("kcalc2", "cat /home/said\n", &[], Some(&data)), &["\ngave 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// Asks for a word in a window, twice. The first is ended with Enter and the second with a click, and both are given back.
+fn a_program_that_asks(name: &str) {
+    if !ready() { return; }
+    let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
+    let data = save_disk(name, 1024);
+    let asks = format!("/axiom/{name} --entry >> /home/said 2> /home/err\necho gave $? >> /home/said\n");
+    let mut d = desk_with(name, &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/a", format!("{asks}busybox sleep 2\n{asks}").as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    // The window is light and all else is dark: from its first to its last long light line, once that stays as it is.
+    let place = |d: &mut Desk| {
+        let p = d.r.picture();
+        let lines: Vec<(usize, usize)> = p.chunks(3 * 1280).enumerate().filter_map(|(y, l)| Some((l.chunks(3).collect::<Vec<_>>().windows(150).position(|w| w.iter().all(|p| p.iter().all(|c| *c > 200)))?, y))).collect();
+        Some((lines.iter().map(|l| l.0).min()?, lines.first()?.1, lines.last()?.1))
+    };
+    let stays = |d: &mut Desk| { let mut last = None; loop { let now = place(d); if now.is_some() && now == last { return now.unwrap(); } last = now; d.r.wait("the window to stay as it is"); } };
+    let gone = |d: &mut Desk| while place(d).is_some() { d.r.wait("the window to go"); };
+    stays(&mut d);
+    d.keys("a x i o m");
+    if let Ok(to) = std::env::var("AXIOM_PICTURES") { std::thread::sleep(Duration::from_secs(1)); d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); }
+    d.keys("ret");
+    gone(&mut d);
+    stays(&mut d);
+    d.keys("m o u s e");
+    // OK is the right one of two buttons below everything else.
+    let (x, top, y) = stays(&mut d);
+    let p = d.r.picture();
+    let wide = (x..1280).take_while(|x| p[(top * 1280 + x) * 3] > 200).count();
+    d.r.click((x + wide * 3 / 4) as u32, y as u32 - 22, 1);
+    gone(&mut d);
+    d.menu(0);
+    d.off("turning off after a program that asks");
+    has(&inside_with(&format!("{name}2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\naxiom\ngave 0\nmouse\ngave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+/// GTK 4, which hears keys and clicks only through XInput.
+#[test]
+fn a_gtk_program_returns_what_was_typed() { a_program_that_asks("zenity"); }
+/// GTK 3, which with XInput and without XKEYBOARD would crash at the first key.
+#[test]
+fn an_older_gtk_program_returns_it_too() { a_program_that_asks("yad"); }
 #[test]
 fn xclock_shows_a_clock() { a_real_program("xclock", |d, red| { let (n, ..) = red(d); assert!(n > 100, "{n}"); }); }
 #[test]

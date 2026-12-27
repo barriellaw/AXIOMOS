@@ -21,7 +21,7 @@ its own, and drops a stick's files on the floor.
 
 - Printers that only work with their maker's driver. The page says so and names what to look for
   (`AirPrint`, `IPP Everywhere`, `Mopria`).
-- Writing NTFS. Syncing a phone, messages, calls. Fax.
+- Writing NTFS: `docs/ROADMAP.md`, "Deferred". Syncing a phone, messages, calls. Fax.
 
 ## Design
 

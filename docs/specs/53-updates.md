@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 39, 40, 44, 49; 63 to look for updates by itself.
-**Needed by:** 55, 61, 62.
+**Needed by:** 55, 61, 62, 78, 81, 82.
 
 ## Why
 
@@ -18,7 +18,8 @@ updates are what people fear most: the one that breaks the computer the morning 
 
 ## Out of scope
 
-- Apps: 56. Who signs and how often: 62. The firmware of docks, disks and other devices.
+- Apps: 56. Who signs and how often: 62. The firmware of docks, disks and other devices:
+  `docs/ROADMAP.md`, "Deferred".
 
 ## Design
 

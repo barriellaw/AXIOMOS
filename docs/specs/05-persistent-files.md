@@ -160,7 +160,7 @@ go after the last whole batch. For each record:
   unsaved folders.
 - File: `fs::mkdirs` the parent, insert a new `Data::Own` node. Folder: `fs::mkdirs`; one that is
   already there keeps what is in it. Link: insert `Kind::Link`. Gone: `Node::take` from the parent.
-  Whatever had the name before goes through `fs::scrap`.
+  Whatever had the name before is let go; `Drop` for `Node` does the rest.
 - Set mode and modified time from the record.
 
 **When the log could not be read to its end, write nothing to that disk until the next start**, and

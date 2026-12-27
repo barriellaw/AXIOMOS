@@ -73,7 +73,7 @@ these. The code is in `sys.rs`: arms 316, 285, 73, 72, 21 and 269, and `getdents
 - Enforcing permissions. One person, one user (`docs/ROADMAP.md`, "Deferred").
 - Links that are still one file after a restart. The save log stores a path and its bytes, so
   two names become two files. That needs a new record kind in `save/format.rs`.
-- Access and creation times. Both answer the modified time, as now.
+- Access and creation times: 75. Both answer the modified time, as now.
 - Watching folders. Stage 4 of spec 02.
 
 ## Design

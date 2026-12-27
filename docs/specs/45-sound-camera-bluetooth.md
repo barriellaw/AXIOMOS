@@ -20,7 +20,8 @@ and often a headset without a wire.
 
 ## Out of scope
 
-- Professional sound with very short delays, MIDI, surround. Fingerprint readers and face sign-in.
+- Professional sound with very short delays, MIDI, surround. Fingerprint readers: 77, which also says
+  why faces are left out.
 - Printing or files over Bluetooth. Cameras built into tablets that aren't USB inside.
 - Sharing the screen in a call: 51, the permission `screen`, and spec 07's server.
 

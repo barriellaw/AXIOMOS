@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 06, 38; 49 for stage 7; 63 to run `/axiom/network`.
-**Needed by:** 53, 54, 56, 60, 65, 69, 71.
+**Needed by:** 53, 54, 56, 60, 65, 69, 71, 76.
 
 ## Why
 
@@ -19,7 +19,7 @@ A real PC moves between networks, has other cards, and sits beside strangers in 
 
 ## Out of scope
 
-- Mobile modems, being a router or an access point. Bluetooth networks.
+- Mobile modems: `docs/ROADMAP.md`, "Deferred". Being a router or an access point. Bluetooth networks.
 - VPN: 61. Reaching this computer with `ssh`: 69. A list of what connected where: 74. Programs' own
   encryption (TLS): programs bring it; what AXIOM's own programs use is in 49.
 
@@ -84,7 +84,7 @@ for passes one function.
   list of apps (56), plain files that are the same for everyone; new versions of apps that are
   installed, from their makers (56), who see that someone fetches that app; and the time (14, 55).
   Each can be switched off, and Settings lists them. On a company's computer also the company's
-  server (61). **A spec that needs one more adds it here first.**
+  server (61), and on a network with a proxy script that script (76). **A spec that needs one more adds it here first.**
 
 ## Stages
 

@@ -3,7 +3,7 @@
 **Status:** Not built.
 **Needs first:** 37.
 **Needed by:** 44 (network adapters), 45 (camera, headsets), 54 (outside disks), 60 (sticks,
-phones).
+phones), 77 (readers).
 
 ## Why
 

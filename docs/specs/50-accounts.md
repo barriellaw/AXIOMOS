@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 40, 49.
-**Needed by:** 51, 52, 55, 61, 67, 69, 70, 73.
+**Needed by:** 51, 52, 55, 61, 67, 69, 70, 73, 77, 81.
 
 ## Why
 
@@ -22,7 +22,7 @@ at the computer has everything.
 
 - What an app may do inside one person's account: 51. Encrypting each person's files: 52. Company
   accounts: 61. A child's account, which adds the kind `child`: 70. Security keys: 67. Fingerprints
-  and faces.
+  and cards: 77. The kind `station`, for computers many people use: 81.
 - Access lists beyond owner, group and others.
 
 ## Design

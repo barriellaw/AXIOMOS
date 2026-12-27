@@ -20,7 +20,8 @@ system without the risk of writing over it.
 ## Out of scope
 
 - The file system in the partition: 40. Encryption: 52. Installing beside Windows with a window to
-  click in: 55. RAID, and disks behind Intel VMD (spec 37 says why).
+  click in: 55. Several disks as one (RAID): `docs/ROADMAP.md`,
+  "Deferred". Disks behind Intel VMD (spec 37 says why).
 
 ## Design
 

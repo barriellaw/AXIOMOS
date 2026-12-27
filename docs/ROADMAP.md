@@ -4,7 +4,8 @@ What AXIOM does not have yet, why each gap matters, and the order to close them.
 2026-12-26 from the code as it was at commit `7710354`, and items 22 to 36 at `9b17f8e`. Those came
 from looking for things that seem to work and don't. Items 37 to 62 were written at `cbe00a4`, for
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
-those left to "a later spec", took for granted, or promised without a way to check it. Every item
+those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
+what was left out everywhere or listed as in no spec. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -63,6 +64,8 @@ from one.
 | Nothing runs by itself | `start` in `main.rs` opens the desktop or runs a script. Specs 44, 48, 49, 53, 54, 56 and 61 need more. Spec 63 |
 | The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
 | Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
+| Two files become one when their names aren't text; a dead thread's lock is never given on | `sys::text`; arm 273 in `sys::call`. Spec 75 |
+| Nothing knows of proxies or of networks that want a sign-in | No word of either in `system/` or, before spec 76, in `docs/` |
 | Pointer shapes, wallpaper and shortcuts are fixed | `SetCursor` in `winrun/gui.rs` does nothing; `wallpaper` in `desktop.rs`. Spec 72 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
@@ -99,6 +102,7 @@ Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth
          37, 40, 41 ──► 48 staying up                              49 cryptography   (alone)
          63 services   (alone; before 44, 48, 49's keeper, 53, 54, 56, 61)
          65 more PCs, stage 1   (alone)     14, 29 ──► 72 making it yours
+         75 calls that say yes  (alone)
 
 Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app store ◄── 19, 49
          39, 49, 50 ──► 52 encryption          39, 40, 49 ──► 53 updates ──► 55 installing
@@ -107,9 +111,12 @@ Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app 
          41, stage 2 ──► 64 kernel limits, stage 3        38, 46, 49, 50 ──► 67 passkeys
          35, 46, 56 ──► 66 everyday apps                  50, 51, 57 ──► 69 help from afar, 70 families
          40, 44, 63 ──► 71 two computers                  40, 47, 51 ──► 73 try and undo, 74 what happened
+         73, 74 ──► 79 assistants                         52, 53, 54, 57, 74 ──► 78 is it all right?
+         35, 56 ──► 80 making apps                        52, 67 ──► 77 fingerprints and cards
 
 Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
-         gate 1, 47 ──► 68 whole systems
+         gate 1, 47 ──► 68 whole systems             44, 49 ──► 76 company networks
+         61 ──► 81 shared computers                  82 without its makers, stage 1   (alone)
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -173,6 +180,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 63 | [Services and timed jobs](specs/63-services.md) | none; 24 for stage 3; 43, 44, 50, 51 for stage 4 | medium | **Do this early.** Ten specs rely on programs that run by themselves; nothing starts them |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
+| 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Two files with odd names become one: a file is lost. SQLite's usual way of working fails in `/home` |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -199,6 +207,10 @@ It also needs 14, 20 and 35.
 | 71 | [The same files on two computers](specs/71-two-computers.md) | 40, 44, 63; 02, stage 4; 51 | medium | People have a laptop and a PC |
 | 73 | [Try a program and take it all back](specs/73-try-and-undo.md) | 40, 47, 50, 51; 44, 57, 63, 74; 31 | large | "Is this program all right?" has no answer anywhere |
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
+| 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 50, 52, 67; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
+| 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 51, 63 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
+| 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 61 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
+| 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 62, 51 | medium | Nobody outside can begin |
 
 ### Gate 3: a company can depend on it
 
@@ -207,8 +219,12 @@ It also needs 14, 20 and 35.
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56; 63, 69 | very large | A company can't set up 500 computers by hand |
 | 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
+| 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49; 51; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
+| 81 | [Computers many people use](specs/81-shared-computers.md) | 50, 51, 53, 61; 58, 59 for stage 4; 76 | medium | Classrooms, libraries, front desks |
+| 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
-Suggested order, if one agent works alone: 07 first, then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
+Suggested order, if one agent works alone: 07 first, then stage 1 of 75 (small, and it loses files today),
+then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
 of 28 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -265,6 +281,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
+| 75 | All stages; names first | `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
+| 82 | Stage 1, two papers | none | The owner reads them before they are public |
+
+**Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. In order of weight: 75, stage 1 of 82
+and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
+widen who can use it.
 
 With several agents, a first round that meets rarely: 32, 63 (stage 1), 49, 30, 18, 62 (stage 1)
 and 36. Then 07, 64 (stage 1), 19, 28 and 35.
@@ -363,7 +385,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | AXIOM files | `df584374-097d-49c2-b799-cb68f3cea23f` |
    | AXIOM recovery | `924cc067-6f48-46d3-a673-1bec6efbb2c2` |
 
-10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61 and 67 to 74: `files`,
+10. **Permissions have one list of names**, used by specs 45, 46, 51, 56, 57, 60, 61 and 67 to 81: `files`,
     `network`, `local-network`, `camera`, `microphone`, `screen`, `input`, `bluetooth`, `usb`,
     `printer`, `location`, `notices`, `background`, `start-up`, `assist`, `admin`, `machines`. Spec 51
     says what each allows (`machines`: 68). A new one is added here first.
@@ -388,6 +410,13 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Dictation and voice commands | They need speech recognition, which is a large model made by others and hours of tuning for each language. When 45 and 66 have run, an existing Linux program can be tried by recipe. It must work without sending the voice anywhere |
 | Games with 3D | They need the graphics card (above) and Windows' DirectX. 68 doesn't help, because a guest gets no card either |
 | A cloud of AXIOM's own, for files, settings or reaching computers | It would hold people's lives, cost money each month and need someone awake at night. 54, 69 and 71 work without one |
+| Turning off with everything kept (hibernation) | Memory with its keys would lie on the disk, and each driver would have to start again in the state it was in. 43 saves and turns off when the battery is nearly empty |
+| Mobile modems in laptops | Each maker's differs, and a phone by cable or its hotspot does it (44) |
+| Several disks as one (RAID) | A laptop has one disk. Copies elsewhere (54) also help against theft and mistakes, which a second disk doesn't |
+| Writing NTFS | A mistake there loses somebody's Windows. Reading is in 55 and 60; exFAT carries files both ways |
+| Firmware of docks and other devices | Each maker has its own way, and a failed one can't be undone. 53 does the PC's own first |
+| Films decoded by the graphics chip | It comes with the chip's driver (42). The processor does it until then, at the cost of battery |
+| Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
 
 ## Keeping this file true

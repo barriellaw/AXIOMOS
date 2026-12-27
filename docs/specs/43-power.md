@@ -19,7 +19,7 @@ Closing the lid would do nothing, and a full bag with a running laptop in it is 
 
 ## Out of scope
 
-- Writing memory to disk and turning off (hibernation). When the battery is nearly empty, AXIOM
+- Writing memory to disk and turning off (hibernation): `docs/ROADMAP.md`, "Deferred". When the battery is nearly empty, AXIOM
   saves and turns off.
 - Screen brightness: 42. Wake by network. Desktop PCs' fans beyond what the firmware does by
   itself.

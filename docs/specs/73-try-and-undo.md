@@ -3,7 +3,7 @@
 **Status:** Not built.
 **Needs first:** 40, 47 (stage 7, layers), 50, 51 (stages 1 to 3); 44, 57, 63, 74 for stage 2; 31
 for stage 4.
-**Needed by:** none; 56 offers it on an app's page.
+**Needed by:** 79. 56 offers it on an app's page.
 
 ## Why
 
@@ -135,7 +135,7 @@ in 0.
 
 | Op | `buf` | Answers |
 |---|---|---|
-| 0 enter | in: `{ flags u32, count u32, count paths given }`; flag 1: network, 2: show the present folder | The try's number. The caller and all it starts are in it for good. In a try already: 1 |
+| 0 enter | in: `{ flags u32, count u32, count paths given }`; flag 1: network, 2: show the present folder, 4: one real folder to work in, with its changes in the layer (79) | The try's number. The caller and all it starts are in it for good. In a try already: 1 |
 | 1 list | out, for each: `{ try u32, running u32, since u64, bytes u64, programs u32, length u32, name }` | Bytes written |
 | 2 changes | in and out: `{ try u32, from u32 }`, then out, for each: `{ number u32, kind u8, 0 u8, length u16, size u64, path }` | Bytes written after the first 8; 0 at the end. `from`: entries with a higher number |
 | 3 wishes | as op 2, each: `{ number u32, kind u16, length u16, times u32, text }` | The same |

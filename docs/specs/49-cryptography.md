@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing; 63 to run `/axiom/keys`.
-**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69.
+**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 82.
 
 ## Why
 
@@ -24,7 +24,8 @@ libraries may be used for this, and only this.
 
 - Cryptography inside programs: Brave, OpenSSH and others bring their own.
 - Encrypting the disk (52), signing in (50). Passkeys and security keys:
-  67. Smart cards. Certificates for companies: 61.
+  67. Smart cards: 77. Certificates for companies: 61. Who holds the root key, and what to do when it is
+  lost or stolen: 82.
 - Quantum-safe signatures; see open questions.
 
 ## Design
@@ -103,9 +104,10 @@ registers and would damage the program's. So the kernel is built without them, a
 
 - A signed file is `<file>` and `<file>.axsig`: `{ "AXSIG1", key number (8 bytes), purpose u8,
   signature (64 bytes) }`. Signed is the text `AXIOM`, the purpose, and the file's SHA-256.
-  Purposes: 1 system, 2 app list, 3 app, 4 rules for a company, 5 backup. A signature for one
+  Purposes: 1 system, 2 app list, 3 app, 4 rules for a company, 5 backup, 6 list of keys (82). A signature for one
   purpose is wrong for every other.
-- **Keys:** a root key that is kept off any computer on two paper copies or tokens, and working
+- **Keys:** a root key that is kept off any computer on two paper copies or tokens (three keys, two of
+  which must sign, once 82 is built and there are holders), and working
   keys it signs, each for one purpose and one year. AXIOM carries only the root's public half, and
   a list of keys that no longer count.
 - **No secret key is ever in this repository, in GitHub's settings or in a test.** Tests make

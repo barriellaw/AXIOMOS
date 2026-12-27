@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing for stages 1 to 3; 53, 56 for stage 4 and later; 20, 64 for stage 6.
-**Needed by:** none.
+**Needed by:** 80, 82.
 
 ## Why
 
@@ -161,7 +161,8 @@ Support for at least 5 years matches the first of these. That isn't the same as 
 ## Open questions
 
 - Who is the second person? Default: nobody yet; then no Long version. This is the largest risk to
-  a company, and `docs/SUPPORT.md` says so.
+  a company, and `docs/SUPPORT.md` says so. 82 has how others join, who holds the keys, and what happens if
+  nobody is left.
 - Is AXIOM offered by a person or a company? Default: leave as it is until someone wants to pay;
   then ask a lawyer first.
 - `builds/` or releases? Default: `builds/` stays for small saved builds as `AGENTS.md` says;

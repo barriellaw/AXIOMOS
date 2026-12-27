@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 14, 28, 35.
-**Needed by:** none. 51, 53, 54 and 56 show their messages through it, and until then as a window.
+**Needed by:** 78, 79. 51, 53, 54 and 56 show their messages through it, and until then as a window.
 
 ## Why
 
@@ -20,7 +20,8 @@ expert misses the same things, only quicker.
 
 ## Out of scope
 
-- Search on the web from that field, suggestions, news. An assistant that writes or talks.
+- Search on the web from that field, suggestions, news. An assistant that writes or talks: AXIOM has none; how
+  other people's are kept within limits is in 79.
 - Undo inside programs. Earlier versions of files: 40 and 54.
 
 ## Design

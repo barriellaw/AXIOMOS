@@ -150,8 +150,8 @@ so that the BusyBox version wins when it is on the disk. Add the command to `HEL
 3. Take queues with `queue(n)`, then call `start()`.
 4. Give the device only pages from `mem::alloc_frame`, and never free them. Copy between those and
    a program's buffer in the system call, after the usual `mem::user` checks.
-5. A device whose data arrives unasked needs a turn in the main loop. There is no `dev::poll()`
-   yet: add it, called before `task::run_all()`.
+5. A device whose data arrives unasked needs a turn in the main loop: call it from `dev::poll`, which
+   `main.rs` calls each time round. Nothing there may use `task::cur()`, because no program is running.
 6. Don't call `task::yield_now` while waiting for a device. The comment at the top of `blk.rs`
    says why.
 

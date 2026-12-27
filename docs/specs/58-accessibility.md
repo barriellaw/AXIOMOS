@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 10, 30, 35, 42.
-**Needed by:** none; 55 uses its voice.
+**Needed by:** 81, for the welcome picture. 55 uses its voice.
 
 ## Why
 

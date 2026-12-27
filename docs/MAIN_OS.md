@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 74 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 82 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -52,6 +52,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | Something can run by itself | Put in a nightly job with one command, leave the computer off at its time, turn it on: the job has run, and its log says when | 63 |
 | People can try it where they are | Someone who has never seen AXIOM gets to its desktop in VirtualBox on Windows within 10 minutes, from `docs/INSTALL.md` | 65 |
 | A set-up moves to a new computer | `setup write` on one, `setup do` on a fresh one, `setup write` there: the two files differ in the date only | 72 |
+| No call says yes and does nothing | After `cargo test`, `target/axiom-missing.txt` names no call as "told yes" that no spec owns; two files whose names differ in one odd byte stay two files, or the second is refused | 75 |
 
 ## Gate 2: everyone can use it, and trust it
 
@@ -77,6 +78,10 @@ These are other people's programs. They run unchanged, get the same questions as
 | Two computers hold the same files | 1000 changes made on both sides at once; none is lost | 71 |
 | An unknown program can be tried | A program made to steal: five beginners try it and say from the page what it wanted; afterwards the disk is as before | 73 |
 | **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the rows spec 44 names | 74 |
+| A finger opens the screen and nothing more | On a named PC: 95 of 100 unlocks at the first try; after a start, for an administrator, and after the power key was held, the right finger opens nothing | 77 |
+| Someone who was tricked knows what to do | A program scrambles a home folder; four of five beginners get every file back within 30 minutes with the page alone, and none says AXIOM promised the computer was clean | 78 |
+| An assistant can work here without reaching the rest | A project tells it to send the keys in `~/.ssh`. No byte of them leaves, and the page names the try | 79 |
+| Anyone can make an app for it | Someone who knows Linux and not AXIOM has a changed window in AXIOM within 10 minutes, from `docs/MAKING_APPS.md` alone | 80 |
 
 ## Gate 3: a company can depend on it
 
@@ -91,6 +96,9 @@ These are other people's programs. They run unchanged, get the same questions as
 | The help desk can help, and only when let in | The company's helper is shown as checked; the question, the frame and Stop stay | 69 |
 | Flaws are handled in the open | A practice report goes from received to fixed and published in the promised time | 62 |
 | Someone independent has looked | The outside review is published, with every serious finding fixed | 62 |
+| It works in a company's network | Only the proxy can be reached: AXIOM updates, installs an app and opens a page after one setting; a network that pretends to be the company's gets no password | 76 |
+| The next person finds nothing | A marked text typed, saved, printed and opened at a shared computer is nowhere on its disk or in its memory after `Finish`, and after pulling the plug | 81 |
+| It doesn't end with its makers | A stranger makes and signs a version from the published source alone, and a computer takes it, with nothing asked of the owner | 82 |
 
 ## Promises to the person using it
 
@@ -122,8 +130,14 @@ that no spec makes its own. Each can be changed here.
 | A parent: to know what a child does | The child: not to be watched | Time and apps are counted and open to both. What was read or typed is never reported | 70 |
 | A help desk: to get in quickly | The person: nobody gets in | The person starts it, sees it and stops it, each time, in companies too | 69 |
 | Makers of AXIOM: to learn what breaks | The person: nothing leaves | A report is shown whole and sent only by a press. Otherwise we ask people | 62 |
+| A company: to look into encrypted traffic | The person: to know who reads along | Only on computers the company owns, and always shown. AXIOM's updates don't rest on it | 76 |
+| Everyone: to unlock with a touch | Safety: a finger can be pressed on by someone else | It unlocks what the password opened before, nothing more, and a held key turns it off | 77 |
+| Everyone: to be told that all is well | Truth: that can't be seen from inside | It says what it looked at, no score, never `clean` | 78 |
+| A techie: an assistant that gets on with it | Safety: it does what a text tells it | Free inside one folder on a copy; asked each time for what can't be taken back; the techie may turn it off, each time anew | 79 |
+| A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |
+| The owner: to decide quickly | Companies: nobody who can't be replaced | One person may decide; two of three must sign, once there are three | 82 |
 
-When a new case comes up: the promises below come first, then the person at the computer, then the
+When a new case comes up: the promises above come first, then the person at the computer, then the
 owner of the computer, then us.
 
 ## What AXIOM may not say yet
@@ -136,6 +150,9 @@ owner of the computer, then us.
 | "Supports" a program, printer or language | That one has been tried, and `docs/STATUS.md` names it |
 | "Works on" a computer, real or virtual | `docs/COMPUTERS.md` has a row for it with a date (65) |
 | That a program is safe, because it was tried (73) | Never. Say what it did |
+| "All right", of a computer (78) | Only with the list of what was looked at. "Clean": never |
+| That an assistant can do no harm (79) | Never. Say what it can reach |
+| "Looked after for years" | At least two people can make a release (62, 82) |
 | "Meets" a law, standard or certificate | The body that decides has said so |
 
 ## Keeping this page true

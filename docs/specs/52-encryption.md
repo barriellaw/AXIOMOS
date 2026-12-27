@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 39, 40, 49, 50.
-**Needed by:** 55, 61.
+**Needed by:** 55, 61, 77, 78.
 
 ## Why
 
@@ -56,7 +56,7 @@ signed. Checking everything at start would take minutes.
 
 - **Header:** in the 16 MB that spec 40 leaves empty at the start of the files partition, two
   copies. Mark `AXCRYPT1`, version, disk number, 8 slots, sum. A slot: kind (0 empty, 1 password, 2
-  recovery, 3 chip, 4 chip and PIN, 5 company, 6 security key with `hmac-secret`, 67), salt,
+  recovery, 3 chip, 4 chip and PIN, 5 company, 6 security key with `hmac-secret`, 67, 7 card, 77), salt,
   Argon2id settings, the disk key sealed with XChaCha20-Poly1305. Wiping a slot overwrites it, both
   copies, and flushes.
 - **Disk key:** 64 random bytes, for AES-256-XTS. The block's number is the tweak. Used only for

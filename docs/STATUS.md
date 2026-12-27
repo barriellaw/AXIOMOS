@@ -143,15 +143,18 @@ packages, Windows scripts.
 - Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
 - Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
-- Names longer than 255 bytes are accepted. Linux refuses them with error 36.
+- Names longer than 255 bytes are accepted. Linux refuses them with error 36. Spec 75.
+- **Two files whose names differ only in bytes that aren't text (UTF-8) become one, and the second writes over the
+  first.** Seen on 2026-12-26 at `02dfb36` with the names `a` and byte `0xFF`, `a` and byte `0xFE`. Spec 75, stage 1.
 - Calls that say yes and do nothing: `setrlimit` (spec 24), and `flock` on what isn't a file or folder.
 - A folder's time doesn't change when something is put into it or taken out. Access and creation times are the time of the
-  last change. Two names for one file become two files after turning off. No spec has these.
+  last change. Spec 75. Two names for one file become two files after turning off: spec 40.
 - `LockFile` in Windows programs still says yes and locks nothing. Spec 32.
-- Found by the new list in `target/axiom-missing.txt`, and in no spec that says when to fix them: 273 (`set_robust_list`),
-  which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told. By reading the
+- Found by the new list in `target/axiom-missing.txt`: 273 (`set_robust_list`),
+  which nearly every program calls. When a thread dies holding a lock, nobody waiting for it is told (seen with a small
+  program that answers 130 on Linux and waits until its time is over here). Spec 75, which also has the next ones. By reading the
   code, the same goes for 203 (`sched_setaffinity`), harmless with one processor, 221 (`fadvise64`), which is only
-  advice, and 115 (`getgroups`), which answers "none". 26 (`msync`) asked to wait for the disk says yes and doesn't;
+  advice, and 115 (`getgroups`), which answers "none" (spec 50). 26 (`msync`) asked to wait for the disk says yes and doesn't;
   `fsync` does.
 - **Not explained:** on 2026-12-26 `attack` failed once: `socketpair` answered an error where it should work, and AXIOM
   was still running at the 50-second limit. It passed in more than 40 other runs of the same day, 20 of them short of
@@ -200,10 +203,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
-`docs/ROADMAP.md` gives the full list of 74 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 82 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built.
-The other 66 are not. Parts 37 to 74 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
+The other 74 are not. Parts 37 to 82 are what a main OS needs, in three gates: techies, everyone, companies. `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is

@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 50, 51, 52, 53, 56; 63 to run `/axiom/manage`; 69 for a help desk.
-**Needed by:** none.
+**Needed by:** 81; 76, 77 and 79 for their rules.
 
 ## Why
 
@@ -63,7 +63,8 @@ account with its own apps and files, and can erase that and nothing else.
   30 days (security fixes at most 7); USB sticks: yes, reading only, no; firewall rules; networks;
   certificates; VPN; Brave's own policies file; `ptrace`; backup place; the message at sign-in.
 - **What can't be a rule:** hiding from the person, reading their files or keys, turning off
-  updates for good, taking away accessibility.
+  updates for good, taking away accessibility, hiding that opened traffic can be read (76), refusing
+  `Go offline` (78), looking at a screen without a frame (69, 81). Lines for a station and a room: 81.
 - An unknown rule: the rest applies, and the report says which wasn't understood.
 - **The computer asks** the server each hour and at start; the server can't reach in. A lock or
   erase therefore takes effect when the computer is next online; `docs/MANAGING.md` says that. A

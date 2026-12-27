@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 38, 46 for stage 1; 49, 50 for stages 2 and 3; 52 for stage 3; 51 for stage 4.
-**Needed by:** none; 61 can ask for a key at sign-in through it.
+**Needed by:** 77. 61 can ask for a key at sign-in through it.
 
 ## Why
 
@@ -26,7 +26,7 @@ secrets that no person can look into, and 50 knows a password and a PIN. But:
 
 - An online store of passwords, and keeping them the same on two computers. 71 can carry a sealed
   file.
-- Fingerprints and faces (50 leaves them out). Smart cards. NFC.
+- Fingerprints and smart cards: 77. Faces. NFC.
 - Judging or changing people's passwords for them.
 
 ## Design

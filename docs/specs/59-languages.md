@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 14, 30, 35.
-**Needed by:** none.
+**Needed by:** 81, for the welcome picture.
 
 ## Why
 
@@ -21,6 +21,9 @@ Japanese or Korean. Most people in the world read something else first.
 
 - Translating apps, translating for the person. Handwriting. Upright lines.
 - Help pages in every language from the start: 57's pages come after the messages.
+- Checking spelling. Apps bring their own (LibreOffice and Brave do). AXIOM gives the dictionaries one place,
+  `/usr/share/hunspell`, filled with the store's packs for the languages a person has chosen, so that each
+  app needn't fetch its own.
 
 ## Design
 

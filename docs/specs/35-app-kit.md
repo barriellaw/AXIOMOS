@@ -27,7 +27,7 @@
 - Moving Notes, Files or Monitor out of the kernel. Worth doing once the kit has proved itself;
   Files and Monitor would then need new calls.
 - Changing pictures. Video. WebP and SVG.
-- A kit in C or for programs written elsewhere.
+- A kit in C or for programs written elsewhere: 80, which begins with ordinary Linux programs.
 
 ## Design
 

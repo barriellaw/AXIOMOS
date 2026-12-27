@@ -75,8 +75,8 @@ why, and starts again by itself.
   minute, then left off with a message.
 - **Watchdog:** if the tick stops for 10 seconds, the processor's own counter interrupt writes the
   kept message (37) and restarts.
-- After a kernel crash: the message on the screen for 10 seconds, then a restart. Three in an
-  hour: safe start.
+- After a kernel crash: the message on the screen for 30 seconds or until a key (37), then a restart. Three starts in
+  a row that crash before the desktop has been up for a minute: safe start (37).
 
 ## Stages
 

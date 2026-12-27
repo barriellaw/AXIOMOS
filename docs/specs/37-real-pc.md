@@ -82,7 +82,7 @@ crashing was turned down: it could damage the files.
 | File | Change |
 |---|---|
 | `src/iso.rs` | Writes the partition table in front |
-| `system/bootinfo.rs` | `acpi`, `kept`, `kept_len`, `flags`, in the order `docs/ROADMAP.md` decision 8 gives |
+| `system/bootinfo.rs` | `acpi`, `kept`, `kept_len`, `flags` (3c), in the order `docs/ROADMAP.md` decision 8 gives |
 | `system/loader/src/main.rs` | Finds the ACPI root table in the firmware's list; sets aside the kept memory; the start menu; checks |
 | `system/kernel/src/acpi.rs` | **new**. Finds a table by name, checks its sum. No other kernel file reads raw tables |
 | `system/kernel/src/arch.rs` | Sets every processor feature it relies on, instead of assuming it |
@@ -90,7 +90,8 @@ crashing was turned down: it could damage the files.
 | `system/kernel/src/pci.rs` | The larger settings area, through the `MCFG` table |
 | `tests/iso.rs` | Starts the ISO as a USB stick |
 | `system/kernel/src/clock.rs` | **new**, 3a. The counter against the `HPET` or ACPI timer |
-| `system/kept.rs` | **new**, 3b. The kept memory's layout, shared by loader and kernel, without either's imports |
+| `system/kept.rs`, `tests/kept.rs` | **new**, 3b. The kept memory's layout and the loader's part, shared by loader and kernel, without either's imports; and its test |
+| `build.rs` | `system/kept.rs` in the list of files that cause a rebuild |
 | `system/kernel/src/tty.rs`, `desktop.rs` | 3b and 3c. Kept lines, the crash's wait, `Safe start` |
 | `tests/acpi_tables.rs` | **new**. Throws damaged tables at the reader, without QEMU |
 
@@ -113,23 +114,50 @@ crashing was turned down: it could damage the files.
   at most 128 entries. `acpi::table(name: &[u8; 4])` gives the first of that name. A table that is wrong is treated as missing. What was found
   is logged once. The reader imports nothing from the kernel and gets memory through a function, so that `tests/acpi_tables.rs` can use it.
   A field of `FACP` exists only if the table's length covers it.
-- **Kept messages (3b):** 64 KB that the loader reserves before anything else, as its own kind of memory, at `0x2000000`, else `0x8000000`,
-  else none (`kept_len` 0). It doesn't clear them. `{ mark u64, state u32, early u32, end u64, sum u32, pad u32, ring }`: `end` counts all
-  bytes ever written into the ring, so a full ring keeps the last lines; `sum` is the wrapping sum of the ring's bytes, kept up as they go
-  in. `state`: 1 starting, 2 desktop drawn, 3 stopped on purpose, 4 crashed. `early`: starts in a row that ended in 1, or in 4 before the
-  desktop. **Whatever is found there may be anything:** check the mark, `end` and the ring's length against the constant, `state` at most 4,
-  `early` at most 3, and the sum, before any of it is believed. The loader changes only `state` and `early` and never prints the text. After
-  `mem::init` the kernel copies the old text and empties the ring; control characters other than the new line become `?`. After saved files are
-  back it writes `/var/log/last-start.txt`, and if the old `state` was 1, 2 or 4 says `AXIOM stopped unexpectedly last time. What it said last
-  is in /var/log/last-start.txt.` `power` writes 3. Losing power loses all of it.
-- **After a crash (3b):** the reason stays on the screen for 30 seconds or until a key, then AXIOM restarts through the reset ways, without
-  writing files. `panic` and `power` flush the processor's caches (`wbinvd`) before a reset.
+- **Kept messages (3b):** 64 KB that the loader reserves before anything else, as its own kind of memory (`0x80004158`), at `0x2000000`,
+  else `0x8000000`, else none (`kept_len` 0). `{ mark u64, state u32, early u32, end u64, sum u32, last u32, ring }`. `mark` is `AXIOMK01`; a
+  change of the layout changes it. `end` counts all bytes ever written into the ring, so a full ring keeps the last lines; `sum` is the
+  wrapping sum of the ring's bytes, kept up as they go in (the byte that goes is taken off). `state`: 1 starting, 2 desktop drawn, 3 stopped
+  on purpose, 4 crashed. `last`: the `state` the start before this one ended in.
+  - **Whatever is found there may be anything:** check the mark, `state` 1 to 4, `last` at most 4, `early` at most 3, `end` at most 2^40 and
+    the sum, before any of it is believed. Not sound: treated as nothing kept, as after a cold start.
+  - **Sound doesn't mean true:** whatever ran before can write a sound record. Nothing but the message below and the start menu (3c) may
+    depend on it.
+  - **The loader,** as soon as it has the memory and when it is sound, sets `last` to `state`, `state` to 1 and adds 1 to `early`, up to 3,
+    and flushes the header (`clflush`). When it isn't, it changes nothing. It never prints the text. **How many starts in a row failed is
+    `early` before the loader adds to it:** the start in progress is counted in what it stores.
+  - **The kernel** copies the old text into a static buffer as the first thing it does, before `arch::init`, which already logs. So no line
+    of this start is in it, and a crash early on is kept too. Then it empties the ring: ring, `end` and `sum` to 0. If nothing sound was
+    there it writes the header anew (`state` 1, `early` 1, `last` 0), the mark last. `state` 2 comes when the desktop is first drawn. `early`
+    goes to 0 once it has been up for a minute (a crash right after the desktop would otherwise go on for ever), or by `power`, which sets
+    `state` 3 after the last save.
+  - After each write it flushes what it changed out of the processor's caches (`clflush`). Otherwise the computer's reset button would leave
+    a ring whose newest bytes are missing, and the sum would be wrong. A reset in the middle of a write still loses the text; that is
+    accepted.
+  - In the old text anything but printable ASCII and the new line becomes `?`. The text of a full ring begins after its first new line.
+  - After saved files are back it writes `/var/log/last-start.txt`. The first line says how that start ended and when this was written. It
+    logs `[axiom] last start: state <last>, <n> bytes kept, <early> early`. If `last` is 1, 2 or 4, a desktop also gets a message titled
+    `AXIOM stopped unexpectedly`, after its first round, whose windows would cover it: `AXIOM stopped unexpectedly last time. What it said
+    last is in /var/log/last-start.txt.` If the file can't be written, only the first sentence.
+  - Nothing kept: it logs `[axiom] last start: nothing kept`, writes and says nothing, and an older file stays. Losing power loses all of it.
+- **After a crash (3b):** the count of crashes goes up before anything else, then `state` 4, then the reason in the log. The screen, `AXIOM
+  had to stop`, shows the reason for 30 seconds or until a key, then AXIOM restarts without writing files: `Something went wrong inside the
+  system itself. AXIOM starts again in 30 seconds, or when you press a key.` With a script, or before there is a screen, it restarts at once.
+  - None of this asks for memory, because having none is a reason to crash: the reason goes through a static buffer (a stack overflow is
+    reported on a stack of 16 KB). A second crash on the way goes straight to the reset, a third one halts.
+  - For the first 2 seconds keys are read and thrown away, so that someone who was typing sees the reason. After that a key counts if it
+    wasn't held already. Letting go of one and the mouse don't count.
+  - The reset ways are a function of their own, which `power` and `panic` share and which saves nothing. After a crash, port `0xCF9` with 2,
+    then 6, is tried first when the table names that port with bit 3 set (`q35` says `0x0F`): on Intel's chipsets that bit asks for a power
+    cycle, which loses the messages. Directly before each reset it tries, after saying which, it flushes the caches (`wbinvd`).
+  - A crash at every start restarts every time until 3c is built.
 - **Never keep** typed text, file contents or programs' output there: only the kernel's own lines. Lines that start `[trace]`, the questions
-  AXIOM asks and names of files aren't kept.
+  AXIOM asks, lines with the name of a file or a program (which is a file's name) and the computer's addresses on a network aren't kept: the
+  kernel logs those with a macro of their own, `log_passing!`, because the log arrives in pieces that can't be told apart by how they start.
 - **The start (3c).** The loader says `Hold Shift for a safe start, or press Escape for choices.` and looks for a key for one second, not at
   all when a script is to run. Shift counts from the key's shift state when the firmware calls it valid, also with no key. Escape held from
   power-on may open the firmware's own setup, so it is asked for after the message. The menu: `Start AXIOM`, `Safe start`, `Turn off`; arrows
-  and Enter. When `early` reaches 3 it opens by itself and takes `Safe start` after 30 seconds, so that nobody has to be there.
+  and Enter. When three starts in a row failed (`early` was 3 before the loader added to it) it opens by itself and takes `Safe start` after 30 seconds, so that nobody has to be there.
 - **Safe start (3c):** bit 0 of `flags`. One processor, the screen mode left as the firmware has it, no network, and of the programs that
   start by themselves only `xserver`, which is part of the desktop. Saved files are put back. The desktop says `Safe start`.
 - **The loader refuses (3a),** with the reason on the screen, when something AXIOM needs is missing: `AXIOM can't start on this computer:
@@ -170,7 +198,8 @@ crashing was turned down: it could damage the files.
 3. **Start-up care,** in three parts, each merged on its own:
    **3a** the loader's refusals, the processor's state and the clock; **3b** kept messages, what the last start came to, and the restart after
    a crash; **3c** the start menu and safe start, which needs 3b's count.
-4. **The reference PC.** Go through the list below and write down what happened, good or bad.
+4. **The reference PC.** Go through the list below and write down what happened, good or bad. The setting that makes AXIOM crash on purpose
+   exists in QEMU only, so this needs a build made for it.
 5. **Hardware report.** The larger PCI settings area (`MCFG`) comes first. `hardware` in AXIOM's terminal prints the processor, memory map, every PCI
    device with its numbers, tables found and which driver took what. No serial numbers. That text
    is what a person sends when their PC doesn't work.
@@ -194,15 +223,20 @@ crashing was turned down: it could damage the files.
   Asking the firmware to turn off and the triple fault are tried by hand: QEMU's firmware doesn't start without tables.
 - 3a, in `tests/axiom.rs`: refusals with `-cpu host,-nx`, `host,-smep` and `-m 900`; the logged registers; a rate made wrong on purpose
   (`opt/axiom/tsc` for the start's figure, `opt/axiom/drift` for later) is put right, with `-machine q35,hpet=off` for the ACPI timer.
-- 3b: `a_crash_leaves_its_reason`, with `opt/axiom/crash` set to `once` (crash only if nothing is kept, restart even when scripted), then
-  `cat` the file. A test on the computer throws damaged kept memory at its reader.
+- 3b, with `opt/axiom/crash`: `once` crashes only if nothing is kept, and restarts even when a script is to run, so that one run of QEMU has
+  the crash and the start after it. `later` does so after the desktop was drawn, `twice` crashes again while reporting, `full` takes all
+  memory first. Any other value crashes and turns off, as in stage 2. Only what the second start says counts: both write to one log.
+  `a_crash_leaves_its_reason` prints the file in the second start. `a_crash_waits_for_a_key`, with `full` and a desktop: a held key, one
+  pressed at once and the mouse don't restart it, a new key does. `a_reset_is_noticed`: QMP `system_reset`. `names_and_traces_are_not_kept`:
+  an ordinary restart after a traced program that makes an unknown call, and one that faults. An ordinary restart isn't called unexpected.
+  `tests/kept.rs`, on the computer, throws damaged kept memory at its reader. QEMU can't show whether `clflush` and `wbinvd` are enough.
 - 3c: keys through QMP: Shift held before the start, Escape after the message.
 - **On the reference PC, by hand. Not run yet.** For each: date, commit, firmware version, result.
   1. Start from the stick 20 times, from cold and by restart.
   2. The memory size in Monitor agrees with the PC's setup screen, less what the firmware keeps.
   3. The clock is right after an hour, to one second.
   4. Turn off, restart, hold the power button.
-  5. Crash on purpose, restart, read the reason.
+  5. Crash on purpose, restart, read the reason. Then press the reset button, or hold the power button, while AXIOM runs, and see what is kept.
   6. Safe start.
 
 ## Open questions

@@ -7,7 +7,7 @@
 ## Why
 
 No game that draws in three dimensions can run. `/dev/dri` doesn't exist, the X11 server answers "no" to every
-extension but BIG-REQUESTS (`tree.rs`, request 98), and `sys::ioctl` knows terminals and sockets only. Decision 13 in
+extension but BIG-REQUESTS and XInput 2 (`tree.rs`, request 98), and `sys::ioctl` knows terminals and sockets only. Decision 13 in
 `docs/ROADMAP.md` says that Steam, Proton and Mesa run as they are, so AXIOM has to offer what they already ask for.
 
 Traced on this PC on 2026-12-26 (Mesa 25.2.8, UHD 770):

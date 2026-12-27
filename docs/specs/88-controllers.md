@@ -141,7 +141,8 @@ The `MODE` button (the maker's sign) goes to the family in front, and held for o
   `0x4C455252`, and for places again with `0x53424152`. QEMU 8.2.2's `hw/i386/vmmouse.c` takes both and marks movement
   with `0x10000`, which `ps2.rs` reads already. The tests must send `rel` events; `Remote::click` sends places.
 - X11: XInput 2's `RawMotion` for programs that asked for it, **only to the client whose window is in front. `RawKeyPress` and `RawKeyRelease` go to nobody else either:** on other systems they are a known way to hear
-  what is typed elsewhere. `xi.rs` answers how it is today; check it first, and `GrabPointer` with a window to stay in. A `WarpPointer`
+  what is typed elsewhere. That is how `raw` in `xi.rs` works since `d4ef84d`; what is missing is movement that goes on while the pointer is held (today it is the difference of two
+  places). And `GrabPointer` with a window to stay in. A `WarpPointer`
   to the middle of its own window by a program that has hidden the pointer is taken as asking for op 2: many older
   games do that.
 

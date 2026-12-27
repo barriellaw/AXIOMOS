@@ -156,6 +156,10 @@ It also reads the kernel's own code: lines with names in them have to use `log_p
 script is to run, so that one run of QEMU has a crash and the start after it. `later` does so after the desktop was drawn, `twice` crashes
 again while it reports, `full` uses up all memory first. Any other value crashes and turns off.
 
+Tests that press a key while the loader listens set `opt/axiom/patient`: it then listens for 5 seconds instead of one. Only
+`shift_gives_a_safe_start` goes without, so that the second a person gets is tested too. Press nothing before
+`Hold Shift` is in the log: keys sent earlier hold up the firmware, by up to half a minute.
+
 ### `tests/packets.rs`
 
 Includes `net/wire.rs` and `net/tcp.rs` directly. Millions of random and damaged packets go through the reader,
@@ -250,6 +254,11 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_crash_doesnt_wait_for_ever` | With nobody there it restarts after 30 seconds. Without a save disk two messages follow, and both can be read |
 | `the_last_start_takes_nobodys_place` | A folder named like the file stays, and a nearly full save disk keeps its room for the person's files |
 | `a_reset_is_noticed` | A reset from outside is reported at the next start. The file stays on the save disk, and no question AXIOM asked is in it. `AXIOM_PICTURES=FOLDER` keeps pictures, as in the test above |
+| `shift_gives_a_safe_start` | With Shift pressed when the loader asks there is no network, the desktop says why, and files are still saved. The next start is an ordinary one |
+| `a_safe_start_leaves_the_screen_alone` | A first screen of 800 by 600 stays that way in a safe start, and only there |
+| `escape_shows_the_choices` | Each of the menu's three lines does what it says |
+| `three_failed_starts_lead_to_a_safe_start` | After three resets, not after two, the menu opens by itself. A key starts its 30 seconds anew |
+| `a_script_is_never_asked` | With a script there is no question and no menu, also after three resets |
 | `names_and_traces_are_not_kept` | Neither traced calls nor a program's name outlive a restart. It runs `ask` and `falls` inside AXIOM |
 | `a_second_disk_keeps_what_is_written` | AXIOM's disk driver, asked for with the `fw_cfg` entry `opt/axiom/disktest`. The test reads the disk's file itself, then starts AXIOM again on it |
 | `files_survive_power_off` | Three starts on one save disk: new, changed, renamed, linked and deleted files, modes, a compact copy, and a file that was made bigger |

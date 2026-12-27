@@ -36,6 +36,7 @@ AXIOM usually says why when it can't run a file.
 What you make, change or delete in AXIOM is still so the next time you start it. It is kept in `axiom-data.img`, next to this file. That file isn't encrypted.
 
 - Turn AXIOM off from its own menu. Closing the window is like pulling the plug: changes from the last 30 seconds may be lost.
+- If AXIOM doesn't start properly, press Shift for a safe start, or Escape for a menu, when it says `Hold Shift for a safe start`. You have one second. Shift doesn't count if you held it before that, so let go and press it again. After three failed starts the menu comes by itself. A safe start leaves the network off and keeps your files.
 - To start over, delete `axiom-data.img`. `cargo run -- --no-data` starts AXIOM once without keeping anything.
 - `cargo run -- --data FILE` keeps the files somewhere else.
 

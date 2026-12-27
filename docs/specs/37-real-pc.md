@@ -1,6 +1,6 @@
 # 37. Starting on a real PC
 
-**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stage 3a built 2026-12-27 (`aa50004`): the start-up checks and the clock, in QEMU. Stage 3b built 2026-12-27 (`e574468`, `cf2382c`): messages kept over a restart, and the restart after a crash, in QEMU. 3c, 4 and 5 aren't.
+**Status:** Stage 1 built 2026-12-27 (`77fada5`): the ISO starts as a CD and as a USB stick, in QEMU. Stage 2 built 2026-12-27 (`2352d78`): turning off and restarting through the ACPI tables, in QEMU. Stage 3a built 2026-12-27 (`aa50004`): the start-up checks and the clock, in QEMU. Stage 3b built 2026-12-27 (`e574468`, `cf2382c`): messages kept over a restart, and the restart after a crash, in QEMU. Stage 3c built 2026-12-27 (`9b11772`, `1c27db9`): the start menu and the safe start, in QEMU. 4 and 5 aren't.
 **Needs first:** nothing.
 **Needed by:** 38, 39, 41, 42, 43, 48, 68. 44 and 45 stand on 38.
 
@@ -138,7 +138,8 @@ crashing was turned down: it could damage the files.
     a ring whose newest bytes are missing, and the sum would be wrong. A reset in the middle of a write still loses the text; that is
     accepted.
   - In the old text anything but printable ASCII and the new line becomes `?`. The text of a full ring begins after its first new line.
-  - After saved files are back it writes `/var/log/last-start.txt`. The first line says how that start ended and when this was written. It
+  - After saved files are back it writes `/var/log/last-start.txt`, unless no text was kept: a start that ended in the loader said nothing, and
+    mustn't replace what an earlier one said. The first line says how that start ended and when this was written. It
     logs `[axiom] last start: state <last>, <n> bytes kept, <early> early`. If `last` is 1, 2 or 4, a desktop also gets a message titled
     `AXIOM stopped unexpectedly`, after its first round, whose windows would cover it: `AXIOM stopped unexpectedly last time. What it said
     last is in /var/log/last-start.txt.` The same if `last` is 3 and `early` more than 1: a start has ended in the loader since. If the file
@@ -158,7 +159,7 @@ crashing was turned down: it could damage the files.
   - The reset ways are a function of their own, which `power` and `panic` share and which saves nothing. After a crash, port `0xCF9` with 2,
     then 6, is tried first when the table names that port with bit 3 set (`q35` says `0x0F`): on Intel's chipsets that bit asks for a power
     cycle, which loses the messages. Directly before each reset it tries, after saying which, it flushes the caches (`wbinvd`).
-  - A crash at every start restarts every time until 3c is built.
+  - A crash at every start restarts every time. 3c is the way out.
 - **Never keep** typed text, file contents or programs' output there: only the kernel's own lines. Lines that start `[trace]`, the questions
   AXIOM asks, lines with the name of a file or a program (which is a file's name) and the computer's addresses on a network aren't kept: the
   kernel logs those with a macro of their own, `log_passing!`, because the log arrives in pieces that can't be told apart by how they start.
@@ -167,7 +168,7 @@ crashing was turned down: it could damage the files.
 - **The start (3c).** After it has counted the start, and before it reads any file, the loader says `Hold Shift for a safe start, or press
   Escape for choices.` and looks for a key 100 times, 10 ms apart, so that a slow first answer doesn't use up the second. Other keys don't end it.
   When a script is to run there is no message, no wait and no menu, also after failed starts: nobody is there to answer. `opt/axiom/patient`, which
-  only a virtual computer can set, makes it 5 seconds, for the tests that press Escape. The one for Shift goes without.
+  only a virtual computer can set, makes it 5 seconds, for tests. `shift_gives_a_safe_start` goes without.
   - **Keys** come from `EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL` on the console's input handle. Shift counts from the key's shift state when the
     firmware calls it valid, also when it says that there is no key: so in edk2. **Not confirmed** for other firmware; stage 4 tries it. Without that
     protocol, or when `CheckEvent` calls its event for keys an invalid parameter (firmware that only pretends to have it may freeze when asked for a
@@ -187,16 +188,16 @@ crashing was turned down: it could damage the files.
     failed; a computer that is off forgets it.
   - Whichever way a safe start was chosen, the loader then says `This is a safe start.`
 - **Safe start (3c):** bit 0 of `flags`, a `u64`; the other bits are 0 until 52. One processor, the screen mode left as the firmware has it
-  (unless its pixel format is neither 0 nor 1, which AXIOM can't draw on: then as in an ordinary start), no network, and of the programs that
-  start by themselves only `xserver`, which is part of the desktop; from 63 on AXIOM's own services too, without the network's. Saved files are
-  put back. Today only the screen and the network need code: there is one processor, and nothing else starts by itself. Only `dev::network` is
-  left out, so the network card isn't touched at all, and programs here still reach each other. The kernel logs `[axiom] safe start: no network`.
-  The desktop says `Safe start` beside the clock, where the bar then keeps 250 dots free, by one function for drawing and for clicks, Monitor
-  says `No network: this is a safe start`, and a message titled `Safe start` says `This is a safe start. The network is off, and the size of the
-  screen wasn't changed. Restart AXIOM to start it the usual way.`, after the desktop's first round and after the message about the last start.
-  It counts as failed or good like any other start, so after a good one the next is an ordinary one. One that nobody chose stays until someone
-  restarts AXIOM: accepted while nothing outside can connect to AXIOM. The crash's screen breaks its lines where the screen ends, because now it
-  can be a small one.
+  (unless it is smaller than 640 by 480 or its pixel format is neither 0 nor 1, which AXIOM can't draw on: then as in an ordinary start), no
+  network, and of the programs that start by themselves only `xserver`, which is part of the desktop; from 63 on AXIOM's own services too,
+  without the network's. Saved files are put back. Today only the screen and the network need code: there is one processor, and nothing else
+  starts by itself. Only `dev::network` is left out, so the network card isn't touched at all, and programs here still reach each other. The
+  kernel logs `[axiom] safe start: no network`. The desktop says `Safe start` beside the clock, where the bar then keeps 250 dots free, by one
+  function for drawing and for clicks, Monitor says `No network: this is a safe start`, and a message titled `Safe start` says `This is a safe
+  start. The network is off, and the size of the screen wasn't changed. Restart AXIOM to start it the usual way.`, after the desktop's first
+  round and after the message about the last start. It counts as failed or good like any other start, so after a good one the next is an ordinary
+  one. One that nobody chose stays until someone restarts AXIOM: accepted while nothing outside can connect to AXIOM. The crash's screen breaks
+  its lines where the screen ends, because now it can be a small one.
 - **The loader refuses (3a),** with the reason on the screen, when something AXIOM needs is missing: `AXIOM can't start on this computer:
   <what>. It needs <what it needs>.` Needed: NX, SMEP, 4-level paging (`CR4.LA57` off), and 900 MB in the firmware's map that programs may use
   (kinds 3, 4 and 7 above 1 MB), counted before files are read. Checked before anything that depends on them is switched on. A test that
@@ -281,7 +282,9 @@ crashing was turned down: it could damage the files.
   3. The clock is right after an hour, to one second.
   4. Turn off, restart, hold the power button.
   5. Crash on purpose, restart, read the reason. Then press the reset button, or hold the power button, while AXIOM runs, and see what is kept.
-  6. Safe start: hold Shift, then at another start press Escape. Is one second enough, and does this firmware report Shift alone?
+  6. Safe start: hold Shift, then at another start press Escape. Is one second enough, and does this firmware report Shift alone? Does it notice
+     a Shift that was held from before, and does a held key slow it down? In QEMU a Shift from before is lost, and one that is pressed again and
+     again holds the firmware up by many seconds.
 
 ## Open questions
 

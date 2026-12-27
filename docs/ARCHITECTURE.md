@@ -24,6 +24,8 @@ windows on the desktop.
 1. **Firmware** loads `EFI/BOOT/BOOTX64.EFI` from the FAT32 disk.
 2. **Loader** (`system/loader/src/main.rs`, `efi_main`):
    - sets aside 64 KB where the kernel's messages outlive a restart, at a fixed place (`keep`, `system/kept.rs`);
+   - listens for a second whether the person holds Shift (a safe start) or presses Escape (`menu`), unless a script is to run (`choose`). After
+     three failed starts the menu opens by itself;
    - reads the list of files, `/axiom/files`, if the kernel will be able to read this disk by itself
      (`files_for_later`: a virtio disk, in QEMU). If it won't, or anything about the list is wrong, it
      reads every file into memory now (`read_dir`). A start from a CD always goes this second way;
@@ -50,7 +52,11 @@ computer. The next start finds the messages in that memory, because a restart le
 nothing there before `Kept::sound` has checked it, and even then whatever ran before may have written it. `power` notes that the stop was
 on purpose, and the first picture of the desktop that the start came that far, so the next start can tell a crash, a reset and a wish apart.
 The text stays with the start that said it: if the next one ends in the loader, the one after that still reports it.
-A start counts as failed until the desktop has been up for a minute.
+A start counts as failed until the desktop has been up for a minute. The loader counts them in the same memory, also the
+ones that never reach the kernel, and offers a safe start after three.
+
+**A safe start** is a bit in `BootInfo.flags`, which `safe()` in `main.rs` reads. The loader then leaves the screen's mode alone, and the kernel never
+touches the network card. A driver that the desktop doesn't need, or a program that starts by itself, asks `safe()` and stays off.
 
 `BootInfo` (`system/bootinfo.rs`) is the whole contract between loader and kernel. Both
 compile the same source file through `#[path]`. Change it in one place and both follow.

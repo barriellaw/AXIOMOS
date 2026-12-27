@@ -141,6 +141,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - What `log!` says outlives a restart and ends up in a file that every program can read. A line with a file's or a program's name, an
   address on a network or a person's words uses `log_passing!`. A panic's text is kept too: never put such a thing in one.
 - Nothing `panic` calls may ask for memory. Nothing may be logged between `arch::wbinvd` and the reset after it.
+- What the desktop can do without asks `safe()` in `main.rs` and stays off in a safe start: a new driver, a program that starts by itself.
 - `system/kept.rs` imports nothing. Whatever is newly believed from that memory needs a lie about it in `tests/kept.rs`; a new layout needs a new `MARK`.
 - A socket may hold open files, sockets included. Whatever puts files in a queue asks `Sock::may_take`, and
   files are let go only when no queue and no table of files is borrowed.

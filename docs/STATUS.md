@@ -5,8 +5,8 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 248 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
-hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 253 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
+hand), on a host with KVM. GitHub's runner passed the 248 there were before stage 3c of spec 37 on 2026-12-27 (`4473840`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -173,6 +173,31 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
 - Not in the tests: a memory map of more than 128 pieces, a firmware that leaves an `HPET` timer switched on (the reviewer made both
   happen once, before the fixes), and two readings in a row that are far off.
 
+**The start menu and the safe start, in QEMU only**
+
+- A start with a desktop takes one second longer than before: the loader listens for Shift (a safe start) and Escape (a menu). With a script it
+  doesn't.
+- After three starts in a row that failed the menu opens by itself and takes the safe start after 30 seconds without a key. Tried with three resets,
+  in the tests, and by hand with three crashes and nobody at the keyboard. A start counts as failed until the desktop has been up for a minute.
+- A safe start leaves the network off and the screen as the firmware set it. The desktop says so. Tried on a first screen of 800 by 600, and by hand
+  on one of 640 by 480, which is the smallest it keeps: the desktop and the reason for a crash can be read there, but windows cover each other.
+- **What a safe start can't help with:** a crash that comes from anything else, such as a saved file. Those are put back in a safe start too. The menu
+  then still offers to turn the computer off.
+- **A safe start that nobody chose leaves the network off until someone restarts AXIOM.** Nothing outside can connect to AXIOM today, so nobody loses a
+  way in. That has to be looked at again before AXIOM runs on a server.
+- **In QEMU, Shift has to be pressed when the loader asks.** QEMU tells the firmware only once that a key is down, so a Shift that was held before is lost.
+  Tried in QEMU's windows of both kinds (GTK and SDL) on a bare X server, not on a full desktop or Wayland. That leaves a person one second. Missed, and the start failed again: the menu comes after the third.
+- The desktop's menu has a line for each program on the disk. With many programs its upper lines are out of sight on a small screen; with the 5 that
+  come with AXIOM all of them can be read at 640 by 480.
+- In a safe start, or without a network card, `/etc/resolv.conf` isn't made. If someone had deleted it and the save disk is made compact in such a
+  start, it is there again at the next one. Read in the code, not tried.
+- A first screen smaller than 640 by 480, or of a kind AXIOM can't draw on, gets another size in a safe start too (tried with 320 by 240). The desktop
+  then still says that the size wasn't changed, which is wrong.
+- Never on a real PC. Whether its firmware has the keyboard ready within that one second isn't known, nor whether it reports Shift alone.
+- Not in the tests: firmware without the way of asking for keys that this needs, or that only pretends to have it; a first screen of a kind that
+  AXIOM can't draw on; an ordinary start after a safe one that was up for a minute; clicks on the bar while a program's menu is open. By hand only: an Enter
+  from before the menu, and that programs in AXIOM still reach each other in a safe start.
+
 **After a crash, in QEMU only**
 
 - The kernel shows the reason for 30 seconds or until a key, restarts the computer, and the next start says that AXIOM stopped unexpectedly
@@ -185,7 +210,6 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
   what a person typed. Seen in QEMU right after a reset.
 - The file isn't written if a folder has its name, or if it would take more than an eighth of what is free on the save disk. The message then
   names no file, and what AXIOM said is lost.
-- A crash at every start restarts the computer every time. The way out is stage 3c of spec 37.
 - Never on a real PC. QEMU can't show whether a PC's firmware leaves that memory alone, or whether the processor's caches are written back in
   time. Losing power, or a stop without a restart, loses the messages.
 - Not in the tests: a crash before there is a screen, a third crash on the way, a start that ends in the loader (by hand: it is counted, and the

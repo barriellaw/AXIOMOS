@@ -80,23 +80,26 @@ fn taken(kind: u8, p: Place, reuse: bool, but: &Sock) -> bool {
     all().iter().any(sock) || kind == TCP && OPEN.get().iter().any(|l| clash(l.me, p) && !(reuse && l.reuse))
 }
 /// A port nobody uses, by chance.
-fn free_port(kind: u8) -> Result<u16, i32> {
+fn free_port(kind: u8, not: u16) -> Result<u16, i32> {
     let mut used = vec![0u64; 256];
     let mut mark = |p: u16| if p >= 49152 { used[(p - 49152) as usize / 64] |= 1 << (p % 64); };
     for s in all() { let e = end(&s); if e.kind == kind { mark(e.me.get().1); } }
     for l in OPEN.get().iter() { mark(l.me.1); }
+    mark(not);
     let from = random();
     (0..16384u32).map(|i| 49152 + (from.wrapping_add(i) % 16384) as u16).find(|p| used[(p - 49152) as usize / 64] >> (p % 64) & 1 == 0).ok_or(98)
 }
 /// Gives the socket a port if it has none.
-fn settled(s: &Sock) -> Result<(), i32> { let e = end(s); let (a, p) = e.me.get(); if p == 0 { e.me.set((a, free_port(e.kind)?)); } Ok(()) }
+fn settled(s: &Sock) -> Result<(), i32> { settled_not(s, 0) }
+/// The same, but not this one: whoever dials a port must not become the one who has it.
+fn settled_not(s: &Sock, not: u16) -> Result<(), i32> { let e = end(s); let (a, p) = e.me.get(); if p == 0 { e.me.set((a, free_port(e.kind, not)?)); } Ok(()) }
 
 pub fn bind(s: &Rc<Sock>, a: u64, len: u64) -> Res {
     let (e, p) = (end(s), unpack(&address(a, len)?.ok_or(97)?));
     if e.me.get().1 != 0 { return Err(22); }
     if p.0 != NOBODY && p.0 != ALL && !is_inside(p.0) { return Err(99); }
     if p.1 != 0 && taken(e.kind, p, e.reuse.get(), s) { return Err(98); }
-    e.me.set((p.0, if p.1 == 0 { free_port(e.kind)? } else { p.1 }));
+    e.me.set((p.0, if p.1 == 0 { free_port(e.kind, 0)? } else { p.1 }));
     e.fixed.set(p.0 != NOBODY);
     e.bound.set(true);
     Ok(0)
@@ -133,7 +136,7 @@ pub fn connect(o: &OpenRef, s: &Rc<Sock>, a: u64, len: u64) -> Res {
         let far = far.ok_or(97)?;
         if far.0[0] >= 224 { return Err(101); }
         let from = source(far.0).ok_or(101)?;
-        settled(s)?;
+        settled_not(s, far.1)?;
         let me = (if e.fixed.get() { e.me.get().0 } else { from }, e.me.get().1);
         // What only exists in here has no way out.
         if me.0[0] == 127 && !is_inside(far.0) { return Err(22); }

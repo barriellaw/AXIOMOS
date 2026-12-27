@@ -10,7 +10,7 @@ depend on which, and holds the decisions several of them share.
 1. Read `AGENTS.md`. Its kernel rules apply to every spec that touches `system/kernel/`.
 2. Read the spec's "Needs first" line. If that part is not built, build it first or stop.
 3. A spec names real files, functions and line numbers as they were on 2026-12-26 (commit
-   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`; 63 to 74 at `09e55e1`). The code moves. If a name is
+   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`; 63 to 74 at `09e55e1`; 75 to 82 at `02dfb36`). The code moves. If a name is
    gone, find where it went before going on; do not
    recreate it.
 4. Build one stage at a time. Each stage ends in something that runs and has a test. Commit
@@ -19,6 +19,38 @@ depend on which, and holds the decisions several of them share.
    on. Do not stop to ask.
 6. When a stage is done, update `docs/STATUS.md` with the program that ran, and
    `docs/ARCHITECTURE.md` and `docs/EXTENDING.md` where the spec says so.
+
+## From a stage to a commit
+
+So that several agents, who can't see each other, build without undoing each other's work.
+
+1. **Choose.** `cargo test --test docs what_to_build_next -- --ignored --nocapture` prints what can be
+   started and how many specs wait for each. "What can be started now" in the roadmap says which files
+   two of them share.
+2. **Claim it.** Look first: `git branch --list 'spec-*'` and `git worktree list`. Then
+   `git worktree add ../AXIOM_OS-spec-NN -b spec-NN-stage-N dev`. The branch is the claim: a stage with a
+   branch is taken. One that has had no commit for 7 days may be taken over; say so in the first commit.
+3. **Read** the spec whole, then the specs it names under "Needs first", then the functions it names.
+   Say in the commit message what had moved.
+4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
+   `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
+   at once can make each other's time limits run out: before you call a test broken, run it alone.
+5. **Keep to the stage.** Something else that is wrong goes into "Known gaps" in `docs/STATUS.md`, not into
+   your change.
+6. **Stop and say so** when: a contract in the spec can't be kept as written; the same test has failed
+   after three different attempts; it needs a person, a real PC, money, a name or a secret key; or it would
+   break a promise in `docs/MAIN_OS.md`. An open question is no reason to stop: take its default.
+7. **Finish:** bring in `dev`, run `cargo test` again, set the spec's status line, the roadmap's row and
+   `docs/STATUS.md`, then merge into `dev`. Remove the worktree and the branch: that frees the stage.
+
+The last commit's message ends with these four lines, or the hand-over is not complete:
+
+```
+Ran: <what ran inside AXIOM, with its version>
+Not run: <what the spec asks for and nobody has done, such as the reference PC>
+Guessed: <each default taken, and each thing the spec left open>
+Next: <the stage that can follow, or none>
+```
 
 ## What every spec contains
 

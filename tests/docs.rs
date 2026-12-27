@@ -218,3 +218,25 @@ fn every_main_os_spec_has_a_check() {
     let checked: BTreeSet<u8> = main.split("\n## Gate ").skip(1).flat_map(|g| g.split("\n## ").next().unwrap().lines().filter(|l| l.starts_with('|')).filter_map(|l| l.trim_end_matches('|').rsplit('|').next()?.trim().parse().ok()).collect::<Vec<u8>>()).collect();
     check(specs().iter().filter(|(n, _)| **n >= 37 && !checked.contains(n)).map(|(_, s)| format!("docs/MAIN_OS.md has no check for {}", s.file)).collect());
 }
+
+/// Not a check. `cargo test --test docs what_to_build_next -- --ignored --nocapture` prints what can be started, and what would follow.
+#[test]
+#[ignore = "prints a plan, checks nothing"]
+fn what_to_build_next() {
+    let (specs, rows) = (specs(), rows());
+    let waits: BTreeMap<u8, BTreeSet<u8>> = specs.iter().map(|(n, s)| (*n, at_once(&s.needs))).collect();
+    // Everything that stands on `n` before its own stage 1, directly or through others.
+    let above = |n: u8| { let mut all = BTreeSet::from([n]); loop { let more: Vec<u8> = waits.iter().filter(|(m, w)| !all.contains(m) && w.iter().any(|x| all.contains(x))).map(|(m, _)| *m).collect(); if more.is_empty() { return all.len() - 1; } all.extend(more); } };
+    // Those that name `n` for any stage, such as 63, which nothing needs at once and ten need soon.
+    let named = |n: u8| specs.values().filter(|s| with_ranges(&s.needs).contains(&n)).count();
+    let mut there: BTreeSet<u8> = rows.iter().filter(|(_, r)| done(r)).map(|(n, _)| *n).collect();
+    for wave in 1.. {
+        let mut now: Vec<(usize, u8)> = waits.iter().filter(|(n, w)| !there.contains(n) && w.is_subset(&there)).map(|(n, _)| (above(*n), *n)).collect();
+        if now.is_empty() { break; }
+        now.sort_by_key(|(k, n)| (std::cmp::Reverse(*k), *n));
+        println!("{}", if wave == 1 { "\nCan be started now. First number: specs that can't begin without it, through others too. Second: specs that name it for any stage.".into() } else { format!("\nWave {wave}, when everything above is built:") });
+        for (k, n) in &now { println!("  {n:02}  {k:3} {:3}  {}", named(*n), specs[n].text.lines().next().unwrap().split_once(". ").unwrap().1); }
+        there.extend(now.iter().map(|(_, n)| n));
+    }
+    println!("\nThis counts stage 1 only. docs/ROADMAP.md says which stage to begin with, and what outranks what.");
+}

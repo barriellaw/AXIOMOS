@@ -71,7 +71,7 @@ handles: a missing file, no network, no camera.
 | `admin` | See 50 | 50's window, each time |
 | `machines` | `/dev/kvm` can't be opened (68) | `<app> wants to run whole systems.` |
 
-- Buttons: `Allow`, `Only this time`, `Don't allow`. Escape and closing mean `Don't allow`. No
+- Buttons: `Allow`, `Only this time`, `Don't allow`. With a controller `Don't allow` is marked first (91). Escape and closing mean `Don't allow`. No
   button is chosen beforehand, and none works in the first half second, so that a press meant for
   something else doesn't answer.
 - Asked twice at most; after two times no, only Settings changes it (for an assistant's task, 79: until that

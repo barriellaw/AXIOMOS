@@ -34,7 +34,7 @@ Read in the code:
 **Order, not power.** The game's threads come between everybody else's. Nothing is stopped or slowed on purpose, and the rest keeps at
 least a tenth, so that sound, the network and a download go on.
 
-**In front is what counts, not a list of games.** A list is always out of date. What fills the screen or was started from
+**In front is what counts, not a list of games.** A list is always out of date. What fills the whole screen (87) or was started from
 the game page (91) is a game while it is in front; everything else in front gets half of the same favour.
 
 **`/dev/ntsync` in the kernel,** because the point of it is to change several things in one step that nothing can
@@ -45,14 +45,14 @@ share one lock.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/arch.rs` | One exact alarm beside the tick |
-| `system/kernel/src/task.rs` | `run_all` by order; `Task::futexes`; `Proc::family` (88) |
+| `system/kernel/src/arch.rs` | The one timer is set for the next tick or the next due time, whichever is earlier |
+| `system/kernel/src/task.rs` | `run_all` by order; `Task::futexes`, `Task::due` |
 | `system/kernel/src/sys.rs` | 449, `sched_setscheduler` and its kin (142 to 148), `0xA024` `PLAY` |
 | `system/kernel/src/ntsync.rs` | **new**. The objects and their rules. No kernel types; tested on the host |
 | `system/kernel/src/fs.rs` | `Dev::Ntsync`; `What::Nt` |
-| `system/kernel/src/desktop.rs` | `front_family()`; whose window it is; Monitor marks what is played |
+| `system/kernel/src/desktop.rs` | Monitor marks what is played. `front_family()` is 88's |
 | `system/userland/src/lib.rs` | `PLAY` |
-| `system/userland/src/bin/xserver/main.rs` | Op 1 after each new window |
+| `system/userland/src/bin/xserver/main.rs` | Nothing for stages 1 to 3: op 1 is 88's |
 | `system/userland/src/bin/turns.rs` | **new**, for tests. Threads that work, wait and write down how late they woke |
 | `tests/ntsync.rs` | **new**. The rules against a simple model, without QEMU |
 
@@ -60,9 +60,11 @@ share one lock.
 
 ### Waking on time
 
-- `run_all` answers when the next `wake_at` or timer is due. If that is before the next tick, `main` sets the processor's own alarm (the
-  deadline timer of the local APIC, else one shot of it) for that time, not for less than 50 microseconds, and `idle` ends then.
-  The tick stays as it is, because keys and devices hang on it. 43 later replaces the tick by this alarm on a battery.
+- **A processor has one such timer,** and today it runs by itself 1,000 times a second as the tick (`arch.rs`, vector 32). From now on it is set each time (TSC deadline, else one shot of the local APIC)
+  for the earlier of the next tick and the next due time, not for less than 50 microseconds. The kernel keeps when the next tick is due, so ticks don't drift. **Only a real tick** calls `ps2::poll` and counts towards a turn;
+  the other kind ends `idle`, or another family's turn when a thread of the family in front is due. 43 later leaves ticks out on a battery.
+- `run_all` answers the earliest due time. `wake_at` holds it only for plain sleeping. Waits that also watch files (`poll`, `select`, `epoll_wait`, `WIN_EVENT`) call `task::block()` and keep their end in a variable; they write it into
+  `Task::due`, **new**, which sets the timer and never keeps the thread from its turn. `wake_at` would: `asleep()` would skip it when a file becomes ready. Timers read as files and `Proc::alarm` count too.
 - A thread may be late by 100 microseconds when nothing else runs. A busy loop in the kernel to get there is not allowed.
 
 ### `futex_waitv` (449)
@@ -80,6 +82,7 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 - An opening of the device is a world of its own: objects of two openings in one wait: 22. Each object is an open file.
 - Semaphore: count at most `max` (22); adding past it: 75. Mutex: owner 0 exactly when its count is 0 (22); given back by someone else:
   1. `MUTEX_KILL`: the next owner gets it with error 130, once.
+- The same object twice, or also as `alert`: 22 for "all", allowed for "any". A mutex can be taken again by its owner, and its count rises. `MUTEX_KILL` with owner 0: 22; with someone who isn't the owner: 1.
 - Waiting: at most 64 objects, and `alert`, an event that ends the wait with the number `count`. `owner` 0: 22. `timeout` is a time in
   nanoseconds, `u64::MAX` for none; flag 1 is the wall clock. Too late: 110.
 - **For all:** nothing is taken until all can be, then all in one step. Any: the first in the list that is ready.
@@ -87,12 +90,14 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 
 ### Turns
 
-- `run_all` goes through two lists. First every thread of the family in front, then others; after each other thread, those of the family in
-  front that are ready get their turn again. The others together get at least 1 turn in 10 over each 100 ms.
+- `run_all` goes through two lists. First every thread of the family in front, then others; after each other thread that really worked, those of the family in
+  front get their turn again. A thread that only looks whether its file is ready and goes back to waiting (`idle` is set) used no turn and starts no new round.
+- **`run_all` returns to `main` after at most 5 ms** and goes on next time where it stopped: keys, painting, the network and saving run only there.
+- **The share is of time, not of turns:** when they want it, the others together get at least 10 ms of each 100, measured by the clock. A turn of theirs is 1 tick while a game plays.
 - A game has the full favour. Another window in front: its threads come first, once for each round.
 - `nice` (140, 141), `sched_setscheduler`: kept, told back truthfully, and used only among threads of the same family. No program can
   put itself before other families. Asking for real time (policies 1 and 2): error 1. Mesa asked on this PC and goes on without.
-- `/axiom/xserver` and whatever has sound open (10) count as in front for up to 1 ms in each tick's round: the game waits for them.
+- `/axiom/xserver`, and the one program that mixes sound for all (10), if there is one, count as in front for at most 1 ms in each 10, by the clock. A program that merely opened sound gets nothing extra, or every program would.
 
 ### `PLAY(op, a, b)` (`0xA024`)
 
@@ -103,38 +108,41 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 | 2 | Hold the pointer in window `a` (`b` 1) or let go (0). Spec 88 | The window's program; 16 when it isn't in front |
 | 3 | The caller's family is a game (`b` 1) or not (0) | Anyone, for itself |
 | 4 | Family `a` pauses (`b` 1) or goes on (0). Spec 91 | `/axiom/games` |
+| 5 | The caller begins a family of its own inside the one it was in; answers its number. Before `exec` of a game (91, 89's helper) | A process of `/axiom/games`, for itself |
 
-Anyone else: 1. Another op: 22. "Playing" is a family that said op 3, or whose window fills the screen, while in front.
-Who `/axiom/xserver` and `/axiom/games` are goes by the file they were started from (`Proc::exe`). Until 52 is built, a program
+Anyone else: 1. Another op: 22. "Playing" is a family that said op 3, or whose window fills the whole screen (87, `FRAMES` op 5), while in front. Until 87 is built: op 3 only.
+**Who builds what:** 88, stage 1: `Proc::family`, `front_family()`, the arm for `0xA024`, op 1. 88, stage 2: op 2. This spec, stage 2: ops 0, 3 and 5. 91: op 4.
+Who `/axiom/xserver` and `/axiom/games` are goes by the file itself that they were started from, not by its path (89 says why). Until 52 is built, a program
 that changes that file can pretend, as it can do everything else today.
 
 ## Stages
 
 1. **Exact waking and `futex_waitv`.** Numbers before and after into `docs/STATUS.md`.
-2. **Turns,** with `PLAY` ops 0, 1 and 3. A made-up game beside four busy threads.
-3. **`/dev/ntsync`.** Wine's own tests of waiting, run by Wine inside AXIOM.
+2. **Turns,** with `PLAY` ops 0, 3 and 5. **Waits until 88's stage 1 is in `dev`;** stage 3 can go before it. A made-up game beside four busy threads.
+3. **`/dev/ntsync`.** `turns` makes every `ioctl` in AXIOM, and the answers are compared with the model. Wine's own tests of waiting come in 89, stage 4, when Wine runs.
 4. **On several processors** (41): the game's threads stay where they were; other families' are moved off first; on processors
    with two kinds of core the game gets the fast ones. That needs which core is which (CPUID leaf 0x1A).
 
 ## Done when
 
-- `turns` in front beside four busy threads: its slowest hundredth of rounds takes at most a tenth longer than alone; the busy ones
-  still get a tenth.
+- `turns` in front beside four busy threads of another family, with rounds like a game's (4 ms of work, then sleep until the next 16.7 ms): its slowest hundredth of rounds ends at most 1.7 ms later than alone; the busy ones
+  still get a tenth of the time.
 - 1,000 waits of 0.5 ms on an idle AXIOM: 99 in 100 end within 0.1 ms of the time.
 - A file copied during a game arrives whole, and sound doesn't break.
 
 ## Tests
 
-- `the_program_in_front_goes_first`, `waits_end_on_time`: with `turns`. In QEMU without KVM the numbers mean nothing: `SKIPPED: exact times`.
+- `the_program_in_front_goes_first`, `waits_end_on_time`: with `turns`, in two Terminals
+  opened through `desk_with`. Never through `inside`: a script is one family, which would be compared with itself. In QEMU without KVM the numbers mean nothing: `SKIPPED: exact times`.
 - `tests/ntsync.rs`: 100,000 random orders with 8 made-up threads against a model that tries everything; no object is ever taken
   twice, and nobody waits for what is free.
 - The same program with `futex_waitv` on Linux and in AXIOM gives the same answers.
 - `attack`: 449 with 129 entries, a list across a page that isn't there, a kernel address in an entry; `ntsync` with 65 objects, an object
-  of another opening, an object closed while someone waits for it; `PLAY` op 1 from a program that isn't the server, op 4 likewise.
+  of another opening, an object closed while someone waits for it; `PLAY` op 1 from a program that isn't the server, op 4 and op 5 likewise; 1,000 threads that only look and wait, beside a game: the desktop still paints.
 
 ## Open questions
 
-- **Is a turn of 5 ms too long with a game in front?** Default: 1 tick for others while a game plays, 5 for the game. Measure both.
+- **Is a turn of 5 ms right for a game's own threads?** Default: yes. Measure 2 as well.
 - **Should a game lose its favour when the person is on a battery?** Default: no; 43's plan sets the speed.
 
 ## Documents to write from

@@ -1,7 +1,7 @@
 # 87. Frames on time
 
 **Status:** Not built.
-**Needs first:** 29; 42 (stage 2) and 84 (stage 3) for stage 3 on; 85 for stages 5 and 6.
+**Needs first:** 29, 88 (stage 1); 42 (stage 2) and 84 (stage 3) for stage 3 on; 85 for stages 5 and 6.
 **Needed by:** 92, 95.
 
 ## Why
@@ -36,7 +36,8 @@ person and to programs of the same family, and never leave the computer.
 **The game's picture goes straight to the screen when nothing covers it.** If something does (a notice, the overlay,
 a question), the desktop goes back to putting pictures together for as long as that lasts. The change must not be seen.
 
-**Never more than one picture waiting.** A queue of three looks smooth in a test and feels slow in the hand.
+**Never more than one picture waiting.** A queue of three looks smooth in a test and feels slow in the hand. With `Smooth` the program is
+held back until the waiting one is shown; only `Fastest` lets a newer one take its place.
 
 **The person's choice outranks the game's:** `Smooth` waits for the beat; `Fastest` shows at once and may tear;
 `Follow the game` uses variable refresh where the screen has it, and is the default there.
@@ -65,9 +66,10 @@ a question), the desktop goes back to putting pictures together for as long as t
 | 1 show | `a` points to a `Show` (below), `b` must be 64 |
 | 2 how | `a` window, `b` 0 `Smooth`, 1 `Fastest`, 2 `Follow the game`. For the window's family. What the person chose for this game in 91 outranks it |
 | 3 the screen | `a` buffer, `b` length. Lines `name=value`: `beat` (nanoseconds from one picture to the next), `made` (`yes` when that comes from the clock and not from the card), `least`, `most` (pictures a second with variable refresh, 0 without), `peak` (brightness in candela a square metre, 0 without HDR) |
-| 4 look | For 92: `a` window, `b` 1 or 0. Answers a buffer's file that holds the newest picture. Needs 51's `screen` |
+| 4 look | For 92: `a` window, `b` 1 or 0. Answers a buffer's file that holds the newest picture. Needs 51's `screen`. Until 51 is built: 1 for everyone but `/axiom/clips` (92) |
+| 5 fill | `a` window, `b` 1 fills the whole screen, 0 goes back. The bar, the title and the frame go; the window gets its new size as an event. Only in front, and after a press of a key or button in that window: else 16 |
 
-Someone else's window: 9, for all but 4. A length that isn't whole records, or any other op: 22.
+**Who may:** op 0 the window's family (88), and `/axiom/frames`, for which `a` = 0 is the window in front. Op 1 and 5: the process that made the window, so for X11 programs the server. Op 2: either. Someone else's window: 9. A length that isn't whole records, or any other op: 22.
 
 **A record** is 40 bytes, five `u64`: the serial; when the program handed the picture over; when it was ready (its fence); when
 the screen began to show it; flags (1 copied, 2 straight, 4 torn, 8 never shown). Times are `arch::now_ns`. 1,024 are kept for
@@ -83,10 +85,11 @@ each window.
 | 32 | `when` `u64`: not before this time, 0 for as soon as possible |
 | 40 | Written by the kernel: `shown` `i32`, `free` `i32`: two fence files, done when the picture is on the screen and when the program may draw into the buffer again |
 | 48 | `serial` `u64`, written by the kernel |
-| 56 | Zero, or 22 |
+| 56 | `flags` `u32`: 1 this picture may take the place of a waiting one. `more` `u32`: 0, or 22. HDR needs a description of the picture: stage 6 makes a second, longer kind of `Show`, told apart by `b` |
 
 `stride` times `height` must lie within the buffer, checked without overflow (22). A buffer that isn't one: 9. A new picture while
-one waits takes its place; the old one gets flag 8 and both its fences are done.
+one waits: with `Fastest` or flag 1 it takes its place, and the old one gets flag 8 with both its fences done. Else `Show` waits until the first is on the screen, or answers 11 when the
+`buffer`'s file says not to wait. Vulkan's `FIFO` promises that every picture is shown, and it is what holds a game to the beat.
 
 ### Straight to the screen
 
@@ -95,6 +98,11 @@ the layout can be shown, and nobody looks through op 4. The change back happens 
 there. The pointer uses the card's own picture for it.
 
 While a picture is on the screen its buffer counts as in use by `free_now` (84), also when the program is killed.
+
+### Filling the whole screen
+
+`Desk::open` always leaves room for the bar and the title, and 29 fills only what is above the bar. Op 5 is the other kind. The X11 server calls it for `_NET_WM_STATE_FULLSCREEN` and for a window without a frame that
+is as large as the screen; `winrun` for the same. The Windows key opens the menu over it, Alt+Tab changes windows, and a question from AXIOM lies on top: after each the window fills the screen again when it comes to the front.
 
 ### Beats
 
@@ -112,7 +120,7 @@ While a picture is on the screen its buffer counts as in use by `free_now` (84),
 ## Stages
 
 1. **The record,** for `WIN_PAINT` too, and `/axiom/frames`. Write today's numbers into `docs/STATUS.md`.
-2. **Copy once.** Rows at a time, only what changed (29). Aim: 1024 by 768 in under 4 ms in QEMU.
+2. **Filling the whole screen** (op 5), **and copying once.** Rows at a time, only what changed (29). Aim: 1024 by 768 in under 4 ms in QEMU.
 3. **`Show` with 84's buffers,** still copied by the card or the desktop.
 4. **Straight to the screen,** in QEMU (`SET_SCANOUT_BLOB` where offered).
 5. **On a real screen:** beats from the card, `Smooth` and `Fastest`, 120 a second and more.

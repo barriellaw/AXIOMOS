@@ -68,7 +68,8 @@ AXIOM tells them how.
 `POWER(op, buf, len)`: 0 state, as lines `name=value`: `battery` (percent, or `none`), `charging`,
 `minutes`, `health` (percent of its first capacity), `lid`, `heat` (degrees Celsius), `plan`. 1
 sleep. 2 set the plan: `quiet`, `normal`, `fast`. 3 keep awake while this program runs, with a
-reason people can read. 4 a count that rises with each change.
+reason people can read. 4 a count that rises with each change. 5 (96) a limit in milliwatts for this machine's chip,
+0 for none: only for `/axiom/games`; outside the machine's own limits: 22. Op 0 gets the lines `watts` and `limit` then.
 
 ### What a person sees
 

@@ -128,7 +128,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which games work   (each alone)
          11 ──► 84 3D for programs ──┬─► 85 Intel ──► 86 AMD ◄── a card to try it on
                 37, 42 ──────────────┘
-         29 ──► 87 frames on time ──► 92 numbers, clips, streams ◄── 66
+         29, 88 ──► 87 frames on time ──► 92 numbers, clips, streams ◄── 66
          04, 07, 10, 11, 12, 26, 46 ──► 89 Steam and Proton ◄── 08, 84, 88, 90 (stage 3)
          35, 88, 90 ──► 91 the game page     40 ──► 93 saves and mods     44, 46, 88 ──► 95 playing from elsewhere
          38, 43, 65, 88, 91 ──► 96 handheld PCs ◄── 86, 87 (stage 3)
@@ -248,7 +248,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 | 84 | [3D for programs](specs/84-3d-for-programs.md) | 11; 42 for stage 2 on; 52 before a real card | very large | Everything with 3D stands on it. Stage 1 needs no card |
 | 85 | [3D on Intel graphics](specs/85-intel-3d.md) | 37, 42, 84; 52; 43, 90 for stage 6 | very large | The one card family there is a PC to try on |
 | 86 | [3D on AMD graphics](specs/86-amd-3d.md) | 85; 52 for stage 2 on; 42, 87 for stage 4; 43, 90 for stage 5 | very large | What most PCs for games and handhelds have. Needs a card to be bought |
-| 87 | [Frames on time](specs/87-frames.md) | 29; 42, 84 for stage 3 on; 85 for stages 5 and 6 | large | 31 ms from program to desktop today; 16.7 is the most there may be |
+| 87 | [Frames on time](specs/87-frames.md) | 29, 88; 42, 84 for stage 3 on; 85 for stages 5 and 6 | large | 31 ms from program to desktop today; 16.7 is the most there may be |
 | 88 | [Controllers and the mouse in games](specs/88-controllers.md) | none for stages 1 to 3; 38 for stage 4; 45 for stage 5; 51 | medium | No controller, and no game where the mouse turns the head |
 | 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 04, 07, 10, 11, 12, 26, 46; 02, 08, 40, 45, 51, 56, 84, 88, 90 for stage 3 on | very large | That is where people's games are |
 | 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 to 3; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
@@ -322,8 +322,8 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 75 | All stages; names first | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 | 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
-| 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Shares `PLAY` and `Proc::family` with 90: whoever is second takes what is there |
-| 90 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
+| 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
+| 90 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Stage 2 waits for 88's stage 1; take 1, then 3. Not together with 64, stage 1 |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of

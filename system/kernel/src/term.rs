@@ -1,19 +1,20 @@
 //! The terminal screen: text, colours and cursor movement as programs expect them.
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
-use crate::gfx::{Canvas, MONO, mix};
+use crate::{draw::cells, gfx::{Canvas, MONO, mix}};
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub ul: bool }
+/// `half`: the letter in the cell before takes this one too.
+pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub ul: bool, pub half: bool }
 pub const FG: u32 = 0xD9E0F2;
 pub const BG: u32 = 0x0D1220;
-const BLANK: Cell = Cell { c: ' ', fg: FG, bg: BG, ul: false };
+const BLANK: Cell = Cell { c: ' ', fg: FG, bg: BG, ul: false, half: false };
 const PALETTE: [u32; 16] = [0x1B2236, 0xF2667A, 0x6FD69A, 0xF2C46D, 0x6C9CFF, 0xC58CF5, 0x55CFE0, 0xC9D1E6, 0x5A6684, 0xFF8A9A, 0x93EDB6, 0xFFDC94, 0x9BBcFF, 0xDDB4FF, 0x8BE7F3, 0xFFFFFF];
 enum St { Text, Esc, Csi, Osc, OscEsc, Skip }
 pub struct Term {
     pub cols: usize, pub rows: usize, pub cells: Vec<Cell>, pub x: usize, pub y: usize, pub cursor: bool, pub app_keys: bool,
     pub back: VecDeque<Vec<Cell>>, pub title: Option<String>,
     pen: Cell, inverse: bool, bold: bool, st: St, args: Vec<u32>, private: bool, more: u8, code: u32, osc: Vec<u8>,
-    top: usize, bot: usize, saved: (usize, usize), alt: Option<(Vec<Cell>, usize, usize)>, wrap: bool,
+    top: usize, bot: usize, saved: (usize, usize), alt: Option<(Vec<Cell>, usize, usize, usize)>, wrap: bool,
 }
 fn color(n: u32) -> u32 {
     match n { 0..=15 => PALETTE[n as usize], 16..=231 => { let n = n - 16; let v = |x: u32| if x == 0 { 0 } else { 55 + 40 * x }; v(n / 36) << 16 | v(n / 6 % 6) << 8 | v(n % 6) } _ => { let g = 8 + 10 * (n.min(255) - 232); g << 16 | g << 8 | g } }
@@ -27,6 +28,7 @@ impl Term {
         if (cols, rows) == (self.cols, self.rows) { return; }
         // Keep the lines around the cursor when the window gets shorter.
         let skip = (self.y + 1).saturating_sub(rows);
+        if cols < self.cols { for y in 0..self.rows { self.part(y * self.cols + cols); } }
         let mut n = vec![BLANK; cols * rows];
         for y in 0..rows.min(self.rows - skip) { for x in 0..cols.min(self.cols) { n[y * cols + x] = self.cells[(y + skip) * self.cols + x]; } }
         for y in 0..skip { self.back.push_back(self.cells[y * self.cols..(y + 1) * self.cols].to_vec()); }
@@ -36,7 +38,9 @@ impl Term {
         self.wrap = false;
     }
     fn blank(&self) -> Cell { Cell { bg: self.pen.bg, ..BLANK } }
-    fn clear(&mut self, a: usize, b: usize) { let k = self.blank(); let b = b.min(self.cells.len()); if a < b { self.cells[a..b].fill(k); } }
+    /// Before one side of this place changes: a wide letter across it goes, so that no half is left.
+    fn part(&mut self, at: usize) { if self.cells.get(at).is_some_and(|k| k.half) { for k in &mut self.cells[at - 1..=at] { (k.c, k.half) = (' ', false); } } }
+    fn clear(&mut self, a: usize, b: usize) { let k = self.blank(); let b = b.min(self.cells.len()); if a < b { self.part(a); self.part(b); self.cells[a..b].fill(k); } }
     fn scroll(&mut self, top: usize, up: bool, n: usize) {
         let (c, bot) = (self.cols, self.bot);
         let n = n.min(bot + 1 - top);
@@ -50,20 +54,31 @@ impl Term {
     }
     fn newline(&mut self) { if self.y == self.bot { self.scroll(self.top, true, 1); } else if self.y + 1 < self.rows { self.y += 1; } }
     fn put(&mut self, c: char) {
+        let n = cells(c);
+        // A mark for the letter before: AXIOM doesn't join them yet.
+        if n == 0 { return; }
+        let (c, n) = if n > self.cols { ('\u{fffd}', 1) } else { (c, n) };
+        if !self.wrap && self.x + n > self.cols { let at = self.y * self.cols + self.x; self.clear(at, at + 1); self.wrap = true; }
         if self.wrap { self.x = 0; self.newline(); self.wrap = false; }
         let mut k = Cell { c, ..self.pen };
         if self.bold && let Some(i) = PALETTE[..8].iter().position(|p| *p == k.fg) { k.fg = PALETTE[i + 8]; }
         if self.inverse { core::mem::swap(&mut k.fg, &mut k.bg); }
-        self.cells[self.y * self.cols + self.x] = k;
-        if self.x + 1 == self.cols { self.wrap = true; } else { self.x += 1; }
+        let at = self.y * self.cols + self.x;
+        self.part(at);
+        self.part(at + n);
+        self.cells[at] = k;
+        if n == 2 { self.cells[at + 1] = Cell { c: ' ', half: true, ..k }; }
+        self.wrap = self.x + n == self.cols;
+        self.x = (self.x + n).min(self.cols - 1);
     }
     pub fn write(&mut self, b: &[u8]) { for &c in b { self.byte(c); } }
     fn byte(&mut self, b: u8) {
         match self.st {
             St::Text => {
                 if self.more > 0 {
-                    if b & 0xC0 == 0x80 { self.code = self.code << 6 | (b & 63) as u32; self.more -= 1; if self.more == 0 { self.put(char::from_u32(self.code).unwrap_or('?')); } return; }
+                    if b & 0xC0 == 0x80 { self.code = self.code << 6 | (b & 63) as u32; self.more -= 1; if self.more == 0 { self.put(char::from_u32(self.code).unwrap_or('\u{fffd}')); } return; }
                     self.more = 0;
+                    self.put('\u{fffd}');
                 }
                 match b {
                     b'\n' | 11 | 12 => { self.wrap = false; self.newline() }
@@ -76,7 +91,7 @@ impl Term {
                     0xC0..=0xDF => { self.code = (b & 31) as u32; self.more = 1 }
                     0xE0..=0xEF => { self.code = (b & 15) as u32; self.more = 2 }
                     0xF0..=0xF7 => { self.code = (b & 7) as u32; self.more = 3 }
-                    _ => self.put('?'),
+                    _ => self.put('\u{fffd}'),
                 }
             }
             St::Esc => {
@@ -132,16 +147,16 @@ impl Term {
             b'L' | b'M' => if self.y >= self.top && self.y <= self.bot { self.scroll(self.y.max(if b == b'M' && self.y == 0 { 0 } else { self.y }), b == b'M', n) },
             b'S' => self.scroll(self.top, true, n),
             b'T' => self.scroll(self.top, false, n),
-            b'P' => { let n = n.min(c - self.x); self.cells.copy_within(row + self.x + n..row + c, row + self.x); self.clear(row + c - n, row + c) }
-            b'@' => { let n = n.min(c - self.x); self.cells.copy_within(row + self.x..row + c - n, row + self.x + n); self.clear(row + self.x, row + self.x + n) }
+            b'P' => { let n = n.min(c - self.x); self.part(row + self.x); self.part(row + self.x + n); self.cells.copy_within(row + self.x + n..row + c, row + self.x); let k = self.blank(); self.cells[row + c - n..row + c].fill(k) }
+            b'@' => { let n = n.min(c - self.x); self.part(row + self.x); self.part(row + c - n); self.cells.copy_within(row + self.x..row + c - n, row + self.x + n); let k = self.blank(); self.cells[row + self.x..row + self.x + n].fill(k) }
             b'X' => self.clear(row + self.x, row + (self.x + n).min(c)),
             b'r' if !self.private => { let (t, b) = (n - 1, if arg(1) == 0 { self.rows } else { arg(1).min(self.rows) }); if t + 1 < b { (self.top, self.bot, self.x, self.y) = (t, b - 1, 0, 0); } }
             b's' => self.saved = (self.x, self.y),
             b'u' => (self.x, self.y) = (self.saved.0.min(c - 1), self.saved.1.min(self.rows - 1)),
             b'h' | b'l' if self.private => for m in a { let on = b == b'h'; match m {
                 1 => self.app_keys = on, 25 => self.cursor = on,
-                47 | 1047 | 1049 => if on && self.alt.is_none() { self.alt = Some((self.cells.clone(), self.x, self.y)); self.clear(0, c * self.rows); }
-                    else if !on && let Some((v, x, y)) = self.alt.take() { if v.len() == self.cells.len() { self.cells = v; (self.x, self.y) = (x, y); } },
+                47 | 1047 | 1049 => if on && self.alt.is_none() { self.alt = Some((self.cells.clone(), c, self.x, self.y)); self.clear(0, c * self.rows); }
+                    else if !on && let Some((v, w, x, y)) = self.alt.take() { if v.len() == self.cells.len() && w == c { self.cells = v; (self.x, self.y) = (x, y); } },
                 _ => {} } },
             b'm' => {
                 let mut i = 0;
@@ -174,37 +189,22 @@ impl Term {
         for y in 0..self.rows {
             let l = first + y;
             let row = if l < self.back.len() { &self.back[l][..] } else { let r = l - self.back.len(); &self.cells[r * self.cols..(r + 1) * self.cols] };
+            let at = |x: usize| (6 + x as i32 * 9, 4 + y as i32 * 18);
+            // The cursor covers both halves of a wide letter.
+            let wide = |x: usize| x + 1 < self.cols && row.get(x + 1).is_some_and(|k| k.half);
+            let here = |x: usize| scroll == 0 && self.cursor && y == self.y && (x == self.x || x == self.x + 1 && wide(self.x));
+            let colours = |x: usize, k: &Cell| if here(x) && focus { (BG, 0x7FA6FF) } else { (k.fg, k.bg) };
             for (x, k) in row.iter().enumerate().take(self.cols) {
-                let (px, py) = (6 + x as i32 * 9, 4 + y as i32 * 18);
-                let here = scroll == 0 && self.cursor && x == self.x && y == self.y;
-                let (fg, bg) = if here && focus { (BG, 0x7FA6FF) } else { (k.fg, k.bg) };
+                let ((px, py), bg) = (at(x), colours(x, k).1);
                 if bg != BG { g.fill(px, py, 9, 18, bg); }
-                if here && !focus { g.outline(px, py, 9, 18, 1, 0x7FA6FF, 255); }
-                if k.c != ' ' && !blocks(g, px, py, k.c, fg) { g.glyph(&MONO, px, py, k.c, fg); }
+                if here(x) && x == self.x && !focus { g.outline(px, py, if wide(x) { 18 } else { 9 }, 18, 1, 0x7FA6FF, 255); }
+            }
+            for (x, k) in row.iter().enumerate().take(self.cols) {
+                let ((px, py), fg) = (at(x), colours(x, k).0);
+                // Half a letter can be left in a line from before the window was made narrower.
+                if k.c != ' ' && (cells(k.c) < 2 || wide(x)) { g.glyph(&MONO, px, py, k.c, fg); }
                 if k.ul { g.fill(px, py + 16, 9, 1, fg); }
             }
         }
     }
-}
-/// Lines and blocks used for text-mode frames, drawn to join up between cells.
-fn blocks(g: &mut Canvas, x: i32, y: i32, c: char, k: u32) -> bool {
-    // Arms: left, right, up, down.
-    let arms = match c {
-        '─' | '═' | '━' => 0b1100, '│' | '║' | '┃' => 0b0011, '┌' | '╔' | '╭' | '╒' | '╓' => 0b0101, '┐' | '╗' | '╮' | '╕' | '╖' => 0b1001, '└' | '╚' | '╰' | '╘' | '╙' => 0b0110, '┘' | '╝' | '╯' | '╛' | '╜' => 0b1010,
-        '├' | '╠' | '╞' | '╟' => 0b0111, '┤' | '╣' | '╡' | '╢' => 0b1011, '┬' | '╦' | '╤' | '╥' => 0b1101, '┴' | '╩' | '╧' | '╨' => 0b1110, '┼' | '╬' | '╪' | '╫' => 0b1111,
-        '█' => { g.fill(x, y, 9, 18, k); return true } '▀' => { g.fill(x, y, 9, 9, k); return true } '▄' => { g.fill(x, y + 9, 9, 9, k); return true }
-        '▌' => { g.fill(x, y, 5, 18, k); return true } '▐' => { g.fill(x + 5, y, 4, 18, k); return true }
-        '░' => { g.tint(x, y, 9, 18, k, 64); return true } '▒' => { g.tint(x, y, 9, 18, k, 128); return true } '▓' => { g.tint(x, y, 9, 18, k, 190); return true }
-        '■' => { g.fill(x + 1, y + 6, 7, 7, k); return true } '•' | '·' | '∙' => { g.fill(x + 3, y + 8, 3, 3, k); return true }
-        '►' | '▶' => { for i in 0..5 { g.fill(x + 2 + i, y + 4 + i, 1, 10 - 2 * i, k); } return true }
-        _ => return false,
-    };
-    let double = ('═'..='╬').contains(&c) && !"╒╓╕╖╘╙╛╜╞╟╡╢╤╥╧╨╪╫".contains(c);
-    for d in if double { &[-2, 2][..] } else { &[0][..] } {
-        if arms & 8 != 0 { g.fill(x, y + 9 + d, 5 + if double { 2 } else { 0 }, 1, k); }
-        if arms & 4 != 0 { g.fill(x + 4 - if double { 2 } else { 0 }, y + 9 + d, 5 + if double { 2 } else { 0 }, 1, k); }
-        if arms & 2 != 0 { g.fill(x + 4 + d, y, 1, 10 + if double { 2 } else { 0 }, k); }
-        if arms & 1 != 0 { g.fill(x + 4 + d, y + 9 - if double { 2 } else { 0 }, 1, 9 + if double { 2 } else { 0 }, k); }
-    }
-    true
 }

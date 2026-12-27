@@ -7,6 +7,28 @@ mod draw;
 #[path = "../system/font/font.rs"]
 #[allow(dead_code)]
 mod font;
+#[path = "../system/kernel/src/gfx.rs"]
+#[allow(dead_code)]
+mod gfx;
+#[path = "../system/kernel/src/term.rs"]
+#[allow(dead_code)]
+mod term;
+// What those two need of the kernel.
+#[allow(dead_code)]
+mod arch {
+    thread_local! { pub static TIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    /// The kernel has one processor. Here, tests that draw with its fonts take `ONE` first.
+    pub static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub struct Global<T>(std::cell::UnsafeCell<T>);
+    unsafe impl<T> Sync for Global<T> {}
+    impl<T> Global<T> {
+        pub const fn new(v: T) -> Self { Self(std::cell::UnsafeCell::new(v)) }
+        #[allow(clippy::mut_from_ref)]
+        pub fn get(&self) -> &mut T { unsafe { &mut *self.0.get() } }
+    }
+}
+#[allow(dead_code)]
+mod mem { pub fn tight(_: usize) -> bool { crate::arch::TIGHT.get() } }
 use draw::*;
 
 static STROKES: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin"));
@@ -147,4 +169,124 @@ fn a_sheet_to_look_at() {
 fn frames_look_as_they_did() {
     let sum = "─│┌╭┐╮└╰┘╯├┤┬┴┼═║╔╗╚╝╠╣╦╩╬█▀▄▌▐░▒▓■►▶".chars().flat_map(|c| paint(STROKES, place(STROKES, c), &MONO).dots).fold(0xcbf29ce484222325u64, |h, c| (h ^ c as u64).wrapping_mul(0x100000001b3));
     assert_eq!(sum, 0x242943450e7334b8);
+}
+
+/// A terminal of five by three after a program has written this.
+fn after(s: &[u8]) -> term::Term { let mut t = term::Term::new(5, 3); t.write(s); t }
+/// Its lines. The second half of a wide letter counts as a space.
+fn lines(t: &term::Term) -> Vec<String> { t.cells.chunks(t.cols).map(|r| r.iter().map(|c| c.c).collect::<String>().trim_end().to_string()).collect() }
+
+#[test]
+fn wide_letters_take_two_cells() {
+    let is = |s: &str, want: [&str; 3], at: (usize, usize)| { let t = after(s.as_bytes()); assert_eq!((lines(&t), (t.x, t.y)), (want.map(String::from).to_vec(), at), "{s:?}"); };
+    is("世a", ["世 a", "", ""], (3, 0));
+    // One cell is left: the letter goes down whole.
+    is("abcd世x", ["abcd", "世 x", ""], (3, 1));
+    is("abc世", ["abc世", "", ""], (4, 0));
+    is("abc世x", ["abc世", "x", ""], (1, 1));
+    // The very last cell of the screen.
+    is("\x1b[3;5H世", ["", "", "世"], (2, 2));
+    // Half of one is written over, from either side.
+    is("世b\x1b[1Gx", ["x b", "", ""], (1, 0));
+    is("世b\x1b[2Gx", [" xb", "", ""], (2, 0));
+    is("a世界\x1b[3G国", ["a 国", "", ""], (4, 0));
+    // Taking out, putting in and clearing in the middle of one.
+    is("世bcd\x1b[2G\x1b[P", [" bcd", "", ""], (1, 0));
+    is("世bcd\x1b[2G\x1b[@", ["   bc", "", ""], (1, 0));
+    is("abc世\x1b[1G\x1b[@", [" abc", "", ""], (0, 0));
+    is("世bcd\x1b[2G\x1b[K", ["", "", ""], (1, 0));
+    is("世bcd\x1b[1G\x1b[X", ["  bcd", "", ""], (0, 0));
+    is("世bcd\x1b[1G\x1b[1K", ["  bcd", "", ""], (0, 0));
+    // Marks that belong to the letter before take no room, not even at the edge.
+    is("e\u{301}a\u{200d}b", ["eab", "", ""], (3, 0));
+    is("abcde\u{301}f", ["abcde", "f", ""], (1, 1));
+    // A narrower window.
+    let mut t = after("abc世".as_bytes()); t.resize(4, 3); assert_eq!(lines(&t), ["abc", "", ""]);
+    let mut t = term::Term::new(1, 2); t.write("世世".as_bytes()); assert_eq!(t.cells.len(), 2);
+}
+
+#[test]
+fn bytes_that_are_not_text_show_the_box() {
+    for (b, want) in [(&b"a\xffb"[..], "a\u{fffd}b"), (b"a\xe4\xb8b", "a\u{fffd}b"), (b"\xc3\xc3\xa9", "\u{fffd}é"), (b"\xed\xa0\x80", "\u{fffd}"), (b"\xf7\xbf\xbf\xbf.", "\u{fffd}."), (b"\x80", "\u{fffd}"), (b"\xe4\n?", "\u{fffd}")] {
+        assert_eq!(lines(&after(b))[0], want, "{b:x?}");
+    }
+}
+
+#[test]
+fn a_terminal_never_keeps_half_a_letter() {
+    let mut x = 0x2545F4914F6CDD1D;
+    let bits = ["a", "é", "世", "界", "\u{301}", "ｗ", "\r", "\n", "\t", "\x08", "\x1b[P", "\x1b[2P", "\x1b[@", "\x1b[3@", "\x1b[X", "\x1b[2X", "\x1b[K", "\x1b[1K", "\x1b[J", "\x1b[1J", "\x1b[2C", "\x1b[D", "\x1b[A", "\x1b[2;3H", "\x1b[L", "\x1b[M", "\x1bM", "\x1b[?1049h", "\x1b[?1049l", "\x1b[2;3r", "\x1b7", "\x1b8", "\u{0}", "\x1b[7m"];
+    for _ in 0..3000 {
+        let mut t = term::Term::new(1 + chance(&mut x) % 9, 1 + chance(&mut x) % 4);
+        for _ in 0..60 {
+            if chance(&mut x) % 15 == 0 { t.resize(1 + chance(&mut x) % 9, 1 + chance(&mut x) % 4); }
+            t.write(bits[chance(&mut x) % bits.len()].as_bytes());
+            for r in t.cells.chunks(t.cols) { for (i, k) in r.iter().enumerate() {
+                assert_eq!(cells(k.c) == 2, r.get(i + 1).is_some_and(|k| k.half), "{:?}", lines(&t));
+                assert!(!k.half || i > 0 && cells(r[i - 1].c) == 2 && k.c == ' ');
+            } }
+            assert!(t.x < t.cols && t.y < t.rows);
+        }
+    }
+}
+
+/// The shell reckons where its cursor is with `walk`. It has to agree with what the terminal does.
+#[test]
+fn the_shell_reckons_as_the_terminal_does() {
+    let mut x = 0x2545F4914F6CDD1D;
+    for _ in 0..5000 {
+        let w = 2 + chance(&mut x) % 9;
+        let s: String = (0..chance(&mut x) % 40).map(|_| ['a', 'é', '世', '\u{301}'][chance(&mut x) % 4]).collect();
+        let mut t = term::Term::new(w, 60);
+        t.write(s.as_bytes());
+        let (r, c) = walk((0, 0), s.chars(), w);
+        assert_eq!((t.y, t.x), (r, c.min(w - 1)), "{s:?} in {w}");
+    }
+    for (b, want) in [(&b""[..], (0, 0)), (b"a", (1, 1)), ("a世".as_bytes(), (2, 3)), ("e\u{301}".as_bytes(), (0, 2)), (b"a\xff", (1, 1)), (b"\x80\x80\x80\x80\x80\x80", (1, 1)), (b"a\xe4\xb8", (1, 2))] { assert_eq!(last(b), want, "{b:x?}"); }
+}
+
+#[test]
+fn letters_are_drawn_once_and_without_memory_too() {
+    let _one = arch::ONE.lock();
+    let show = |c: char| { let mut g = gfx::Canvas::new(40, 20); let a = g.glyph(&gfx::UI, 3, 0, c, 0xFFFFFF); (a, g.px) };
+    arch::TIGHT.set(true);
+    let without: Vec<_> = "éЖ世\u{e000}—".chars().map(show).collect();
+    arch::TIGHT.set(false);
+    for _ in 0..2 { assert!(without == "éЖ世\u{e000}—".chars().map(show).collect::<Vec<_>>()); }
+    assert!(show('\u{e000}') == show('\u{e001}') && show('\u{e000}') != show('?'));
+    // On the kernel's screen a letter has the same place whatever drew it.
+    let mut g = gfx::Canvas::new(200, 20);
+    assert_eq!(g.text(&gfx::UI, 0, 0, "Żółć", 0), gfx::UI.width("Żółć"));
+}
+
+#[test]
+fn a_wide_letter_is_drawn_whole_on_any_ground() {
+    let _one = arch::ONE.lock();
+    let show = |s: &str| { let mut t = after(s.as_bytes()); t.cursor = false; let mut g = gfx::Canvas::new(60, 60); t.draw(&mut g, 0, true); g.px };
+    // The box around a letter AXIOM doesn't have reaches into the second cell, on a coloured ground too.
+    let (plain, red) = (show("世"), show("\x1b[41m世"));
+    let right = |px: &[u32], ground: u32| (0..18).any(|y| (15..24).any(|x| px[(y + 4) * 60 + x] != ground));
+    assert!(right(&plain, term::BG) && right(&red, 0xF2667A));
+    // The cursor covers both cells.
+    let mut t = after("世\r".as_bytes());
+    let mut g = gfx::Canvas::new(60, 60);
+    t.draw(&mut g, 0, true);
+    assert_eq!([g.px[4 * 60 + 7], g.px[4 * 60 + 23]], [0x7FA6FF; 2]);
+    // History from before the window was narrower may end in half a letter.
+    t.write("\n\n\nabc世\n\n\n\n".as_bytes());
+    t.resize(4, 3);
+    for scroll in 0..9 { t.draw(&mut g, scroll, true); }
+}
+
+/// Programs count cells with the C library's table. This computer's is as good as any.
+#[test]
+fn cells_are_counted_as_programs_count_them() {
+    unsafe extern "C" { fn setlocale(c: i32, l: *const std::ffi::c_char) -> *const std::ffi::c_char; fn wcwidth(c: i32) -> i32; }
+    if unsafe { setlocale(0, c"C.UTF-8".as_ptr()) }.is_null() { return; }
+    let mut other: Vec<(u32, usize, i32)> = Vec::new();
+    for c in (0xA0..0x40000).filter_map(char::from_u32) { let w = unsafe { wcwidth(c as i32) }; if w >= 0 && w as usize != cells(c)
+        // Changed in Unicode 16 and 17. This computer's library may be older.
+        && !matches!(c, '\u{2630}'..='\u{2637}' | '\u{268a}'..='\u{268f}' | '\u{1171e}' | '\u{1d300}'..='\u{1d376}') { other.push((c as u32, cells(c), w)); } }
+    let show: Vec<String> = other.iter().take(60).map(|o| format!("{:x}:{}/{}", o.0, o.1, o.2)).collect();
+    assert!(other.is_empty(), "{} differ: {show:?}", other.len());
 }

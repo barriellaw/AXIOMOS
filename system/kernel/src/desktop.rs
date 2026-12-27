@@ -809,7 +809,7 @@ pub fn tick() {
         let ended = code & 127 == 9 && p.story.borrow().is_empty();
         if code != 0 && !ended && let Screen::Window(t) = &tty.screen {
             let t = t.borrow();
-            let said: Vec<String> = t.cells.chunks(t.cols).map(|r| r.iter().map(|c| c.c).collect::<String>().trim_end().to_string()).filter(|l| !l.is_empty()).collect();
+            let said: Vec<String> = t.cells.chunks(t.cols).map(|r| r.iter().filter(|c| !c.half).map(|c| c.c).collect::<String>().trim_end().to_string()).filter(|l| !l.is_empty()).collect();
             let story = p.story.borrow();
             message(&format!("{} stopped", p.name()), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
         }
@@ -823,6 +823,12 @@ pub fn panic_screen(why: &str) {
     g.text(&BIG, 60, 60, "AXIOM had to stop", 0xFFFFFF);
     g.text(&UI, 62, 130, "Something went wrong inside the system itself. Restart to carry on.", 0xD9C9E0);
     let mut y = 170;
-    for l in why.split('\n') { let mut s = l; while !s.is_empty() { let n = s.len().min(110); g.text(&MONO, 62, y, &s[..n], 0xA895B5); s = &s[n..]; y += 20; } }
+    for l in why.split('\n') { let mut s = l; while !s.is_empty() {
+        let n = s.char_indices().nth(110).map_or(s.len(), |c| c.0);
+        // Only what is ready made: nothing may ask for memory here.
+        for (i, c) in s[..n].chars().enumerate() { g.glyph(&MONO, 62 + i as i32 * 9, y, if c.is_ascii() { c } else { '?' }, 0xA895B5); }
+        s = &s[n..];
+        y += 20;
+    } }
     for y in 0..d.h as usize { unsafe { core::ptr::copy_nonoverlapping(d.back.px[y * d.w as usize..].as_ptr(), d.fb.add(y * d.stride), d.w as usize) } }
 }

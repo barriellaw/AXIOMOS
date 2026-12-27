@@ -1,5 +1,10 @@
 //! Shared by AXIOM's programs: talking to the kernel directly, and the console's modes.
+extern crate alloc;
 use std::arch::asm;
+
+#[path = "../../font/draw.rs"]
+pub mod draw;
+pub mod text;
 
 pub fn syscall(n: u64, a: [u64; 6]) -> i64 {
     let r;

@@ -1,7 +1,7 @@
 //! AXIOM's command line. Starts Linux, Windows and DOS programs alike, joins them with
 //! pipes, and says why when something can't run.
 use std::{env, fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
-use userland::*;
+use userland::{draw::{cells, walk}, *};
 
 unsafe extern "C" { fn signal(n: i32, h: extern "C" fn(i32)) -> usize; }
 extern "C" fn ignore(_: i32) {}
@@ -203,7 +203,7 @@ trait CloneFd { fn try_clone_fd(&self) -> Stdio; }
 impl CloneFd for io::StdoutLock<'_> { fn try_clone_fd(&self) -> Stdio { use std::os::fd::AsFd; self.as_fd().try_clone_to_owned().map(Stdio::from).unwrap_or_else(|_| Stdio::inherit()) } }
 
 /// Reads a line with editing, history and Tab completion. `None` at end of input.
-fn edit(prompt: &str, shown: usize, history: &[String]) -> Option<String> {
+fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
     let old = raw_console(false);
     let (mut l, mut x, mut h) = (Vec::<char>::new(), 0usize, history.len());
     let mut out = io::stdout();
@@ -216,18 +216,20 @@ fn edit(prompt: &str, shown: usize, history: &[String]) -> Option<String> {
         let mut t = String::new();
         if rows > 0 { t += &format!("\x1b[{rows}A"); }
         t += &format!("\r\x1b[J{prompt}{s}");
-        let (end, cur) = (shown + l.len(), shown + x);
-        if end % w == 0 { t += "\r\n"; }
-        if end / w > cur / w { t += &format!("\x1b[{}A", end / w - cur / w); }
+        // Where the letter after these goes. A wide one doesn't fit into the last cell of a row.
+        let goes = |n: usize| { let (r, c) = walk((0, 0), shown.chars().chain(l[..n].iter().copied()), w); if c + l.get(n).map_or(1, |c| cells(*c)) > w { (r + 1, 0) } else { (r, c) } };
+        let (end, cur) = (goes(l.len()), goes(x));
+        if end.1 == 0 && end.0 > 0 { t += "\r\n"; }
+        if end.0 > cur.0 { t += &format!("\x1b[{}A", end.0 - cur.0); }
         t += "\r";
-        if cur % w > 0 { t += &format!("\x1b[{}C", cur % w); }
-        rows = cur / w;
+        if cur.1 > 0 { t += &format!("\x1b[{}C", cur.1); }
+        rows = cur.0;
         let _ = out.write_all(t.as_bytes());
         let _ = out.flush();
         let Some(b) = byte() else { break None };
         let go = |to: usize, h: &mut usize, l: &mut Vec<char>, x: &mut usize| { *h = to; *l = history.get(to).map(|s| s.chars().collect()).unwrap_or_default(); *x = l.len(); };
         match b {
-            b'\r' | b'\n' => { if end / w > cur / w { let _ = write!(out, "\x1b[{}B", end / w - cur / w); } println!(); break Some(l.iter().collect()); }
+            b'\r' | b'\n' => { if end.0 > cur.0 { let _ = write!(out, "\x1b[{}B", end.0 - cur.0); } println!(); break Some(l.iter().collect()); }
             3 => { println!("^C"); break Some(String::new()); }
             4 if l.is_empty() => { println!(); break None; }
             1 => x = 0, 5 => x = l.len(), 21 => { l.drain(..x); x = 0; } 11 => l.truncate(x),
@@ -277,7 +279,7 @@ fn main() {
     let mut history: Vec<String> = Vec::new();
     loop {
         let here = env::current_dir().unwrap_or_default().display().to_string();
-        let Some(l) = edit(&format!("\x1b[32m{here}\x1b[0m \x1b[{}m>\x1b[0m ", if last == 0 { "36" } else { "31" }), here.chars().count() + 3, &history) else { break };
+        let Some(l) = edit(&format!("\x1b[32m{here}\x1b[0m \x1b[{}m>\x1b[0m ", if last == 0 { "36" } else { "31" }), &format!("{here} > "), &history) else { break };
         if l.trim().is_empty() { continue; }
         if history.last() != Some(&l) { history.push(l.clone()); }
         run_line(&l, &mut last);

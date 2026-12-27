@@ -28,10 +28,7 @@ fn system_colour(i: i32) -> u32 { match i { 5 | 9 | 14 | 20 => 0xFFFFFF, 6 | 7 |
 /// Windows stores colours as blue-green-red; the screen wants the reverse.
 fn swap(c: u32) -> u32 { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF }
 
-static UI: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/ui.bin"));
-static BOLD: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/bold.bin"));
-fn glyph(b: bool, c: char) -> (i32, &'static [u8], i32) { let f = if b { BOLD } else { UI }; let (w, h) = (f[0] as usize, f[1] as usize); let i = if (' '..='~').contains(&c) { c as usize - 32 } else { 31 }; let o = 2 + i * (w * h + 1); (f[o] as i32, &f[o + 1..o + 1 + w * h], w as i32) }
-fn text_width(b: bool, s: &str) -> i32 { s.chars().map(|c| glyph(b, c).0).sum() }
+use userland::text::{letter, width as text_width};
 const LINE: i32 = 20;
 
 /// Somewhere to draw: a window's picture or a bitmap, with an offset and limits.
@@ -41,7 +38,7 @@ impl Area<'_> {
     fn get(&self, x: i32, y: i32) -> u32 { if x >= 0 && y >= 0 && x < self.w && y < self.h { self.px.get(((y + self.oy) * self.stride + x + self.ox) as usize).copied().unwrap_or(0) } else { 0 } }
     fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32) { for y in y0.max(0)..y1.min(self.h) { for x in x0.max(0)..x1.min(self.w) { self.dot(x, y, c); } } }
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32, w: i32) { let n = (x1 - x0).abs().max((y1 - y0).abs()); let r = (w.max(1) - 1) / 2; for i in 0..n.max(1) { let (x, y) = (x0 + (x1 - x0) * i / n.max(1), y0 + (y1 - y0) * i / n.max(1)); if w <= 1 { self.dot(x, y, c) } else { self.fill(x - r, y - r, x - r + w, y - r + w, c) } } }
-    fn text(&mut self, bold: bool, mut x: i32, y: i32, s: &str, c: u32) { for ch in s.chars() { let (adv, g, w) = glyph(bold, ch); for (i, a) in g.iter().enumerate() { if *a > 0 { let (px, py) = (x + i as i32 % w, y + i as i32 / w); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } } x += adv; } }
+    fn text(&mut self, bold: bool, mut x: i32, y: i32, s: &str, c: u32) { for ch in s.chars() { let l = letter(bold, ch); let w = l.w; for (i, a) in l.dots.iter().enumerate() { if *a > 0 { let (px, py) = (x + i as i32 % w, y + i as i32 / w); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } } x += l.advance; } }
 }
 fn draw<T>(s: &mut State, dc: H, f: impl FnOnce(&mut Area, &Dc, &dyn Fn(H) -> Tool) -> T) -> Option<T> {
     let d = s.dcs.get(&dc)?.clone();
@@ -179,7 +176,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
             let (x, y) = (l as i16 as i32 - 6, ((l >> 16) as i16 as i32 - 3).max(0) / LINE);
             let y = (y as usize + c.row).min(c.text.matches('\n').count());
             let mut run = 0;
-            let n = c.text.split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = glyph(false, *k).0; run += a; run - a / 2 <= x }).count();
+            let n = c.text.split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = letter(false, *k).advance; run += a; run - a / 2 <= x }).count();
             c.caret = index(&c.text, n, y);
             c.dirty = true;
             let old = std::mem::replace(&mut s.focus, h);

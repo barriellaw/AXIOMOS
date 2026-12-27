@@ -2,7 +2,7 @@
 //! has one, and so does the serial line used for testing.
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, task, term::Term};
+use crate::{arch::{self, Global}, draw, task, term::Term};
 
 pub const ICRNL: u32 = 0x100;
 const ONLCR: u32 = 4;
@@ -35,6 +35,8 @@ impl Tty {
             for (i, l) in b.split(|c| *c == b'\n').enumerate() { if i > 0 { self.out(b"\r\n"); } if !l.is_empty() { self.out(l); } }
         } else { self.out(b); }
     }
+    /// Clears the letter before the cursor, which takes this many cells.
+    fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b); } } }
     pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.eof.get() || self.closed.get() }
     pub fn pending(&self) -> usize { self.ready.borrow().len() }
     pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); }
@@ -71,13 +73,17 @@ impl Tty {
             }
             let mut line = self.line.borrow_mut();
             if k == cc[2] || k == 8 {
-                let mut any = false;
-                while let Some(c) = line.pop() { any = true; if c & 0xC0 != 0x80 { break; } }
-                if any && l & ECHO != 0 { self.out(b"\x08 \x08"); }
+                let (n, bytes) = draw::last(&line);
+                let left = line.len() - bytes;
+                line.truncate(left);
+                if l & ECHO != 0 { self.rub(n); }
             } else if k == cc[3] {
-                let n = line.iter().filter(|c| *c & 0xC0 != 0x80).count();
-                line.clear();
-                if l & ECHO != 0 { for _ in 0..n { self.out(b"\x08 \x08"); } }
+                while !line.is_empty() {
+                    let (n, bytes) = draw::last(&line);
+                    let left = line.len() - bytes;
+                    line.truncate(left);
+                    if l & ECHO != 0 { self.rub(n); }
+                }
             } else if k == cc[4] {
                 if line.is_empty() { self.eof.set(true); }
                 self.ready.borrow_mut().extend(line.drain(..));

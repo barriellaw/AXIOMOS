@@ -1502,3 +1502,88 @@ fn a_strange_disk_is_left_alone() {
     assert!(fs::read(&data).unwrap() == b, "the disk was changed");
     let _ = fs::remove_file(data);
 }
+
+extern crate alloc;
+#[path = "../system/font/draw.rs"]
+#[allow(dead_code)]
+mod draw;
+/// Whether this text is somewhere on the screen, drawn as this computer draws it: every dot that is no part of a letter in
+/// one colour, or nearly, every dot that is all letter in another. Says where it ends: the first column after it, and its top.
+fn shown(p: &[u8], text: &str, f: &draw::Face) -> Option<(i32, i32)> {
+    let strokes: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin"));
+    let (mut x, mut full, mut none) = (0, Vec::new(), Vec::new());
+    for c in text.chars() {
+        let g = draw::paint(strokes, draw::place(strokes, c), f);
+        for (i, d) in g.dots.iter().enumerate() {
+            let (dx, dy) = (i as i32 % g.w, i as i32 / g.w);
+            // A letter's picture may reach into the next one's.
+            if dx < g.advance { match d { 0 => none.push((x + dx, dy)), 255 => full.push((x + dx, dy)), _ => {} } }
+        }
+        x += g.advance;
+    }
+    assert!(full.len() > 4, "nothing to look for in {text}");
+    let at = |x: i32, y: i32| { let i = ((y * 1280 + x) * 3) as usize; &p[i..i + 3] };
+    (0..800 - f.h).flat_map(|y| (0..1280 - x).map(move |x| (x, y))).find(|&(x, y)| {
+        let (ink, ground) = (at(x + full[0].0, y + full[0].1), at(x + none[0].0, y + none[0].1));
+        let near = |a: &[u8]| a.iter().zip(ground).all(|(a, b)| a.abs_diff(*b) < 12);
+        !near(ink) && full.iter().all(|d| at(x + d.0, y + d.1) == ink) && none.iter().all(|d| near(at(x + d.0, y + d.1)))
+    }).map(|(left, y)| (left + x, y))
+}
+/// Waits until all of these are on the screen.
+fn shows(d: &mut Desk, what: &str, words: &[&str], f: &draw::Face) {
+    let end = d.r.end.min(Instant::now() + Duration::from_secs(15));
+    loop {
+        let p = d.r.picture();
+        let gone: Vec<_> = words.iter().filter(|w| shown(&p, w, f).is_none()).collect();
+        if gone.is_empty() { return; }
+        if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("{what} doesn't show {gone:?}\n{}", d.log()); }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+#[test]
+fn letters_of_other_alphabets_are_shown() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("letters", 1024);
+    let text = "- Żółć Ελλάδα Привет ┌─┐ 世x \u{e000}é\n";
+    let mut d = desk_with("letters", &data, &[("/home/notes.txt", text.as_bytes()), ("/home/Źdźbło Ωμέγα Мир", b"1"), ("/axiom/a", b"cat /home/notes.txt\nbusybox ls /home\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    let words = ["Żółć", "Ελλάδα", "Привет", "┌─┐", "世x", "\u{e000}é"];
+    shows(&mut d, "Terminal", &words, &draw::MONO);
+    shows(&mut d, "The list of names", &["Źdźbło"], &draw::MONO); // This BusyBox knows no letter past U+02FF, on Linux either.
+    d.keys("alt+f4");
+    d.menu(9);
+    shows(&mut d, "Notes", &words, &draw::MONO);
+    d.keys("alt+f4");
+    d.menu(10);
+    shows(&mut d, "Files", &["Źdźbło Ωμέγα Мир"], &draw::UI);
+    d.menu(0);
+    d.off("turning off");
+    let _ = fs::remove_file(data);
+}
+/// Text in a Windows program: written by itself, in a label, in a field and as its title.
+#[test]
+fn windows_programs_show_other_alphabets() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wletters", 1024);
+    let mut d = desk_with("wletters", &data, &[("/axiom/l.exe", &fs::read(axiom_host::LETTERS).unwrap())]);
+    d.terminal("slash a x i o m slash l dot e x e");
+    // What was written second begins where the first was said to end.
+    shows(&mut d, "The window", &["Żółć Ελλάδα Привет ┌─┐ 世é!", "Größe Ωμέγα Мир"], &draw::UI);
+    shows(&mut d, "The title", &["Ĝis Αθήνα Львів"], &draw::BOLD);
+    d.keys("end");
+    shows(&mut d, "The field", &["Dvořák Ήλιος Ёж"], &draw::UI);
+    let end = Instant::now() + Duration::from_secs(5);
+    // The caret stands right after the last letter.
+    loop {
+        let p = d.r.picture();
+        let (x, y) = shown(&p, "Dvořák Ήλιος Ёж", &draw::UI).unwrap();
+        let at = |x: i32| { let i = (((y + 3) * 1280 + x) * 3) as usize; [p[i], p[i + 1], p[i + 2]] };
+        if at(x) == [0x2F, 0x6B, 0xFF] && at(x + 1) == [255; 3] { break; }
+        assert!(Instant::now() < end, "no caret at {x}, {y}: {:?}", at(x));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    d.keys("alt+f4");
+    d.menu(0);
+    d.off("turning off");
+    let _ = fs::remove_file(data);
+}

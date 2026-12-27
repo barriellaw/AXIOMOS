@@ -191,9 +191,16 @@ pub fn add_libraries(files: &mut Files) {
             if name == "libQt5Gui.so.5" && !files.contains_key(WINDOWS) && library(Path::new(WINDOWS)) && let Ok(b) = fs::read(WINDOWS) { files.insert(WINDOWS.into(), b.clone()); todo.push((WINDOWS.into(), b)); }
         }
     }
+    // What C libraries know about letters: without it, programs take text for bytes. Programs that bring their C library along
+    // look here too, and so does the kernel.
+    let places = ["/usr/lib/locale/C.utf8", "/usr/lib/locale/C.utf8/LC_MESSAGES"].map(fs::read_dir);
+    for f in places.into_iter().filter(|_| files.contains_key("/axiom/shell")).collect::<Vec<_>>().into_iter().flatten().flatten().flatten() {
+        let at = f.path().display().to_string();
+        if !files.contains_key(&at) && let Ok(b) = fs::read(f.path()) { files.insert(at, b); }
+    }
     // The library for windows looks up languages in files of its own, and complains without them.
     if files.keys().any(|k| k.contains("/libX11.so")) {
-        for f in ["locale.alias", "locale.dir", "compose.dir", "C/XLC_LOCALE"] {
+        for f in ["locale.alias", "locale.dir", "compose.dir", "C/XLC_LOCALE", "en_US.UTF-8/XLC_LOCALE"] {
             let at = format!("/usr/share/X11/locale/{f}");
             if !files.contains_key(&at) && let Ok(b) = fs::read(&at) { files.insert(at, b); }
         }

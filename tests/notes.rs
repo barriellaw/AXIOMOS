@@ -4,6 +4,9 @@ extern crate alloc;
 #[path = "../system/kernel/src/notes.rs"]
 #[allow(dead_code)]
 mod notes;
+#[path = "../system/font/draw.rs"]
+#[allow(dead_code)]
+mod draw;
 use notes::*;
 
 struct Dice(u64);
@@ -98,4 +101,13 @@ fn bytes_that_arent_text_are_shown_and_cost_more() {
         let took: usize = t.lines.iter().map(|l| l.text.capacity()).sum::<usize>() + t.lines.capacity() * size_of::<Line>();
         assert!(took as u64 <= Text::cost(&b, |n| n as u64), "{b:?}");
     }
+}
+#[test]
+fn wide_letters_take_two_columns() {
+    let mut t = Text::open("a世b\nabcd\ne\u{301}f".as_bytes());
+    assert_eq!([0, 1, 2, 3].map(|x| column(&t.lines[0].text, x)), [0, 1, 3, 4]);
+    // A click on either half is a click on the letter.
+    assert_eq!([0, 1, 2, 3, 4].map(|c| at_column(&t.lines[0].text, c)), [0, 1, 1, 2, 3]);
+    t.put(0, 3); t.go(1); assert_eq!(t.x, 3);
+    assert_eq!(column(&t.lines[2].text, 2), 1);
 }

@@ -10,6 +10,8 @@ mod desktop;
 mod dev;
 mod exec;
 mod fs;
+#[path = "../../font/draw.rs"]
+mod draw;
 mod gfx;
 mod lock;
 mod mem;

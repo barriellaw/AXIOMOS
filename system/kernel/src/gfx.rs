@@ -1,20 +1,34 @@
 //! Drawing: pixels, smooth rounded shapes and text.
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
+use crate::{arch::Global, draw::{self, Glyph}, mem};
 
-pub struct Font { data: &'static [u8], pub w: i32, pub h: i32 }
-macro_rules! font { ($n:ident, $f:literal) => { pub static $n: Font = { let d: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/", $f)); Font { data: d, w: d[0] as i32, h: d[1] as i32 } }; } }
+/// `data` holds ASCII, ready made. Every other letter is drawn from its strokes when it is first needed, and kept: one place
+/// for each letter there is. All letters that aren't there share one, so no program can make this grow.
+pub struct Font { data: &'static [u8], pub w: i32, pub h: i32, face: &'static draw::Face, kept: Global<Vec<Option<Box<Glyph>>>> }
+static STROKES: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin"));
+macro_rules! font { ($n:ident, $f:literal) => { pub static $n: Font = { let d: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/", $f)); Font { data: d, w: d[0] as i32, h: d[1] as i32, face: &draw::$n, kept: Global::new(Vec::new()) } }; } }
 font!(MONO, "mono.bin");
 font!(UI, "ui.bin");
 font!(BOLD, "bold.bin");
 font!(BIG, "big.bin");
 impl Font {
-    fn glyph(&self, c: char) -> (i32, &'static [u8]) {
-        let i = match c as u32 { v @ 32..=126 => v as usize - 32, 0xA0 => 0, 0x2018 | 0x2019 => 7, 0x201C | 0x201D => 2, 0x2013 | 0x2014 => 13, _ => 31 };
-        let n = (self.w * self.h) as usize;
-        let o = 2 + i * (n + 1);
-        (self.data[o] as i32, &self.data[o + 1..o + 1 + n])
+    /// Hands a letter over: how far to go on after it, how wide its picture is, and the picture.
+    fn with<R>(&self, c: char, f: impl FnOnce(i32, i32, &[u8]) -> R) -> R {
+        if let ' '..='~' = c {
+            let n = (self.w * self.h) as usize;
+            let o = 2 + (c as usize - 32) * (n + 1);
+            return f(self.data[o] as i32, self.w, &self.data[o + 1..o + 1 + n]);
+        }
+        let (i, kept) = (draw::place(STROKES, c), self.kept.get());
+        if let Some(Some(g)) = kept.get(i) { return f(g.advance, g.w, &g.dots); }
+        let (g, n) = (draw::paint(STROKES, i, self.face), draw::places(STROKES));
+        if mem::tight(n * 8 + g.dots.len()) { return f(g.advance, g.w, &g.dots); }
+        if kept.is_empty() { kept.resize_with(n, || None); }
+        let g = kept[i].insert(Box::new(g));
+        f(g.advance, g.w, &g.dots)
     }
-    pub fn width(&self, s: &str) -> i32 { s.chars().map(|c| self.glyph(c).0).sum() }
+    fn advance(&self, c: char) -> i32 { self.with(c, |a, _, _| a) }
+    pub fn width(&self, s: &str) -> i32 { s.chars().map(|c| self.advance(c)).sum() }
 }
 
 pub struct Canvas { pub w: i32, pub h: i32, pub px: Vec<u32> }
@@ -77,16 +91,17 @@ impl Canvas {
         x
     }
     pub fn glyph(&mut self, f: &Font, x: i32, y: i32, ch: char, c: u32) -> i32 {
-        let (adv, g) = f.glyph(ch);
-        if y + f.h > 0 && y < self.h && x + f.w > 0 && x < self.w {
-            for yy in 0..f.h { for xx in 0..f.w { let a = g[(yy * f.w + xx) as usize] as u32; if a > 0 { self.dot(x + xx, y + yy, c, a); } } }
-        }
-        adv
+        f.with(ch, |adv, w, g| {
+            if y + f.h > 0 && y < self.h && x + w > 0 && x < self.w {
+                for yy in 0..f.h { for xx in 0..w { let a = g[(yy * w + xx) as usize] as u32; if a > 0 { self.dot(x + xx, y + yy, c, a); } } }
+            }
+            adv
+        })
     }
     pub fn text_clip(&mut self, f: &Font, x: i32, y: i32, max: i32, s: &str, c: u32) {
         if f.width(s) <= max { self.text(f, x, y, s, c); return; }
         let mut x1 = x;
-        for ch in s.chars() { let a = f.glyph(ch).0; if x1 + a > x + max - f.width("...") { break; } self.glyph(f, x1, y, ch, c); x1 += a; }
+        for ch in s.chars() { let a = f.advance(ch); if x1 + a > x + max - f.width("...") { break; } self.glyph(f, x1, y, ch, c); x1 += a; }
         self.text(f, x1, y, "...", c);
     }
     pub fn centered(&mut self, f: &Font, x: i32, y: i32, w: i32, s: &str, c: u32) { self.text(f, x + (w - f.width(s)) / 2, y, s, c); }

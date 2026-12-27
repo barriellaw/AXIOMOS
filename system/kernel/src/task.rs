@@ -314,7 +314,9 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: &Rc<Tty>) -> Result<Rc
     argv.extend(args.iter().map(|a| a.as_bytes().to_vec()));
     // What programs only put aside to be faster next time isn't kept: there can be more of it than room on the save disk.
     // The last one is for GTK 3. Where XInput is there and XKEYBOARD isn't, it crashes at the first key unless it keeps to X11's own events.
-    let env = ["PATH=/bin:/usr/bin:/programs", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0", "XDG_CACHE_HOME=/var/tmp/cache", "GDK_CORE_DEVICE_EVENTS=1"].iter().map(|s| s.as_bytes().to_vec()).collect();
+    let env = ["PATH=/bin:/usr/bin:/programs", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0", "XDG_CACHE_HOME=/var/tmp/cache", "GDK_CORE_DEVICE_EVENTS=1"].iter().copied()
+        // Text is UTF-8. Only with the C library's file about letters there: without it, some programs complain.
+        .chain(crate::fs::lookup("/usr/lib/locale/C.utf8/LC_CTYPE").is_ok().then_some("LANG=C.UTF-8")).map(|s| s.as_bytes().to_vec()).collect();
     let before = CUR.get().replace(t.clone());
     let r = crate::exec::exec(path, argv, env, t.frame());
     *CUR.get() = before;

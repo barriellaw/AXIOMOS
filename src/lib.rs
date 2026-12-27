@@ -26,6 +26,8 @@ pub const HELLO_X: &str = env!("AXIOM_HELLO_X");
 pub const MONO: &str = env!("AXIOM_MONO");
 /// The Windows program that uses sockets, for the tests.
 pub const SOCKETS: &str = env!("AXIOM_SOCKETS");
+/// The Windows program that writes in several alphabets, for the tests.
+pub const LETTERS: &str = env!("AXIOM_LETTERS");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.

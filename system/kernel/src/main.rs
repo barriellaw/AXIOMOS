@@ -13,6 +13,9 @@ mod fs;
 #[path = "../../font/draw.rs"]
 mod draw;
 mod gfx;
+mod lazy;
+#[path = "../../list.rs"]
+mod list;
 mod lock;
 mod mem;
 mod net;
@@ -65,18 +68,26 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     // kernel's own view from here on, because the loader's low mapping goes away.
     let screen = mem::init(&b);
     *INFO.get() = Some(b);
-    let files = unsafe { core::slice::from_raw_parts(mem::p2v(b.files) as *const BootFile, b.file_count as usize) };
-    fs::init(b.epoch, files.iter().map(|f| unsafe {
-        let s = |p: u64, n: u64| if n == 0 { &[][..] } else { core::slice::from_raw_parts(mem::p2v(p), n as usize) };
-        (core::str::from_utf8(s(f.path, f.path_len)).unwrap_or("/lost"), s(f.data, f.len))
-    }));
+    // Whoever is waiting for a script to end wants to know at once when something stops the start.
+    *SCRIPTED.get() = setting("opt/axiom/script").is_some();
+    desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
+    dev::disks();
+    let bytes = |p: u64, n: u64| if n == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(mem::p2v(p), n as usize) } };
+    let mut count = 0;
+    let started = if b.list_len != 0 {
+        lazy::init(bytes(b.list, b.list_len)).is_some_and(|l| fs::init(b.epoch, l.inspect(|_| count += 1).map(|(p, f)| (p, fs::Data::Later(f)))).is_ok())
+    } else {
+        let files = unsafe { core::slice::from_raw_parts(mem::p2v(b.files) as *const BootFile, b.file_count as usize) };
+        count = files.len();
+        fs::init(b.epoch, files.iter().map(|f| (core::str::from_utf8(bytes(f.path, f.path_len)).unwrap_or("/lost"), fs::Data::Disk(bytes(f.data, f.len))))).is_ok()
+    };
+    if !started { cannot_start(); }
     ps2::init();
-    dev::init();
+    dev::network();
     desktop::letter();
     save::init();
     fs::name_computer();
-    log!("[axiom] kernel ready: {} files, {} MB free, screen {}x{}", files.len(), mem::usage().0 >> 20, b.width, b.height);
-    desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
+    log!("[axiom] kernel ready: {count} files, {} MB free, screen {}x{}", mem::usage().0 >> 20, b.width, b.height);
     if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }
     if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
     let mut script = None;
@@ -98,6 +109,14 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         }
         if !busy { arch::idle(); }
     }
+}
+
+/// Without its files AXIOM can't do anything.
+fn cannot_start() -> ! {
+    log!("[axiom] AXIOM could not start: the start-up disk can't be read.");
+    if *SCRIPTED.get() { power(false); }
+    desktop::stop_screen("AXIOM could not start", "The start-up disk can't be read.", "Turn the computer off and on again. If this comes back, the disk or its copy of AXIOM is damaged.");
+    arch::halt_forever()
 }
 
 /// Turns the computer off, or restarts it, through its firmware.

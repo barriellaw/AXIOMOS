@@ -52,7 +52,7 @@ reads everything, as it always did, unless all of this is true:
 3. `/axiom/files` is there, can be read, and passes the list's own check.
 4. The volume's own serial number, in its first sector, is the list's sum. Files copied to another disk lie elsewhere.
 
-It then says `Files are read when they are needed.`, or `Reading every file first.`
+It then says `Files are read when they are needed.`, or `Reading every file now.`
 
 **If the kernel then can't find that disk after all,** it can't go on. It says `AXIOM could not start: the start-up disk can't be read.` on the serial line and on the screen, and
 a scripted start turns off. For that, `desktop::init` comes before `fs::init`; it reads no files.

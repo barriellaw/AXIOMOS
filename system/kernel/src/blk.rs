@@ -100,6 +100,18 @@ pub fn read(disk: usize, sector: u64, out: &mut [u8]) -> Result<(), i32> {
     }
     Ok(())
 }
+/// The same into pages that needn't lie side by side.
+pub fn read_pages(disk: usize, sector: u64, len: usize, out: &[u64]) -> Result<(), i32> {
+    let d = check(disk, sector, len)?;
+    let (most, mut done) = (d.data.len(), 0);
+    for part in out[..len.div_ceil(4096)].chunks(most) {
+        let n = (len - done).min(part.len() * 4096);
+        d.ask(0, sector + (done / SECTOR) as u64, n)?;
+        for (to, p) in part.iter().zip(&d.data) { unsafe { core::ptr::copy_nonoverlapping(mem::p2v(*p), mem::p2v(*to), 4096) } }
+        done += n;
+    }
+    Ok(())
+}
 /// Writes whole sectors from the kernel's own memory. Only `flush` makes them last.
 pub fn write(disk: usize, sector: u64, data: &[u8]) -> Result<(), i32> {
     if DISKS.get().get(disk).is_some_and(|d| d.locked) { return Err(30); }

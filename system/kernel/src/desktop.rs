@@ -148,6 +148,8 @@ fn is_text(n: &fs::Node, old: bool) -> Result<bool, i32> {
         // A letter of several bytes may go on in the next piece.
         kept = match core::str::from_utf8(&b[..end]) { Ok(_) => 0, Err(e) => { utf8 &= e.error_len().is_none(); end - e.valid_up_to() } };
         if !utf8 { if zero || !old { return Ok(false); } kept = 0; }
+        // Notes needs all of it at once. A file can also claim to be endless without taking any room.
+        if mem::tight(n.len() as usize) { return Err(12); }
         b.copy_within(end - kept..end, 0);
     }
 }
@@ -438,6 +440,7 @@ impl Desk {
         let a = exec::identify(name, &n);
         let text = if a.family == Family::Document { is_text(&n, a.label == "Document") } else { Ok(false) };
         match a.problem {
+            _ if text == Err(12) => message(name, "There isn't enough free memory to open this. Close something and try again."),
             _ if text.is_err() => message(name, trouble(5)),
             Some(_) if text == Ok(true) => self.notes(path),
             Some(p) => message(&format!("{name} can't run yet"), &format!("{}. {p}", a.label)),
@@ -835,12 +838,14 @@ pub fn tick() {
     }
     if d.dirty { d.dirty = false; d.paint(); d.frame = arch::now_ns() + 12_000_000; }
 }
-pub fn panic_screen(why: &str) {
+pub fn panic_screen(why: &str) { stop_screen("AXIOM had to stop", "Something went wrong inside the system itself. Restart to carry on.", why) }
+/// The last thing AXIOM shows. Asks for no memory.
+pub fn stop_screen(title: &str, what: &str, why: &str) {
     let Some(d) = DESK.get().as_mut() else { return };
     let g = &mut d.back;
     g.fill(0, 0, d.w, d.h, 0x1A1020);
-    g.text(&BIG, 60, 60, "AXIOM had to stop", 0xFFFFFF);
-    g.text(&UI, 62, 130, "Something went wrong inside the system itself. Restart to carry on.", 0xD9C9E0);
+    g.text(&BIG, 60, 60, title, 0xFFFFFF);
+    g.text(&UI, 62, 130, what, 0xD9C9E0);
     let mut y = 170;
     for l in why.split('\n') { let mut s = l; while !s.is_empty() {
         let n = s.char_indices().nth(110).map_or(s.len(), |c| c.0);

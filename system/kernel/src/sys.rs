@@ -483,7 +483,7 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         if shared && prot & 2 != 0 && (ro || kept) { return Err(if ro { 13 } else { 19 }); }
         match &o.what {
             // A file from the start-up disk that is only read can stay as it is.
-            What::Node(n) if n.is_file() && shared && !(n.on_disk() && (ro || kept)) => { if !n.share() { return Err(12); } Back::Shared { node: n.clone(), off, ro: ro || kept } }
+            What::Node(n) if n.is_file() && shared && !(n.on_disk() && (ro || kept)) => { n.share()?; Back::Shared { node: n.clone(), off, ro: ro || kept } }
             What::Node(n) if n.is_file() => Back::File { node: n.clone(), off, len: n.len().saturating_sub(off).min(len) }, What::Dev(Dev::Zero) => plain(), _ => return Err(19) }
     };
     let sp = cur().space();

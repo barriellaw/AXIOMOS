@@ -1,7 +1,7 @@
 //! Memory: physical pages, the kernel's own heap, and each program's private address space.
 use alloc::{rc::Rc, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};
-use crate::{arch::{self, Global}, bootinfo::*, fs::NodeRef, task};
+use crate::{arch::{self, Global}, bootinfo::*, fs::NodeRef, lazy, task};
 
 pub const PAGE: u64 = 4096;
 const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
@@ -20,11 +20,14 @@ struct Frames { runs: [(u64, u64); 128], n: usize, list: u64, free: u64, total: 
 static FRAMES: Global<Frames> = Global::new(Frames { runs: [(0, 0); 128], n: 0, list: 0, free: 0, total: 0 });
 static KERNEL_CR3: Global<u64> = Global::new(0);
 pub fn kernel_cr3() -> u64 { *KERNEL_CR3.get() }
-/// Free and total memory, in bytes.
-pub fn usage() -> (u64, u64) { let f = FRAMES.get(); (f.free * PAGE, f.total * PAGE) }
+/// Free and total memory, in bytes. What can be read from the disk again counts as free: it goes as soon as someone needs it.
+pub fn usage() -> (u64, u64) { let kept = lazy::droppable(); let f = FRAMES.get(); ((f.free + kept) * PAGE, f.total * PAGE) }
+/// How many pages nobody uses, not even to keep files.
+pub fn free_pages() -> u64 { FRAMES.get().free }
 
 /// Returns a zeroed page.
 pub fn alloc_frame() -> Option<u64> {
+    if free_pages() < lazy::LOW { lazy::give_back(); } // before `FRAMES` is borrowed
     let f = FRAMES.get();
     let p = if f.list != 0 { let p = f.list; f.list = unsafe { *(p2v(p) as *const u64) }; p }
     else {
@@ -47,7 +50,7 @@ pub fn free_frame(p: u64) {
 /// Whether the kernel should refuse to keep `n` more bytes for a program. A failed allocation of its own would stop everything.
 pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
-pub fn alloc_user() -> Option<u64> { if FRAMES.get().free < 4096 { None } else { alloc_frame() } }
+pub fn alloc_user() -> Option<u64> { if usage().0 < 4096 * PAGE { None } else { alloc_frame() } }
 
 pub fn init(b: &BootInfo) -> *mut u32 {
     let f = FRAMES.get();

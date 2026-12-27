@@ -84,6 +84,7 @@ pub fn computer_on(net: Net, disk: &Path, data: Option<&Path>) -> io::Result<Com
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
     let how = if disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
     c.arg("-drive").arg(format!("{how},format=raw,file={}", plain(disk)));
+    if std::env::var_os("AXIOM_READ_ALL").is_some() { c.args(["-fw_cfg", "name=opt/axiom/readall,string=1"]); }
     // Without `werror` a full disk on this computer would freeze AXIOM instead of telling it.
     if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,werror=report,file={}", plain(d))); }
     Ok(c)

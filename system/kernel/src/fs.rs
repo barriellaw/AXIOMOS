@@ -1,12 +1,12 @@
-//! Files. Everything lives in memory: the start-up disk's files are used in place, and new or
+//! Files. The start-up disk's files are read when they are needed (`lazy`) or were all read by the loader, and new or
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, lock::{Locks, Owner}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
-pub enum Data { Disk(&'static [u8]), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
+pub enum Data { Disk(&'static [u8]), /** Still on the start-up disk. */ Later(Later), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** When anything about it last changed, which programs can't choose. Not on the save disk. */ pub ctime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, /** Nothing for nearly every file. */ locks: RefCell<Option<Box<Locks>>>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
@@ -92,13 +92,14 @@ impl Pages {
 }
 impl Drop for Pages { fn drop(&mut self) { for p in self.frames.values() { mem::free_frame(*p); } } }
 impl Data {
-    pub fn len(&self) -> u64 { match self { Data::Disk(d) => d.len() as u64, Data::Own(v) => v.len() as u64, Data::Shared(p) => p.len } }
-    /// Everything in one piece, which is a copy for shared files. Error 12: there isn't enough memory for one.
+    pub fn len(&self) -> u64 { match self { Data::Disk(d) => d.len() as u64, Data::Later(l) => l.len, Data::Own(v) => v.len() as u64, Data::Shared(p) => p.len } }
+    /// Everything in one piece, which is a copy for shared files and for those still on the disk. Error 12: there isn't enough memory for one.
     pub fn bytes(&self) -> Result<Cow<'_, [u8]>, i32> {
         Ok(match self {
             Data::Disk(d) => Cow::Borrowed(d),
             Data::Own(v) => Cow::Borrowed(v),
-            Data::Shared(p) if mem::tight(p.len as usize) => return Err(12),
+            Data::Shared(_) | Data::Later(_) if mem::tight(self.len() as usize) => return Err(12),
+            Data::Later(l) => { let mut v = alloc::vec![0; l.len as usize]; lazy::read(*l, 0, &mut v)?; Cow::Owned(v) }
             Data::Shared(p) => { let mut v = alloc::vec![0; p.len as usize]; p.read(0, &mut v); Cow::Owned(v) }
         })
     }
@@ -131,7 +132,7 @@ impl Node {
     pub fn read_at(&self, off: u64, out: &mut [u8]) -> Result<usize, i32> {
         let k = self.kind.borrow();
         let Kind::File(d) = &*k else { return Ok(0) };
-        let b = match d { Data::Shared(p) => return Ok(p.read(off, out)), Data::Disk(b) => b, Data::Own(v) => &v[..] };
+        let b = match d { Data::Shared(p) => return Ok(p.read(off, out)), Data::Later(l) => return lazy::read(*l, off, out), Data::Disk(b) => b, Data::Own(v) => &v[..] };
         if off >= b.len() as u64 { return Ok(0); }
         let n = out.len().min(b.len() - off as usize);
         out[..n].copy_from_slice(&b[off as usize..][..n]);
@@ -140,28 +141,40 @@ impl Node {
     fn change<T>(&self, own: impl FnOnce(&mut Vec<u8>) -> Result<T, i32>, shared: impl FnOnce(&mut Pages) -> Result<T, i32>) -> Result<T, i32> {
         let mut k = self.kind.borrow_mut();
         let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
-        if let Data::Disk(s) = d { if mem::tight(s.len()) { return Err(28); } *d = Data::Own(s.to_vec()); }
+        if matches!(d, Data::Disk(_) | Data::Later(_)) {
+            if mem::tight(d.len() as usize) { return Err(28); }
+            let own = d.bytes()?.into_owned();
+            *d = Data::Own(own);
+        }
         self.mtime.set(unix_ns());
         self.touched();
         self.ver.set(self.ver.get() + 1);
         changed();
-        match d { Data::Own(v) => own(v), Data::Shared(p) => shared(p), Data::Disk(_) => Err(5) }
+        match d { Data::Own(v) => own(v), Data::Shared(p) => shared(p), Data::Disk(_) | Data::Later(_) => Err(5) }
     }
     /// Turns the file into pages that programs can share. That isn't a change to what is in it.
-    pub fn share(&self) -> bool {
+    pub fn share(&self) -> Result<(), i32> {
         let mut k = self.kind.borrow_mut();
-        let Kind::File(d) = &mut *k else { return false };
-        let b = match d { Data::Shared(_) => return true, Data::Disk(b) => b, Data::Own(v) => &v[..] };
+        let Kind::File(d) = &mut *k else { return Err(22) };
+        if mem::tight(d.len() as usize) && !matches!(d, Data::Shared(_)) { return Err(12); }
         let mut p = Pages::default();
-        if mem::tight(b.len()) || p.write(0, b) != Ok(b.len()) { return false; }
+        match d {
+            Data::Shared(_) => return Ok(()),
+            Data::Disk(b) => if p.write(0, b) != Ok(b.len()) { return Err(12); },
+            Data::Own(v) => if p.write(0, v) != Ok(v.len()) { return Err(12); },
+            Data::Later(l) => {
+                for n in 0..l.len.div_ceil(4096) { let f = p.page(n).ok_or(12)?; lazy::read(*l, n * 4096, unsafe { core::slice::from_raw_parts_mut(mem::p2v(f), 4096) })?; }
+                p.len = l.len;
+            }
+        }
         *d = Data::Shared(p);
-        true
+        Ok(())
     }
     /// The page with this number of a shared file. None: it is after the file's end. `Some(None)`: no memory.
     pub fn page(&self, n: u64) -> Option<Option<u64>> {
         match &mut *self.kind.borrow_mut() { Kind::File(Data::Shared(p)) if n < p.len.div_ceil(4096) => Some(p.page(n)), _ => None }
     }
-    pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_))) }
+    pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_) | Data::Later(_))) }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
         let end = (off as usize).checked_add(data.len()).ok_or(27)?;
         self.change(|v| {
@@ -187,6 +200,8 @@ impl Node {
     pub fn set_time(&self, ns: u64) { self.mtime.set(ns); self.touched(); changed(); }
     fn touched(&self) { self.ctime.set(unix_ns()); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
+        // Nothing of the old contents is needed, and there may be more of them than memory.
+        if n == 0 && self.on_disk() { return self.replace(Vec::new()); }
         self.change(|v| {
             if n > v.len() as u64 { return grow(v, n as usize); }
             v.truncate(n as usize);
@@ -309,12 +324,13 @@ pub fn mkdirs(path: &str) -> NodeRef {
 }
 pub fn put(path: &str, data: Vec<u8>) { mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Own(data)), 0o644)); }
 
-pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8])>) {
+/// Error: the start-up disk doesn't give what it should.
+pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Result<(), i32> {
     *EPOCH.get() = epoch;
     *ROOT.get() = Some(Node::dir());
     for d in ["/dev/shm", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root"] { mkdirs(d); }
     for (path, data) in files {
-        mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Disk(data)), 0o755));
+        mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(data), 0o755));
     }
     for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty)] {
         mkdirs("/dev").insert(n, Node::new(Kind::Dev(d), 0o666));
@@ -331,13 +347,14 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, &'static [u8]
     put("/etc/services", b"ftp 21/tcp\nssh 22/tcp\ntelnet 23/tcp\nsmtp 25/tcp\ndomain 53/tcp\ndomain 53/udp\ntftp 69/udp\nhttp 80/tcp www\npop3 110/tcp\nntp 123/udp\nimap2 143/tcp\nhttps 443/tcp\nimaps 993/tcp\nirc 6667/tcp\n".to_vec());
     put("/etc/os-release", b"NAME=\"AXIOM OS\"\nID=axiom\nVERSION_ID=0.1\nPRETTY_NAME=\"AXIOM OS 0.1\"\n".to_vec());
     // One line per link: where it is, a space, what it points at.
-    let links = lookup("/axiom/links").and_then(|n| n.read(|b| b.to_vec())).unwrap_or_default();
+    let links = lookup("/axiom/links")?.read(|b| b.to_vec())?;
     for l in String::from_utf8_lossy(&links).lines() {
         if let Some((at, to)) = l.split_once(' ') {
             let d = mkdirs(split(at).0);
             if d.get(split(at).1).is_none() { d.insert(split(at).1, Node::new(Kind::Link(to.into()), 0o777)); }
         }
     }
+    Ok(())
 }
 
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file

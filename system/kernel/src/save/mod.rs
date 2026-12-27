@@ -22,6 +22,7 @@ static TELL: Global<Option<(&str, &str)>> = Global::new(None);
 const NONE: (&str, &str) = ("Files won't be kept", "AXIOM was started without a save disk, so new and changed files will be lost when it is turned off.");
 const FULL: (&str, &str) = ("The save disk is full", "There is no room left to keep new changes. Delete files you don't need; until then, new changes will be lost when AXIOM is turned off.");
 const FAILED: (&str, &str) = ("Saving stopped working", "The save disk gave an error. Changes from now on will be lost when AXIOM is turned off.");
+const LEFT: (&str, &str) = ("A file couldn't be saved", "A changed file couldn't be read, or there isn't enough memory for it, so its change will be lost when AXIOM is turned off. Everything else is saved.");
 const PARTLY: (&str, &str) = ("Some files weren't brought back", "The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new changes will be gone when AXIOM is turned off.");
 
 /// `/axiom` is left out so that a damaged system file is whole again at the next start.
@@ -137,7 +138,7 @@ impl Save {
         if let Some(e) = self.stopped { return Err(e); }
         (self.done, self.first) = (fs::changes(), 0);
         let all = walk();
-        let now = tree(&all);
+        let mut now = tree(&all);
         let new = |was: &Tree| -> Vec<&(String, NodeRef)> { all.iter().filter(|(p, n)| was.get(p) != Some(&state(n))).collect() };
         let (mut old, mut fresh) = (gone(&self.last, &now), new(&self.last));
         // Nothing is waiting to be saved, so the next time the disk is full is news again.
@@ -153,10 +154,14 @@ impl Save {
             }
         }
         let disk = self.disk;
+        let mut left = Vec::new();
         let written = (|| -> Result<Log, i32> {
             let mut w = Writer::new(log, |at, b: &[u8]| blk::write(disk, at, b));
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
+                // A start-up file with a new mode is saved whole. What is wrong with it must not keep the others from being saved.
+                let whole = match &*n.kind.borrow() { Kind::File(d @ Data::Later(_)) => match d.bytes() { Ok(b) => Some(b.into_owned()), Err(_) => { left.push(p.clone()); continue; } }, _ => None };
+                if let Some(b) = whole { w.add(FILE, n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes(), &b)?; continue; }
                 let (mode, time, p) = (n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes());
                 match &*n.kind.borrow() { Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?, Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes()?)?, Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?, _ => w.add(FOLDER, mode, time, p, &[])? }
             }
@@ -166,7 +171,15 @@ impl Save {
             Ok(end)
         })();
         match written {
-            Ok(end) => { if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full, self.told) = (end, now, false, false); Ok(()) }
+            Ok(end) => {
+                // On the save disk they are still as they were.
+                let was = if compact { &self.base } else { &self.last };
+                for p in &left { match was.get(p) { Some(s) => { now.insert(p.clone(), *s); } None => { now.remove(p); } } }
+                if compact { log!("[axiom] save disk: made compact, {} KB used", end.at / 2); } (self.log, self.last, self.full, self.told) = (end, now, false, self.told && !left.is_empty());
+                if left.is_empty() { return Ok(()); }
+                if !self.told { self.tell(LEFT); }
+                Err(5)
+            }
             Err(_) => { self.stop(5, FAILED); Err(5) }
         }
     }

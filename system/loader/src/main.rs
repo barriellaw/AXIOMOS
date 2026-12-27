@@ -1,5 +1,6 @@
-//! AXIOM's boot loader: started by the computer's UEFI firmware, it reads every file on
-//! the start-up disk into memory, builds the first page tables and jumps to the kernel.
+//! AXIOM's boot loader: started by the computer's UEFI firmware, it finds the
+//! kernel and the list of files on the start-up disk, or reads every file into memory when the
+//! kernel couldn't read them later, builds the first page tables and jumps to the kernel.
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -9,6 +10,8 @@ use core::{alloc::{GlobalAlloc, Layout}, arch::asm, ptr::null_mut};
 #[path = "../../bootinfo.rs"]
 mod bootinfo;
 use bootinfo::*;
+#[path = "../../list.rs"]
+mod list;
 
 static mut ST: usize = 0;
 unsafe fn at<T: Copy>(base: usize, off: usize) -> T { unsafe { *((base + off) as *const T) } }
@@ -61,10 +64,88 @@ const LOADED_IMAGE: Guid = [0xa1,0x31,0x1b,0x5b,0x62,0x95,0xd2,0x11,0x8e,0x3f,0,
 const FILE_SYSTEM: Guid = [0x22,0x5b,0x4e,0x96,0x59,0x64,0xd2,0x11,0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b];
 const GRAPHICS: Guid = [0xde,0xa9,0x42,0x90,0xdc,0x23,0x38,0x4a,0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a];
 
-fn protocol(handle: usize, guid: &Guid) -> usize {
+const DEVICE_PATH: Guid = [0x91,0x6e,0x57,0x09,0x3f,0x6d,0xd2,0x11,0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b];
+const PCI_IO: Guid = [0x00,0xb2,0xf5,0x4c,0xb8,0x68,0xa5,0x4c,0x9e,0xec,0xb2,0x3e,0x3f,0x50,0x02,0x9a];
+const BLOCK_IO: Guid = [0x21,0x5b,0x4e,0x96,0x59,0x64,0xd2,0x11,0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b];
+
+fn offers(handle: usize, guid: &Guid) -> Option<usize> {
     let mut p = 0;
-    if efi!(bs(), 152, (usize, *const Guid, *mut usize), handle, guid, &mut p) != 0 { die("the start-up disk could not be opened"); }
-    p
+    (efi!(bs(), 152, (usize, *const Guid, *mut usize), handle, guid, &mut p) == 0 && p != 0).then_some(p)
+}
+fn protocol(handle: usize, guid: &Guid) -> usize { offers(handle, guid).unwrap_or_else(|| die("the start-up disk could not be opened")) }
+
+/// Whether the person outside a virtual computer asked for every file to be read first. The kernel's `setting` explains the ports.
+fn read_all_asked() -> bool {
+    let sel = |n: u16| unsafe { asm!("out dx, ax", in("dx") 0x510u16, in("ax") n) };
+    let rd = || { let b: u8; unsafe { asm!("in al, dx", in("dx") 0x511u16, out("al") b) }; b };
+    sel(0);
+    if [rd(), rd(), rd(), rd()] != *b"QEMU" { return false; }
+    sel(0x19);
+    let n = u32::from_be_bytes([rd(), rd(), rd(), rd()]);
+    (0..n.min(512)).any(|_| { let e: [u8; 64] = core::array::from_fn(|_| rd()); e[8..].starts_with(b"opt/axiom/readall\0") })
+}
+/// Whether the kernel will be able to read the disk that this volume is on: a virtio disk of the new kind that the kernel's
+/// search of the PCI bus finds, with nothing but an ordinary partition in between.
+fn kernel_can_read(volume: usize) -> Option<()> {
+    let (mut path, mut bus) = (offers(volume, &DEVICE_PATH)?, 0usize);
+    if efi!(bs(), 184, (*const Guid, *mut usize, *mut usize), &PCI_IO, &mut path, &mut bus) != 0 { return None; }
+    // What is left of the path: a partition of a disk with the old kind of partition table, and the end.
+    let node = unsafe { core::slice::from_raw_parts(path as *const u8, 46) };
+    if node[..4] != [4, 1, 42, 0] || !(1..=4).contains(&node[4]) || node[40] != 1 || node[42] != 0x7F { return None; }
+    let io = offers(bus, &PCI_IO)?;
+    let read = |at: usize| { let mut v = 0u32; (efi!(io, 48, (usize, u32, u32, usize, *mut u32), io, 2, at as u32 & 0xFC, 1, &mut v) == 0).then_some(v >> (at % 4 * 8)) };
+    let (mut segment, mut b, mut d, mut f) = (1usize, 0usize, 0usize, 0usize);
+    if efi!(io, 112, (usize, *mut usize, *mut usize, *mut usize, *mut usize), io, &mut segment, &mut b, &mut d, &mut f) != 0 || segment != 0 { return None; }
+    if !matches!(read(0)?, 0x1001_1AF4 | 0x1042_1AF4) || read(6)? & 16 == 0 { return None; }
+    let (mut at, mut kinds) = (read(0x34)? as usize & 0xFC, 0);
+    for _ in 0..48 {
+        if !(0x40..=0xEC).contains(&at) { break; }
+        let head = read(at)?;
+        let (kind, window) = (head >> 24, read(at + 4)? as usize & 0xFF);
+        // These registers have to be in memory; the kernel doesn't look for them behind ports.
+        if head as u8 == 9 && matches!(kind, 1 | 2) && window < 6 && read(16 + window * 4)? & 1 == 0 { kinds |= kind; }
+        at = (head >> 8) as usize & 0xFC;
+    }
+    (kinds == 3).then_some(())
+}
+fn open(dir: usize, path: &str) -> Option<usize> {
+    let (mut h, name) = (0usize, path.replace('/', "\\").encode_utf16().chain([0]).collect::<Vec<u16>>());
+    (efi!(dir, 8, (usize, *mut usize, *const u16, u64, u64), dir, &mut h, name.as_ptr(), 1, 0) == 0).then_some(h)
+}
+/// A file's bytes in pages of their own. None: it isn't there, or can't be read.
+fn load(root: usize, path: &str) -> Option<&'static [u8]> {
+    const INFO: Guid = [0x92,0x6e,0x57,0x09,0x3f,0x6d,0xd2,0x11,0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b];
+    let h = open(root, path)?;
+    let (mut info, mut n) = ([0u64; 128], 1024usize);
+    let size = if efi!(h, 64, (usize, *const Guid, *mut usize, *mut u64), h, &INFO, &mut n, info.as_mut_ptr()) == 0 { info[1] as usize } else { 0 };
+    let data = if size == 0 { None } else { fill(h, size) };
+    efi!(h, 16, (usize), h);
+    data.map(|d| unsafe { core::slice::from_raw_parts(d as *const u8, size) })
+}
+fn fill(h: usize, size: usize) -> Option<u64> {
+    let data = pages(size.div_ceil(4096));
+    let mut got = 0;
+    while got < size {
+        let mut n = (size - got).min(4 << 20);
+        if efi!(h, 32, (usize, *mut usize, u64), h, &mut n, data + got as u64) != 0 || n == 0 { return None; }
+        got += n;
+    }
+    Some(data)
+}
+/// The list of files, if the kernel can read them by itself. Any doubt means reading them all now: once the kernel runs, there
+/// is no way back.
+fn files_for_later(volume: usize, root: usize) -> Option<&'static [u8]> {
+    if read_all_asked() { return None; }
+    kernel_can_read(volume)?;
+    let l = load(root, list::PATH)?;
+    // The volume's own number says whether this list was made for it. Files copied to another disk lie elsewhere.
+    let io = offers(volume, &BLOCK_IO)?;
+    let media: usize = unsafe { at(io, 8) };
+    let (id, block, last): (u32, u32, u64) = unsafe { (at(media, 0), at(media, 12), at(media, 24)) };
+    let first = pages(1);
+    if block != 512 || efi!(io, 24, (usize, u32, u64, usize, u64), io, id, 0, 512, first) != 0 { return None; }
+    let (sectors, number): (u32, u32) = unsafe { (at(first as usize, 32), (first as *const u8).add(67).cast::<u32>().read_unaligned()) };
+    list::parse(l, (sectors as u64).min(last.saturating_add(1))).filter(|p| p.sum == number).map(|_| l)
 }
 
 fn read_dir(dir: usize, path: &str, out: &mut Vec<BootFile>) {
@@ -78,7 +159,7 @@ fn read_dir(dir: usize, path: &str, out: &mut Vec<BootFile>) {
         let name16 = unsafe { core::slice::from_raw_parts((base + 80) as *const u16, (n - 80) / 2) };
         let name16 = &name16[..name16.iter().position(|c| *c == 0).unwrap_or(name16.len())];
         let name = String::from_utf16_lossy(name16);
-        if name == "." || name == ".." || (path.is_empty() && (name.eq_ignore_ascii_case("EFI") || name == "NvVars")) { continue; }
+        if name == "." || name == ".." || path == "/axiom" && name == "files" || (path.is_empty() && (name.eq_ignore_ascii_case("EFI") || name == "NvVars")) { continue; }
         let mut z = Vec::from(name16);
         z.push(0);
         let mut h = 0usize;
@@ -86,13 +167,7 @@ fn read_dir(dir: usize, path: &str, out: &mut Vec<BootFile>) {
         let full = alloc::format!("{path}/{name}");
         if attr & 0x10 != 0 { read_dir(h, &full, out); }
         else {
-            let data = if size == 0 { 0 } else { pages((size as usize).div_ceil(4096)) };
-            let mut got = 0;
-            while got < size as usize {
-                let mut n = (size as usize - got).min(4 << 20);
-                if efi!(h, 32, (usize, *mut usize, u64), h, &mut n, data + got as u64) != 0 || n == 0 { die(&full); }
-                got += n;
-            }
+            let data = if size == 0 { 0 } else { fill(h, size as usize).unwrap_or_else(|| die(&full)) };
             let p = full.leak();
             out.push(BootFile { path: p.as_ptr() as u64, path_len: p.len() as u64, data, len: size });
         }
@@ -158,9 +233,10 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     let mut root = 0usize;
     if efi!(fs, 8, (usize, *mut usize), fs, &mut root) != 0 { die("the start-up disk could not be read"); }
     let mut files = Vec::new();
-    read_dir(root, "", &mut files);
-    let Some(k) = files.iter().find(|f| unsafe {
-        core::slice::from_raw_parts(f.path as *const u8, f.path_len as usize) } == b"/axiom/kernel.elf") else { die("the AXIOM kernel is missing") };
+    let list = files_for_later(dev, root);
+    print(if list.is_some() { "Files are read when they are needed." } else { "Reading every file now." });
+    if list.is_none() { read_dir(root, "", &mut files); }
+    let Some(kernel) = load(root, "/axiom/kernel.elf") else { die("the AXIOM kernel is missing or can't be read") };
 
     let (fb, width, height, stride, bgr) = screen();
     let t0 = rdtsc();
@@ -184,7 +260,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     let cr3 = pages(1);
     let mut p = 0;
     while p < max_phys { map(cr3, p, p, 3, true); map(cr3, PHYS + p, p, 3 | 1 << 63, true); p += 2 << 20; }
-    let elf = k.data as usize;
+    let elf = kernel.as_ptr() as usize;
     let (entry, phoff, phnum): (u64, u64, u16) = unsafe { (at(elf, 24), at(elf, 32), at(elf, 56)) };
     for i in 0..phnum as usize {
         let ph = elf + phoff as usize + i * 56;
@@ -209,7 +285,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     }
     unsafe {
         *info = BootInfo { fb, width, height, stride, bgr, map: mapp as u64, map_len: size as u64, map_desc: desc as u64,
-            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys };
+            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64) };
         asm!("cli", "mov ecx, 0xC0000080", "rdmsr", "or eax, 0x800", "wrmsr", "mov cr3, r8", "jmp r9",
             in("r8") cr3, in("r9") entry, in("rdi") info, options(noreturn));
     }

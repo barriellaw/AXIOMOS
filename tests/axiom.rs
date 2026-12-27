@@ -117,6 +117,131 @@ fn trouble_is_explained_and_stays_contained() {
     has(&t, &["different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Hello from a Linux program!"]);
 }
 
+/// Whether AXIOM reads its start-up disk as it needs it. With `AXIOM_READ_ALL=1` it reads everything first, and the next tests have nothing to look at.
+fn as_needed() -> bool { let all = std::env::var_os("AXIOM_READ_ALL").is_some(); if all { eprintln!("not looked at: AXIOM_READ_ALL is set"); } ready() && !all }
+/// A script in a computer with this much memory in MB, whose start-up disk can't be read at some places: a file and how far into it.
+fn hard_times(name: &str, memory: u32, broken: &[(&str, u64)], script: &str, extra: &[(&str, &Path)], data: Option<&Path>) -> String {
+    let [disk, conf, sc, out] = ["img", "conf", "sh", "txt"].map(|e| temp(&format!("{name}.{e}")));
+    axiom_host::make_disk(&disk, extra).unwrap();
+    let mut from = disk.clone();
+    if !broken.is_empty() {
+        let b = fs::read(&disk).unwrap();
+        // In the disk's list a path comes after its length, and that after the file's sector and length.
+        let sector = |path: &str| { let own = [&(path.len() as u16).to_le_bytes()[..], path.as_bytes()].concat(); let at = b.windows(own.len()).position(|w| w == own).expect("it isn't in the disk's list") - 16; u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) };
+        let rule = |(path, off): &(&str, u64)| format!("[inject-error]\nevent = \"read_aio\"\nerrno = \"5\"\nsector = \"{}\"\nonce = \"off\"\n\n", axiom_host::image::START as u64 + sector(path) + off / 512);
+        fs::write(&conf, broken.iter().map(rule).collect::<String>()).unwrap();
+        from = format!("blkdebug:{}:{}", conf.display(), disk.display()).into();
+    }
+    fs::write(&sc, script).unwrap();
+    let mut c = axiom_host::scripted(&from, &sc, data).unwrap().args(["-m", &memory.to_string(), "-serial"]).arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let done = ended(&mut c, limit());
+    let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, conf, sc, out] { let _ = fs::remove_file(f); }
+    assert!(done, "AXIOM didn't finish: {name}\n--- AXIOM printed ---\n{text}");
+    text
+}
+/// A file with no two pieces alike.
+fn pattern(name: &str, mb: u64) -> std::path::PathBuf { let p = temp(name); fs::write(&p, (0..mb << 17).flat_map(|n| (n.wrapping_mul(0x9E37_79B9_7F4A_7C15)).to_le_bytes()).collect::<Vec<u8>>()).unwrap(); p }
+fn sum(p: &Path) -> String { String::from_utf8(Command::new("busybox").arg("md5sum").arg(p).output().unwrap().stdout).unwrap()[..32].to_string() }
+
+#[test]
+fn a_disk_larger_than_memory_starts() {
+    if !as_needed() || !tools() { return; }
+    let big = pattern("larger", 300);
+    let want = sum(&big);
+    let mut extra: Vec<(&str, &Path)> = vec![("/programs/larger", &big)];
+    if Path::new("/usr/bin/bash").exists() { extra.push(("/programs/bash", Path::new("/usr/bin/bash"))); }
+    let t = hard_times("larger-disk", 256, &[], "busybox md5sum /programs/larger\nbusybox md5sum /programs/larger\n/programs/bash -c 'echo $((6 * 7)) from bash'\n/programs/hello-windows.exe\nbusybox tail -c 8 /programs/larger | busybox md5sum\necho last $?\n", &extra, None);
+    let _ = fs::remove_file(&big);
+    assert_eq!(t.matches(&want).count(), 2, "{t}");
+    has(&t, &["Files are read when they are needed.", "Hello from a Windows program", "last 0\n", "script finished with 0"]);
+    if extra.len() > 1 { has(&t, &["42 from bash\n"]); }
+}
+#[test]
+fn memory_comes_back_from_the_disk_cache() {
+    if !as_needed() || !tools() { return; }
+    let big = pattern("cached", 200);
+    let look = "busybox grep MemFree /proc/meminfo\n";
+    let fill = "busybox sh -c 'mkdir /tmp/big; cd /tmp/big; i=0; while head -c 4000000 /dev/zero > f$i 2> /dev/null; do i=$((i + 1)); done; echo; echo made $i; cd /; rm -r /tmp/big'\n";
+    let t = hard_times("cache", 256, &[], &format!("{fill}{look}busybox md5sum /programs/cached\n{look}{fill}busybox md5sum /programs/cached\n{look}echo end\n"), &[("/programs/cached", &big)], None);
+    let want = sum(&big);
+    let _ = fs::remove_file(&big);
+    assert_eq!(t.matches(&want).count(), 2, "{t}");
+    let numbers = |start: &str| -> Vec<i64> { t.lines().filter_map(|l| l.trim().strip_prefix(start)?.split_whitespace().next()?.parse().ok()).collect() };
+    let (free, made) = (numbers("MemFree:"), numbers("made "));
+    assert!(free.len() == 3 && free.iter().all(|f| (f - free[0]).abs() < 2048), "{free:?} kB free\n{t}");
+    // Programs get as much with a full cache as without one.
+    assert!(made.len() == 2 && made[0] > 10 && made[1] >= made[0] - 1, "{made:?} files\n{t}");
+}
+#[test]
+fn a_start_up_disk_that_fails_is_explained() {
+    if !as_needed() || !tools() { return; }
+    let (hello, data, save) = (temp("fails-hello"), pattern("fails-data", 1), temp("fails-save"));
+    let program = fs::read(Path::new(axiom_host::SYSTEM).join("programs/hello-linux")).unwrap();
+    fs::write(&hello, &program).unwrap();
+    axiom_host::new_save(&save, 16 << 20).unwrap();
+    // Where its first instruction is in the file.
+    let at = |o: usize| u64::from_le_bytes(program[o..o + 8].try_into().unwrap());
+    let entry = at(24);
+    let first = (0..program[56] as usize).map(|i| 64 + i * 56).find(|&p| program[p] == 1 && (at(p + 16)..at(p + 16) + at(p + 32)).contains(&entry)).map(|p| entry - at(p + 16) + at(p + 8)).unwrap();
+    assert!(first >= 65536, "its first instruction is read together with its header");
+    let extra: [(&str, &Path); 2] = [("/programs/fails", &hello), ("/programs/data", &data)];
+    let t = hard_times("fails", 1024, &[("/programs/fails", first), ("/programs/data", 200_000)],
+        "/programs/fails\necho program $?\nbusybox cat /programs/data > /dev/null\necho cat $?\nbusybox head -c 65536 /programs/data > /dev/null\necho head $?\nbusybox sh -c 'echo x >> /programs/data'\necho append $?\n\
+         echo kept > /home/note\nbusybox chmod 700 /programs/data\nbusybox sync\necho more > /home/second\nbusybox sync\nbusybox sh -c ': > /programs/data'\necho cut $?\n/programs/hello-linux\n", &extra, Some(&save));
+    has(&t, &["needed a part of its file that couldn't be read from the disk and was closed. AXIOM and your other programs are fine.", "program 135\n", "Input/output error", "cat 1\n", "head 0\n", "append 1\n", "cut 0\n", "Hello from a Linux program!", "script finished with 0"]);
+    assert_eq!(t.matches("a file couldn't be saved").count(), 1, "{t}");
+    // The file that can't be read must not keep the others from being saved.
+    let t = hard_times("fails-after", 1024, &[], "cat /home/note\ncat /home/second\nbusybox wc -c /programs/data\n", &extra, Some(&save));
+    has(&t, &["kept\nmore\n0 /programs/data\n"]);
+    // Without the list of links there are no commands. AXIOM says so and turns off, because a script was waiting. The firmware reads
+    // a little further than the kernel's file, so something has to lie between the two.
+    let t = hard_times("fails-whole", 1024, &[("/axiom/links", 0)], "echo not reached\n", &[("/axiom/kernel.pad", &data)], None);
+    assert!(t.contains("[axiom] AXIOM could not start: the start-up disk can't be read.") && !t.contains("not reached") && !t.contains("PANIC"), "{t}");
+    for f in [hello, data, save] { let _ = fs::remove_file(f); }
+}
+
+/// The loader reads everything itself when the kernel couldn't: from a disk that isn't virtio, from one whose files were moved, and when asked to.
+#[test]
+fn a_disk_the_kernel_cannot_read_is_read_at_the_start() {
+    if !as_needed() { return; }
+    let (disk, sc) = (temp("old-way.img"), temp("old-way.sh"));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&sc, "/programs/hello-linux\n").unwrap();
+    // The same disk with another number, which is how a copy of AXIOM's files on another disk looks.
+    let moved = temp("old-way-moved.img");
+    let mut b = fs::read(&disk).unwrap();
+    b[axiom_host::image::START * 512 + 67] ^= 1;
+    fs::write(&moved, b).unwrap();
+    // One flipped bit in the list.
+    let bent = temp("old-way-bent.img");
+    let mut b = fs::read(&disk).unwrap();
+    let own = b"\x15\x00/programs/hello-linux";
+    let at = b.windows(own.len()).position(|w| w == own).unwrap();
+    b[at - 16] ^= 1;
+    fs::write(&bent, b).unwrap();
+    let start = |name: &str, disk: &Path, change: &dyn Fn(String) -> Vec<String>| {
+        let out = temp(&format!("old-way-{name}.txt"));
+        let made = axiom_host::scripted(disk, &sc, None).unwrap();
+        let args: Vec<String> = made.get_args().flat_map(|a| change(a.to_str().unwrap().to_string())).collect();
+        let mut c = Command::new(made.get_program()).args(args).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+        let done = ended(&mut c, limit());
+        let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+        let _ = fs::remove_file(out);
+        assert!(done, "{name}\n{t}");
+        has(&t, &["Hello from a Linux program!", "script finished with 0"]);
+        t
+    };
+    let same = |a: String| vec![a];
+    let sata = |a: String| if a.starts_with("if=virtio") { vec![a.replace("if=virtio", "if=none,id=d0"), "-device".into(), "ide-hd,drive=d0".into()] } else { vec![a] };
+    let old = |a: String| if a.starts_with("if=virtio") { vec![a.replace("if=virtio", "if=none,id=d0"), "-device".into(), "virtio-blk-pci,drive=d0,disable-modern=on".into()] } else { vec![a] };
+    let asked = |a: String| if a == "-display" { vec!["-fw_cfg".into(), "name=opt/axiom/readall,string=1".into(), a] } else { vec![a] };
+    let all: [(&str, &Path, &dyn Fn(String) -> Vec<String>); 5] = [("sata", &disk, &sata), ("old", &disk, &old), ("asked", &disk, &asked), ("moved", &moved, &same), ("bent", &bent, &same)];
+    for (n, d, c) in all { let t = start(n, d, c); has(&t, &["Reading every file now."]); }
+    has(&start("new", &disk, &same), &["Files are read when they are needed."]);
+    for f in [disk, sc, moved, bent] { let _ = fs::remove_file(f); }
+}
+
 /// Git keeps its history with links, times, locks and swapped names. The same is asked of it here and in AXIOM.
 /// What a file is can depend on its length, and on bytes far into it.
 #[test]
@@ -204,6 +329,18 @@ fn attack() {
     // A file written at a position that wraps around.
     let f = fs::File::create("/tmp/attack").unwrap();
     assert!(call!(18, std::os::fd::AsRawFd::as_raw_fd(&f), c"12345678".as_ptr(), 8, -1i64) < 0);
+    // Files from the start-up disk: a place that wraps around, one past the end, and what lies behind the end in the last page.
+    let links = fs::File::open("/axiom/links").unwrap();
+    let (n, len, mut b) = (std::os::fd::AsRawFd::as_raw_fd(&links), links.metadata().unwrap().len(), [1u8; 64]);
+    for at in [-1i64, i64::MAX, 1 << 62, len as i64, (1 << 52) - 1] { assert!(call!(17, n, b.as_mut_ptr(), 64, at) <= 0 && b == [1; 64]); }
+    assert_eq!(call!(17, n, b.as_mut_ptr(), 64, len - 3), 3);
+    assert!(len % 4096 != 0 && call!(17, n, KERNEL, 64, 0) < 0);
+    for how in [1, 2] {
+        let m = call!(9, 0, len + 65536, 1, how, n, 0) as *const u8;
+        assert!(m as i64 > 0);
+        for i in len..len.next_multiple_of(4096) { assert_eq!(unsafe { m.add(i as usize).read_volatile() }, 0); }
+        call!(11, m, len + 65536);
+    }
     // A file number with bits above the 32 that count. It means the same file as without them.
     let fd = std::os::fd::AsRawFd::as_raw_fd(&f) as u64;
     let far = fd | 1u64 << 32;

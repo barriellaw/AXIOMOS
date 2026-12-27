@@ -99,6 +99,9 @@ pub const TOO_MUCH: u64 = 1 << 30;
 pub const CORNERS: usize = 1 << 18;
 /// A longer pattern of dashes isn't either.
 pub const DASHES: usize = 256;
+/// Points that are counted from one another go no further than this, so that sums of them always fit.
+pub const FAR: i32 = 1 << 24;
+pub fn step(at: (i32, i32), x: i32, y: i32) -> (i32, i32) { (at.0.saturating_add(x).clamp(-FAR, FAR), at.1.saturating_add(y).clamp(-FAR, FAR)) }
 fn spend(work: &mut u64, n: usize) -> Res { *work += n as u64 + 1; if *work > TOO_MUCH { Err(TIRED) } else { Ok(()) } }
 /// The error for that. It never goes to the program.
 pub const TIRED: No = (0, 0);
@@ -160,6 +163,9 @@ impl Target<'_> {
         for y in 0..m.r.h {
             let mut x = 0;
             while x < m.r.w {
+                // Most of it is empty as a rule, so that goes 64 at a time.
+                let i = m.i(x, y);
+                if m.bits.get(i / 64).is_none_or(|b| *b == 0) { x += 64 - (i % 64) as i32; continue; }
                 if !m.get(x, y) { x += 1; continue; }
                 let a = x;
                 while x < m.r.w && m.get(x, y) { x += 1; }
@@ -188,12 +194,12 @@ impl Target<'_> {
         let parts = if g.line == 0 { vec![(true, p.iter().map(|q| (q.0 as f64, q.1 as f64)).collect(), closed)] } else { dashes(g, p, self.work)? };
         for on in [false, true] {
             if !on && g.line != 2 { continue; }
+            self.costs(r.w as usize * r.h as usize / 8)?;
             let mut m = Stamp::new(r)?;
             for (_, q, closed) in parts.iter().filter(|d| d.0 == on) {
                 if g.width == 0 { for (i, s) in q.windows(2).enumerate() { thin(&mut m, s[0], s[1], g.cap != 0 || i + 2 < q.len() || *closed, self.work)?; } if let [a] = q[..] { m.dot(a.0.round() as i32, a.1.round() as i32); } }
                 else { wide(&mut m, g, q, *closed, self.work)?; }
             }
-            self.costs(r.w as usize * r.h as usize / 8)?;
             if on { self.stamp(g, &m)?; } else { self.stamp(&Gc { fg: g.bg, ..g.clone() }, &m)?; }
         }
         Ok(())
@@ -277,6 +283,7 @@ impl Stamp {
 /// Calls `f` with each row of pixels inside a shape, one by one: there may be more of them than fit in memory.
 fn inside<T>(p: &[(f64, f64)], winding: bool, b: Rect, to: &mut T, costs: fn(&mut T, usize) -> Res, f: &mut dyn FnMut(&mut T, i32, i32, i32) -> Res) -> Res {
     let Some(last) = p.last() else { return Ok(()) };
+    costs(to, p.len())?;
     let (lo, hi) = p.iter().fold((f64::MAX, f64::MIN), |(a, z), q| (a.min(q.1), z.max(q.1)));
     let mut cuts: Vec<(f64, i32)> = vec![];
     for y in (lo.ceil() as i32).max(b.y)..(hi.ceil() as i32).min(b.y + b.h) {
@@ -324,11 +331,18 @@ fn wide(m: &mut Stamp, g: &Gc, p: &[(f64, f64)], closed: bool, work: &mut u64) -
     let half = g.width as f64 / 2.0;
     let b = m.r;
     let fill = |m: &mut Stamp, q: &[(f64, f64)], work: &mut u64| inside(q, true, b, work, |w, n| spend(w, n), &mut |w, y, a, z| { m.row(y, a, z); spend(w, (z - a) as usize) });
-    let round = |c: (f64, f64)| { let n = (g.width as usize * 2).clamp(12, 256); (0..n).map(|i| { let t = i as f64 * std::f64::consts::TAU / n as f64; (c.0 + half * t.cos(), c.1 + half * t.sin()) }).collect::<Vec<_>>() };
+    // The circle for round ends and corners is worked out once, and only put where it can be seen.
+    let n = if g.cap == 2 || g.join == 1 { (g.width as usize * 2).clamp(12, 256) } else { 0 };
+    spend(work, n * 64)?;
+    let ring: Vec<_> = (0..n).map(|i| { let t = i as f64 * std::f64::consts::TAU / n as f64; (half * t.cos(), half * t.sin()) }).collect();
+    let round = |m: &mut Stamp, c: (f64, f64), work: &mut u64| {
+        if c.0 + half < b.x as f64 || c.1 + half < b.y as f64 || c.0 - half > (b.x + b.w) as f64 || c.1 - half > (b.y + b.h) as f64 { return spend(work, 1); }
+        fill(m, &ring.iter().map(|q| (c.0 + q.0, c.1 + q.1)).collect::<Vec<_>>(), work)
+    };
     let p: Vec<_> = p.iter().enumerate().filter(|(i, q)| *i == 0 || p.get(i - 1) != Some(q)).map(|(_, q)| *q).collect();
     if let [c] = p[..] {
         // No length at all: only caps that stick out can be seen.
-        return match g.cap { 2 => fill(m, &round(c), work), 3 => fill(m, &[(c.0 - half, c.1 - half), (c.0 + half, c.1 - half), (c.0 + half, c.1 + half), (c.0 - half, c.1 + half)], work), _ => Ok(()) };
+        return match g.cap { 2 => round(m, c, work), 3 => fill(m, &[(c.0 - half, c.1 - half), (c.0 + half, c.1 - half), (c.0 + half, c.1 + half), (c.0 - half, c.1 + half)], work), _ => Ok(()) };
     }
     let along = |a: (f64, f64), z: (f64, f64)| { let l = (z.0 - a.0).hypot(z.1 - a.1); ((z.0 - a.0) / l, (z.1 - a.1) / l) };
     let last = p.len() - 1;
@@ -338,10 +352,10 @@ fn wide(m: &mut Stamp, g: &Gc, p: &[(f64, f64)], closed: bool, work: &mut u64) -
         let n = (-d.1 * half, d.0 * half);
         fill(m, &[(a.0 + n.0, a.1 + n.1), (z.0 + n.0, z.1 + n.1), (z.0 - n.0, z.1 - n.1), (a.0 - n.0, a.1 - n.1)], work)?;
     }
-    if g.cap == 2 && !closed { fill(m, &round(p[0]), work)?; fill(m, &round(p[last]), work)?; }
+    if g.cap == 2 && !closed { round(m, p[0], work)?; round(m, p[last], work)?; }
     let corners = p.windows(3).map(|w| (w[0], w[1], w[2])).chain(if closed && last >= 2 { Some((p[last - 1], p[0], p[1])) } else { None });
     for (a, c, z) in corners {
-        if g.join == 1 { fill(m, &round(c), work)?; continue; }
+        if g.join == 1 { round(m, c, work)?; continue; }
         let (d, e) = (along(a, c), along(c, z));
         let turn = d.0 * e.1 - d.1 * e.0;
         if turn == 0.0 { continue; }

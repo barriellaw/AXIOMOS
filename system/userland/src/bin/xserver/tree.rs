@@ -19,8 +19,10 @@ const THINGS: usize = 4096;
 const LARGEST: i32 = 16384;
 const PICTURES: (usize, usize) = (64 << 20, 256 << 20);
 const PROPERTIES: (usize, usize) = (4 << 20, 64 << 20);
-/// Names one program may use. All of them together stay below 16 MB.
+/// Names one program may have made, and as much again for those of others that it has looked at.
 const NAMES: usize = 256 << 10;
+/// A longer name isn't one.
+const LONG_NAME: usize = 4096;
 /// A program that lets this much pile up without reading it is let go. Above the second number its requests wait.
 const UNREAD: usize = 16 << 20;
 const FULL: usize = 1 << 20;
@@ -51,7 +53,7 @@ pub struct Window {
 pub enum What { Window(Box<Window>), Picture(Pix), Gc(Box<Gc>), Font, Cursor, Colours }
 pub struct Thing { pub owner: u32, pub what: What }
 pub struct Client {
-    pub up: bool, big: bool, input: Vec<u8>, pub seq: u16, pub out: VecDeque<u8>, pub over: bool, pictures: Meter, texts: Meter, things: usize, names: usize,
+    pub up: bool, big: bool, input: Vec<u8>, pub seq: u16, pub out: VecDeque<u8>, pub over: bool, pictures: Meter, texts: Meter, things: usize, names: usize, looked: usize,
     /// Its own view of the root window's properties, and what it wants to hear about that window.
     root: BTreeMap<u32, Prop>, pub root_mask: u32, /** Where the pointer was when it last heard of it. */ pub pointer: (i32, i32),
     /// When it was asked to close a window, and whether it said anything since.
@@ -98,7 +100,7 @@ impl<D: Desktop> Server<D> {
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, waits: vec![] };
+        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, waits: vec![] };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
@@ -161,7 +163,7 @@ impl<D: Desktop> Server<D> {
     /// A program has ended or was let go: everything of it goes.
     pub fn gone(&mut self, who: u32) {
         if self.client(who).is_none() { return; }
-        if self.clients[who as usize].take().is_some_and(|c| c.names > 0) {
+        if self.clients[who as usize].take().is_some_and(|c| c.names + c.looked > 0) {
             for (i, a) in self.atoms.iter_mut().enumerate() {
                 let Some(e) = a else { continue };
                 e.used &= !(1 << who);
@@ -273,10 +275,25 @@ impl<D: Desktop> Server<D> {
         if e.own || e.used >> who & 1 == 1 { return Ok(()); }
         let n = e.name.len() + 64;
         let c = self.client(who).ok_or((ATOM, a))?;
-        if c.names + n > NAMES { return Err((ALLOC, a)); }
-        c.names += n;
+        // Others choose which names it gets to see, so these never cost it an error or what it may make itself. Beyond the
+        // limit a name simply isn't kept for it once the program that made it is gone.
+        if c.looked + n > NAMES { return Ok(()); }
+        c.looked += n;
         if let Some(e) = self.entry(a) { e.used |= 1 << who; }
         Ok(())
+    }
+
+    /// The number of a name that this program asks for itself, made if there is none yet.
+    fn intern(&mut self, who: u32, s: String) -> Res<u32> {
+        let had = self.numbers.get(&s[..]).copied();
+        if let Some(a) = had && let Some(e) = self.entry(a) && (e.own || e.used >> who & 1 == 1) { return Ok(a); }
+        let n = s.len() + 64;
+        let c = self.client(who).ok_or((ALLOC, 0))?;
+        if c.names + n > NAMES || s.len() > LONG_NAME { return Err((ALLOC, 0)); }
+        c.names += n;
+        let a = match had { Some(a) => a, None => self.name(s.into(), false) };
+        if let Some(e) = self.entry(a) { e.used |= 1 << who; }
+        Ok(a)
     }
 
     // ---- where windows are ----
@@ -742,12 +759,7 @@ impl<D: Desktop> Server<D> {
                 let (n, _) = (r.u16()?, r.u16()?);
                 let name = r.take(n as usize)?;
                 let s: String = name.iter().map(|b| *b as char).collect();
-                let a = match self.numbers.get(&s[..]) {
-                    Some(a) => *a,
-                    None if d != 0 => 0,
-                    None => { if self.client(who).is_none_or(|c| c.names + s.len() + 64 > NAMES) { return Err((ALLOC, 0)); } self.name(s.into(), false) }
-                };
-                if a != 0 { self.known(who, a)?; }
+                let a = if d != 0 && !self.numbers.contains_key(&s[..]) { 0 } else { self.intern(who, s)? };
                 self.answer(who, reply(0, W::default().w(a)))
             }
             17 => { let a = r.u32()?; self.known(who, a)?; let n: Vec<u8> = self.entry(a).map(|n| n.name.chars().map(|c| c as u8).collect()).unwrap_or_default(); self.answer(who, reply(0, W::default().h(n.len() as i32).zeros(22).b(&n))) }
@@ -960,17 +972,17 @@ impl<D: Desktop> Server<D> {
         let g = self.gc(who, gc)?;
         let r = *r;
         // Points can be counted from the one before instead of from the corner.
-        let points = |r: R, step: bool| -> Res<Vec<(i32, i32)>> { if r.0.len() / 4 > CORNERS { return Err((ALLOC, id)); } let mut at = (0, 0); Ok(r.all::<2>()?.enumerate().map(|(i, [x, y])| { at = if step && i > 0 { (at.0 + x, at.1 + y) } else { (x, y) }; at }).collect()) };
+        let points = |r: R, relative: bool| -> Res<Vec<(i32, i32)>> { if r.0.len() / 4 > CORNERS { return Err((ALLOC, id)); } let mut at = (0, 0); Ok(r.all::<2>()?.enumerate().map(|(i, [x, y])| { at = if relative && i > 0 { step(at, x, y) } else { (x, y) }; at }).collect()) };
         match op {
             64 => {
                 let (l, g, mut last) = (r.all::<2>()?, Gc { fill: 0, ..g }, (0, 0));
-                self.draw(who, id, &g, |t| { for [x, y] in l { last = if d == 1 { (last.0 + x, last.1 + y) } else { (x, y) }; t.rect(&g, Rect::new(last.0, last.1, 1, 1))?; } Ok(()) })
+                self.draw(who, id, &g, |t| { for [x, y] in l { last = if d == 1 { step(last, x, y) } else { (x, y) }; t.rect(&g, Rect::new(last.0, last.1, 1, 1))?; } Ok(()) })
             }
             65 => { let p = points(r, d == 1)?; self.draw(who, id, &g, |t| t.lines(&g, &p)) }
             66 => { let l = r.all::<4>()?; self.draw(who, id, &g, |t| { for [a, b, c, e] in l { t.lines(&g, &[(a, b), (c, e)])?; } Ok(()) }) }
             67 => { let l = r.all::<4>()?; let g = Gc { cap: 1, ..g }; self.draw(who, id, &g, |t| { for [x, y, w, h] in l { let (w, h) = (w & 0xFFFF, h & 0xFFFF); t.lines(&g, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)])?; } Ok(()) }) }
             68 | 71 => { let l = r.all::<6>()?; self.draw(who, id, &g, |t| { for v in l { t.arc(&g, v, op == 71)?; } Ok(()) }) }
-            69 => { let mut r = r; let (_, step, _) = (r.u8()?, r.u8()?, r.u16()?); let p: Vec<_> = points(r, step == 1)?.iter().map(|p| (p.0 as f64, p.1 as f64)).collect(); self.draw(who, id, &g, |t| t.polygon(&g, &p)) }
+            69 => { let mut r = r; let (_, how, _) = (r.u8()?, r.u8()?, r.u16()?); let p: Vec<_> = points(r, how == 1)?.iter().map(|p| (p.0 as f64, p.1 as f64)).collect(); self.draw(who, id, &g, |t| t.polygon(&g, &p)) }
             70 => { let l = r.all::<4>()?; self.draw(who, id, &g, |t| { for [x, y, w, h] in l { t.rect(&g, Rect::new(x, y, w & 0xFFFF, h & 0xFFFF))?; } Ok(()) }) }
             72 => {
                 let mut r = r;

@@ -1,8 +1,8 @@
 # 90. Speed while playing
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1 to 3; 41 for stage 4.
-**Needed by:** 89, 91.
+**Needs first:** nothing for stages 1 and 3; 88 (stage 1) for stage 2; 41 for stage 4.
+**Needed by:** 85 and 86 (their last stages), 89, 91, 93.
 
 ## Why
 
@@ -143,7 +143,7 @@ that changes that file can pretend, as it can do everything else today.
   twice, and nobody waits for what is free.
 - The same program with `futex_waitv` on Linux and in AXIOM gives the same answers.
 - `attack`: 449 with 129 entries, a list across a page that isn't there, a kernel address in an entry; `ntsync` with 65 objects, an object
-  of another opening, an object closed while someone waits for it; `PLAY` op 5 from a program that isn't `/axiom/games`; a timer that has fired and is never read: the processor still sleeps.
+  of another opening, an object closed while someone waits for it; `PLAY` op 5 from a program that isn't `/axiom/games` (1; that program comes with 91 or 93, and whoever builds it first must see op 5 succeed from it); a timer that has fired and is never read: the processor still sleeps.
 - `many_small_threads_dont_stop_a_game`, with `desk_with`: 1,000 threads that only look and wait, then 1,000 that work 0.5 ms and wait, in another family: the desktop still paints **and the game's rounds stay on time**.
 
 ## Open questions

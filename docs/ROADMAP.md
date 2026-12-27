@@ -251,7 +251,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 | 87 | [Frames on time](specs/87-frames.md) | 29, 88; 42, 84 for stage 3 on; 85 for stages 5 and 6 | large | 31 ms from program to desktop today; 16.7 is the most there may be |
 | 88 | [Controllers and the mouse in games](specs/88-controllers.md) | none for stages 1 to 3; 38 for stage 4; 45 for stage 5; 51 | medium | No controller, and no game where the mouse turns the head |
 | 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 04, 07, 10, 11, 12, 26, 46; 02, 08, 40, 45, 51, 56, 84, 88, 90 for stage 3 on | very large | That is where people's games are |
-| 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 to 3; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
+| 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 and 3; 88 for stage 2; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
 | 91 | [The game page, and playing from the sofa](specs/91-game-home.md) | 35, 88, 90; 56, 83, 89, 93, 94 for stage 2 on; 50, 58 for stage 3; 43 for stage 4 | large | Games lie between a calculator and a terminal |
 | 92 | [Numbers, clips, streams and talking](specs/92-overlay-clips-and-streams.md) | 66, 87; 43; 45, 46, 51, 84 for stage 2 on; 85 for stage 5 | large | People show each other what they play |
 | 93 | [Saves, mods and big game libraries](specs/93-saves-shaders-and-mods.md) | 40, 46, 83, 88, 90; 19, 47, 89 for stage 3; 54, 56, 91 for stages 4 and 5 | medium | No other system looks after saves |
@@ -323,7 +323,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 | 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
-| 90 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Stage 2 waits for 88's stage 1; take 1, then 3. Not together with 64, stage 1 |
+| 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of

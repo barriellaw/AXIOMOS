@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC.
-**Needed by:** 51, 55, 56, and 47 for editors.
+**Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
 ## Why
 

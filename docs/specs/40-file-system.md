@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 27, 39; 49, stage 2 (sums).
-**Needed by:** 46 on a real PC, 47, 48, 50, 52, 53, 54.
+**Needed by:** 46 on a real PC, 47, 48, 50, 52, 53, 54, 89, 93.
 
 ## Why
 

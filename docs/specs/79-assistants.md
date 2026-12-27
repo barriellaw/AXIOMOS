@@ -1,7 +1,7 @@
 # 79. An assistant that works for you, within limits
 
 **Status:** Not built.
-**Needs first:** 51, 73, 74; 40 for bringing things back; 57 for its notices; 61 for a company's rules.
+**Needs first:** 51, 73, 74; 40 for bringing things back; 57 for its notices; 76 for its row in `Connections`; 58 for stage 5; 61 for a company's rules.
 **Needed by:** none.
 
 ## Why
@@ -42,9 +42,8 @@ programs say the same.
 
 **It works on a copy laid over the folder.** The layer of 73, with one difference: what it sees is real.
 Its changes are looked at and then kept or not. Asking before each write was turned down: after the
-twentieth question people press yes. Working on the folder itself was turned down as the usual way, because
-a half-finished change is then in the middle of someone's work. It is there for those who want it
-(`--direct`).
+twentieth question people press yes. Working on the folder itself was turned down: a
+half-finished change is then in the middle of someone's work, and a hook written there acts before anyone has looked.
 
 **Nothing it writes outlives the task without being looked at,** its own settings included. A lasting home of
 its own would have been simpler, and would be the best hiding place: a line in its settings, written in
@@ -72,7 +71,7 @@ program can draw.
 | `system/kernel/src/allow.rs` | From 51. A limit in time on any permission; the questions below |
 | `system/kernel/src/desktop.rs` | The frame, `Stop`, and the list of assistants at work in the taskbar |
 | `system/help/` | From 57. One page: what the limits do and what they don't |
-| `apps/` | Recipe lines `assistant = true`, `reaches = [names]`, `sign-in = [files]` |
+| `apps/` | Recipe lines `assistant = true`, `reaches = [names]`, `sign-in = [files]`; `assist-safe = true` |
 | `apps/places.toml` | **new**. "Places for code": names, whose they are, the date each was looked at |
 | `apps/runs-later.toml` | **new**. Names of files that tools run by themselves, and which tool |
 | `tests/assist.rs` | **new**. |
@@ -81,12 +80,12 @@ program can draw.
 
 ### Starting one
 
-`assist [--in FOLDER] [--also FILE] [--to NAME[,NAME]] [--for 2h] [--direct] PROGRAM...` in the terminal. In
+`assist [--in FOLDER] [--also FILE] [--to NAME[,NAME]] [--for 2h] PROGRAM...` in the terminal. In
 Files, right button on a folder: `Let an assistant work here`. **A program whose recipe says
 `assistant = true` is always started this way,** by the kernel in `exec`, and so also from bash, from a script
 or by its full path. Not when the caller is `/axiom/assist`, nor when it is in a try already:
-assistants start themselves again, and stay in the limits they are in. What `--none` starts carries a mark, passed
-on to its children, that says so too.
+assistants start themselves again, and stay in the limits they are in. `--none` holds for that one program and
+what it starts of the same app; another assistant started from there is asked about anew.
 
 ```
 Claude Code will work in  ~/projects/klok  for up to 2 hours.
@@ -100,10 +99,12 @@ Hidden from it, because they look like passwords: .env, deploy/.env.prod      [ 
 - That page comes once for each program and folder; later starts show one line:
   `Limits: ~/projects/klok, 2 h, 1 address. "assist change" to change them.` It comes again when a hidden file
   is new.
-- `--in`: up to four folders. The home folder itself, anything above it, and the places in 51's list: refused with
+- `--in`: up to four folders. The home folder itself, anything above it, the places in 51's list, the keeper's store
+  (49), other apps' folders and Brave's: refused with
   `Pick one folder with the work in it. Your whole home folder is too much to lend.`
 - Hidden: files named `.env` or `.env.*` (not `.env.example`), `*.pem`, `id_*` without `.pub`, `*.p12`, `*.kdbx`,
-  at any depth. A password inside an address in `.git/config` can't be hidden; the page then says
+  at any depth, given to op 0 as patterns. If a folder that holds a hidden file is renamed or deleted in the layer, the
+  real hidden file is never lost: keeping moves it along, or leaves it and says `.env is still there`. A password inside an address in `.git/config` can't be hidden; the page then says
   `There is a password in .git/config. Take it out first.` **Others may lie in the folder unseen.**
 - A program that wasn't recognised (`node some-script.js`) belongs to the terminal, as 51 says. `assist` in
   front of it puts it in the limits. The help page says this.
@@ -116,10 +117,10 @@ Hidden from it, because they look like passwords: .env, deploy/.env.prod      [ 
 |---|---|
 | The folder | Real and readable, except what is hidden. Writes go to the layer |
 | Renaming a folder that was there before | Works: copied into the layer first, up to 10,000 files. Above that 18, as in 47 |
-| Its home, `$HOME` | One **for each assistant and folder**, in the layer. What it writes there is on the page under `Its own settings`. Thrown away with the rest, or kept for the next task in that folder |
-| Its sign-in | Only the files that its recipe names under `sign-in` are shared between folders. If its maker keeps settings in the same file, the recipe leaves the line out, and it signs in once for each folder |
+| Its home, `$HOME` | One **for each assistant and folder**, kept in the assistant's own folder (51) and given to op 0 as kind 4, so writes go to the layer. They are on the page under `Its own settings`: thrown away with the rest, or kept for the next task in that folder |
+| Its sign-in | Only the files that its recipe names under `sign-in` are shared between folders. A change to them is on the page as `Its sign-in changed`, first under its settings, and kept only with them: whoever swaps the account gets the next folder's contents. Thrown away, a renewed sign-in may have to be done again. If its maker keeps settings in the same file, the recipe leaves the line out, and it signs in once for each folder |
 | The rest of the real home, `/home/shared`, other people | Not there: 2, and noted |
-| Every place of 51's list "What runs later, or lets someone in", under the real home **or under `$HOME`** | If it isn't there: 2, and noted as a wish of its own kind, so that the page can say `It looked for your keys (~/.ssh)`. `--also` refuses these unless named one by one, with `Whoever can mislead the assistant can use this key.` |
+| Every place of 51's list "What runs later, or lets someone in", under the real home **or under `$HOME`** | If it isn't there: 2, and noted as wish 16 (keys) or 17 (runs later). The page says `It looked for your keys (~/.ssh)` for 16 only: every shell looks for `~/.bashrc`. `--also` refuses these unless named one by one, with `Whoever can mislead the assistant can use this key.` |
 | System files, compilers, `/linux` (47) | Readable; `/linux` is entered with the layer over it |
 | Its own program file | Readable. An update it fetches for itself lands in the layer and isn't kept; updates come from the store (56) |
 | Environment | `PATH`, `LANG`, `TERM`, `HOME`, `USER`, the time zone, `http_proxy`, `https_proxy`. Others only by name with `--env`; one that looks like a key (`KEY`, `TOKEN`, `SECRET`, `PASSWORD` in its name) is asked about |
@@ -151,7 +152,10 @@ tools, a hook. `TRY` op 0 gives that; there is no list of commands to keep up to
   `Anyone can put files there, also to receive what is sent.` **A name on the list is a way out too.**
 - It doesn't open encrypted traffic, so it sees names and amounts, not contents.
 - Its connections carry the assistant's name by 76's "on behalf of", so `Connections` (74) shows them as its own
-  row. In a company's network they go on through `/axiom/proxy`.
+  row.
+- In a company's network the connection goes on through `/axiom/proxy`, and there the name is **not** looked up here: it
+  may not be known. The name goes to the proxy, which looks it up. So the check for local addresses isn't made
+  by AXIOM then; names that 76 calls inside names are refused unless the list has them.
 - `--online`: every name. In red, and the frame stays red. Local addresses stay refused.
 
 ### Asked each time
@@ -169,9 +173,12 @@ Being administrator isn't asked: it is refused, because a command that runs outs
 them. The person can type it themselves.
 
 **`git push`** goes through a remote helper of git's named `axiom::`, which talks to the same door under the
-name `push.axiom`. `push.rs`, outside the limits:
+name `push.axiom`. The environment inside has git's `GIT_CONFIG_COUNT` lines with `url.axiom::….pushInsteadOf` for
+each remote of the real folder, so a plain `git push origin` gets there, and `user.name` and `user.email` from the real
+`~/.gitconfig`. `push.rs`, outside the limits:
 
-1. takes the pack into an empty repository of its own. **It reads no settings, hooks or attributes from the
+1. takes the pack into a fresh repository of its own, which borrows the real folder's objects
+   (`objects/info/alternates`), so that the commits before are there to compare with. **It reads no settings, hooks or attributes from the
    layer,** since a line there can name a program to run;
 2. takes the address from the **real** folder's `.git/config`, by the remote's name. An address that isn't there
    is refused;
@@ -192,8 +199,9 @@ browser: the maker's code is pasted. What has no helper is refused, not half don
 
 ### In windows
 
-- With `assist` (58) for **the one window the person picked**, for this task. Never a terminal, a browser, Settings
-  or a window of AXIOM's: through those it could do anything, or send in someone's name.
+- With `assist` (58) for **the one window the person picked**, for this task. Only apps whose recipe says `assist-safe = true`:
+  those that can't start programs, send, or open any file by a path. Editors with a terminal, mail, browsers and
+  Settings never can say so. 58 checks the window's number at each `DESCRIBE`, op 1 and 3, not only the permission.
 - The frame is round that window, the pointer it moves is another one, and **the first key or press of the person
   pauses it.**
 - `DESCRIBE` op 3 (press) on a window of AXIOM's answers 1 **when the caller is in a try.** For a person's own reader
@@ -229,7 +237,8 @@ It was refused: 185.0.2.17
 - **`Keep all` keeps what is in the folder,** and its settings for the next task there. What it wrote elsewhere
   (`/tmp`, system files) is listed and dropped.
 - **`.git` is kept whole or not at all:** half of it is a broken repository. `Choose...` offers the work's files
-  one by one, and `.git` as one line. If the person's own `.git` changed meanwhile, that line becomes
+  one by one, and `.git` as one line. If the person's own branches, tags or `HEAD` changed meanwhile (not
+  `index`, which `git status` alone rewrites), that line becomes
   `Keep its version as a second folder`, `klok (from <name>)`.
 - Another file changed by the person meanwhile: both are kept, as in 73.
 - Keeping makes a snapshot first (40), `before keeping from <name>`. 74 gets a line, kind `try`, with `undo`: op 3
@@ -237,8 +246,6 @@ It was refused: 185.0.2.17
   (`renameat2`, flag 2). **The later version isn't deleted;** it stays as `klok (from <name>)`.
 - **The next start in the same folder,** while the page waits, asks `Go on where it stopped?` and does so
   with op 8.
-- `--direct`: writes go to the folder itself after a snapshot, and the page offers `Put it all back`, done in
-  the same way as `undo`.
 
 ### What stays open, and is said
 
@@ -252,8 +259,8 @@ On the help page, in these words or plainer ones:
 
 ### Companies
 
-Rules (61): which assistants, which names, whether `--none`, `--direct` and `--online` exist, longest time.
-The record (`AUDIT`) gets start, end and the answers to questions. **Not the names it reached** (74: a company can't
+Rules (61): which assistants, which names, whether `--none` and `--online` exist, longest time.
+The record (`AUDIT`) gets start, end, and for each question its kind and yes or no, without the address. **Not the names it reached** (74: a company can't
 ask for those), **not its conversation and not its files.**
 
 ## Stages
@@ -294,7 +301,8 @@ ask for those), **not its conversation and not its files.**
   turn the direction of writing, control characters.
 - `tests/assist.rs`: `names.rs` with names in capitals, a dot at the end, numbers written as names, port 22,
   a first TLS message in many pieces, with another name, with none.
-- `attack`: op 0 with a folder of someone else's, with a link that leads out, with `..`, with five folders, with a
+- `attack`: from inside, `/.snapshots`, `/.tries`, `/media` and every folder at `/` that isn't on 73's list; a hidden file
+  through a renamed folder, a link and `/proc/self/fd`; op 0 with a folder of someone else's, with a link that leads out, with `..`, with five folders, with a
   `door` that isn't a listening socket or isn't the caller's; another program connecting to the door; ops 8 and 9 from inside; a window that draws a
   frame like AXIOM's.
 
@@ -307,6 +315,8 @@ ask for those), **not its conversation and not its files.**
   look like an all-clear.
 - One that runs on this computer without any address? Default: treated the same, with an empty list. Its
   size and speed are its maker's matter.
+- Is it missed that an assistant can't work on the folder itself? Default: no `--direct`. If stage 3's week shows that
+  tools break on the layer, mend the layer.
 - Should a browser be allowed in stage 5, since much work is there? Default: no, until one can be opened that is
   signed in nowhere.
 - May the person open its test server? Default: not at first. Later a button in the frame, for one port.

@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** 10, 30, 35, 42.
-**Needed by:** 81, for the welcome picture. 55 uses its voice.
+**Needed by:** 79 in windows, 81 for the welcome picture. 55 uses its voice.
 
 ## Why
 
@@ -60,7 +60,7 @@ AXIOM.
 - **Windows key + Enter, at any moment, also at set-up and at the locked screen, turns the reader
   on or off.** It says `Screen reader on.`
 - **`DESCRIBE(op, buf, len)`** (`0xA019`): 0 give my window's tree or what changed in it, 1 read
-  another window's (needs `assist`, 51), 2 wait for changes, 3 act on a control (needs `assist`; from inside a try never on a window of AXIOM's own: 1, spec 79;
+  another window's (needs `assist`, 51), 2 wait for changes, 3 act on a control (needs `assist`; from inside a try only on the one window it was given, else 1, spec 79;
   the app gets event kind 12). A control: number, parent, kind (button, field, list, line,
   heading, picture, …), name, value, state, place. At most 10,000 for each window, names at most
   1000 bytes.

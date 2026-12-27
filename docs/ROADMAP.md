@@ -209,7 +209,7 @@ It also needs 14, 20 and 35.
 | 74 | [What this computer did](specs/74-what-happened.md) | none for stage 1; 44, 51, 14, 63, 40, 53, 56 for later stages | medium | Promise 1 can't be checked; "what changed since yesterday?" |
 | 77 | [Fingerprints and smart cards](specs/77-fingerprints-and-cards.md) | 38, 50, 52, 67; 46 for the closed room; 61 for stage 5 | large | A long password thirty times a day ends in a short one |
 | 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 51, 63 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
-| 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 61 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
+| 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 58, 61, 76 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
 | 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 62, 51 | medium | Nobody outside can begin |
 
 ### Gate 3: a company can depend on it

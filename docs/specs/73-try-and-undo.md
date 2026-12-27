@@ -71,6 +71,10 @@ press yes, and a program that is refused behaves differently from one that isn't
 | Other programs, D-Bus, `/axiom/*` sockets | Its own only. A session bus of its own with nobody on it |
 | Memory, disk, programs | At most a quarter of memory, 5 GB in the layer, 256 programs |
 
+- **Only what this list names is there.** At `/`: the system's folders, `/apps`, `/programs`, `/linux`, `/tmp` and
+  `/dev` of its own, its own `/proc`, the home, and the paths given. All else answers 2, above all
+  `/.snapshots` (40), where the whole real home could be read, `/.tries`, `/media` and other homes. Whoever adds
+  a folder at `/` needn't think of tries: it isn't seen until it is added here.
 - Its windows have a dashed frame and `Trying:` before the title. It can't fill the whole screen.
 - Everything it starts is in the try, through `fork`, `winrun` or timers. `services` refuses it.
 - **When it is over.** With a window: when its last program has ended. An installer may close one
@@ -85,7 +89,8 @@ press yes, and a program that is refused behaves differently from one that isn't
   out, so that throwing away gives the space back, and is encrypted with the person's key (52).
   After power-off a try isn't running, but its page is still there. Unanswered for 7 days: the
   daily service throws it away, with a notice the day before. Not for an assistant's (79): that is someone's
-  work, so its layer lies with the person's own files, where snapshots have it, and waits for an answer.
+  work, so its layer lies with the person's own files, where snapshots have it, and waits for an answer. The page of
+  such a try says that snapshots keep what was thrown away until they go themselves (40).
 - `ptrace` and `/proc` of anything outside: as if it weren't there (3).
 
 ### The page
@@ -151,14 +156,17 @@ in 0.
   number of a listening socket on `127.0.0.1` that the caller has open. Then connecting to `127.0.0.1`, port 8118,
   inside the try reaches that socket, **and nothing else outside is ever reached.** The number itself is
   closed on entering. From then on the kernel lets **only programs in that try** connect to that socket: anyone
-  else on this computer gets 111, or they could use the addresses allowed there.
+  else on this computer gets 111, or they could use the addresses allowed there. Connections that came before op 0 are dropped.
 - Kinds of path: 1 given (readable, writes go to the layer), 2 a folder to work in (the same, and at most four;
-  only with flag 4), 3 hidden (as if it weren't there).
+  only with flag 4), 3 hidden (as if it weren't there), 4 the folder shown as `$HOME` instead of the made-up one
+  (readable, writes go to the layer; one, only with flag 4). For 3 a pattern of names may stand, `**/.env*`: it is
+  asked at each opening, so it holds for files made later in the real folder and under a folder's new name.
 - Kinds of change: 1 new file, 2 new folder, 3 changed, 4 deleted, 5 renamed (the new name; the old
   one as 4), 6 owner or rights, 7 link.
 - Kinds of wish: 1 address, 2 name, 3 file, 4 folder of the person, 5 camera, 6 microphone, 7
   screen, 8 keys, 9 clipboard, 10 USB, 11 printer, 12 administrator, 13 look into another program,
-  14 a listener, 15 a call AXIOM doesn't have.
+  14 a listener, 15 a call AXIOM doesn't have, 16 a place where keys are kept, 17 a file that runs later (both from
+  51's list).
 - Only the person's own tries: 3 for others, as if they weren't there. Ops 1 to 9 only from
   `/axiom/try`, `/axiom/assist` and the desktop, else 1; `/axiom/assist` only for tries with flag 4; from inside a try always 1. A `buf` too small for one
   entry: 22.

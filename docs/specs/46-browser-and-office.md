@@ -151,7 +151,7 @@ start = "/apps/brave/brave"          opens = ["http", "https", "html", "pdf"]
 needs = ["network", "notices"]       asks = ["camera", "microphone", "screen", "location"]
 ```
 
-Three more lines, `assistant`, `reaches` and `sign-in`, are for programs that work on a task by themselves: 79.
+More lines, `assistant`, `reaches`, `sign-in` and `assist-safe`, are for programs that work on a task by themselves: 79.
 
 - `build.sh` takes the tag from the recipe, uses `pnpm run init` and a `Static` or `Release` build
   as Brave's own pages describe, and packs only what is needed to run.

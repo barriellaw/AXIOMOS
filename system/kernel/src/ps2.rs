@@ -17,6 +17,14 @@ pub fn poll() {
         if (q.w + 1) % N != q.r { q.buf[q.w] = (b, s & 0x20 != 0); q.w = (q.w + 1) % N; }
     }
 }
+/// A key that has just gone down (true) or up, for a kernel that has crashed: it asks the keyboard itself, because nothing else runs any
+/// more. What comes before a longer code looks like letting go of a key there isn't.
+pub fn raw() -> Option<(u8, bool)> {
+    let s = inb(0x64);
+    if s & 1 == 0 || s == 0xFF { return None; }
+    let b = inb(0x60);
+    (s & 0x20 == 0 && b & 0x7F != 0).then_some((b & 0x7F, b < 0x80))
+}
 fn next() -> Option<(u8, bool)> { let q = RING.get(); if q.r == q.w { return None; } let v = q.buf[q.r]; q.r = (q.r + 1) % N; Some(v) }
 fn ready() { for _ in 0..100_000 { if inb(0x64) & 2 == 0 { break; } } }
 fn cmd(c: u8) { ready(); outb(0x64, c); }

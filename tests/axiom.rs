@@ -1068,25 +1068,30 @@ fn calls_can_be_traced() {
 /// Without a save disk a message about that would cover the windows the tests click.
 struct Desk { c: Child, r: Remote, out: PathBuf, files: Vec<PathBuf> }
 fn desk(name: &str, data: &Path) -> Desk { desk_with(name, data, &[]) }
-fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk {
+fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk { let mut d = desk_starting(name, data, extra, &["-no-reboot"]); d.appears(1); d }
+/// The same with other arguments for the virtual computer, and without waiting for the desktop.
+fn desk_starting(name: &str, data: &Path, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
     let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-serial"]).arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
     r.from.read_line(&mut String::new()).unwrap();
     r.say("{\"execute\":\"qmp_capabilities\"}");
-    while !fs::read_to_string(&out).unwrap_or_default().contains("kernel ready") { r.wait("starting"); }
-    // The blue menu button in the corner.
-    while r.colour(14, 776)[2] < 200 { r.wait("the desktop"); }
     Desk { c, r, out: out.clone(), files: vec![disk, sock, shot, out] }
 }
 impl Desk {
+    /// Waits for the desktop of this start, counted from 1.
+    fn appears(&mut self, start: usize) {
+        self.said("kernel ready", start);
+        // The blue menu button in the corner.
+        while self.r.colour(14, 776)[2] < 200 { self.r.wait("the desktop"); }
+    }
     /// Clicks a line of the menu, counted from the bottom: 0 turns off, 12 is Terminal.
     fn menu(&mut self, line: u32) {
         self.r.click(58, 776, 1);
@@ -1122,6 +1127,8 @@ impl Desk {
         assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
     }
 }
+/// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
+fn keep_picture(d: &mut Desk, name: &str) { if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); } }
 /// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
 impl Drop for Desk { fn drop(&mut self) { let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
 
@@ -2044,11 +2051,11 @@ fn windows_programs_show_other_alphabets() {
 /// Runs a script on a changed virtual computer and gives back what was said once every one of `until` has been said as often as
 /// asked, or once the computer has stopped by itself, which the second answer says. AXIOM says how it tries to turn off or
 /// restart before each try.
-fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> (String, bool) { changed_run(name, script, change, &[], reboot, until) }
-/// The same with more arguments for the virtual computer.
-fn changed_run(name: &str, script: &str, change: &[(&str, &str)], more: &[&str], reboot: bool, until: (&str, usize)) -> (String, bool) {
+fn power_run(name: &str, script: &str, change: &[(&str, &str)], reboot: bool, until: (&str, usize)) -> (String, bool) { changed_run(name, script, &[], change, &[], reboot, until) }
+/// The same with more files on the disk, and more arguments for the virtual computer.
+fn changed_run(name: &str, script: &str, extra: &[(&str, &Path)], change: &[(&str, &str)], more: &[&str], reboot: bool, until: (&str, usize)) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
-    axiom_host::make_disk(&disk, &[]).unwrap();
+    axiom_host::make_disk(&disk, extra).unwrap();
     fs::write(&sc, script).unwrap();
     let made = axiom_host::scripted(&disk, &sc, None).unwrap();
     let args = made.get_args().map(|a| a.to_str().unwrap().to_string()).filter(|a| !(reboot && a == "-no-reboot"))
@@ -2083,17 +2090,129 @@ fn restarting_goes_through_the_acpi_tables() {
     has(&t, &["restarting: ACPI tables, port 0xcf9, value 0xf"]);
     assert_eq!(t.matches("kernel ready").count(), 2, "{t}");
     assert!(!t.contains("restarting: port") && !t.contains("restarting: triple"), "{t}");
+    on_purpose(&t);
     // This kind has no reset register.
     let (t, _) = power_run("restart-pc", "restart\n", &[("q35", "pc")], true, ("kernel ready", 2));
     has(&t, &["restarting: port 0xcf9, value 0x6"]);
     assert_eq!(t.matches("kernel ready").count(), 2, "{t}");
     assert!(!t.contains("restarting: ACPI") && !t.contains("restarting: triple"), "{t}");
+    on_purpose(&t);
+}
+/// The second start knows that the first was ended by someone.
+fn on_purpose(t: &str) {
+    let (first, second) = t.split_once("restarting: ").unwrap();
+    assert!(first.contains("[axiom] last start: nothing kept") && second.contains("[axiom] last start: state 3, ") && second.contains(" bytes kept, 1 early"), "{t}");
+}
+
+/// A crash, a restart without anyone's help, and the reason in a file.
+#[test]
+fn a_crash_leaves_its_reason() {
+    if !ready() { return; }
+    let today = || String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%d"]).output().unwrap().stdout).unwrap().trim().to_string();
+    // `later` crashes once the desktop is there, and `twice` crashes again while it says why.
+    for (name, how, change) in [("q35", "once", &[][..]), ("pc", "once", &[("q35", "pc")][..]), ("q35", "later", &[][..]), ("q35", "twice", &[][..])] {
+        let before = today();
+        let (t, _) = changed_run(&format!("reason-{name}-{how}"), "cat /var/log/last-start.txt\n", &[], change, &["-fw_cfg", &format!("name=opt/axiom/crash,string={how}")], true, ("script finished", 1));
+        // The second start prints what the first one said, so only what comes after its own line counts.
+        let starts: Vec<&str> = t.splitn(3, "[axiom] kernel ready").collect();
+        assert!(starts.len() == 3 && starts[1].contains("[axiom] last start: state 4, ") && starts[1].contains(" bytes kept, 2 early"), "{how}\n{t}");
+        let file = starts[2];
+        assert!([before, today()].iter().any(|d| file.contains(&format!("AXIOM crashed. Noted at the start after it, {d} "))), "{how}\n{t}");
+        // Not the way in the tables of `q35`: it would switch the power off and on, and a real PC would keep nothing.
+        has(file, &["[axiom] processor: cr0 ", "[axiom] kernel ready", "[axiom] KERNEL PANIC: ", "\ntrap 14 ", "[axiom] called from: ", "[axiom] restarting: port 0xcf9, value 0x6", "script finished with 0"]);
+        assert!(!file.contains("restarting: ACPI") && file.matches("KERNEL PANIC").count() == if how == "twice" { 2 } else { 1 }, "{how}\n{t}");
+        let names = axiom_host::symbol::explain(file);
+        assert!(names.contains(" kernel::crash_on_purpose + ") && names.contains(" kernel::start + "), "{names}\n{t}");
+    }
+}
+/// The reason stays until someone has seen it, and the next start says that there was one.
+#[test]
+fn a_crash_waits_for_a_key() {
+    if !ready() { return; }
+    let data = save_disk("waits", 1024);
+    // Where the file goes there is something else.
+    inside_with("waits-before", "busybox mkdir -p /var\nbusybox rm -rf /var/log\necho mine > /var/log\n", &[], Some(&data));
+    // And no memory is left when it crashes.
+    let mut d = desk_starting("waits", &data, &[], &["-fw_cfg", "name=opt/axiom/crash,string=full"]);
+    d.said("[axiom] called from: ", 1);
+    let crashed = Instant::now();
+    // Someone was typing, and holds a key.
+    let down = |d: &mut Desk| d.r.events("{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"b\"}}}");
+    d.keys("a");
+    down(&mut d);
+    shows(&mut d, "The crash", &["Something went wrong inside the system itself. AXIOM starts again in 30 seconds, or when you press a key."], &draw::UI);
+    shows(&mut d, "The crash", &["trap 14 err 0x0 at "], &draw::MONO);
+    keep_picture(&mut d, "crash");
+    std::thread::sleep(Duration::from_millis(3000).saturating_sub(crashed.elapsed()));
+    d.r.click(640, 400, 1);
+    down(&mut d);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!d.log().contains("restarting: "), "it didn't wait for a new key\n{}", d.log());
+    d.keys("a");
+    d.said("[axiom] restarting: ", 1);
+    assert!(crashed.elapsed() < Duration::from_secs(20), "it didn't listen to the key");
+    d.said("[axiom] last start: state 4, ", 1);
+    d.appears(2);
+    shows(&mut d, "The message", &["AXIOM stopped unexpectedly last time."], &draw::UI);
+    let p = d.r.picture();
+    assert!(shown(&p, "What it said last", &draw::UI).is_none(), "it names a file that isn't there");
+    d.menu(0);
+    assert!(ended(&mut d.c, limit()), "AXIOM didn't turn off\n{}", d.log());
+    assert_eq!(d.log().matches("KERNEL PANIC").count(), 1, "{}", d.log());
+    let _ = fs::remove_file(data);
+}
+/// A reset from outside, such as the computer's own button, is no crash, but nobody asked AXIOM for it either.
+#[test]
+fn a_reset_is_noticed() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("reset", 4096);
+    let mut d = desk_starting("reset", &data, &[], &[]);
+    d.appears(1);
+    d.menu(9);
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("d e a r spc a n n a alt+f4");
+    d.said("[axiom] question: ", 1);
+    d.r.say("{\"execute\":\"system_reset\"}");
+    d.said("[axiom] last start: state 2, ", 1);
+    // The desktop hadn't been up for a minute.
+    d.said(" bytes kept, 2 early", 1);
+    d.appears(2);
+    shows(&mut d, "The message", &["AXIOM stopped unexpectedly last time. What it said last", "is in /var/log/last-start.txt."], &draw::UI);
+    keep_picture(&mut d, "crash-message");
+    d.menu(0);
+    d.off("turning off");
+    // On a computer that was off nothing is kept, and what the disk has about an earlier start stays.
+    let t = inside_with("reset-after", "cat /var/log/last-start.txt\n", &[], Some(&data));
+    let (start, file) = t.split_once("[axiom] kernel ready").unwrap();
+    has(start, &["[axiom] last start: nothing kept"]);
+    has(file, &["AXIOM was cut short while it ran. Noted at the start after it, ", "[axiom] processor: cr0 ", "[axiom] kernel ready", "script finished with 0"]);
+    assert!(!file.contains("question") && !file.contains("notes"), "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// Not a test of its own: the next test runs this inside AXIOM.
+#[test]
+#[ignore = "runs inside AXIOM, started by names_and_traces_are_not_kept"]
+fn falls() { if Path::new("/axiom/winrun").exists() { unsafe { std::ptr::null_mut::<u8>().write_volatile(1) } } }
+/// Whatever starts next on the computer can read what is kept, so it holds nothing about what a person does.
+#[test]
+fn names_and_traces_are_not_kept() {
+    if !ready() || !tools() { return; }
+    let script = "busybox sh -c 'test -f /var/log/last-start.txt && echo BEGIN && cat /var/log/last-start.txt && echo END'\nexport AXIOM_TRACE=calls\n\
+        /programs/letter-to-anna --ignored --exact ask\n/programs/letter-to-anna --ignored --exact falls\nexport AXIOM_TRACE=no\nrestart\n";
+    let (t, _) = changed_run("names", script, &[("/programs/letter-to-anna", &std::env::current_exe().unwrap())], &[], &[], true, ("\nEND", 1));
+    let (first, rest) = t.split_once("\nBEGIN\n").unwrap_or_else(|| panic!("no file about the last start\n{t}"));
+    has(first, &["[trace] letter-to-anna(", "[axiom] letter-to-anna asked for unknown system call 9999", "[axiom] letter-to-anna (pid "]);
+    let (head, kept) = rest.split("\nEND").next().unwrap().split_once('\n').unwrap();
+    assert!(head.starts_with("AXIOM was stopped on purpose. Noted at the start after it, "), "{head}");
+    has(kept, &["[axiom] processor: cr0 ", "[axiom] kernel ready: ", "[axiom] restarting: "]);
+    assert!(!kept.contains("anna") && !kept.contains("[trace]") && !kept.contains("network: 1") && kept.lines().all(|l| l.starts_with("[axiom] ")), "{kept}");
 }
 
 #[test]
 fn a_computer_that_lacks_something_is_refused_with_the_reason() {
     if !ready() { return; }
-    for (name, change, what) in [("nx", &[("host", "host,-nx"), ("max", "max,-nx")][..], "(NX)"), ("smep", &[("host", "host,-smep"), ("max", "max,-smep")][..], "(SMEP)"), ("memory", &[("1024", "900")][..], "893 MB of memory")] {
+    for (name, change, what) in [("nx", &[("host", "host,-nx"), ("max", "max,-nx")][..], "(NX)"), ("smep", &[("host", "host,-smep"), ("max", "max,-smep")][..], "(SMEP)"), ("memory", &[("1024", "900")][..], "892 MB of memory")] {
         let (t, _) = power_run(&format!("refused-{name}"), "poweroff\n", change, false, ("It needs", 1));
         has(&t, &["AXIOM can't start on this computer: ", what, ". It needs "]);
         assert!(!t.contains("kernel ready"), "{t}");
@@ -2110,7 +2229,7 @@ fn a_wrong_clock_is_put_right() {
     if !ready() || !tools() { return; }
     for (name, change, reference) in [("hpet", &[][..], "the HPET"), ("acpi", &[("q35", "q35,hpet=off")][..], "the ACPI timer")] {
         // The figure the start came with is half as large again as it should be, and later the same happens once more.
-        let (t, _) = changed_run(&format!("clock-{name}"), "busybox sleep 4\n", change, &["-fw_cfg", "name=opt/axiom/tsc,string=150", "-fw_cfg", "name=opt/axiom/drift,string=150"], false, ("script finished", 1));
+        let (t, _) = changed_run(&format!("clock-{name}"), "busybox sleep 4\n", &[], change, &["-fw_cfg", "name=opt/axiom/tsc,string=150", "-fw_cfg", "name=opt/axiom/drift,string=150"], false, ("script finished", 1));
         let (measured, said) = (khz(&t, "[axiom] clock: "), khz(&t, "the start said "));
         // The loader's own figure, made wrong here, can be some percent high besides, when this computer is busy.
         assert!(said / measured > 1.4, "{t}");

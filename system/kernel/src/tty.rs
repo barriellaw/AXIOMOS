@@ -2,7 +2,7 @@
 //! has one, and so does the serial line used for testing.
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, draw, task, term::Term};
+use crate::{arch::{self, Global}, bootinfo::BootInfo, draw, kept::{self, Kept}, mem, task, term::Term};
 
 pub const ICRNL: u32 = 0x100;
 const ONLCR: u32 = 4;
@@ -105,6 +105,41 @@ pub fn serial_read() -> Option<u8> {
     (s != 0xFF && s & 1 != 0).then(|| arch::inb(0x3F8))
 }
 pub struct Log;
+/// The same, but gone with a restart: for lines with a program's or a file's name, or a person's words. Whatever starts next on this
+/// computer can read what is kept.
+pub struct Passing;
+/// Where the log outlives a restart.
+static KEPT: Global<Option<&'static mut Kept>> = Global::new(None);
+/// What the start before this one left there, how long that is, how it ended (0: nothing was kept), and how many failed starts that makes.
+static BEFORE: Global<([u8; kept::RING], usize, u32, u32)> = Global::new(([0; kept::RING], 0, 0, 0));
+/// Call it before anything is logged or can go wrong. The loader's view of memory is enough.
+pub fn keep(b: &BootInfo) {
+    if b.kept_len != kept::LEN as u64 { return; }
+    let k = unsafe { &mut *(mem::p2v(b.kept) as *mut Kept) };
+    if k.sound() {
+        let (text, len, end, early) = BEFORE.get();
+        (*len, *end, *early) = (k.text(text), k.last, k.early);
+        k.empty();
+    } else { k.format(); }
+    arch::flush(k as *const Kept as *const u8, kept::LEN);
+    *KEPT.get() = Some(k);
+}
+/// Notes how far this start came, for the next one.
+pub fn state(s: u32) {
+    let Some(k) = KEPT.get() else { return };
+    if k.state == s { return; }
+    k.state = s;
+    if s == kept::ON_PURPOSE { k.early = 0; }
+    arch::flush(*k as *const Kept as *const u8, kept::LEN - kept::RING);
+}
+/// This start went well: the desktop has been up for a minute.
+pub fn settled() {
+    let Some(k) = KEPT.get() else { return };
+    k.early = 0;
+    arch::flush(*k as *const Kept as *const u8, kept::LEN - kept::RING);
+}
+/// How the start before this one ended, how many starts in a row failed with this one counted in, and what the last one said, if that was kept.
+pub fn last_start() -> Option<(u32, u32, &'static [u8])> { let (text, len, end, early) = BEFORE.get(); (*end != 0).then(|| (*end, *early, &text[..*len])) }
 /// How much the log has sent down the serial line. With a window that line fills a file on the computer
 /// outside, so a program that makes the kernel complain without end must not go on for ever.
 pub static SENT: Global<usize> = Global::new(0);
@@ -123,6 +158,19 @@ pub fn last(out: &mut [u8]) {
 }
 impl core::fmt::Write for Log {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        if let Some(k) = KEPT.get() {
+            let from = (k.end % kept::RING as u64) as usize;
+            for b in s.bytes() { k.add(b); }
+            // At once, because someone may press the reset button: a sum without its bytes would make all of it worthless.
+            let (at, len) = if from + s.len() <= kept::RING { (from, s.len()) } else { (0, kept::RING) };
+            arch::flush(k.ring[at..].as_ptr(), len);
+            arch::flush(*k as *const Kept as *const u8, kept::LEN - kept::RING);
+        }
+        Passing.write_str(s)
+    }
+}
+impl core::fmt::Write for Passing {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
         let (ring, end) = RING.get();
         for b in s.bytes() { ring[*end % RING_SIZE] = b; *end += 1; }
         let before = core::mem::replace(SENT.get(), SENT.get().saturating_add(s.len()));
@@ -133,3 +181,6 @@ impl core::fmt::Write for Log {
 }
 #[macro_export]
 macro_rules! log { ($($a:tt)*) => {{ use core::fmt::Write; let _ = writeln!($crate::tty::Log, $($a)*); }} }
+/// For a line that must not be kept over a restart; see `Passing`.
+#[macro_export]
+macro_rules! log_passing { ($($a:tt)*) => {{ use core::fmt::Write; let _ = writeln!($crate::tty::Passing, $($a)*); }} }

@@ -4,7 +4,7 @@
 //! Packets from one program here to another wait in `inside` and are handled one after the other, never by
 //! calling back in, because a kernel stack is small.
 use alloc::{collections::VecDeque, format, vec::Vec};
-use crate::{arch::{self, Global}, fs, log};
+use crate::{arch::{self, Global}, fs, log, log_passing};
 use wire::{ALL, Addr, Ip, Mac, Seen};
 
 mod card;
@@ -151,11 +151,11 @@ pub fn init() {
     (n.addr, n.mask, n.router) = (l.addr, l.mask, l.router);
     if l.names != NOBODY { fs::put("/etc/resolv.conf", format!("nameserver {}\n", dotted(l.names)).into_bytes()); }
     let guess = if given.is_some() { "" } else { " (nobody gave an address, so this is a guess)" };
-    if l.router == NOBODY { return log!("[axiom] network: {}{guess}, no gateway", dotted(l.addr)); }
+    if l.router == NOBODY { return log_passing!("[axiom] network: {}{guess}, no gateway", dotted(l.addr)); }
     // Asking where it is does for an answer. Not every network lets an echo through.
     n.near.push(Neighbour::new(l.router));
     let answers = wait(end, || { if let Some(c) = &mut NET.get().card { c.send(&wire::arp(true, mac, l.addr, [0; 6], l.router)); } }, |f| { arrived(f); NET.get().near.iter().any(|m| m.mac.is_some()).then_some(()) });
-    log!("[axiom] network: {}{guess}, gateway {}", dotted(l.addr), if answers.is_some() { "answers" } else { "doesn't answer" });
+    log_passing!("[axiom] network: {}{guess}, gateway {}", dotted(l.addr), if answers.is_some() { "answers" } else { "doesn't answer" });
 }
 /// Says something again and again until `f` finds the answer in a frame.
 fn wait<T>(end: u64, say: impl Fn(), f: impl Fn(&[u8]) -> Option<T>) -> Option<T> {

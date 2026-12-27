@@ -12,6 +12,8 @@ pub struct BootInfo {
     pub list: u64, pub list_len: u64,
     /// Where the firmware says its ACPI tables begin (the RSDP). 0: it names none.
     pub acpi: u64,
+    /// Memory for messages that outlive a restart (`kept.rs`). A length of 0: there is none.
+    pub kept: u64, pub kept_len: u64,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

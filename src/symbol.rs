@@ -56,10 +56,15 @@ fn plain(part: &str) -> String {
 
 /// How the kernel's own line about a panic begins. A program can print the last two words too.
 const PANIC: &str = "[axiom] KERNEL PANIC: ";
+/// And its line about a start that went well.
+const READY: &str = "[axiom] kernel ready: ";
 /// What to tell a person after the window closed, when its log says that the kernel stopped. `names`: the
 /// kernel is the one built here, so its addresses can be named.
 pub fn last_words(text: &str, names: bool) -> Option<String> {
-    text.lines().any(|l| l.starts_with(PANIC)).then(|| format!("AXIOM stopped because of a fault in its kernel. What it said is in target/axiom-last.log.\n{}", if names { explain(text) } else { String::new() }))
+    let mut after = text.lines().skip_while(|l| !l.starts_with(PANIC));
+    after.next()?;
+    let what = if after.any(|l| l.starts_with(READY)) { "AXIOM had a fault in its kernel and started again." } else { "AXIOM stopped because of a fault in its kernel." };
+    Some(format!("{what} What it said is in target/axiom-last.log.\n{}", if names { explain(text) } else { String::new() }))
 }
 /// When what AXIOM printed holds a kernel panic: which functions its addresses belong to.
 pub fn explain(text: &str) -> String {
@@ -86,6 +91,13 @@ mod tests {
         assert_eq!(symbol(entry).unwrap(), "_start + 0x0");
         assert_eq!((symbol(0), symbol(u64::MAX), symbol(0xffff_ffff_8000_0000 - 1)), (None, None, None));
         assert_eq!(find(&b[..100], entry), None);
+    }
+    #[test]
+    fn last_words_say_whether_it_went_on() {
+        let crash = "[axiom] kernel ready: 1 files\n[axiom] KERNEL PANIC: panicked at x:\ntrap 14\n[axiom] restarting: port\n";
+        assert_eq!(last_words("[axiom] kernel ready: 1 files\n", false), None);
+        assert!(last_words(crash, false).unwrap().starts_with("AXIOM stopped because of a fault in its kernel. What it said is in target/axiom-last.log.\n"));
+        assert!(last_words(&format!("{crash}Starting AXIOM...\n[axiom] kernel ready: 1 files\n"), false).unwrap().starts_with("AXIOM had a fault in its kernel and started again. What it said is in target/axiom-last.log.\n"));
     }
     #[test]
     fn names_are_readable() {

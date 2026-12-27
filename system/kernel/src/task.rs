@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log, mem::{self, Space, SpaceRef}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -293,7 +293,7 @@ pub fn fault(f: &Frame, sig: i32, what: &str) {
     let a = t.proc.actions.borrow()[sig as usize];
     if a.handler > 1 && t.mask.get() & 1 << (sig - 1) == 0 { t.raise(sig); return; }
     let addr = if f.vec == 14 { arch::read_cr2() } else { 0 };
-    log!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.plain_name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
+    log_passing!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.plain_name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
     let story = format!("{} {what} and was closed. AXIOM and your other programs are fine.", t.proc.name());
     if let Some(tty) = &*t.proc.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
     *t.proc.story.borrow_mut() = story;

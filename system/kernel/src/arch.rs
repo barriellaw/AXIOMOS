@@ -134,6 +134,13 @@ pub fn load_cr3(p: u64) { unsafe { asm!("mov cr3, {}", in(reg) p) } }
 pub fn read_cr3() -> u64 { let v; unsafe { asm!("mov {}, cr3", out(reg) v) }; v }
 pub fn read_cr2() -> u64 { let v; unsafe { asm!("mov {}, cr2", out(reg) v) }; v }
 pub fn invlpg(a: u64) { unsafe { asm!("invlpg [{}]", in(reg) a) } }
+/// Writes everything the processor holds back to memory. A reset throws away what is only in the processor.
+pub fn wbinvd() { unsafe { asm!("wbinvd") } }
+/// The same for a few bytes.
+pub fn flush(at: *const u8, len: usize) {
+    for line in (at as usize & !63..at as usize + len).step_by(64) { unsafe { asm!("clflush [{}]", in(reg) line) } }
+    unsafe { asm!("mfence") }
+}
 pub fn halt_forever() -> ! { loop { unsafe { asm!("cli", "hlt") } } }
 /// Restarts any x86 computer: with no table of traps, one trap leads to the next until the processor gives up.
 pub fn triple_fault() -> ! {

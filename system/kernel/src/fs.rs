@@ -322,7 +322,12 @@ pub fn mkdirs(path: &str) -> NodeRef {
     }
     n
 }
-pub fn put(path: &str, data: Vec<u8>) { mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(Data::Own(data)), 0o644)); }
+/// Writes a whole file. False: something that is no folder is in the way.
+pub fn put(path: &str, data: Vec<u8>) -> bool {
+    let n = Node::new(Kind::File(Data::Own(data)), 0o644);
+    mkdirs(split(path).0).insert(split(path).1, n.clone());
+    lookup(path).is_ok_and(|f| Rc::ptr_eq(&f, &n))
+}
 
 /// Error: the start-up disk doesn't give what it should.
 pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Result<(), i32> {

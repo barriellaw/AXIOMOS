@@ -12,6 +12,8 @@ mod bootinfo;
 use bootinfo::*;
 #[path = "../../list.rs"]
 mod list;
+#[path = "../../kept.rs"]
+mod kept;
 
 static mut ST: usize = 0;
 unsafe fn at<T: Copy>(base: usize, off: usize) -> T { unsafe { *((base + off) as *const T) } }
@@ -108,6 +110,15 @@ fn check_computer() {
     if cr4 & 1 << 12 != 0 { refuse("its firmware set up memory in a way AXIOM can't use (5-level paging)", "that turned off in the computer's setup"); }
     let mb = memory_for_programs() >> 20;
     if mb < 900 && !asked(b"opt/axiom/anymemory\0") { refuse(&alloc::format!("it has {mb} MB of memory for programs"), "900 MB"); }
+}
+/// Sets aside the memory where the kernel's messages outlive a restart, before anything else can take it, and notes that a start begins.
+fn keep() -> (u64, u64) {
+    for mut at in kept::PLACES {
+        if efi!(bs(), 40, (u32, u32, usize, *mut u64), 2, kept::KIND, kept::LEN / 4096, &mut at) != 0 { continue; }
+        unsafe { &mut *(at as *mut kept::Kept) }.starting();
+        return (at, kept::LEN as u64);
+    }
+    (0, 0)
 }
 /// Whether the person outside a virtual computer asked for this. The kernel's `setting` explains the ports.
 fn asked(name: &[u8]) -> bool {
@@ -266,6 +277,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     unsafe { ST = system };
     efi!(bs(), 256, (usize, u64, usize, usize), 0, 0, 0, 0); // no watchdog
     print("Starting AXIOM...");
+    let (kept, kept_len) = keep();
     check_computer();
     let dev: usize = unsafe { at(protocol(image, &LOADED_IMAGE), 24) };
     let fs = protocol(dev, &FILE_SYSTEM);
@@ -325,7 +337,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     }
     unsafe {
         *info = BootInfo { fb, width, height, stride, bgr, map: mapp as u64, map_len: size as u64, map_desc: desc as u64,
-            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64), acpi };
+            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64), acpi, kept, kept_len };
         asm!("cli", "mov ecx, 0xC0000080", "rdmsr", "or eax, 0x800", "wrmsr", "mov cr3, r8", "jmp r9",
             in("r8") cr3, in("r9") entry, in("rdi") info, options(noreturn));
     }

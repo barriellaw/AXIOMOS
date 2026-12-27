@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -64,8 +64,8 @@ fn answered(asked: Option<String>, answer: Option<i64>) {
     let Some(s) = asked else { return };
     let k = TRACED.get();
     *k = k.saturating_add(1);
-    if *crate::SCRIPTED.get() && *k > TRACE_MAX { if *k == TRACE_MAX + 1 { log!("[trace] too many lines; the rest are left out"); } return; }
-    match answer { Some(v) => log!("{s} = {v}"), None => log!("{s} = ?") }
+    if *crate::SCRIPTED.get() && *k > TRACE_MAX { if *k == TRACE_MAX + 1 { log_passing!("[trace] too many lines; the rest are left out"); } return; }
+    match answer { Some(v) => log_passing!("{s} = {v}"), None => log_passing!("{s} = ?") }
 }
 
 /// Every return to a program passes here: end it or deliver its signals first.
@@ -1145,7 +1145,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA008 => desktop::screen_size(),
         0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,
         0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
-        _ => { log!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }
+        _ => { log_passing!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }
     })
 }
 /// Which program was politely declined what, and which was told yes when nothing was done, each once.
@@ -1162,8 +1162,8 @@ fn decline(p: &task::Proc, n: u64) { note(&DECLINED, p, n); }
 /// For every arm that answers yes without doing what was asked.
 fn pretend(p: &task::Proc, n: u64) { note(&PRETENDED, p, n); }
 pub fn log_declined() {
-    for (name, n) in DECLINED.get().iter() { log!("[axiom] {name} was refused system call {n}"); }
-    for (name, n) in PRETENDED.get().iter() { log!("[axiom] {name} was told yes to system call {n}, which does nothing"); }
+    for (name, n) in DECLINED.get().iter() { log_passing!("[axiom] {name} was refused system call {n}"); }
+    for (name, n) in PRETENDED.get().iter() { log_passing!("[axiom] {name} was told yes to system call {n}, which does nothing"); }
 }
 impl mem::Space {
     /// Kernel address of a byte in this (possibly not active) space, bringing it in if needed.

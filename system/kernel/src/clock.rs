@@ -67,6 +67,16 @@ pub fn init(c: Clocks, said: u64, drift: Option<u64>) {
     *WATCH.get() = Some((r, r.both().0, arch::now_ns() + 1_000_000_000, false));
 }
 
+/// Year, month and day of a time in seconds since 1970. Counts in years that begin in March, so that the odd day comes last.
+pub fn date(unix: u64) -> (u64, u64, u64) {
+    let days = unix / 86400 + 719_468;
+    let (age, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    (age * 400 + year + (month > 9) as u64, if month > 9 { month - 9 } else { month + 3 }, day - (153 * month + 2) / 5 + 1)
+}
+
 /// Called from the main loop. A new rate is taken when it is more than 200 parts in a million away; one more than a tenth
 /// away only when the next comparison says so too, as a virtual computer that was paused gives absurd ones.
 pub fn check() {

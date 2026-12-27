@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
+use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -81,7 +81,7 @@ pub fn letter() {
 pub fn welcome() {
     // Linux programs open their windows through this one. It has no window, and says so if it stops.
     let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-    match task::spawn("/axiom/xserver", &[], "/", &tty) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log!("[axiom] Linux programs can't open windows: {e}") }
+    match task::spawn("/axiom/xserver", &[], "/", &tty) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
@@ -360,7 +360,7 @@ impl Desk {
     }
     /// Opens a question in place of an older one about the same thing.
     fn ask(&mut self, title: &str, text: &str, labels: &[&str], mark: usize, from: Option<u64>, then: Then) {
-        log!("[axiom] question: {text}");
+        log_passing!("[axiom] question: {text}");
         self.wins.retain(|w| !matches!(w.body, Body::Ask { from: f, .. } if f == from));
         let mut lines = wrap(&UI, text, 400);
         lines.truncate(LINES);
@@ -453,7 +453,7 @@ impl Desk {
         }
     }
     fn notes(&mut self, path: &str) {
-        let cant = |why: &str| { log!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };
+        let cant = |why: &str| { log_passing!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };
         let file = match fs::resolve(path, true) { Ok(f) => Some(f), Err(2) => None, Err(e) => return cant(trouble(e)) };
         if let Some((n, _)) = &file && !n.is_file() { return cant(if n.is_dir() { trouble(21) } else { "It isn't a file with text in it." }); }
         let seen = file.as_ref().map(|(n, _)| (n.ino, n.ver.get()));
@@ -838,9 +838,10 @@ pub fn tick() {
             message(&format!("{} stopped", p.name()), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
         }
     }
-    if d.dirty { d.dirty = false; d.paint(); d.frame = arch::now_ns() + 12_000_000; }
+    if d.dirty { d.dirty = false; d.paint(); d.frame = arch::now_ns() + 12_000_000; crate::tty::state(crate::kept::DESKTOP); }
 }
-pub fn panic_screen(why: &str) { stop_screen("AXIOM had to stop", "Something went wrong inside the system itself. Restart to carry on.", why) }
+/// Says whether there is a screen to show it on.
+pub fn panic_screen(why: &str) -> bool { stop_screen("AXIOM had to stop", "Something went wrong inside the system itself. AXIOM starts again in 30 seconds, or when you press a key.", why); DESK.get().is_some() }
 /// The last thing AXIOM shows. Asks for no memory.
 pub fn stop_screen(title: &str, what: &str, why: &str) {
     let Some(d) = DESK.get().as_mut() else { return };

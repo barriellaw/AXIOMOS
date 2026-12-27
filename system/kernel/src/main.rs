@@ -15,6 +15,9 @@ mod fs;
 #[path = "../../font/draw.rs"]
 mod draw;
 mod gfx;
+#[path = "../../kept.rs"]
+#[allow(dead_code)]
+mod kept;
 mod lazy;
 #[path = "../../list.rs"]
 mod list;
@@ -32,7 +35,7 @@ mod tty;
 mod virtio;
 mod sock;
 mod wait;
-use alloc::{string::ToString, vec, vec::Vec};
+use alloc::{format, string::ToString, vec, vec::Vec};
 use arch::Global;
 use bootinfo::*;
 
@@ -40,7 +43,12 @@ core::arch::global_asm!(".global _start", "_start:", "lea rsp, [rip + BOOT_STACK
 #[repr(align(16))] struct Boot(#[allow(dead_code)] [u8; 65536]);
 #[unsafe(no_mangle)] static mut BOOT_STACK: Boot = Boot([0; 65536]);
 static INFO: Global<Option<BootInfo>> = Global::new(None);
-static PANICKED: Global<bool> = Global::new(false);
+/// How many times: reporting a panic can panic too.
+static PANICKED: Global<u32> = Global::new(0);
+/// The crash a test asked for, if AXIOM is to restart after it, though it runs a script.
+static ASKED: Global<Option<Crash>> = Global::new(None);
+#[derive(Clone, Copy, PartialEq)]
+enum Crash { Once, Later, Twice, Full }
 static SCRIPTED: Global<bool> = Global::new(false);
 /// The ports for turning off and restarting, worked out at the start so that a crashed kernel can still use them.
 static POWER: Global<acpi::Power> = Global::new(acpi::Power { off: None, reset: None });
@@ -65,6 +73,7 @@ fn setting(name: &str) -> Option<Vec<u8>> {
 
 extern "C" fn start(b: *const BootInfo) -> ! {
     let b = unsafe { *b };
+    tty::keep(&b);
     arch::init(b.tsc_hz);
     // The information block sits in the loader's memory: reach everything through the
     // kernel's own view from here on, because the loader's low mapping goes away.
@@ -93,18 +102,44 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     desktop::letter();
     save::init();
     fs::name_computer();
+    let before = tty::last_start();
+    let mut written = false;
+    if let Some((end, early, text)) = before {
+        let how = match end { kept::STARTING => "AXIOM didn't get as far as its desktop.", kept::DESKTOP => "AXIOM was cut short while it ran.", kept::CRASHED => "AXIOM crashed.", _ => "AXIOM was stopped on purpose." };
+        let ((y, m, d), minute) = (clock::date(fs::unix_ns() / 1_000_000_000), fs::unix_ns() / 60_000_000_000);
+        let head = format!("{how} Noted at the start after it, {y}-{m:02}-{d:02} {:02}:{:02} UTC. What it said last:\n", minute / 60 % 24, minute % 60);
+        written = fs::put("/var/log/last-start.txt", [head.as_bytes(), text].concat());
+        log!("[axiom] last start: state {end}, {} bytes kept, {early} early", text.len());
+    } else { log!("[axiom] last start: nothing kept"); }
     log!("[axiom] kernel ready: {count} files, {} MB free, screen {}x{}", mem::usage().0 >> 20, b.width, b.height);
-    if setting("opt/axiom/crash").is_some() { *SCRIPTED.get() = true; crash_on_purpose(); }
+    if let Some(how) = setting("opt/axiom/crash") {
+        // These crash one start, and the one after it finds out. Any other word: crash and turn off.
+        let how = match &how[..] { b"once" => Crash::Once, b"later" => Crash::Later, b"twice" => Crash::Twice, b"full" => Crash::Full, _ => { *SCRIPTED.get() = true; crash_on_purpose(); return power(false) } };
+        if before.is_none() {
+            *ASKED.get() = Some(how);
+            if how == Crash::Full { use_up(); }
+            if how != Crash::Later { crash_on_purpose(); }
+        }
+    }
     if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
     let mut script = None;
     if let Some(s) = setting("opt/axiom/script") {
         *SCRIPTED.get() = true;
         fs::put("/tmp/script", s);
         let t = tty::Tty::new(tty::Screen::Serial, 80, 25);
-        match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log!("[axiom] script: {e}"); power(false); } }
+        match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
     } else { desktop::welcome(); }
+    let mut unexpected = script.is_none() && before.is_some_and(|b| b.0 != kept::ON_PURPOSE);
+    let (mut settled, since) = (false, arch::now_ns());
     loop {
         desktop::tick();
+        if *ASKED.get() == Some(Crash::Later) { crash_on_purpose(); }
+        // Not before the first round, whose windows would cover it.
+        if core::mem::take(&mut unexpected) {
+            let place = if written { " What it said last is in /var/log/last-start.txt." } else { "" };
+            desktop::message("AXIOM stopped unexpectedly", &format!("AXIOM stopped unexpectedly last time.{place}"));
+        }
+        if !settled && arch::now_ns() - since > 60_000_000_000 { settled = true; tty::settled(); }
         save::tick();
         task::alarms();
         clock::check();
@@ -129,24 +164,10 @@ fn cannot_start() -> ! {
 /// Turns the computer off, or restarts it, through its firmware.
 pub fn power(restart: bool) -> ! {
     let _ = save::now();
+    tty::state(kept::ON_PURPOSE);
     *tty::SENT.get() = 0; // each way tried has to be said
-    let ways = *POWER.get();
-    if restart {
-        if let Some((port, value)) = ways.reset {
-            log!("[axiom] restarting: ACPI tables, port {port:#x}, value {value:#x}");
-            arch::outb(port, value);
-            pause();
-        }
-        // Where most PCs have it. It takes the two writes.
-        log!("[axiom] restarting: port 0xcf9, value 0x6");
-        arch::outb(0xCF9, 2);
-        arch::outb(0x80, 0);
-        arch::outb(0xCF9, 6);
-        pause();
-        log!("[axiom] restarting: triple fault");
-        arch::triple_fault()
-    }
-    if let Some(sleep) = ways.off { turn_off(sleep); }
+    if restart { restart_now(false) }
+    if let Some(sleep) = POWER.get().off { turn_off(sleep); }
     // What the firmware is asked next shouldn't return. If it does, this stays on the screen.
     desktop::stop_screen("AXIOM has stopped", "You can turn the computer off now.", "");
     log!("[axiom] turning off: the firmware");
@@ -158,6 +179,31 @@ pub fn power(restart: bool) -> ! {
         f(2, 0, 0, 0);
     }
     arch::halt_forever()
+}
+
+/// Every way there is, one after the other. The next start reads what is kept in memory, and a reset throws away what is only in the
+/// processor: nothing may be said between `wbinvd` and the reset.
+fn restart_now(crashed: bool) -> ! {
+    let tables = || if let Some((port, value)) = POWER.get().reset {
+        log!("[axiom] restarting: ACPI tables, port {port:#x}, value {value:#x}");
+        arch::wbinvd();
+        arch::outb(port, value);
+        pause();
+    };
+    // Bit 3 of this port asks for the power to go off and on, and then nothing is kept. After a crash the way without it comes first.
+    let late = crashed && POWER.get().reset.is_some_and(|(port, value)| port == 0xCF9 && value & 8 != 0);
+    if !late { tables(); }
+    // Where most PCs have it. It takes the two writes.
+    log!("[axiom] restarting: port 0xcf9, value 0x6");
+    arch::wbinvd();
+    arch::outb(0xCF9, 2);
+    arch::outb(0x80, 0);
+    arch::outb(0xCF9, 6);
+    pause();
+    if late { tables(); }
+    log!("[axiom] restarting: triple fault");
+    arch::wbinvd();
+    arch::triple_fault()
 }
 
 /// How this computer turns off and restarts, from the firmware's tables.
@@ -198,7 +244,7 @@ fn turn_off(s: acpi::Sleep) {
 }
 /// Time for the computer to do as it was told. Interrupts are off, so the processor's counter is all there is.
 fn pause() {
-    let end = arch::rdtsc() + 3 * INFO.get().map_or(0, |b| b.tsc_hz);
+    let end = arch::rdtsc() + 3 * arch::rate();
     while arch::rdtsc() < end { core::hint::spin_loop(); }
 }
 
@@ -208,6 +254,15 @@ fn pause() {
 fn crash_on_purpose() {
     unsafe { (0xFFFF_B000_0000_0000 as *const u8).read_volatile(); }
     log!("[axiom] the crash didn't happen");
+}
+
+/// Takes all memory there is, down to the last few bytes, for the test that crashes without any.
+fn use_up() {
+    let mut n = 1 << 20;
+    while n > 0 {
+        let mut v = Vec::<u8>::new();
+        if v.try_reserve_exact(n).is_ok() { core::mem::forget(core::hint::black_box(v)); } else { n /= 2; }
+    }
 }
 
 /// Logs the return addresses on the stack in use, innermost first. A frame counts only when it
@@ -232,15 +287,51 @@ fn log_callers() {
     log!("");
 }
 
+/// Text that asks for no memory. What doesn't fit is left out.
+struct Short([u8; 1024], usize);
+impl core::fmt::Write for Short {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for b in s.bytes().take(self.0.len() - self.1) { self.0[self.1] = if b.is_ascii() { b } else { b'?' }; self.1 += 1; }
+        Ok(())
+    }
+}
+/// Time to read why, or until someone presses a key. Not at once: they may have been typing. A key held since then goes on
+/// saying that it is down, and doesn't count either.
+fn let_it_be_read() {
+    let (from, second, mut held) = (arch::rdtsc(), arch::rate(), 0u128);
+    loop {
+        let gone = (arch::rdtsc() - from) / second;
+        if gone >= 30 { return; }
+        match ps2::raw() {
+            Some((key, true)) if gone >= 2 && held & 1 << key == 0 => return,
+            Some((key, true)) => held |= 1 << key,
+            Some((key, false)) => held &= !(1 << key),
+            None => {}
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// Having no memory is one reason to come here, so nothing may ask for any. Files aren't saved: this could damage them.
 #[panic_handler]
 fn panic(i: &core::panic::PanicInfo) -> ! {
+    let times = *PANICKED.get() + 1;
+    *PANICKED.get() = times;
+    if times > 2 { arch::halt_forever(); }
+    tty::state(kept::CRASHED);
     *tty::SENT.get() = 0; // however full the log is, this has to get out
     log!("[axiom] KERNEL PANIC: {i}");
     // A second panic while reporting the first must not start all over again.
-    if core::mem::replace(PANICKED.get(), true) { arch::halt_forever(); }
-    log_callers();
-    // So that a test's computer doesn't stay on.
-    if *SCRIPTED.get() && let Some(sleep) = POWER.get().off { turn_off(sleep); }
-    desktop::panic_screen(&i.to_string());
-    arch::halt_forever()
+    if times == 1 {
+        log_callers();
+        if *ASKED.get() == Some(Crash::Twice) { crash_on_purpose(); }
+        if !*SCRIPTED.get() {
+            static WHY: Global<Short> = Global::new(Short([0; 1024], 0));
+            use core::fmt::Write;
+            let _ = write!(WHY.get(), "{i}");
+            if desktop::panic_screen(core::str::from_utf8(&WHY.get().0[..WHY.get().1]).unwrap_or("")) { let_it_be_read(); }
+        // So that a test's computer doesn't stay on.
+        } else if ASKED.get().is_none() && let Some(sleep) = POWER.get().off { turn_off(sleep); }
+    }
+    restart_now(true)
 }

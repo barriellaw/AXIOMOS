@@ -1428,6 +1428,41 @@ fn packages_wait_for_each_other() {
     let c = part(&t, "C", "D");
     assert!(c.starts_with("state: 2 files removed.\n") && !c.contains(".part") && !c.contains("state.files"), "{c}");
 }
+/// Taking one package out must not take from another, and must be possible for every package that could be placed.
+#[test]
+fn packages_share_and_let_go() {
+    if !ready() || !tools() { return; }
+    let shared: Piece = (b'0', "usr/share/both/data", 0o644, "", b"shared data\n");
+    let with = |n: &str| { let (at, run) = (format!("usr/bin/{n}"), format!("#!/bin/sh\necho {n}: $(busybox cat /usr/share/both/data)\n")); deb(n, "1", &[(b'0', &at, 0o755, "", run.as_bytes()), shared, (b'2', "usr/share/both/link", 0o777, "data", b"")]) };
+    let (one, two) = (with("one"), with("two"));
+    let far = format!("usr/share/{}/{}", ["d".repeat(240), "e".repeat(240), "f".repeat(240)].join("/"), "g".repeat(200));
+    let up = far.rsplit_once('/').unwrap().0;
+    let last = format!("{up}/{}", "g".repeat(1000 - up.len() - 1));
+    let long = deb("long", "1", &[(b'0', &last, 0o644, "", b"x"), (b'2', "usr/far", 0o777, "share", b"")]);
+    // Through a link that is there already, a name can get longer than the package says.
+    let (via, over) = (deb("via", "1", &[(b'0', &far, 0o644, "", b"x")]), deb("over", "1", &[(b'0', &format!("home/far/{}", "h".repeat(250)), 0o644, "", b"x"), (b'0', &format!("home/far/{0}/{0}", "h".repeat(249)), 0o644, "", b"x")]));
+    let names: Vec<String> = (0..1000).map(|i| format!("{}{i}", "a/".repeat(495))).collect();
+    let deep = deb("deep", "1", &names.iter().map(|n| (b'0', &n[..], 0o644, "", &b"x"[..])).collect::<Vec<_>>());
+    let half = b"axiom package 1\tunfinished\nname\tghost\t1\nf\t/usr/bin/two\t60\t00000000\nf\t/usr/share/both/data\t12\tCRC\n";
+    let half = String::from_utf8_lossy(half).replace("CRC", &format!("{:08x}", u32::from_le_bytes(gz(b"shared data\n").iter().rev().skip(4).take(4).rev().copied().collect::<Vec<_>>().try_into().unwrap())));
+    let files: &[(&str, &[u8])] = &[("/programs/one.deb", &one), ("/programs/two.deb", &two), ("/programs/long.deb", &long), ("/programs/via.deb", &via), ("/programs/over.deb", &over), ("/programs/deep.deb", &deep), ("/half", half.as_bytes())];
+    let t = with_files("share", &format!("echo A\n/programs/one.deb\n/programs/two.deb\nunpack --remove one\ntwo\necho B\nunpack --remove two\nbusybox ls /usr/share/both\necho C\n\
+        /programs/one.deb\nrm /usr/share/both/data\n/programs/two.deb\nunpack --remove one\ntwo\ncp /half /var/lib/axiom/packages/ghost.files\nunpack --remove ghost\ntwo\nunpack --remove two\necho D\n\
+        /programs/long.deb\nunpack --remove long\necho E\n/programs/via.deb\nbusybox ln -s /{up} /home/far\n/programs/over.deb\necho F\n\
+        /programs/deep.deb\nbusybox cut -d. -f1 /proc/uptime\nbusybox sh -c 'unpack --remove deep & while busybox head -n1 /var/lib/axiom/packages/deep.files; do :; done; wait' 2> /dev/null\nbusybox cut -d. -f1 /proc/uptime\necho G\n"), files, None);
+    has(part(&t, "A", "B"), &["two: shared data\n", "one: 1 file removed.\n2 are still needed by another package and were left.\ntwo: shared data\n"]);
+    let b = part(&t, "B", "C");
+    assert!(b.starts_with("two: 3 files removed.\n") && !b.contains("data"), "{b}");
+    let c = part(&t, "C", "D");
+    assert!(c.matches("two: shared data\n").count() == 3 && c.ends_with("two: 3 files removed.\n"), "{c}");
+    has(part(&t, "D", "E"), &["long: 2 files removed.\n"]);
+    has(part(&t, "E", "F"), &["over.deb isn't safe to unpack: it has a name that is too long.\n"]);
+    let f = part(&t, "F", "G");
+    // While it is being taken out, its record says so: a power cut would leave only a part of it.
+    has(f, &["axiom package 1\tunfinished\n", "deep: 1000 files removed.\n"]);
+    let times: Vec<u32> = f.lines().filter_map(|l| l.parse().ok()).collect();
+    assert!(times.len() == 2 && times[1] - times[0] < 10, "{f}");
+}
 /// When the save disk is full nothing at all is kept, so a package must not fill it.
 #[test]
 fn a_package_that_cannot_be_kept_is_refused() {

@@ -153,8 +153,9 @@ pub fn now() -> Result<(), i32> { SAVE.get().as_mut().map_or(Ok(()), |s| s.save(
 /// Before turning off from the menu. False: something won't be kept and the person hasn't been told
 /// yet, so AXIOM stays on to say it.
 pub fn may_stop() -> bool { let told = SAVE.get().as_ref().is_none_or(|s| s.told); now().is_ok() || told }
-/// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept.
-pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| s.space()) }
+/// How many bytes more can be kept at this path, and how many in all. `None` where nothing is kept. Counting takes memory, and any
+/// program can ask: with little left the answer is none.
+pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| s.stopped.is_none() && !unsaved(path)).map(|s| if mem::tight(32 << 20) { (0, s.log.room() * SECTOR as u64) } else { s.space() }) }
 /// For /proc/mounts: whether files are being kept.
 pub fn working() -> bool { SAVE.get().as_ref().is_some_and(|s| s.stopped.is_none()) }
 

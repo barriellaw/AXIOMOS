@@ -259,14 +259,16 @@ fn missing(name: &str, text: &str) {
 pub type Piece<'a> = (u8, &'a str, u32, &'a str, &'a [u8]);
 pub fn tar_of(all: &[Piece]) -> Vec<u8> {
     let mut t = vec![];
-    for (kind, name, mode, to, data) in all {
+    for &(kind, mut name, mode, to, data) in all {
+        // A name that doesn't fit goes in front, in an entry of its own.
+        if name.len() > 100 { t.extend(&tar_of(&[(b'L', "long", 0, "", name.as_bytes())])[..512 + name.len().next_multiple_of(512)]); name = "long"; }
         let mut h = [0u8; 512];
         let mut put = |at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
-        (put(0, name.as_bytes()), put(100, format!("{mode:07o}").as_bytes()), put(124, format!("{:011o}", data.len()).as_bytes()), put(136, b"07346545000"), put(148, b"        "), put(156, &[*kind]), put(157, to.as_bytes()), put(257, b"ustar  "));
+        (put(0, name.as_bytes()), put(100, format!("{mode:07o}").as_bytes()), put(124, format!("{:011o}", data.len()).as_bytes()), put(136, b"07346545000"), put(148, b"        "), put(156, &[kind]), put(157, to.as_bytes()), put(257, b"ustar  "));
         let sum: u32 = h.iter().map(|b| *b as u32).sum();
         h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
         t.extend(h);
-        t.extend(*data);
+        t.extend(data);
         t.resize(t.len().next_multiple_of(512), 0);
     }
     t.resize(t.len() + 1024, 0);

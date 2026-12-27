@@ -159,12 +159,47 @@ fn archives_are_read_as_tar_writes_them() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+/// The longest path a package may have must come back from the record too, or it could never be taken out.
+#[test]
+fn a_record_holds_the_longest_path() {
+    let r = Record { name: "a".into(), version: "1".into(), finished: true, lines: vec![Line::Folder(format!("/{}", "x".repeat(1000)))] };
+    assert_eq!(Record::read(&r.write()), Some(r));
+}
 #[test]
 fn names_are_cleaned_or_refused() {
     for (a, b) in [("./a", "a"), ("/a", "a"), ("a//b/", "a/b"), ("././a/./b", "a/b"), (".", ""), ("./", ""), ("a/..b", "a/..b"), ("Źdźbło", "Źdźbło")] { assert_eq!(clean(a.as_bytes()).as_deref(), Ok(b)); }
     for a in ["..", "../a", "a/../b", "a/..", "/../a"] { assert_eq!(clean(a.as_bytes()), Err(Bad::Unsafe(OUTSIDE)), "{a}"); }
     for n in [1000, 1001] { assert_eq!(clean("x".repeat(n).as_bytes()).is_ok(), n == 1000); }
     for a in [&b"a\nb"[..], b"a\tb", b"a\x7f", b"\x1b[2J", b"a\xff", "a\u{85}b".as_bytes()] { assert_eq!(clean(a), Err(Bad::Unsafe(UNSHOWN)), "{a:?}"); }
+}
+/// `unpack` itself, on this computer. What it said, and whether all went well.
+fn unpack(args: &[&std::ffi::OsStr]) -> (bool, String) {
+    let o = Command::new(axiom_host::UNPACK).args(args).output().unwrap();
+    (o.status.success(), String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned())
+}
+#[test]
+fn unpacking_into_a_folder_leaves_what_is_there() {
+    let (dir, file) = (temp("into"), temp("into.deb"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, b) in [(".part", "mine"), (".part0", "mine too"), ("a", "a file, not a folder")] { std::fs::write(dir.join(n), b).unwrap(); }
+    std::fs::write(&file, common::deb("x", "1", &[(b'0', "a/b/c", 0o644, "", b"c"), (b'5', "a/b/d", 0o755, "", b""), (b'0', ".part1", 0o644, "", b"its own"), (b'0', "z", 0o644, "", b"z")])).unwrap();
+    let (ok, said) = unpack(&["--to".as_ref(), dir.as_os_str(), file.as_os_str()]);
+    assert!(ok && said.contains("2 files added") && said.contains("2 were already there and were left alone."), "{said}");
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, [".part", ".part0", ".part1", "a", "z"]);
+    for (n, b) in [(".part", "mine"), (".part0", "mine too"), (".part1", "its own"), ("a", "a file, not a folder")] { assert_eq!(std::fs::read_to_string(dir.join(n)).unwrap(), b); }
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_file(file).unwrap();
+}
+/// A few hundred kB of names must not keep the program busy for minutes.
+#[test]
+fn many_needs_are_read_quickly() {
+    let t = format!("Package: a\nVersion: 1\nArchitecture: all\nDepends: {}\n", (0..300_000).map(|i| format!("lib{i}")).collect::<Vec<_>>().join(","));
+    let start = std::time::Instant::now();
+    assert_eq!(control(t.as_bytes()).unwrap().needs.len(), 300_000);
+    assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
 }
 /// Before `tar` had a kind for folders, a slash at the end said it.
 #[test]

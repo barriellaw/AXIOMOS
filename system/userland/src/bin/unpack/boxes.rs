@@ -1,7 +1,7 @@
 //! What is in a package: `ar` and `tar` archives, the `control` file, `.desktop` files, and the record of what was placed.
 //! Everything read here was downloaded. Nothing makes a system call or panics, and sizes are compared with what is
 //! there before they are used.
-use std::fmt::Write;
+use std::{collections::HashSet, fmt::Write};
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Bad { Damaged(&'static str), Unsafe(&'static str) }
@@ -15,8 +15,8 @@ pub const CROWD: &str = "it holds more files and folders than AXIOM can keep tra
 pub const TWICE: &str = "two things in it have the same name";
 /// The most that one package may hold, folders that are only on the way included.
 pub const MANY: usize = 200_000;
-/// The longest path. The longest in 36 real packages has 172 bytes.
-const LENGTH: usize = 1000;
+/// The longest path, without the slash in front. The longest in 36 real packages has 172 bytes.
+pub const LENGTH: usize = 1000;
 const CUT: Bad = Damaged("it ends too early");
 const NUMBER: Bad = Damaged("a number in it makes no sense");
 
@@ -132,12 +132,12 @@ pub fn control(b: &[u8]) -> Result<Control, Bad> {
     let must = |k| get(k).ok_or(Damaged("it doesn't say what it is"));
     let (name, version, made_for) = (must("Package")?, must("Version")?, must("Architecture")?);
     if !named(name) || !(1..=100).contains(&version.len()) || !version.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._:~".contains(&b)) || !named(made_for) { return Err(Unsafe(NAMELESS)); }
-    let mut needs: Vec<String> = Vec::new();
+    let (mut needs, mut known) = (Vec::new(), HashSet::new());
     for n in get("Depends").unwrap_or("").split(',') {
         // "libvulkan1 (>= 1.2) | libegl1:any" in the words of a person.
         let any: Vec<&str> = n.split('|').map(|a| a.trim().split([' ', '(', ':', '[']).next().unwrap_or("")).filter(|a| named(a)).collect();
         let n = any.join(" or ");
-        if !n.is_empty() && !needs.contains(&n) { needs.push(n); }
+        if !n.is_empty() && known.insert(n.clone()) { needs.push(n); }
     }
     Ok(Control { name: name.into(), version: version.into(), made_for: made_for.into(), size: get("Installed-Size").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).saturating_mul(1024), needs })
 }
@@ -167,7 +167,7 @@ impl Record {
         let finished = match lines.next()? { "axiom package 1\tfinished" => true, "axiom package 1\tunfinished" => false, _ => return None };
         let (name, version) = lines.next()?.strip_prefix("name\t")?.split_once('\t')?;
         if !named(name) { return None; }
-        let path = |p: &str| (p.len() > 1 && p.starts_with('/') && clean(p.as_bytes()).as_deref() == Ok(&p[1..])).then(|| p.to_string());
+        let path = |p: &str| (p.len() > 1 && p.starts_with('/') && clean(&p.as_bytes()[1..]).as_deref() == Ok(&p[1..])).then(|| p.to_string());
         let lines = lines.map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
             Some(match f[..] {

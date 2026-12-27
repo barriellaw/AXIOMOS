@@ -546,6 +546,8 @@ fn keys_are_the_right_ones() {
     }
     // F1, F10, F11, F12 and the number pad's 7 and dot.
     assert_eq!([67, 76, 95, 96, 79, 91].map(|c| sym(c, 0)), [0xFFBE, 0xFFC7, 0xFFC8, 0xFFC9, 0xFFB7, 0xFFAE]);
+    // Qt reads four meanings of each key whatever the answer says, and took what lay behind it in memory for two of them.
+    assert_eq!((per, sym(38, 2), sym(38, 3)), (4, 0, 0));
     // The keys that shift are the ones the keyboard's list has.
     let m = p.ask(&mut s, q(119, 0));
     let list: Vec<Vec<u32>> = m[32..].chunks(m[1] as usize).map(|k| k.iter().filter(|k| **k != 0).map(|k| sym(*k, 0)).collect()).collect();

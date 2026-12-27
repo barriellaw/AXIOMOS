@@ -1113,6 +1113,57 @@ fn xeyes_looks_at_the_mouse() {
         while { let (n, left, up) = red(d); n <= 100 || left + 10 >= right || up + 10 >= down } { d.r.wait("the pupils to go up"); }
     });
 }
+/// A calculator made with Qt: sums by keyboard and by mouse. What it shows is compared with what it shows for a number typed in.
+#[test]
+fn a_qt_program_adds_two_numbers() {
+    if !ready() { return; }
+    let Ok(program) = fs::read("/usr/bin/kcalc") else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "kcalc is missing"); println!("SKIPPED: kcalc is missing"); return };
+    // It puts 10 MB of pictures aside for next time. On this small disk there would be no room for them.
+    let data = save_disk("kcalc", 1024);
+    let mut d = desk_with("kcalc", &data, &[("/axiom/kcalc", &program), ("/axiom/a", b"/axiom/kcalc 2> /home/said\necho gave $? >> /home/said\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    // The window's own grey, in a line of some length, is under its menu. Everything is counted from there.
+    const GREY: [u8; 3] = [239; 3];
+    let (x, y) = loop {
+        if let Some(i) = d.r.picture().chunks(3).collect::<Vec<_>>().windows(200).position(|w| w.iter().all(|p| *p == GREY)) { break (i % 1280, i / 1280); }
+        d.r.wait("kcalc's window");
+    };
+    // What the number's field shows, once it is something else than before and stays that way.
+    let mut before = vec![];
+    let mut shows = |d: &mut Desk, what: &str| {
+        let mut last = vec![];
+        loop {
+            let p = d.r.picture();
+            let now: Vec<u8> = (y + 30..y + 65).flat_map(|r| p[(r * 1280 + x + 110) * 3..(r * 1280 + x + 205) * 3].to_vec()).collect();
+            if now == last && now != before { before = now.clone(); return now; }
+            last = now;
+            d.r.wait(what);
+        }
+    };
+    let nought = shows(&mut d, "a number");
+    d.keys("4 2");
+    let answer = shows(&mut d, "42");
+    d.keys("esc");
+    assert!(shows(&mut d, "nothing again") == nought, "Escape clears the number");
+    d.keys("1 2 shift+equal 3 0");
+    shows(&mut d, "30");
+    d.keys("ret");
+    assert!(shows(&mut d, "the sum") == answer, "12 + 30 isn't 42");
+    d.keys("esc");
+    shows(&mut d, "nothing once more");
+    // The buttons 4 and 2.
+    d.r.click(x as u32 + 30, y as u32 + 168, 1);
+    shows(&mut d, "4 from the mouse");
+    d.r.click(x as u32 + 70, y as u32 + 196, 1);
+    assert!(shows(&mut d, "2 from the mouse") == answer, "4 and 2 clicked aren't 42");
+    if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/kcalc.ppm")).unwrap(); }
+    d.keys("alt+f4");
+    while d.r.colour(x + 5, y) == GREY { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after a Qt program");
+    has(&inside_with("kcalc2", "cat /home/said\n", &[], Some(&data)), &["\ngave 0\n"]);
+    let _ = fs::remove_file(data);
+}
 #[test]
 fn xclock_shows_a_clock() { a_real_program("xclock", |d, red| { let (n, ..) = red(d); assert!(n > 100, "{n}"); }); }
 #[test]

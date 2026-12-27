@@ -470,7 +470,8 @@ impl<D: Desktop> Server<D> {
             101 => {
                 let (first, n) = (r.u8()?, r.u8()?);
                 if first < 8 || first as usize + n as usize > 256 { return Err((VALUE, first as u32)); }
-                self.answer(who, reply(2, (0..n).flat_map(|i| meaning(first + i)).fold(W::default().zeros(24), |v, s| v.w(s))))
+                // Four for each key, of which the last two are for a second language: none. Qt reads that many without looking.
+                self.answer(who, reply(4, (0..n).flat_map(|i| { let [a, b] = meaning(first + i); [a, b, 0, 0] }).fold(W::default().zeros(24), |v, s| v.w(s))))
             }
             117 => self.answer(who, reply(5, W::default().zeros(24).b(&[1, 2, 3, 4, 5]))),
             _ => self.answer(who, reply(2, W::default().zeros(24).b(SHIFT_KEYS.as_flattened()))),

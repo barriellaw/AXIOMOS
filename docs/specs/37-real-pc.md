@@ -167,8 +167,8 @@ crashing was turned down: it could damage the files.
 - `tests/acpi_tables.rs`: every length and offset wrong in turn; tables that point at each other; a 116-byte `FACP`; `_S5_` missing, twice with
   different values, and with values of 8 or more.
 - `tests/axiom.rs`: AXIOM's ports on QEMU `q35` are the ones QEMU's own power-off uses, so the log says which way was taken. Off on `-machine pc`
-  (port `0xB004`), restart on `q35` (reset register `0xCF9`, value `0x0F`) with a second start seen, restart on `pc` (no reset register), and
-  off with `acpi=off` (no tables).
+  (port `0xB004`), restart on `q35` (reset register `0xCF9`, value `0x0F`) with a second start seen, and restart on `pc` (no reset register).
+  Asking the firmware to turn off and the triple fault are tried by hand: QEMU's firmware doesn't start without tables.
 - New test `a_crash_leaves_its_reason`: `crash_on_purpose`, restart without a new QEMU, read the
   file.
 - **On the reference PC, by hand. Not run yet.** For each: date, commit, firmware version, result.

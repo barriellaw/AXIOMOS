@@ -10,6 +10,8 @@ pub struct BootInfo {
     pub system_table: u64, pub boot_cr3: u64, pub max_phys: u64,
     /// The start-up disk's list of files. A length of 0: `files` has them all, already read.
     pub list: u64, pub list_len: u64,
+    /// Where the firmware says its ACPI tables begin (the RSDP). 0: it names none.
+    pub acpi: u64,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

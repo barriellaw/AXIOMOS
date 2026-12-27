@@ -126,6 +126,7 @@ pub fn wrmsr(n: u32, v: u64) { unsafe { asm!("wrmsr", in("ecx") n, in("eax") v a
 pub fn inb(p: u16) -> u8 { let v; unsafe { asm!("in al, dx", in("dx") p, out("al") v) }; v }
 pub fn outb(p: u16, v: u8) { unsafe { asm!("out dx, al", in("dx") p, in("al") v) } }
 pub fn outw(p: u16, v: u16) { unsafe { asm!("out dx, ax", in("dx") p, in("ax") v) } }
+pub fn inw(p: u16) -> u16 { let v; unsafe { asm!("in ax, dx", in("dx") p, out("ax") v) }; v }
 pub fn inl(p: u16) -> u32 { let v; unsafe { asm!("in eax, dx", in("dx") p, out("eax") v) }; v }
 pub fn outl(p: u16, v: u32) { unsafe { asm!("out dx, eax", in("dx") p, in("eax") v) } }
 pub fn rdtsc() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
@@ -134,6 +135,11 @@ pub fn read_cr3() -> u64 { let v; unsafe { asm!("mov {}, cr3", out(reg) v) }; v 
 pub fn read_cr2() -> u64 { let v; unsafe { asm!("mov {}, cr2", out(reg) v) }; v }
 pub fn invlpg(a: u64) { unsafe { asm!("invlpg [{}]", in(reg) a) } }
 pub fn halt_forever() -> ! { loop { unsafe { asm!("cli", "hlt") } } }
+/// Restarts any x86 computer: with no table of traps, one trap leads to the next until the processor gives up.
+pub fn triple_fault() -> ! {
+    let none = [0u8; 10];
+    unsafe { asm!("lidt [{}]", "int3", in(reg) &none, options(noreturn)) }
+}
 /// Sleep until the next tick. The only place interrupts are ever on inside the kernel.
 pub fn idle() { unsafe { asm!("sti", "hlt", "cli") } }
 

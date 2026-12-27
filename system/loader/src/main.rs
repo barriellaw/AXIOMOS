@@ -74,6 +74,13 @@ fn offers(handle: usize, guid: &Guid) -> Option<usize> {
 }
 fn protocol(handle: usize, guid: &Guid) -> usize { offers(handle, guid).unwrap_or_else(|| die("the start-up disk could not be opened")) }
 
+/// Where ACPI's tables begin, from the firmware's own list of what it has: the newer entry if there are two.
+fn acpi_root() -> u64 {
+    const NEWER: Guid = [0x71,0xe8,0x68,0x88,0xf1,0xe4,0xd3,0x11,0xbc,0x22,0,0x80,0xc7,0x3c,0x88,0x81];
+    const OLDER: Guid = [0x30,0x2d,0x9d,0xeb,0x88,0x2d,0xd3,0x11,0x9a,0x16,0,0x90,0x27,0x3f,0xc1,0x4d];
+    let (n, list): (usize, usize) = unsafe { (at(st(), 104), at(st(), 112)) };
+    [NEWER, OLDER].iter().find_map(|g| (0..n.min(1024)).map(|i| list + i * 24).find(|&e| unsafe { at::<Guid>(e, 0) } == *g)).map_or(0, |e| unsafe { at(e, 16) })
+}
 /// Whether the person outside a virtual computer asked for every file to be read first. The kernel's `setting` explains the ports.
 fn read_all_asked() -> bool {
     let sel = |n: u16| unsafe { asm!("out dx, ax", in("dx") 0x510u16, in("ax") n) };
@@ -281,6 +288,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     let (fptr, fcount) = (files.as_ptr() as u64, files.len() as u64);
     core::mem::forget(files);
     let when = epoch();
+    let acpi = acpi_root();
     // The memory map must be fresh when boot services end; retry once if it moved.
     loop {
         if get(&mut size, &mut key, &mut desc) != 0 { die("the memory layout is unreadable"); }
@@ -288,7 +296,7 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     }
     unsafe {
         *info = BootInfo { fb, width, height, stride, bgr, map: mapp as u64, map_len: size as u64, map_desc: desc as u64,
-            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64) };
+            files: fptr, file_count: fcount, tsc_hz, epoch: when, system_table: system as u64, boot_cr3: cr3, max_phys, list: list.map_or(0, |l| l.as_ptr() as u64), list_len: list.map_or(0, |l| l.len() as u64), acpi };
         asm!("cli", "mov ecx, 0xC0000080", "rdmsr", "or eax, 0x800", "wrmsr", "mov cr3, r8", "jmp r9",
             in("r8") cr3, in("r9") entry, in("rdi") info, options(noreturn));
     }

@@ -2,6 +2,7 @@
 #![no_std]
 #![no_main]
 extern crate alloc;
+mod acpi;
 mod arch;
 mod blk;
 #[path = "../../bootinfo.rs"]
@@ -40,7 +41,8 @@ core::arch::global_asm!(".global _start", "_start:", "lea rsp, [rip + BOOT_STACK
 static INFO: Global<Option<BootInfo>> = Global::new(None);
 static PANICKED: Global<bool> = Global::new(false);
 static SCRIPTED: Global<bool> = Global::new(false);
-static QEMU: Global<bool> = Global::new(false);
+/// The ports for turning off and restarting, worked out at the start so that a crashed kernel can still use them.
+static POWER: Global<acpi::Power> = Global::new(acpi::Power { off: None, reset: None });
 
 /// Settings the virtual computer passes in (used by the tests to run a script).
 fn setting(name: &str) -> Option<Vec<u8>> {
@@ -48,7 +50,6 @@ fn setting(name: &str) -> Option<Vec<u8>> {
     let rd = || arch::inb(0x511);
     sel(0);
     if [rd(), rd(), rd(), rd()] != *b"QEMU" { return None; }
-    *QEMU.get() = true;
     sel(0x19);
     let n = u32::from_be_bytes([rd(), rd(), rd(), rd()]);
     for _ in 0..n.min(512) {
@@ -68,6 +69,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     // kernel's own view from here on, because the loader's low mapping goes away.
     let screen = mem::init(&b);
     *INFO.get() = Some(b);
+    find_power(&b);
     // Whoever is waiting for a script to end wants to know at once when something stops the start.
     *SCRIPTED.get() = setting("opt/axiom/script").is_some();
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
@@ -122,15 +124,65 @@ fn cannot_start() -> ! {
 /// Turns the computer off, or restarts it, through its firmware.
 pub fn power(restart: bool) -> ! {
     let _ = save::now();
-    if *QEMU.get() && !restart { arch::outw(0x604, 0x2000); }
+    *tty::SENT.get() = 0; // each way tried has to be said
+    let ways = *POWER.get();
+    if restart {
+        if let Some((port, value)) = ways.reset {
+            log!("[axiom] restarting: ACPI tables, port {port:#x}, value {value:#x}");
+            arch::outb(port, value);
+            pause();
+        }
+        // Where most PCs have it. It takes the two writes.
+        log!("[axiom] restarting: port 0xcf9, value 0x6");
+        arch::outb(0xCF9, 2);
+        arch::outb(0x80, 0);
+        arch::outb(0xCF9, 6);
+        pause();
+        log!("[axiom] restarting: triple fault");
+        arch::triple_fault()
+    }
+    if let Some(sleep) = ways.off { turn_off(sleep); }
+    // What the firmware is asked next shouldn't return. If it does, this stays on the screen.
+    desktop::stop_screen("AXIOM has stopped", "You can turn the computer off now.", "");
+    log!("[axiom] turning off: the firmware");
     let b = INFO.get().unwrap();
     arch::load_cr3(b.boot_cr3);
     unsafe {
         let rt = *((b.system_table + 88) as *const u64);
         let f: extern "efiapi" fn(u32, usize, usize, usize) = core::mem::transmute(*((rt + 104) as *const usize));
-        f(if restart { 0 } else { 2 }, 0, 0, 0);
+        f(2, 0, 0, 0);
     }
     arch::halt_forever()
+}
+
+/// How this computer turns off and restarts, from the firmware's tables.
+fn find_power(b: &BootInfo) {
+    let read = |at: u64, len: usize| mem::firmware(b, at, len);
+    let found: Vec<&str> = if b.acpi == 0 { Vec::new() } else { acpi::tables(&read, b.acpi).filter_map(|t| core::str::from_utf8(&t[..4]).ok()).collect() };
+    log!("[axiom] ACPI tables: {}", if found.is_empty() { "none".to_string() } else { found.join(" ") });
+    if b.acpi != 0 { *POWER.get() = acpi::power(&read, b.acpi); }
+}
+
+/// Turns off through the registers the tables name. Returns if that did nothing.
+fn turn_off(s: acpi::Sleep) {
+    // Some computers listen only once ACPI has been switched on.
+    if let Some((port, value)) = s.switch && arch::inw(s.a) & 1 == 0 {
+        arch::outb(port, value);
+        let end = arch::rdtsc() + 3 * INFO.get().map_or(0, |b| b.tsc_hz);
+        while arch::inw(s.a) & 1 == 0 && arch::rdtsc() < end {}
+    }
+    // Which sleep, and go, leaving the register's other bits as they are.
+    let word = |port: u16, value: u8| arch::inw(port) & !(7 << 10) | (value as u16) << 10 | 1 << 13;
+    let first = word(s.a, s.values.0);
+    log!("[axiom] turning off: ACPI tables, port {:#x}, value {first:#x}", s.a);
+    arch::outw(s.a, first);
+    if let Some(b) = s.b { arch::outw(b, word(b, s.values.1)); }
+    pause();
+}
+/// Time for the computer to do as it was told. Interrupts are off, so the processor's counter is all there is.
+fn pause() {
+    let end = arch::rdtsc() + 3 * INFO.get().map_or(0, |b| b.tsc_hz);
+    while arch::rdtsc() < end { core::hint::spin_loop(); }
 }
 
 /// For the test that checks how a crash is reported. Only someone outside the virtual computer
@@ -170,7 +222,8 @@ fn panic(i: &core::panic::PanicInfo) -> ! {
     // A second panic while reporting the first must not start all over again.
     if core::mem::replace(PANICKED.get(), true) { arch::halt_forever(); }
     log_callers();
-    if *SCRIPTED.get() { arch::outw(0x604, 0x2000); }
+    // So that a test's computer doesn't stay on.
+    if *SCRIPTED.get() && let Some(sleep) = POWER.get().off { turn_off(sleep); }
     desktop::panic_screen(&i.to_string());
     arch::halt_forever()
 }

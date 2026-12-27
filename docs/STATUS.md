@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 246 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 248 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -222,13 +222,12 @@ packages, Windows scripts.
   may. Check before spec 37's stage 4.
 - On a busy computer the tests that wait for a window (and `nobody_waits_long_for_another`) can time out. Seen on 2026-12-27 with a load
   of 10 and more, on `dev` and on the branch of spec 37, stage 1; run alone, the ones tried passed.
-- **Keys typed while the save disk is slow are lost.** The kernel waits for a disk with interrupts off, and the keyboard keeps only a few
-  keys itself. Writing back took up to 2.2 seconds on 2026-12-27, when this computer's own disk was busy. With every write-back made to last
-  1.2 seconds, five tests that type failed, before and after stage 3b of spec 37 alike. Reading the keyboard inside the wait in `blk.rs`
-  (`ps2::poll`) helped: at 1.5 seconds two of them failed without that line and passed with it. It isn't built in.
-- **Tests that type fail now and then:** in about one run in four with stage 3b of spec 37, in none of nine before it. Lost keys are the likely
-  cause, but most of those runs didn't log how long the disk took. Why it is more often now isn't known; the added tests may keep the disk
-  busier.
+- **AXIOM stands still while it waits for a disk.** Programs, the mouse pointer and the screen wait with it, for 10 seconds at most for each
+  request. On 2026-12-27 writing back took up to 2.2 seconds, when this computer's own disk was busy. What is typed meanwhile
+  arrives afterwards. There is room for 1,000 bytes, and a key takes two or more; what an ordinary
+  mouse did is forgotten first.
+- Tests that type failed in about one run in four with stage 3b of spec 37. Since keys are read while the kernel waits for a disk, sixteen runs in
+  a row were clean. How busy this computer's disk was during them wasn't measured.
 - New, changed and saved files are held in memory, and saved files are read whole at every start. Spec 05, stage 4.
 - Started from an ISO file, or from any disk that isn't virtio, AXIOM still reads everything at the start, and all of it has to fit in memory. The
   kernel has no driver for other disks yet: specs 38 and 39.

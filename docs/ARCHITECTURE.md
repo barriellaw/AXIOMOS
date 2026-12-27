@@ -236,7 +236,9 @@ Rules the drivers follow:
 
 ## Screen, keyboard, mouse
 
-- `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered.
+- `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered. The tick does that while a program runs or nothing
+  does, and `blk.rs` once a millisecond while it waits for a disk: the keyboard itself keeps only a few keys. Half the room for what was heard is for
+  keys, and a mouse's message is kept whole or not at all.
 - `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. ASCII is ready-made bitmaps, included at
   compile time from the folder named by `AXIOM_FONTS`. Any other letter is drawn from its strokes by `system/font/draw.rs` when it is first
   needed, and kept. Programs that draw their own windows do the same through `system/userland/src/text.rs`.

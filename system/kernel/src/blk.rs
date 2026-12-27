@@ -1,10 +1,10 @@
 //! The disk driver: reads and writes virtio disks in sectors of 512 bytes.
 //!
-//! A request is waited for on the spot and nothing else runs meanwhile. Switching tasks here
+//! A request is waited for on the spot and nothing else runs meanwhile, but keys are still heard. Switching tasks here
 //! would need a way to tell that a task's own stack is in use: `task::spawn` names a current task
 //! while it still runs on the boot stack.
 use alloc::{vec, vec::Vec};
-use crate::{arch::{self, Global}, log, mem, pci, virtio};
+use crate::{arch::{self, Global}, log, mem, pci, ps2, virtio};
 
 pub const SECTOR: usize = 512;
 const PAGES: usize = 32;
@@ -84,6 +84,7 @@ impl Disk {
                 self.dev.stop();
                 return Err(5);
             }
+            ps2::listen();
             core::hint::spin_loop();
         }
         if unsafe { head.add(16).read_volatile() } == 0 { Ok(()) } else { Err(5) }

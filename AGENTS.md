@@ -127,7 +127,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
 - Graphics cards follow decision 15 in `docs/ROADMAP.md` instead of the next rule. No other device does.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
-  freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
+  freed. Don't switch tasks while waiting for a device (`blk.rs` says why). A driver that waits for an answer while AXIOM is in
+  use calls `ps2::listen` in that loop. Without it, what a person types meanwhile is lost.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
 - Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise

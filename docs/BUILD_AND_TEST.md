@@ -268,6 +268,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
 | `turning_off_waits_when_something_cannot_be_saved` | Turning off with a full save disk: AXIOM stays on to say so, and turns off the second time |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
+| `what_is_typed_while_a_disk_is_slow_arrives` | QEMU lets the save disk write only 100 KB a second. A line typed while a large file is being saved arrives whole, although the mouse moves all the time |
+| `an_ordinary_mouse_takes_no_key_away` | The same with a mouse that shares the keyboard's line, not QEMU's own pointer. The pointer stays where it belongs |
 | `notes_keeps_what_was_typed` | Closing and turning off ask first. Tabs, `\r\n`, the missing last line end and mode 755 are still there afterwards |
 | `notes_asks_before_it_writes_over` | Terminal changes a file that is open in Notes: `Cancel`, `Save mine` and `Don't save` |
 | `notes_never_shows_a_file_as_empty` | With the memory full, Notes says it can't open a file instead of showing nothing |

@@ -63,10 +63,11 @@ pub fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contain
 pub struct Remote { pub to: UnixStream, pub from: BufReader<UnixStream>, pub shot: PathBuf, pub end: Instant }
 impl Remote {
     pub fn wait(&self, what: &str) { assert!(Instant::now() < self.end, "too slow: {what}"); std::thread::sleep(Duration::from_millis(30)); }
-    pub fn say(&mut self, m: &str) {
+    /// Asks for something and gives back the answer.
+    pub fn say(&mut self, m: &str) -> String {
         // It may already have turned off; anything waiting for a picture then runs out of time.
-        if writeln!(self.to, "{m}").is_err() { return; }
-        loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return; } assert!(!l.contains("\"error\""), "{l}"); }
+        if writeln!(self.to, "{m}").is_err() { return String::new(); }
+        loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return l; } assert!(!l.contains("\"error\""), "{l}"); }
     }
     pub fn events(&mut self, e: &str) { self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); std::thread::sleep(Duration::from_millis(50)); }
     pub fn click(&mut self, x: u32, y: u32, times: u32) {

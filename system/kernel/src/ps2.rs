@@ -1,21 +1,43 @@
 //! Keyboard and mouse, plus the virtual computer's absolute pointer when it offers one.
-use crate::arch::{Global, inb, outb};
+use crate::arch::{self, Global, inb, outb};
 use core::arch::asm;
 
 const N: usize = 1024;
-struct Ring { buf: [(u8, bool); N], r: usize, w: usize }
-static RING: Global<Ring> = Global::new(Ring { buf: [(0, false); N], r: 0, w: 0 });
+/// `n`: how far the mouse is in a message; `keep`: whether this one is kept.
+struct Ring { buf: [(u8, bool); N], r: usize, w: usize, n: usize, keep: bool }
+static RING: Global<Ring> = Global::new(Ring { buf: [(0, false); N], r: 0, w: 0, n: 0, keep: false });
 static VMMOUSE: Global<bool> = Global::new(false);
 
+impl Ring {
+    /// Whether to keep this byte from the mouse. Half the room is for keys. A message is kept whole or not at all, because what is left of one
+    /// would be read as the start of the next.
+    fn keeps(&mut self, b: u8) -> bool {
+        if *VMMOUSE.get() { return false; } // `event` asks for that pointer elsewhere
+        if self.n == 0 {
+            if b & 8 == 0 { return false; } // out of step: wait for the start of a message
+            self.keep = (self.w + N - self.r) % N < N / 2;
+        }
+        self.n = (self.n + 1) % if WHEEL.get().0 { 4 } else { 3 };
+        self.keep
+    }
+}
 /// Called from the tick: moves waiting bytes into our own queue.
 pub fn poll() {
     let q = RING.get();
     for _ in 0..32 {
         let s = inb(0x64);
         if s & 1 == 0 || s == 0xFF { break; }
-        let b = inb(0x60);
-        if (q.w + 1) % N != q.r { q.buf[q.w] = (b, s & 0x20 != 0); q.w = (q.w + 1) % N; }
+        let (b, mouse) = (inb(0x60), s & 0x20 != 0);
+        if mouse && !q.keeps(b) { continue; }
+        if (q.w + 1) % N != q.r { q.buf[q.w] = (b, mouse); q.w = (q.w + 1) % N; }
     }
+}
+/// For the loop of a driver that waits for its device on the spot. The keyboard itself keeps only a few keys, and asking it costs far more
+/// than a turn of such a loop, so this does it once a millisecond.
+pub fn listen() {
+    static NEXT: Global<u64> = Global::new(0);
+    let now = arch::now_ns();
+    if now >= *NEXT.get() { poll(); *NEXT.get() = now + 1_000_000; }
 }
 /// A key that has just gone down (true) or up, for a kernel that has crashed: it asks the keyboard itself, because nothing else runs any
 /// more. What comes before a longer code looks like letting go of a key there isn't.
@@ -41,6 +63,9 @@ fn vmware(cmd: u32, arg: u32) -> [u32; 4] {
 }
 pub fn init() {
     for _ in 0..64 { if inb(0x64) & 1 == 0 { break; } inb(0x60); }
+    // The disks came first, and what was heard while waiting for them wasn't meant for AXIOM either.
+    let q = RING.get();
+    (q.r, q.n) = (q.w, 0);
     cmd(0xAE);
     cmd(0xA8);
     cmd(0x20);
@@ -87,8 +112,6 @@ pub fn event() -> Option<Event> {
     let s = STATE.get();
     while let Some((b, aux)) = next() {
         if aux {
-            if *VMMOUSE.get() { continue; }
-            if s.n == 0 && b & 8 == 0 { continue; } // out of step: wait for a packet start
             s.pkt[s.n] = b;
             s.n += 1;
             if s.n < if WHEEL.get().0 { 4 } else { 3 } { continue; }

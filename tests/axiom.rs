@@ -1105,15 +1105,16 @@ impl Desk {
         self.keys(keys);
         self.keys("ret");
     }
-    /// Presses keys, which have QEMU's names: `a`, `shift+a`, `alt+f4`.
+    /// Presses keys, which have QEMU's names: `a`, `shift+a`, `ctrl+alt+t`.
     fn keys(&mut self, keys: &str) {
         for k in keys.split(' ') {
-            let (with, k) = k.split_once('+').map_or((None, k), |(w, k)| (Some(w), k));
+            let mut with: Vec<_> = k.split('+').collect();
+            let k = with.pop().unwrap();
             let key = |k: &str, down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}");
-            if let Some(w) = with { self.r.events(&key(w, true)); }
+            for w in &with { self.r.events(&key(w, true)); }
             self.r.events(&key(k, true));
             self.r.events(&key(k, false));
-            if let Some(w) = with { self.r.events(&key(w, false)); }
+            for w in with.iter().rev() { self.r.events(&key(w, false)); }
         }
     }
     fn log(&self) -> String { fs::read_to_string(&self.out).unwrap_or_default().replace('\r', "") }
@@ -1164,6 +1165,44 @@ fn a_package_opens_with_the_mouse() {
     has(&inside_with("mouse2", "cat /home/ran\nunpack --installed\n", &[], Some(&data)), &["\nyes\n", "a-package 1.0\n"]);
     let _ = fs::remove_file(data);
 }
+
+/// AXIOM does nothing else while it waits for a disk, and the keyboard itself keeps only the last few keys. People move the mouse when
+/// nothing seems to happen, and what it says must neither take the keys' place nor be misread.
+fn typed_while_slow(name: &str, more: &[&str], moves: &str) {
+    if !ready() || !tools() { return; }
+    let data = save_disk(name, 4096);
+    let mut d = desk_starting(name, Some(&data), &[], &[&["-no-reboot"], more].concat());
+    d.appears(1);
+    // The second disk writes 100 KB a second from here on, so saving this file takes about 4 seconds. It begins after 2 quiet ones.
+    d.r.say("{\"execute\":\"block_set_io_throttle\",\"arguments\":{\"device\":\"virtio1\",\"bps\":0,\"bps_rd\":0,\"bps_wr\":100000,\"iops\":0,\"iops_rd\":0,\"iops_wr\":0}}");
+    // To the corner with the menu button, where a click that nobody made opens the menu, and that takes the next key.
+    for _ in 0..20 { d.r.events("{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":-100}},{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":60}}"); }
+    d.r.events(moves);
+    d.keys("ctrl+alt+t");
+    std::thread::sleep(Duration::from_millis(1000));
+    // Every one of these moves ends in the corner, so the pointer's tip stays there. Misread ones lead away from it.
+    let corner = |d: &mut Desk| d.r.picture().chunks(1280 * 3).skip(790).flat_map(|row| row[..36].to_vec()).collect::<Vec<u8>>();
+    let before = corner(&mut d);
+    d.keys("b u s y b o x spc h e a d spc minus c spc 5 0 0 0 0 0 spc slash d e v slash z e r o spc shift+dot spc slash h o m e slash b i g ret");
+    let letters = "abcdefghijklmnopqrstuvwxyz".repeat(2);
+    for k in format!("e c h o spc {}spc shift+dot spc slash h o m e slash t y p e d ret", letters.chars().map(|c| format!("{c} ")).collect::<String>()).split(' ') {
+        for _ in 0..25 { d.r.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{moves}]}}}}")); std::thread::sleep(Duration::from_millis(1)); }
+        d.keys(k);
+    }
+    let took = d.r.say("{\"execute\":\"query-blockstats\"}").split("\"wr_total_time_ns\": ").skip(1).map(|t| t.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<u64>().unwrap()).max();
+    assert!(took > Some(1_000_000_000), "the disk wasn't slow, so this shows nothing: {took:?} ns");
+    assert!(corner(&mut d) == before, "the pointer left its corner");
+    d.keys("p o w e r o f f ret");
+    d.off("turning off after a slow save");
+    has(&inside_with(&format!("{name}-after"), "cat /home/typed\nbusybox stat -c 'big %s' /home/big\n", &[], Some(&data)), &[&format!("{letters}\n"), "big 500000"]);
+    let _ = fs::remove_file(data);
+}
+/// With QEMU's own pointer, which says on the side that it has moved.
+#[test]
+fn what_is_typed_while_a_disk_is_slow_arrives() { typed_while_slow("slow", &[], "{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":100}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":32700}}"); }
+/// An ordinary mouse. Of the numbers it sends here, -7 would be a pressed button if it were taken for the start of a message.
+#[test]
+fn an_ordinary_mouse_takes_no_key_away() { typed_while_slow("slow2", &["-machine", "vmport=off"], "{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":-7}}"); }
 
 /// What was typed is asked about, and what wasn't touched stays as it was: tabs, line ends, the end of the file, its mode.
 #[test]

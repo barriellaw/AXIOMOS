@@ -58,7 +58,7 @@ stage 2 the slowest. Stage 1 here measures which is needed first.
 | Consoles up to the 1990s | RetroArch with three cores that need no card | GPL; each core has its own |
 | A shooter with free data | Chocolate Doom with Freedoom | GPL; BSD |
 | Strategy | OpenTTD, The Battle for Wesnoth | GPL |
-| Puzzles in one window | Simon Tatham's Puzzle Collection (GTK, so after 07's stage 4) | MIT |
+| Puzzles in one window | Simon Tatham's Puzzle Collection (GTK 3, which 07's stage 4 made possible; `yad` is the only GTK 3 program that has run) | MIT |
 
 They run as programs of their own; none of their code goes into AXIOM (decision 11).
 
@@ -95,7 +95,7 @@ that core's recipe lists; if one is missing: `This game needs the software that 
 ## Stages
 
 1. **Look:** each program copied from a Linux PC, folders by `--add`, one program for each start of AXIOM (the whole disk is read into memory, and Wesnoth's data alone
-   is 193 MB here). The puzzles wait for 07. Each is started, its missing calls and requests written down (`target/axiom-missing.txt`). Speeds.
+   is 193 MB here). The puzzles may need more than 07's stage 4 gave. Each is started, its missing calls and requests written down (`target/axiom-missing.txt`). Speeds.
 2. **Without sound:** the list plays, by keyboard and mouse.
 3. **With sound,** on 10. If a program knows only newer ways, 45's.
 4. **FM and the joystick** in `dosrun`; three old shareware games that may be passed on.

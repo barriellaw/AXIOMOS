@@ -1128,7 +1128,7 @@ fn a_calculator(d: &mut Desk) -> (usize, usize) {
         d.r.wait("kcalc's window");
     }
 }
-/// A calculator made with Qt: sums by keyboard and by mouse. What it shows is compared with what it shows for a number typed in.
+/// A calculator made with Qt: a sum by keyboard, and a number by mouse. What it shows is compared with what it shows for a number typed in.
 #[test]
 fn a_qt_program_adds_two_numbers() {
     if !ready() { return; }
@@ -1144,19 +1144,21 @@ fn a_qt_program_adds_two_numbers() {
         let mut last = vec![];
         loop {
             let p = d.r.picture();
-            let now: Vec<u8> = (y + 30..y + 65).flat_map(|r| p[(r * 1280 + x + 110) * 3..(r * 1280 + x + 205) * 3].to_vec()).collect();
+            let now: Vec<u8> = (y + 30..y + 65).flat_map(|r| p[(r * 1280 + x + 110) * 3..(r * 1280 + x + 217) * 3].to_vec()).collect();
             if now == last && now != before { before = now.clone(); return now; }
             last = now;
             d.r.wait(what);
         }
     };
     let nought = shows(&mut d, "a number");
-    d.keys("4 2");
+    // One digit at a time: under load, a 4 whose 2 is still to come would pass for the whole number.
+    d.keys("4");
+    shows(&mut d, "4");
+    d.keys("2");
     let answer = shows(&mut d, "42");
     d.keys("esc");
     assert!(shows(&mut d, "nothing again") == nought, "Escape clears the number");
-    d.keys("1 2 shift+equal 3 0");
-    shows(&mut d, "30");
+    for k in ["1", "2", "shift+equal 3", "0"] { d.keys(k); shows(&mut d, k); }
     d.keys("ret");
     assert!(shows(&mut d, "the sum") == answer, "12 + 30 isn't 42");
     d.keys("esc");

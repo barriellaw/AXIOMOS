@@ -70,6 +70,10 @@ fn beginning() {
     println!("twice: {} {}", bind(s, (HERE, 0)), bind(s, (HERE, 0)));
 }
 fn connecting() {
+    // Whoever dials a port where nobody is must not be given that very port as its own. By chance alone, 6 of these would be.
+    let (gone, p) = nobody();
+    close(gone);
+    println!("dialled {} times without waiting, and answered otherwise: {}", 100_000, (0..100_000).filter(|_| { let s = socket(STREAM | LATER); let r = connect(s, p); close(s); r != -115 }).count());
     let (l, p) = server(8);
     println!("the same place: {}, everywhere: {}, elsewhere: {}", bind(socket(STREAM), p), bind(socket(STREAM), ([0; 4], p.1)), bind(socket(STREAM), ([127, 0, 0, 9], p.1)));
     println!("the same port for messages: {}", bind(socket(DATAGRAM), p));

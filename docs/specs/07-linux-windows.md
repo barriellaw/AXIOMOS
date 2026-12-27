@@ -1,7 +1,7 @@
 # 07. Linux programs with windows
 
-**Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 3 waits for spec 13. Stage 4 is
-measured, not built.
+**Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 4 built 2026-12-26
+(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3 waits for spec 13.
 **Needs first:** 02 (epoll), 03 (local sockets).
 **Needed by:** 46, 66.
 
@@ -161,7 +161,7 @@ Stage 2 must answer all of these correctly. Numbers are the protocol's.
 Anything else gets an error reply of kind 17 (not implemented) and a line on the server's
 error output: `xserver: request <number> isn't there yet`.
 
-Extensions: only `BIG-REQUESTS` (so that large pictures fit in one request).
+Extensions: `BIG-REQUESTS` (so that large pictures fit in one request) and, since stage 4, `XInputExtension`.
 `QueryExtension` answers "not present" for every other name and logs the name once, which is
 how stage 4 learns what real toolkits want.
 
@@ -198,18 +198,34 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
 3. **Selections and the clipboard** joined to spec 13's `CLIP_SET` and `CLIP_GET` when that
    is built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
    kinds of program.
-4. **What toolkits ask for.** Run an SDL, a GTK and a Qt program; read the logged extension
-   names; add the ones that stop the program from starting. Each addition is its own small stage
-   with its own test. Tried on 2026-12-26, one program each, and RENDER stopped none of them:
+4. **What toolkits ask for.** Built. One program of each kind was run, what stopped it was built, and that until it could be *used*: a sum typed in and
+   a number clicked, a word given back after Enter and after a click. These ran on 2026-12-26:
 
-   | Kind | Program | What happened | Build |
+   | Kind | Program | What stopped it | What was built |
    |---|---|---|---|
-   | SDL | `ffplay` with its own test picture | Plays in a window. No sound | Nothing for the window. Sound is spec 10 |
-   | Qt | `kcalc` | Hangs before its window. The same server code shows it whole on this computer | In the kernel: futex operation 5 (`FUTEX_WAKE_OP`), which gets error 38. Then look again: `/etc/machine-id` and fonts are missing too |
-   | GTK 3 | `zenity --info` | Ends at once: "XInput2 support not found on display" | XInput 2 (`XInputExtension`). Then look again |
+   | SDL | `ffplay` with its own test picture | Nothing. No sound, which is spec 10 | Nothing |
+   | Qt 5 | `kcalc` | It hung before its window: futex operation 5 got error 38 | The operation, in the kernel |
+   | | | No letters, no window part, no number for the computer | On the disk: `platforms/libqxcb.so`, `/etc/fonts/fonts.conf` of AXIOM's own and DejaVu Sans. Made at first start: `/etc/machine-id` |
+   | | | It read four meanings for each key, and there were two | GetKeyboardMapping gives four |
+   | | | It puts 10 MB of pictures aside, which filled a small save disk | `XDG_CACHE_HOME` is `/var/tmp/cache`, which isn't kept |
+   | GTK 4 | `zenity --entry` | "XInput2 support not found on display" | XInput 2.0: `xi.rs` |
+   | GTK 3 | `yad --entry` | Nothing without XInput. With it and without XKEYBOARD, GTK 3 itself crashes at the first key, on Xvfb too | `GDK_CORE_DEVICE_EVENTS=1` for every program: GTK 3 then keeps to the core events. GTK 4 doesn't know the name |
 
-   In that order. All of them also asked for XKEYBOARD, RANDR and MIT-SHM, and Qt for XFIXES, SHAPE, SYNC, RENDER and XINERAMA; they went on
-   without. Programs need files besides their libraries: Qt its `platforms/libqxcb.so`, and `ffplay` a library in a folder of its own.
+   None of them needed OpenGL, RENDER, RANDR, MIT-SHM, XKEYBOARD, XFIXES or SYNC. They ask, and go on without. `ffplay` needs a library from a folder of
+   its own (`pulseaudio/libpulsecommon-16.1.so`). Until spec 11 is built, a test has to put it where the others are.
+
+### XInput 2, as it is built
+
+- Version 2.0, whatever higher one is asked for. No touch, no gestures, no smooth scrolling: the wheel is buttons 4 and 5. Device 2 is the pointer and 3 the
+  keyboard, and there are no others behind them.
+- For each window, an event goes out in one way only: through XInput if the program chose that kind for that window and device, or else as the
+  core event. A button held or a grab stays with the way it began.
+- "Raw" events, asked for at the root, tell a program what happened in its own windows and nowhere else. On other systems they tell everything, also
+  what is typed into other programs. So `xeyes` still follows the mouse only over its own window, and before the first move it looks somewhere.
+- Moving the pointer, properties of devices and other sets of devices are refused or do nothing. A grab that would begin when a window is entered is taken
+  and never begins.
+- A program may choose events for 4,096 pairs of window and device.
+- SendEvent refuses answers, errors and long events, because the program would read what follows as part of them.
 
 ## Done when
 
@@ -248,3 +264,4 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
   any implementation).
 - "Inter-Client Communication Conventions Manual" for `WM_PROTOCOLS`, `WM_NAME`, selections.
 - "Big Requests Extension" protocol document.
+- "The X Input Extension", version 2.x (`XI2proto.txt`). It gives no numbers for requests; those are in the description of the protocol that xcb-proto has.

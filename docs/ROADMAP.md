@@ -223,8 +223,7 @@ It also needs 14, 20 and 35.
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 50, 51, 53, 61; 58, 59 for stage 4; 76 | medium | Classrooms, libraries, front desks |
 | 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
-Suggested order, if one agent works alone: 07 first, then stage 1 of 75 (small, and it loses files today),
-then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
+Suggested order, if one agent works alone: 07 first, then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
 of 28 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -284,7 +283,8 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 75 | All stages; names first | `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 
-**Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. In order of weight: 75, stage 1 of 82
+**Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of
+75: it is small, and a file is lost without it. In order of weight: 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 

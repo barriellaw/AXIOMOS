@@ -47,6 +47,7 @@ is looked at without knowing it learns that computers do that.
 | File | Change |
 |---|---|
 | `system/userland/src/bin/sign-in.rs` | From 50. The kind `station`; starting by itself; the end after a rest |
+| `system/kernel/src/mem.rs` | `alloc_frame`'s other half overwrites pages given back by a station's programs |
 | `system/kernel/src/desktop.rs` | The station's menu; one app alone; the keys that are off; `Start again` |
 | `system/rules.rs` | From 61. The lines below |
 | `system/userland/src/bin/room.rs` | **new**. `/axiom/room`: the teacher's page and the pupils' side |
@@ -69,7 +70,8 @@ is looked at without knowing it learns that computers do that.
   5 minutes; with a film or a call playing, not). One minute before, large:
   `Is someone still here? This computer will be made fresh in 60 seconds.` `Yes, I'm here`.
 - **At the end, in this order:** every program is ended; layer, memory files, clipboard, notices, printed
-  pages still waiting, and Wi-Fi networks joined meanwhile are gone; then the welcome picture. If any of
+  pages still waiting, and Wi-Fi networks joined meanwhile are gone; then the welcome picture. Memory the station's
+  programs had is overwritten with zeros before anyone else gets it, and at the latest now. If any of
   that fails, the computer restarts instead of going on: **nobody may sit down at a half-cleaned one.**
 - The layer is on the disk under a key that is only in memory, made new each time (52). Power off is as
   good as an end.

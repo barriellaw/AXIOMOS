@@ -62,7 +62,7 @@ named as such. A long list would tie AXIOM's hands; none would make every app a 
 |---|---|
 | `axiom-app new NAME [--kit, --terminal]` | A folder with a program that runs, `recipe.toml` and a test |
 | `axiom-app run [PATH]` | Builds it if there is a `Cargo.toml` or `Makefile`, starts AXIOM in a window with it **installed as an app**, and opens it. What it prints comes to this terminal |
-| `axiom-app run --again` | The same AXIOM, still open: puts the new build in. Under 3 seconds |
+| `axiom-app run --again` | The same AXIOM, still open: puts the new build in, in under 3 seconds. A helper in AXIOM fetches it from this computer over QEMU's own network. The helper runs only when the disk that `axiom-app` made asks for it |
 | `axiom-app test` | Without a window: 56's checks and the app's own `test.expect` (`docs/BUILD_AND_TEST.md`) |
 | `axiom-app pack` | What `apps/` wants: the packed file, its sum, the recipe with it filled in |
 

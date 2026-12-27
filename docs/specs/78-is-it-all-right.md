@@ -103,7 +103,9 @@ First page, before any question: `Turn off the network now?` `Yes, go offline`, 
 
 - **Offline** is a switch in the kernel: nothing goes out, nothing comes in, whichever card or cable; ways
   to this computer from elsewhere (69) end at once. Only the person turns it on again, from the taskbar or
-  here, not a program. It survives a restart. The taskbar shows `Offline` until then. The company's rules
+  here, not a program. It survives a restart: the line `offline yes`
+  in `/etc/axiom/settings` (14), read before any card is started. Programs on this computer still reach each
+  other through `127.0.0.1`. The taskbar shows `Offline` until then. The company's rules
   (61) can't refuse it: a lost connection must be possible for anyone.
 
 Then: `What happened?` One press:

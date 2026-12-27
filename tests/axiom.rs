@@ -587,7 +587,8 @@ fn attack() {
     }
     assert!(refused, "{full}");
     let (x, _y) = pair(1);
-    call!(1, wait.1, [0u8; 16].as_ptr(), full);
+    // Told to go on by shutting the way, which takes no memory. Bytes sent now can be refused, and the others would wait for ever.
+    assert_eq!(call!(48, wait.1, 1), 0);
     for _ in 0..full { call!(61, -1i64, 0, 0, 0); }
     assert_eq!(call!(1, x, page(), 4096), 4096);
     // The Internet's sockets: places nobody has, more of them than there can be, and ports until none is left.
@@ -2094,8 +2095,7 @@ fn a_computer_that_lacks_something_is_refused_with_the_reason() {
 }
 /// The number before " kHz" after `before`.
 fn khz(t: &str, before: &str) -> f64 {
-    let rest = t.split_once(before).unwrap_or_else(|| panic!("missing: {before}\n{t}")).1;
-    rest.split_once(" kHz").unwrap().0.parse().unwrap()
+    t.split(before).skip(1).find_map(|rest| rest.split_once(" kHz")?.0.parse().ok()).unwrap_or_else(|| panic!("missing: {before}\n{t}"))
 }
 #[test]
 fn a_wrong_clock_is_put_right() {

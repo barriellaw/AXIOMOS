@@ -12,6 +12,7 @@ is itself an ordinary Linux program:
 Linux program  ─────────────────────────────►  kernel (Linux system calls)
 Windows .exe   ──►  /axiom/winrun  ──────────►  kernel
 DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kernel
+.deb package   ──►  /axiom/unpack  ──────────►  kernel, then the program in it
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
@@ -127,11 +128,11 @@ compile the same source file through `#[path]`. Change it in one place and both 
 `exec::exec` in `system/kernel/src/exec.rs`:
 
 1. `identify` looks at the first bytes and the file name and returns an `About`: the `Family`
-   (`Linux`, `Windows`, `Dos`, `Script`, `Mac`, `Android`, `Other`, `Document`), a label, and
+   (`Linux`, `Windows`, `Dos`, `Script`, `Mac`, `Android`, `Package`, `Other`, `Document`), a label, and
    a `problem` in plain words if AXIOM can't run it.
 2. A problem stops here with that text. The shell and the desktop show it.
-3. `Windows` and `Dos` files are not loaded by the kernel. The command line is rewritten to
-   `/axiom/winrun <file> ...` or `/axiom/dosrun <file> ...` and the loop runs again.
+3. `Windows`, `Dos` and `Package` files are not loaded by the kernel. The command line is rewritten to
+   `/axiom/winrun <file> ...`, `/axiom/dosrun <file> ...` or `/axiom/unpack <file> ...` and the loop runs again.
 4. Scripts are rewritten to their `#!` program, or `/bin/sh`.
 5. A Linux program is parsed (`Elf::parse`), checked (`Elf::fits`), mapped (`Elf::map`), and
    given a stack with arguments, environment and the auxiliary values Linux programs expect.
@@ -183,6 +184,7 @@ axiom/kernel.elf          kernel
 axiom/shell               command line (also /bin/sh)
 axiom/winrun              Windows translator
 axiom/dosrun              DOS translator
+axiom/unpack              opens .deb packages (also /bin/unpack)
 axiom/links               symbolic links to create at start
 bin/busybox               copied from this computer when it has one
 programs/hello-linux      samples
@@ -288,6 +290,18 @@ gives every program `DISPLAY=:0`.
 - `input.rs` has the keyboard, the mouse, grabs, focus and selections. It decides who hears what, for the core events and for XInput 2 alike, so that nothing
   arrives twice. `xi.rs` has what XInput 2 adds: its requests, what a program chose, and how its longer events look.
 - All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.
+
+## Packages
+
+`system/userland/src/bin/unpack/`.
+
+- `squeeze.rs` has the decompressors and `boxes.rs` the archives, the `control` file and the record. Neither makes a system call, and `tests/squeeze.rs`
+  includes both. Everything they read was downloaded: sizes are compared with what is there, never believed.
+- `main.rs` checks the whole package (`plan`) before it changes anything. A file is made as `.part` and gets its name when it is whole, since AXIOM can be
+  turned off at any time. `/axiom/unpack` is locked meanwhile, so a second package waits.
+- The record in `/var/lib/axiom/packages` is written first and marked finished last. One that isn't finished is taken out when the package is opened again.
+- `statfs` tells how much the save disk can still keep (`save::space`), not how much memory is free. A package that doesn't fit is refused: once the
+  save disk is full, nothing of the person's is saved either.
 
 ## The DOS translator
 

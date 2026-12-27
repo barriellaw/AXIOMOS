@@ -127,7 +127,8 @@ For a system AXIOM doesn't run yet (32-bit Windows, macOS, Android):
 
 1. Write a translator as a new program under `system/userland/src/bin/`.
 2. Add a `Family` and make `identify` return it without a problem.
-3. In `exec::exec`, route that family to the translator the way `Windows` and `Dos` are routed.
+3. In `exec::exec`, route that family to the translator the way `Windows`, `Dos` and `Package` are routed. Without it,
+   the file ends up in `/bin/sh`.
 4. Add a sample and a test. Do not describe it as working until a program that was not written
    for the purpose has run.
 

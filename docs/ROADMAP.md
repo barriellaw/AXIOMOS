@@ -41,7 +41,7 @@ from one.
 | The clock shows UTC; the keyboard is US only | `desktop.rs` line 557. `PLAIN` and `SHIFT` in `ps2.rs`. `ps2::Key::ch` is one byte |
 | Four named Windows programs fail | `docs/STATUS.md`: WordPad, Task Manager, Wine's `find`, signtool |
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
-| Windows scripts, WebAssembly, installer packages and AppImages are refused | `exec::identify` |
+| Windows scripts, WebAssembly, `.rpm` packages and AppImages are refused | `exec::identify` |
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
 | Notes has no undo; Files can't rename, copy or delete | `desktop.rs`. Spec 28, stages 2 to 4 |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
@@ -154,7 +154,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 16 | [DOS completeness](specs/16-dos.md) | none; 10 for sound | medium, then large | No outside DOS program has been tried |
 | 17 | [Windows scripts](specs/17-windows-scripts.md) | none | small | Many Windows programs start from a `.bat` |
 | 18 | [WebAssembly](specs/18-webassembly.md) | none | medium | A whole kind of program for one self-contained translator |
-| 19 | [Packages and AppImages](specs/19-packages.md) | none; 05 to keep them | medium | "The program inside may still work" is something AXIOM can check itself |
+| 19 | [Packages and AppImages](specs/19-packages.md) | none; 05 to keep them | medium | Stages 1, 2 and 5 (`.deb`) built 2026-12-27. Next: `.rpm`, stage 3 |
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
@@ -262,8 +262,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 30, 19 and 27, and stage 1 of 37. 23, stage 1
-of 28 and all of 07 but the clipboard are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: 27, then stage 1 of 37. 23, stage 1
+of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -297,7 +297,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 16 | Stages 1 to 3 | none | Sound waits for 10 |
 | 17 | All stages | `desktop.rs` | Little contact with others |
 | 18 | All stages | `desktop.rs` | Little contact with others |
-| 19 | Stages 1 to 5 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others |
+| 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
 | 25 | Stages 1 to 3 | none | The jobs wait for 24 |

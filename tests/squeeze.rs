@@ -108,7 +108,7 @@ fn nonsense_in_xz_does_no_harm() { let s = seeds("xz", XZ); if !s.is_empty() { n
 fn nonsense_in_zstd_does_no_harm() { let s = seeds("zstd", ZSTD); if !s.is_empty() { nonsense(unzstd, &s, 200_000, 4); } }
 /// The same, ten million times each. `cargo test --test squeeze ten_million -- --ignored`
 #[test]
-#[ignore = "takes minutes; for whoever changes a decoder"]
+#[ignore = "keeps every processor busy for 20 seconds; for whoever changes a decoder"]
 fn ten_million_pieces_of_nonsense_do_no_harm() {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
     for (what, s) in [(gunzip as Decoder, seeds("gzip", &[&["-1"], &["-9"]])), (unxz, seeds("xz", XZ)), (unzstd, seeds("zstd", ZSTD))] {

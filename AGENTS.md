@@ -32,10 +32,11 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
+| `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
@@ -51,6 +52,7 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
+| `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
@@ -89,6 +91,7 @@ cargo test --test xserver         # only Linux programs' windows (no QEMU needed
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
+cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
 ```
@@ -141,6 +144,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   lines. A program only tests need goes in with `inside`'s extra files.
 - `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
+- In `unpack`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file says so.
+  `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list. Letting go of a folder is safe
   anywhere, because `Drop` for `fs::Node` does that.
 - The layout in `save/format.rs` is on people's disks. Raise its version before changing it.
@@ -218,10 +223,10 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2026-12-26
+## State on 2026-12-27
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages.
 Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

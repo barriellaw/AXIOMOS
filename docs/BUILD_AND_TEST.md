@@ -181,6 +181,12 @@ list of characters and line ends.
 Compiles `lock.rs` directly. 20,000 random locks by three owners do what they do to a plain list of bytes. Also limits, places that
 wrap around, and programs that wait for each other in a circle.
 
+### `tests/squeeze.rs`
+
+Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd` and `tar` pack comes back; a changed or cut file is an
+error; 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
+`cargo test --test squeeze ten_million -- --ignored`.
+
 ### `tests/xserver.rs`
 
 Compiles the X11 server's core directly, without QEMU. Every kind of request, what is refused, limits on memory and work, and 150 programs that send
@@ -226,6 +232,13 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `notes_keeps_what_was_typed` | Closing and turning off ask first. Tabs, `\r\n`, the missing last line end and mode 755 are still there afterwards |
 | `notes_asks_before_it_writes_over` | Terminal changes a file that is open in Notes: `Cancel`, `Save mine` and `Don't save` |
 | `notes_never_shows_a_file_as_empty` | With the memory full, Notes says it can't open a file instead of showing nothing |
+| `free_space_is_what_can_be_kept` | `statfs` counts the save disk where files are kept, and memory elsewhere |
+| `packages_are_opened_and_taken_out` | A `.deb` runs, by its own name too, also after a restart; another version, two packages with one file, a half-placed one; an edited file stays when it is taken out |
+| `a_harmful_package_does_nothing` | 22 packages that try to get out of their folders, lie, or are damaged. The list of all files is the same before and after |
+| `packages_wait_for_each_other` | A second package waits while one is being placed. It runs `holds_on` inside AXIOM, the way `attack` is run |
+| `packages_share_and_let_go` | Two packages with the same file: the last one taken out deletes it. The longest path, 495 folders deep, and a record that says while taking out that only a part is there |
+| `a_package_that_cannot_be_kept_is_refused` | Too large for the save disk: refused, and what is written later is still saved |
+| `a_package_opens_with_the_mouse` | A double click on a `.deb` opens a window with its program. `AXIOM_PICTURES=FOLDER` keeps a picture |
 | `a_program_is_asked_to_close` | `stuck` reads the wish to close and stays, and no question comes; or never reads it, and then `Close it anyway` ends it |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:

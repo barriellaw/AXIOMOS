@@ -1,11 +1,19 @@
 # 19. Installer packages and AppImages
 
-**Status:** Not built.
+**Status:** Stages 1, 2 and 5 built 2026-12-27 (`b77af90`, `3445154`, `c79d9f4`, `ae31a0f`, `5733121`). Stages 3 and 4 aren't.
 **Needs first:** nothing. Without spec 05 an unpacked program lasts until power-off.
+
+## Where what was built differs
+
+- `inflate_raw` isn't there: only stage 4 needs it, and what SquashFS really holds has to be looked at first.
+- Before a program is started, the kernel is asked whether it can (`EXPLAIN`). Without that, `exec` in the C library hands what the kernel refuses to
+  `/bin/sh`, which reads a program as a script. A real package showed it: no made-up one had a missing loader.
+- Unpacked on this computer, 39 of its 44 real packages are the same as `dpkg-deb` makes them, up to 432 MB; the other 5 are for 32-bit processors and refused.
+- Ten million spoiled inputs for each of the three decoders did no harm.
 
 ## Why
 
-`exec::identify` refuses four kinds of file that are a program in a wrapper:
+Before this was built, `exec::identify` refused four kinds of file that are a program in a wrapper:
 
 | Kind | Line in `exec.rs` | Message today |
 |---|---|---|
@@ -151,21 +159,21 @@ The whole package is checked before anything is placed. For each entry, in order
 
 1. Clean the path: drop leading `./` and `/`, empty parts and `.`. A folder of which nothing is left is the destination itself: skip it. Refuse the package if a part is `..`, or if a name or a link's target isn't UTF-8 or
    has control characters in it. A line break would forge a line in the record. A symbolic link's target may hold `..`: real packages need that.
-   Refuse paths and targets over 1,000 bytes, and packages of more than 200,000 files and folders, or with over 32 MB of paths. Folders that are only on the way
+   Refuse paths and targets over 1,000 bytes, also when a path only gets that long through a link that is there, and packages of more than 200,000 files and folders, or with over 32 MB of paths. Folders that are only on the way
    count: 121 KB can name 1.4 million of them.
 2. Refuse the package if a folder on the way is a link that this package brings (it may hold a link `a -> /etc` and then a file `a/passwd`), and
    if the real place is in `/axiom`, `/proc`, `/dev` or `/var/lib/axiom`, where the records are.
 3. A hard link is another name for a file that this package has already brought. Anything else is refused. So are devices and whatever else isn't a file, folder or link.
    A hard link to a file that was left alone gets the package's contents, never a second name for the system's file.
 4. If something is already there, a link that leads nowhere included: a folder over a folder is fine; anything else is left alone and counted, and so is what
-   would go into it. Two things of one package with the same name, except folders: the package is damaged.
+   would go into it. What another package's record lists and is the same as here goes into this record too: it belongs to both. Two things of one package with the same name, except folders: the package is damaged.
 
 Then it has to fit. **Room** is what `statfs` says is free at the destination, less 16 MB for the person's own files, or less a quarter when that is smaller. Each
 entry counts its data in whole 512 bytes, and 1,024 more; a hard link counts whole, because the save disk keeps each name as a file. The record counts too. While unpacking, the archive and the files are both in memory, so half of the free memory is the
 other limit. `Installed-Size` in `control` is only believed when it says that a package is too large. Then:
 
-5. Write the record, marked unfinished. It gets its real name when it is whole.
-6. Create folders, files and links. A file is made as `.part` beside the records, with its contents, mode and time, and then renamed to where it belongs, only when
+5. Write the record, marked unfinished. It gets its real name when it is whole. One that couldn't be read back is refused: it could never be taken out.
+6. Create folders, files and links. A file is made as `.part` beside the records (for `--to`, under a name in `FOLDER` that is free), with its contents, mode and time, and then renamed to where it belongs, only when
    nothing has that name (`renameat2` with 1). AXIOM can be turned off at any time, and half a file under its real name would stay for good. Modes keep `& 0o777`,
    and only what was made here gets one. Files get the package's times: Python compares them. A folder that exists by now is fine: the record made `/var/lib`.
 7. Mark the record finished. If anything failed, take out what was placed.
@@ -214,9 +222,9 @@ nothing was changed.`
 
 ### Taking a package out
 
-`--remove` deletes each file whose size and CRC-32 are still the record's and each link whose target is, then the folders it made that are empty, deepest first, then the
-record. What was changed stays. What is gone already is no error. A path that now leads through a link counts as changed. It prints
-`<name>: <n> files removed.` and, when any stayed, `<k> were changed since and were left.` Without a record: `There's no package called <name> here.`
+`--remove` marks the record unfinished, as a power cut from here on leaves only a part. It deletes each file whose size and CRC-32 are still the record's and each link whose target is, then the folders it made that are empty, deepest first, then the
+record. What was changed stays, and so does what another package's record lists: the last of them takes it along. What is gone already is no error. A path that now leads through a link counts as changed. It prints
+`<name>: <n> files removed.` and, when any stayed, `<k> were changed since and were left.` or `<k> are still needed by another package and were left.` Without a record: `There's no package called <name> here.`
 
 `unpack FILE` for an AppImage: unpack to `/tmp/appimage-<name>-<size>/` unless that folder
 is already there, set `APPIMAGE` (the file's path) and `APPDIR` (the folder), and run

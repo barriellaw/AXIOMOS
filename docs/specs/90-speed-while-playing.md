@@ -51,7 +51,7 @@ share one lock.
 | `system/kernel/src/ntsync.rs` | **new**. The objects and their rules. No kernel types; tested on the host |
 | `system/kernel/src/fs.rs` | `Dev::Ntsync`; `What::Nt` |
 | `system/kernel/src/desktop.rs` | Monitor marks what is played. `front_family()` is 88's |
-| `system/userland/src/lib.rs` | `PLAY` |
+| `system/userland/src/lib.rs` | Nothing: `PLAY` is 88's |
 | `system/userland/src/bin/xserver/main.rs` | Nothing for stages 1 to 3: op 1 is 88's |
 | `system/userland/src/bin/turns.rs` | **new**, for tests. Threads that work, wait and write down how late they woke |
 | `tests/ntsync.rs` | **new**. The rules against a simple model, without QEMU |
@@ -62,9 +62,13 @@ share one lock.
 
 - **A processor has one such timer,** and today it runs by itself 1,000 times a second as the tick (`arch.rs`, vector 32). From now on it is set each time (TSC deadline, else one shot of the local APIC)
   for the earlier of the next tick and the next due time, not for less than 50 microseconds. The kernel keeps when the next tick is due, so ticks don't drift. **Only a real tick** calls `ps2::poll` and counts towards a turn;
-  the other kind ends `idle`, or another family's turn when a thread of the family in front is due. 43 later leaves ticks out on a battery.
+  the other kind ends `idle` and, from stage 2 on,
+  another family's turn when a thread of the family in front is due. 43 later leaves ticks out on a battery.
 - `run_all` answers the earliest due time. `wake_at` holds it only for plain sleeping. Waits that also watch files (`poll`, `select`, `epoll_wait`, `WIN_EVENT`) call `task::block()` and keep their end in a variable; they write it into
-  `Task::due`, **new**, which sets the timer and never keeps the thread from its turn. `wake_at` would: `asleep()` would skip it when a file becomes ready. Timers read as files and `Proc::alarm` count too.
+  `Task::due`, **new**, which sets the timer and never keeps the thread from its turn. `wake_at` would: `asleep()` would skip it when a file becomes ready. It is cleared whenever the wait ends,
+  also by a signal. Timers read as files and `Proc::alarm` count too.
+- **Only times still ahead count.** `Timer::at` stays where it is until the firing is read (`wait.rs`): a timer that has fired and wasn't read counts with its next firing, or not at all if it has none. Else
+  one forgotten timer would wake the processor every 50 microseconds for good.
 - A thread may be late by 100 microseconds when nothing else runs. A busy loop in the kernel to get there is not allowed.
 
 ### `futex_waitv` (449)
@@ -90,9 +94,10 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 
 ### Turns
 
-- `run_all` goes through two lists. First every thread of the family in front, then others; after each other thread that really worked, those of the family in
-  front get their turn again. A thread that only looks whether its file is ready and goes back to waiting (`idle` is set) used no turn and starts no new round.
-- **`run_all` returns to `main` after at most 5 ms** and goes on next time where it stopped: keys, painting, the network and saving run only there.
+- `run_all` goes through two lists. First every thread of the family in front, then others. **The time of the others is added up by the clock, looking included, whatever `idle` says** (a thread that worked for 0.9 ms and then waits has it set too).
+  Once they have used 1 ms since the front family's last turn, that family gets its turn again; then the others go on where they stopped.
+- **`run_all` returns to `main` after at most 5 ms** and goes on next time where it stopped: keys, painting, the network and saving run only there. A pass that was cut off counts as busy, or `main`
+  would sleep with threads not yet looked at.
 - **The share is of time, not of turns:** when they want it, the others together get at least 10 ms of each 100, measured by the clock. A turn of theirs is 1 tick while a game plays.
 - A game has the full favour. Another window in front: its threads come first, once for each round.
 - `nice` (140, 141), `sched_setscheduler`: kept, told back truthfully, and used only among threads of the same family. No program can
@@ -104,7 +109,7 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 | Op | Does | Who may |
 |---|---|---|
 | 0 | Answers the family in front, plus `1 << 32` when it is playing | Anyone |
-| 1 | Window `a` belongs to the program with number `b` | `/axiom/xserver`, for its own windows (9). `b` comes from the socket (`SO_PEERCRED`), so a program can't lie about it. No such program: 3 |
+| 1 | Window `a` belongs to the program at the other end of the open socket `b`, a file number of the server's | `/axiom/xserver`, for its own windows (9). The kernel takes `peer_family` (88) from the socket, so a program can't lie about it, and it holds when that process has ended. Not a connected local socket: 9 |
 | 2 | Hold the pointer in window `a` (`b` 1) or let go (0). Spec 88 | The window's program; 16 when it isn't in front |
 | 3 | The caller's family is a game (`b` 1) or not (0) | Anyone, for itself |
 | 4 | Family `a` pauses (`b` 1) or goes on (0). Spec 91 | `/axiom/games` |
@@ -112,7 +117,7 @@ Magic `'N'`: create semaphore 0x80, mutex 0x84, event 0x87; wait for any 0x82, f
 
 Anyone else: 1. Another op: 22. "Playing" is a family that said op 3, or whose window fills the whole screen (87, `FRAMES` op 5), while in front. Until 87 is built: op 3 only.
 **Who builds what:** 88, stage 1: `Proc::family`, `front_family()`, the arm for `0xA024`, op 1. 88, stage 2: op 2. This spec, stage 2: ops 0, 3 and 5. 91: op 4.
-Who `/axiom/xserver` and `/axiom/games` are goes by the file itself that they were started from, not by its path (89 says why). Until 52 is built, a program
+Who `/axiom/xserver` and `/axiom/games` are goes by the file itself that they were started from (`Proc::file`, 88), not by its path (89 says why). Until 52 is built, a program
 that changes that file can pretend, as it can do everything else today.
 
 ## Stages
@@ -138,7 +143,8 @@ that changes that file can pretend, as it can do everything else today.
   twice, and nobody waits for what is free.
 - The same program with `futex_waitv` on Linux and in AXIOM gives the same answers.
 - `attack`: 449 with 129 entries, a list across a page that isn't there, a kernel address in an entry; `ntsync` with 65 objects, an object
-  of another opening, an object closed while someone waits for it; `PLAY` op 1 from a program that isn't the server, op 4 and op 5 likewise; 1,000 threads that only look and wait, beside a game: the desktop still paints.
+  of another opening, an object closed while someone waits for it; `PLAY` op 5 from a program that isn't `/axiom/games`; a timer that has fired and is never read: the processor still sleeps.
+- `many_small_threads_dont_stop_a_game`, with `desk_with`: 1,000 threads that only look and wait, then 1,000 that work 0.5 ms and wait, in another family: the desktop still paints **and the game's rounds stay on time**.
 
 ## Open questions
 

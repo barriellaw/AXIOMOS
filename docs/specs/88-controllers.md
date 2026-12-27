@@ -51,12 +51,14 @@ owns the window was turned down for that reason.
 | `system/kernel/src/input/made.rs` | **new**. `/dev/uinput` |
 | `system/kernel/src/fs.rs` | `Dev::{Input, Made, Raw}`; `/sys/class/input`, `/run/udev/data` |
 | `system/kernel/src/sys.rs` | Their `ioctl`s; `0xA024` `PLAY`, ops 1 (stage 1) and 2 (stage 2) |
-| `system/kernel/src/task.rs` | `Proc::family` |
+| `system/kernel/src/task.rs`, `exec.rs` | `Proc::family`; `Proc::file`, the node a program was started from, copied by `new_proc` (`Proc::exe` is only a path) |
+| `system/kernel/src/save/mod.rs` | `unsaved`: `/sys` and `/run` too, or controllers would come back from the person's disk (63 needs `/run` as well) |
+| `system/userland/src/lib.rs` | `PLAY` |
 | `system/kernel/src/desktop.rs` | The held pointer; event 13; `front_family()` |
 | `system/kernel/src/ps2.rs` | Movement instead of a place while the pointer is held |
 | `system/kernel/src/sock.rs` | `peer_family` beside `peer_pid`, kept from when it connected. Stage 3: a netlink socket (family 16, protocol 15) that says when a controller comes or goes |
 | `system/kernel/src/usb/pad.rs` | **new**, stage 4. Controllers on 38's USB |
-| `system/userland/src/bin/xserver/` | Raw movement in XInput 2 (`xi.rs`); `GrabPointer` with a window to stay in; XFIXES hiding the pointer |
+| `system/userland/src/bin/xserver/` | Stage 1: `PLAY` op 1 after each new window. Stage 2: raw movement in XInput 2 (`xi.rs`); `GrabPointer` with a window to stay in; XFIXES hiding the pointer |
 | `system/userland/src/bin/winrun/gui.rs` | `ClipCursor`, `SetCursorPos`, `RegisterRawInputDevices`, `GetRawInputData` for the mouse |
 | `system/userland/src/bin/pads.rs` | **new**. For tests: makes a controller, or reads one |
 | `tests/pads.rs` | **new**. `pad.rs` with descriptions from real controllers, and damaged ones |
@@ -94,8 +96,8 @@ This spec's stage 1 builds `Proc::family`, `front_family()`, the arm for `0xA024
   the value it had when the controller came.
 - **Whose opening it is:** the family of whoever opened the file. A reader from another family, to whom it was handed or left, gets 19.
   A program with 51's `input` gets all of it always.
-- `EVIOCGRAB` keeps a controller from other openings of the same family, so that a game doesn't see both Steam's
-  controller and the real one.
+- `EVIOCGRAB` keeps a controller from other openings of the same family **and of the families inside it**, so that a game doesn't see both Steam's
+  controller and the real one. Never from a family that it lies in.
 - `poll` and epoll wake through `Open::arrivals`.
 
 ### What a controller looks like
@@ -112,11 +114,12 @@ The `MODE` button (the maker's sign) goes to the family in front, and held for o
   1,116-byte description. `UI_DEV_CREATE`, `UI_DEV_DESTROY`, `UI_GET_SYSNAME`, and the two pairs for rumble.
 - **Buttons 0x120 to 0x13f, 0x150, 0x151, 0x220 to 0x223 and 0x2c0 to 0x2e7, and axes below 0x2f.** 0x140 to 0x14f are pens and touch, which
   move the pointer, and so are `ABS_MT_*` (0x2f to 0x3d). Asking for any other key, those, or `EV_REL`, would make a keyboard or a mouse: error 1 without 51's `input`, and until 51 is built always.
-- A made-up controller goes when its last opening closes. 8 for each family and 16 in all, so that a real one always finds a number. `GPHYS` says `made by <program>`, and the
+- A made-up controller goes when its last opening closes. 8 for each family and 16 in all, so that a real one always finds a number. **One counts until its number is free again,** that is, until its last reader
+  has closed it too: else a program could make some, keep them open and use up all 32. `GPHYS` says `made by <program>`, and the
   Monitor lists it.
 - It is read only by the family that made it and those inside it, unless the maker has `input`.
-- **AXIOM itself never listens to a made-up one:** not its questions, the sign-in, or the held `MODE` button. The tests use one that the kernel makes, only when a
-  `fw_cfg` entry asks for it.
+- **AXIOM itself never listens to a made-up one:** not its questions, the sign-in, or the held `MODE` button. **The kernel's own test controller** (stage 1) is there only when
+  the `fw_cfg` entry `opt/axiom/pad` is: it counts as a real one, presses `BTN_SOUTH` for 100 ms in every 200, and writes the count into the log. `desk_with` gets a way to pass QEMU such an entry.
 - A maker that doesn't answer `UI_BEGIN_FF_UPLOAD` within a second: the game gets 110.
 
 ### Finding them
@@ -128,12 +131,12 @@ The `MODE` button (the maker's sign) goes to the family in front, and held for o
 
 ### Holding the pointer: `PLAY`, op 2, and event 13
 
-- `PLAY(2, window, on)` (`0xA024`, spec 90). The window must be the caller's (9) and in front (16).
+- `PLAY(2, window, on)` (`0xA024`, spec 90). The window must be the caller's (9), in front, and under the pointer with its inside (16).
 - **Asking has to be earned:** 16 also while the menu or a question is open, and until the person has pressed a mouse button inside that window since it last came to the front, and since the person last ended a hold.
   Otherwise a program could take the pointer back at once, or a window that opens by itself could catch it. (`GrabPointer` answers `NotViewable` then.)
 - While held, the pointer isn't drawn and events 2 stop. Instead: event 13, `[window, 13, dx, dy, 0, 0]`, both as signed
   numbers, the mouse's own steps without any speeding up. Waiting ones are added together, never dropped. Buttons and the
-  wheel come as always, with the place where the pointer was.
+  wheel go to that window only, with the place where the pointer was: `Desk::click` goes by the place, and a press nobody can see might close something.
 - **The person can always get out:** the Windows key pressed and let go by itself, Alt+Tab (also with one window), the menu, a question from AXIOM, and the window going to the
   back or closing end it: `[window, 13, 0, 0, 1, 0]`. The pointer is then where it was. No program can take that away. The Windows key with another key (92) doesn't end it.
   If 29 isn't built, this spec handles the key (extended `0x5B`, `0x5C`): it opens the menu.
@@ -141,10 +144,11 @@ The `MODE` button (the maker's sign) goes to the family in front, and held for o
   `0x4C455252`, and for places again with `0x53424152`. QEMU 8.2.2's `hw/i386/vmmouse.c` takes both and marks movement
   with `0x10000`, which `ps2.rs` reads already. The tests must send `rel` events; `Remote::click` sends places.
 - X11: XInput 2's `RawMotion` for programs that asked for it, **only to the client whose window is in front. `RawKeyPress` and `RawKeyRelease` go to nobody else either:** on other systems they are a known way to hear
-  what is typed elsewhere. That is how `raw` in `xi.rs` works since `d4ef84d`; what is missing is movement that goes on while the pointer is held (today it is the difference of two
-  places). And `GrabPointer` with a window to stay in. A `WarpPointer`
-  to the middle of its own window by a program that has hidden the pointer is taken as asking for op 2: many older
-  games do that.
+  what is typed elsewhere. Keys work so since `d4ef84d`. **Movement, buttons and the wheel don't yet:** the desktop sends them to the window under the pointer,
+  in front or not, so `raw` must also ask whether the client owns `input.front()`.
+- **X11, the pointer itself.** Op 2 is asked for when the pointer is hidden (by XFIXES, or by a cursor whose mask is empty, for which `tree.rs` must keep the picture) and the program then calls `GrabPointer` with a window to stay in, or `WarpPointer`
+  into its own window: many older games do that. While held, the server keeps a place of its own, adds each `dx, dy`, keeps it inside the window, and sends `MotionNotify` from it as well as `RawMotion`; `WarpPointer` sets it.
+  With a pointer that can be seen, as in strategy games, `GrabPointer` and `ClipCursor` don't hold it, and the log says so.
 
 ### Rumble
 
@@ -179,14 +183,13 @@ A button or a stick moved past a tenth, on a real controller and heard by the fa
 
 ## Tests
 
-- `a_controller_reaches_only_the_game_in_front`: `pads` in two families, a Terminal each, opened through `desk_with` and not `inside`,
-  which makes one family; press while one is in front, change,
-  press. Both logs are compared with what should be there.
+- `a_controller_reaches_only_the_game_in_front`: two families, a Terminal each, opened through `desk_with` and not `inside`, which makes one family. **Both read the kernel's test controller,** since one made by `pads` can be read only by its maker's family;
+  change which is in front. Both logs are compared with the kernel's count. Then the same with one from `pads`. The steps that need several families are here too: 17 made-up ones by three, an open one handed to another family, 32 made and kept open.
 - `the_pointer_can_always_get_out`: a program that holds the pointer and asks again at once after each end: 16 until its window is clicked. With one window and
   Alt+Tab; with a program in the back that opens a window by itself and asks.
 - `tests/pads.rs`: descriptions from ten controllers; each with every byte wrong; a million random reports.
 - `attack`: each `ioctl` with a kernel address and the length in its number at its greatest; `uinput` with a key below
-  0x100, a pen, 9 controllers, 17 by three families, a maker that never answers about rumble, an open controller handed to another family, an axis whose least is above its greatest; `PLAY` op 2 on another program's window.
+  0x100, a pen, 9 controllers, a maker that never answers about rumble, an axis whose least is above its greatest; `PLAY` op 1 from a program that isn't the server (1), op 2 on another program's window (9).
 - **By hand, on a real PC. Not run yet.** The ten controllers; Bluetooth at 5 metres; a controller whose battery runs out.
 
 ## Open questions

@@ -89,6 +89,9 @@ crashing was turned down: it could damage the files.
 | `system/kernel/src/main.rs` | `power` through the tables; `panic` writes the kept messages |
 | `system/kernel/src/pci.rs` | The larger settings area, through the `MCFG` table |
 | `tests/iso.rs` | Starts the ISO as a USB stick |
+| `system/kernel/src/clock.rs` | **new**, 3a. The counter against the `HPET` or ACPI timer |
+| `system/kept.rs` | **new**, 3b. The kept memory's layout, shared by loader and kernel, without either's imports |
+| `system/kernel/src/tty.rs`, `desktop.rs` | 3b and 3c. Kept lines, the crash's wait, `Safe start` |
 | `tests/acpi_tables.rs` | **new**. Throws damaged tables at the reader, without QEMU |
 
 ## Contracts
@@ -110,24 +113,36 @@ crashing was turned down: it could damage the files.
   at most 128 entries. `acpi::table(name: &[u8; 4])` gives the first of that name. A table that is wrong is treated as missing. What was found
   is logged once. The reader imports nothing from the kernel and gets memory through a function, so that `tests/acpi_tables.rs` can use it.
   A field of `FACP` exists only if the table's length covers it.
-- **Kept messages:** 64 KB, allocated by the loader at the same address when it can be had. `{
-  mark u64, len u32, sum u32, bytes }`. The kernel copies every `log!` line there. At start the
-  loader checks the sum, passes the old text on, then clears it. The kernel puts it in
-  `/var/log/last-start.txt` and says `AXIOM stopped unexpectedly last time. The reason is in
-  /var/log/last-start.txt.`
-- **Never keep** typed text, file contents or programs' output there: only the kernel's own lines.
-- **Safe start:** hold Shift, or choose it in the menu that Escape opens at start. Bit 0 of
-  `flags`. It uses one processor, the firmware's screen mode, no network, no programs that start
-  by themselves. After three starts in a row that ended in a crash before the desktop, the menu
-  opens by itself.
-- **The loader refuses,** with the reason on the screen, when something AXIOM needs is missing:
-  `AXIOM can't start on this computer: <what>. It needs <what it needs>.` Needed: 64-bit, SSE2,
-  NX, SMEP, and 900 MB of memory that programs may use. (The tests' QEMU has `-m 1024`; AXIOM then
-  counts 1000 MB.)
-- **It warns and goes on** when the processor doesn't promise a steady time counter ("invariant
-  TSC", CPUID `0x80000007`, bit 8 of EDX): time is then checked against the `HPET` or the ACPI
-  timer every second. **Never refuse for this:** measured on 2026-12-26, QEMU as the tests start
-  it doesn't promise one, with KVM or without.
+- **Kept messages (3b):** 64 KB that the loader reserves before anything else, as its own kind of memory, at `0x2000000`, else `0x8000000`,
+  else none (`kept_len` 0). It doesn't clear them. `{ mark u64, state u32, early u32, end u64, sum u32, pad u32, ring }`: `end` counts all
+  bytes ever written into the ring, so a full ring keeps the last lines; `sum` is the wrapping sum of the ring's bytes, kept up as they go
+  in. `state`: 1 starting, 2 desktop drawn, 3 stopped on purpose, 4 crashed. `early`: starts in a row that ended in 1, or in 4 before the
+  desktop. **Whatever is found there may be anything:** check the mark, `end` and the ring's length against the constant, `state` at most 4,
+  `early` at most 3, and the sum, before any of it is believed. The loader changes only `state` and `early` and never prints the text. After
+  `mem::init` the kernel copies the old text and empties the ring; control characters other than the new line become `?`. After saved files are
+  back it writes `/var/log/last-start.txt`, and if the old `state` was 1, 2 or 4 says `AXIOM stopped unexpectedly last time. What it said last
+  is in /var/log/last-start.txt.` `power` writes 3. Losing power loses all of it.
+- **After a crash (3b):** the reason stays on the screen for 30 seconds or until a key, then AXIOM restarts through the reset ways, without
+  writing files. `panic` and `power` flush the processor's caches (`wbinvd`) before a reset.
+- **Never keep** typed text, file contents or programs' output there: only the kernel's own lines. Lines that start `[trace]`, the questions
+  AXIOM asks and names of files aren't kept.
+- **The start (3c).** The loader says `Hold Shift for a safe start, or press Escape for choices.` and looks for a key for one second, not at
+  all when a script is to run. Shift counts from the key's shift state when the firmware calls it valid, also with no key. Escape held from
+  power-on may open the firmware's own setup, so it is asked for after the message. The menu: `Start AXIOM`, `Safe start`, `Turn off`; arrows
+  and Enter. When `early` reaches 3 it opens by itself and takes `Safe start` after 30 seconds, so that nobody has to be there.
+- **Safe start (3c):** bit 0 of `flags`. One processor, the screen mode left as the firmware has it, no network, and of the programs that
+  start by themselves only `xserver`, which is part of the desktop. Saved files are put back. The desktop says `Safe start`.
+- **The loader refuses (3a),** with the reason on the screen, when something AXIOM needs is missing: `AXIOM can't start on this computer:
+  <what>. It needs <what it needs>.` Needed: NX, SMEP, 4-level paging (`CR4.LA57` off), and 900 MB in the firmware's map that programs may use
+  (kinds 3, 4 and 7 above 1 MB), counted before files are read. Checked before anything that depends on them is switched on.
+- **The processor's state (3a)** is written whole, not patched over what the firmware left: `CR0` `0x80010033`, `CR4` `0x100660` (PAE, MCE,
+  OSFXSR, OSXMMEXCPT, SMEP), the page attribute table `0x0007040100070406`, task priority 0. The kernel logs both registers.
+- **The clock (3a):** the processor's counter is measured against the `HPET`, else the ACPI timer, for 100 ms at start, and that rate is
+  used: the loader's own figure can be 300 parts in a million off. Without the promise of a steady counter ("invariant TSC", CPUID
+  `0x80000007`, bit 8 of EDX) AXIOM **warns and goes on**, and compares again about every second; above 200 parts in a million it takes the
+  new rate and starting point together, so that the time never goes back. A comparison after more than 3 seconds starts over, because a
+  24-bit ACPI timer wraps. No reference, or one that stands still: log it and go on. **Never refuse for this:** QEMU as the tests start it
+  makes no promise.
 - **Turn off:** first the sleep registers of `FACP`: PM1a at 64 (or the address at 176 if 172 says port space), PM1b at 68 (188, 184); 0 means
   there is none. If bit 0 (`SCI_EN`) of PM1a is clear and `SMI_CMD` (48) isn't 0, write `ACPI_ENABLE` (52) there and wait for the bit. Then keep
   the other bits, put the sleep value in bits 10 to 12 and set bit 13. Just before that, nothing that happened earlier may be left to wake the
@@ -149,8 +164,9 @@ crashing was turned down: it could damage the files.
 1. **A stick that starts.** The partition table; the ISO starts in QEMU as a USB stick with OVMF.
 2. **ACPI tables, off and restart.** In QEMU. `bootinfo.rs` gets `acpi` only, the loader finds the root, `acpi.rs`, `power` and the
    turn-off of a scripted crash.
-3. **Kept messages, the start menu and safe start.** Also the loader's refusals, `arch.rs` setting what it relies on, and the check of the
-   time counter against the `HPET`.
+3. **Start-up care,** in three parts, each merged on its own:
+   **3a** the loader's refusals, the processor's state and the clock; **3b** kept messages, what the last start came to, and the restart after
+   a crash; **3c** the start menu and safe start, which needs 3b's count.
 4. **The reference PC.** Go through the list below and write down what happened, good or bad.
 5. **Hardware report.** The larger PCI settings area (`MCFG`) comes first. `hardware` in AXIOM's terminal prints the processor, memory map, every PCI
    device with its numbers, tables found and which driver took what. No serial numbers. That text
@@ -173,8 +189,11 @@ crashing was turned down: it could damage the files.
 - `tests/axiom.rs`: AXIOM's ports on QEMU `q35` are the ones QEMU's own power-off uses, so the log says which way was taken. Off on `-machine pc`
   (port `0xB004`), restart on `q35` (reset register `0xCF9`, value `0x0F`) with a second start seen, and restart on `pc` (no reset register).
   Asking the firmware to turn off and the triple fault are tried by hand: QEMU's firmware doesn't start without tables.
-- New test `a_crash_leaves_its_reason`: `crash_on_purpose`, restart without a new QEMU, read the
-  file.
+- 3a, in `tests/axiom.rs`: refusals with `-cpu host,-nx`, `host,-smep` and `-m 900`; the logged registers; a rate made wrong on purpose
+  (`opt/axiom/tsc` for the start's figure, `opt/axiom/drift` for later) is put right, with `-machine q35,hpet=off` for the ACPI timer.
+- 3b: `a_crash_leaves_its_reason`, with `opt/axiom/crash` set to `once` (crash only if nothing is kept, restart even when scripted), then
+  `cat` the file. A test on the computer throws damaged kept memory at its reader.
+- 3c: keys through QMP: Shift held before the start, Escape after the message.
 - **On the reference PC, by hand. Not run yet.** For each: date, commit, firmware version, result.
   1. Start from the stick 20 times, from cold and by restart.
   2. The memory size in Monitor agrees with the PC's setup screen, less what the firmware keeps.

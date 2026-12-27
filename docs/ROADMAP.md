@@ -310,7 +310,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 35 | Stages 1 to 4 | `desktop.rs` | 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
-| 37 | Stage 3 in QEMU | `arch.rs` | Stage 4 needs the owner and the reference PC |
+| 37 | Stage 3 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |

@@ -1116,6 +1116,18 @@ fn xeyes_looks_at_the_mouse() {
         while { let (n, left, up) = red(d); n <= 100 || left + 10 >= right || up + 10 >= down } { d.r.wait("the pupils to go up"); }
     });
 }
+/// The grey of the calculator's window.
+const GREY: [u8; 3] = [239; 3];
+/// Where it is: a line of its grey, of some length, is under its title. Everything in it is counted from there.
+fn a_calculator(d: &mut Desk) -> (usize, usize) {
+    loop {
+        // It shows itself before it has its size and place. In the end the number's field, which is white, is where it belongs.
+        let p = d.r.picture();
+        let at = |x: usize, y: usize| p.get((y * 1280 + x) * 3..).map_or(&[][..], |p| &p[..3]);
+        if let Some(i) = p.chunks(3).collect::<Vec<_>>().windows(200).position(|w| w.iter().all(|p| *p == GREY)) && let (x, y) = (i % 1280, i / 1280) && at(x + 20, y + 35) == [255; 3] && at(x + 200, y + 60) == [255; 3] && at(x + 100, y + 80) == GREY { break (x, y); }
+        d.r.wait("kcalc's window");
+    }
+}
 /// A calculator made with Qt: sums by keyboard and by mouse. What it shows is compared with what it shows for a number typed in.
 #[test]
 fn a_qt_program_adds_two_numbers() {
@@ -1125,15 +1137,7 @@ fn a_qt_program_adds_two_numbers() {
     let data = save_disk("kcalc", 1024);
     let mut d = desk_with("kcalc", &data, &[("/axiom/kcalc", &program), ("/axiom/a", b"/axiom/kcalc 2> /home/said\necho gave $? >> /home/said\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
-    // The window's own grey, in a line of some length, is under its menu. Everything is counted from there.
-    const GREY: [u8; 3] = [239; 3];
-    let (x, y) = loop {
-        // It shows itself before it has its size and place. In the end the number's field, which is white, is where it belongs.
-        let p = d.r.picture();
-        let at = |x: usize, y: usize| p.get((y * 1280 + x) * 3..).map_or(&[][..], |p| &p[..3]);
-        if let Some(i) = p.chunks(3).collect::<Vec<_>>().windows(200).position(|w| w.iter().all(|p| *p == GREY)) && let (x, y) = (i % 1280, i / 1280) && at(x + 20, y + 35) == [255; 3] && at(x + 200, y + 60) == [255; 3] && at(x + 100, y + 80) == GREY { break (x, y); }
-        d.r.wait("kcalc's window");
-    };
+    let (x, y) = a_calculator(&mut d);
     // What the number's field shows, once it is something else than before and stays that way.
     let mut before = vec![];
     let mut shows = |d: &mut Desk, what: &str| {
@@ -1170,6 +1174,21 @@ fn a_qt_program_adds_two_numbers() {
     has(&inside_with("kcalc2", "cat /home/said\n", &[], Some(&data)), &["\ngave 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// The only window that is light, where all else is dark: from its first to its last long light line.
+fn light_now(d: &mut Desk) -> Option<(usize, usize, usize)> {
+    let lines: Vec<(usize, usize)> = d.r.picture().chunks(3 * 1280).enumerate().filter_map(|(y, l)| Some((l.chunks(3).collect::<Vec<_>>().windows(150).position(|w| w.iter().all(|p| p.iter().all(|c| *c > 200)))?, y))).collect();
+    Some((lines.iter().map(|l| l.0).min()?, lines.first()?.1, lines.last()?.1))
+}
+/// The same, once it stays as it is.
+fn light(d: &mut Desk) -> (usize, usize, usize) { let mut last = None; loop { let now = light_now(d); if let Some(l) = now && now == last { return l; } last = now; d.r.wait("the window to stay as it is"); } }
+fn light_gone(d: &mut Desk) { while light_now(d).is_some() { d.r.wait("the window to go"); } }
+/// OK is the right one of two buttons below everything else.
+fn click_ok(d: &mut Desk) {
+    let (x, top, y) = light(d);
+    let p = d.r.picture();
+    let wide = (x..1280).take_while(|x| p[(top * 1280 + x) * 3] > 200).count();
+    d.r.click((x + wide * 3 / 4) as u32, y as u32 - 22, 1);
+}
 /// Asks for a word in a window, twice. The first is ended with Enter and the second with a click, and both are given back.
 fn a_program_that_asks(name: &str) {
     if !ready() { return; }
@@ -1178,27 +1197,15 @@ fn a_program_that_asks(name: &str) {
     let asks = format!("/axiom/{name} --entry >> /home/said 2> /home/err\necho gave $? >> /home/said\n");
     let mut d = desk_with(name, &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/a", format!("{asks}busybox sleep 2\n{asks}").as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
-    // The window is light and all else is dark: from its first to its last long light line, once that stays as it is.
-    let place = |d: &mut Desk| {
-        let p = d.r.picture();
-        let lines: Vec<(usize, usize)> = p.chunks(3 * 1280).enumerate().filter_map(|(y, l)| Some((l.chunks(3).collect::<Vec<_>>().windows(150).position(|w| w.iter().all(|p| p.iter().all(|c| *c > 200)))?, y))).collect();
-        Some((lines.iter().map(|l| l.0).min()?, lines.first()?.1, lines.last()?.1))
-    };
-    let stays = |d: &mut Desk| { let mut last = None; loop { let now = place(d); if now.is_some() && now == last { return now.unwrap(); } last = now; d.r.wait("the window to stay as it is"); } };
-    let gone = |d: &mut Desk| while place(d).is_some() { d.r.wait("the window to go"); };
-    stays(&mut d);
+    light(&mut d);
     d.keys("a x i o m");
     if let Ok(to) = std::env::var("AXIOM_PICTURES") { std::thread::sleep(Duration::from_secs(1)); d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); }
     d.keys("ret");
-    gone(&mut d);
-    stays(&mut d);
+    light_gone(&mut d);
+    light(&mut d);
     d.keys("m o u s e");
-    // OK is the right one of two buttons below everything else.
-    let (x, top, y) = stays(&mut d);
-    let p = d.r.picture();
-    let wide = (x..1280).take_while(|x| p[(top * 1280 + x) * 3] > 200).count();
-    d.r.click((x + wide * 3 / 4) as u32, y as u32 - 22, 1);
-    gone(&mut d);
+    click_ok(&mut d);
+    light_gone(&mut d);
     d.menu(0);
     d.off("turning off after a program that asks");
     has(&inside_with(&format!("{name}2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\naxiom\ngave 0\nmouse\ngave 0\n"]);
@@ -1210,6 +1217,28 @@ fn a_gtk_program_returns_what_was_typed() { a_program_that_asks("zenity"); }
 /// GTK 3, which with XInput and without XKEYBOARD would crash at the first key.
 #[test]
 fn an_older_gtk_program_returns_it_too() { a_program_that_asks("yad"); }
+/// An open menu has the mouse and the keyboard. Its program is ended from outside, and the one behind it can be used.
+#[test]
+fn a_program_that_ends_lets_go_of_the_mouse() {
+    if !ready() { return; }
+    let (Ok(k), Ok(z)) = (fs::read("/usr/bin/kcalc"), fs::read("/usr/bin/zenity")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "kcalc or zenity is missing"); println!("SKIPPED: kcalc or zenity is missing"); return };
+    let data = save_disk("menu", 1024);
+    let mut d = desk_with("menu", &data, &[("/axiom/kcalc", &k), ("/axiom/zenity", &z), ("/axiom/a", b"/axiom/zenity --entry > /home/said 2> /home/err &\nbusybox sleep 3\n/axiom/kcalc 2> /home/err2 &\nbusybox sleep 8\nbusybox killall -9 kcalc\necho ended $? >> /home/how\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    let (x, y) = a_calculator(&mut d);
+    d.r.click(x as u32 + 20, y as u32 + 10, 1);
+    // The name of an open menu is light on blue, and the menu lies over the number's field.
+    while d.r.colour(x + 8, y + 5) == GREY { d.r.wait("the menu"); }
+    while d.r.colour(x + 100, y + 80) == GREY { d.r.wait("the calculator to be ended"); }
+    light(&mut d);
+    d.keys("a l i v e");
+    click_ok(&mut d);
+    light_gone(&mut d);
+    d.menu(0);
+    d.off("turning off after a program was ended with its menu open");
+    has(&inside_with("menu2", "busybox cat /home/how /home/err /home/said\n", &[], Some(&data)), &["\nended 0\n", "\nalive\n"]);
+    let _ = fs::remove_file(data);
+}
 #[test]
 fn xclock_shows_a_clock() { a_real_program("xclock", |d, red| { let (n, ..) = red(d); assert!(n > 100, "{n}"); }); }
 #[test]

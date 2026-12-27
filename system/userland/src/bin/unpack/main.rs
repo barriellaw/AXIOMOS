@@ -258,7 +258,11 @@ fn run(path: &Path, args: &[std::ffi::OsString]) -> Result<(), String> {
     drop(alone);
     let (found, main) = programs(&r);
     match main.as_slice().first().map_or(&found[..], std::slice::from_ref) {
-        [one] => { let e = std::process::Command::new(&one.1).args(args).exec(); Err(userland::explain(&one.1).unwrap_or_else(|| format!("{} can't be started: {e}.", one.0))) }
+        [one] => {
+            // Asked first, because `exec` hands what the kernel refuses to the shell, which would read a program as a script.
+            if let Some(why) = userland::explain(&one.1) { return Err(format!("{}: {why}", one.0)); }
+            Err(format!("{} can't be started: {}.", one.0, std::process::Command::new(&one.1).args(args).exec()))
+        }
         [] if r.lines.iter().any(|l| fs::symlink_metadata(l.path()).is_err()) => Err(format!("Some of its files are gone. To start afresh: unpack --remove {name}, then open the package again.")),
         [] => { say!("It brought no programs, only files other programs use."); Ok(()) }
         all => {

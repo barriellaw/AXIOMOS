@@ -1309,11 +1309,15 @@ fn packages_are_opened_and_taken_out() {
     let two = deb("two", "1", &[(b'0', "usr/local/bin/two-a", 0o755, "", b"#!/bin/sh\necho two-a runs\n"), (b'0', "usr/games/two-b", 0o755, "", b"#!/bin/sh\n"), (b'0', "opt/My App/run", 0o755, "", b"#!/bin/sh\n"), (b'0', "usr/share/applications/two.desktop", 0o644, "", b"[Desktop Entry]\nExec=\"/opt/My App/run\" %U\n"), (b'0', "usr/share/applications/a.desktop", 0o644, "", b"[Desktop Entry]\nExec=two-a\n"), (b'0', "etc/mine", 0o644, "", b"two's\n")]);
     // Of several programs, the one that its .desktop files name is the one a person wants. The endless one is only a trap.
     let menu = deb("menu", "1", &[(b'0', "usr/bin/menu-help", 0o755, "", b"#!/bin/sh\necho help runs\n"), (b'0', "usr/bin/menu-main", 0o755, "", b"#!/bin/sh\necho main runs $1\n"), (b'0', "usr/share/applications/menu.desktop", 0o644, "", b"[Desktop Entry]\nExec=menu-main %U\n"), (b'2', "usr/share/applications/endless.desktop", 0o777, "/dev/zero", b"")]);
+    let mut lost = fs::read("/bin/true").unwrap();
+    let at = lost.windows(27).position(|w| w == b"/lib64/ld-linux-x86-64.so.2").unwrap();
+    lost[at + 15] = b'Z';
+    let lost = deb("lost", "1", &[(b'0', "usr/bin/lost", 0o755, "", &lost)]);
     let none = deb("none", "1", &[(b'0', "usr/share/none/x", 0o755, "", b"x")]);
     // A start of AXIOM that ended halfway through placing.
     let half = b"axiom package 1\tunfinished\nname\tnone\t1\nd\t/usr/share/none\nf\t/usr/share/none/x\t1\t8cdc1683\nf\t/usr/share/none/y\t1\t8cdc1683\n";
-    let files: &[(&str, &[u8])] = &[("/programs/h.deb", &first), ("/programs/h2.deb", &second), ("/programs/two.deb", &two), ("/programs/none.deb", &none), ("/programs/menu.deb", &menu), ("/etc/mine", b"mine\n"), ("/var/lib/axiom/packages/none.files", half), ("/usr/share/none/x", b"x")];
-    let t = with_files("deb1", "echo A\n/programs/h.deb\necho code $?\necho B\nhello-package\necho C\n/programs/h.deb\necho D\n/programs/h2.deb\necho code $?\necho E\n/programs/two.deb\ntwo-a\necho F\n/programs/none.deb\necho G\nunpack --installed\nbusybox stat -c '%a %Y %n' /usr/bin/hello-package /usr/share/hello/note\nls -l /usr/bin/hello-again\ncat /etc/mine\necho H\n/programs/menu.deb first\nunpack --remove menu\necho I\n", files, Some(&data));
+    let files: &[(&str, &[u8])] = &[("/programs/h.deb", &first), ("/programs/h2.deb", &second), ("/programs/two.deb", &two), ("/programs/none.deb", &none), ("/programs/menu.deb", &menu), ("/programs/lost.deb", &lost), ("/etc/mine", b"mine\n"), ("/var/lib/axiom/packages/none.files", half), ("/usr/share/none/x", b"x")];
+    let t = with_files("deb1", "echo A\n/programs/h.deb\necho code $?\necho B\nhello-package\necho C\n/programs/h.deb\necho D\n/programs/h2.deb\necho code $?\necho E\n/programs/two.deb\ntwo-a\necho F\n/programs/none.deb\necho G\nunpack --installed\nbusybox stat -c '%a %Y %n' /usr/bin/hello-package /usr/share/hello/note\nls -l /usr/bin/hello-again\ncat /etc/mine\necho H\n/programs/menu.deb first\nunpack --remove menu\necho I\n/programs/lost.deb\necho code $?\nunpack --remove lost\necho J\n", files, Some(&data));
     let a = part(&t, "A", "B");
     has(a, &["hello-package 1.0: 5 files added.\n1 was already here and was left alone.\nTo take it out again: unpack --remove hello-package\nIt may also need: libc6, libone or libtwo.\n", "Hello from a Linux program!", "code 0"]);
     has(part(&t, "B", "C"), &["Hello from a Linux program!"]);
@@ -1321,6 +1325,9 @@ fn packages_are_opened_and_taken_out() {
     assert!(c.contains("Hello from a Linux program!") && !c.contains("files added"), "{c}");
     assert_eq!(part(&t, "D", "E"), "hello-package 1.0 is already here. To take it out first: unpack --remove hello-package\ncode 1\n");
     has(part(&t, "E", "F"), &["It brought these programs: two-a, two-b, /opt/My App/run. Run one by typing its name.\n", "two-a runs\n"]);
+    // A program made for a loader that isn't here: the reason, and never its insides read as a script.
+    let j = part(&t, "I", "J");
+    assert!(j.contains("needs the shared system library") && j.contains("code 1\n") && !j.contains("not found"), "{j}");
     has(part(&t, "H", "I"), &["menu 1: 4 files added.\n", "main runs first\n"]);
     has(part(&t, "F", "G"), &["none 1: 1 file added.\n", "It brought no programs, only files other programs use.\n"]);
     has(part(&t, "G", "H"), &["hello-package 1.0\nnone 1\ntwo 1\n", "755 1000000000 /usr/bin/hello-package\n644 1000000000 /usr/share/hello/note\n", "-> hello-package", "mine\n"]);

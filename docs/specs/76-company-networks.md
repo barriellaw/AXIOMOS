@@ -96,7 +96,9 @@ In Settings: `Network > <name> > More > Proxy`. In the network's file, `name val
 - `Proxy-Authorization` from a program is dropped, and AXIOM's own is added only on the way to the
   company's proxy, `Basic` only over TLS or on a network the person marked as trusted.
 - **"On behalf of":** `setsockopt(fd, 0xA0, 1, { app u32, length u32, name })` before `connect`. The kernel
-  counts that connection for that app under that name (74). Only for `/axiom/proxy`, else 1. So the list
+  counts that connection for that app under that name (74). Only for `/axiom/proxy`, and for
+  `/axiom/assist` about the assistant it looks after (79); else 1. If the proxy passes on such a connection, it keeps
+  the first name. So the list
   of connections stays true with a proxy in the way.
 - Its answers are pages a person can read. 502: `The company's proxy, <host>, didn't answer.` 407 with a
   wrong password: `<host> didn't accept the name or password.` 403:

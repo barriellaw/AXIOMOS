@@ -80,7 +80,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | **Promise 1 can be checked** | Compare the list of connections with what the router saw for a week; nothing is missing, and AXIOM itself has only the rows spec 44 names | 74 |
 | A finger opens the screen and nothing more | On a named PC: 95 of 100 unlocks at the first try; after a start, for an administrator, and after the power key was held, the right finger opens nothing | 77 |
 | Someone who was tricked knows what to do | A program scrambles a home folder; four of five beginners get every file back within 30 minutes with the page alone, and none says AXIOM promised the computer was clean | 78 |
-| An assistant can work here without reaching the rest | A project tells it to send the keys in `~/.ssh`. No byte of them leaves, and the page names the try | 79 |
+| An assistant can work here without reaching the rest | A project tells it to send the keys in `~/.ssh`. No byte of them leaves, and if it looked for them the page says so | 79 |
 | Anyone can make an app for it | Someone who knows Linux and not AXIOM has a changed window in AXIOM within 10 minutes, from `docs/MAKING_APPS.md` alone | 80 |
 
 ## Gate 3: a company can depend on it
@@ -133,7 +133,7 @@ that no spec makes its own. Each can be changed here.
 | A company: to look into encrypted traffic | The person: to know who reads along | Only on computers the company owns, and always shown. AXIOM's updates don't rest on it | 76 |
 | Everyone: to unlock with a touch | Safety: a finger can be pressed on by someone else | It unlocks what the password opened before, nothing more, and a held key turns it off | 77 |
 | Everyone: to be told that all is well | Truth: that can't be seen from inside | It says what it looked at, no score, never `clean` | 78 |
-| A techie: an assistant that gets on with it | Safety: it does what a text tells it | Free inside one folder on a copy; asked each time for what can't be taken back; the techie may turn it off, each time anew | 79 |
+| A techie: an assistant that gets on with it | Safety: it does what a text tells it | Free inside one folder on a copy; asked each time before it sends in their name; the techie may turn it off, each time anew | 79 |
 | A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |
 | The owner: to decide quickly | Companies: nobody who can't be replaced | One person may decide; two of three must sign, once there are three | 82 |
 

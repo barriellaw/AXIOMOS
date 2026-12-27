@@ -73,7 +73,8 @@ handles: a missing file, no network, no camera.
 - Buttons: `Allow`, `Only this time`, `Don't allow`. Escape and closing mean `Don't allow`. No
   button is chosen beforehand, and none works in the first half second, so that a press meant for
   something else doesn't answer.
-- Asked twice at most; after two times no, only Settings changes it. At most one question at a
+- Asked twice at most; after two times no, only Settings changes it (for an assistant's task, 79: until that
+  task ends). At most one question at a
   time; a program that is refused 100 times a second is just refused.
 - Settings shows for each app what it may do and when it last did. Permissions not used for 90 days
   are taken back, with a line in the notices.
@@ -84,7 +85,8 @@ From the store: its name in the list (56). Otherwise the file that was started, 
 changed file is a new app, and says so. The terminal is an app with everything of the person's, and
 programs started in it by typing belong to it; `ask <program>` starts one as an app of its own. A
 program kept after a try (73) is one app with everything it installed, whatever its files are
-called.
+called. A program whose recipe says `assistant = true` doesn't belong to the terminal either: `exec` starts
+it through `/axiom/assist` (79).
 
 ### Files
 
@@ -105,7 +107,7 @@ called.
   | `/etc/axiom`, `~/.config/axiom`: settings, `run` shortcuts, services | Never |
   | `~/.config/autostart`, the Start menu's `Startup`, `Run` keys of the registry | `start-up` |
   | What a shell reads at start: `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.config/fish` | Its own yes, by name |
-  | `~/.ssh` | Its own yes, by name |
+  | `~/.ssh`, and where tools keep keys: `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker/config.json`, `~/.gnupg` | Its own yes, by name |
 
   These are the person's own; copies in an app's home folder start nothing. Whoever makes AXIOM
   start something from another place adds it here first.

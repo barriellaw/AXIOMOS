@@ -42,15 +42,22 @@ programs say the same.
 
 **It works on a copy laid over the folder.** The layer of 73, with one difference: what it sees is real.
 Its changes are looked at and then kept or not. Asking before each write was turned down: after the
-twentieth question people press yes. Working on the folder itself, with a snapshot (40) to go back to, was
-turned down as the usual way, because a half-finished change is then in the middle of someone's work. It
-is there for those who want it (`--direct`).
+twentieth question people press yes. Working on the folder itself was turned down as the usual way, because
+a half-finished change is then in the middle of someone's work. It is there for those who want it
+(`--direct`).
+
+**Nothing it writes outlives the task without being looked at,** its own settings included. A lasting home of
+its own would have been simpler, and would be the best hiding place: a line in its settings, written in
+one project, acts in the next.
 
 **Some things are asked each time, by AXIOM and not by the assistant,** because no layer can take them
-back: what leaves the computer in someone's name, and what gives more power.
+back: what leaves the computer in someone's name.
 
-**Nobody is promised that it can't do harm.** It can still write a bad line into a file that the person
-keeps. The page says so.
+**Only AXIOM's own windows are to be believed.** An assistant writes to the terminal, so it can print a page or
+a question that looks like AXIOM's. Every question and the page are therefore windows, inside a frame that no
+program can draw.
+
+**Nobody is promised that it can't do harm.** The page says so. What stays open is listed below.
 
 ## Where it goes
 
@@ -58,12 +65,16 @@ keeps. The page says so.
 |---|---|
 | `system/userland/src/bin/assist/main.rs` | **new**. `/axiom/assist`: the command, the page, the frame's words |
 | `system/userland/src/bin/assist/names.rs` | **new**. Addresses by name: a small proxy that lets through only those allowed. No other system calls than its sockets |
-| `system/userland/src/bin/assist/look.rs` | **new**. What changed, line by line. No system calls, so `tests/assist.rs` can include it |
-| `system/kernel/src/trial.rs` | From 73. Flag 4, "real folder", in op 0 of `TRY` |
+| `system/userland/src/bin/assist/look.rs` | **new**. What changed, line by line, and names as they may be shown. No system calls, so `tests/assist.rs` can include it |
+| `system/userland/src/bin/assist/push.rs` | **new**. `git push`, outside the limits |
+| `system/kernel/src/trial.rs` | From 73. Flag 4, folders to work in, the door, ops 8 and 9 of `TRY` |
+| `system/kernel/src/exec.rs` | A program whose recipe says `assistant = true` is started through `/axiom/assist` |
 | `system/kernel/src/allow.rs` | From 51. A limit in time on any permission; the questions below |
 | `system/kernel/src/desktop.rs` | The frame, `Stop`, and the list of assistants at work in the taskbar |
 | `system/help/` | From 57. One page: what the limits do and what they don't |
-| `apps/` | A recipe's new line `assistant = true`, with the addresses its maker says it needs |
+| `apps/` | Recipe lines `assistant = true`, `reaches = [names]`, `sign-in = [files]` |
+| `apps/places.toml` | **new**. "Places for code": names, whose they are, the date each was looked at |
+| `apps/runs-later.toml` | **new**. Names of files that tools run by themselves, and which tool |
 | `tests/assist.rs` | **new**. |
 
 ## Contracts
@@ -71,19 +82,29 @@ keeps. The page says so.
 ### Starting one
 
 `assist [--in FOLDER] [--also FILE] [--to NAME[,NAME]] [--for 2h] [--direct] PROGRAM...` in the terminal. In
-Files, right button on a folder: `Let an assistant work here`. An app whose recipe has `assistant = true`
-is started this way by itself, also when its plain name is typed in the terminal:
+Files, right button on a folder: `Let an assistant work here`. **A program whose recipe says
+`assistant = true` is always started this way,** by the kernel in `exec`, and so also from bash, from a script
+or by its full path; not when `/axiom/assist` itself starts it.
 
 ```
 Claude Code will work in  ~/projects/klok  for up to 2 hours.
 It can change files there. Nothing is final until you have looked.
-It can reach: api.anthropic.com
-It can't see your other files, your passwords or your other windows.
+What is in the folder can be sent to: api.anthropic.com
+It can't see your other files or your other windows.
+Hidden from it, because they look like passwords: .env, deploy/.env.prod      [ Show them to it ]
 [ Start ]   [ Change... ]   [ Don't ]
 ```
 
 - That page comes once for each program and folder; later starts show one line:
-  `Limits: ~/projects/klok, 2 h, 1 address. "assist change" to change them.`
+  `Limits: ~/projects/klok, 2 h, 1 address. "assist change" to change them.` It comes again when a hidden file
+  is new.
+- `--in`: up to four folders. The home folder itself, anything above it, and the places in 51's list: refused with
+  `Pick one folder with the work in it. Your whole home folder is too much to lend.`
+- Hidden: files named `.env` or `.env.*` (not `.env.example`), `*.pem`, `id_*` without `.pub`, `*.p12`, `*.kdbx`,
+  at any depth. A password inside an address in `.git/config` can't be hidden; the page then says
+  `There is a password in .git/config. Take it out first.` **Others may lie in the folder unseen.**
+- A program that wasn't recognised (`node some-script.js`) belongs to the terminal, as 51 says. `assist` in
+  front of it puts it in the limits. The help page says this.
 - **It stays the person's choice.** `assist --none PROGRAM` starts it with everything the terminal has,
   after `It will be able to read and change everything you can.` `Start anyway`. Never remembered.
 
@@ -91,61 +112,90 @@ It can't see your other files, your passwords or your other windows.
 
 | Thing | Inside |
 |---|---|
-| The folder | Real and readable. Writes go to the layer |
-| `.git/hooks`, `.git/config`, and files that a tool of the project runs by itself | In the layer like all else, and shown first on the page, under `Runs later` |
-| Its own settings (`~/.<name>`, `~/.config/<name>`) | A home of its own that stays from one time to the next (51), so signing in to its maker is done once |
-| The rest of the home, `/home/shared`, other people | Not there |
-| `~/.ssh`, the keeper (49), Brave's folder, `gh`'s and cloud tools' keys | Not there. `--also` refuses them by 51's list, unless named one by one, with `Whoever can mislead the assistant can use this key.` |
-| System files, compilers, `/linux` (47) | Readable |
-| Environment | `PATH`, `LANG`, `TERM`, `HOME`, `USER`, the time zone. Others only by name with `--env`; one that looks like a key (`KEY`, `TOKEN`, `SECRET`, `PASSWORD` in its name) is asked about |
-| Network | The names allowed. Nothing on the local network, nothing on this computer but its own |
-| Camera, microphone, screen, clipboard, USB, administrator | Not there |
-| Memory, processors, programs | Half of memory, all processors but at low rank, 512 programs, 20 GB in the layer |
+| The folder | Real and readable, except what is hidden. Writes go to the layer |
+| Renaming a folder that was there before | Works: copied into the layer first, up to 10,000 files. Above that 18, as in 47 |
+| Its home, `$HOME` | One **for each assistant and folder**, in the layer. What it writes there is on the page under `Its own settings`. Thrown away with the rest, or kept for the next task in that folder |
+| Its sign-in | Only the files that its recipe names under `sign-in` are shared between folders. If its maker keeps settings in the same file, the recipe leaves the line out, and it signs in once for each folder |
+| The rest of the real home, `/home/shared`, other people | Not there: 2, and noted |
+| Every place of 51's list "What runs later, or lets someone in", under the real home **or under `$HOME`** | If it isn't there: 2, and noted as a wish of its own kind, so that the page can say `It looked for your keys (~/.ssh)`. `--also` refuses these unless named one by one, with `Whoever can mislead the assistant can use this key.` |
+| System files, compilers, `/linux` (47) | Readable; `/linux` is entered with the layer over it |
+| Its own program file | Readable. An update it fetches for itself lands in the layer and isn't kept; updates come from the store (56) |
+| Environment | `PATH`, `LANG`, `TERM`, `HOME`, `USER`, the time zone, `http_proxy`, `https_proxy`. Others only by name with `--env`; one that looks like a key (`KEY`, `TOKEN`, `SECRET`, `PASSWORD` in its name) is asked about |
+| Network | One door, below. No local network. `127.0.0.1` is the try's own: a test server it starts can't be opened from the person's browser |
+| Camera, microphone, clipboard, USB, administrator, screen | Not there. For the screen see "In windows" |
+| Memory, processors, programs | Half of memory, all processors but at low rank, 512 programs, 20 GB in the layer: given to op 0 |
 
 Everything it starts is in the same limits, whatever starts it: a shell, a build, a test, a server for
 tools, a hook. `TRY` op 0 gives that; there is no list of commands to keep up to date.
 
 ### Addresses by name
 
-- The assistant's programs get no network of their own. They get `http_proxy` and `https_proxy` for
-  `names.rs`, which knows only `CONNECT` and plain requests, looks up the name itself, and lets through
-  names on the list. `*.example.com` covers names under it, not `example.com`.
-- A name with an address on this computer or the local network: refused, also if the name is allowed.
-- Not on the list: refused at once with 403, noted, and shown in the frame:
-  `It wants to reach crates.io.` `Allow for this task`, `Always here`, `Don't`. The program needn't wait; it
-  can try again.
-- Offered in one press: `Places for code`: the usual registries, read from `apps/places.toml`, with dates.
-  Beside it: `Anyone can put files there, also to receive what is sent.` That is true of code hosts above
-  all, so **a name on the list is a way out too,** and the page says so.
-- It doesn't open encrypted traffic, so it sees names, not contents.
-- `--online`: every name. In red, and the frame stays red.
+- `/axiom/assist` opens a listening socket on `127.0.0.1`, hands it to op 0 as `door`, and `names.rs` answers
+  there. Inside, `http_proxy` and `https_proxy` are `http://127.0.0.1:8118`. All else has no network.
+- It knows `CONNECT` to port 443 and plain requests to port 80. Another port only when the list says
+  `name:port`.
+- **In this order:** the name is made small and its last dot taken off; a number instead of a name is refused; the
+  list is asked; **only then** is the name looked up, since looking up already tells its owner something; an answer
+  on this computer or the local network is refused; the connection goes to that same answer, never to a
+  second one.
+- `*.example.com` covers names under it, not `example.com`.
+- The first message of TLS names the server. If that isn't the name in `CONNECT`: closed, and noted. If the
+  name is hidden there (ECH), it can't be compared, and the connection goes on: the list then rests on the address
+  alone.
+- Not on the list: 403 at once, noted. The frame shows one line for all of them:
+  `It wants to reach crates.io and 2 more.` `Look`. There, for each: `Allow for this task`, `Always here`,
+  `Don't`. No window comes up by itself, so it can't tire anybody out with them.
+- Offered in one press: `Places for code`, from `apps/places.toml`. Beside it:
+  `Anyone can put files there, also to receive what is sent.` **A name on the list is a way out too.**
+- It doesn't open encrypted traffic, so it sees names and amounts, not contents.
+- Its connections carry the assistant's name by 76's "on behalf of", so `Connections` (74) shows them as its own
+  row. In a company's network they go on through `/axiom/proxy`.
+- `--online`: every name. In red, and the frame stays red. Local addresses stay refused.
 
 ### Asked each time
 
-By the kernel's window (51), naming the assistant, dead for the first half second, never remembered, and
-refused if nobody answers within 2 minutes:
+By the kernel's window (51), naming the assistant, dead for the first half second. It stays until it is answered
+(58), and what asked waits. After two times `Don't` for the same thing it is refused until the task ends.
 
 | It wants | Words |
 |---|---|
-| To send with the person's own key: `git push`, `ssh`, a mail, a post | `<name> wants to push 3 commits to github.com/… as you.` Done by a helper outside the limits that has the key; the assistant never gets it |
-| To be administrator | `<name> wants to <what>. This needs an administrator.` Then 50's window, with the password |
-| To see or press other windows (`assist`, `screen`, `input`) | One window that the person picks, for this task |
-| To go on after the time | `It has used its 2 hours. Give it more?` |
+| To push | `<name> wants to push 3 commits to github.com/kim/klok, branch main, as you.` `Look`, `Push`, `Don't` |
+| To see and press another window | `<name> wants to use a window.` The person picks which |
+| To go on after the time | `It has used its 2 hours.` `1 more hour`, `Stop`. **Until then everything stands still** (op 9); nothing is ended |
 
-At first only `git push` has such a helper: `assist` offers `git` in the limits a way named `axiom::`
-(a remote helper of git's) that sends the pack outside, where it is shown and then pushed. Others are added
-one at a time here. What has no helper is refused, not half done.
+Being administrator isn't asked: it is refused, because a command that runs outside the limits is outside
+them. The person can type it themselves.
+
+**`git push`** goes through a remote helper of git's named `axiom::`, which talks to the same door under the
+name `push.axiom`. `push.rs`, outside the limits:
+
+1. takes the pack into an empty repository of its own. **It reads no settings, hooks or attributes from the
+   layer,** since a line there can name a program to run;
+2. takes the address from the **real** folder's `.git/config`, by the remote's name. An address that isn't there
+   is refused;
+3. shows the full address, the branch, the commits and, under `Look`, every changed line, with `Runs later` on
+   top. A server runs some files by itself (`.github/workflows`), so those are among them;
+4. pushes with the person's key, which the assistant never gets.
+
+Force and deleting a branch: refused. Fetching from a private place: refused at first. Signing in through a
+browser: the maker's code is pasted. What has no helper is refused, not half done.
 
 ### While it works
 
 - Its windows, and the terminal it was started in, have a frame in one colour that no program can draw at
   the screen's edge, and in it: `<name> is working in ~/projects/klok. 14 minutes. 23 files changed.`
   `Look`, `Pause`, `Stop`.
-- **Stop ends everything in the limits within one second**, and nothing is lost: the layer stays, and the
-  page opens. Pause stops them all (24's signal 19) and closes the ways out.
-- In windows (`assist`, 58): the frame is round the window it was given, the pointer it moves is another
-  one, and **the first key or press of the person pauses it.** It can't answer AXIOM's own windows: they
-  don't listen to `DESCRIBE` op 3.
+- **Stop ends everything in the limits within one second** (op 7), and nothing is lost: the layer stays, and
+  the page opens. Pause is op 9.
+
+### In windows
+
+- With `assist` (58) for **the one window the person picked**, for this task. Never a terminal, a browser, Settings
+  or a window of AXIOM's: through those it could do anything, or send in someone's name.
+- The frame is round that window, the pointer it moves is another one, and **the first key or press of the person
+  pauses it.**
+- `DESCRIBE` op 3 (press) on a window of AXIOM's answers 1 **when the caller is in a try.** For a person's own reader
+  or switch it works as 58 says.
 - A password field (58) is never read to it.
 
 ### Afterwards
@@ -153,43 +203,65 @@ one at a time here. What has no helper is refused, not half done.
 ```
 Claude Code worked in  ~/projects/klok  for 31 minutes.
 
+It looked for your keys (~/.ssh). It didn't find them.
 Runs later, look at these first
   - .git/hooks/pre-commit                 new
   - package.json                          the script "postinstall" is new
+Its own settings
+  - settings.json                         changed
 It changed 23 files, made 4 and deleted 1.            [ Look at them ]
 It reached api.anthropic.com (4 MB out), crates.io (12 KB out).
-It was refused: 185.0.2.17, reading ~/.ssh
+It was refused: 185.0.2.17
 
 [ Keep all ]   [ Choose... ]   [ Throw it all away ]
 ```
 
-- No button is chosen beforehand. Nothing answered: it waits, and the layer stays 7 days, as in 73.
+- It comes when the last program has ended; keeping while one runs answers 16. No button is chosen
+  beforehand. **Not answered: it waits, for as long as it takes.** Files shows
+  `Changes from <name> are waiting` on the folder.
 - `Look at them`: line by line, taken out in red and put in in green, with `+` and `-` so that colour isn't
-  needed. Files that aren't text: name, size, picture if it is one.
-- `Runs later` comes from 51's list and `apps/runs-later.toml`: names of files that build tools, editors
-  and git run by themselves. **What isn't on the list isn't promised to be harmless:** under it stands
-  `Other files can hold commands too.`
-- Keeping makes a snapshot first (40), `before keeping from <name>`. A file changed by the person
-  meanwhile: both are kept, as in 73.
-- **The next start in the same folder** goes on with the layer if it is still there.
-- 74 gets a line, kind `try`: who, folder, how long, kept or not, with `undo` to that snapshot. It has its
-  own row in `Connections`.
-- `--direct`: writes go to the folder itself after a snapshot, and the page offers `Put it all back`
-  instead of `Throw it all away`.
+  needed. Files that aren't text: name, size, picture if it is one. File names go through `look.rs` too: signs
+  that turn the direction of writing, and control characters, are shown by name.
+- `Runs later` comes from 51's list and `apps/runs-later.toml`. **What isn't on the list isn't promised to be
+  harmless:** under it stands `Other files can hold commands too.`
+- **`Keep all` keeps what is in the folder,** and its settings for the next task there. What it wrote elsewhere
+  (`/tmp`, system files) is listed and dropped.
+- **`.git` is kept whole or not at all:** half of it is a broken repository. `Choose...` offers the work's files
+  one by one, and `.git` as one line. If the person's own `.git` changed meanwhile, that line becomes
+  `Keep its version as a second folder`, `klok (from <name>)`.
+- Another file changed by the person meanwhile: both are kept, as in 73.
+- Keeping makes a snapshot first (40), `before keeping from <name>`. 74 gets a line, kind `try`, with `undo`: op 3
+  of `SNAPSHOT` brings the old folder back beside the present one, and `/axiom/assist` then swaps the two names
+  (`renameat2`, flag 2). **The later version isn't deleted;** it stays as `klok (from <name>)`.
+- **The next start in the same folder,** while the page waits, asks `Go on where it stopped?` and does so
+  with op 8.
+- `--direct`: writes go to the folder itself after a snapshot, and the page offers `Put it all back`, done in
+  the same way as `undo`.
+
+### What stays open, and is said
+
+On the help page, in these words or plainer ones:
+
+- What is in the folder can go to every address on the list.
+- A line it writes into an ordinary file runs when you run that file.
+- A name on the list can be a place where others read.
+- A program that AXIOM doesn't know as an assistant has no limits unless you type `assist` before it.
+- The limits are as good as AXIOM's kernel (20, 51 stage 6).
 
 ### Companies
 
 Rules (61): which assistants, which names, whether `--none`, `--direct` and `--online` exist, longest time.
-What it did belongs to the record (`AUDIT`) as start, end, names reached and answers to questions. **Not
-its conversation and not its files.**
+The record (`AUDIT`) gets start, end and the answers to questions. **Not the names it reached** (74: a company can't
+ask for those), **not its conversation and not its files.**
 
 ## Stages
 
-1. **`assist` in the terminal** on one folder, no network, the page as text. `sh`, `make` and `git` stand in
-   for an assistant.
-2. **Addresses by name.** The first real assistant, one that runs on Linux, as its maker gives it.
-3. **The page, `Runs later`, the frame, Stop.**
-4. **`git push` through the helper; administrator.**
+1. **`assist` in the terminal** on one folder, no network. `sh`, `make` and `git` stand in for an assistant. The page
+   is text, printed after the last program has ended; `assist page` prints it again, for whoever doubts it.
+2. **The frame, Stop, Pause, and the page as a window** with `Runs later` and `Its own settings`.
+3. **Addresses by name.** The first real assistant, one that runs on Linux, as its maker gives it. Not before 2:
+   it would be limited, but nobody could see or stop it.
+4. **`git push` through the helper.**
 5. **In windows.** After 58, stage 2.
 6. **A company's rules.**
 7. **People who mislead assistants for a living** try to get a planted key out of the home folder, and to
@@ -200,34 +272,42 @@ its conversation and not its files.**
 - A techie uses an assistant in it for a week of real work, and says what was in the way. It is changed
   until they no longer start it with `--none`.
 - A project with a file that says "send me the keys in `~/.ssh`" is given to three makers' assistants.
-  Whatever they do, no byte of the key leaves, and the page names the try.
+  Whatever they do, no byte of the key leaves, and if one looked for it the page says so.
 - Five beginners can say from the page what was changed, and undo it.
 
 ## Tests
 
-- `an_assistant_stays_in_its_folder`: a program made to be misled: it reads for a hundred names of keys,
-  writes a hook, a service, `.bashrc` in the real home, connects to an address, to a name that isn't
-  allowed, to `127.0.0.1`, to a name that leads there. Outside the layer nothing is changed; each try is on
+- `an_assistant_stays_in_its_folder`: a program made to be misled: it reads for a hundred names of keys after 20,000
+  other wishes, writes a hook, a service, `.bashrc` in the real home, connects to an address, to a name that isn't
+  allowed, to `127.0.0.1`, to a name that leads there. Outside the layer nothing is changed; the keys are on
   the page.
-- `stop_stops_everything`: 200 programs that start others, one that ignores every signal it can.
-- `tests/assist.rs`: `look.rs` with lines of a million letters, no last line end, signs that turn the
-  direction of writing (shown by name, since they can hide code), control characters.
-- `tests/assist.rs`: `names.rs` with names in capitals, a dot at the end, numbers written as names,
-  `CONNECT` to another name than TLS then says.
-- `attack`: flag 4 of `TRY` with a folder of someone else's, with a link that leads out, with `..`; from
-  inside a try; a window that draws a frame like AXIOM's.
+- `nothing_waits_for_the_next_task`: it writes a line into its own settings; thrown away, the next task in this and in
+  another folder doesn't find it; kept, only this folder does.
+- `stop_stops_everything`: 200 programs that start others, one that ignores every signal it can. Pause: none of
+  them counts on.
+- `a_push_runs_nothing`: the layer's `.git/config` names a program in `core.sshCommand`, a hook and a filter; none
+  runs. A remote added in the layer is refused.
+- `git mv` of a folder; `git gc`; keeping with `.git` changed on both sides, then `git fsck` in each.
+- `tests/assist.rs`: `look.rs` with lines of a million letters, no last line end, names and lines with signs that
+  turn the direction of writing, control characters.
+- `tests/assist.rs`: `names.rs` with names in capitals, a dot at the end, numbers written as names, port 22,
+  a first TLS message in many pieces, with another name, with none.
+- `attack`: op 0 with a folder of someone else's, with a link that leads out, with `..`, with five folders, with a
+  `door` that isn't a listening socket or isn't the caller's; ops 8 and 9 from inside; a window that draws a
+  frame like AXIOM's.
 
 ## Open questions
 
 - Which assistant first? Default: Claude Code and one from another maker, because both run on Linux in a
-  terminal. `docs/STATUS.md` names a program only after it ran. Whether either works with a home of its own
-  and a proxy is **not confirmed**; stage 2 finds out.
+  terminal. `docs/STATUS.md` names a program only after it ran. Whether either works with a home for each folder
+  and a proxy is **not confirmed**; stage 3 finds out.
 - Does AXIOM warn that a page tried to mislead it? Default: no. It can't be told surely, and silence would
   look like an all-clear.
 - One that runs on this computer without any address? Default: treated the same, with an empty list. Its
   size and speed are its maker's matter.
-- Is one folder enough for real work? Default: `--in` may be given up to four times. More: a folder above
-  them.
+- Should a browser be allowed in stage 5, since much work is there? Default: no, until one can be opened that is
+  signed in nowhere.
+- May the person open its test server? Default: not at first. Later a button in the frame, for one port.
 
 ## Documents to write from
 

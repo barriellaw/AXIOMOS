@@ -84,7 +84,8 @@ press yes, and a program that is refused behaves differently from one that isn't
   `/axiom/try` can open the folder. It lies in the set of files `tries` (40), which snapshots leave
   out, so that throwing away gives the space back, and is encrypted with the person's key (52).
   After power-off a try isn't running, but its page is still there. Unanswered for 7 days: the
-  daily service throws it away, with a notice the day before.
+  daily service throws it away, with a notice the day before. Not for an assistant's (79): that is someone's
+  work, so its layer lies with the person's own files, where snapshots have it, and waits for an answer.
 - `ptrace` and `/proc` of anything outside: as if it weren't there (3).
 
 ### The page
@@ -135,7 +136,7 @@ in 0.
 
 | Op | `buf` | Answers |
 |---|---|---|
-| 0 enter | in: `{ flags u32, count u32, count paths given }`; flag 1: network, 2: show the present folder, 4: one real folder to work in, with its changes in the layer (79) | The try's number. The caller and all it starts are in it for good. In a try already: 1 |
+| 0 enter | in: `{ flags u32, memory_mb u32, layer_mb u32, programs u32, door i32, count u32 }`, then for each path `{ kind u32, path }`; flag 1: network, 2: show the present folder, 4: for an assistant (79) | The try's number. The caller and all it starts are in it for good. In a try already: 1 |
 | 1 list | out, for each: `{ try u32, running u32, since u64, bytes u64, programs u32, length u32, name }` | Bytes written |
 | 2 changes | in and out: `{ try u32, from u32 }`, then out, for each: `{ number u32, kind u8, 0 u8, length u16, size u64, path }` | Bytes written after the first 8; 0 at the end. `from`: entries with a higher number |
 | 3 wishes | as op 2, each: `{ number u32, kind u16, length u16, times u32, text }` | The same |
@@ -143,18 +144,27 @@ in 0.
 | 5 make it an app | in: `{ try u32 }` | The app's number |
 | 6 throw away | in: `{ try u32 }` | 0; 16 while it runs |
 | 7 stop | in: `{ try u32 }` | 0 when all have ended |
+| 8 go on | in: as op 0, with the old try's number before it | The caller enters that try, with its layer. 16 while it runs |
+| 9 pause | in: `{ try u32, on u32 }` | 0. All its programs stand still, and new ones too; its door is shut |
 
+- Op 0: a limit of 0 is this spec's own; more than half of memory, 20 GB or 512 programs: 22. `door`: -1, or the
+  number of a listening socket on `127.0.0.1` that the caller has open. Then connecting to `127.0.0.1`, port 8118,
+  inside the try reaches that socket, **and nothing else outside is ever reached.** The number itself is
+  closed on entering.
+- Kinds of path: 1 given (readable, writes go to the layer), 2 a folder to work in (the same, and at most four;
+  only with flag 4), 3 hidden (as if it weren't there).
 - Kinds of change: 1 new file, 2 new folder, 3 changed, 4 deleted, 5 renamed (the new name; the old
   one as 4), 6 owner or rights, 7 link.
 - Kinds of wish: 1 address, 2 name, 3 file, 4 folder of the person, 5 camera, 6 microphone, 7
   screen, 8 keys, 9 clipboard, 10 USB, 11 printer, 12 administrator, 13 look into another program,
   14 a listener, 15 a call AXIOM doesn't have.
-- Only the person's own tries: 3 for others, as if they weren't there. Ops 1 to 7 only from
-  `/axiom/try` and the desktop, else 1; from inside a try always 1. A `buf` too small for one
+- Only the person's own tries: 3 for others, as if they weren't there. Ops 1 to 9 only from
+  `/axiom/try`, `/axiom/assist` and the desktop, else 1; `/axiom/assist` only for tries with flag 4; from inside a try always 1. A `buf` too small for one
   entry: 22.
 
 At most 10,000 kinds of wish are noted, then only counted: a program must not fill memory by
-wishing.
+wishing. **Wishes for a place in 51's list "What runs later, or lets someone in" have 256 places of their own and
+come first on the page,** so that a flood of others can't hide one.
 
 ### Where people meet it
 

@@ -29,9 +29,10 @@ Deeper reference, read when the task needs it:
 | `Cargo.toml`, `src/` | The host "workshop" crate (`axiom-os` binary, `axiom_host` library). Packs the disk and starts QEMU. Not part of the OS. |
 | `build.rs` | Compiles every part under `system/` with its own nested cargo run and lays out the disk tree |
 | `src/image.rs` | FAT32 disk image writer; copies the shared libraries Linux programs need from this computer |
+| `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
@@ -56,6 +57,7 @@ Deeper reference, read when the task needs it:
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
+| `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
 | `.github/workflows/test.yml` | Runs the tests on GitHub for `dev`, `testing` and pull requests |
@@ -92,6 +94,7 @@ cargo test --test docs            # only that docs/ agrees with itself (no QEMU 
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
 cargo test --test squeeze         # only reading packages (no QEMU needed)
+cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
 ```
@@ -139,7 +142,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.
 - When a person closes a window, call `ask_close`, never `close`, which loses what isn't saved. A new kind of window with
   something to lose needs its question there and in `ask_stop`.
-- `Node::with` shows an empty file when memory is short. Whatever may be written back is read with `Node::read`.
+- `Node::read` and `read_at` can fail: no memory, or a disk that doesn't answer. Never take that for an empty file or its end.
+- `save` never writes that a name is gone before it has the contents under the new one, and never drops the only good copy of a file.
+- Any request for memory can take back the pieces of files that `lazy.rs` keeps. Nothing may ask for memory between finding a piece and having copied
+  from it, and `give_back` may do nothing but free pages.
+- Change the loader's choice (`files_for_later`) together with what `virtio.rs` and `lazy::init` accept, and run the tests with `AXIOM_READ_ALL=1` too.
 - Every program in `/programs` on the disk is a line in the desktop's menu, and the mouse tests count
   lines. A program only tests need goes in with `inside`'s extra files.
 - `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's
@@ -227,6 +234,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages.
-Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
+The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

@@ -120,6 +120,9 @@ newer version. If a program you added doesn't show up, look for this first, with
 before the script did. `--add` works with every other flag. A flag that doesn't exist prints
 the list and exits with 2.
 
+`AXIOM_READ_ALL=1` in front of `cargo run` or `cargo test` makes the loader read every file at the start, as it does from a CD.
+The tests have to pass both ways.
+
 `axiom_host::computer` builds the QEMU command: machine `q35`, 1024 MB, standard VGA, a
 network that leads nowhere, the disk as a virtio drive that forgets what is written to it (`snapshot=on`).
 `computer_with` adds a second disk, which keeps what is written: the save disk. It uses KVM when `/dev/kvm` can be opened

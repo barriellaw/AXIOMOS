@@ -23,16 +23,19 @@ windows on the desktop.
 
 1. **Firmware** loads `EFI/BOOT/BOOTX64.EFI` from the FAT32 disk.
 2. **Loader** (`system/loader/src/main.rs`, `efi_main`):
-   - reads every file on the disk into memory (`read_dir`);
-   - finds `/axiom/kernel.elf` among them;
+   - reads the list of files, `/axiom/files`, if the kernel will be able to read this disk by itself
+     (`files_for_later`: a virtio disk, in QEMU). If it won't, or anything about the list is wrong, it
+     reads every file into memory now (`read_dir`). A start from a CD always goes this second way;
+   - loads `/axiom/kernel.elf`;
    - measures the processor's tick rate over 20 ms, reads the clock, finds the screen;
    - builds page tables: all physical memory mapped at its own address and again at
      `PHYS` (`0xFFFF_8000_0000_0000`), in 2 MB pages; the kernel's segments at the addresses
      its ELF header asks for;
    - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
 3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `arch::init`,
-   `mem::init`, `fs::init`, `ps2::init`, `dev::init`, `desktop::letter` (the welcome text),
-   `save::init`, `desktop::init`.
+   `mem::init`, `desktop::init` (so that there is a screen to say what goes wrong), `dev::disks`,
+   `lazy::init`, `fs::init`, `ps2::init`, `dev::network`, `desktop::letter` (the welcome text),
+   `save::init`.
 4. Then one of two modes:
    - **Desktop**: `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
@@ -142,10 +145,13 @@ The same `identify` feeds the Programs window's labels and the `EXPLAIN` system 
 
 ## Files
 
-`system/kernel/src/fs.rs`. Everything is worked on in memory.
+`system/kernel/src/fs.rs`.
 
-- Files from the disk are used in place (`Data::Disk`). New or changed files are `Data::Own`,
-  and `save` keeps them (next section).
+- Files from the start-up disk stay there (`Data::Later`). `lazy.rs` reads them in pieces of 64 KB when
+  they are used, and keeps the pieces in at most half of memory. `mem::alloc_frame` takes them back when
+  fewer than 8192 pages are free, so `mem::usage` counts them as free. If the loader read everything,
+  the files are used in place (`Data::Disk`).
+- New or changed files are `Data::Own`, whole in memory, and `save` keeps them (next section).
 - `fs::init` creates `/dev`, `/tmp`, `/proc`, `/bin`, `/etc`, `/home`, `/programs`,
   `/usr/bin`, `/var/tmp`, `/root`, a few `/etc` files, and the device files.
 - `/axiom/links` is a text file written by `build.rs`: one link per line, `where what`.
@@ -186,6 +192,7 @@ axiom/winrun              Windows translator
 axiom/dosrun              DOS translator
 axiom/unpack              opens .deb packages (also /bin/unpack)
 axiom/links               symbolic links to create at start
+axiom/files               where every file lies on the disk; written by src/image.rs, layout in system/list.rs
 bin/busybox               copied from this computer when it has one
 programs/hello-linux      samples
 programs/hello-windows.exe

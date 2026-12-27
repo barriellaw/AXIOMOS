@@ -47,7 +47,7 @@ from one.
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
 | AXIOM's shell has no loops, conditions, `name=value` or `$( )` | `split` and `builtin` in `shell.rs` |
 | `fork` copies all memory; running out of memory is blamed on the program | `Space::fork`, `Space::fault`, `task::fault` |
-| The whole start-up disk is read into memory | `read_dir` in the loader. A file of 400 MB nobody opened took 400 MB |
+| Started from a CD, the whole disc is read into memory | `files_for_later` in the loader: the kernel has no driver for CDs |
 | Files can only open things; program windows can't be resized; the menu leaves programs out | `Desk::key`, `Desk::click`, `Desk::menu_items` |
 | Windows programs get one text size | `CreateFontW` and `LINE` in `winrun/gui.rs` |
 | Windows programs can't keep settings, share named objects or use components | `Reg...` in `winrun/kernel.rs` and `extra.rs`; `CreateMutexW`; no `CoCreateInstance` |
@@ -56,7 +56,7 @@ from one.
 | Saved files can't be reached, copied or brought back from this computer | `src/main.rs` can only make a save disk and start with it |
 | **It runs in a virtual computer only** | The only disk driver is `virtio.rs`; keys and mouse are PS/2 (`ps2.rs`); the crash log goes to a serial line (`log!`) |
 | One processor is used, however many there are | `arch::Global` is sound on one only |
-| All files are held in memory | `fs::Data`; the save disk is a log that is read whole at each start (`save/`) |
+| New and saved files are held in memory | `fs::Data`; the save disk is a log that is read whole at each start (`save/`) |
 | Nothing knows about batteries, lids or heat | No code reads the ACPI tables; `main::power` turns off in ways QEMU offers |
 | **Everybody is the administrator, and calls that change that say yes and do nothing** | Run inside AXIOM: `setuid(1000)` answers 0 and the user stays 0; a file with mode 000 opens; `chown` answers 0 and changes nothing |
 | **A program that switches on a filter for its own calls is told yes and gets none** | Arm 157 (`prctl`) in `sys::call` answers 0 to everything. Browsers build their sandbox on it. Spec 46 |
@@ -162,7 +162,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none; 04 for full use | medium | Control+Z does nothing; limits are ignored |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none; 24 for `fg` and `bg` | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
-| 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | 11, 14 and 30 make the disk larger |
+| 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | **Built 2026-12-27** |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
 | 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Stages 1 and 2 built 2026-12-27: names from most of Europe can be read |
@@ -262,7 +262,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 27, then stage 1 of 37. 23, stage 1
+Suggested order, if one agent works alone: stage 1 of 37. 23, 27, stage 1
 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -301,8 +301,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 24 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` |  |
 | 25 | Stages 1 to 3 | none | The jobs wait for 24 |
-| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4, or 27, stage 2 |
-| 27 | Both stages | `arch.rs`, `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 1 touches the host only |
+| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4. A mapped piece of `lazy.rs` must not be given back |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 30 | Stages 3 and 4 | `gui.rs` | Sizes for Windows programs, then font files |

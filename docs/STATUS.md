@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 207 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 217 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -155,6 +155,13 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
 - Limits: a package has to fit on the save disk, which holds 128 MB, with 16 MB left for the person. What a package needs is only named. Without any
   program that uses shared libraries in `/programs` the disk has none, and then most packaged programs can't start.
 
+**The start-up disk**
+
+- Files are read when they are used. A file of 400 MB more on the disk changes neither the free memory (999 MB of 1024) nor the start (0.06 seconds
+  from loader to ready). On every test run: a computer with 256 MB of memory reads a 300 MB file correctly and then runs programs.
+- By hand on 2026-12-27: a file of 1500 MB has the right `md5sum`, twice. `bash` starts in 2.2 ms the first time, 1.6 when everything was read before.
+- A part of the disk that can't be read closes the program that needs it, with the reason. Other files are still saved, and one that was moved isn't lost.
+
 **From an ISO file**
 
 - Notes opens a file and saves it byte for byte, with its mode, and asks before text is lost: when it is closed, when
@@ -170,8 +177,16 @@ packages, Windows scripts.
 
 ## Known gaps
 
-- Files are worked on in memory: the loader reads the start-up disk once, and saved files are
-  read whole at every start.
+- New, changed and saved files are held in memory, and saved files are read whole at every start. Spec 05, stage 4.
+- Started from an ISO file, or from any disk that isn't virtio, AXIOM still reads everything at the start, and all of it has to fit in memory. The
+  kernel has no driver for other disks yet: specs 38 and 39.
+- `a_hostile_program_cannot_reach_the_kernel` ran into its 50 seconds once on 2026-12-27, in a run of all tests, where it usually needs about 31. What it
+  printed was lost. 60 runs of it alone and 11 of all tests didn't show it again. Not explained.
+- **Typed letters can get lost while AXIOM saves.** The kernel stands still until the save disk has answered, and QEMU holds only 16 bytes of keys. Seen on
+  2026-12-27 with 28 virtual computers at once: tests that type a line failed in 7 of 112 runs, before and after spec 27 alike. Pictures of three show missing letters, about when the
+  first save is due. That the save is the cause isn't proven. A slow disk would do the same to a person. Not fixed.
+- A start-up file that can't be read keeps its old name when it is moved, and AXIOM says so. If the start-up disk fails halfway and the save disk is
+  full of old copies, saving stops with a message; that case has never run.
 - Packages: install scripts don't run, and what was installed isn't in the menu yet (56). The same version with other contents starts the old program. When a later
   AXIOM brings a file that a package placed before, taking the package out hides AXIOM's own file too. `.rpm` and AppImage are stages 3 and 4 of spec 19.
   Found in review and left: without a save disk, a package with one file larger than a third of the free memory fails with "No space left on device"; a program with two names in one file counts as two after a
@@ -254,9 +269,9 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
-(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing) and 23 (file calls) are built, and
+(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-The other 88 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

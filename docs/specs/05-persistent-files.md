@@ -10,7 +10,7 @@ files only when they are opened, is not built. Measurements are at the end.
 Before this was built, it was the first item on the owner's list in `docs/STATUS.md`. Everything a person makes in
 AXIOM was gone at power-off:
 
-- `fs::Data` is `Disk` (the start-up copy, used in place) or `Own` (a `Vec` in memory).
+- `fs::Data` is `Later` or `Disk` (the start-up copy, on the disk or used in place) or `Own` (a `Vec` in memory).
 - System calls 74, 75, 162 and 306 (`fsync`, `fdatasync`, `sync`, `syncfs`) answer 0 and do
   nothing (the long arm of zeros in `sys::call`).
 - `axiom_host::computer` starts the disk with `snapshot=on`, so even the virtual disk forgets.

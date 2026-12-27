@@ -1,8 +1,29 @@
 # 27. A start-up disk that is read as needed
 
-**Status:** Not built.
+**Status:** Built 2026-12-27 (`047d1b7`, `40b7acb`, `5dad7f9`, `08a509f`).
 **Needs first:** 01 (devices). Agree with 26, which maps start-up files directly.
 **Needed by:** nothing strictly. 11, 14 and 30 put much more on the start-up disk.
+
+## Where what was built differs
+
+- Saving passes a start-up file on in pieces, so it doesn't have to fit in memory. A file that can't be read keeps the name and mode it had, and the rest of the
+  batch is written again without it. The first version wrote down that the old name was gone, then failed to read the file: a moved file was lost.
+- The piece that is read when there is no memory to keep one is remembered until the next. Without that, each small read fetched 64 KB.
+- The loader also wants the disk to be behind the computer's first PCI root bridge, where the kernel looks.
+
+## What was measured
+
+2026-12-27, 1024 MB, KVM, medians of five starts; `bash` of three.
+
+| | Before | After |
+|---|---|---|
+| Free memory at the start | 991 MB | 999 MB |
+| The same with a 400 MB file more on the disk | 591 MB | 999 MB |
+| Loader to `kernel ready` | 0.04 s | 0.06 s; it now includes drawing the desktop's background |
+| The same with the 400 MB file | 0.16 s | 0.06 s |
+| `bash -c true`, first and later | 1.6 and 1.7 ms | 2.2 and 1.8 ms |
+
+So nothing is read ahead.
 
 ## Why
 

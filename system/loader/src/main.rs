@@ -111,14 +111,20 @@ fn check_computer() {
     let mb = memory_for_programs() >> 20;
     if mb < 900 && !asked(b"opt/axiom/anymemory\0") { refuse(&alloc::format!("it has {mb} MB of memory for programs"), "900 MB"); }
 }
-/// Sets aside the memory where the kernel's messages outlive a restart, before anything else can take it, and notes that a start begins.
+/// Sets aside the memory where the kernel's messages outlive a restart, before anything else can take it.
 fn keep() -> (u64, u64) {
     for mut at in kept::PLACES {
         if efi!(bs(), 40, (u32, u32, usize, *mut u64), 2, kept::KIND, kept::LEN / 4096, &mut at) != 0 { continue; }
-        unsafe { &mut *(at as *mut kept::Kept) }.starting();
         return (at, kept::LEN as u64);
     }
     (0, 0)
+}
+/// Notes there that a start begins, and gets that out of the processor's caches: this start may end with the reset button.
+fn note_start((at, len): (u64, u64)) {
+    if len == 0 { return; }
+    unsafe { &mut *(at as *mut kept::Kept) }.starting();
+    // What comes before the text is 32 bytes at the start of a page, so one line of the cache.
+    unsafe { asm!("clflush [{}]", "mfence", in(reg) at) }
 }
 /// Whether the person outside a virtual computer asked for this. The kernel's `setting` explains the ports.
 fn asked(name: &[u8]) -> bool {
@@ -279,6 +285,8 @@ extern "efiapi" fn efi_main(image: usize, system: usize) -> usize {
     print("Starting AXIOM...");
     let (kept, kept_len) = keep();
     check_computer();
+    // Not before: a computer that is refused has been told why, and that is no start that failed.
+    note_start((kept, kept_len));
     let dev: usize = unsafe { at(protocol(image, &LOADED_IMAGE), 24) };
     let fs = protocol(dev, &FILE_SYSTEM);
     let mut root = 0usize;

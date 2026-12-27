@@ -81,6 +81,8 @@ fn starts_are_counted() {
     for (failed, stored, next) in [(1, 2, 4), (2, 3, 1), (3, 3, 4), (3, 3, 2), (3, 3, 3)] {
         assert_eq!(k.starting(), Some(failed));
         assert_eq!((k.state, k.early, k.last), (1, stored, was));
+        k.empty();
+        assert_eq!((k.state, k.early, k.last), (1, stored, 0));
         k.state = next;
         was = next;
         assert!(k.sound());
@@ -88,6 +90,35 @@ fn starts_are_counted() {
     // The desktop came: from here on it counts anew.
     k.early = 0;
     assert_eq!((k.starting(), k.early, k.last), (Some(0), 1, 3));
+}
+/// The text is the last kernel's, however many starts have ended in the loader since.
+#[test]
+fn a_text_stays_with_the_start_that_said_it() {
+    let mut m = used();
+    let k = seen(&mut m);
+    let said = text(k);
+    for stored in [2, 3, 3] {
+        k.starting().unwrap();
+        assert_eq!((k.state, k.early, k.last, text(k) == said, k.sound()), (1, stored, 4, true, true));
+    }
+    k.empty();
+    k.starting().unwrap();
+    assert_eq!((k.last, text(k).len()), (1, 0));
+}
+/// What is kept goes into a file, so lines that hold a name, a person's words or an address on a network have a macro of their own.
+/// Some of these are only said just before AXIOM turns off, where a test inside AXIOM can't see the difference.
+#[test]
+fn lines_with_names_have_their_own_macro() {
+    let (mut folders, mut all) = (vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/system/kernel/src"))], String::new());
+    while let Some(f) = folders.pop() {
+        for e in std::fs::read_dir(f).unwrap() { let p = e.unwrap().path(); if p.is_dir() { folders.push(p); } else { all += &std::fs::read_to_string(p).unwrap(); } }
+    }
+    for what in ["{name} was refused system call", "{name} was told yes to", "{} asked for unknown system call", "{} (pid {}) fault vec", "Linux programs can't open windows: {e}", "script: {e}", "Notes can't open {}",
+        "question: {text}", "network: {}{guess}, no gateway", "network: {}{guess}, gateway"] {
+        let said: Vec<&str> = all.match_indices(&format!("[axiom] {what}")).map(|(i, _)| &all[..i]).collect();
+        assert!(!said.is_empty() && said.iter().all(|before| before.ends_with("log_passing!(\"")), "{what}");
+    }
+    for line in all.lines().filter(|l| l.contains("log!(")) { assert!(!["plain_name", "{name}", "{text}", "{path", "short(", "dotted("].iter().any(|w| line.split_once("log!(").unwrap().1.contains(w)), "{line}"); }
 }
 
 #[test]

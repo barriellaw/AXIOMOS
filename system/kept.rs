@@ -21,7 +21,7 @@ pub const CRASHED: u32 = 4;
 #[repr(C)]
 pub struct Kept {
     pub mark: u64,
-    /// How far this start came, and what the one before ended in (0: not known).
+    /// How far this start came.
     pub state: u32,
     /// Starts in a row that failed, this one included until the desktop has been up for a minute. 3 stands for more, too.
     pub early: u32,
@@ -29,6 +29,7 @@ pub struct Kept {
     pub end: u64,
     /// The sum of the ring's bytes.
     pub sum: u32,
+    /// How the start ended whose text this is, until a kernel has taken that over. 0: there is none.
     pub last: u32,
     pub ring: [u8; RING],
 }
@@ -39,22 +40,25 @@ impl Kept {
             && self.ring.iter().fold(0u32, |s, b| s.wrapping_add(*b as u32)) == self.sum
     }
     /// The loader's part: a start begins. Gives how many starts in a row failed before it. Nothing sound there: changes nothing.
+    /// If the start before never got as far as its kernel, the text is still that of the one before it, and so is `last`.
     pub fn starting(&mut self) -> Option<u32> {
         if !self.sound() { return None; }
         let failed = self.early;
-        (self.last, self.state, self.early) = (self.state, STARTING, (failed + 1).min(3));
+        if self.last == 0 { self.last = self.state; }
+        (self.state, self.early) = (STARTING, (failed + 1).min(3));
         Some(failed)
     }
     /// Begins anew. In place and field by field: the whole of it wouldn't fit on the stack the kernel starts with.
     pub fn format(&mut self) {
         self.mark = 0;
-        (self.state, self.early, self.last) = (STARTING, 1, 0);
+        (self.state, self.early) = (STARTING, 1);
         self.empty();
         self.mark = MARK;
     }
+    /// The kernel's part, once it has a copy of the text and of `last`.
     pub fn empty(&mut self) {
         self.ring.fill(0);
-        (self.end, self.sum) = (0, 0);
+        (self.end, self.sum, self.last) = (0, 0, 0);
     }
     pub fn add(&mut self, b: u8) {
         let old = &mut self.ring[(self.end % RING as u64) as usize];

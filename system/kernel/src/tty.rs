@@ -105,8 +105,8 @@ pub fn serial_read() -> Option<u8> {
     (s != 0xFF && s & 1 != 0).then(|| arch::inb(0x3F8))
 }
 pub struct Log;
-/// The same, but gone with a restart: for lines with a program's or a file's name, or a person's words. Whatever starts next on this
-/// computer can read what is kept.
+/// The same, but not kept: for lines with a program's or a file's name, or a person's words. What is kept goes into a file, and from there
+/// to the save disk.
 pub struct Passing;
 /// Where the log outlives a restart.
 static KEPT: Global<Option<&'static mut Kept>> = Global::new(None);

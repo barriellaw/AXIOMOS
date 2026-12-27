@@ -133,7 +133,10 @@ pub fn message(title: &str, text: &str) {
     let mut lines = wrap(&UI, text, 400);
     lines.truncate(LINES);
     let h = 84 + lines.len() as i32 * 22;
+    // Below the last one that is still open, if there is room: both have something to say.
+    let y = d.wins.iter().rfind(|w| !w.hidden && matches!(w.body, Body::Message { .. })).map(|w| w.y + w.h + TITLE + 8);
     d.open(title, 450, h, Body::Message { lines });
+    if let (Some(y), Some(w)) = (y, d.wins.last_mut()) && y + h <= d.h - BAR - 4 { w.y = y; }
 }
 
 /// Whether a file is text, without taking all of it into memory. `old`: also in other alphabets' old encodings, which have no zeros.

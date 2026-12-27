@@ -105,10 +105,16 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     let before = tty::last_start();
     let mut written = false;
     if let Some((end, early, text)) = before {
-        let how = match end { kept::STARTING => "AXIOM didn't get as far as its desktop.", kept::DESKTOP => "AXIOM was cut short while it ran.", kept::CRASHED => "AXIOM crashed.", _ => "AXIOM was stopped on purpose." };
+        let how = match end {
+            kept::STARTING => "AXIOM didn't get as far as its desktop.", kept::DESKTOP => "AXIOM was cut short while it ran.", kept::CRASHED => "AXIOM crashed.",
+            // Stopping on purpose sets the count to 0, and this start has made it 1.
+            _ if early > 1 => "AXIOM was stopped on purpose, but didn't start the next time.", _ => "AXIOM was stopped on purpose.",
+        };
         let ((y, m, d), minute) = (clock::date(fs::unix_ns() / 1_000_000_000), fs::unix_ns() / 60_000_000_000);
         let head = format!("{how} Noted at the start after it, {y}-{m:02}-{d:02} {:02}:{:02} UTC. What it said last:\n", minute / 60 % 24, minute % 60);
-        written = fs::put("/var/log/last-start.txt", [head.as_bytes(), text].concat());
+        let (path, all) = ("/var/log/last-start.txt", [head.as_bytes(), text].concat());
+        // When the save disk is full nothing more is saved, so this may never be what fills it.
+        written = save::space(path).is_none_or(|(free, _)| all.len() as u64 <= free / 8) && fs::put(path, all);
         log!("[axiom] last start: state {end}, {} bytes kept, {early} early", text.len());
     } else { log!("[axiom] last start: nothing kept"); }
     log!("[axiom] kernel ready: {count} files, {} MB free, screen {}x{}", mem::usage().0 >> 20, b.width, b.height);
@@ -129,18 +135,18 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         let t = tty::Tty::new(tty::Screen::Serial, 80, 25);
         match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
     } else { desktop::welcome(); }
-    let mut unexpected = script.is_none() && before.is_some_and(|b| b.0 != kept::ON_PURPOSE);
+    let mut unexpected = script.is_none() && before.is_some_and(|(end, early, _)| end != kept::ON_PURPOSE || early > 1);
     let (mut settled, since) = (false, arch::now_ns());
     loop {
         desktop::tick();
         if *ASKED.get() == Some(Crash::Later) { crash_on_purpose(); }
-        // Not before the first round, whose windows would cover it.
+        save::tick();
+        // Not before the first round, whose windows would cover it, and what `save` has to say.
         if core::mem::take(&mut unexpected) {
             let place = if written { " What it said last is in /var/log/last-start.txt." } else { "" };
             desktop::message("AXIOM stopped unexpectedly", &format!("AXIOM stopped unexpectedly last time.{place}"));
         }
         if !settled && arch::now_ns() - since > 60_000_000_000 { settled = true; tty::settled(); }
-        save::tick();
         task::alarms();
         clock::check();
         let more = dev::poll();
@@ -182,10 +188,11 @@ pub fn power(restart: bool) -> ! {
 }
 
 /// Every way there is, one after the other. The next start reads what is kept in memory, and a reset throws away what is only in the
-/// processor: nothing may be said between `wbinvd` and the reset.
+/// processor: nothing may be said between `wbinvd` and the reset. After a second crash nothing is said at all.
 fn restart_now(crashed: bool) -> ! {
+    let say = |way: core::fmt::Arguments| if *PANICKED.get() < 2 { log!("[axiom] restarting: {way}"); };
     let tables = || if let Some((port, value)) = POWER.get().reset {
-        log!("[axiom] restarting: ACPI tables, port {port:#x}, value {value:#x}");
+        say(format_args!("ACPI tables, port {port:#x}, value {value:#x}"));
         arch::wbinvd();
         arch::outb(port, value);
         pause();
@@ -194,14 +201,14 @@ fn restart_now(crashed: bool) -> ! {
     let late = crashed && POWER.get().reset.is_some_and(|(port, value)| port == 0xCF9 && value & 8 != 0);
     if !late { tables(); }
     // Where most PCs have it. It takes the two writes.
-    log!("[axiom] restarting: port 0xcf9, value 0x6");
+    say(format_args!("port 0xcf9, value 0x6"));
     arch::wbinvd();
     arch::outb(0xCF9, 2);
     arch::outb(0x80, 0);
     arch::outb(0xCF9, 6);
     pause();
     if late { tables(); }
-    log!("[axiom] restarting: triple fault");
+    say(format_args!("triple fault"));
     arch::wbinvd();
     arch::triple_fault()
 }
@@ -318,20 +325,19 @@ fn panic(i: &core::panic::PanicInfo) -> ! {
     let times = *PANICKED.get() + 1;
     *PANICKED.get() = times;
     if times > 2 { arch::halt_forever(); }
+    // A crash while saying why. What says it may be what is broken, so not another word.
+    if times == 2 { restart_now(true); }
     tty::state(kept::CRASHED);
     *tty::SENT.get() = 0; // however full the log is, this has to get out
     log!("[axiom] KERNEL PANIC: {i}");
-    // A second panic while reporting the first must not start all over again.
-    if times == 1 {
-        log_callers();
-        if *ASKED.get() == Some(Crash::Twice) { crash_on_purpose(); }
-        if !*SCRIPTED.get() {
-            static WHY: Global<Short> = Global::new(Short([0; 1024], 0));
-            use core::fmt::Write;
-            let _ = write!(WHY.get(), "{i}");
-            if desktop::panic_screen(core::str::from_utf8(&WHY.get().0[..WHY.get().1]).unwrap_or("")) { let_it_be_read(); }
-        // So that a test's computer doesn't stay on.
-        } else if ASKED.get().is_none() && let Some(sleep) = POWER.get().off { turn_off(sleep); }
-    }
+    log_callers();
+    if *ASKED.get() == Some(Crash::Twice) { crash_on_purpose(); }
+    if !*SCRIPTED.get() {
+        static WHY: Global<Short> = Global::new(Short([0; 1024], 0));
+        use core::fmt::Write;
+        let _ = write!(WHY.get(), "{i}");
+        if desktop::panic_screen(core::str::from_utf8(&WHY.get().0[..WHY.get().1]).unwrap_or("")) { let_it_be_read(); }
+    // So that a test's computer doesn't stay on.
+    } else if ASKED.get().is_none() && let Some(sleep) = POWER.get().off { turn_off(sleep); }
     restart_now(true)
 }

@@ -1068,16 +1068,16 @@ fn calls_can_be_traced() {
 /// Without a save disk a message about that would cover the windows the tests click.
 struct Desk { c: Child, r: Remote, out: PathBuf, files: Vec<PathBuf> }
 fn desk(name: &str, data: &Path) -> Desk { desk_with(name, data, &[]) }
-fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk { let mut d = desk_starting(name, data, extra, &["-no-reboot"]); d.appears(1); d }
+fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk { let mut d = desk_starting(name, Some(data), extra, &["-no-reboot"]); d.appears(1); d }
 /// The same with other arguments for the virtual computer, and without waiting for the desktop.
-fn desk_starting(name: &str, data: &Path, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
+fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
     let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let c = axiom_host::computer_with(&disk, Some(data)).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = axiom_host::computer_with(&disk, data).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
@@ -2112,15 +2112,17 @@ fn a_crash_leaves_its_reason() {
     // `later` crashes once the desktop is there, and `twice` crashes again while it says why.
     for (name, how, change) in [("q35", "once", &[][..]), ("pc", "once", &[("q35", "pc")][..]), ("q35", "later", &[][..]), ("q35", "twice", &[][..])] {
         let before = today();
-        let (t, _) = changed_run(&format!("reason-{name}-{how}"), "cat /var/log/last-start.txt\n", &[], change, &["-fw_cfg", &format!("name=opt/axiom/crash,string={how}")], true, ("script finished", 1));
+        let (t, _) = changed_run(&format!("reason-{name}-{how}"), "cat /var/log/last-start.txt\n", &[], change, &["-fw_cfg", &format!("name=opt/axiom/crash,string={how}")], true, ("script finished with 0", 1));
         // The second start prints what the first one said, so only what comes after its own line counts.
         let starts: Vec<&str> = t.splitn(3, "[axiom] kernel ready").collect();
         assert!(starts.len() == 3 && starts[1].contains("[axiom] last start: state 4, ") && starts[1].contains(" bytes kept, 2 early"), "{how}\n{t}");
         let file = starts[2];
         assert!([before, today()].iter().any(|d| file.contains(&format!("AXIOM crashed. Noted at the start after it, {d} "))), "{how}\n{t}");
         // Not the way in the tables of `q35`: it would switch the power off and on, and a real PC would keep nothing.
-        has(file, &["[axiom] processor: cr0 ", "[axiom] kernel ready", "[axiom] KERNEL PANIC: ", "\ntrap 14 ", "[axiom] called from: ", "[axiom] restarting: port 0xcf9, value 0x6", "script finished with 0"]);
-        assert!(!file.contains("restarting: ACPI") && file.matches("KERNEL PANIC").count() == if how == "twice" { 2 } else { 1 }, "{how}\n{t}");
+        has(file, &["[axiom] processor: cr0 ", "[axiom] kernel ready", "[axiom] KERNEL PANIC: ", "\ntrap 14 ", "[axiom] called from: ", "script finished with 0"]);
+        assert!(!file.contains("restarting: ACPI") && file.matches("KERNEL PANIC").count() == 1, "{how}\n{t}");
+        // What says these lines may be what crashed the second time.
+        assert_eq!(file.contains("[axiom] restarting: port 0xcf9, value 0x6"), how != "twice", "{how}\n{t}");
         let names = axiom_host::symbol::explain(file);
         assert!(names.contains(" kernel::crash_on_purpose + ") && names.contains(" kernel::start + "), "{names}\n{t}");
     }
@@ -2133,7 +2135,7 @@ fn a_crash_waits_for_a_key() {
     // Where the file goes there is something else.
     inside_with("waits-before", "busybox mkdir -p /var\nbusybox rm -rf /var/log\necho mine > /var/log\n", &[], Some(&data));
     // And no memory is left when it crashes.
-    let mut d = desk_starting("waits", &data, &[], &["-fw_cfg", "name=opt/axiom/crash,string=full"]);
+    let mut d = desk_starting("waits", Some(&data), &[], &["-fw_cfg", "name=opt/axiom/crash,string=full"]);
     d.said("[axiom] called from: ", 1);
     let crashed = Instant::now();
     // Someone was typing, and holds a key.
@@ -2156,9 +2158,52 @@ fn a_crash_waits_for_a_key() {
     shows(&mut d, "The message", &["AXIOM stopped unexpectedly last time."], &draw::UI);
     let p = d.r.picture();
     assert!(shown(&p, "What it said last", &draw::UI).is_none(), "it names a file that isn't there");
+    // And a restart that someone asks for is nothing to talk about.
+    d.menu(1);
+    d.said("[axiom] last start: state 3, ", 1);
+    d.appears(3);
+    std::thread::sleep(Duration::from_millis(1500));
+    let p = d.r.picture();
+    assert!(shown(&p, "Programs", &draw::UI).is_some() && shown(&p, "AXIOM stopped unexpectedly", &draw::UI).is_none(), "it calls a restart from the menu unexpected");
     d.menu(0);
     assert!(ended(&mut d.c, limit()), "AXIOM didn't turn off\n{}", d.log());
     assert_eq!(d.log().matches("KERNEL PANIC").count(), 1, "{}", d.log());
+    let _ = fs::remove_file(data);
+}
+/// Nobody has to be there. And without a save disk there are two messages at the next start, one beside the other.
+#[test]
+fn a_crash_doesnt_wait_for_ever() {
+    if !ready() { return; }
+    let mut d = desk_starting("alone", None, &[], &["-fw_cfg", "name=opt/axiom/crash,string=once"]);
+    d.r.end += Duration::from_secs(35);
+    d.said("[axiom] called from: ", 1);
+    let crashed = Instant::now();
+    d.said("[axiom] restarting: ", 1);
+    let waited = crashed.elapsed().as_secs_f64();
+    assert!((29.0..40.0).contains(&waited), "it waited {waited} seconds");
+    d.appears(2);
+    shows(&mut d, "The messages", &["AXIOM stopped unexpectedly last time. What it said last", "is in /var/log/last-start.txt.", "AXIOM was started without a save disk, so new and"], &draw::UI);
+    keep_picture(&mut d, "crash-two-messages");
+    d.menu(0);
+    assert!(ended(&mut d.c, limit()), "AXIOM didn't turn off\n{}", d.log());
+}
+/// What the last start said isn't worth anything that belongs to a person: not a folder with that name, and not the room for their files.
+#[test]
+fn the_last_start_takes_nobodys_place() {
+    if !ready() || !tools() { return; }
+    let again = |name: &str, data: &Path, script: &str, until: (&str, usize)| changed_run(name, script, &[], &[], &["-drive", &format!("if=virtio,format=raw,werror=report,file={}", data.display())], true, until).0;
+    let data = save_disk("place", 1024);
+    inside_with("place-before", "busybox mkdir -p /var/log/last-start.txt\necho mine > /var/log/last-start.txt/precious\n", &[], Some(&data));
+    let t = again("place", &data, "busybox cat /var/log/last-start.txt/precious\nrestart\n", ("\nmine\n", 2));
+    assert!(t.contains("[axiom] last start: state 3, ") && t.matches("\nmine\n").count() == 2, "{t}");
+    let _ = fs::remove_file(data);
+    // There would be room for it, but then hardly any for the next file.
+    let data = save_disk("room", 1024);
+    let fill = "busybox sh -c 'n=$(busybox df -k /home | busybox tail -1 | busybox awk \"{print \\$4}\"); busybox dd if=/dev/zero of=/home/big bs=1024 count=$((n-2))'\nbusybox df -k /home\n";
+    has(&inside_with("room-before", fill, &[], Some(&data)), &["script finished with 0"]);
+    let t = again("room", &data, "busybox sh -c 'test -e /var/log/last-start.txt && echo written; echo mine > /home/small; busybox sync; echo saved'\nrestart\n", ("\nsaved\n", 2));
+    assert!(t.contains("[axiom] last start: state 3, ") && t.matches("\nsaved\n").count() == 2 && !t.contains("\nwritten\n") && !t.contains("the save disk is full"), "{t}");
+    has(&inside_with("room-after", "cat /home/small\n", &[], Some(&data)), &["\nmine\n"]);
     let _ = fs::remove_file(data);
 }
 /// A reset from outside, such as the computer's own button, is no crash, but nobody asked AXIOM for it either.
@@ -2166,7 +2211,7 @@ fn a_crash_waits_for_a_key() {
 fn a_reset_is_noticed() {
     if !ready() || !tools() { return; }
     let data = save_disk("reset", 4096);
-    let mut d = desk_starting("reset", &data, &[], &[]);
+    let mut d = desk_starting("reset", Some(&data), &[], &[]);
     d.appears(1);
     d.menu(9);
     std::thread::sleep(Duration::from_millis(500));
@@ -2186,7 +2231,7 @@ fn a_reset_is_noticed() {
     let (start, file) = t.split_once("[axiom] kernel ready").unwrap();
     has(start, &["[axiom] last start: nothing kept"]);
     has(file, &["AXIOM was cut short while it ran. Noted at the start after it, ", "[axiom] processor: cr0 ", "[axiom] kernel ready", "script finished with 0"]);
-    assert!(!file.contains("question") && !file.contains("notes"), "{t}");
+    assert!(!file.contains("question") && !file.contains("notes") && !file.contains("anna"), "{t}");
     let _ = fs::remove_file(data);
 }
 

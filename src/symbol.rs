@@ -61,14 +61,15 @@ const READY: &str = "[axiom] kernel ready: ";
 /// What to tell a person after the window closed, when its log says that the kernel stopped. `names`: the
 /// kernel is the one built here, so its addresses can be named.
 pub fn last_words(text: &str, names: bool) -> Option<String> {
-    let mut after = text.lines().skip_while(|l| !l.starts_with(PANIC));
-    after.next()?;
-    let what = if after.any(|l| l.starts_with(READY)) { "AXIOM had a fault in its kernel and started again." } else { "AXIOM stopped because of a fault in its kernel." };
+    // After a crash it starts again, and can crash again: the last one counts.
+    let lines: Vec<&str> = text.lines().collect();
+    let after = &lines[lines.iter().rposition(|l| l.starts_with(PANIC))?..];
+    let what = if after.iter().any(|l| l.starts_with(READY)) { "AXIOM had a fault in its kernel and started again." } else { "AXIOM stopped because of a fault in its kernel." };
     Some(format!("{what} What it said is in target/axiom-last.log.\n{}", if names { explain(text) } else { String::new() }))
 }
-/// When what AXIOM printed holds a kernel panic: which functions its addresses belong to.
+/// When what AXIOM printed holds a kernel panic: which functions its addresses belong to. Of several, the last one's.
 pub fn explain(text: &str) -> String {
-    let Some((_, t)) = text.split_once(PANIC) else { return String::new() };
+    let Some((_, t)) = text.rsplit_once(PANIC) else { return String::new() };
     let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
     let name = |a: u64| symbol(a).unwrap_or("not in the kernel's instructions".into());
     let mut out = String::from("The kernel stopped");
@@ -98,6 +99,9 @@ mod tests {
         assert_eq!(last_words("[axiom] kernel ready: 1 files\n", false), None);
         assert!(last_words(crash, false).unwrap().starts_with("AXIOM stopped because of a fault in its kernel. What it said is in target/axiom-last.log.\n"));
         assert!(last_words(&format!("{crash}Starting AXIOM...\n[axiom] kernel ready: 1 files\n"), false).unwrap().starts_with("AXIOM had a fault in its kernel and started again. What it said is in target/axiom-last.log.\n"));
+        // The second crash is the one it didn't come back from, and the one to name.
+        let twice = last_words(&format!("{crash}Starting AXIOM...\n{}", crash.replace("trap 14", "trap 14 err 0x0 at 0x77")), true).unwrap();
+        assert!(twice.starts_with("AXIOM stopped because") && twice.contains("The kernel stopped at 0x77 "), "{twice}");
     }
     #[test]
     fn names_are_readable() {

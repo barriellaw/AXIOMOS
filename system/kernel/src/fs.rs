@@ -322,10 +322,12 @@ pub fn mkdirs(path: &str) -> NodeRef {
     }
     n
 }
-/// Writes a whole file. False: something that is no folder is in the way.
+/// Writes a whole file. False: a folder has its name, or something that is no folder is in the way.
 pub fn put(path: &str, data: Vec<u8>) -> bool {
+    let (up, name) = (mkdirs(split(path).0), split(path).1);
+    if up.get(name).is_some_and(|n| n.is_dir()) { return false; }
     let n = Node::new(Kind::File(Data::Own(data)), 0o644);
-    mkdirs(split(path).0).insert(split(path).1, n.clone());
+    up.insert(name, n.clone());
     lookup(path).is_ok_and(|f| Rc::ptr_eq(&f, &n))
 }
 

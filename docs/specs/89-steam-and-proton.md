@@ -1,7 +1,7 @@
 # 89. Steam and Proton
 
 **Status:** Not built.
-**Needs first:** 07, 10, 11, 12, 26, 46 (stage 4); 02 (stage 4), 40, 45, 84, 88, 90 for stage 3 on; 08 for stage 6.
+**Needs first:** 04, 07, 10, 11, 12, 26, 46 (stage 4); 02 (stage 4), 08, 40, 45, 51, 56, 84, 88, 90 for stage 3 on.
 **Needed by:** 91, 93, 94.
 
 ## Why
@@ -48,9 +48,9 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 | File | Change |
 |---|---|
 | `system/kernel/src/rooms.rs` | **new**. The table of mounts. No kernel types; tested on the host |
-| `system/kernel/src/fs.rs` | `resolve` goes through it; `/proc/self/mountinfo`, `/proc/self/mounts` |
+| `system/kernel/src/fs.rs` | An open file, the working folder and the root each hold a mount and a node instead of a path as text (`Open`, `path_at`, `normalize`); `resolve` walks through the table; `/proc/self/mountinfo`, `/proc/self/mounts` |
 | `system/kernel/src/sys.rs` | `mount` 165, `umount2` 166, `pivot_root` 155, and the flag `0x20000` in `unshare` and `clone`; what stage 1 finds |
-| `system/kernel/src/task.rs` | A program's room |
+| `system/kernel/src/task.rs` | A program's room; `Proc::cwd` as above; who a program is (below) |
 | `apps/steam/recipe.toml` | **new**. Fetched from Valve; `licence = "Valve's own"`; nothing kept in AXIOM's image |
 | `apps/umu/recipe.toml` | **new**. Runs one Windows game with Proton without Steam, for the tests (stage 4) |
 | `docs/GAMES.md` | From 94. What was played, when, how |
@@ -65,13 +65,18 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 - **`mount`:** binding a file or folder, also with everything below it; `tmpfs`; `proc` (shows only the room's own processes); `devpts`; changing one to
   read-only, `nosuid`, `nodev`, `noexec`; and `MS_PRIVATE` and `MS_SLAVE`, which are accepted and mean what is already so, since rooms never
   tell each other. `MS_SHARED`: 22. Any real file system, `overlay`, `mqueue`, `sysfs`: 19; 93 adds `overlay`.
-- **Read-only holds by the mount, not by the file:** two ways to the same file can differ. Every call that changes something asks the room,
-  also through a folder opened earlier. What was read-only when a room was made can't be made writable from inside: 1.
-- **`..`** at a mount's root goes to where it is mounted, and never above the room's root. `pivot_root` as its manual says; the old root is then
+- **Who a program is goes by the file itself on the system disk, never by its path in a room.** A room can put any file at `/axiom/games`. All rights that go by place (`PLAY`, `ALLOW`, 40, 73 and others) are asked
+  of the node. And a program started in a room that no administrator made has none of them, even the real one: its `/etc` and libraries may be false.
+- **Read-only holds by the mount, not by the file:** two ways to the same file can differ. The mount through which a file or folder was opened decides, as on Linux: opened through a read-only one, it stays so; opened
+  outside and handed in, it reaches what it reached outside.
+- **What a room got from the one round it is locked:** such a mount can't be unmounted by itself, nor its folder bound without what lies on it: 22. Its read-only, `nosuid`, `nodev` and `noexec` can't be taken off: 1.
+- Two mounts may lie at the same place; the last is on top. `bwrap` relies on it: it opens `/`, goes to the new root, calls `pivot_root(".", ".")`, goes back to the opened one and calls `umount2(".", MNT_DETACH)`.
+- Each `devpts` mount has its own numbers (`newinstance`), which 04's single table doesn't: change that there.
+- **`..`** is walked, not cut from the text beforehand. At a mount's root it goes to where that is mounted, and never above the room's root. `pivot_root` as its manual says; the old root is then
   at a place in the new one until `umount2` with `MNT_DETACH`.
-- Limits: 4,096 mounts for a room, 1,024 rooms, 32 deep: 28. A mount of a mount of itself doesn't loop: the table is a list, and binding copies the
+- Limits: 4,096 mounts for a room, 65,536 in all rooms together, 1,024 rooms, 32 deep: 28. `mem::tight` is asked before each: 12. A mount of a mount of itself doesn't loop: the table is a list, and binding copies the
   part of it below.
-- `tmpfs` counts as the memory of the program that made it, half the computer's at most.
+- All `tmpfs` together take at most half of the memory: 28. One belongs to its room and goes when the last program of the room has ended.
 - Rooms made for one app can't widen what 51 allows: 51 looks at the real path, after the room.
 
 ### Steam in AXIOM
@@ -82,7 +87,10 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
   them too.`
 - What Steam is told about the computer is true: the kernel's version, the card, the memory. **`/etc/os-release` says AXIOM.** If Steam refuses to
   start for that, say so to Valve and to the person; don't pretend to be another system.
-- Its library lies in `~/.local/share/Steam` or on another disk (93).
+- Its library lies in its own `$HOME` (51), so really in `/home/<person>/.apps/steam/.local/share/Steam`, or on another disk (93).
+- **Each game starts through AXIOM's helper:** its launch option in Steam is `/axiom/games run steam-<number> -- %command%`. The helper makes 93's copies and room, gives the game a family inside Steam's (`PLAY` op 5) and waits for
+  its end. `/axiom/games` writes that option into Steam's file (`userdata/<number>/config/localconfig.vdf`, **not confirmed**) only while Steam is closed, keeps what a person wrote there, and has a switch to leave it alone. A room of
+  Steam's lies inside the helper's, so the helper runs outside of any room.
 
 ### What Proton needs
 
@@ -94,8 +102,11 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 | Wine | Signals with the whole state of the processor, AVX's too, that can be changed and gone back to | 12 |
 | Games of older make | 32-bit code inside a 64-bit program | 08, stage 6 here |
 | DXVK, VKD3D-Proton | Vulkan 1.3 with a list of extensions | 84 to 86. **Not confirmed** which; `vulkaninfo` against DXVK's `README` in stage 1 |
-| Some games' copy protection | System calls made by the game itself, sent back to it: `prctl` 59 (`SYSCALL_USER_DISPATCH`) | Here, stage 5 |
-| All | 1,048,576 open files allowed, 1,048,576 mappings | Limits in `sys.rs` told truthfully |
+| Some games' copy protection | System calls made by the game itself, sent back to it: `prctl` 59 (`SYSCALL_USER_DISPATCH`), below | Here, stage 5 |
+| All | Many open files and mappings | 65,536 open files for one program and 262,144 for all, which raises 24's and 47's numbers; 1,048,576 mappings for one program, asked through `mem::tight`. Limits in `sys.rs` told truthfully. **Not confirmed** that this is enough; Proton asks for more and goes on with less |
+
+`prctl(59, on or off, start, length, address of one byte)`: for one thread. A system call from outside `start` to `start + length` while the byte is 1 isn't done; the thread gets signal 31 with code 2, the call's number and
+address. The byte is read by `mem::get` at each call: 0 lets it through, anything else but 1 or an address that is gone ends the program with 11. A range that wraps: 22. Off after `fork` and `exec`.
 
 ## Stages
 
@@ -105,7 +116,7 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 3. **Steam opens** and shows the shop and the library, with its own closed rooms on.
 4. **Without Steam:** a free Windows game or a 3D demo through Proton by `umu-launcher`. This finds what Proton lacks with nothing else in the way.
 5. **Through Steam:** a Linux game, then a Windows one. An hour each. Sound, controller, overlay, cloud save.
-6. **Games of older make** (08).
+6. **Games of older make** (08, with the selectors it names for Wine).
 7. **Twenty named games,** chosen before the first is tried: old and new, large and small, from what people play most. Each gets its row in
    `docs/GAMES.md`, also when it fails.
 
@@ -119,18 +130,19 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 
 - `tests/rooms.rs`: random orders of mounting, binding, changing and turning over, against Linux's answers recorded once.
 - `a_closed_room_holds`: a program in `bwrap` tries every call that writes, on a path that is read-only there, also through `/proc/self/fd` and a folder
-  opened before.
+  opened in the room. All: 30. A folder opened outside and handed in can be written, as on Linux.
 - With `AXIOM_APPS=1`: Steam's window opens as far as the sign-in, without an account.
 - `attack`: `mount` with kernel addresses, 4,097 mounts, a room 33 deep, `..` out of the new root, `pivot_root` on a file, making a read-only place
-  writable, a folder opened outside and used inside.
+  writable (1), a user room inside that unmounts what was laid over a file (22), its own file bound over `/axiom/games` that then calls `PLAY` op 4 (1), the real `/axiom/games` started in a room (1), 65,537 mounts
+  in twenty rooms (28), a `tmpfs` filled to the end (28), `prctl` 59 with a kernel address, a range that wraps, and a byte whose page is then taken away.
 - **By hand, on a real PC. Not run yet.** Stage 7.
 
 ## Open questions
 
 - **Does Valve mind?** Steam's terms are for its users, and nothing here changes its files. Default: go on, and have the owner write to Valve before
   AXIOM names Steam in public.
-- **Does the client still need 32-bit code?** Default: assume no, because of the 64-bit one; stage 1 answers it. If yes, 08 moves to "Needs first" and
-  the roadmap says so.
+- **Does the client still need 32-bit code?** Default: yes. The starter script on this PC (`/usr/games/steam`) unpacks `bootstraplinux_ubuntu12_32.tar.xz` and looks for `ubuntu12_32/steam`. Stage 1 tries it from an empty folder. If
+  no older program ever starts, 08 is needed only for stage 6, and this line and the roadmap say so then.
 - **Fossilize and shader files fill the disk?** Default: as Steam sets it; 93 shows the size and can delete them.
 
 ## Documents to write from

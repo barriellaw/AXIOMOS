@@ -130,7 +130,8 @@ Anything else: 22. **This stage stands alone and should be built at once.**
 User (`0x10000000`), process numbers (`0x20000000`), network (`0x40000000`), and `chroot` inside a
 user room. Mount rooms (`0x20000`): 89, stage 2. Other kinds: 22. In a user room a program has all rights over that room and none
 outside. Its map of users (`/proc/N/uid_map`) can be written once, with one line for the user who
-made it. A network room starts with nothing in it, not even a way to itself.
+made it; `/proc/N/gid_map` likewise, after `deny` was written to `/proc/N/setgroups`. A room in a room maps
+the numbers of the one round it: `bwrap` makes such a second one. At most 32 deep: 28. A network room starts with nothing in it, not even a way to itself.
 
 ### Files these programs read
 

@@ -61,14 +61,14 @@ small files, and the result can be checked: same bytes as on Linux (62).
   registers, hear of calls, signals, clone and exec, detach. Only a program of the same user, and
   never one with more rights; a company may switch it off (61). When it is another program's child
   the first time: allowed; attaching to a running one asks `admin`.
-- **Limits a compiler needs:** 65,536 open files for all of AXIOM and 4096 for one program, 32,768
+- **Limits a compiler needs:** 65,536 open files for all of AXIOM and 4096 for one program (89 raises both), 32,768
   programs, files of 4 GB and more in `/tmp`, names of 255 bytes, paths of 4096.
 - **Layers** behave as Linux's `overlayfs`, so container tools run unchanged. 73 stands on them
   too.
-  - A program in a mount room of its own (`CLONE_NEWNS`, which 46 refuses until this stage) calls
-    `mount("overlay", at, "overlay", 0, "lowerdir=A:B,upperdir=U,workdir=W")`. `Proc` gets a shared
-    list of mounts, copied by `CLONE_NEWNS`; `fs::resolve` asks the running program's list instead
-    of starting at one root for all. An empty list is today's behaviour.
+  - A program in a mount room of its own (`CLONE_NEWNS`: `rooms.rs`, as 89 describes it; whoever is
+    first of 47 and 89 builds it so) calls
+    `mount("overlay", at, "overlay", 0, "lowerdir=A:B,upperdir=U,workdir=W")`. An empty
+    list of mounts is today's behaviour. 93 adds limits and `userxattr`.
   - Looked for in U, then A, then B. Folders show the names of all, U first.
   - **Copied up** to U, with owner, mode, times and attributes, when first opened for writing, or
     when its mode, owner, name or links change. The lower one is never touched. A file number

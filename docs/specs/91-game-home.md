@@ -67,8 +67,7 @@ Read again when the page opens and when a folder changes (02, stage 4). A name s
 - How long somebody played is kept in `~/.local/state/axiom/games`, and leaves the computer only by 70's rules for a child, who is told.
 - `Play` makes 93's copy, applies the settings below, then starts the game's first process, which calls `PLAY` op 5 (a family of its own) and op 3 (this is a game) before `exec`. Without op 5 the game would
   belong to the page's family, and pausing it would pause the page.
-- **A Steam game belongs to Steam's family,** because an open Steam starts it itself. 89 finds how to tell the programs of one game (Steam gives each a number in its environment, **not confirmed**). Until
-  then `Pause` isn't offered for them, and 93 takes the end of the game's window as its end.
+- **A Steam game is started by Steam,** not by the page. 89's helper (`/axiom/games run`) gives it a family of its own inside Steam's. When the person switched the helper off, `Pause` isn't offered and 93 makes no copy; the page says both.
 
 ### Settings for a game
 
@@ -116,8 +115,7 @@ or `file-` and the first 16 digits of the path's SHA-256.
 - `tests/games_list.rs` (94) for the sources. `rows.rs`: from every place, every other can be reached; nothing is reached that isn't seen.
 - `a_paused_game_stands_still`: 88's `pads`, a program that counts; paused 5 seconds; the count stood still, its files are whole, signal 9 ends it.
 - `the_sign_button_always_works`: with a program that grabs the controller, holds the pointer and fills the screen.
-- `attack`: `PLAY` op 4 from another program, for a family that isn't there, for the page itself, for the one with the X11 server. Op 5 from a program that isn't a new
-  child of the page. A made-up controller that answers a question of 51, holds the sign button, signs in: nothing happens.
+- `attack`: `PLAY` op 4 from another program, for a family that isn't there, for the page itself, for the one with the X11 server. Op 5 from another program. A made-up controller that answers a question of 51, holds the sign button, signs in: nothing happens.
 
 ## Open questions
 

@@ -77,7 +77,7 @@ moving anything.
 - **Tree block:** header `{ mark, level u16, count u16, tree u64, generation u64 }`, then sorted
   keys, then values. At least a third full, except the top.
 - **Trees:** 1 trees and snapshots, 2 free space, 3 one for each set of files (AXIOM has
-  `system-state` and `home`; `tries` for 73, which no snapshot takes in).
+  `system-state` and `home`; `tries` for 73 and `games` for 93, which no snapshot takes in).
 - **Keys in a set of files:** `(file number u64, kind u8, rest)`. Kinds: 1 the file itself (mode,
   owner, group, links, size, four times in nanoseconds, flags), 2 a name in a folder (the name's
   hash, then the name), 3 a piece of contents (offset, then a pointer; missing means a hole), 4 an
@@ -111,7 +111,9 @@ moving anything.
 (from <date>)`. `/.snapshots/<name>/` shows each, read-only. AXIOM makes one an hour while files
 change, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the disk is free. 4
 keep all, `buf` holds `{ on u32 }`: while on, none goes, not by 2 and not for lack of room; a full
-disk then answers 28. Only for `/axiom/care` (78) and `/axiom/backup`. People see them as "earlier
+disk then answers 28. Only for `/axiom/care` (78) and `/axiom/backup`. 5
+has anything of the person's changed since the snapshot `name`: 1 or 0, by the tree's own numbers. Ops 0, 3 and 5 are
+also for `/axiom/games` (93). `name` may begin with `<disk>:` for another disk of this format; without it, the system's. People see them as "earlier
 versions".
 
 ## Stages

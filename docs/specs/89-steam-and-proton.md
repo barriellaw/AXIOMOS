@@ -120,6 +120,7 @@ address. The byte is read by `mem::get` at each call: 0 lets it through, anythin
 2. **Mount rooms.** `bwrap` and `srt-bwrap` run `true`, then BusyBox, as on Linux.
 3. **Steam opens** and shows the shop and the library, with its own closed rooms on.
 4. **Without Steam:** a free Windows game or a 3D demo through Proton by `umu-launcher`. This finds what Proton lacks with nothing else in the way.
+   Wine's own tests of waiting run here too, with `/dev/ntsync` (90, stage 3).
 5. **Through Steam:** a Linux game, then a Windows one. An hour each. Sound, controller, overlay, cloud save.
 6. **Games of older make** (08, with the selectors it names for Wine).
 7. **Twenty named games,** chosen before the first is tried: old and new, large and small, from what people play most. Each gets its row in

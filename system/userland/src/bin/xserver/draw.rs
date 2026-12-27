@@ -19,6 +19,8 @@ impl Meter {
         (self.own.set(own), self.all.set(all));
         Ok(Charge { n, own: self.own.clone(), all: self.all.clone() })
     }
+    /// More of the same, to be given back together.
+    pub fn more(&self, c: &mut Charge, n: usize) -> Res { let mut e = self.take(n)?; c.n += std::mem::take(&mut e.n); Ok(()) }
     pub fn used(&self) -> (usize, usize) { (self.own.get(), self.all.get()) }
 }
 impl Drop for Charge { fn drop(&mut self) { self.own.set(self.own.get() - self.n); self.all.set(self.all.get() - self.n); } }
@@ -61,11 +63,11 @@ pub enum Clip { None, Rects(Rc<(Vec<Rect>, Charge)>), Mask(Pix) }
 #[derive(Clone)]
 pub struct Gc {
     pub depth: u8, pub how: u8, pub planes: u32, pub fg: u32, pub bg: u32, pub width: i32, pub line: u8, pub cap: u8, pub join: u8, pub fill: u8, pub winding: bool,
-    pub tile: Option<Pix>, pub stipple: Option<Pix>, pub from: (i32, i32), pub inside: bool, pub tells: bool, pub clip_at: (i32, i32), pub clip: Clip, pub dash_at: i32, pub dashes: Vec<u8>, pub pie: bool,
+    pub tile: Option<Pix>, pub stipple: Option<Pix>, pub from: (i32, i32), pub inside: bool, pub tells: bool, pub clip_at: (i32, i32), pub clip: Clip, pub dash_at: i32, pub dashes: Rc<[u8]>, pub pie: bool,
 }
 impl Gc {
     pub fn new(depth: u8) -> Gc {
-        Gc { depth, how: 3, planes: !0, fg: 0, bg: 1, width: 0, line: 0, cap: 1, join: 0, fill: 0, winding: false, tile: None, stipple: None, from: (0, 0), inside: false, tells: true, clip_at: (0, 0), clip: Clip::None, dash_at: 0, dashes: vec![4], pie: true }
+        Gc { depth, how: 3, planes: !0, fg: 0, bg: 1, width: 0, line: 0, cap: 1, join: 0, fill: 0, winding: false, tile: None, stipple: None, from: (0, 0), inside: false, tells: true, clip_at: (0, 0), clip: Clip::None, dash_at: 0, dashes: Rc::new([4]), pie: true }
     }
     /// The same with a plain colour, which is how pictures and backgrounds are put.
     pub fn plain(&self, fg: u32) -> Gc { Gc { fg, fill: 0, ..self.clone() } }
@@ -77,16 +79,31 @@ fn rule(how: u8, s: u32, d: u32) -> u32 {
 
 // ---- where to draw ----
 /// Which window each pixel of a top-level window belongs to, and the windows that count as this one.
-pub struct Seen<'a> { pub owner: &'a [u32], pub id: u32, pub more: Option<HashSet<u32>> }
-impl Seen<'_> { pub fn is(&self, i: usize) -> bool { self.owner.get(i).is_some_and(|o| *o == self.id || self.more.as_ref().is_some_and(|m| m.contains(o))) } }
+pub struct Seen<'a> { owner: &'a [u32], id: u32, more: Option<Family> }
+impl<'a> Seen<'a> {
+    pub fn new(owner: &'a [u32], id: u32, more: Option<Family>) -> Self { Seen { owner, id, more } }
+    pub fn is(&self, i: usize) -> bool { self.owner.get(i).is_some_and(|o| *o == self.id || self.more.as_ref().is_some_and(|m| m.has(*o))) }
+}
+/// Windows, asked for once a pixel. The next pixel is nearly always the same one's, so the last answer is kept.
+pub struct Family(HashSet<u32>, Cell<(u32, bool)>);
+impl Family {
+    pub fn new(ids: impl Iterator<Item = u32>) -> Family { Family(ids.collect(), Cell::new((0, false))) }
+    pub fn len(&self) -> usize { self.0.len() }
+    pub fn has(&self, id: u32) -> bool { let last = self.1.get(); if last.0 == id { return last.1; } let is = self.0.contains(&id); self.1.set((id, is)); is }
+}
 /// The pixels being drawn on. `at` is where the drawable begins in them, `size` how large it is, and `work` counts what this costs.
 pub struct Target<'a> { pub px: &'a mut [u32], pub stride: i32, pub at: (i32, i32), pub size: (i32, i32), pub depth: u8, pub seen: Option<Seen<'a>>, pub work: &'a mut u64 }
 /// One request may cost this much before the program that sent it is let go.
-pub const TOO_MUCH: u64 = 1 << 31;
+pub const TOO_MUCH: u64 = 1 << 30;
+/// More corners in one request aren't believed.
+pub const CORNERS: usize = 1 << 18;
+/// A longer pattern of dashes isn't either.
+pub const DASHES: usize = 256;
+fn spend(work: &mut u64, n: usize) -> Res { *work += n as u64 + 1; if *work > TOO_MUCH { Err(TIRED) } else { Ok(()) } }
 /// The error for that. It never goes to the program.
 pub const TIRED: No = (0, 0);
 impl Target<'_> {
-    pub fn costs(&mut self, n: usize) -> Res { *self.work += n as u64 + 1; if *self.work > TOO_MUCH { Err(TIRED) } else { Ok(()) } }
+    pub fn costs(&mut self, n: usize) -> Res { spend(self.work, n) }
     /// The part of the drawable that is really there.
     pub fn bounds(&self) -> Rect { Rect::new(0, 0, self.size.0, self.size.1).and(Rect::new(-self.at.0, -self.at.1, self.stride, if self.stride > 0 { (self.px.len() / self.stride as usize) as i32 } else { 0 })) }
     /// Puts pixels from `x0` up to `x1` in a row. `colour` gives each one's colour, or none where nothing is drawn.
@@ -153,10 +170,8 @@ impl Target<'_> {
     }
     /// The pixels inside a shape, whose corners may lie between pixels. A pixel on a left or upper edge is inside.
     pub fn polygon(&mut self, g: &Gc, p: &[(f64, f64)]) -> Res {
-        let mut rows = vec![];
-        inside(p, g.winding, self.bounds(), self.work, &mut |y, a, z| rows.push((y, a, z)))?;
-        for (y, a, z) in rows { self.span(g, y, a, z)?; }
-        Ok(())
+        let b = self.bounds();
+        inside(p, g.winding, b, self, Target::costs, &mut |t, y, a, z| t.span(g, y, a, z))
     }
 
     // ---- lines ----
@@ -166,6 +181,7 @@ impl Target<'_> {
         // Joins of nearly parallel lines stick out as far as the miter limit lets them, about eleven times half the width.
         let out = if g.width > 0 { g.width * 6 + 2 } else { 1 };
         let around = p.iter().fold(Rect::new(first.0, first.1, 1, 1), |r, q| r.with(Rect::new(q.0, q.1, 1, 1)));
+        self.costs(64)?;
         let r = Rect::new(around.x - out, around.y - out, around.w + 2 * out, around.h + 2 * out).and(self.bounds());
         if r.empty() { return self.costs(p.len()); }
         let closed = p.len() > 2 && first == last;
@@ -193,7 +209,7 @@ impl Target<'_> {
         let out = half.ceil() as i32 + 1;
         let r = Rect::new(x - out, y - out, w + 2 * out + 1, h + 2 * out + 1).and(self.bounds());
         if r.empty() || far == 0 { return self.costs(0); }
-        self.costs(r.w as usize * r.h as usize)?;
+        self.costs(r.w as usize * r.h as usize * 4)?;
         let (from, far) = if far < 0 { (from as f64 + far as f64, -far as f64) } else { (from as f64, far as f64) };
         let (from, far) = ((from / 64.0).to_radians(), (far / 64.0).to_radians());
         let whole = far >= std::f64::consts::TAU - 1e-9;
@@ -258,27 +274,28 @@ impl Stamp {
     fn dot(&mut self, x: i32, y: i32) { if self.r.has(x, y) { let i = self.i(x - self.r.x, y - self.r.y); if let Some(b) = self.bits.get_mut(i / 64) { *b |= 1 << (i % 64); } } }
     fn row(&mut self, y: i32, a: i32, z: i32) { for x in a.max(self.r.x)..z.min(self.r.x + self.r.w) { self.dot(x, y); } }
 }
-/// Calls `f` with each row of pixels inside a shape.
-fn inside(p: &[(f64, f64)], winding: bool, b: Rect, work: &mut u64, f: &mut dyn FnMut(i32, i32, i32)) -> Res {
+/// Calls `f` with each row of pixels inside a shape, one by one: there may be more of them than fit in memory.
+fn inside<T>(p: &[(f64, f64)], winding: bool, b: Rect, to: &mut T, costs: fn(&mut T, usize) -> Res, f: &mut dyn FnMut(&mut T, i32, i32, i32) -> Res) -> Res {
     let Some(last) = p.last() else { return Ok(()) };
     let (lo, hi) = p.iter().fold((f64::MAX, f64::MIN), |(a, z), q| (a.min(q.1), z.max(q.1)));
     let mut cuts: Vec<(f64, i32)> = vec![];
     for y in (lo.ceil() as i32).max(b.y)..(hi.ceil() as i32).min(b.y + b.h) {
-        *work += p.len() as u64;
-        if *work > TOO_MUCH { return Err(TIRED); }
+        costs(to, p.len())?;
         cuts.clear();
         let fy = y as f64;
         let mut from = last;
-        for to in p {
+        for q in p {
             // Multiplied before it is divided, so that a crossing right on a pixel comes out exact.
-            if (from.1 <= fy) != (to.1 <= fy) { cuts.push((from.0 + (fy - from.1) * (to.0 - from.0) / (to.1 - from.1), if to.1 > from.1 { 1 } else { -1 })); }
-            from = to;
+            if (from.1 <= fy) != (q.1 <= fy) { cuts.push((from.0 + (fy - from.1) * (q.0 - from.0) / (q.1 - from.1), if q.1 > from.1 { 1 } else { -1 })); }
+            from = q;
         }
-        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Putting them in order is most of the work when there are many.
+        costs(to, cuts.len() * 40)?;
+        cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let mut turns = 0;
         for c in cuts.windows(2) {
             turns += if winding { c[0].1 } else { 1 };
-            if winding && turns != 0 || !winding && turns % 2 == 1 { let (a, z) = (c[0].0.ceil() as i32, c[1].0.ceil() as i32); if a < z { f(y, a, z); } }
+            if winding && turns != 0 || !winding && turns % 2 == 1 { let (a, z) = ((c[0].0.ceil() as i32).max(b.x), (c[1].0.ceil() as i32).min(b.x + b.w)); if a < z { f(to, y, a, z)?; } }
         }
     }
     Ok(())
@@ -288,8 +305,7 @@ fn thin(m: &mut Stamp, a: (f64, f64), z: (f64, f64), end: bool, work: &mut u64) 
     let (x0, y0, x1, y1) = (a.0.round() as i64, a.1.round() as i64, z.0.round() as i64, z.1.round() as i64);
     let (dx, dy) = ((x1 - x0).abs(), (y1 - y0).abs());
     let n = dx.max(dy);
-    *work += n as u64;
-    if *work > TOO_MUCH { return Err(TIRED); }
+    spend(work, n as usize)?;
     let (sx, sy) = ((x1 - x0).signum(), (y1 - y0).signum());
     let (long, short) = (n.max(1), dx.min(dy));
     // A tie goes to the side a line drawn the other way would take, so that both draw the same pixels.
@@ -307,7 +323,7 @@ fn thin(m: &mut Stamp, a: (f64, f64), z: (f64, f64), end: bool, work: &mut u64) 
 fn wide(m: &mut Stamp, g: &Gc, p: &[(f64, f64)], closed: bool, work: &mut u64) -> Res {
     let half = g.width as f64 / 2.0;
     let b = m.r;
-    let mut fill = |m: &mut Stamp, q: &[(f64, f64)], work: &mut u64| inside(q, true, b, work, &mut |y, a, z| m.row(y, a, z));
+    let fill = |m: &mut Stamp, q: &[(f64, f64)], work: &mut u64| inside(q, true, b, work, |w, n| spend(w, n), &mut |w, y, a, z| { m.row(y, a, z); spend(w, (z - a) as usize) });
     let round = |c: (f64, f64)| { let n = (g.width as usize * 2).clamp(12, 256); (0..n).map(|i| { let t = i as f64 * std::f64::consts::TAU / n as f64; (c.0 + half * t.cos(), c.1 + half * t.sin()) }).collect::<Vec<_>>() };
     let p: Vec<_> = p.iter().enumerate().filter(|(i, q)| *i == 0 || p.get(i - 1) != Some(q)).map(|(_, q)| *q).collect();
     if let [c] = p[..] {
@@ -342,7 +358,8 @@ fn wide(m: &mut Stamp, g: &Gc, p: &[(f64, f64)], closed: bool, work: &mut u64) -
 type Dash = (bool, Vec<(f64, f64)>, bool);
 /// Cuts lines into the parts a dash pattern shows and those between them.
 fn dashes(g: &Gc, p: &[(i32, i32)], work: &mut u64) -> Res<Vec<Dash>> {
-    let list: Vec<f64> = if g.dashes.len() % 2 == 1 { g.dashes.iter().chain(&g.dashes).map(|d| *d as f64).collect() } else { g.dashes.iter().map(|d| *d as f64).collect() };
+    spend(work, g.dashes.len() * 4)?;
+    let list: Vec<f64> = if g.dashes.len() % 2 == 1 { g.dashes.iter().chain(g.dashes.iter()).map(|d| *d as f64).collect() } else { g.dashes.iter().map(|d| *d as f64).collect() };
     let sum: f64 = list.iter().sum();
     if sum <= 0.0 { return Ok(vec![]); }
     let (mut at, mut left) = (0, (g.dash_at as f64).rem_euclid(sum));
@@ -357,8 +374,8 @@ fn dashes(g: &Gc, p: &[(i32, i32)], work: &mut u64) -> Res<Vec<Dash>> {
         let mut done = 0.0;
         while len - done > rest {
             done += rest;
-            *work += 64;
-            if *work > TOO_MUCH / 8 { return Err(TIRED); }
+            // Each is a piece of memory, too, so there can't be more than a hundred thousand.
+            spend(work, TOO_MUCH as usize / 100_000)?;
             let q = (a.0 + (z.0 - a.0) * done / len, a.1 + (z.1 - a.1) * done / len);
             // The pixel where one ends is the first of the next.
             let before = (a.0 + (z.0 - a.0) * (done - 1.0) / len, a.1 + (z.1 - a.1) * (done - 1.0) / len);
@@ -422,11 +439,13 @@ pub fn colour(name: &[u8]) -> Option<u32> {
         return Some(one(2) << 16 | one(1) << 8 | one(0));
     }
     let n = n.replace("grey", "gray");
-    if let Some(p) = n.strip_prefix("gray").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100) { return Some((p * 255 + 50) / 100 * 0x010101); }
+    if let Some(p) = n.strip_prefix("gray").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100) { return Some((p as f64 * 2.55).round() as u32 * 0x010101); }
     // The numbered shades: 1 is the colour at its brightest, 2 to 4 are darker.
     let (base, shade) = match n.as_bytes().last() { Some(c @ b'1'..=b'4') => (&n[..n.len() - 1], c - b'0'), _ => (&n[..], 0) };
-    let v = NAMES.split_ascii_whitespace().find_map(|e| e.split_once('=').filter(|e| e.0 == base)).and_then(|e| u32::from_str_radix(e.1, 16).ok())?;
-    let by = match shade { 2 => 932, 3 => 804, 4 => 548, _ => 1000 };
+    let find = |list: &'static str| list.split_ascii_whitespace().find_map(|e| e.split_once('=').filter(|e| e.0 == base));
+    if let Some(v) = ODD.iter().find(|o| o.0 == n) { return Some(v.1); }
+    let v = if shade > 0 { find(FIRST) } else { None }.or_else(|| find(NAMES)).and_then(|e| u32::from_str_radix(e.1, 16).ok())?;
+    let by = match shade { 2 => 932, 3 => 804, 4 => 545, _ => 1000 };
     Some([16, 8, 0].iter().fold(0, |c, s| c << 8 | ((v >> s & 255) * by + 500) / 1000))
 }
 const NAMES: &str = "black=000000 white=ffffff red=ff0000 green=00ff00 blue=0000ff yellow=ffff00 cyan=00ffff magenta=ff00ff gray=bebebe
@@ -443,3 +462,10 @@ const NAMES: &str = "black=000000 white=ffffff red=ff0000 green=00ff00 blue=0000
  darksalmon=e9967a salmon=fa8072 lightsalmon=ffa07a orange=ffa500 darkorange=ff8c00 coral=ff7f50 lightcoral=f08080 tomato=ff6347 orangered=ff4500 hotpink=ff69b4 deeppink=ff1493
  pink=ffc0cb lightpink=ffb6c1 palevioletred=db7093 maroon=b03060 mediumvioletred=c71585 violetred=d02090 violet=ee82ee plum=dda0dd orchid=da70d6 mediumorchid=ba55d3 darkorchid=9932cc
  darkviolet=9400d3 blueviolet=8a2be2 purple=a020f0 mediumpurple=9370db thistle=d8bfd8 darkmagenta=8b008b transparent=000000";
+/// Shades that don't follow the rule for the others.
+const ODD: [(&str, u32); 3] = [("hotpink2", 0xEE6AA7), ("hotpink3", 0xCD6090), ("hotpink4", 0x8B3A62)];
+/// The first of the numbered shades, where it isn't the colour without a number.
+const FIRST: &str = "antiquewhite=ffefdb slateblue=836fff royalblue=4876ff steelblue=63b8ff skyblue=87ceff lightskyblue=b0e2ff slategray=c6e2ff lightsteelblue=cae1ff lightblue=bfefff paleturquoise=bbffff
+ cadetblue=98f5ff turquoise=00f5ff darkslategray=97ffff darkseagreen=c1ffc1 seagreen=54ff9f palegreen=9aff9a olivedrab=c0ff3e darkolivegreen=caff70 khaki=fff68f lightgoldenrod=ffec8b goldenrod=ffc125
+ darkgoldenrod=ffb90f rosybrown=ffc1c1 indianred=ff6a6a sienna=ff8247 burlywood=ffd39b wheat=ffe7ba tan=ffa54f chocolate=ff7f24 firebrick=ff3030 brown=ff4040 salmon=ff8c69 darkorange=ff7f00 coral=ff7256
+ hotpink=ff6eb4 pink=ffb5c5 lightpink=ffaeb9 palevioletred=ff82ab maroon=ff34b3 violetred=ff3e96 orchid=ff83fa plum=ffbbff mediumorchid=e066ff darkorchid=bf3eff purple=9b30ff mediumpurple=ab82ff thistle=ffe1ff";

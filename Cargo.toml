@@ -19,3 +19,6 @@ path = "src/main.rs"
 [lib]
 name = "axiom_host"
 path = "src/lib.rs"
+# Some tests run parts of AXIOM right here, among them ones that draw a lot.
+[profile.test]
+opt-level = 2

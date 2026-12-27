@@ -18,9 +18,9 @@ const PROGRAMS: usize = 64;
 const THINGS: usize = 4096;
 const LARGEST: i32 = 16384;
 const PICTURES: (usize, usize) = (64 << 20, 256 << 20);
-const PROPERTIES: (usize, usize) = (4 << 20, 256 << 20);
-/// Names of all programs together, and of one.
-const NAMES: (usize, usize) = (16 << 20, 1 << 20);
+const PROPERTIES: (usize, usize) = (4 << 20, 64 << 20);
+/// Names one program may use. All of them together stay below 16 MB.
+const NAMES: usize = 256 << 10;
 /// A program that lets this much pile up without reading it is let go. Above the second number its requests wait.
 const UNREAD: usize = 16 << 20;
 const FULL: usize = 1 << 20;
@@ -39,7 +39,9 @@ const BORDER: u32 = 1 << 31;
 
 #[derive(Clone)]
 pub enum Fill { None, Parent, Pixel(u32), Tile(Pix) }
-pub struct Prop { pub kind: u32, pub format: u8, pub data: Vec<u8>, cost: Option<Charge> }
+pub struct Prop { pub kind: u32, pub format: u8, pub data: Vec<u8>, /** Who wrote it last. */ pub by: u32, cost: Option<Charge> }
+/// A name with a number. `used` has a bit for each program that knows it; without any it goes, unless it is the server's own.
+struct Atom { name: Rc<str>, used: u64, own: bool }
 /// A window the desktop shows: its pixels and which window each of them belongs to.
 pub struct Top { pub desk: u64, face: Picture, owner: Vec<u32>, _cost: Charge, dirty: bool, stale: bool }
 pub struct Window {
@@ -56,13 +58,15 @@ pub struct Client {
     pub asked: Option<u32>, pub heard: bool, pub grab: Option<Grab>, pub keys: Option<Grab>, pub waits: Vec<Passive>,
 }
 pub struct Server<D: Desktop> {
-    pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Rc<str>>, numbers: HashMap<Rc<str>, u32>, named: usize,
+    pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
     pictures: Meter, texts: Meter, pub now: u32, pub input: Input, work: u64, placed: i32, dropped: Vec<u32>,
     /// What to tell whoever runs the server, each once.
     pub log: Vec<String>, said: HashSet<String>,
 }
 /// The names that have numbers from the start, from 1.
 const KNOWN: &str = "PRIMARY SECONDARY ARC ATOM BITMAP CARDINAL COLORMAP CURSOR CUT_BUFFER0 CUT_BUFFER1 CUT_BUFFER2 CUT_BUFFER3 CUT_BUFFER4 CUT_BUFFER5 CUT_BUFFER6 CUT_BUFFER7 DRAWABLE FONT INTEGER PIXMAP POINT RECTANGLE RESOURCE_MANAGER RGB_COLOR_MAP RGB_BEST_MAP RGB_BLUE_MAP RGB_DEFAULT_MAP RGB_GRAY_MAP RGB_GREEN_MAP RGB_RED_MAP STRING VISUALID WINDOW WM_COMMAND WM_HINTS WM_CLIENT_MACHINE WM_ICON_NAME WM_ICON_SIZE WM_NAME WM_NORMAL_HINTS WM_SIZE_HINTS WM_ZOOM_HINTS MIN_SPACE NORM_SPACE MAX_SPACE END_SPACE SUPERSCRIPT_X SUPERSCRIPT_Y SUBSCRIPT_X SUBSCRIPT_Y UNDERLINE_POSITION UNDERLINE_THICKNESS STRIKEOUT_ASCENT STRIKEOUT_DESCENT ITALIC_ANGLE X_HEIGHT QUAD_WIDTH WEIGHT POINT_SIZE RESOLUTION COPYRIGHT NOTICE FONT_NAME FAMILY_NAME FULL_NAME CAP_HEIGHT WM_CLASS WM_TRANSIENT_FOR";
+/// More that the server itself uses.
+const OWN: &str = "_NET_SUPPORTED _NET_SUPPORTING_WM_CHECK _NET_WM_NAME _NET_WM_WINDOW_TYPE UTF8_STRING WM_STATE WM_PROTOCOLS WM_DELETE_WINDOW WM_TAKE_FOCUS MULTIPLE INCR";
 const ATOM_ATOM: u32 = 4;
 const ATOM_WINDOW: u32 = 33;
 pub const WM_HINTS: u32 = 35;
@@ -84,12 +88,12 @@ impl<D: Desktop> Server<D> {
     pub fn new(desk: D, screen: (u16, u16), font: &'static [u8]) -> Self {
         let none = Window { parent: 0, kids: vec![], x: 0, y: 0, w: screen.0 as i32, h: screen.1 as i32, border: 0, only_input: false, mapped: true, menu: false, back: Fill::None, edge: Fill::None, gravity: 1, bit_gravity: 0, mask: 0, stops: 0, props: BTreeMap::new(), top: None };
         let mut s = Server {
-            desk, screen, font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], numbers: HashMap::new(), named: 0,
+            desk, screen, font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], free: VecDeque::new(), numbers: HashMap::new(),
             pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), work: 0, placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
         };
         s.things.insert(ROOT, Thing { owner: !0, what: What::Window(Box::new(none)) });
         s.things.insert(COLOURS, Thing { owner: !0, what: What::Colours });
-        for n in KNOWN.split(' ') { s.atom(n.as_bytes()); }
+        for n in KNOWN.split(' ').chain(OWN.split(' ')) { s.atom(n.as_bytes()); }
         s
     }
     pub fn connect(&mut self) -> Option<u32> {
@@ -98,7 +102,7 @@ impl<D: Desktop> Server<D> {
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
-        for (n, kind, format, data) in [(all, ATOM_ATOM, 32, list), (check, ATOM_WINDOW, 32, MANAGER.to_le_bytes().to_vec()), (name, text, 8, b"AXIOM".to_vec())] { c.root.insert(n, Prop { kind, format, data, cost: None }); }
+        for (n, kind, format, data) in [(all, ATOM_ATOM, 32, list), (check, ATOM_WINDOW, 32, MANAGER.to_le_bytes().to_vec()), (name, text, 8, b"AXIOM".to_vec())] { c.root.insert(n, Prop { kind, format, data, by: !0, cost: None }); }
         self.clients[who] = Some(c);
         Some(who as u32)
     }
@@ -112,11 +116,13 @@ impl<D: Desktop> Server<D> {
     }
     /// Takes in what a program sent. False: it is let go, once it has been given what waits for it.
     pub fn feed(&mut self, who: u32, bytes: &[u8]) -> bool {
-        let held: usize = self.clients.iter().flatten().map(|c| c.input.len() + c.out.len()).sum();
+        // When there is too much of it, the one with the most of it goes, not whoever comes next.
+        let held = |c: &Client| c.input.capacity() + c.out.capacity();
+        if self.clients.iter().flatten().map(held).sum::<usize>() + bytes.len() > HELD && let Some(c) = self.clients.iter_mut().flatten().max_by_key(|c| held(c)) { c.over = true; (c.input, c.out) = (vec![], VecDeque::new()); }
         let base = (who + 1) * RANGE;
         let screen = self.screen;
         let Some(c) = self.client(who) else { return false };
-        if c.over || held + bytes.len() > HELD || c.input.try_reserve(bytes.len()).is_err() { return false; }
+        if c.over || c.input.try_reserve(bytes.len()).is_err() { return false; }
         c.input.extend_from_slice(bytes);
         if !c.up {
             match hello(&c.input) {
@@ -155,9 +161,15 @@ impl<D: Desktop> Server<D> {
     /// A program has ended or was let go: everything of it goes.
     pub fn gone(&mut self, who: u32) {
         if self.client(who).is_none() { return; }
-        self.clients[who as usize] = None;
+        if self.clients[who as usize].take().is_some_and(|c| c.names > 0) {
+            for (i, a) in self.atoms.iter_mut().enumerate() {
+                let Some(e) = a else { continue };
+                e.used &= !(1 << who);
+                if e.used == 0 && !e.own { self.numbers.remove(&e.name); *a = None; self.free.push_back(i as u32); }
+            }
+        }
         let mut ids = vec![];
-        self.things.retain(|id, t| { if t.owner != who { return true; } if let What::Window(w) = &t.what && let Some(t) = &w.top { ids.push(t.desk); } false });
+        self.things.retain(|_, t| { if t.owner != who { return true; } if let What::Window(w) = &t.what && let Some(t) = &w.top { ids.push(t.desk); } false });
         for d in ids { self.desk.close(d); }
         let things = &self.things;
         let left: HashSet<u32> = things.keys().copied().collect();
@@ -246,20 +258,26 @@ impl<D: Desktop> Server<D> {
         if let Some(c) = self.client(who) { c.things -= 1; }
         Ok(())
     }
-    /// The number of a name, giving it one if need be. For the server's own names only, which always fit.
-    pub fn atom(&mut self, n: &[u8]) -> u32 { self.intern(n).unwrap_or(0) }
-    fn intern(&mut self, n: &[u8]) -> Res<u32> {
-        // Names are bytes; those outside ASCII are kept as the letters of Latin-1.
-        let s: String = n.iter().map(|b| *b as char).collect();
-        if let Some(i) = self.numbers.get(&s[..]) { return Ok(*i); }
-        if self.named + s.len() + 64 > NAMES.0 { return Err((ALLOC, 0)); }
-        self.named += s.len() + 64;
-        let s: Rc<str> = s.into();
-        self.atoms.push(s.clone());
-        self.numbers.insert(s, self.atoms.len() as u32);
-        Ok(self.atoms.len() as u32)
+    /// The number of one of the server's own names. They are all there from the start.
+    pub fn atom(&mut self, n: &[u8]) -> u32 { let s: String = n.iter().map(|b| *b as char).collect(); if let Some(a) = self.numbers.get(&s[..]) { return *a; } self.name(s.into(), true) }
+    fn name(&mut self, name: Rc<str>, own: bool) -> u32 {
+        let new = Some(Atom { name: name.clone(), used: 0, own });
+        let i = match self.free.pop_front() { Some(i) => { self.atoms[i as usize] = new; i } None => { self.atoms.push(new); self.atoms.len() as u32 - 1 } };
+        self.numbers.insert(name, i + 1);
+        i + 1
     }
-    pub fn known(&self, a: u32) -> Res { if a == 0 || a as usize > self.atoms.len() { Err((ATOM, a)) } else { Ok(()) } }
+    fn entry(&mut self, a: u32) -> Option<&mut Atom> { self.atoms.get_mut((a as usize).checked_sub(1)?)?.as_mut() }
+    /// A name's number is right, and this program uses it from now on.
+    pub fn known(&mut self, who: u32, a: u32) -> Res {
+        let e = self.entry(a).ok_or((ATOM, a))?;
+        if e.own || e.used >> who & 1 == 1 { return Ok(()); }
+        let n = e.name.len() + 64;
+        let c = self.client(who).ok_or((ATOM, a))?;
+        if c.names + n > NAMES { return Err((ALLOC, a)); }
+        c.names += n;
+        if let Some(e) = self.entry(a) { e.used |= 1 << who; }
+        Ok(())
+    }
 
     // ---- where windows are ----
     /// The window without a parent this one is in, where this one begins in it, and whether all from here up are shown.
@@ -286,10 +304,11 @@ impl<D: Desktop> Server<D> {
     /// Something about which pixels belong to whom has changed. `again`: also those of this window that stay, because it moved.
     fn unsettle(&mut self, id: u32, again: bool) {
         let Some((top, ..)) = self.place(id) else { return };
-        let gone: Option<HashSet<u32>> = again.then(|| self.family(id).into_iter().collect());
+        let gone = again.then(|| Family::new(self.family(id).into_iter()));
+        self.work += gone.as_ref().map_or(0, |g| g.len() as u64 * 16 + self.window(top).and_then(|w| w.top.as_ref()).map_or(0, |t| t.owner.len() as u64));
         if let Some(t) = self.window_mut(top).and_then(|w| w.top.as_mut()) {
             t.stale = true;
-            if let Some(g) = gone { for o in &mut t.owner { if g.contains(&(*o & !BORDER)) { *o = 0; } } }
+            if let Some(g) = gone { for o in &mut t.owner { if g.has(*o & !BORDER) { *o = 0; } } }
         }
     }
     /// Works out anew which pixel belongs to which window, paints what came into sight, and says so to the program.
@@ -398,10 +417,10 @@ impl<D: Desktop> Server<D> {
         }
         let Some((top, x, y, true)) = self.place(id) else { return Ok(()) };
         self.settle(top)?;
-        let more = g.inside.then(|| self.family(id).into_iter().flat_map(|i| [i, i | BORDER]).collect());
+        let more = g.inside.then(|| Family::new(self.family(id).into_iter().flat_map(|i| [i, i | BORDER])));
         let mut work = self.work;
         let r = match self.window_mut(top).and_then(|w| w.top.as_mut()) {
-            Some(t) => { t.dirty = true; f(&mut Target { px: &mut t.face.px, stride: t.face.w, at: (x, y), size: (w, h), depth, seen: Some(Seen { owner: &t.owner, id, more }), work: &mut work }) }
+            Some(t) => { t.dirty = true; f(&mut Target { px: &mut t.face.px, stride: t.face.w, at: (x, y), size: (w, h), depth, seen: Some(Seen::new(&t.owner, id, more)), work: &mut work }) }
             None => Ok(()),
         };
         self.work = work;
@@ -419,9 +438,9 @@ impl<D: Desktop> Server<D> {
         if let Ok(p) = self.pix(who, id) { let p = p.borrow(); from(&|x, y| p.at(x, y), &mut out); return Ok(out); }
         let Some((top, ox, oy, true)) = self.place(id) else { return Ok(out) };
         self.settle(top)?;
-        let more = inside.then(|| self.family(id).into_iter().flat_map(|i| [i, i | BORDER]).collect());
+        let more = inside.then(|| Family::new(self.family(id).into_iter().flat_map(|i| [i, i | BORDER])));
         if let Some(t) = self.window(top).and_then(|w| w.top.as_ref()) {
-            let seen = Seen { owner: &t.owner, id, more };
+            let seen = Seen::new(&t.owner, id, more);
             from(&|x, y| t.face.at(x + ox, y + oy).filter(|_| seen.is(((y + oy) * t.face.w + x + ox) as usize)), &mut out);
         }
         Ok(out)
@@ -472,14 +491,14 @@ impl<D: Desktop> Server<D> {
     }
     fn destroy(&mut self, who: u32, id: u32) -> Res {
         self.unmap(who, id)?;
+        let parent = self.own(who, id)?.parent;
         // Those inside first.
         for k in self.family(id).into_iter().rev() {
             self.notify(k, |on| event(17, 0, W::default().w(on).w(k)));
             self.lost(k);
             if self.things.remove(&k).is_some() && let Some(c) = self.client(who) { c.things -= 1; }
-            // Its parent's list, unless the parent goes, too.
-            if k == id { for t in self.things.values_mut() { if let What::Window(w) = &mut t.what { w.kids.retain(|c| *c != id); } } }
         }
+        if let Some(p) = self.window_mut(parent) { p.kids.retain(|c| *c != id); }
         Ok(())
     }
     /// Says where a window is and how large.
@@ -600,7 +619,7 @@ impl<D: Desktop> Server<D> {
         let e = event(28, 0, W::default().w(id).w(name).w(self.now).u8(deleted as u8));
         let owner = if id == ROOT { who } else { self.owner(id) };
         if self.mask(owner, id) & ON_PROPERTY != 0 { self.tell(owner, e); }
-        for o in self.input.watchers(id, name) { self.tell(o, e); }
+        for o in self.input.watchers(id, name, deleted) { self.tell(o, e); }
         if id != ROOT && self.window(id).is_some_and(|w| w.top.is_some()) && (name == WM_NAME || Some(&name) == self.numbers.get("_NET_WM_NAME")) {
             let t = self.title(id);
             if let Some(d) = self.window(id).and_then(|w| w.top.as_ref()).map(|t| t.desk) { self.desk.title(d, &t); }
@@ -612,23 +631,34 @@ impl<D: Desktop> Server<D> {
         // It counts for whoever has the window.
         let owner = if id == ROOT { who } else { self.owner(id) };
         let m = self.client(owner).ok_or((WINDOW, id))?.texts.clone();
+        let mut work = 0;
         let list = self.props_mut(who, id, name)?;
-        let old = list.get(&name).filter(|_| how != 0);
-        if let Some(o) = old && (o.kind != kind || o.format != format) { return Err((MATCH, name)); }
-        let was = old.map_or(0, |o| o.data.len());
-        let cost = m.take(was + data.len() + 64)?;
-        let mut all = room(was + data.len(), 0u8)?;
-        let (a, b) = match (how, old) { (1, Some(o)) => (data, &o.data[..]), (_, Some(o)) => (&o.data[..], data), _ => (data, &[][..]) };
-        all[..a.len()].copy_from_slice(a);
-        all[a.len()..].copy_from_slice(b);
-        list.insert(name, Prop { kind, format, data: all, cost: Some(cost) });
+        match list.get_mut(&name).filter(|_| how != 0) {
+            Some(o) => {
+                if o.kind != kind || o.format != format { return Err((MATCH, name)); }
+                match &mut o.cost { Some(c) => m.more(c, data.len())?, c => *c = Some(m.take(o.data.len() + data.len())?) }
+                o.data.try_reserve(data.len()).map_err(|_| (ALLOC, id))?;
+                // Everything makes room for what is put before it.
+                if how == 1 { work = o.data.len() as u64 / 4; o.data.splice(0..0, data.iter().copied()); } else { o.data.extend_from_slice(data); }
+                o.by = who;
+            }
+            None => {
+                let cost = m.take(data.len() + 64)?;
+                let mut all = room(data.len(), 0u8)?;
+                all.copy_from_slice(data);
+                list.insert(name, Prop { kind, format, data: all, by: who, cost: Some(cost) });
+            }
+        }
+        self.work += work;
+        // An empty piece is the end of a long text.
+        if data.is_empty() { self.input.finished(who, id, name); }
         self.changed(who, id, name, false);
         Ok(())
     }
     fn forget(&mut self, who: u32, id: u32, name: u32) -> Res { if self.props_mut(who, id, name)?.remove(&name).is_some() { self.changed(who, id, name, true); } Ok(()) }
     fn title(&self, id: u32) -> String {
         let Some(w) = self.window(id) else { return String::new() };
-        let t = match self.numbers.get("_NET_WM_NAME").and_then(|a| w.props.get(a)) { Some(p) => String::from_utf8_lossy(&p.data).into_owned(), None => w.props.get(&WM_NAME).map(|p| p.data.iter().map(|b| *b as char).collect()).unwrap_or_default() };
+        let t = match self.numbers.get("_NET_WM_NAME").and_then(|a| w.props.get(a)) { Some(p) => String::from_utf8_lossy(&p.data[..p.data.len().min(1000)]).into_owned(), None => w.props.get(&WM_NAME).map(|p| p.data.iter().take(1000).map(|b| *b as char).collect()).unwrap_or_default() };
         t.chars().filter(|c| !c.is_control()).take(200).collect()
     }
     /// The numbers in a property made of them.
@@ -715,26 +745,27 @@ impl<D: Desktop> Server<D> {
                 let a = match self.numbers.get(&s[..]) {
                     Some(a) => *a,
                     None if d != 0 => 0,
-                    None => { let c = self.client(who).ok_or((ALLOC, 0))?; if c.names + s.len() + 64 > NAMES.1 { return Err((ALLOC, 0)); } c.names += s.len() + 64; self.intern(name)? }
+                    None => { if self.client(who).is_none_or(|c| c.names + s.len() + 64 > NAMES) { return Err((ALLOC, 0)); } self.name(s.into(), false) }
                 };
+                if a != 0 { self.known(who, a)?; }
                 self.answer(who, reply(0, W::default().w(a)))
             }
-            17 => { let a = r.u32()?; self.known(a)?; let n: Vec<u8> = self.atoms.get(a as usize - 1).map(|n| n.chars().map(|c| c as u8).collect()).unwrap_or_default(); self.answer(who, reply(0, W::default().h(n.len() as i32).zeros(22).b(&n))) }
+            17 => { let a = r.u32()?; self.known(who, a)?; let n: Vec<u8> = self.entry(a).map(|n| n.name.chars().map(|c| c as u8).collect()).unwrap_or_default(); self.answer(who, reply(0, W::default().h(n.len() as i32).zeros(22).b(&n))) }
             18 => {
                 let (id, name, kind, format) = (r.u32()?, r.u32()?, r.u32()?, r.u8()?);
                 r.take(3)?;
                 let n = r.u32()? as usize;
                 if self.window(id).is_none() { return Err((WINDOW, id)); }
                 if !matches!(format, 8 | 16 | 32) || d > 2 { return Err((VALUE, format as u32)); }
-                self.known(name)?;
-                self.known(kind)?;
+                self.known(who, name)?;
+                self.known(who, kind)?;
                 let data = r.take(n.saturating_mul(format as usize / 8))?;
                 self.change(who, id, name, kind, format, d, data)
             }
-            19 => { let (id, name) = (r.u32()?, r.u32()?); self.known(name)?; self.forget(who, id, name) }
+            19 => { let (id, name) = (r.u32()?, r.u32()?); self.known(who, name)?; self.forget(who, id, name) }
             20 => {
                 let (id, name, kind, from, most) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
-                self.known(name)?;
+                self.known(who, name)?;
                 let Some(p) = self.props(who, id, name)?.get(&name) else { return self.answer(who, reply(0, W::default().w(0).w(0).w(0))) };
                 if kind != 0 && kind != p.kind { let v = reply(p.format, W::default().w(p.kind).w(p.data.len() as u32).w(0)); return self.answer(who, v); }
                 let a = from as usize * 4;
@@ -793,7 +824,7 @@ impl<D: Desktop> Server<D> {
                 self.set_gc(to, b);
                 Ok(())
             }
-            58 => { let (id, at, n) = (r.u32()?, r.i()?, r.u16()?); let l = r.take(n as usize)?; if l.is_empty() || l.contains(&0) { return Err((VALUE, 0)); } let mut g = self.gc(who, id)?; (g.dash_at, g.dashes) = (at, l.to_vec()); self.set_gc(id, g); Ok(()) }
+            58 => { let (id, at, n) = (r.u32()?, r.i()?, r.u16()?); let l = r.take(n as usize)?; if l.is_empty() || l.contains(&0) { return Err((VALUE, 0)); } if l.len() > DASHES { return Err((ALLOC, id)); } let mut g = self.gc(who, id)?; (g.dash_at, g.dashes) = (at, l.into()); self.set_gc(id, g); Ok(()) }
             59 => {
                 let (id, x, y) = (r.u32()?, r.i()?, r.i()?);
                 let mut g = self.gc(who, id)?;
@@ -857,7 +888,7 @@ impl<D: Desktop> Server<D> {
                 14 => if !matches!(self.things.get(&v), Some(Thing { owner, what: What::Font }) if *owner == who) { return Err((FONT, v)); },
                 15 => g.inside = to(1)? == 1, 16 => g.tells = to(1)? == 1, 17 => g.clip_at.0 = v as i16 as i32, 18 => g.clip_at.1 = v as i16 as i32,
                 19 => g.clip = if v == 0 { Clip::None } else { let p = self.pix(who, v)?; if p.borrow().depth != 1 { return Err((MATCH, v)); } Clip::Mask(p) },
-                20 => g.dash_at = v as i16 as i32, 21 => { if v & 255 == 0 { return Err((VALUE, v)); } g.dashes = vec![v as u8] }
+                20 => g.dash_at = v as i16 as i32, 21 => { if v & 255 == 0 { return Err((VALUE, v)); } g.dashes = Rc::new([v as u8]) }
                 22 => g.pie = to(1)? == 1, _ => return Err((VALUE, v)),
             }
         }
@@ -882,7 +913,10 @@ impl<D: Desktop> Server<D> {
             let shown = self.window(id).is_none() || self.place(id).is_some_and(|p| p.3);
             if w == 0 || h == 0 || !matches!(d, 1 | 2) { return Err((VALUE, d as u32)); }
             if !shown || all.and(Rect::new(0, 0, dw, dh)) != all { return Err((MATCH, id)); }
-            let cost = self.client(who).ok_or((ALLOC, id))?.pictures.take(size(d, w, h, depth, planes))?;
+            let n = size(d, w, h, depth, planes);
+            if n > LONGEST { return Err((ALLOC, id)); }
+            self.work += n as u64 * if d == 1 { 8 } else { 1 };
+            let cost = self.client(who).ok_or((ALLOC, id))?.pictures.take(n)?;
             let px = self.pixels(who, id, all, true)?;
             let b = bytes(d, w, h, depth, planes, |x, y| px.get((y * w + x) as usize).copied().flatten().unwrap_or(0))?;
             drop((px, cost));
@@ -926,9 +960,12 @@ impl<D: Desktop> Server<D> {
         let g = self.gc(who, gc)?;
         let r = *r;
         // Points can be counted from the one before instead of from the corner.
-        let points = |r: R, step: bool| -> Res<Vec<(i32, i32)>> { let mut at = (0, 0); Ok(r.all::<2>()?.enumerate().map(|(i, [x, y])| { at = if step && i > 0 { (at.0 + x, at.1 + y) } else { (x, y) }; at }).collect()) };
+        let points = |r: R, step: bool| -> Res<Vec<(i32, i32)>> { if r.0.len() / 4 > CORNERS { return Err((ALLOC, id)); } let mut at = (0, 0); Ok(r.all::<2>()?.enumerate().map(|(i, [x, y])| { at = if step && i > 0 { (at.0 + x, at.1 + y) } else { (x, y) }; at }).collect()) };
         match op {
-            64 => { let p = points(r, d == 1)?; self.draw(who, id, &g, |t| { for (x, y) in p { t.rect(&Gc { fill: 0, ..g.clone() }, Rect::new(x, y, 1, 1))?; } Ok(()) }) }
+            64 => {
+                let (l, g, mut last) = (r.all::<2>()?, Gc { fill: 0, ..g }, (0, 0));
+                self.draw(who, id, &g, |t| { for [x, y] in l { last = if d == 1 { (last.0 + x, last.1 + y) } else { (x, y) }; t.rect(&g, Rect::new(last.0, last.1, 1, 1))?; } Ok(()) })
+            }
             65 => { let p = points(r, d == 1)?; self.draw(who, id, &g, |t| t.lines(&g, &p)) }
             66 => { let l = r.all::<4>()?; self.draw(who, id, &g, |t| { for [a, b, c, e] in l { t.lines(&g, &[(a, b), (c, e)])?; } Ok(()) }) }
             67 => { let l = r.all::<4>()?; let g = Gc { cap: 1, ..g }; self.draw(who, id, &g, |t| { for [x, y, w, h] in l { let (w, h) = (w & 0xFFFF, h & 0xFFFF); t.lines(&g, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)])?; } Ok(()) }) }

@@ -223,3 +223,1058 @@ fn requests_arrive_in_pieces_and_may_be_long() {
     // More than 16 MB.
     assert!(!s.feed(p.who, &[70, 0, 0, 0, 1, 0, 0x40, 0]));
 }
+
+// ---- windows, names and events ----
+#[test]
+fn windows_lie_inside_and_on_top_of_each_other() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 100, 80], BACK, &[0x10]);
+    let a = p.window(&mut s, top, [10, 10, 30, 30], BACK, &[0xA]);
+    let b = p.window(&mut s, top, [20, 20, 30, 30], BACK, &[0xB]);
+    // Sticks out of `a` on every side.
+    let c = p.window(&mut s, a, [-5, -5, 100, 100], BACK, &[0xC]);
+    p.fine(&mut s, q(9, 0).w(top));
+    p.map(&mut s, top);
+    s.flush();
+    let see = |s: &S, l: &[(usize, usize)]| l.iter().map(|(x, y)| only(s).at(*x, *y)).collect::<Vec<_>>();
+    // `c` isn't shown yet: only the children of `top` were.
+    assert_eq!(see(&s, &[(9, 9), (10, 10), (19, 19), (20, 20), (49, 49), (50, 50)]), [0x10, 0xA, 0xA, 0xB, 0xB, 0x10]);
+    p.map(&mut s, c);
+    s.flush();
+    assert_eq!(see(&s, &[(9, 9), (10, 10), (19, 39), (20, 20), (40, 15)]), [0x10, 0xC, 0xC, 0xB, 0x10]);
+    // Drawing on the parent leaves its children alone, unless it asks for them.
+    let g = p.gc(&mut s, top, 4, &[0xF]);
+    p.fine(&mut s, q(70, 0).w(top).w(g).hs(&[0, 0, 100, 80]));
+    s.flush();
+    assert_eq!(see(&s, &[(9, 9), (10, 10), (20, 20), (60, 60)]), [0xF, 0xC, 0xB, 0xF]);
+    let g = p.gc(&mut s, top, 4 | 1 << 15, &[0xE, 1]);
+    p.fine(&mut s, q(70, 0).w(top).w(g).hs(&[0, 0, 100, 80]));
+    s.flush();
+    assert_eq!(see(&s, &[(9, 9), (10, 10), (20, 20)]), [0xE; 3]);
+    // On top, away, and back: what comes into sight gets its background.
+    p.fine(&mut s, q(12, 0).w(a).h(64).h(0).w(0));
+    s.flush();
+    assert_eq!(see(&s, &[(20, 20), (39, 39), (40, 40)]), [0xC, 0xC, 0xE]);
+    p.fine(&mut s, q(10, 0).w(a));
+    s.flush();
+    assert_eq!(see(&s, &[(10, 10), (20, 20), (39, 39), (40, 40)]), [0x10, 0xB, 0xB, 0xE]);
+    // The order, from the lowest, and only its own windows.
+    let mut other = P::new(&mut s);
+    other.window(&mut s, ROOT, [0, 0, 5, 5], 0, &[]);
+    let tree = |s: &mut S, p: &P, w: u32| { let r = p.ask(s, q(15, 0).w(w)); (u32at(&r, 8), u32at(&r, 12), (0..u16at(&r, 16) as usize).map(|i| u32at(&r, 32 + 4 * i)).collect::<Vec<_>>()) };
+    assert_eq!(tree(&mut s, &p, top), (ROOT, ROOT, vec![b, a]));
+    assert_eq!(tree(&mut s, &p, ROOT), (ROOT, 0, vec![top]));
+}
+#[test]
+fn borders_and_backgrounds() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    // A tile of two colours, for the background, that a child takes over with where it begins.
+    let tile = p.id();
+    p.fine(&mut s, q(53, 24).w(tile).w(ROOT).h(2).h(1));
+    let g = p.gc(&mut s, tile, 4, &[1]);
+    p.fine(&mut s, q(70, 0).w(tile).w(g).hs(&[0, 0, 1, 1]));
+    let top = p.window(&mut s, ROOT, [0, 0, 60, 60], 1, &[tile]);
+    let kid = p.id();
+    p.fine(&mut s, q(1, 0).w(kid).w(top).hs(&[5, 5, 10, 10]).h(3).h(1).w(0).w(1 | 8).ws(&[1, 0xBB]));
+    p.fine(&mut s, q(54, 0).w(tile));
+    p.map(&mut s, kid);
+    p.map(&mut s, top);
+    s.flush();
+    let v = only(&s);
+    assert_eq!([0, 1, 2, 3].map(|x| v.at(x, 0)), [1, 0, 1, 0]);
+    // The border is outside the window's own place and size.
+    assert_eq!([(4, 5), (5, 5), (7, 7), (8, 8), (9, 8), (17, 17), (18, 18), (20, 20), (21, 21)].map(|(x, y)| v.at(x, y)), [1, 0xBB, 0xBB, 1, 0, 0, 0xBB, 0xBB, 0]);
+    // ClearArea gives the background back, and 0 means as far as it goes.
+    let g = p.gc(&mut s, kid, 4, &[9]);
+    p.fine(&mut s, q(70, 0).w(kid).w(g).hs(&[0, 0, 10, 10]));
+    p.fine(&mut s, q(61, 0).w(kid).hs(&[5, 5, 0, 0]));
+    s.flush();
+    assert_eq!([(8, 8), (12, 12), (13, 13), (14, 13), (17, 17)].map(|(x, y)| only(&s).at(x, y)), [9, 9, 0, 1, 0]);
+}
+#[test]
+fn programs_hear_about_their_windows() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[STRUCTURE | SUBSTRUCTURE | EXPOSE]);
+    p.hear(&mut s);
+    let a = p.id();
+    p.say(&mut s, q(1, 0).w(a).w(top).hs(&[1, 2, 30, 40]).h(5).h(1).w(0).w(EVENTS).w(STRUCTURE | EXPOSE));
+    let e = p.hear(&mut s);
+    let b = p.window(&mut s, a, [0, 0, 5, 5], EVENTS, &[STRUCTURE]);
+    assert_eq!((e[0][0], u32at(&e[0], 4), u32at(&e[0], 8), i16at(&e[0], 12), i16at(&e[0], 14), u16at(&e[0], 16), u16at(&e[0], 18), u16at(&e[0], 20)), (16, top, a, 1, 2, 30, 40, 5));
+    for w in [b, a, top] { p.map(&mut s, w); }
+    s.flush();
+    let e: Vec<_> = p.hear(&mut s).into_iter().filter(|e| e[0] != 22 || u32at(e, 8) != top).collect();
+    // b hears of itself; a of itself, and top of a; top of itself. Then what can be seen, each before what is in it.
+    assert_eq!(e.iter().map(|e| (e[0], u32at(e, 4))).collect::<Vec<_>>(), [(19, b), (19, a), (19, top), (19, top), (12, top), (12, a)]);
+    // Another size for a window with a parent: ConfigureNotify, and all of it is to be drawn again.
+    p.say(&mut s, q(12, 0).w(a).h(4 | 8).h(0).ws(&[50, 40]));
+    s.flush();
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], u32at(e, 4))).collect::<Vec<_>>(), [(22, a), (22, top), (12, a)]);
+    assert_eq!((u32at(&e[0], 8), i16at(&e[0], 16), i16at(&e[0], 18), u16at(&e[0], 20), u16at(&e[0], 22), u16at(&e[0], 24)), (a, 1, 2, 50, 40, 5));
+    assert_eq!([8, 10, 12, 14].map(|i| u16at(&e[2], i)), [0, 0, 50, 40]);
+    // The same again changes nothing.
+    p.say(&mut s, q(12, 0).w(a).h(4 | 8).h(0).ws(&[50, 40]));
+    s.flush();
+    assert!(p.hear(&mut s).is_empty());
+    // One without a parent gets another size from the desktop, and is all bare.
+    p.say(&mut s, q(12, 0).w(top).h(4 | 8).h(0).ws(&[200, 90]));
+    s.flush();
+    assert_eq!((only(&s).w, only(&s).h), (200, 90));
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], u32at(e, 4))).collect::<Vec<_>>(), [(22, top), (12, top), (12, a)]);
+    // Those inside go first.
+    p.say(&mut s, q(4, 0).w(top));
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], u32at(e, 4), u32at(e, 8))).collect::<Vec<_>>(), [(18, top, top), (17, b, b), (17, a, a), (17, top, a), (17, top, top)]);
+    assert!(s.desk.wins.is_empty());
+    assert_eq!(p.error(&mut s, q(14, 0).w(a)), 9);
+}
+#[test]
+fn windows_move_to_another_parent() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let top = p.window(&mut s, ROOT, [0, 0, 100, 80], BACK, &[1]);
+    let a = p.window(&mut s, top, [10, 20, 30, 30], BACK | EVENTS, &[2, STRUCTURE]);
+    let b = p.window(&mut s, top, [50, 0, 40, 40], BACK, &[3]);
+    for w in [a, b, top] { p.map(&mut s, w); }
+    s.flush();
+    p.hear(&mut s);
+    let to = |s: &mut S, p: &P, from: u32, to: u32, x: i16, y: i16| { let r = p.ask(s, q(40, 0).w(from).w(to).i(x).i(y)); (r[1], u32at(&r, 8), i16at(&r, 12), i16at(&r, 14)) };
+    assert_eq!(to(&mut s, &p, a, top, 1, 2), (1, a, 11, 22));
+    assert_eq!(to(&mut s, &p, top, b, 51, 2), (1, 0, 1, 2));
+    p.say(&mut s, q(7, 0).w(a).w(b).i(5).i(6));
+    let e = p.hear(&mut s);
+    assert_eq!(kinds(&e), [18, 21, 19]);
+    assert_eq!((u32at(&e[1], 4), u32at(&e[1], 8), u32at(&e[1], 12), i16at(&e[1], 16), i16at(&e[1], 18)), (a, a, b, 5, 6));
+    s.flush();
+    assert_eq!([(10, 20), (54, 6), (55, 6), (84, 35), (89, 39), (90, 39)].map(|(x, y)| only(&s).at(x, y)), [1, 3, 2, 2, 3, 1]);
+    // Not into itself or into what it holds.
+    assert_eq!((p.error(&mut s, q(7, 0).w(b).w(a).w(0)), p.error(&mut s, q(7, 0).w(b).w(b).w(0)), p.error(&mut s, q(7, 0).w(b).w(99).w(0))), (8, 8, 3));
+    // Out of the window, onto the desktop.
+    p.fine(&mut s, q(7, 0).w(a).w(ROOT).i(0).i(0));
+    s.flush();
+    assert_eq!(s.desk.wins.len(), 2);
+    assert_eq!(s.desk.wins.values().last().unwrap().at(0, 0), 2);
+    assert_eq!(p.error(&mut s, q(4, 0).w(ROOT)), 3);
+}
+#[test]
+fn names_and_properties() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    // PRIMARY is 1 and WM_NAME 39 for everybody. New names count on.
+    assert_eq!((p.atom(&mut s, "PRIMARY"), p.atom(&mut s, "WM_NAME"), p.atom(&mut s, "WM_TRANSIENT_FOR")), (1, 39, 68));
+    let mine = p.atom(&mut s, "MINE");
+    assert_eq!((mine > 68, p.atom(&mut s, "MINE")), (true, mine));
+    assert_eq!(u32at(&p.ask(&mut s, q(16, 1).h(4).h(0).b(b"NONE")), 8), 0);
+    let r = p.ask(&mut s, q(17, 0).w(mine));
+    assert_eq!((u16at(&r, 8), &r[32..36]), (4, &b"MINE"[..]));
+    assert_eq!(p.error(&mut s, q(17, 0).w(999_999)), 5);
+    let w = p.window(&mut s, ROOT, [0, 0, 10, 10], EVENTS, &[PROPERTY]);
+    p.hear(&mut s);
+    p.set(&mut s, 0, w, mine, 31, 8, b"middle");
+    p.set(&mut s, 1, w, mine, 31, 8, b"in the ");
+    p.set(&mut s, 2, w, mine, 31, 8, b"!");
+    let e = p.hear(&mut s);
+    assert!(e.is_empty(), "`set` reads them");
+    let get = |s: &mut S, del: u8, kind: u32, from: u32, n: u32| { let r = p.ask(s, q(20, del).w(w).ws(&[mine, kind, from, n])); (r[1], u32at(&r, 8), u32at(&r, 12), String::from_utf8(r[32..32 + (u32at(&r, 16) as usize * r[1] as usize / 8)].to_vec()).unwrap()) };
+    assert_eq!(get(&mut s, 0, 0, 0, 100), (8, 31, 0, "in the middle!".into()));
+    assert_eq!(get(&mut s, 0, 31, 1, 2), (8, 31, 2, "he middl".into()));
+    // Another kind: only what it is and how long. It stays, even if it was to be deleted.
+    assert_eq!(get(&mut s, 1, 4, 0, 100), (8, 31, 14, "".into()));
+    assert_eq!(p.error(&mut s, q(18, 2).w(w).ws(&[mine, 4, 8, 1]).b(b"x")), 8);
+    assert_eq!(p.error(&mut s, q(20, 0).w(w).ws(&[mine, 0, 4, 1])), 2);
+    // Deleted once it is read to its end.
+    get(&mut s, 1, 0, 0, 1);
+    p.say(&mut s, q(20, 1).w(w).ws(&[mine, 0, 0, 100]));
+    let e = p.hear(&mut s);
+    assert_eq!((kinds(&e), u32at(&e[1], 4), u32at(&e[1], 8), e[1][16]), (vec![1, 28], w, mine, 1));
+    assert_eq!(get(&mut s, 0, 0, 0, 100), (0, 0, 0, "".into()));
+    // Numbers count as numbers, not bytes.
+    p.set(&mut s, 0, w, mine, 6, 32, &[7; 8]);
+    let r = p.ask(&mut s, q(20, 0).w(w).ws(&[mine, 0, 0, 100]));
+    assert_eq!((r[1], u32at(&r, 16), r.len()), (32, 2, 40));
+    let r = p.ask(&mut s, q(21, 0).w(w));
+    assert_eq!((u16at(&r, 8), u32at(&r, 32)), (1, mine));
+    p.say(&mut s, q(19, 0).w(w).w(mine));
+    assert_eq!(p.hear(&mut s).last().unwrap()[16], 1);
+}
+#[test]
+fn titles_and_the_window_manager() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 10, 10], 0, &[]);
+    p.set(&mut s, 0, w, 39, 31, 8, b"Caf\xE9");
+    p.map(&mut s, w);
+    assert_eq!(only(&s).title, "Café");
+    let (name, text) = (p.atom(&mut s, "_NET_WM_NAME"), p.atom(&mut s, "UTF8_STRING"));
+    p.set(&mut s, 0, w, name, text, 8, "Ünicode\n".as_bytes());
+    assert_eq!(only(&s).title, "Ünicode");
+    p.set(&mut s, 0, w, 39, 31, 8, b"ignored now");
+    assert_eq!(only(&s).title, "Ünicode");
+    // There seems to be a window manager, and shown windows have a state.
+    let (all, check) = (p.atom(&mut s, "_NET_SUPPORTED"), p.atom(&mut s, "_NET_SUPPORTING_WM_CHECK"));
+    let r = p.ask(&mut s, q(20, 0).w(ROOT).ws(&[all, 4, 0, 100]));
+    assert!((0..u32at(&r, 16) as usize).any(|i| u32at(&r, 32 + 4 * i) == name));
+    assert_eq!(u32at(&p.ask(&mut s, q(20, 0).w(ROOT).ws(&[check, 33, 0, 1])), 16), 1);
+    let state = p.atom(&mut s, "WM_STATE");
+    assert_eq!(u32at(&p.ask(&mut s, q(20, 0).w(w).ws(&[state, 0, 0, 2])), 32), 1);
+    // Being it is refused.
+    assert_eq!(p.error(&mut s, q(2, 0).w(ROOT).w(EVENTS).w(1 << 20)), 10);
+    // What one program writes on the root is only there for itself.
+    let other = P::new(&mut s);
+    p.set(&mut s, 0, ROOT, 23, 31, 8, b"mine");
+    assert_eq!((p.ask(&mut s, q(20, 0).w(ROOT).ws(&[23, 0, 0, 9]))[1], other.ask(&mut s, q(20, 0).w(ROOT).ws(&[23, 0, 0, 9]))[1]), (8, 0));
+}
+#[test]
+fn menus_belong_to_the_newest_window() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let _other = P::new(&mut s);
+    let make = |s: &mut S, p: &mut P, r: [i16; 4]| { let w = p.window(s, ROOT, r, OVERRIDE, &[1]); p.map(s, w); w };
+    // Without one it is an ordinary window.
+    make(&mut s, &mut p, [5, 5, 20, 10]);
+    assert_eq!(only(&s).menu, None);
+    let top = p.window(&mut s, ROOT, [0, 0, 300, 200], 0, &[]);
+    p.map(&mut s, top);
+    // Programs find out where their window is and put the menu there.
+    let r = p.ask(&mut s, q(40, 0).w(top).w(ROOT).i(30).i(40));
+    let (x, y) = (i16at(&r, 12), i16at(&r, 14));
+    make(&mut s, &mut p, [x, y, 50, 60]);
+    let w: Vec<_> = s.desk.wins.iter().collect();
+    assert_eq!(w[2].1.menu, Some((*w[1].0, 30, 40)));
+    // One that can't be drawn on isn't a window of the desktop's.
+    let only_input = p.id();
+    p.fine(&mut s, q(1, 0).w(only_input).w(ROOT).hs(&[0, 0, 5, 5]).h(0).h(2).w(0).w(0));
+    p.map(&mut s, only_input);
+    assert_eq!(s.desk.wins.len(), 3);
+}
+#[test]
+fn programs_cannot_touch_each_other() {
+    let mut s = server();
+    let (mut a, mut b) = (P::new(&mut s), P::new(&mut s));
+    let (w, own) = (a.window(&mut s, ROOT, [0, 0, 50, 50], BACK, &[5]), b.window(&mut s, ROOT, [0, 0, 50, 50], 0, &[]));
+    a.map(&mut s, w);
+    let (g, og) = (a.gc(&mut s, w, 0, &[]), b.gc(&mut s, own, 0, &[]));
+    let got = [q(4, 0).w(w), q(8, 0).w(w), q(12, 0).w(w).h(4).h(0).w(9), q(73, 2).w(w).hs(&[0, 0, 5, 5]).w(!0), q(20, 0).w(w).ws(&[39, 0, 0, 9]), q(18, 0).w(w).ws(&[39, 31, 8, 1]).b(b"x"),
+        q(2, 0).w(w).w(EVENTS).w(1), q(25, 0).w(w).w(0).b(&[2; 32]), q(26, 0).w(w).h(4).b(&[1, 1]).ws(&[0, 0, 0]), q(70, 0).w(w).w(og).hs(&[0, 0, 5, 5]), q(70, 0).w(own).w(g).hs(&[0, 0, 5, 5]), q(60, 0).w(g), q(1, 0).w(a.base + 77).w(ROOT).hs(&[0, 0, 5, 5]).h(0).h(1).w(0).w(0), q(1, 0).w(b.base + 77).w(w).hs(&[0, 0, 5, 5]).h(0).h(1).w(0).w(0)]
+        .map(|r| b.error(&mut s, r));
+    assert_eq!(got, [3, 3, 3, 9, 3, 3, 3, 3, 3, 9, 13, 13, 14, 3]);
+    // Numbers are used again once the program is gone, and nothing is left behind.
+    s.gone(b.who);
+    let mut c = P::new(&mut s);
+    assert_eq!(c.base, b.base);
+    let again = c.window(&mut s, ROOT, [0, 0, 5, 5], 0, &[]);
+    assert_eq!((again, c.error(&mut s, q(60, 0).w(og))), (own, 13));
+    assert_eq!(c.error(&mut s, q(1, 0).w(again).w(ROOT).hs(&[0, 0, 5, 5]).h(0).h(1).w(0).w(0)), 14);
+}
+
+// ---- keyboard, mouse and copying ----
+const KEYS: u32 = 1 | 2;
+const CLICKS: u32 = 4 | 8;
+const CROSSINGS: u32 = 16 | 32;
+const MOVES: u32 = 1 << 6;
+const FOCUS: u32 = 1 << 21;
+/// What the desktop calls the window. The first one of a server is 1.
+fn happens(s: &mut S, desk: u32, kind: u32, v: &[u32]) { let mut e = [desk, kind, 0, 0, 0, 0]; e[2..2 + v.len()].copy_from_slice(v); s.event(e, 5000); }
+/// Kind, detail, event window, child, place in it, and state of an input event.
+fn input(e: &[u8]) -> (u8, u8, u32, u32, i16, i16, u16) { (e[0], e[1], u32at(e, 12), u32at(e, 16), i16at(e, 24), i16at(e, 26), u16at(e, 28)) }
+fn shown(s: &mut S, p: &mut P, mask: u32) -> u32 { let w = p.window(s, ROOT, [0, 0, 100, 80], EVENTS, &[mask]); p.map(s, w); p.hear(s); w }
+#[test]
+fn keys_are_the_right_ones() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    let r = p.ask(&mut s, q(101, 0).b(&[8, 248, 0, 0]));
+    let per = r[1] as usize;
+    assert_eq!(r.len(), 32 + 248 * per * 4);
+    let sym = |code: u8, shift: usize| u32at(&r, 32 + ((code as usize - 8) * per + shift) * 4);
+    // Every row of the kernel's table, by the numbers its keyboard gives.
+    let rows = [(1u32, "\x1b1234567890-=\x7f\tqwertyuiop[]\r", "\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r"), (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"), (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"), (57, " ", " ")];
+    let named = |c: u8| match c { 0x1b => 0xFF1B, 0x7f => 0xFF08, b'\t' => 0xFF09, b'\r' => 0xFF0D, c => c as u32 };
+    for (first, plain, shift) in rows {
+        for (i, (a, b)) in plain.bytes().zip(shift.bytes()).enumerate() {
+            let scan = first + i as u32;
+            happens(&mut s, 1, 1, &[scan, a as u32, 0]);
+            let e = p.hear(&mut s);
+            assert_eq!((e.len(), e[0][0], e[0][1] as u32, u32at(&e[0], 12)), (1, 2, scan + 8, w), "{scan}");
+            assert_eq!(sym(e[0][1], 0), named(a), "{scan}");
+            if b > b' ' && b < 127 { assert_eq!(sym(e[0][1], 1), named(b), "{scan}"); }
+        }
+    }
+    // Those the kernel marks: Home, Up, Page Up, Left, Right, End, Down, Page Down, Insert, Delete, right Ctrl and Alt, and Enter.
+    for (scan, code, name) in [(0xC7, 110, 0xFF50), (0xC8, 111, 0xFF52), (0xC9, 112, 0xFF55), (0xCB, 113, 0xFF51), (0xCD, 114, 0xFF53), (0xCF, 115, 0xFF57), (0xD0, 116, 0xFF54), (0xD1, 117, 0xFF56), (0xD2, 118, 0xFF63), (0xD3, 119, 0xFFFF), (0x9D, 105, 0xFFE4), (0xB8, 108, 0xFFEA), (0x9C, 104, 0xFF8D)] {
+        happens(&mut s, 1, 6, &[scan, 0, 0]);
+        assert_eq!((p.hear(&mut s)[0][..2].to_vec(), sym(code, 0)), (vec![3, code], name));
+    }
+    // F1, F10, F11, F12 and the number pad's 7 and dot.
+    assert_eq!([67, 76, 95, 96, 79, 91].map(|c| sym(c, 0)), [0xFFBE, 0xFFC7, 0xFFC8, 0xFFC9, 0xFFB7, 0xFFAE]);
+    // The keys that shift are the ones the keyboard's list has.
+    let m = p.ask(&mut s, q(119, 0));
+    let list: Vec<Vec<u32>> = m[32..].chunks(m[1] as usize).map(|k| k.iter().filter(|k| **k != 0).map(|k| sym(*k, 0)).collect()).collect();
+    assert_eq!(list, [vec![0xFFE1, 0xFFE2], vec![0xFFE5], vec![0xFFE3, 0xFFE4], vec![0xFFE9, 0xFFEA], vec![], vec![], vec![], vec![]]);
+    // Numbers that are no key do no harm.
+    for scan in [0, 0x59, 0x80, 0xFF, 0x1FF, !0] { happens(&mut s, 1, 1, &[scan, 0, 0]); }
+    assert!(p.hear(&mut s).is_empty());
+    assert_eq!(p.error(&mut s, q(101, 0).b(&[200, 100, 0, 0])), 2);
+}
+#[test]
+fn shift_keys_and_caps_lock() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    shown(&mut s, &mut p, KEYS);
+    let state = |s: &mut S, scan: u32, ch: u8, mods: u32| { happens(s, 1, 1, &[scan, ch as u32, mods]); u16at(&p.hear(s)[0], 28) };
+    // Shift itself comes before it counts.
+    assert_eq!(state(&mut s, 42, 0, 1), 0);
+    assert_eq!([state(&mut s, 30, b'A', 1), state(&mut s, 30, 1, 2), state(&mut s, 30, b'a', 4), state(&mut s, 30, b'a', 0)], [1, 4, 8, 0]);
+    // A capital without Shift, or a small letter with it, means Caps Lock.
+    assert_eq!([state(&mut s, 30, b'A', 0), state(&mut s, 2, b'1', 0), state(&mut s, 30, b'a', 1), state(&mut s, 30, b'a', 0)], [2, 2, 3, 0]);
+}
+#[test]
+fn keys_go_where_the_keyboard_is() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[KEYS | FOCUS]);
+    let kid = p.window(&mut s, w, [0, 0, 20, 20], EVENTS, &[KEYS | FOCUS]);
+    p.map(&mut s, kid);
+    p.map(&mut s, w);
+    let e = p.hear(&mut s);
+    assert_eq!((kinds(&e), u32at(&e[0], 4)), (vec![9], w));
+    let focus = |s: &mut S, p: &P| { let r = p.ask(s, q(43, 0)); u32at(&r, 8) };
+    assert_eq!(focus(&mut s, &p), w);
+    // Into the child: the parent hears it went inwards, the child that it came from outside.
+    p.say(&mut s, q(42, 1).w(kid).w(0));
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], e[1], u32at(e, 4))).collect::<Vec<_>>(), [(10, 2, w), (9, 0, kid)]);
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    let e = p.hear(&mut s);
+    assert_eq!((e.len(), u32at(&e[0], 12)), (1, kid));
+    // Another program's window comes to the front and has the keyboard. Taking it back isn't possible.
+    let ow = shown(&mut s, &mut o, KEYS);
+    assert_eq!((kinds(&p.hear(&mut s)), focus(&mut s, &o), focus(&mut s, &p)), (vec![10, 10], ow, 1));
+    p.fine(&mut s, q(42, 1).w(kid).w(0));
+    assert_eq!(focus(&mut s, &o), ow);
+    happens(&mut s, 2, 1, &[30, 97, 0]);
+    assert_eq!((o.hear(&mut s).len(), p.hear(&mut s).len()), (1, 0));
+    // The person clicks the first one: nobody says so but the click.
+    happens(&mut s, 1, 3, &[50, 50, 1, 0]);
+    assert_eq!((focus(&mut s, &p), focus(&mut s, &o)), (w, 1));
+    // Keys that arrive at a menu are for the window with the keyboard.
+    let menu = p.window(&mut s, ROOT, [0, 0, 9, 9], OVERRIDE | EVENTS, &[1, KEYS]);
+    p.map(&mut s, menu);
+    p.hear(&mut s);
+    happens(&mut s, 3, 1, &[30, 97, 0]);
+    assert_eq!(u32at(&p.hear(&mut s)[0], 12), w);
+    // A window that isn't shown can't have it, and when it goes, it goes to the one around it.
+    p.fine(&mut s, q(42, 2).w(kid).w(0));
+    p.fine(&mut s, q(10, 0).w(kid));
+    assert_eq!((focus(&mut s, &p), p.error(&mut s, q(42, 2).w(kid).w(0))), (w, 8));
+}
+#[test]
+fn programs_that_take_the_keyboard_themselves() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let (protocols, take, hints) = (p.atom(&mut s, "WM_PROTOCOLS"), p.atom(&mut s, "WM_TAKE_FOCUS"), 35);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[FOCUS]);
+    p.set(&mut s, 0, w, protocols, 4, 32, &take.to_le_bytes());
+    p.set(&mut s, 0, w, hints, 35, 32, &[1, 0, 0, 0, 0, 0, 0, 0]);
+    p.map(&mut s, w);
+    let e = p.hear(&mut s);
+    assert_eq!((kinds(&e), u32at(&e[0], 8), u32at(&e[0], 12), u32at(&e[0], 16) > 0), (vec![33], protocols, take, true));
+}
+#[test]
+fn clicks_find_the_innermost_window_that_wants_them() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[CLICKS]);
+    let a = p.window(&mut s, w, [10, 10, 50, 50], EVENTS, &[0]);
+    let b = p.window(&mut s, a, [10, 10, 20, 20], EVENTS, &[CLICKS]);
+    let c = p.window(&mut s, a, [40, 40, 10, 10], 1 << 12, &[4]);
+    for x in [b, c, a, w] { p.map(&mut s, x); }
+    p.hear(&mut s);
+    let click = |s: &mut S, x: u32, y: u32, n: u32| { happens(s, 1, 3, &[x, y, n, 0]); happens(s, 1, 4, &[x, y, n]); p.hear(s).iter().map(|e| input(e)).collect::<Vec<_>>() };
+    assert_eq!(click(&mut s, 25, 26, 1), [(4, 1, b, 0, 5, 6, 0), (5, 1, b, 0, 5, 6, 0x100)]);
+    // `a` doesn't care, so its parent hears which child it was in. The right button is X11's third.
+    assert_eq!(click(&mut s, 15, 16, 2), [(4, 3, w, a, 15, 16, 0), (5, 3, w, a, 15, 16, 0x400)]);
+    // `c` keeps presses from its parents.
+    assert_eq!(click(&mut s, 55, 55, 1), [(5, 1, w, a, 55, 55, 0x100)]);
+}
+#[test]
+fn a_held_button_keeps_the_mouse() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[CLICKS | MOVES]);
+    let a = p.window(&mut s, w, [10, 10, 20, 20], EVENTS, &[CLICKS | 1 << 13]);
+    p.map(&mut s, a);
+    p.map(&mut s, w);
+    p.hear(&mut s);
+    let hear = |s: &mut S| p.hear(s).iter().map(|e| input(e)).collect::<Vec<_>>();
+    // Moving with a button is something else than moving.
+    happens(&mut s, 1, 2, &[12, 12, 0]);
+    assert_eq!(hear(&mut s), [(6, 0, w, a, 12, 12, 0)]);
+    happens(&mut s, 1, 3, &[12, 12, 1, 0]);
+    happens(&mut s, 1, 2, &[90, 70, 1]);
+    happens(&mut s, 1, 2, &[-5i32 as u32, 200, 1]);
+    // Both buttons, and only one release from the desktop.
+    happens(&mut s, 1, 3, &[90, 70, 2, 0]);
+    happens(&mut s, 1, 4, &[90, 70, 2]);
+    happens(&mut s, 1, 2, &[91, 70, 0]);
+    assert_eq!(hear(&mut s), [(4, 1, a, 0, 2, 2, 0), (6, 0, a, 0, 80, 60, 0x100), (6, 0, a, 0, -15, 190, 0x100), (6, 0, a, 0, 80, 60, 0x100), (4, 3, a, 0, 80, 60, 0x100), (5, 1, a, 0, 80, 60, 0x500), (5, 3, a, 0, 80, 60, 0x400), (6, 0, w, 0, 91, 70, 0)]);
+}
+#[test]
+fn the_wheel_has_two_directions() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, CLICKS);
+    happens(&mut s, 1, 2, &[7, 8, 0]);
+    happens(&mut s, 1, 7, &[2]);
+    happens(&mut s, 1, 7, &[-1i32 as u32]);
+    assert_eq!(p.hear(&mut s).iter().map(|e| input(e)).collect::<Vec<_>>(), [(4, 5, w, 0, 7, 8, 0), (5, 5, w, 0, 7, 8, 0x1000), (4, 5, w, 0, 7, 8, 0), (5, 5, w, 0, 7, 8, 0x1000), (4, 4, w, 0, 7, 8, 0), (5, 4, w, 0, 7, 8, 0x800)]);
+}
+#[test]
+fn the_pointer_enters_and_leaves() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[CROSSINGS]);
+    let a = p.window(&mut s, w, [10, 10, 50, 50], EVENTS, &[CROSSINGS]);
+    let b = p.window(&mut s, a, [10, 10, 20, 20], EVENTS, &[CROSSINGS]);
+    let c = p.window(&mut s, w, [70, 10, 20, 20], EVENTS, &[CROSSINGS]);
+    for x in [b, a, c, w] { p.map(&mut s, x); }
+    let ow = shown(&mut s, &mut o, CROSSINGS);
+    p.hear(&mut s);
+    let to = |s: &mut S, x: u32, y: u32| { happens(s, 1, 2, &[x, y, 0]); p.hear(s).iter().map(|e| (e[0], e[1], u32at(e, 12))).collect::<Vec<_>>() };
+    assert_eq!(to(&mut s, 1, 1), [(7, 3, w)]);
+    assert_eq!(to(&mut s, 25, 25), [(8, 2, w), (7, 1, a), (7, 0, b)]);
+    assert_eq!(to(&mut s, 75, 15), [(8, 3, b), (8, 4, a), (7, 3, c)]);
+    assert_eq!(to(&mut s, 1, 1), [(8, 0, c), (7, 2, w)]);
+    // Into another program's window. What it does there is not for the first one to know.
+    happens(&mut s, 2, 2, &[3, 4, 0]);
+    assert_eq!((kinds(&p.hear(&mut s)), kinds(&o.hear(&mut s))), (vec![8], vec![7]));
+    let at = |s: &mut S, p: &P, w: u32| { let r = p.ask(s, q(38, 0).w(w)); (i16at(&r, 20), i16at(&r, 22)) };
+    assert_eq!((at(&mut s, &p, w), at(&mut s, &o, ow)), ((1, 1), (3, 4)));
+}
+#[test]
+fn grabs() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 100, 80], EVENTS, &[CLICKS | KEYS]);
+    let a = p.window(&mut s, w, [10, 10, 20, 20], EVENTS, &[CLICKS]);
+    p.map(&mut s, w);
+    let grab = |a: u32, shared: u8, mask: u16| q(26, shared).w(a).h(mask).b(&[1, 1]).ws(&[0, 0, 0]);
+    // One that can't be seen can't have it.
+    assert_eq!(p.ask(&mut s, grab(a, 0, 4))[1], 3);
+    p.map(&mut s, a);
+    assert_eq!(p.ask(&mut s, grab(a, 0, 4))[1], 0);
+    p.hear(&mut s);
+    let hear = |s: &mut S, p: &P| p.hear(s).iter().map(|e| (e[0], u32at(e, 12))).collect::<Vec<_>>();
+    // Everything goes to it, if it asked for that kind.
+    happens(&mut s, 1, 3, &[90, 70, 1, 0]);
+    happens(&mut s, 1, 4, &[90, 70, 1]);
+    assert_eq!(hear(&mut s, &p), [(4, a)]);
+    // Shared: the program's other windows still get theirs.
+    p.ask(&mut s, grab(a, 1, 4));
+    happens(&mut s, 1, 3, &[90, 70, 1, 0]);
+    happens(&mut s, 1, 4, &[90, 70, 1]);
+    assert_eq!(hear(&mut s, &p), [(4, w), (5, w)]);
+    p.say(&mut s, q(27, 0).w(0));
+    // One that begins with Ctrl and a click, on the way to the child.
+    p.fine(&mut s, q(28, 0).w(w).h(12).b(&[1, 1]).ws(&[0, 0]).b(&[1, 0]).h(4));
+    happens(&mut s, 1, 1, &[29, 0, 2]);
+    p.hear(&mut s);
+    happens(&mut s, 1, 3, &[15, 15, 1, 0]);
+    happens(&mut s, 1, 4, &[15, 15, 1]);
+    happens(&mut s, 1, 6, &[29, 0, 0]);
+    happens(&mut s, 1, 3, &[15, 15, 1, 0]);
+    happens(&mut s, 1, 4, &[15, 15, 1]);
+    assert_eq!(hear(&mut s, &p), [(4, w), (5, w), (3, w), (4, a), (5, a)]);
+    // The keyboard: `a` never asked for keys, but it has them all now.
+    assert_eq!(p.ask(&mut s, q(31, 0).w(a).w(0).b(&[1, 1, 0, 0]))[1], 0);
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    p.say(&mut s, q(32, 0).w(0));
+    happens(&mut s, 1, 6, &[30, 97, 0]);
+    assert_eq!(hear(&mut s, &p), [(2, a), (3, w)]);
+    // A key that begins one, whatever is held with it.
+    p.fine(&mut s, q(33, 0).w(w).h(0x8000).b(&[38, 1, 1, 0, 0, 0]));
+    p.fine(&mut s, q(42, 0).w(a).w(0));
+    happens(&mut s, 1, 1, &[30, 97, 0]);
+    happens(&mut s, 1, 6, &[30, 97, 0]);
+    happens(&mut s, 1, 1, &[31, 97, 0]);
+    assert_eq!(hear(&mut s, &p), [(2, w), (3, w)]);
+    // It ends when the window goes, and with the program.
+    p.ask(&mut s, grab(a, 0, 4));
+    p.fine(&mut s, q(10, 0).w(a));
+    happens(&mut s, 1, 3, &[90, 70, 1, 0]);
+    assert_eq!(hear(&mut s, &p), [(4, w)]);
+}
+#[test]
+fn a_program_that_ends_lets_go_of_everything() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let (w, ow) = (shown(&mut s, &mut p, CLICKS), shown(&mut s, &mut o, CLICKS | KEYS));
+    for r in [q(26, 0).w(ROOT).h(12).b(&[1, 1]).ws(&[0, 0, 0]), q(31, 0).w(w).w(0).b(&[1, 1, 0, 0])] { assert_eq!(p.ask(&mut s, r)[1], 0); }
+    p.fine(&mut s, q(22, 0).ws(&[w, 1, 0]));
+    // Even while it is there, others work.
+    let works = |s: &mut S| { happens(s, 2, 3, &[1, 1, 1, 0]); happens(s, 2, 4, &[1, 1, 1]); happens(s, 2, 1, &[30, 97, 0]); assert_eq!(kinds(&o.hear(s)), [4, 5, 2]); u32at(&o.ask(s, q(23, 0).w(1)), 8) };
+    assert_eq!(works(&mut s), w);
+    // It is killed with a button down.
+    happens(&mut s, 1, 3, &[1, 1, 1, 0]);
+    s.gone(p.who);
+    assert_eq!(works(&mut s), 0);
+    assert_eq!(s.desk.wins.len(), 1);
+    let _ = ow;
+}
+#[test]
+fn a_click_beside_a_menu_closes_it() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, CLICKS);
+    let r = p.ask(&mut s, q(40, 0).w(w).w(ROOT).i(10).i(10));
+    let menu = p.window(&mut s, ROOT, [i16at(&r, 12), i16at(&r, 14), 20, 60], OVERRIDE | EVENTS, &[1, CLICKS]);
+    p.map(&mut s, menu);
+    p.hear(&mut s);
+    let hear = |s: &mut S| p.hear(s).iter().map(|e| input(e)).map(|e| (e.0, e.1, e.2, e.4, e.5)).collect::<Vec<_>>();
+    // On the program's own window beside it. No release follows from the desktop, so one is made up.
+    happens(&mut s, 2, 8, &[30, 5]);
+    assert_eq!(hear(&mut s), [(4, 1, w, 40, 15), (5, 1, w, 40, 15)]);
+    // Somewhere else entirely, with the menu holding on to the mouse, as menus do.
+    assert_eq!(p.ask(&mut s, q(26, 1).w(menu).h(12).b(&[1, 1]).ws(&[0, 0, 0]))[1], 0);
+    happens(&mut s, 2, 8, &[500, 5]);
+    assert_eq!(hear(&mut s), [(4, 1, menu, 500, 5), (5, 1, menu, 500, 5)]);
+    // Nothing is held after that.
+    assert_eq!(u16at(&p.ask(&mut s, q(38, 0).w(w)), 24), 0);
+}
+#[test]
+fn copying_between_programs() {
+    let mut s = server();
+    let (mut a, mut b) = (P::new(&mut s), P::new(&mut s));
+    let (from, to) = (shown(&mut s, &mut a, PROPERTY), shown(&mut s, &mut b, PROPERTY));
+    let (clip, text, here, private) = (a.atom(&mut s, "CLIPBOARD"), a.atom(&mut s, "UTF8_STRING"), b.atom(&mut s, "HERE"), b.atom(&mut s, "PRIVATE"));
+    b.set(&mut s, 0, to, private, text, 8, b"secret");
+    b.hear(&mut s);
+    // Nobody has it yet.
+    b.say(&mut s, q(24, 0).ws(&[to, clip, text, here, 0]));
+    let e = b.hear(&mut s);
+    assert_eq!((e[0][0], u32at(&e[0], 8), u32at(&e[0], 20)), (31, to, 0));
+    a.fine(&mut s, q(22, 0).ws(&[from, clip, 0]));
+    assert_eq!(u32at(&b.ask(&mut s, q(23, 0).w(clip)), 8), from);
+    // Before it is asked, the one that has it can't write there.
+    assert_eq!(a.error(&mut s, q(18, 0).w(to).ws(&[here, text, 8, 2]).b(b"no")), 3);
+    b.say(&mut s, q(24, 0).ws(&[to, clip, text, here, 0]));
+    let e = a.hear(&mut s);
+    assert_eq!((e[0][0], [8, 12, 16, 20, 24].map(|i| u32at(&e[0], i))), (30, [from, to, clip, text, here]));
+    a.fine(&mut s, q(18, 0).w(to).ws(&[here, text, 8, 5]).b(b"hello"));
+    // It may only touch the property it was given.
+    assert_eq!([q(20, 0).w(to).ws(&[private, 0, 0, 9]), q(18, 0).w(to).ws(&[private, text, 8, 1]).b(b"x"), q(21, 0).w(to), q(18, 0).w(to).ws(&[39, 31, 8, 1]).b(b"x")].map(|r| a.error(&mut s, r)), [3; 4]);
+    let done = |kind: u8| { let mut e = [0u8; 32]; e[0] = kind; for (i, v) in [0, to, clip, text, here].iter().enumerate() { e[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes()); } e };
+    a.fine(&mut s, q(25, 0).w(to).w(0).b(&done(31)));
+    // No other event can be made up for somebody else.
+    assert_eq!(a.error(&mut s, q(25, 0).w(to).w(0).b(&done(2))), 3);
+    let e = b.hear(&mut s);
+    assert_eq!((kinds(&e), e[1][0], u32at(&e[1], 8), u32at(&e[1], 20)), (vec![28, 31], 31 | 128, to, here));
+    // That was all it may write. It can still see when it has been read.
+    assert_eq!(a.error(&mut s, q(18, 0).w(to).ws(&[here, text, 8, 5]).b(b"again")), 3);
+    a.fine(&mut s, q(2, 0).w(to).w(EVENTS).w(PROPERTY));
+    a.hear(&mut s);
+    let r = b.ask(&mut s, q(20, 1).w(to).ws(&[here, 0, 0, 100]));
+    assert_eq!(&r[32..37], b"hello");
+    let e = a.hear(&mut s);
+    assert_eq!((e[0][0], u32at(&e[0], 4), u32at(&e[0], 8), e[0][16]), (28, to, here, 1));
+    b.set(&mut s, 0, to, private, text, 8, b"more");
+    assert!(a.hear(&mut s).is_empty());
+    // Large texts go in pieces: the next is written when the last one has been read, until an empty one.
+    let incr = a.atom(&mut s, "INCR");
+    b.say(&mut s, q(24, 0).ws(&[to, clip, text, here, 0]));
+    a.fine(&mut s, q(18, 0).w(to).ws(&[here, incr, 32, 1, 9]));
+    a.fine(&mut s, q(25, 0).w(to).w(0).b(&done(31)));
+    for piece in [&b"one"[..], b"two", b""] { b.ask(&mut s, q(20, 1).w(to).ws(&[here, 0, 0, 100])); assert_eq!(kinds(&a.hear(&mut s)), [28]); a.set(&mut s, 0, to, here, text, 8, piece); a.hear(&mut s); }
+    b.ask(&mut s, q(20, 1).w(to).ws(&[here, 0, 0, 100]));
+    assert_eq!(a.error(&mut s, q(18, 0).w(to).ws(&[here, text, 8, 1]).b(b"x")), 3);
+    // Several at once, by a list of pairs. A list the other one wrote counts for nothing.
+    let multiple = b.atom(&mut s, "MULTIPLE");
+    let pairs: Vec<u8> = [text, here, text, private].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let list = b.atom(&mut s, "LIST");
+    b.set(&mut s, 0, to, list, 4, 32, &pairs[..8]);
+    b.say(&mut s, q(24, 0).ws(&[to, clip, multiple, list, 0]));
+    a.set(&mut s, 0, to, here, text, 8, b"fine");
+    assert_eq!(a.error(&mut s, q(18, 0).w(to).ws(&[private, text, 8, 1]).b(b"x")), 3);
+    a.set(&mut s, 0, to, list, 4, 32, &pairs);
+    b.say(&mut s, q(24, 0).ws(&[to, clip, multiple, list, 0]));
+    assert_eq!(a.error(&mut s, q(18, 0).w(to).ws(&[private, text, 8, 1]).b(b"x")), 3);
+    a.hear(&mut s);
+    // Another one has something newer.
+    b.fine(&mut s, q(22, 0).ws(&[to, clip, 0]));
+    let e = a.hear(&mut s);
+    assert_eq!((e[0][0], u32at(&e[0], 8), u32at(&e[0], 12)), (29, from, clip));
+    // Its window goes, and so does what it had.
+    b.fine(&mut s, q(4, 0).w(to));
+    assert_eq!(u32at(&a.ask(&mut s, q(23, 0).w(clip)), 8), 0);
+}
+#[test]
+fn closing_asks_first() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let (protocols, delete) = (p.atom(&mut s, "WM_PROTOCOLS"), p.atom(&mut s, "WM_DELETE_WINDOW"));
+    let w = shown(&mut s, &mut p, 0);
+    p.set(&mut s, 0, w, protocols, 4, 32, &delete.to_le_bytes());
+    let close = |s: &mut S, ms: u32| { s.event([1, 5, 0, 0, 0, 0], ms); (p.hear(s).iter().map(|e| (e[0], e[1], u32at(e, 8), u32at(e, 12))).collect::<Vec<_>>(), s.dropped()) };
+    let asked = vec![(33, 32, protocols, delete)];
+    assert_eq!(close(&mut s, 10_000), (asked.clone(), vec![]));
+    assert_eq!(close(&mut s, 14_000), (asked.clone(), vec![]));
+    // It says something, such as "save first?", so it is alive.
+    assert!(s.feed(0, &q(43, 0).done()));
+    assert_eq!((close(&mut s, 16_000).1, close(&mut s, 20_999).1), (vec![], vec![]));
+    // Five seconds of silence: it hangs, and is let go.
+    assert_eq!(close(&mut s, 21_000).1, [0]);
+    s.gone(0);
+    assert!(s.desk.wins.is_empty());
+    // One that can't be asked is just closed.
+    let mut p = P::new(&mut s);
+    shown(&mut s, &mut p, 0);
+    s.event([2, 5, 0, 0, 0, 0], 30_000);
+    assert_eq!(s.dropped(), [0]);
+}
+
+// ---- programs that mean harm ----
+/// Counts what a test has allocated, for each test on its own.
+struct Counting;
+thread_local! { static NOW: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; }
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { let _ = NOW.try_with(|n| { let (a, m) = n.get(); let a = a + l.size(); n.set((a, m.max(a))); }); unsafe { std::alloc::System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { let _ = NOW.try_with(|n| { let (a, m) = n.get(); n.set((a.saturating_sub(l.size()), m)); }); unsafe { std::alloc::System.dealloc(p, l) } }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+/// The most memory in use while `f` runs, beyond what was there.
+fn most(f: impl FnOnce()) -> usize { let before = NOW.get().0; NOW.set((before, before)); f(); NOW.get().1 - before }
+fn big(s: &mut S, p: &P) { let r = p.ask(s, q(98, 0).h(12).h(0).b(b"BIG-REQUESTS")); p.ask(s, q(r[9], 0)); }
+/// Sends a request in the long form. False: the program was let go.
+fn long(s: &mut S, p: &P, q: Q) -> bool { let mut v = q.0; v[2..4].fill(0); let n = v.len() as u32 / 4 + 1; v.splice(4..4, n.to_le_bytes()); s.feed(p.who, &v) }
+#[test]
+fn costly_drawing_does_not_stop_others() {
+    let mut s = server();
+    let zigzag = |n: usize, h: i16| (0..n).flat_map(|i| [(i % 3000) as i16, if i % 2 == 0 { 0 } else { h }]).collect::<Vec<_>>();
+    // A shape with a hundred thousand sides, a wide line with as many corners, thin and wide dashed ones, and points with a long pattern.
+    let kinds: [(&str, u8, u32, Vec<u32>, usize); 6] = [("sides", 69, 0, vec![], 100_000), ("wide", 65, 1 << 4, vec![4000], 100_000), ("dashes", 65, 1 << 5 | 1 << 21, vec![1, 1], 100_000), ("wide dashes", 65, 1 << 4 | 1 << 5 | 1 << 21, vec![9, 2, 1], 100_000), ("points", 64, 0, vec![], 3_000_000), ("too many", 65, 0, vec![], 4_000_000)];
+    for (what, op, mask, v, n) in kinds {
+        let mut p = P::new(&mut s);
+        big(&mut s, &p);
+        let pm = p.id();
+        p.fine(&mut s, q(53, 24).w(pm).w(ROOT).h(3000).h(5000));
+        let g = p.gc(&mut s, pm, mask, &v);
+        p.say(&mut s, q(58, 0).w(g).h(0).h(200).b(&[1; 200]));
+        let r = q(op, 0).w(pm).w(g);
+        let r = if op == 69 { r.w(0) } else { r }.hs(&zigzag(n, 4999));
+        let start = std::time::Instant::now();
+        let used = most(|| { long(&mut s, &p, r); });
+        assert!(used < 100 << 20, "{what}: {} MB", used >> 20);
+        assert!(start.elapsed().as_secs() < 10, "{what}: {:?}", start.elapsed());
+        s.gone(p.who);
+    }
+    // A pattern of dashes that is longer than any sense.
+    let mut p = P::new(&mut s);
+    let g = p.gc(&mut s, ROOT, 0, &[]);
+    assert_eq!(p.error(&mut s, q(58, 0).w(g).h(0).h(5000).b(&[1; 5000])), 11);
+}
+#[test]
+fn names_do_not_run_out() {
+    let mut s = server();
+    let mut n = 0u32;
+    let (mut keeps, other) = (P::new(&mut s), P::new(&mut s));
+    let kept = keeps.atom(&mut s, "KEPT");
+    assert_eq!(other.atom(&mut s, "KEPT"), kept);
+    s.gone(keeps.who);
+    // Forty programs, one after the other, each with as many names as it gets.
+    for _ in 0..40 {
+        let p = P::new(&mut s);
+        let mut got = 0;
+        loop { n += 1; let name = format!("{n:0>1000}"); p.say(&mut s, q(16, 0).h(1000).h(0).b(name.as_bytes())); if p.hear(&mut s)[0][0] == 0 { break; } got += 1; assert!(got < 5000); }
+        assert!(got > 100, "{got}");
+        s.gone(p.who);
+    }
+    keeps = P::new(&mut s);
+    assert_eq!((keeps.atom(&mut s, "KEPT"), keeps.atom(&mut s, "AFTER") > 0), (kept, true));
+    let r = other.ask(&mut s, q(17, 0).w(kept));
+    assert_eq!(&r[32..36], b"KEPT");
+}
+#[test]
+fn a_program_that_hoards_goes_before_others() {
+    let mut s = server();
+    let good = P::new(&mut s);
+    // Each says that a long request comes, and sends most of it.
+    let bad: Vec<P> = (0..20).map(|_| { let p = P::new(&mut s); big(&mut s, &p); p }).collect();
+    let piece = vec![0u8; 1 << 20];
+    let used = most(|| for p in &bad { s.feed(p.who, &[127, 0, 0, 0, 0, 0, 0x40, 0]); for _ in 0..15 { s.feed(p.who, &piece); } });
+    assert!(used < 300 << 20, "{} MB", used >> 20);
+    let gone = s.dropped();
+    assert!(!gone.is_empty() && !gone.contains(&good.who));
+    assert_eq!(good.ask(&mut s, q(43, 0))[0], 1);
+}
+#[test]
+fn small_requests_with_much_behind_them_wait_their_turn() {
+    // A byte in front of a long property, or a window that moves by one: little to say, and much to do.
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    big(&mut s, &p);
+    let w = p.window(&mut s, ROOT, [0, 0, 2000, 2000], 0, &[]);
+    let kid = p.window(&mut s, w, [0, 0, 10, 10], 0, &[]);
+    p.map(&mut s, w);
+    p.map(&mut s, kid);
+    s.flush();
+    assert!(long(&mut s, &p, q(18, 0).w(w).ws(&[23, 31, 8, 3 << 20]).b(&vec![65; 3 << 20])));
+    for r in [q(18, 1).w(w).ws(&[23, 31, 8, 1]).b(b"x").done(), [q(12, 0).w(kid).h(1).h(0).w(1).done(), q(12, 0).w(kid).h(1).h(0).w(2).done()].concat()] {
+        let start = std::time::Instant::now();
+        s.feed(p.who, &r.repeat(300));
+        assert!(start.elapsed().as_millis() < 5000 && s.busy(p.who).0, "{:?}", start.elapsed());
+        while s.busy(p.who).0 { s.feed(p.who, &[]); }
+    }
+    // Many windows, all gone at once.
+    let mut q2 = P::new(&mut s);
+    for x in [&mut p, &mut q2] { let top = x.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]); for _ in 0..3500 { let id = x.id(); x.say(&mut s, q(1, 0).w(id).w(top).hs(&[0, 0, 5, 5]).h(0).h(1).w(0).w(0)); } while s.busy(x.who).0 { s.feed(x.who, &[]); } let start = std::time::Instant::now(); x.fine(&mut s, q(5, 0).w(top)); assert!(start.elapsed().as_millis() < 3000, "{:?}", start.elapsed()); }
+}
+
+// ---- drawing ----
+/// A picture to draw on, and what is in it afterwards.
+fn pixmap(s: &mut S, p: &mut P, w: i16, h: i16, depth: u8) -> u32 { let id = p.id(); p.fine(s, q(53, depth).w(id).w(ROOT).hs(&[w, h])); id }
+fn image(s: &mut S, p: &P, d: u32, w: i16, h: i16) -> Vec<u32> { let r = p.ask(s, q(73, 2).w(d).hs(&[0, 0, w, h]).w(!0)); assert_eq!(r[0], 1, "error {}", r[1]); r[32..].chunks(4).map(|b| u32at(b, 0)).collect() }
+/// A picture as text: one letter for each pixel.
+fn drawn(s: &mut S, p: &P, d: u32, w: i16, h: i16) -> String { image(s, p, d, w, h).chunks(w as usize).map(|r| r.iter().map(|v| match v { 0 => '.', 1 => '#', 2 => 'o', 3 => '+', _ => '?' }).collect::<String>()).collect::<Vec<_>>().join("\n") }
+fn looks(s: &mut S, p: &P, d: u32, w: i16, want: &[&str]) { let got = drawn(s, p, d, w, want.len() as i16); assert_eq!(got, want.join("\n"), "\n{got}\n"); }
+#[test]
+fn sixteen_ways_to_put_a_pixel() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let d = pixmap(&mut s, &mut p, 4, 1, 24);
+    // From the protocol's table, for what is put and what is there: 0 0, 0 1, 1 0, 1 1.
+    let table = [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0], [0, 0, 1, 1], [0, 1, 0, 0], [0, 1, 0, 1], [0, 1, 1, 0], [0, 1, 1, 1], [1, 0, 0, 0], [1, 0, 0, 1], [1, 0, 1, 0], [1, 0, 1, 1], [1, 1, 0, 0], [1, 1, 0, 1], [1, 1, 1, 0], [1, 1, 1, 1]];
+    for (how, want) in table.iter().enumerate() {
+        let g = p.gc(&mut s, d, 4, &[0xFF_FFFF]);
+        p.fine(&mut s, q(70, 0).w(d).w(g).hs(&[1, 0, 1, 1, 3, 0, 1, 1]));
+        p.fine(&mut s, q(56, 0).w(g).w(4).w(0));
+        p.fine(&mut s, q(70, 0).w(d).w(g).hs(&[0, 0, 1, 1, 2, 0, 1, 1]));
+        for (fg, x) in [(0, 0), (0xFF_FFFF, 2)] { p.fine(&mut s, q(56, 0).w(g).w(1 | 4).ws(&[how as u32, fg])); p.fine(&mut s, q(70, 0).w(d).w(g).hs(&[x, 0, 2, 1])); }
+        assert_eq!(image(&mut s, &p, d, 4, 1), want.map(|b| b * 0xFF_FFFF), "{how}");
+    }
+    // Only some planes.
+    let g = p.gc(&mut s, d, 2 | 4, &[0xFF00, 0x12_3456]);
+    p.fine(&mut s, q(70, 0).w(d).w(g).hs(&[0, 0, 4, 1]));
+    assert_eq!(image(&mut s, &p, d, 4, 1), [0xFF_34FF; 4]);
+    assert_eq!(p.error(&mut s, q(56, 0).w(g).w(1).w(16)), 2);
+}
+#[test]
+fn clipping_tiles_and_stipples() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let d = pixmap(&mut s, &mut p, 8, 4, 24);
+    let all = |g: u32| q(70, 0).w(d).w(g).hs(&[0, 0, 8, 4]);
+    let g = p.gc(&mut s, d, 4 | 8, &[1, 2]);
+    // Rectangles, moved by where the clipping begins.
+    p.fine(&mut s, q(59, 0).w(g).hs(&[1, 1, 0, 0, 2, 1, 4, 1, 9, 9]));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &["........", ".##.....", ".....###", ".....###"]);
+    // None at all lets nothing through.
+    p.fine(&mut s, q(59, 0).w(g).hs(&[0, 0]));
+    p.fine(&mut s, q(56, 0).w(g).w(4).w(2));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &["........", ".##.....", ".....###", ".....###"]);
+    // A picture of bits as the mask, and then as a stipple: two by two, with one corner set.
+    let bit = pixmap(&mut s, &mut p, 2, 2, 1);
+    let one = p.gc(&mut s, bit, 4, &[1]);
+    p.fine(&mut s, q(70, 0).w(bit).w(one).hs(&[1, 0, 1, 1]));
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 17 | 1 << 18 | 1 << 19).ws(&[2, 1, bit]));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &["........", ".##o....", ".....###", ".....###"]);
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 8 | 1 << 11 | 1 << 19).ws(&[2, bit, 0]));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &[".o.o.o.o", ".##o....", ".o.o.o#o", ".....###"]);
+    p.fine(&mut s, q(56, 0).w(g).w(4 | 8 | 1 << 8 | 1 << 12).ws(&[1, 3, 3, 1]));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &["#+#+#+#+", "++++++++", "#+#+#+#+", "++++++++"]);
+    // A tile, which goes on as it was even after its picture is freed.
+    let tile = pixmap(&mut s, &mut p, 3, 1, 24);
+    let t = p.gc(&mut s, tile, 4, &[2]);
+    p.fine(&mut s, q(64, 0).w(tile).w(t).hs(&[1, 0]));
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 8 | 1 << 10 | 1 << 12).ws(&[1, tile, -1i32 as u32]));
+    p.fine(&mut s, q(54, 0).w(tile));
+    p.fine(&mut s, all(g));
+    looks(&mut s, &p, d, 8, &["o..o..o."; 4]);
+    // The wrong depth for either.
+    assert_eq!((p.error(&mut s, q(56, 0).w(g).w(1 << 10).w(bit)), p.error(&mut s, q(56, 0).w(g).w(1 << 11).w(d)), p.error(&mut s, q(70, 0).w(bit).w(g).hs(&[0, 0, 1, 1]))), (8, 8, 8));
+}
+#[test]
+fn pictures_in_every_form() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let d = pixmap(&mut s, &mut p, 5, 2, 24);
+    let g = p.gc(&mut s, d, 4 | 8, &[1, 2]);
+    // Bits: the lowest comes first, rows end at 32, and some at the start may be left out.
+    p.fine(&mut s, q(72, 0).w(d).w(g).hs(&[5, 2, 0, 0]).b(&[0, 1, 0, 0]).ws(&[0b01101, 0b10000]));
+    looks(&mut s, &p, d, 5, &["#o##o", "oooo#"]);
+    p.fine(&mut s, q(72, 0).w(d).w(g).hs(&[3, 1, 1, 1]).b(&[2, 1, 0, 0]).w(0b10100));
+    looks(&mut s, &p, d, 5, &["#o##o", "o#o##"]);
+    // Planes, the highest first, there and back.
+    let r = p.ask(&mut s, q(73, 1).w(d).hs(&[0, 0, 5, 2]).w(3));
+    assert_eq!((r[1], r[32..].chunks(4).map(|b| u32at(b, 0)).collect::<Vec<_>>()), (24, vec![0b10010, 0b00101, 0b01101, 0b11010]));
+    let mut planes = vec![0u32; 44];
+    planes.extend([0b10010, 0b00101, 0b01101, 0b11010]);
+    p.fine(&mut s, q(70, 0).w(d).w(g).hs(&[0, 0, 5, 2]));
+    p.fine(&mut s, q(72, 1).w(d).w(g).hs(&[5, 2, 0, 0]).b(&[0, 24, 0, 0]).ws(&planes));
+    looks(&mut s, &p, d, 5, &["#o##o", "o#o##"]);
+    // Depth 1 and 32.
+    let bit = pixmap(&mut s, &mut p, 33, 1, 1);
+    let one = p.gc(&mut s, bit, 4, &[1]);
+    p.fine(&mut s, q(72, 2).w(bit).w(one).hs(&[33, 1, 0, 0]).b(&[0, 1, 0, 0]).ws(&[5, 1]));
+    let r = p.ask(&mut s, q(73, 2).w(bit).hs(&[0, 0, 33, 1]).w(!0));
+    assert_eq!((r[1], r.len(), u32at(&r, 32), u32at(&r, 36)), (1, 40, 5, 1));
+    let deep = pixmap(&mut s, &mut p, 1, 1, 32);
+    let full = p.gc(&mut s, deep, 0, &[]);
+    p.fine(&mut s, q(72, 2).w(deep).w(full).hs(&[1, 1, 0, 0]).b(&[0, 32, 0, 0]).w(0x8012_3456));
+    assert_eq!(image(&mut s, &p, deep, 1, 1), [0x8012_3456]);
+    // One plane as two colours.
+    p.fine(&mut s, q(63, 0).w(bit).w(d).w(g).hs(&[0, 0, 1, 0, 3, 1]).w(1));
+    looks(&mut s, &p, d, 5, &["##o#o"]);
+    // Too few bytes, the wrong depth, outside.
+    assert_eq!([q(72, 2).w(d).w(g).hs(&[5, 2, 0, 0]).b(&[0, 24, 0, 0]).ws(&[0; 9]), q(72, 2).w(d).w(g).hs(&[1, 1, 0, 0]).b(&[0, 32, 0, 0]).w(0), q(73, 2).w(d).hs(&[1, 0, 5, 2]).w(!0), q(62, 0).w(bit).w(d).w(g).hs(&[0, 0, 0, 0, 1, 1]), q(53, 24).w(p.base + 900).w(ROOT).hs(&[0, 5]), q(53, 8).w(p.base + 900).w(ROOT).hs(&[5, 5]), q(53, 24).w(p.base + 900).w(ROOT).h(16385).h(1)].map(|r| p.error(&mut s, r)), [16, 8, 8, 8, 2, 2, 11]);
+}
+#[test]
+fn copying_says_what_was_missing() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 8, 2], BACK, &[3]);
+    p.map(&mut s, w);
+    let g = p.gc(&mut s, w, 4, &[1]);
+    p.fine(&mut s, q(70, 0).w(w).w(g).hs(&[0, 0, 4, 2]));
+    // Onto itself, one to the right.
+    p.say(&mut s, q(62, 0).w(w).w(w).w(g).hs(&[0, 0, 1, 0, 6, 1]));
+    let e = p.hear(&mut s);
+    assert_eq!((kinds(&e).last(), u32at(e.last().unwrap(), 4), e.last().unwrap()[10]), (Some(&14), w, 62));
+    looks(&mut s, &p, w, 8, &["#####+++", "####++++"]);
+    // From beyond the edge: the background, and the program hears which part.
+    p.say(&mut s, q(62, 0).w(w).w(w).w(g).hs(&[4, 0, 0, 0, 6, 2]));
+    let e = p.hear(&mut s);
+    assert_eq!((e[0][0], [8, 10, 12, 14, 16].map(|i| u16at(&e[0], i)), e[0][20]), (13, [4, 0, 2, 2, 0], 62));
+    looks(&mut s, &p, w, 8, &["#+++++++", "++++++++"]);
+    // Not if it doesn't want to know.
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 16).w(0));
+    p.say(&mut s, q(62, 0).w(w).w(w).w(g).hs(&[4, 0, 0, 0, 6, 2]));
+    assert!(p.hear(&mut s).is_empty());
+}
+#[test]
+fn lines_and_shapes() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let fresh = |s: &mut S, p: &mut P, mask: u32, v: &[u32]| { let d = pixmap(s, p, 9, 7, 24); (d, p.gc(s, d, 4 | 8 | mask, &[&[1, 2], v].concat())) };
+    // Points, counted from the one before.
+    let (d, g) = fresh(&mut s, &mut p, 0, &[]);
+    p.fine(&mut s, q(64, 1).w(d).w(g).hs(&[1, 1, 2, 0, 0, 2]));
+    looks(&mut s, &p, d, 9, &[".........", ".#.#.....", ".........", "...#....."]);
+    // Lines that meet, segments that don't, and a rectangle, which is one larger than it says.
+    let (d, g) = fresh(&mut s, &mut p, 0, &[]);
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[0, 0, 4, 0, 4, 3]));
+    p.fine(&mut s, q(66, 0).w(d).w(g).hs(&[6, 0, 8, 2, 0, 5, 0, 6]));
+    p.fine(&mut s, q(67, 0).w(d).w(g).hs(&[5, 4, 3, 2]));
+    looks(&mut s, &p, d, 9, &["#####.#..", "....#..#.", "....#...#", "....#....", ".....####", "#....#..#", "#....####"]);
+    // Where lines meet, a pixel is drawn once, so inverting works.
+    let (d, g) = fresh(&mut s, &mut p, 0, &[]);
+    p.fine(&mut s, q(56, 0).w(g).w(1).w(6));
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[0, 0, 3, 0, 3, 3, 0, 3, 0, 0]));
+    looks(&mut s, &p, d, 9, &["####.....", "#..#.....", "#..#.....", "####....."]);
+    // Dashes: three and one, from the second on, and with the other colour between them.
+    let (d, g) = fresh(&mut s, &mut p, 1 << 5, &[1]);
+    p.fine(&mut s, q(58, 0).w(g).h(1).h(2).b(&[3, 1]));
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[0, 0, 8, 0]));
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 5).w(2));
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[0, 1, 8, 1]));
+    looks(&mut s, &p, d, 9, &["##.###.##", "##o###o##"]);
+    // Wide ones: three high, ends cut off or sticking out.
+    let (d, g) = fresh(&mut s, &mut p, 1 << 4, &[3]);
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[2, 1, 6, 1]));
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 6).w(3));
+    p.fine(&mut s, q(65, 0).w(d).w(g).hs(&[2, 5, 6, 5]));
+    looks(&mut s, &p, d, 9, &["..####...", "..####...", "..####...", ".........", ".#######.", ".#######.", ".#######."]);
+    // A shape that crosses itself is hollow by one rule and full by the other.
+    let star = |d: u32, g: u32| q(69, 0).w(d).w(g).b(&[0; 4]).hs(&[0, 0, 6, 0, 6, 6, 0, 6, 0, 0, 2, 2, 4, 2, 4, 4, 2, 4, 2, 2]);
+    let (d, g) = fresh(&mut s, &mut p, 0, &[]);
+    p.fine(&mut s, star(d, g));
+    looks(&mut s, &p, d, 9, &["######...", "######...", "##..##...", "##..##...", "######...", "######...", "........."]);
+    p.fine(&mut s, q(56, 0).w(g).w(1 << 9).w(1));
+    p.fine(&mut s, star(d, g));
+    looks(&mut s, &p, d, 9, &["######...", "######...", "######...", "######...", "######...", "######...", "........."]);
+    // Circles, whole and in part: from the right, upwards.
+    let (d, g) = fresh(&mut s, &mut p, 0, &[]);
+    p.fine(&mut s, q(71, 0).w(d).w(g).hs(&[0, 0, 6, 6, 0, 360 * 64]));
+    let full = drawn(&mut s, &p, d, 9, 7);
+    assert_eq!(full.lines().map(|l| l.matches('#').count()).collect::<Vec<_>>(), [1, 5, 5, 6, 5, 5, 0], "\n{full}");
+}
+#[test]
+fn text_and_its_measures() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let font = p.id();
+    p.fine(&mut s, q(45, 0).w(font).h(5).h(0).b(b"fixed"));
+    // What it says of the font in every way it can be asked.
+    let r = p.ask(&mut s, q(47, 0).w(font));
+    let (wide, up, down) = (i16at(&r, 12), i16at(&r, 52), i16at(&r, 54));
+    assert_eq!((i16at(&r, 28), wide, up + down, u16at(&r, 40), u16at(&r, 42), r.len()), (wide, 9, 18, 32, 126, 60));
+    let r = p.ask(&mut s, q(48, 1).w(font).b(&[0, b'a', 0, b'b', 0, b'c', 0, 0]));
+    assert_eq!((i16at(&r, 8), i16at(&r, 10), u32at(&r, 16)), (up, down, 27));
+    let names = |s: &mut S, pat: &[u8]| { let r = p.ask(s, q(49, 0).h(10).h(pat.len() as u16).b(pat)); let n = r[32.min(r.len() - 1)] as usize; if u16at(&r, 8) == 0 { String::new() } else { String::from_utf8(r[33..33 + n].to_vec()).unwrap() } };
+    assert_eq!((names(&mut s, b"fixed"), names(&mut s, b"-*-*-*-R-*-*-*-120-*-*-*-*-ISO8859-1").ends_with("iso8859-1")), ("fixed".into(), true));
+    p.say(&mut s, q(50, 0).h(10).h(1).b(b"*"));
+    let e = p.hear(&mut s);
+    assert_eq!((e.len(), i16at(&e[0], 52), i16at(&e[0], 54), e[0][1] as usize, e[1][1], e[1].len()), (2, up, down, names(&mut s, b"*").len(), 0, 60));
+    // Text with and without its background. The letters stand on the line.
+    let d = pixmap(&mut s, &mut p, 40, 20, 24);
+    let g = p.gc(&mut s, d, 4 | 8 | 1 << 14, &[1, 2, font]);
+    p.fine(&mut s, q(76, 2).w(d).w(g).hs(&[1, up]).b(b"A_"));
+    let t = drawn(&mut s, &p, d, 40, 20);
+    let rows: Vec<&str> = t.lines().collect();
+    assert_eq!((&rows[0][0..1], &rows[0][1..19], rows[17].contains('.') && !rows[17].contains('#'), &rows[18][..]), (".", "o".repeat(18).as_str(), true, ".".repeat(40).as_str()), "\n{t}");
+    assert!(rows[up as usize - 1][1..10].contains('#') && !rows[up as usize][1..10].contains('#') && rows[up as usize..].iter().any(|r| r[10..19].contains('#')), "\n{t}");
+    let e = pixmap(&mut s, &mut p, 40, 20, 24);
+    // Pieces, with a gap of three in the second, and a change of font between them.
+    p.fine(&mut s, q(74, 0).w(e).w(g).hs(&[1, up]).b(&[1, 0, b'A', 255, 0, 0, 0, 1, 1, 3, b'A']));
+    let u = drawn(&mut s, &p, e, 40, 20);
+    let rows: Vec<&str> = u.lines().collect();
+    assert!(!u.contains('o') && rows.iter().all(|r| r[1..10] == r[13..22]) && rows.iter().zip(t.lines()).all(|(a, b)| a[1..10] == b[1..10].replace('o', ".")), "\n{u}");
+}
+#[test]
+fn colours() {
+    let mut s = server();
+    let p = P::new(&mut s);
+    let named = |s: &mut S, n: &str| { let r = p.ask(s, q(85, 0).w(0x11).h(n.len() as u16).h(0).b(n.as_bytes())); if r[0] == 0 { 0xE000_0000 | r[1] as u32 } else { u32at(&r, 8) } };
+    let some = [("red", 0xFF0000), ("Light Steel Blue", 0xB0C4DE), ("gray50", 0x7F7F7F), ("grey", 0xBEBEBE), ("SteelBlue4", 0x36648B), ("DarkSlateGray", 0x2F4F4F), ("#12f", 0x1020F0), ("#123456", 0x123456), ("#1234567890ab", 0x125690), ("nonsense", 0xE000_000F)];
+    for (n, v) in some { assert_eq!(named(&mut s, n), v, "{n}"); }
+    let r = p.ask(&mut s, q(84, 0).w(0x11).h(0xFFFF).h(0x8080).h(0x1234).h(0));
+    assert_eq!((u16at(&r, 8), u16at(&r, 10), u16at(&r, 12), u32at(&r, 16)), (0xFFFF, 0x8080, 0x1212, 0xFF8012));
+    let r = p.ask(&mut s, q(91, 0).w(0x11).ws(&[0xFF8012, 0]));
+    assert_eq!((u16at(&r, 8), u16at(&r, 32), u16at(&r, 34), u16at(&r, 36), u16at(&r, 40)), (2, 0xFFFF, 0x8080, 0x1212, 0));
+    // The usual list, where this computer has it. Shades may be off by one.
+    let list = std::fs::read_to_string("/etc/X11/rgb.txt").unwrap_or_default();
+    let wrong: Vec<String> = list.lines().filter_map(|l| { let mut w = l.split_whitespace(); let c: Vec<i32> = (0..3).filter_map(|_| w.next()?.parse().ok()).collect(); (c.len() == 3).then(|| (c, w.collect::<Vec<_>>().join(" "))) })
+        .filter(|(c, n)| { let v = named(&mut s, n); (0..3).any(|i| (c[i] - (v >> (16 - 8 * i) & 255) as i32).abs() > 1) || v >> 24 != 0 }).filter(|(_, n)| n != "DebianRed").map(|(c, n)| format!("{n} is {c:?}")).collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+// ---- compared with another X11 server ----
+use std::io::{Read, Write};
+/// Xvfb on a display of its own, or nothing where there is none.
+struct Other { c: std::process::Child, to: std::os::unix::net::UnixStream, base: u32, root: u32 }
+impl Other {
+    fn start() -> Option<Other> {
+        let made = std::process::Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+        let Ok(mut c) = made else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "Xvfb is missing"); println!("SKIPPED: Xvfb is missing"); return None };
+        let (mut n, mut b) = (String::new(), [0]);
+        while c.stdout.as_mut().unwrap().read(&mut b).unwrap() == 1 && b[0] != b'\n' { n.push(b[0] as char); }
+        let mut to = std::os::unix::net::UnixStream::connect(format!("/tmp/.X11-unix/X{n}")).unwrap();
+        to.write_all(&HELLO).unwrap();
+        let mut h = [0; 8];
+        to.read_exact(&mut h).unwrap();
+        let mut rest = vec![0; u16at(&h, 6) as usize * 4];
+        to.read_exact(&mut rest).unwrap();
+        assert_eq!(h[0], 1);
+        let (base, vendor) = (u32at(&rest, 4), (u16at(&rest, 16) as usize).next_multiple_of(4));
+        let root = u32at(&rest, 32 + vendor + rest[21] as usize * 8);
+        Some(Other { c, to, base, root })
+    }
+    fn answer(&mut self) -> Vec<u8> {
+        loop {
+            let mut h = vec![0; 32];
+            self.to.read_exact(&mut h).unwrap();
+            assert_ne!(h[0], 0, "Xvfb: error {} for request {}", h[1], h[10]);
+            if h[0] == 1 { let mut v = vec![0; u32at(&h, 4) as usize * 4]; self.to.read_exact(&mut v).unwrap(); h.extend(v); return h; }
+        }
+    }
+}
+impl Drop for Other { fn drop(&mut self) { let _ = self.c.kill(); let _ = self.c.wait(); } }
+const SIZE: usize = 64;
+/// Draws the same on both, on a picture of 64 by 64, and gives both. `f` gets the first number of the program's own: +1 is
+/// the picture, +2 the drawing context, +3 a tile, +4 a stipple.
+fn both(o: &mut Other, f: &dyn Fn(u32) -> Vec<Q>) -> [Vec<u32>; 2] {
+    let all = |b: u32| {
+        let tile: Vec<u32> = (0..35).map(|i| i * 0x070503 & 0xFF_FFFF).collect();
+        let mut v = vec![q(53, 24).w(b + 1).w(ROOT).hs(&[64, 64]), q(53, 24).w(b + 3).w(ROOT).hs(&[7, 5]), q(53, 1).w(b + 4).w(ROOT).hs(&[8, 3]), q(55, 0).w(b + 2).w(b + 1).w(1 << 16).w(0), q(55, 0).w(b + 5).w(b + 4).w(4).w(1),
+            q(70, 0).w(b + 1).w(b + 2).hs(&[0, 0, 64, 64]), q(72, 2).w(b + 3).w(b + 2).hs(&[7, 5, 0, 0]).b(&[0, 24, 0, 0]).ws(&tile), q(72, 2).w(b + 4).w(b + 5).hs(&[8, 3, 0, 0]).b(&[0, 1, 0, 0]).ws(&[0x35, 0xC2, 0x0F])];
+        v.extend(f(b));
+        v.push(q(73, 2).w(b + 1).hs(&[0, 0, 64, 64]).w(0xFF_FFFF));
+        v
+    };
+    let pixels = |r: &[u8]| r[32..].chunks(4).map(|b| u32at(b, 0) & 0xFF_FFFF).collect::<Vec<_>>();
+    let mut s = server();
+    let p = P::new(&mut s);
+    for q in all(p.base) { p.say(&mut s, q); }
+    let r = p.hear(&mut s);
+    assert!(r[0][0] == 1, "error {} for request {}", r[0][1], r[0][10]);
+    let own = pixels(&r[0]);
+    for q in all(o.base) { let mut b = q; if b.0.len() >= 12 && b.0[0] == 53 { b.0[8..12].copy_from_slice(&o.root.to_le_bytes()); } o.to.write_all(&b.done()).unwrap(); }
+    let r = o.answer();
+    for n in [1, 3, 4] { o.to.write_all(&q(54, 0).w(o.base + n).done()).unwrap(); }
+    for n in [2, 5] { o.to.write_all(&q(60, 0).w(o.base + n).done()).unwrap(); }
+    [own, pixels(&r)]
+}
+fn show(a: &[u32], b: &[u32]) -> String { (0..SIZE).map(|y| (0..SIZE).map(|x| { let i = y * SIZE + x; match (a[i] != 0, b[i] != 0) { _ if a[i] == b[i] => if a[i] == 0 { '.' } else { '#' }, (true, false) => 'A', (false, true) => 'X', _ => '?' } }).collect::<String>() + "\n").collect() }
+struct Dice(u64);
+impl Dice { fn n(&mut self, from: i32, to: i32) -> i32 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; from + (self.0 >> 33) as i32 % (to - from) } fn i(&mut self, a: i32, b: i32) -> i16 { self.n(a, b) as i16 } }
+#[test]
+fn core_drawing_agrees_with_xvfb() {
+    let Some(mut o) = Other::start() else { return };
+    // Rectangles, pictures and copies, in every way of putting pixels, with tiles, stipples and clipping: exactly the same.
+    let mut d = Dice(0x1234_5678_9ABC_DEF1);
+    for round in 0..60 {
+        let seed = d.n(1, 1 << 30) as u64 * 77 + 1;
+        let f = move |b: u32| {
+            let (mut d, mut v, pm, g) = (Dice(seed), vec![], b + 1, b + 2);
+            for _ in 0..12 {
+                v.push(q(56, 0).w(g).w(1 | 2 | 4 | 8 | 1 << 8 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 17 | 1 << 18).ws(&[d.n(0, 16) as u32, if d.n(0, 3) == 0 { d.n(0, 1 << 24) as u32 } else { !0 }, d.n(0, 1 << 24) as u32, d.n(0, 1 << 24) as u32, d.n(0, 4) as u32, b + 3, b + 4, d.n(-9, 9) as u32, d.n(-9, 9) as u32, d.n(-9, 9) as u32, d.n(-9, 9) as u32]));
+                match d.n(0, 3) { 0 => v.push(q(56, 0).w(g).w(1 << 19).w(0)), 1 => { let r: Vec<i16> = (0..3).flat_map(|i| [d.i(0, 40), i * 20 + d.i(0, 5), d.i(1, 50), d.i(1, 14)]).collect(); v.push(q(59, 0).w(g).hs(&[d.i(-9, 9), d.i(-9, 9)]).hs(&r)); } _ => {} }
+                let r = [d.i(-20, 60), d.i(-20, 60), d.i(1, 60), d.i(1, 60)];
+                v.push(match d.n(0, 6) {
+                    0 | 1 => q(70, 0).w(pm).w(g).hs(&r).hs(&[r[1], r[0], 9, 9]),
+                    2 => q(62, 0).w(pm).w(pm).w(g).hs(&[r[0].max(0), r[1].max(0), d.i(0, 40), d.i(0, 40)]).hs(&[r[2].min(64 - r[0].max(0)), r[3].min(64 - r[1].max(0))]),
+                    3 => q(72, 0).w(pm).w(g).hs(&[20, 4, r[0], r[1]]).b(&[3, 1, 0, 0]).ws(&[0x5A5A5A, 0x123456, 0xFFFF, 0xF0F0F0]),
+                    4 => q(63, 0).w(pm).w(pm).w(g).hs(&[0, 0, r[0], r[1], 30, 30]).w(1 << d.n(0, 24)),
+                    _ => q(64, 0).w(pm).w(g).hs(&[r[0], r[1], r[2], r[3], 5, 5]),
+                });
+            }
+            v
+        };
+        let [a, x] = both(&mut o, &f);
+        assert!(a == x, "round {round}\n{}", show(&a, &x));
+    }
+    // Lines, shapes and arcs may differ, but only along their edges.
+    let mut worst = BTreeMap::new();
+    for round in 0..600 {
+        let kind = ["thin lines", "wide lines", "polygons", "filled arcs", "arcs", "wide arcs", "dashes"][round % 7];
+        let c: Vec<i16> = (0..8).map(|_| d.i(4, 60)).collect();
+        let (wide, join, cap, rule, from, far) = (d.n(3, 12) as u32, d.n(0, 3) as u32, d.n(1, 4) as u32, d.n(0, 2) as u32, d.i(0, 360 * 64), d.i(-360 * 64, 360 * 64));
+        let f = |b: u32| {
+            let (pm, g) = (b + 1, b + 2);
+            let gc = |mask: u32, v: &[u32]| q(56, 0).w(g).w(4 | mask).w(0xFF_FFFF).ws(v);
+            let arc = [c[0].min(30), c[1].min(30), 1 + c[2] / 2, 1 + c[3] / 2, from, if round % 3 == 0 { 360 * 64 } else { far }];
+            match kind {
+                "thin lines" => vec![gc(0, &[]), q(65, 0).w(pm).w(g).hs(&c)],
+                "wide lines" => vec![gc(1 << 4 | 1 << 6 | 1 << 7, &[wide, cap, join]), q(65, 0).w(pm).w(g).hs(&c[..6])],
+                "polygons" => vec![gc(1 << 9, &[rule]), q(69, 0).w(pm).w(g).b(&[0; 4]).hs(&c)],
+                "filled arcs" => vec![gc(1 << 22, &[rule]), q(71, 0).w(pm).w(g).hs(&arc)],
+                "arcs" => vec![gc(0, &[]), q(68, 0).w(pm).w(g).hs(&arc)],
+                "wide arcs" => vec![gc(1 << 4, &[3]), q(68, 0).w(pm).w(g).hs(&arc)],
+                _ => vec![gc(1 << 5, &[1]), q(58, 0).w(g).h(2).h(2).b(&[5, 3]), q(65, 0).w(pm).w(g).hs(&c[..6])],
+            }
+        };
+        let [a, x] = both(&mut o, &f);
+        // Not on an edge: everything around it is the same as it is, in the other's picture.
+        let deep = (0..SIZE * SIZE).filter(|i| a[*i] != x[*i]).filter(|i| {
+            let (x0, y0) = (*i as i32 % 64, *i as i32 / 64);
+            (-1..=1).all(|dy| (-1..=1).all(|dx| { let (u, v) = (x0 + dx, y0 + dy); u < 0 || v < 0 || u > 63 || v > 63 || x[(v * 64 + u) as usize] == x[*i] }))
+        }).count();
+        let off = a.iter().zip(&x).filter(|(a, b)| a != b).count();
+        let w: &mut (usize, usize) = worst.entry(kind).or_default();
+        *w = ((*w).0.max(off), (*w).1.max(deep));
+        // A dash may end one pixel earlier, and wide arcs that are nearly flat are a little thinner or thicker.
+        let few = match kind { "dashes" => 2, "wide arcs" => 8, _ => 0 };
+        assert!(deep <= few && off <= 40, "{kind}, round {round}: {off} pixels differ, {deep} not at an edge. {c:?} width {wide} cap {cap} join {join} rule {rule} from {from} far {far}\n{}", show(&a, &x));
+    }
+    println!("most pixels that differ, and not at an edge: {worst:?}");
+}

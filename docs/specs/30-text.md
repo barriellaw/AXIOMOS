@@ -12,8 +12,9 @@ keyboards type.
 - **Nearly everything outside ASCII is drawn as `?`.** `Font::glyph` in `gfx.rs` knows codes 32
   to 126 and a few quotes and dashes, and uses index 31, the question mark, for the rest.
   `glyph` in `winrun/gui.rs` does the same. Seen on 2026-12-26: Notes showed the letter it
-  couldn't read as `?`, exactly like a real question mark. Accents, Greek, Cyrillic and box
-  lines in terminal programs all look like that.
+  couldn't read as `?`, exactly like a real question mark. Accents, Greek and Cyrillic look
+  like that everywhere. Box lines do in Notes and in Windows programs; in the terminal, `blocks` in
+  `term.rs` draws the common ones by rule.
 - **Adding a letter to `GLYPHS` does nothing.** `render` in `system/font/font.rs` loops over
   `32u8..127`, and the file it writes has 95 places and no list of which letter is where.
 - **Windows programs get one size.** `CreateFontW` keeps only whether the weight is 600 or
@@ -44,10 +45,18 @@ size from one small file. Shipping more bitmaps was turned down: four sizes of 7
 over 3 MB for each program that includes them, and 32 pixels would still be missing.
 
 **One drawing library, compiled into both sides** with `#[path]`, as `bootinfo.rs` is. It has
-no `std` and no kernel imports. The kernel keeps ready-made pictures of ASCII at its four
-sizes, so the terminal stays fast; everything else is drawn once and kept.
+no `std` and no kernel imports, and **works in whole numbers only**: the kernel has no floating point, and
+its target would do it in slow software. So `font.rs` turns curves and arcs into short lines on the
+computer that builds AXIOM, and drawing needs nothing harder than a whole-number square root.
 
-**Accented letters are put together**, not drawn one by one: `é` is `e` and a mark placed above.
+**ASCII at the four built-in sizes keeps its ready-made pictures**, so the terminal stays fast and
+nothing a person sees today moves. Everything else is drawn at first use and kept: one place for each letter
+and size, never thrown out. Letters AXIOM doesn't have share one box, so a program can't make the store
+grow past the number of letters in the file.
+
+**Letters with a mark are put together** by `font.rs`, not drawn one by one: `é` is `e` and a mark placed
+above. Only 1.3 units are free above a capital in the terminal, and a mark needs about 2.5, so the capital
+under a mark is drawn shorter.
 
 **TrueType is read in userland only.** A font file is a stranger's bytes; `docs/ROADMAP.md`
 decision 4 keeps such readers out of the kernel. The desktop and terminal use AXIOM's own.
@@ -56,14 +65,15 @@ decision 4 keeps such readers out of the kernel. The desktop and terminal use AX
 
 | File | Change |
 |---|---|
-| `system/font/draw.rs` | **new**. Reads the stroke file; draws a letter at a size. `no_std` with `alloc` |
+| `system/font/draw.rs` | **new**. Reads the stroke file; draws a letter, box lines and the box; how many cells a letter takes. `no_std` with `alloc` |
 | `system/font/font.rs` | `GLYPHS` grows; `MARKS`, `JOINED`; `write_all` also writes `strokes.bin` |
 | `system/font/truetype.rs` | **new**. `cmap`, `glyf`, `loca`, `hmtx`, `head`, `hhea`, `maxp`, `name` |
-| `system/kernel/src/gfx.rs` | `Font::glyph` looks in the ready-made pictures, then in a cache |
-| `system/kernel/src/term.rs` | Letters that take two cells; box lines drawn to the cell's edges |
-| `system/userland/src/text.rs` | **new**. Choosing a font, measuring, drawing, the cache; for `winrun` and the kit |
+| `system/kernel/src/gfx.rs` | `Font::glyph` looks in the ready-made pictures, then in what was drawn before |
+| `system/kernel/src/term.rs` | Letters that take two cells. `blocks` moves to `draw.rs` |
+| `system/kernel/src/tty.rs`, `system/userland/src/bin/shell.rs` | Erasing and the cursor count cells, not letters |
+| `system/userland/src/text.rs` | **new**. Stage 2: measuring, drawing and keeping letters at the built-in sizes, for `winrun`. Stages 3 and 4: choosing a font, sizes; for the kit too |
 | `system/userland/src/bin/winrun/gui.rs` | `Tool::Font` holds size, weight, slant, name; all text goes through `text.rs` |
-| `tests/font.rs` | **new**. Includes `draw.rs` and `truetype.rs` |
+| `tests/font.rs` | **new**. Includes `draw.rs`, `gfx.rs`, `term.rs` and later `truetype.rs` |
 
 `build.rs` lists `system/font` in its rerun lines already.
 
@@ -71,30 +81,37 @@ decision 4 keeps such readers out of the kernel. The desktop and terminal use AX
 
 ### `strokes.bin`
 
-`AXPEN001`; count `u32`; then for each letter, in order of its code: code `u32`, offset `u32`,
-length `u16`, advance `u16`. Then strokes: one byte for the kind and signed 16-bit numbers in
-hundredths of a unit. Kinds as in `GLYPHS`: M, L, Q, A, O, and J, "the strokes of another
-letter", with its code and a shift. J may not lead to another J. A reader finds a letter by
-halving, and treats anything out of place as "no such letter".
+All numbers little-endian. `AXPEN001`; count `u32`; then for each letter, in order of its code: code `u32`,
+offset of its first point from the file's start `u32`, number of points `u16`, advance `u16` (thousandths of a
+unit). Then the points, 5 bytes each: a byte, 0 to move the pen there and 1 to draw there, then across and down
+as `i16`, in thousandths of a unit. A letter with no points is blank. A reader finds a letter by halving, and
+treats anything out of place as "no such letter".
 
 `GLYPHS` stays text in the source; `font.rs` turns it into this.
 
 ### Drawing
 
-`fn draw(strokes, px: f32, weight: f32, slant: bool) -> Glyph { w, h, left, top, advance, dots }`
+```
+find(data, char) -> Option<Letter>       draw(&Letter, &Face) -> Glyph { advance, dots }
+missing(&Face) -> Glyph                  rule(char, w, h) -> Option<Glyph>
+cells(char) -> usize
+```
 
-- The same formula as `render` has now, so that at the four built-in sizes ASCII is
-  byte for byte what it is today. A test holds that still.
-- Slant leans by 0.2 of the height. Bold adds to the pen's width: `px * 0.045` more.
-- Pens are never thinner than 0.9 pixels.
+- `Face` holds the width and height of the picture, the scale, the pen's width, and whether all letters are
+  equally wide; lengths in 1/4096 pixel. The four built-in ones use the numbers `write_all` gives `render`.
+- ASCII still comes from `render` at the four built-in sizes; a test holds its bytes still. `draw` stays
+  within 3 of 255 of it, with the same advance.
+- Stage 3 adds the slant (0.2 of the height), bold (`px * 0.045` more pen) and any size to `Face`. Pens are
+  never thinner than 0.9 pixels.
 
-A letter that isn't there is an empty box, 0.6 of the size wide. Never `?`.
+A letter that isn't there is an empty box, 0.6 of the size wide. Never `?`. The same goes for bytes that
+aren't UTF-8.
 
 ### Which letters
 
 | Range | What |
 |---|---|
-| `U+00A0..U+017F` | Western, Central and Northern European. Includes spec 14's whole list |
+| `U+00A0..U+017F`, `U+0218..U+021B`, `U+1E9E` | Western, Central and Northern European, Romanian, the capital `ẞ`. Includes spec 14's whole list |
 | `U+0370..U+03FF` | Greek, without the old forms |
 | `U+0400..U+045F`, `U+0490`, `U+0491` | Cyrillic |
 | `U+2010..U+2044`, `U+20AC`, `U+2122` | Dashes, quotes, dots, euro, trade mark |
@@ -125,13 +142,14 @@ file. The build doesn't copy this computer's fonts: some may not be passed on.
 ### In the terminal
 
 `char` widths: 0 for joining marks (dropped), 2 for the wide East Asian ranges in Unicode's
-table, else 1. `Term` marks the second cell as taken. Programs that draw whole screens count the
+table, else 1. `Term` marks the second cell as taken; whatever changes one half clears the other. Programs that draw whole screens count the
 same way, so a different table would shift their text.
 
 ## Stages
 
-1. **`strokes.bin` and `draw.rs`; the box.** Nothing else changes on screen.
-2. **More letters**, European first, then box lines, Greek, Cyrillic.
+1. **`strokes.bin` and `draw.rs`; the box.** Nothing changes on screen yet: until stage 2 a box would only replace `?`.
+2. **More letters**, European first, then box lines, Greek, Cyrillic; shown by the kernel, the terminal and
+   Windows programs at the sizes there are now.
 3. **Sizes for Windows programs.**
 4. **Font files.**
 
@@ -143,18 +161,22 @@ same way, so a different table would shift their text.
 
 ## Tests
 
-- `tests/font.rs`: ASCII at the four sizes equals what `render` made before the change (keep a
-  checksum); every letter in the table has strokes that stay inside its cell; every letter in
-  spec 14's layouts is there; `truetype.rs` on cut and random files never panics.
+- `tests/font.rs`: the four ready-made files are what they were before the change (keep a checksum); `draw`
+  is within 3 of 255 of them; every letter in the table has strokes that stay inside its cell; every letter in
+  spec 14's layouts is there; no two letters of one alphabet look the same; cut and random files never panic,
+  neither `strokes.bin` nor, later, a TrueType file; two-cell letters in the kernel's own `term.rs`.
 - Look at a sheet of all letters at 16, 20 and 40 pixels once by eye: the test writes it to
   `target/letters.png`. Say in the commit that you did.
-- `the_desktop_can_be_used_with_a_mouse`: `printf` of a full block `█` and one pixel of it.
+- `letters_of_other_alphabets_are_shown` in `tests/axiom.rs`: the same line in Terminal, Notes and Files,
+  letter by letter against what `draw` makes on this computer. A Windows sample that only a test uses.
 - No new system calls, so no `attack` steps.
 
 ## Open questions
 
-- **How fast is drawing a letter with strokes?** Today it happens at build time. Default: keep
-  the last 2000 pictures; measure a screen full of new letters and aim for under 50 ms.
+- **How fast is drawing a letter with strokes?** Today it happens at build time. Default: measure a screen
+  full of new letters inside AXIOM and aim for under 50 ms.
+- **Old-style X11 text** (`xserver`'s one font, which says it holds ISO 8859-1) still shows `?` above ASCII.
+  Default: leave it; it goes into "Known gaps".
 - **Fonts from this computer for tests of `truetype.rs`.** Default: use one that is there, and
   print `SKIPPED` otherwise.
 

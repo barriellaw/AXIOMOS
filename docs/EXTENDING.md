@@ -29,8 +29,8 @@ that "almost runs" usually names what to add.
 
 ## One of AXIOM's own system calls
 
-1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00A` is the highest in use, but the ones
-   after it are promised to specs. A call that no spec names gets a new row there first.
+1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00A` and `0xA00F` are the last in use, but the ones
+   between and after them are promised to specs. A call that no spec names gets a new row there first.
    `system/kernel/src/sys.rs`: add the arm.
 2. `system/userland/src/lib.rs`: add the constant with the same number.
 3. `docs/ARCHITECTURE.md`: add a row to the table.
@@ -78,6 +78,15 @@ other library a number gets the stand-in that names it when it is called.
 
 Functions are looked up by name only, across all DLLs. Two DLLs exporting the same name with
 different behaviour would collide; none do so far.
+
+## An X11 request or extension
+
+1. `system/userland/src/bin/xserver/tree.rs`, `run`: an arm with the request's number. Keyboard, mouse and selections are in `input.rs`, shapes in
+   `draw.rs`. Read numbers with `R`, which fails instead of reading too far. Check whose a thing is with `mine`, `drawable` or `gc`.
+2. Memory a program can ask for goes through a `Meter`, and work that grows with its numbers through `costs`.
+3. An extension also needs its name and first number in request 98.
+4. `tests/xserver.rs`: what it answers, what it refuses, and `a_hostile_program_does_no_harm`, which must send it too. Write from the protocol's
+   documents, never from another server's code.
 
 ## A DOS or BIOS service
 

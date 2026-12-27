@@ -31,8 +31,9 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `hello-linux`, and `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
+| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` renders it to bitmaps |
@@ -47,6 +48,7 @@ Deeper reference, read when the task needs it:
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
+| `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
@@ -80,6 +82,7 @@ cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test saves           # only the save disk's format (no QEMU needed)
+cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
@@ -104,6 +107,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every address a program supplies goes through `mem::user`, `mem::user_mut`, `mem::get`,
   `mem::put` or `mem::cstr`. After anything that waits, check the buffer again with
   `mem::still`: another thread may have unmapped it.
+- Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
+- In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
+  Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why).
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
@@ -178,6 +184,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 - AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
   after `0xA00A`: those up to `0xA022` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
+- X11 request: `run` in `system/userland/src/bin/xserver/tree.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.
 - DOS or BIOS service: `dosrun/main.rs`. Processor instruction: `dosrun/cpu.rs`.
 - A message for a kind of file AXIOM can't run: `identify` in `system/kernel/src/exec.rs`.
@@ -207,7 +214,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-26
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, and 16-bit DOS `.com` and `.exe` programs.
+Windows console programs and small windowed ones, simple X11 programs, and 16-bit DOS `.com` and `.exe` programs.
 Files are worked on in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
-Linux programs with windows. One processor. `docs/STATUS.md` has the full list and the order
+GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

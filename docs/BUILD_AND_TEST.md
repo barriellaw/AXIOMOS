@@ -12,6 +12,7 @@
   the basics.
 - Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq`, `rg`, `gh` and `timeout` in
   `/usr/bin`, used by another.
+- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`) and `Xvfb`, used by the tests for Linux programs with windows.
 
 No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 
@@ -173,6 +174,13 @@ list of characters and line ends.
 
 Compiles `lock.rs` directly. 20,000 random locks by three owners do what they do to a plain list of bytes. Also limits, places that
 wrap around, and programs that wait for each other in a circle.
+
+### `tests/xserver.rs`
+
+Compiles the X11 server's core directly, without QEMU. Every kind of request, what is refused, limits on memory and work, and 150 programs that send
+nonsense. `core_drawing_agrees_with_xvfb` draws the same on Xvfb: pictures, rectangles and copies must be equal, and lines, shapes and arcs may
+differ along their edges. `real_programs_draw_their_windows` serves this computer's own programs. Both use a display number that is free, never
+the one in use here. `AXIOM_PICTURES=FOLDER` keeps the pictures.
 
 ### `tests/processor.rs`
 

@@ -28,7 +28,7 @@ from one.
 | No IPv6, and no network but QEMU's | `sock.rs` answers error 97 for family 10. `net/card.rs` knows one card. Spec 44 |
 | A program cannot watch a folder for changes | `sys::call` declines 253, 254, 294 (inotify). Stage 4 of spec 02 |
 | No pseudo-terminals | `fs::init` makes `null`, `zero`, `random`, `urandom`, `full`, `tty`, `console` and no `ptmx` |
-| Linux programs cannot open windows | Nothing answers at the other end of an X11 socket. `desktop::win_create` is reachable only through AXIOM's own calls |
+| Linux programs made with Qt or GTK cannot open windows. Simple X11 programs can | Futex operation 5 gets error 38, and the X11 server has no XInput 2 |
 | 32-bit programs are refused | `exec::identify` lines for ELF class 1 and PE machine `0x14C`. The descriptor table in `arch.rs` has no 32-bit code entry |
 | C++ exceptions through the runtime DLLs fail | `__CxxFrameHandler3` and `__CxxFrameHandler4` at `winrun/crt.rs` lines 420 and 421 |
 | No sound | No sound device code. `Beep` in `winrun/gui.rs` has nowhere to send a tone |
@@ -127,7 +127,7 @@ Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 re
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | Terminal programs inside windows, `script`, `tmux`, `ssh` |
 | 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
 | 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | **Built 2026-12-26** |
-| 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3 |
+| 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. Stages 1 and 2 built 2026-12-26 |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
 | 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6 |
@@ -223,8 +223,8 @@ It also needs 14, 20 and 35.
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 50, 51, 53, 61; 58, 59 for stage 4; 76 | medium | Classrooms, libraries, front desks |
 | 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 53 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
 
-Suggested order, if one agent works alone: 07 first, then 30, 19 and 27, and stage 1 of 37. 23 and stage 1
-of 28 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: stage 4 of 07 first, then 30, 19 and 27, and stage 1 of 37. 23, stage 1
+of 28 and stages 1 and 2 of 07 are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -246,7 +246,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 02 | Stage 4, watching folders | `fs.rs`, `sys.rs`, `task.rs` | 47 and 71 need it |
 | 04 | All stages | `fs.rs`, `sys.rs` |  |
 | 05 | Stage 4, reading files when opened | `desktop.rs`, `fs.rs`, `sys.rs` | Read 40 first: it replaces the save disk on real PCs |
-| 07 | Stages 1 to 4 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The owner's next item |
+| 07 | Stage 4, what Qt and GTK ask for | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stages 1 and 2 are built. Stage 3 waits for 13 |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
 | 09 | Stages 1 to 4 | none |  |
 | 10 | Stages 1 to 4 | `fs.rs`, `gui.rs`, `sys.rs` |  |

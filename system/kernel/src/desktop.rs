@@ -44,6 +44,8 @@ struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
     wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64,
     minute: u64, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>,
+    /// Which window each key that is down was pressed in.
+    held: Vec<(u8, u64)>,
 }
 static DESK: Global<Option<Desk>> = Global::new(None);
 fn desk() -> &'static mut Desk { DESK.get().as_mut().expect("desktop not started") }
@@ -70,7 +72,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new() });
+        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new() });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -637,6 +639,11 @@ impl Desk {
         if k.down && k.ctrl && k.alt && k.code == 0x14 { self.queue.push(Do::Terminal); return; }
         if k.down && self.menu.is_some() { self.menu = None; return; }
         let Some(id) = self.focused() else { return };
+        // The window a key was pressed in hears that it is let go, even if another is in front by then. Otherwise it goes on as if
+        // Alt were down after Alt+Tab.
+        let was = self.held.iter().position(|h| h.0 == k.code).map(|i| self.held.swap_remove(i).1);
+        if k.down { self.held.push((k.code, id)); }
+        let id = was.filter(|was| !k.down && self.wins.iter().any(|w| w.id == *was)).unwrap_or(id);
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
             if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }

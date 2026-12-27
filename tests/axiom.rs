@@ -586,15 +586,22 @@ fn attack() {
                 for s in p { while call!(1, s, m.as_ptr(), m.len()) > 0 {} if std::io::Error::last_os_error().raw_os_error() == Some(105) { short = 1; } }
                 if short == 1 { break; }
             }
-            call!(1, go.1, [short].as_ptr(), 1);
+            // One more megabyte, so that it's never chance whether a single byte still has room.
+            if short == 1 {
+                let more = call!(9, 0, 1 << 20, 3, 0x22, -1i64, 0);
+                for o in (0..1 << 20).step_by(4096) { unsafe { *((more + o) as *mut u8) = 1; } }
+            }
+            // Shutting the way says that memory is short, because that takes none. A byte can be refused, and the parent would wait for ever.
+            if short == 1 || call!(1, go.1, [short].as_ptr(), 1) != 1 { call!(48, go.1, 1); }
             call!(0, wait.0, [0u8].as_mut_ptr(), 1);
             call!(60, 0);
         }
+        assert!(p > 0, "no room for another program: {}", std::io::Error::last_os_error());
         let mut short = [0u8];
-        assert_eq!(call!(0, go.0, short.as_mut_ptr(), 1), 1);
+        let heard = call!(0, go.0, short.as_mut_ptr(), 1);
         full += 1;
-        assert!(short[0] < 2, "a socket was refused for another reason");
-        if short[0] == 1 { refused = true; break; }
+        if heard == 0 { refused = true; break; }
+        assert_eq!((heard, short[0]), (1, 0), "a socket was refused for another reason");
     }
     assert!(refused, "{full}");
     // Told to go on by shutting the way, which takes no memory. Bytes sent now can be refused, and the others would wait for ever.

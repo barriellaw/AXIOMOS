@@ -198,8 +198,8 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
 3. **Selections and the clipboard** joined to spec 13's `CLIP_SET` and `CLIP_GET` when that
    is built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
    kinds of program.
-4. **What toolkits ask for.** Built. One program of each kind was run, what stopped it was built, and that until it could be *used*: a sum, a word
-   given back, by keyboard and by mouse. These ran on 2026-12-26:
+4. **What toolkits ask for.** Built. One program of each kind was run, what stopped it was built, and that until it could be *used*: a sum typed in and
+   a number clicked, a word given back after Enter and after a click. These ran on 2026-12-26:
 
    | Kind | Program | What stopped it | What was built |
    |---|---|---|---|

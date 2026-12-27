@@ -1128,7 +1128,7 @@ fn a_calculator(d: &mut Desk) -> (usize, usize) {
         d.r.wait("kcalc's window");
     }
 }
-/// A calculator made with Qt: sums by keyboard and by mouse. What it shows is compared with what it shows for a number typed in.
+/// A calculator made with Qt: a sum by keyboard, and a number by mouse. What it shows is compared with what it shows for a number typed in.
 #[test]
 fn a_qt_program_adds_two_numbers() {
     if !ready() { return; }

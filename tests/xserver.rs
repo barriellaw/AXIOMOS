@@ -981,6 +981,34 @@ fn where_the_pointer_is_in_anothers_window_is_not_told() {
         assert_eq!(device(&mut s), (0, last.0, last.1));
     }
 }
+/// Whoever is entered hears where the pointer is now, not where it was when last seen there.
+#[test]
+fn an_entered_window_hears_the_new_place() {
+    for new in [false, true] {
+        let mut s = server();
+        let (mut o, mut p) = (P::new(&mut s), P::new(&mut s));
+        shown(&mut s, &mut o, 0);
+        let w = shown(&mut s, &mut p, CROSSINGS);
+        if new { p.fine(&mut s, choose(w, 2, 0b110000000)); }
+        happens(&mut s, 2, 2, &[7, 8, 0]);
+        happens(&mut s, 1, 2, &[31, 42, 0]);
+        p.hear(&mut s);
+        happens(&mut s, 2, 2, &[50, 60, 0]);
+        let r = p.ask(&mut s, q(38, 0).w(ROOT));
+        let now = (i16at(&r, 16) as i32, i16at(&r, 18) as i32);
+        assert_eq!((i16at(&r, 20), i16at(&r, 22)), (now.0 as i16, now.1 as i16));
+        // Asking took the event away, so it happens once more.
+        happens(&mut s, 1, 2, &[31, 42, 0]);
+        happens(&mut s, 2, 2, &[7, 8, 0]);
+        happens(&mut s, 1, 2, &[31, 42, 0]);
+        p.hear(&mut s);
+        happens(&mut s, 2, 2, &[50, 60, 0]);
+        let e = p.hear(&mut s);
+        let e = e.iter().find(|e| if new { e[0] == 35 && e[8] == 7 } else { e[0] == 7 }).expect("it is told");
+        let at = if new { [32, 36, 40, 44].map(|i| u32at(e, i) as i32 >> 16) } else { [20, 22, 24, 26].map(|i| i16at(e, i) as i32) };
+        assert_eq!(at, [now.0, now.1, 50, 60], "{new}");
+    }
+}
 /// What a window keeps from those around it, it keeps from them in both ways.
 #[test]
 fn a_window_keeps_clicks_from_xinput_too() {

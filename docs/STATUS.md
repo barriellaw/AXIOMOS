@@ -86,12 +86,13 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 
 - On every test run, this computer's own `xeyes`, `xclock` and `xlogo` open on the desktop, draw, and end when they are closed. The pupils of `xeyes` follow
   the mouse. Also AXIOM's own `hello-x`.
-- On every test run, three programs made with the usual toolkits are used, not only opened. `kcalc` (Qt 5) adds two numbers, by keyboard and by mouse.
+- On every test run, three programs made with the usual toolkits are used, not only opened. `kcalc` (Qt 5) adds two numbers typed on the keyboard, and shows the number clicked on its buttons.
   `zenity --entry` (GTK 4) and `yad --entry` (GTK 3) give back the word typed into them, after Enter and after a click on OK. `kcalc` is also ended from outside
   with its menu open, and `zenity` behind it goes on.
 - Ran by hand: `xev`, `xmessage` (two programs at once), and `ffplay` (SDL), which played its test picture.
 - No other program made with Qt or GTK has been tried. With `kcalc` open, 38 MB less memory is free, and with `zenity` beside it another 26 MB. `kcalc` shows
   itself in less than a second.
+- They get error 38 for `rseq` (334) and `clone3` (435), as every program made with this computer's C library does, and go on.
 - Those programs say on their error output what they miss and go on: XKEYBOARD, RANDR, OpenGL, D-Bus, icons (`yad`). One font, DejaVu Sans, so no letters that
   it lacks, such as Chinese. A GTK 3 program started with an emptied environment crashes at the first key (spec 07, stage 4).
 - A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
@@ -181,9 +182,10 @@ packages, Windows scripts.
   processor time. The task number, 8212 of about 8,256, puts it in a child process of the last part, which checks that
   all memory comes back. A child that fails there never ends, hence the wait. Error 105 (little memory) or 24 (too many
   open files) would fit; the number wasn't kept. The test prints it now.
-- Seen once on 2026-12-26, in a run of all tests: `a_program_is_asked_to_close` failed because its first program was never asked. The save disk shows
-  that no file was lost (2 saves, 3 in a good run). It looks the same when Terminal doesn't open or Alt+F4 doesn't arrive, so a click or a key was
-  probably missed. 372 more runs of it, also with far too few processors, didn't show it again. The cause isn't known.
+- Two tests of the desktop failed once each on 2026-12-26. `a_program_is_asked_to_close`, in a run of all tests: its first program was never asked. No
+  file was lost (2 saves on the disk, 3 in a good run). `the_desktop_can_be_used_with_a_mouse`, with 24 more virtual computers running beside all
+  tests: AXIOM didn't turn off from the menu. A click in the menu that was missed would explain both. That isn't proven: 372 more runs of the first,
+  also with far too few processors, didn't show it again.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all

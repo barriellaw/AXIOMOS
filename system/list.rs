@@ -13,7 +13,7 @@ pub const LONGEST: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct File<'a> { pub path: &'a str, /** Counted from the start of the volume. 0 for an empty file. */ pub sector: u64, pub len: u64 }
 
-fn crc(b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| c >> 1 ^ (c & 1) * 0xEDB8_8320)) }
+pub fn crc(b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| c >> 1 ^ (c & 1) * 0xEDB8_8320)) }
 fn number(b: &[u8]) -> u64 { b.iter().rev().fold(0, |n, b| n << 8 | *b as u64) }
 
 /// How long the list of files with these paths is.

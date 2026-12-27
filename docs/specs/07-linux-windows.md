@@ -13,8 +13,9 @@ Where this list and the rest of this page disagree, this list is right.
    logged once, and those that want an answer get a true or an empty one. Error 17 is only for numbers that aren't core requests.
 2. **Memory and work have limits,** because one picture of the largest size would take all of AXIOM's memory. A program may hold 64 MB of
    pictures (all together 256), 4 MB of properties (64), 256 KB of names, and 16 MB that it hasn't read. A request that would draw far too
-   much ends its program, and long work lets other programs have their turn. In the worst cases tried, others wait about two thirds of a
-   second.
+   much ends its program, and long work lets other programs have their turn. In the worst cases tried on
+   the computer AXIOM is built on, others wait about two thirds of a second for each connection that does this. A program with many connections can
+   still hold up all X11 windows.
 3. **`hello-x` isn't in `/programs`,** where it would be a line in the menu. Tests get it from `axiom_host::HELLO_X`.
 4. **A program that hangs can be closed.** If it was asked to close and says nothing for 5 seconds, closing its window again ends it.
 5. **Places on the screen are made up,** as the desktop doesn't say where a window is. They fit together, so menus open where they belong.

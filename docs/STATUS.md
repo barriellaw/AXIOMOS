@@ -91,7 +91,9 @@ AXIOM), on a host with KVM. GitHub's runner passed the 62 there were before spec
 - A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
 - Limits: a person can't resize a window (spec 29). `xeyes` sees the mouse only over its own window. The mouse pointer never changes shape (spec 72).
   Copying works between X11 programs only (spec 13). One font. A program started from Programs also gets a terminal. One program can take all 64
-  connections, and then no other X11 program starts until it ends. If the server itself ended, X11 windows would come back only after a restart. A button
+  connections: then no other X11 program starts until it ends, and it can hold up all X11 windows, too. If the desktop then says that a window isn't
+  answering, closing it anyway ends the server and every X11 program. `/axiom/xserver &` in the terminal, or a restart, brings the server back. A menu that
+  the desktop moves to keep it on the screen can take a press, drag and release for the wrong line. A button
   under the pointer may stay lit when the pointer goes to the desktop. Programs that look closely find no window manager.
 
 **Windows, 64-bit**

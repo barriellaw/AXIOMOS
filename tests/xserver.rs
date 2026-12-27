@@ -955,6 +955,59 @@ fn xinput_keeps_to_a_programs_own_windows() {
     let state = |s: &mut S, p: &P| { let (a, b) = (p.ask(s, q(XI, 40).w(ROOT).h(2).h(0)), p.ask(s, q(38, 0).w(ROOT))); (u32at(&a, 56), u32at(&a, 48), u16at(&b, 24)) };
     assert_eq!((state(&mut s, &o), state(&mut s, &p)), ((2, 1, 0x101), (0, 0, 0)));
 }
+/// The pointer is over another program's window. The one with the keyboard knows where it was over its own, and no more.
+#[test]
+fn where_the_pointer_is_in_anothers_window_is_not_told() {
+    for new in [false, true] {
+        let mut s = server();
+        let (mut o, mut p) = (P::new(&mut s), P::new(&mut s));
+        shown(&mut s, &mut o, 0);
+        let w = shown(&mut s, &mut p, KEYS | CROSSINGS | FOCUS);
+        if new { p.fine(&mut s, choose(w, 0, 0b11110001100)); }
+        happens(&mut s, 2, 2, &[7, 8, 0]);
+        let r = p.ask(&mut s, q(38, 0).w(ROOT));
+        let last = (i16at(&r, 16) as i32, i16at(&r, 18) as i32);
+        p.hear(&mut s);
+        happens(&mut s, 1, 2, &[31, 42, 0]);
+        // A key, a button held over there, and the keyboard going to nobody.
+        happens(&mut s, 2, 1, &[30, 97, 0]);
+        let device = |s: &mut S| { let r = p.ask(s, q(XI, 48).h(2).h(0)); (u32at(&r, 68), u32at(&r, 120) as i32, u32at(&r, 164) as i32) };
+        p.say(&mut s, q(42, 0).w(0).w(0));
+        let e = p.hear(&mut s);
+        let place = |e: &Vec<u8>| if e[0] == 35 { (u32at(e, 32) as i32 >> 16, u32at(e, 36) as i32 >> 16) } else { (i16at(e, 20) as i32, i16at(e, 22) as i32) };
+        assert_eq!(e.iter().filter(|e| new || e[0] != 10).map(|e| place(e)).collect::<Vec<_>>(), vec![last; if new { 3 } else { 2 }], "{new}");
+        assert_eq!(device(&mut s), (0, last.0, last.1));
+        happens(&mut s, 1, 3, &[31, 42, 1, 0]);
+        assert_eq!(device(&mut s), (0, last.0, last.1));
+    }
+}
+/// What a window keeps from those around it, it keeps from them in both ways.
+#[test]
+fn a_window_keeps_clicks_from_xinput_too() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, 0);
+    let kid = p.window(&mut s, w, [10, 10, 30, 30], 1 << 12, &[CLICKS]);
+    p.map(&mut s, kid);
+    p.fine(&mut s, choose(w, 2, 0b110000));
+    let mut click = |x: u32| { p.hear(&mut s); happens(&mut s, 1, 3, &[x, 20, 1, 0]); happens(&mut s, 1, 4, &[x, 20, 1]); p.hear(&mut s).len() };
+    assert_eq!((click(20), click(60)), (0, 2));
+}
+/// Four thousand windows, each in the one before, that all want to hear of the keyboard. Telling them isn't much more work in the new way.
+#[test]
+fn the_keyboard_goes_deep_in_one_walk() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let top = shown(&mut s, &mut p, FOCUS);
+    let (mut at, mut all) = (top, vec![top]);
+    for _ in 0..4000 { let id = p.id(); p.say(&mut s, q(1, 0).w(id).w(at).hs(&[0, 0, 50, 50]).h(0).h(1).w(0).w(EVENTS).w(FOCUS)); p.map(&mut s, id); at = id; all.push(id); s.output(p.who).clear(); while s.busy(p.who).0 { s.feed(p.who, &[]); } }
+    let best = |s: &mut S| (0..7).map(|_| { let t = std::time::Instant::now(); for w in [at, top] { p.say(s, q(42, 2).w(w).w(0)); } let t = t.elapsed(); assert!(p.hear(s).len() > 7000); t }).min().unwrap();
+    let old = best(&mut s);
+    for w in all { p.fine(&mut s, choose(w, 3, 0b11 << 9)); }
+    let new = best(&mut s);
+    println!("{old:?} in the old way, {new:?} in the new");
+    assert!(new < old * 30, "{old:?} in the old way, {new:?} in the new");
+}
 #[test]
 fn xinput_has_limits() {
     let mut s = server();

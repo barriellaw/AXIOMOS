@@ -140,7 +140,7 @@ impl<D: Desktop> Server<D> {
         // Each program knows only of keys that were pressed for it.
         if let Some(b) = self.client(who).and_then(|c| c.down.get_mut(k as usize / 8)) { if down { *b |= 1 << (k % 8); } else { *b &= !(1 << (k % 8)); } }
         self.input.mods = new;
-        let (kind, bit, pos) = (if down { 2 } else { 3 }, if down { 1 } else { 2 }, self.input.at);
+        let (kind, bit, pos) = (if down { 2 } else { 3 }, if down { 1 } else { 2 }, self.known_at(who));
         let focus = if self.input.focus != 0 && self.owner(self.input.focus) == who { self.input.focus } else { 0 };
         // Keys go to the window the pointer is in, if that is inside the one with the keyboard.
         let from = if focus != 0 && self.within(self.input.over, focus) { self.input.over } else { focus };
@@ -170,12 +170,27 @@ impl<D: Desktop> Server<D> {
     fn focus_to(&mut self, to: u32, back: u8) {
         let from = std::mem::replace(&mut self.input.focus, to);
         (self.input.back, self.input.focus_time) = (back, self.now);
-        for (enters, id, how) in self.crossing(from, to) {
+        let list = self.crossing(from, to);
+        let places = if list.is_empty() { HashMap::new() } else { self.places([from, to]) };
+        for (enters, id, how) in list {
             let (who, kind, now) = (self.owner(id), if enters { 9 } else { 10 }, self.now);
-            if self.chosen(who, id, xi::KEYBOARD) >> kind & 1 == 1 { let (at, o) = (self.client(who).map_or((0, 0), |c| c.pointer), self.on_screen(id)); let _ = self.answer(who, xi::comes(kind, 0, how, now, id, at, o, enters, 0)); }
+            if self.chosen(who, id, xi::KEYBOARD) >> kind & 1 == 1 { let (at, o) = (self.known_at(who), places.get(&id).copied().unwrap_or_default().0); let _ = self.answer(who, xi::comes(kind, 0, how, now, id, at, o, enters, 0)); }
             else if self.mask(who, id) & FOCUS != 0 { self.tell(who, event(kind, how, W::default().w(id).u8(0))); }
         }
     }
+    /// Where two windows and all around them begin on the screen, and whether the keyboard is in them or around them. One walk for each.
+    fn places(&self, ends: [u32; 2]) -> HashMap<u32, ((i32, i32), bool)> {
+        let mut places = HashMap::new();
+        for id in ends {
+            let (mut line, mut id) = (vec![], id);
+            while id > ROOT && let Some(w) = self.window(id) { line.push((id, w.x + w.border, w.y + w.border)); id = w.parent; }
+            let (mut o, mut focus) = ((0, 0), false);
+            for (id, x, y) in line.into_iter().rev() { o = (o.0 + x, o.1 + y); focus |= id == self.input.focus; places.insert(id, (o, focus)); }
+        }
+        places
+    }
+    /// Where the pointer was when a program last heard of it.
+    fn known_at(&mut self, who: u32) -> (i32, i32) { self.client(who).map_or((0, 0), |c| c.pointer) }
     /// Which windows are left and entered on the way from one to another, and how: 0 upwards, 1 on the way, 2 downwards, 3 and 4 the same between branches.
     fn crossing(&self, from: u32, to: u32) -> Vec<(bool, u32, u8)> {
         if from == to { return vec![]; }
@@ -228,23 +243,18 @@ impl<D: Desktop> Server<D> {
         self.crossed(from, to, mode);
     }
     fn crossed(&mut self, from: u32, to: u32, mode: u8) {
-        let (at, state, now) = (self.input.at, self.state(), self.now);
+        let (state, now) = (self.state(), self.now);
         let list = self.crossing(from, to);
         if list.is_empty() { return; }
-        // Where each of them is, and whether the keyboard is in it or around it, from the outermost inwards.
-        let mut places = HashMap::new();
-        for id in [from, to] {
-            let (mut line, mut id) = (vec![], id);
-            while id > ROOT && let Some(w) = self.window(id) { line.push((id, w.x + w.border, w.y + w.border)); id = w.parent; }
-            let (mut o, mut focus) = ((0, 0), false);
-            for (id, x, y) in line.into_iter().rev() { o = (o.0 + x, o.1 + y); focus |= id == self.input.focus; places.insert(id, (o, focus)); }
-        }
+        let places = self.places([from, to]);
         for (enters, id, how) in list {
             let who = self.owner(id);
             let g = self.client(who).and_then(|c| c.grab.clone());
             let (kind, bit) = if enters { (7, 1 << 4) } else { (8, 1 << 5) };
             let wants = match g { Some(g) if mode == 0 && !g.shared => if g.window == id { g.wants } else { continue }, _ => self.wants(who, id, kind) };
             if !wants.has(bit, kind) { continue; }
+            // It may be in another program's window by now, and where in that is not for this one to know.
+            let at = self.known_at(who);
             let (o, focus) = places.get(&id).copied().unwrap_or_default();
             if wants.xi { let _ = self.answer(who, xi::comes(kind, mode, how, now, id, at, o, focus, state)); continue; }
             self.tell(who, event(kind, how, W::default().w(now).w(ROOT).w(id).w(0).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(mode).u8(2 | focus as u8)));
@@ -290,14 +300,12 @@ impl<D: Desktop> Server<D> {
     /// Tells the first window that wants to know, from `source` outwards to `last`. Gives that window and what it listens for.
     #[allow(clippy::too_many_arguments)]
     fn spread(&mut self, who: u32, source: u32, last: u32, bits: u32, kind: u8, n: u8, at: (i32, i32), state: u16) -> Option<(u32, Wants)> {
-        let (mut id, mut stopped) = (source, false);
+        let mut id = source;
         loop {
             let wants = self.wants(who, id, kind);
-            if wants.has(bits, kind) && (wants.xi || !stopped) { self.report(who, wants, kind, n, id, source, at, state); return Some((id, wants)); }
+            if wants.has(bits, kind) { self.report(who, wants, kind, n, id, source, at, state); return Some((id, wants)); }
             let w = self.window(id)?;
-            // What a window keeps from those around it is only the protocol's own events.
-            stopped |= w.stops & bits != 0;
-            if id == last || id == ROOT { return None; }
+            if id == last || id == ROOT || w.stops & bits != 0 { return None; }
             id = w.parent;
         }
     }

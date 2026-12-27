@@ -100,7 +100,7 @@ cd site && bun run test           # only the website
 ```
 
 Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-system-x86_64`,
-OVMF firmware. BusyBox, bash and perl are used when this computer has them.
+OVMF firmware. BusyBox, bash, perl and `sfdisk` are used when this computer has them.
 
 The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
 machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail.

@@ -263,8 +263,7 @@ In order of worth: 90 and 88 first, being small, needed by all, and useful outsi
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
 Suggested order, if one agent works alone: stage 2 of 37. 23, 27, stage 1
-of 37, stage 1
-of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+of 37, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 

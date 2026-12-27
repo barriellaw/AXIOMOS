@@ -8,6 +8,7 @@
 
 - `tests/iso.rs` changes the arguments of the virtual computer itself; `src/lib.rs` still makes every `.iso` a CD.
 - The unit test of the table is in `src/iso.rs`, not in a file of its own.
+- `src/image.rs` changed too: the volume's table of clusters was one sector short at some sizes.
 
 ## Why
 
@@ -141,7 +142,7 @@ crashing was turned down: it could damage the files.
 
 ## Done when
 
-- The ISO copied to a stick starts the reference PC to the desktop 20 times out of 20.
+- The ISO written to a stick block for block starts the reference PC to the desktop 20 times out of 20.
 - Turning off turns it off, and restarting restarts it.
 - After a crash made on purpose, the next start shows its reason.
 

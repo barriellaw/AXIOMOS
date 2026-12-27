@@ -7,6 +7,7 @@
 - `qemu-system-x86_64`.
 - OVMF firmware. `src/lib.rs` (`firmware`) looks in six usual places, including
   `/usr/share/ovmf/OVMF.fd` and `/usr/share/OVMF/OVMF.fd`.
+- Optional: `sfdisk` (package `fdisk`), a second opinion on the ISO's partition table.
 - Optional: BusyBox at `/usr/bin/busybox` or `/bin/busybox`. `build.rs` copies it onto the
   disk and links every command it offers into `/bin`. Without it, AXIOM's own shell covers
   the basics.

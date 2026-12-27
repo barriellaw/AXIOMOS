@@ -3,7 +3,7 @@
 //! The disc (ISO 9660) holds two files anyone can see, `BUILD.TXT` and `AXIOM.IMG`. The second is
 //! the FAT32 volume of the start-up disk, and the disc's start-up list (El Torito) points at it.
 //!
-//! Copied to a USB stick the same file has to start too, and a stick is read as a disk. So the first
+//! Written to a USB stick block for block, the same file has to start too, and a stick is read as a disk. So the first
 //! 32 KB, which a CD leaves unused, hold a partition table (GPT) that points at the same volume, and
 //! a second copy of it ends the file.
 use crate::image::{self, list::crc};
@@ -46,7 +46,7 @@ fn id(volume: &[u8], which: u8) -> [u8; 16] {
         h.write(volume);
         half.copy_from_slice(&h.finish().to_le_bytes());
     }
-    // It says of itself that it was made from a name (version 8).
+    // Version 8, a UUID made in one's own way.
     b[7] = b[7] & 0x0F | 0x80;
     b[8] = b[8] & 0x3F | 0x80;
     b
@@ -118,7 +118,8 @@ pub fn build(files: &image::Files, about: &str) -> io::Result<Vec<u8>> {
     put(CATALOG, 0, &check);
     put(CATALOG, 32, &[0x88]);
     // The volume's length stays 0. The field is too small for it, and UEFI takes 0 to mean
-    // "up to the end of the disc", which is why the volume comes last.
+    // "up to the end of the disc", which is why only the table's second copy follows the volume: the
+    // volume says its own size, so what comes after it isn't taken for part of it.
     put(CATALOG, 40, &(boot as u32).to_le_bytes());
     put(boot, 0, volume);
     // "Hidden sectors", in the boot sector and its spare: a CD has no use for it, a stick's partition begins here.

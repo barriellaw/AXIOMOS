@@ -73,7 +73,7 @@ fn sfdisk_accepts_the_partition_table() {
     let iso = temp("sfdisk.iso");
     axiom_host::make_iso(&iso, &[], "For sfdisk.\n").unwrap();
     let ask = |what: &str| {
-        let o = Command::new(sfdisk).arg(what).arg(&iso).output().unwrap();
+        let o = Command::new(sfdisk).arg(what).arg(&iso).env("LC_ALL", "C").output().unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "{what}: {said}");
         said

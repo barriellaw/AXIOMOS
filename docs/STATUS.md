@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 218 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 222 passed, 6 ignored (four run inside AXIOM: `attack`, `ask`, `traced` and `holds_on`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 22 on 2026-12-26 (`a367d75`, with KVM). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -166,7 +166,6 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
 
 - The ISO, plugged in as a USB stick, starts, runs programs and keeps files on a second disk, also on a stick larger than the file. Never tried: a
   real stick or PC. Nothing from the stick itself is kept, and AXIOM reads all of it at the start.
-- The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). The firmware tried doesn't mind.
 
 **From an ISO file**
 
@@ -175,7 +174,7 @@ hand), on a host with KVM. GitHub's runner passed the 62 there were before spec 
   Windows line ends and an empty one came back with the same checksum. Files that aren't UTF-8 or are over 4 MB can be read.
 - Alt+F4 and the close button let a program decide. One that doesn't read that within 5 seconds can be ended.
 - AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
-  and keeps files on a save disk. Never tried: a USB stick, a real computer, another virtual computer.
+  and keeps files on a save disk. Never tried: a real computer, another virtual computer.
 
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
@@ -183,6 +182,10 @@ packages, Windows scripts.
 
 ## Known gaps
 
+- The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware
+  may. Check before spec 37's stage 4.
+- On a busy computer the tests that wait for a window (and `nobody_waits_long_for_another`) can time out. Seen on 2026-12-27 with a load
+  of 10 and more, on `dev` and on the branch of spec 37, stage 1; run alone, the ones tried passed.
 - New, changed and saved files are held in memory, and saved files are read whole at every start. Spec 05, stage 4.
 - Started from an ISO file, or from any disk that isn't virtio, AXIOM still reads everything at the start, and all of it has to fit in memory. The
   kernel has no driver for other disks yet: specs 38 and 39.
@@ -260,7 +263,7 @@ packages, Windows scripts.
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
 - The clock shows UTC.
-- Only QEMU has been tried. A real PC would need drivers for its disk and USB. The ISO has a partition table that a PC's
+- Only QEMU has been tried. A real PC would need drivers for its disk and USB. None exists. The ISO has a partition table that a PC's
   firmware can find on a stick; no PC has tried it. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC
   family first. Specs 37 to 45.
 - The kernel's address checks were hardened after one security review and are tested by

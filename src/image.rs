@@ -98,7 +98,8 @@ fn lay_out(files: &Files, room: Option<&[u8]>) -> io::Result<Vec<u8>> {
     let first = f.dir(&root, "", None);
     // FAT32 needs at least 65525 clusters to be recognised as such.
     let clusters = (f.fat.len() + 1000).max(66_000);
-    let fat_sectors = (clusters * 4).div_ceil(SECTOR);
+    // Two entries come before the first cluster's.
+    let fat_sectors = ((clusters + 2) * 4).div_ceil(SECTOR);
     let sectors = RESERVED + fat_sectors * 2 + clusters * per;
     let mut serial = 0xA210_2026u32;
     if let Some(r) = room {
@@ -296,5 +297,16 @@ mod tests {
         add_libraries(&mut files);
         assert_eq!(files.len(), 1);
         fs::remove_dir_all(d).unwrap();
+    }
+    /// The table of clusters has two entries before the first cluster's own.
+    #[test]
+    fn the_table_has_an_entry_for_every_cluster() {
+        for n in 70_035..=70_038 {
+            let d = build_plain(&Files::from([("/a".to_string(), vec![0; n * SECTOR])])).unwrap();
+            let number = |o: usize| u32::from_le_bytes(d[START * SECTOR + o..][..4].try_into().unwrap()) as usize;
+            let (all, table) = (number(32), number(36));
+            let clusters = all - RESERVED - 2 * table;
+            assert!(table * SECTOR / 4 >= clusters + 2, "{clusters} clusters, {} entries", table * SECTOR / 4);
+        }
     }
 }

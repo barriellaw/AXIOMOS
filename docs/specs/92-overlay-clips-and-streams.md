@@ -1,8 +1,8 @@
 # 92. Numbers, clips, streams and talking while playing
 
 **Status:** Not built.
-**Needs first:** 66 (stage 1), 87; 45, 46, 51 for stage 3 on; 85 for stage 5.
-**Needed by:** none.
+**Needs first:** 66 (stage 1), 87 (stage 1); 43 for heat and battery; 45, 46, 51, 84 (stage 2) and 87 (stage 3) for stage 2 on; 85 for stage 5.
+**Needed by:** 96.
 
 ## Why
 
@@ -41,7 +41,7 @@ one that can say no.
 | `system/kernel/src/drm/intel/film.rs` | **new**, stage 5. The chip's part that makes films |
 | `system/userland/src/bin/clips.rs` | **new**. `/axiom/clips`: the last moments, and the page with them |
 | `system/userland/src/bin/xserver/` | The Composite extension, for the windows that were allowed |
-| `system/userland/src/bin/portal.rs` | **new**. "Screen cast" on D-Bus, for OBS and browsers |
+| `system/userland/src/bin/portal.rs` | **new**, unless 51's stage 4 has made it. "Screen cast" and one key, on D-Bus, for OBS and browsers |
 | `apps/obs/recipe.toml`, `apps/discord/recipe.toml` | **new** |
 
 ## Contracts
@@ -58,24 +58,29 @@ one that can say no.
 - **Off until somebody switches it on,** for each game or for all. Then the last 30 seconds (up to 5 minutes) are kept in memory only, at most 512 MB, and thrown away
   when the game ends.
 - The Windows key with Alt and G, or the sign button's page: `Kept the last 30 seconds.` The file: `~/Videos/<game> <date> <time>.mkv`, H.264 or AV1 and Opus.
-- A second key press begins and ends a longer one, with a red dot and the time in the bar.
+- A second key press begins and ends a longer one, with a red dot and the time in the bar. `/axiom/clips` learns of the keys as notices are told their buttons (57); the keys themselves never reach a program.
 - Sound: the game's. The microphone only when chosen, on a track of its own.
 - Made by the processor, a program does it (`ffmpeg`, by recipe) as an app beside the game; it gets turns as the others do (90). `This computer is too slow to keep clips of this game.`
   when it falls behind for 10 seconds, and then it stops, not the game.
 
 ### Looking
 
-- The question of 51: `<app> wants to record your screen.` The person picks a window or a screen. For the length of that program; `Always` for a game and one app together.
+- The question of 51: `<app> wants to record your screen.`, with 51's buttons. **The kernel draws the choice** of a window or a whole screen, and remembers which app got which until that
+  app ends. Op 4 answers 1 for anything else. A program can't name a window it wasn't given.
+- The portal asks in the name of the program that called it, whose number comes from the socket (`SO_PEERCRED`). The permission and the dot are that program's, never the portal's.
 - **As long as somebody looks,** a dot is in the bar, and over a full-screen game in the corner: it can be made small and not taken away. Clips and OBS alike.
 - Through the portal: the version of `org.freedesktop.portal.ScreenCast` whose pictures travel by PipeWire. **Not confirmed** how small a part of PipeWire is enough; stage 4 traces OBS and Brave. By X11's Composite
   (what OBS calls window capture): only windows the person picked exist for that program.
-- A window can say "not me" (Windows' `SetWindowDisplayAffinity`); it is black then. The system's questions, the sign-in and the keeper's (49) are always black.
+- A window can say "not me" (Windows' `SetWindowDisplayAffinity`); it is black then. The system's questions, the sign-in, Passwords (67) and the keeper's (49) are always grey, as in 66.
 
 ### Talking
 
 Discord's Linux version by recipe, fetched from its maker, else in Brave. Its own overlay puts code into games and isn't supported; its notices come through 57 and wait while a game plays,
-except calls. `Push to talk`, a key heard while the game is in front: `input` in 51 is far too much for that, so a program can ask for **one key**: the desktop tells it that key only, and
-Settings lists it.
+calls too: any program could name its notice a call.
+
+`Push to talk` is a key heard while the game is in front. `input` in 51 is far too much for that. **The person** sets one key for one app in Settings; no app can ask for it. Allowed: F1 to F24, the
+extra mouse buttons, and Control, Alt or Shift by itself. Never a letter, digit, Enter or Backspace. The app hears only that key going down and up, and nothing while a question of the system,
+the sign-in or a grey window is in front. It is offered as `org.freedesktop.portal.GlobalShortcuts`. **Not confirmed** that Discord uses that; if not, people use its voice detection, and its page says so.
 
 ## Stages
 

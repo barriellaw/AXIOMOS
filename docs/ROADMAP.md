@@ -131,7 +131,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
          29 ──► 87 frames on time ──► 92 numbers, clips, streams ◄── 66
          07, 10, 11, 12, 26, 46 ──► 89 Steam and Proton ◄── 84, 88, 90 (stage 3)
          35, 88 ──► 91 the game page     40 ──► 93 saves and mods     44, 46, 88 ──► 95 playing from elsewhere
-         43, 86, 88, 91 ──► 96 handheld PCs
+         38, 43, 65, 88, 91 ──► 96 handheld PCs ◄── 86, 87 (stage 3)
 ```
 
 | # | Spec | Needs first | Size | Why now |
@@ -253,11 +253,11 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 | 89 | [Steam and Proton](specs/89-steam-and-proton.md) | 07, 10, 11, 12, 26, 46; 02, 40, 45, 84, 88, 90 for stage 3 on; 08 for stage 6 | very large | That is where people's games are |
 | 90 | [Speed while playing](specs/90-speed-while-playing.md) | none for stages 1 to 3; 41 for stage 4 | medium | A backup takes four fifths of the processor from a game |
 | 91 | [The game page, and playing from the sofa](specs/91-game-home.md) | 35, 88; 56, 89, 90, 93, 94 for stage 2 on; 43 for stage 4; 58 for stage 3 | large | Games lie between a calculator and a terminal |
-| 92 | [Numbers, clips, streams and talking](specs/92-overlay-clips-and-streams.md) | 66, 87; 45, 46, 51 for stage 3 on; 85 for stage 5 | large | People show each other what they play |
+| 92 | [Numbers, clips, streams and talking](specs/92-overlay-clips-and-streams.md) | 66, 87; 43; 45, 46, 51, 84 for stage 2 on; 85 for stage 5 | large | People show each other what they play |
 | 93 | [Saves, mods and big game libraries](specs/93-saves-shaders-and-mods.md) | 40; 89 for stage 3; 54, 56, 91 for stages 4 and 5 | medium | No other system looks after saves |
 | 94 | [Which games work, and anti-cheat](specs/94-which-games-work.md) | none for stages 1 and 2; 89 for stage 3; 55, 56, 91 for stage 4 | medium | "Will my games work?" is the first question, and the answer usually comes too late |
 | 95 | [Playing from another computer](specs/95-playing-from-elsewhere.md) | 44, 46, 88; 45, 87 for stage 3; 84 for stage 4 | medium | The way out for games that can't work here |
-| 96 | [Handheld PCs for games](specs/96-handheld-pcs.md) | 43, 86, 88, 91; 38, 45, 53, 55, 65 | large | Where people already play on something that isn't Windows |
+| 96 | [Handheld PCs for games](specs/96-handheld-pcs.md) | 38, 43, 65, 88, 91; 44, 45 for stage 2; 86, 87, 92, 94 for stage 3; 53, 55 for stage 5 | large | Where people already play on something that isn't Windows |
 
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.

@@ -161,7 +161,6 @@ that no spec makes its own. Each can be changed here.
 | The next person at a shared computer: to find nothing | The one before: not to lose work | `Finish` asks about files. When someone just walks away nobody is there to ask, so it is said before they begin that nothing is kept | 81 |
 | A school: to see what pupils do | The pupil: not to be watched in secret | Looking has a frame that no rule removes, and leaves no list | 81 |
 | The owner: to decide quickly | Companies: nobody who can't be replaced | One person may decide; two of three must sign, once there are three | 82 |
-
 | A player: every program out of the game's way | Everyone: the download, the backup and the call go on | The game in front goes first, the rest keeps at least a tenth. Nothing is closed for it | 90 |
 | A maker of games: proof that nobody cheats, by a driver in the kernel | The person: nobody else's code in the kernel | No driver, no pretending. AXIOM says which games that costs | 94 |
 | A player: hear and see nothing but the game | Safety: AXIOM's questions and the way out | Notices wait. The Windows key, the sign button and the system's questions always work | 88, 91 |

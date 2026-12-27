@@ -1,7 +1,7 @@
 # 96. Handheld PCs for games
 
 **Status:** Not built.
-**Needs first:** 43, 86 (stage 6), 88 (stage 4), 91; 38, 45, 53, 55, 65 for single stages.
+**Needs first:** 38, 43, 65 (stage 4), 88 (stage 4), 91; 44, 45 for stage 2; 86 (stage 5), 87, 92, 94 for stage 3; 53, 55 for stage 5.
 **Needed by:** none.
 
 ## Why
@@ -37,6 +37,8 @@ It comes last because it needs nearly everything else first.
 |---|---|
 | `system/kernel/src/machine/deck.rs` | **new**. What is where on this machine: panel turned by 90 degrees, buttons, sensors, limits |
 | `system/kernel/src/input/pad.rs` | From 88. The built-in controller's own reports |
+| `system/kernel/src/quirks.rs` | From 65. One line that names `deck.rs` for this machine |
+| `system/kernel/src/gfx.rs` | Draws turned by 90 degrees, on the firmware's screen too, so that stage 1 is upright |
 | `system/kernel/src/power.rs` | From 43. A limit in watts; the fan's curve |
 | `system/kernel/src/screen/amd.rs` | From 86. The built-in panel: turned, brightness, 40 to 60 a second |
 | `system/kernel/src/desktop.rs` | One finger as a pointer; larger points on a small screen |
@@ -48,7 +50,8 @@ It comes last because it needs nearly everything else first.
 ### Controls
 
 - Sticks, triggers, cross and buttons are one controller (88). The buttons at the back have names (`BTN_TRIGGER_HAPPY1` to `4`). In the desktop, right pad and stick move the pointer and the right trigger presses.
-- The two buttons that belong to the system: the left one opens 91's page (as the sign button does), the right one the side page. Held for 5 seconds: `Turn off`, by the machine itself after 10.
+- The two buttons that belong to the system: the left one, held for a second, opens 91's page as the sign button does, and pressed shortly goes to the family in front; the right one
+  opens the side page. Held for 5 seconds: `Turn off`, by the machine itself after 10.
 - Turning the machine (gyroscope) is a second device beside the controller, as Linux shows it, and only to the family in front. Which way somebody holds a computer is theirs: not to programs in the back.
 
 ### The side page
@@ -58,22 +61,25 @@ Settings are kept for each game. Below the numbers, `About <n> hours <m> minutes
 
 ### Power
 
+- The side page sets it with `POWER` op 5 (43), which is only for `/axiom/games`.
 - The limit goes to the chip's own control (its SMU, 86). The firmware's greatest and the maker's are both kept; the smaller holds. If the answer doesn't come within 100 ms: the default, and the log says so.
 - Heat: 43's rules. The fan follows a curve from this machine's firmware; if it can't be read for 2 seconds, the fan runs at full speed.
-- **The power button, short:** pause (91) and sleep. Awake again: the same picture within 4 seconds, playing when a button is pressed.
+- **The power button, short,** in place of 43's question: pause (91) and sleep. Two presses still lock (77). Awake again: the lock (50), if the person has one, else the same picture, within 4 seconds;
+  playing when a button is pressed.
 - 5% left: 43's words, over the game, and the game is paused.
 
 ### Installing
 
 - From a USB stick through a dock, or a card in the slot; 55's page, by controller, turned the right way from the first picture.
-- **First of all it says how to go back:** the maker's own image and its address, and `You need a second computer for that.` Installing beside what is there is the default.
+- **First of all it says how to go back:** the maker's own image and its address, and `You need a second computer for that.` Where there is free space, beside what is there is the default.
+  Where there is none, and the maker's system probably fills the disk (**not confirmed**, look on the machine), the card in the slot is. Erasing is never chosen beforehand.
 - The firmware's own menu isn't changed.
 
 ## Stages
 
 1. **Starts from a stick,** the picture the right way round, keyboard by USB.
 2. **Controls, touch, sound, Wi-Fi.** The game page.
-3. **The card,** with 86's stage 6. A named game for an hour.
+3. **The card:** this is 86's stage 6, built here. A named game for an hour.
 4. **Battery:** the limit, the fan, sleep with a game paused.
 5. **Installing and going back.** Two weeks of daily use by someone who plays.
 

@@ -31,7 +31,7 @@ stage 1 starts by measuring.
 ## Out of scope
 
 - More than one desktop, and changing the wallpaper: 72. Animations.
-- A driver for a graphics card (`docs/ROADMAP.md`, "Deferred").
+- A driver for a graphics card: 42, 84 to 86.
 - Pointer shapes chosen by programs: 72. `SetCursor` does nothing today.
 
 ## Design

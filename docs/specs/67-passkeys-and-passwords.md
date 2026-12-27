@@ -62,8 +62,8 @@ one yet; when they do, it can be added.
 - A HID device whose usage page is `0xF1D0` is a security key. It gets `/dev/hidrawN` and the
   entries under `/sys/class/hidraw/` that Chromium reads to find it; calls `HIDIOCGRDESC`,
   `HIDIOCGRDESCSIZE`, `HIDIOCGRAWINFO`; reads of 64 bytes and writes of 65, a 0 and then the 64
-  (Linux's `hidraw` for devices without numbered reports). **No other HID device gets one:** a
-  keyboard would hand over everything typed.
+  (Linux's `hidraw` for devices without numbered reports). **No other HID device gets one,** apart from
+  the controllers on 88's list, under 88's rule of who may read: a keyboard would hand over everything typed.
 - An app needs `usb` (51) for that device: `Brave wants to use your security key.` Asked once. The
   touch on the key is then the person's yes each time.
 - Two programs at once: the second waits, as CTAP's channels allow.

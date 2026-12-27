@@ -32,7 +32,7 @@ more than one process need local sockets. Fast picture passing needs shared memo
 ## Out of scope
 
 - Internet sockets. Spec 06 adds them to the same layer.
-- System V shared memory (29, 30, 31, 67). Leave unknown; programs fall back.
+- System V shared memory (29, 30, 31, 67). Leave unknown; programs fall back. Spec 84, stage 1 adds it.
 - Shared mappings of files that came from the start-up disk and must stay in step with a
   saved copy. A shared mapping here is memory that two programs see; spec 05 decides what is
   saved.

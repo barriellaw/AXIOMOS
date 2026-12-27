@@ -80,7 +80,7 @@ The code around them is written here.
 3. **Work and page tables.** `vulkaninfo`, then `vkcube`.
 4. **Its screens,** with 42's checks and 87's beats.
 5. **A named game for an hour** on the card. Speed, heat, sleep, resets.
-6. **The built-in chip** (Van Gogh), with 96.
+6. **The built-in chip** (Van Gogh). Built as stage 3 of 96, since it needs that machine to start.
 
 ## Done when
 

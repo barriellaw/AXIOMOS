@@ -103,7 +103,7 @@ user 0 at 20, status at 24.
 | 1 | File size | none | `Open::write`, `truncate` | signal 25, error 27 |
 | 3 | Stack | 8 MB | reported only | |
 | 6 | Threads and processes | 4096 | `clone` | error 11 |
-| 7 | Open files | 1024, at most 4096 | `add_fd`, 33, 292 | error 24 |
+| 7 | Open files | 1024, at most 4096 (89 raises the most) | `add_fd`, 33, 292 | error 24 |
 | 9 | Memory | none | `mmap`, `brk` | error 12 |
 
 Others are stored and given back. A lower limit above the upper one is 22. Children inherit

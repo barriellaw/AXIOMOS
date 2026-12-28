@@ -93,9 +93,12 @@ const SALT: [u8; 16] = hex("000102030405060708090a0b0c0d0e0f");
 const WORDS: &[u8] = b"correct horse battery staple";
 fn passwords_as_others_do() -> Result<(), &'static str> {
     const SMALL: [u8; 32] = hex("92dc5d67019623868bde079275e522f4b7e8213d3414ed85cbc2ac8a41117288");
+    const UNEVEN: [u8; 32] = hex("bb257268b5fc986a5b2b11f269fef51d27cbd234a60f16619cd475d2ad70ecd7");
     const LARGER: [u8; 32] = hex("590d7ddd37a1ed86417a3614be47c9f782828a38902390018d39bb6556fee029");
     is(password(WORDS, &SALT, Cost { kb: 64, rounds: 1 }) == Some(SMALL), "the smallest cost")?;
     is(password(WORDS, &SALT, Cost { kb: 1024, rounds: 3 }) == Some(LARGER), "a larger one")?;
+    // The method works in fours of KB, and takes the figure itself in as well.
+    is(password(WORDS, &SALT, Cost { kb: 67, rounds: 2 }) == Some(UNEVEN), "one that isn't a multiple of 4 KB")?;
     let mut salt = SALT;
     salt[15] ^= 1;
     let others = [password(WORDS, &salt, Cost { kb: 64, rounds: 1 }), password(&WORDS[1..], &SALT, Cost { kb: 64, rounds: 1 }), password(WORDS, &SALT, Cost { kb: 64, rounds: 2 }), password(WORDS, &SALT, Cost { kb: 65, rounds: 1 })];

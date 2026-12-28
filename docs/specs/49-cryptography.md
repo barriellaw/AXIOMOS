@@ -1,6 +1,7 @@
 # 49. Cryptography, keys and certificates
 
-**Status:** Stage 1 built 2026-12-28 (`d0023a3`, `06630e9`, `9c5daff`, `dbc2c0d`): sums, the generator, its sources, and who waits. Stages 2 to 6 aren't built.
+**Status:** Stage 1 built 2026-12-28 (`d0023a3`, `06630e9`, `9c5daff`, `dbc2c0d`): sums, the generator, its sources, and who waits. Stage 2 built the same day
+(`651fad5`, `0eb3ed9`): sealing, signatures, passwords. Nothing calls them yet. Stages 3 to 6 aren't built.
 **Needs first:** nothing; 63 to run `/axiom/keys`.
 **Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 82.
 
@@ -43,6 +44,7 @@ libraries. Everything else calls its few functions, whose names say what they ar
 | Agreeing on keys | `x25519-dalek` | Its base, `curve25519-dalek`: Quarkslab 2019, small things |
 | Signatures | `ed25519-dalek` 3.0.0 on `curve25519-dalek` 5.1.1 | Only looked at briefly in 2019. Later warnings: RUSTSEC-2022-0093 (fixed in 2.0) and, for its base, RUSTSEC-2024-0344 (fixed in 4.1.3) and RUSTSEC-2026-0620 (wrong results with AVX-512, fixed in 5.1.0) |
 | Passwords | `argon2` 0.6.0 | **None found** |
+| Only so that the two above wipe what they leave behind; nothing here calls them | `poly1305` 0.9.1, `blake2` 0.11.0 | `poly1305` with `chacha20poly1305`; `blake2`: **none found** |
 | Wiping keys; comparing without giving away where two differ | `zeroize` 1.9.2; `subtle` 2.6.1 | `subtle`: with `curve25519-dalek`, 2019 |
 | Secure web connections | `rustls` with `ring`, `rustls-webpki` | `rustls`: Cure53, 2020. Userland only |
 
@@ -91,11 +93,15 @@ naming the instructions in the flags may not even compile. It may take a build o
 Sealing, signatures and passwords are parts of the crate that the kernel leaves off until 52 needs them. It then needs
 `poly1305_backend="soft"` and `curve25519_dalek_backend="serial"` too. **Not confirmed:** that they build for the kernel.
 
+**On another system** (82's program for whoever holds a key runs on Linux) `curve25519-dalek` may choose AVX-512, which has never run here: AXIOM doesn't
+offer it, and nor does the owner's computer. RUSTSEC-2026-0620 was about just that. Build such a program with `curve25519_dalek_backend="serial"`.
+
 ## Where it goes
 
 | File | Change |
 |---|---|
 | `system/crypto/` | **new**. `no_std`; `lib.rs`, `random.rs` (the generator, without clock or devices), `known.rs` (known answers), `vendor/`. Its `cargo:rerun-if-changed` line in `build.rs` |
+| `system/crypto/src/secrets.rs`, `known_secrets.rs` | **new**. Sealing, signatures and passwords, and their known answers. Behind the feature `full`, which the kernel leaves off |
 | `system/kernel/Cargo.toml` | Its first dependency, by path |
 | `system/kernel/src/random.rs` | **new**. Where the numbers come from, and when there are enough |
 | `system/kernel/src/fs.rs`, `sys.rs`, `wait.rs`, `task.rs` | Reading the files, `getrandom`, who hears that there are enough, turns for others in between |

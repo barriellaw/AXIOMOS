@@ -568,8 +568,16 @@ fn attack() {
         if got != size { call!(11, at, size); break; }
         taken.push((at, size));
     } }
+    // Nor for a new one: it is refused before the kernel asks for its room.
+    let mut late = vec![];
+    let refused = loop { let m = failed(call!(2, c"/dev/ptmx".as_ptr(), 2 | 0o4400)); if m < 0 || late.len() > 56 { break m; } late.push(m); };
     for (m, s) in &all { for fd in [*m, *s] { while call!(1, fd, much.as_ptr(), 65536) > 0 {} } }
+    for m in &late { while call!(1, *m, much.as_ptr(), 65536) > 0 {} }
+    for m in late { assert_eq!(call!(3, m), 0); }
     for (at, size) in taken { call!(11, at, size); }
+    assert_eq!(refused, -12, "a terminal without memory for it");
+    let (m, s, _) = pair();
+    assert_eq!((call!(3, m), call!(3, s)), (0, 0));
     for (m, s) in all { assert_eq!((call!(3, m), call!(3, s)), (0, 0)); }
     drop(much);
     for g in [i32::MIN, i32::MIN + 1, -i32::MAX, -0x4000_0000] { for sig in [0, 9] { assert_eq!(call!(62, g, sig), -1); } }

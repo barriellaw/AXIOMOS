@@ -125,9 +125,12 @@ pub fn split_line(l: &str) -> Vec<String> {
         v.push(s);
     }
 }
+/// The folders in PATH. One whose name is no text would lead to another folder, so it is left out, and only it.
+fn path_folders() -> Vec<String> { std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter_map(|p| p.into_os_string().into_string().ok()).collect() }
+/// A value that is no text gets U+FFFD in it. It must not count as missing: a program would take `%PLACE%\old` for another folder.
 pub fn environment() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::env::vars_os().filter_map(|(k, x)| Some((k.into_string().ok()?, x.into_string().ok()?))).map(|(k, x)| if k == "PATH" { (k, x.split(':').map(windows_path).collect::<Vec<_>>().join(";")) } else { (k, x) }).collect();
-    let home = windows_path(&std::env::var("HOME").unwrap_or("/home".into()));
+    let mut v: Vec<(String, String)> = std::env::vars_os().map(|(k, x)| if k == "PATH" { ("PATH".into(), path_folders().iter().map(|p| windows_path(p)).collect::<Vec<_>>().join(";")) } else { (k.to_string_lossy().into_owned(), x.to_string_lossy().into_owned()) }).collect();
+    let home = windows_path(&std::env::var_os("HOME").map_or("/home".into(), |h| h.to_string_lossy().into_owned()));
     for (k, x) in [("USERPROFILE", home.as_str()), ("APPDATA", home.as_str()), ("LOCALAPPDATA", home.as_str()), ("TEMP", "C:\\tmp"), ("TMP", "C:\\tmp"), ("SystemRoot", "C:\\Windows"), ("windir", "C:\\Windows"), ("SystemDrive", "C:"), ("OS", "Windows_NT"), ("PATHEXT", ".COM;.EXE"), ("USERNAME", "axiom"), ("COMPUTERNAME", "AXIOM"), ("NUMBER_OF_PROCESSORS", "1"), ("PROCESSOR_ARCHITECTURE", "AMD64")] {
         if !v.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) { v.push((k.into(), x.into())); }
     }
@@ -259,7 +262,7 @@ unsafe fn create_process(app: &str, line: &str, flags: u32, env: Option<Vec<(Str
     let args = split_line(line);
     let name = if app.is_empty() { args.first().cloned().unwrap_or_default() } else { app.into() };
     let mut tries = vec![unix_path(&name), unix_path(&name) + ".exe"];
-    if app.is_empty() && !name.contains(['\\', '/']) { for d in std::env::var("PATH").unwrap_or_default().split(':') { tries.push(format!("{d}/{name}")); tries.push(format!("{d}/{name}.exe")); } }
+    if app.is_empty() && !name.contains(['\\', '/']) { for d in path_folders() { tries.push(format!("{d}/{name}")); tries.push(format!("{d}/{name}.exe")); } }
     let Some(p) = tries.iter().filter_map(|t| real_case(t)).find(|p| fs::metadata(p).is_ok_and(|m| m.is_file())) else { set_error(2); return 0 };
     let mut c = std::process::Command::new(absolute(&p));
     c.args(args.iter().skip(1));

@@ -43,6 +43,7 @@ unsafe extern "system" {
     fn GetShortPathNameW(p: W, b: *mut u16, n: u32) -> u32;
     fn GetTempFileNameW(d: W, p: W, u: u32, b: *mut u16) -> u32;
     fn SearchPathW(p: W, f: W, e: W, n: u32, b: *mut u16, l: usize) -> u32;
+    fn GetEnvironmentVariableW(n: W, b: *mut u16, l: u32) -> u32;
     fn CreateProcessW(a: W, l: W, x: usize, y: usize, i: i32, f: u32, e: usize, d: W, si: *const u8, pi: *mut u8) -> i32;
     fn CreateProcessA(a: A, l: A, x: usize, y: usize, i: i32, f: u32, e: usize, d: A, si: *const u8, pi: *mut u8) -> i32;
 }
@@ -95,6 +96,14 @@ extern "system" fn start() -> ! {
         let (b, o) = (b.as_mut_ptr(), o.as_mut_ptr());
         let made = |h: usize| { if h != NONE { CloseHandle(h); } h != NONE };
         let opened = |f: usize| { if f != 0 { fclose(f); } f != 0 };
+        // Values that aren't text either. One that counts as empty turns `%PLACE%\old` into another folder.
+        for n in ["PLACE\0", "HOME\0", "USERPROFILE\0", "PATH\0"] {
+            let l = GetEnvironmentVariableW(wide::<20>(n).as_ptr(), b, 300) as usize;
+            let _ = write!(Out, "{} ", n.trim_end_matches('\0'));
+            for x in core::slice::from_raw_parts(b, l.min(300)) { let _ = if (32..127).contains(x) { Out.write_char(*x as u8 as char) } else { write!(Out, "<{x:x}>") }; }
+            let _ = writeln!(Out);
+        }
+        win("found by PATH", || CreateProcessW(null(), wide::<20>("true").as_ptr(), 0, 0, 0, 0, 0, null(), [0u8; 200].as_ptr(), [0u8; 24].as_mut_ptr()) != 0);
         // The way Rust's own library opens a file.
         win("full and create one", || GetFullPathNameW(p, 300, b, 0) != 0 && made(CreateFileW(b, 0x4000_0000, 0, 0, 2, 0, 0)));
         win("full and create two", || GetFullPathNameW(q, 300, b, 0) != 0 && made(CreateFileW(b, 0x4000_0000, 0, 0, 2, 0, 0)));

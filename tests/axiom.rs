@@ -1927,11 +1927,11 @@ fn odd_names_survive_a_restart() {
 #[test]
 fn programs_with_odd_names_start() {
     if !ready() || !tools() { return; }
-    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; cp /programs/hello-linux $o-linux; ./$o-linux $o; echo linux gave $?; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none; mkdir in$o; for p in windows.exe dos.com; do cp /programs/hello-$p $o-$p; cp /programs/hello-$p in$o/$p; echo Ada | ./$o-$p; echo own $?; echo Ada | /programs/hello-$p $o; echo word $?; echo Ada | in$o/$p; echo folder $?; cd in$o; echo Ada | /programs/hello-$p; echo here $?; cd ..; done'\necho end\n", &[]);
+    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; cp /programs/hello-linux $o-linux; ./$o-linux $o; echo linux gave $?; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none; mkdir in$o; for p in windows.exe dos.com; do cp /programs/hello-$p $o-$p; cp /programs/hello-$p in$o/$p; echo Ada | ./$o-$p; echo own $?; echo Ada | /programs/hello-$p $o; echo word $?; echo Ada | in$o/$p; echo folder $?; ln -s in$o/$p plain-$p; echo Ada | ./plain-$p; echo link $?; cd in$o; echo Ada | /programs/hello-$p; echo here $?; cd ..; done'\necho end\n", &[]);
     has(&t, &["Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\n", "\nend\n"]);
     for (kind, name, here) in [("Windows", "\u{FFFD}-windows.exe", "/tmp/in\u{FFFD}/windows.exe"), ("DOS", "\u{FFFD}-dos.com", "/tmp/in\u{FFFD}/dos.com")] {
         let no = |what: &str, step: &str| format!("{what}: part of this isn't text, so a {kind} program could take it for another file. Give it another name first.\n{step} 126\n");
-        has(&t, &[&(no(&format!("/tmp/{name}"), "own") + &no("\u{FFFD}", "word") + &no(here, "folder") + &no("/tmp/in\u{FFFD}", "here"))]);
+        has(&t, &[&(no(&format!("/tmp/{name}"), "own") + &no("\u{FFFD}", "word") + &no(here, "folder") + &no(here, "link") + &no("/tmp/in\u{FFFD}", "here"))]);
     }
     assert!(!t.contains("Hello from a Windows") && !t.contains("Hello from a DOS") && !t.contains("panicked"), "{t}");
 }
@@ -2472,11 +2472,12 @@ fn registers_survive() {
 #[test]
 fn windows_names_that_are_not_text_are_refused() {
     if !ready() || !tools() { return; }
-    let t = inside("win-names", "mkdir /tmp/w\necho kept > /tmp/w/keep\necho x > /tmp/hosts\n/programs/names.exe\necho code $?\necho left\nbusybox ls -A /tmp/w\ncat /tmp/w/keep\necho end\n", &[("/programs/names.exe", &Path::new(axiom_host::SOCKETS).with_file_name("names.exe"))]);
+    let t = inside("win-names", "mkdir /tmp/w\necho kept > /tmp/w/keep\necho x > /tmp/hosts\nbusybox cp /bin/busybox /tmp/true\nbusybox sh -c 'o=$(printf \"p\\\\377\"); PLACE=$o HOME=/$o PATH=/programs:/$o:/tmp /programs/names.exe'\necho code $?\necho left\nbusybox ls -A /tmp/w\ncat /tmp/w/keep\necho end\n", &[("/programs/names.exe", &Path::new(axiom_host::SOCKETS).with_file_name("names.exe"))]);
     let said: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("full and create one")).take_while(|l| !l.starts_with("code ")).collect();
     let of = |from: &str, to: &str| { let at = |n: &str| said.iter().position(|l| l.starts_with(n)).unwrap_or_else(|| panic!("{n}\n{t}")); said[at(from)..at(to)].to_vec() };
     let (win, c) = (of("full and create one", "fopen:"), of("fopen:", "long CreateFileW"));
     assert!(win.len() == 40 && c.len() == 18, "{t}");
+    has(&t, &["PLACE p<fffd>\nHOME /p<fffd>\nUSERPROFILE C:\\p<fffd>\nPATH C:\\programs;C:\\tmp\n", "found by PATH: yes\n"]);
     let wrong: Vec<&&str> = win.iter().filter(|l| !l.ends_with(": no, 123")).chain(c.iter().filter(|l| !l.ends_with(": no 42"))).collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(of("long CreateFileW", "good CreateFileW"), ["long CreateFileW: no, 206", "long DeleteFileW: no, 206", "long MoveFileW: no, 206", "long fopen: no 38", "long remove: no 38", "missing remove: no 2", "missing _findfirst64i32: no 2", "_mkdir there: no 17", "rename there: no 17"]);

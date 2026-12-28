@@ -29,10 +29,12 @@ pub fn clean(b: &[u8]) -> Result<String, Bad> {
     if b.len() > LENGTH { return Err(Unsafe(LONG)); }
     let mut out = String::new();
     for p in shown(b)?.split('/') {
-        match p { "" | "." => {} ".." => return Err(Unsafe(OUTSIDE)), p if p.len() > PART => return Err(Unsafe(LONG)), p => { if !out.is_empty() { out.push('/'); } out += p; } }
+        match p { "" | "." => {} ".." => return Err(Unsafe(OUTSIDE)), p => { if !out.is_empty() { out.push('/'); } out += p; } }
     }
     Ok(out)
 }
+/// The same for something that is still to be placed. A record isn't read with this: what an older AXIOM took has to go away again.
+pub fn fitting(b: &[u8]) -> Result<String, Bad> { clean(b).and_then(|p| if p.split('/').any(|x| x.len() > PART) { Err(Unsafe(LONG)) } else { Ok(p) }) }
 /// Whether a package may call itself this. It becomes the name of a file.
 pub fn named(s: &str) -> bool { (1..=100).contains(&s.len()) && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._".contains(&b)) }
 
@@ -102,14 +104,14 @@ pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
             Some(n) => n.to_vec(),
             None => { let mut n = Vec::new(); if h[257..263] == *b"ustar\0" && h[345] != 0 { n.extend(until_zero(&h[345..500])); n.push(b'/'); } n.extend(until_zero(&h[..100])); n }
         };
-        let path = clean(&name)?;
+        let path = fitting(&name)?;
         let to = target.take().unwrap_or(until_zero(&h[157..257]));
         long = None;
         let what = match kind {
             // Before there was a kind for folders, a slash at the end said it.
             b'0' | 0 if name.ends_with(b"/") => What::Folder,
             b'0' | b'7' | 0 => What::File(data),
-            b'1' => What::Hard(clean(to)?),
+            b'1' => What::Hard(fitting(to)?),
             b'2' => { let t = shown(to)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } What::Link(t.into()) }
             b'5' => What::Folder,
             _ => return Err(Unsafe(STRANGE)),

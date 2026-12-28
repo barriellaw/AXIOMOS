@@ -169,10 +169,10 @@ fn a_record_holds_the_longest_path() {
 fn names_are_cleaned_or_refused() {
     for (a, b) in [("./a", "a"), ("/a", "a"), ("a//b/", "a/b"), ("././a/./b", "a/b"), (".", ""), ("./", ""), ("a/..b", "a/..b"), ("Źdźbło", "Źdźbło")] { assert_eq!(clean(a.as_bytes()).as_deref(), Ok(b)); }
     for a in ["..", "../a", "a/../b", "a/..", "/../a"] { assert_eq!(clean(a.as_bytes()), Err(Bad::Unsafe(OUTSIDE)), "{a}"); }
-    // 1000 bytes in all, and 255 for each part, as the kernel keeps them.
+    // 1000 bytes in all, and 255 for each part, as the kernel keeps them. A record may have longer parts: an older AXIOM took them, and they have to be deleted.
     for n in [1000, 1001] { assert_eq!(clean(&"x/".repeat(500).as_bytes().iter().copied().chain([b'x']).take(n).collect::<Vec<_>>()).is_ok(), n == 1000); }
-    for (n, ok) in [(255, true), (256, false)] { for a in [format!("a/{}", "x".repeat(n)), format!("{}/a", "x".repeat(n))] { assert_eq!(clean(a.as_bytes()).is_ok(), ok, "{n}"); } }
-    assert_eq!(clean("Ź".repeat(128).as_bytes()), Err(Bad::Unsafe(LONG)));
+    for (n, ok) in [(255, true), (256, false)] { for a in [format!("a/{}", "x".repeat(n)), format!("{}/a", "x".repeat(n))] { assert_eq!(fitting(a.as_bytes()).is_ok(), ok, "{n}"); } }
+    assert_eq!(fitting("Ź".repeat(128).as_bytes()), Err(Bad::Unsafe(LONG)));
     for a in [&b"a\nb"[..], b"a\tb", b"a\x7f", b"\x1b[2J", b"a\xff", "a\u{85}b".as_bytes()] { assert_eq!(clean(a), Err(Bad::Unsafe(UNSHOWN)), "{a:?}"); }
 }
 /// `unpack` itself, on this computer. What it said, and whether all went well.

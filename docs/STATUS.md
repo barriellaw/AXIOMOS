@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 323 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
-hand), on a host with KVM. GitHub's runner passed the 300 there were before stage 3 of spec 63 on 2026-12-28 (`ddc6ab9`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 344 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 323 there were before spec 49 on 2026-12-28 (`48db957`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -251,8 +251,22 @@ hand), on a host with KVM. GitHub's runner passed the 300 there were before stag
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
 packages, Windows scripts.
 
+**Random numbers and sums** (49, stage 1)
+
+- The published examples for SHA-256 (FIPS 180-4) and ChaCha20 (RFC 8439) come out right on this computer, in a program inside AXIOM and in the
+  kernel, on every test run. Those are three different ways through the libraries.
+- Ran once by hand on 2026-12-28, at `9c5daff`: `dieharder` 3.31.1 on 1 GB from `/dev/urandom`. 45 runs with 75 results: 74 passed, one "weak", none failed. On a second
+  gigabyte the weak one passed and another of the same test was weak, which is what chance does. That shows only that nothing is grossly wrong.
+- Measured that day with KVM: 100 MB from `/dev/urandom` take 0.18 seconds, before it was 4.6. The start takes as long as before.
+
 ## Known gaps
 
+- **Random numbers: what isn't known.** That 16 moments are worth one bit is a guess. Nobody from outside has looked at any of it (49, stage 6). That `RDRAND` can
+  fail is looked at, but QEMU's never does, so no test has seen it. A device that gives fewer bytes than asked, or lies, was never tried against the driver, only
+  against the rules for counting. That finished disk requests and keys hand over their moments isn't tested by itself: the tick alone is enough to be ready.
+  Nor is that the kernel mixes in the secret from the last start: the test sees that it is found and replaced, and the generator's own test that it would count at once. A virtual computer continued twice from one saved state is unlikely to repeat itself, but nothing notices it.
+- On a computer without the virtio device and without `RDRAND`, programs that ask for numbers (perl does at its start) wait about four seconds after AXIOM starts.
+- Every start writes one small save, the secret for the next one. Any program can read it, so it counts for nothing.
 - **Services: what is missing.** `memory` and `files` in a file aren't held to. Every service is the administrator, a person's too. AXIOM has none of its own, so the list
   is empty until somebody adds one. Stage 4 of spec 63.
 - **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
@@ -371,9 +385,10 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but limits and users of their own is built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) random numbers and sums. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
-for each gate. None of the gates has passed. The check for a nightly job, in gate 1, passes in QEMU (`a_job_runs_after_a_night_off`).
+for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
+secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

@@ -1,6 +1,6 @@
 # 49. Cryptography, keys and certificates
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-28 (`d0023a3`, `06630e9`, `9c5daff`, `dbc2c0d`): sums, the generator, its sources, and who waits. Stages 2 to 6 aren't built.
 **Needs first:** nothing; 63 to run `/axiom/keys`.
 **Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 82.
 

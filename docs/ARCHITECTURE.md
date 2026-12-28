@@ -36,15 +36,15 @@ windows on the desktop.
      its ELF header asks for;
    - leaves the firmware's boot services and jumps to the kernel with a `BootInfo` pointer.
 3. **Kernel** (`system/kernel/src/main.rs`, `start`), in this order: `tty::keep` (takes over what the last start said), `arch::init`,
-   `mem::init`, `desktop::init` (so that there is a screen to say what goes wrong), `dev::disks`,
+   `mem::init`, `desktop::init` (so that there is a screen to say what goes wrong), `dev::disks`, `random::init`,
    `lazy::init`, `fs::init`, `ps2::init`, `dev::network`, `desktop::letter` (the welcome text),
-   `save::init`, and then `/var/log/last-start.txt`, if anything was kept.
+   `save::init`, `random::keep` (the secret from the last start), and then `/var/log/last-start.txt`, if anything was kept.
 4. Then one of two modes:
    - **Desktop**: `start_services` starts `/axiom/services watch`, and `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
      it as `/tmp/script`, runs `/axiom/shell /tmp/script` on the serial line, prints
      `script finished with N` and powers off. The tests use this.
-5. The main loop repeats `desktop::tick()`, `services()` (looks after the watcher), `save::tick()`, `task::run_all()`, and `arch::idle()` when
+5. The main loop repeats `desktop::tick()`, `services()` (looks after the watcher), `save::tick()`, `random::tick()`, `task::run_all()`, and `arch::idle()` when
    nothing was busy.
 
 **After a crash** `panic` notes it in the kept memory, logs the reason, shows it for 30 seconds or until a key, and restarts the
@@ -239,6 +239,19 @@ Rules the drivers follow:
   a device that stopped answering may still write into them. It never gets a program's memory.
 - A disk whose first sector ends `0x55 0xAA` is a start-up disk and is never written to, whatever
   its number. The order of the disks depends on where the virtual computer puts them.
+
+## Random numbers
+
+`system/crypto` is the one place that names libraries for cryptography, and its few functions are all that anything else calls. The kernel and the programs
+use the same source. In the kernel the libraries are told to do without SSE, whose registers belong to the program that was running.
+
+`random.rs` in the crate is the generator, and knows no clock and no device. `random.rs` in the kernel asks the sources: the virtio device, the
+processor, and moments, which `arch::trap`, `blk.rs` and `ps2.rs` hand over with `random::moment()`. There are two heaps. What **counts** goes on one, and nothing made from
+it is given out before it holds 256 bits. The other is for those who can't wait. If early answers held what is being counted, a program that asks all the time could
+guess each new moment from the answers before and after it.
+
+`random::fill` never waits: the network's numbers, `machine-id`, a program's start value. `random::for_keys` refuses until there is enough; `getrandom` and
+`/dev/random` wait and then use that one. A long read gives way to other programs after each megabyte.
 
 ## Screen, keyboard, mouse
 

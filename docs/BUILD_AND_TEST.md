@@ -28,19 +28,25 @@ No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
    | Part | Target | Extra flags | `-Zbuild-std` |
    |---|---|---|---|
    | `system/loader` | `x86_64-unknown-uefi` | none | `core,alloc,compiler_builtins` |
-   | `system/kernel` | `x86_64-unknown-none` | static relocation, kernel code model, frame pointers, older symbol names, `-T system/kernel/link.ld` | `core,alloc,compiler_builtins` |
+   | `system/kernel` | `x86_64-unknown-none` | static relocation, kernel code model, frame pointers, older symbol names, `-T system/kernel/link.ld`, and `--cfg chacha20_backend="soft"`, `--cfg sha2_backend="soft"` | `core,alloc,compiler_builtins` |
    | `system/userland` | `x86_64-unknown-linux-gnu` | `+crt-static` | not used |
    | `system/samples` | `x86_64-pc-windows-msvc` | linker is `rust-lld` | `core,compiler_builtins` |
    | `system/dos` | `x86_64-unknown-none` | static relocation, `-T system/dos/com.ld` | `core,compiler_builtins` |
 
 3. Copies the results into `$OUT_DIR/system`, laid out as on the disk, and writes
    `axiom/links`.
+   It also gathers the licences of the libraries in `system/crypto/vendor` into `/axiom/licences/crypto.txt`.
 4. Exports that folder to the host crate as `AXIOM_SYSTEM` (`env!` in `src/lib.rs`).
 
 The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 
 ### Things that look wrong and are not
 
+- **`$OUT_DIR/libraries`** is a folder of links to the source of every library: ours in `system/crypto/vendor`, and those that Rust's own `core` needs,
+  which come with `rust-src`. Cargo wants all of them in one place, and the kernel builds `core` itself. With that folder every part is
+  built with `--locked --offline`: nothing comes from the network. There is no `.cargo/config.toml`, because every nested build would follow it.
+- **Changing a library:** its version in `system/crypto/Cargo.toml`, then `cargo vendor --versioned-dirs vendor` in `system/crypto`, then `cargo generate-lockfile --offline` is not enough
+  for the other two: give `system/kernel/Cargo.lock` and `system/userland/Cargo.lock` the same versions. `one_version_of_each` says when they differ. A new name also goes into `deny.toml`, after spec 49's list.
 - **`-Csymbol-mangling-version=legacy`** on the kernel. `src/symbol.rs` reads the older way of
   writing names, which takes a few lines; the newer one takes a few hundred. It needs
   `-Zunstable-options`.
@@ -138,6 +144,15 @@ reaches the real Internet; every test uses it unless it says otherwise. `Net::No
 ## The tests
 
 `cargo test` runs the unit tests in `src/` and the files in `tests/`.
+
+### `tests/crypto.rs`
+
+Runs the program `knows`, which checks AXIOM's cryptography against published examples and the generator of random numbers against its own rules. The checks are in
+`system/crypto/src/known.rs`, because they also run inside AXIOM and in the kernel (`known_answers_inside`; the setting `opt/axiom/knowntest`). The workshop itself doesn't use the crate. It also
+compares the three lock files with `system/crypto/vendor`. Whether a library has a known flaw is asked by `cargo deny`, and whether `vendor/` is what the makers published by `cargo vendor` and `diff`, both on GitHub, because that takes the network; `deny.toml` has the command.
+
+`axiom_host::with_less` takes sources of random numbers away from a virtual computer, and `opt/axiom/moments` makes more moments count one bit, never fewer. `a_gigabyte_of_random_numbers` in
+`tests/network.rs` is ignored: run by hand, it writes 1 GB to `target/random.bin` for `dieharder` or `PractRand`.
 
 ### `tests/acpi_tables.rs`
 
@@ -259,6 +274,15 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_crash_leaves_its_reason` | AXIOM crashes, restarts by itself, and the reason is in `/var/log/last-start.txt`, with addresses that can be named. Also after the desktop, and when it crashes again on the way |
 | `a_crash_waits_for_a_key` | With no memory left the crash's screen still says why, and stays until a new key, not one pressed at once or held. The desktop then says what happened, and names no file that isn't there. After a restart from the menu it says nothing |
 | `a_crash_doesnt_wait_for_ever` | With nobody there it restarts after 30 seconds. Without a save disk two messages follow, and both can be read |
+| `known_answers_inside` | The published examples, in a program inside AXIOM and in the kernel |
+| `random_numbers_have_sources` | The log names them; without device and `RDRAND` it takes some seconds until there are enough |
+| `a_silent_random_device_does_not_stop_the_start` | A device that never answers costs a second |
+| `the_kept_secret_is_replaced` | Mode, another one after each start, none on a full disk or without one, a folder in its place |
+| `two_starts_differ` | One picture and one clock, twice |
+| `waits_for_numbers` | Who waits, what ends it, what `poll` and `epoll` hear. Takes 16 seconds |
+| `large_reads` | 32 MB at most, with turns for others in between |
+| `registers_survive` | The kernel leaves the sixteen SSE registers alone, a million times |
+| `windows_programs_hear_when_there_are_no_numbers` | Four Windows functions say no when they gave nothing |
 | `the_last_start_takes_nobodys_place` | A folder named like the file stays, and a nearly full save disk keeps its room for the person's files |
 | `a_reset_is_noticed` | A reset from outside is reported at the next start. The file stays on the save disk, and no question AXIOM asked is in it. `AXIOM_PICTURES=FOLDER` keeps pictures, as in the test above |
 | `shift_gives_a_safe_start` | With Shift pressed when the loader asks there is no network, the desktop says why, and files are still saved. The next start is an ordinary one |
@@ -335,7 +359,7 @@ Helpers, in `tests/common/mod.rs` so that every test file can use them:
 - `Remote` talks to QEMU's control socket (QMP): `click(x, y, times)` and `colour(x, y)`,
   which takes a screen dump and reads one pixel.
 
-On the reference machine the whole suite takes about ten seconds with KVM.
+On the reference machine the whole suite takes about a minute and a half with KVM (95 seconds on 2026-12-28).
 
 ### Adding a test
 
@@ -430,4 +454,5 @@ without: nearly every Linux program asks for 334 (`rseq`), for example.
 `.github/workflows/test.yml` runs `cargo test` on every push to `dev` and `testing` and on every
 pull request, with `AXIOM_NO_SKIP=1`. The list of missing calls is kept with the run as
 `axiom-missing`. It has read access only and publishes nothing. The repository is public, so
-anyone can read the logs.
+anyone can read the logs. A second job, `libraries`, compares `system/crypto/vendor` with what the makers published and runs `cargo deny`: only the libraries on spec 49's list, none with a known flaw. It is by itself so that a flaw that
+becomes known doesn't hide what the tests say.

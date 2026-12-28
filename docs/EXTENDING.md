@@ -165,6 +165,18 @@ friends) unless the app needs kernel data, as Monitor does.
 `builtin` in `system/userland/src/bin/shell.rs`. Most are written `"name" if !have("name")`
 so that the BusyBox version wins when it is on the disk. Add the command to `HELP`.
 
+## A library for cryptography
+
+Only for a stage of a spec that needs it, and only one on the list in `docs/specs/49-cryptography.md`. That spec's "Contracts" say what each function promises.
+
+1. In `system/crypto/Cargo.toml`: its exact version (`"=1.2.3"`), without default features. Look the version up in rustsec.org's list first.
+2. `cargo vendor --versioned-dirs vendor` there, and the same versions in the lock files of `system/kernel` and `system/userland`.
+3. A function in `system/crypto/src/lib.rs` whose name says what it is for, never which method it uses, and doesn't panic because of what it is given.
+4. Published examples in `known.rs`, each also with one bit changed. A new name there is run in all three places by itself; add it to `tests/crypto.rs`.
+5. The names in `deny.toml`. If the kernel uses it, look for SSE in the kernel's code (`objdump -d`, `xmm`): there must be none.
+
+Whatever makes a key, a salt or a nonce in the kernel takes it from `random::for_keys`, never from `random::fill`.
+
 ## A driver for a virtio device
 
 `blk.rs` is the example.

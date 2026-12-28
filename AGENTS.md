@@ -33,10 +33,11 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services` uses it |
+| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`, `random` the generator, `known` published examples). `vendor/` is other people's code: **never edit it** |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves` and `stuck`, which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -62,6 +63,8 @@ Deeper reference, read when the task needs it:
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/acpi_tables.rs` | Damaged ACPI tables at `acpi.rs`, without QEMU |
+| `tests/crypto.rs` | Published examples, the generator of random numbers, and the versions of the libraries, without QEMU |
+| `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
@@ -96,6 +99,7 @@ cargo test --test processor       # only the 8086 comparison (no QEMU needed)
 cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test acpi_tables     # only reading ACPI tables (no QEMU needed)
+cargo test --test crypto          # only cryptography and random numbers (no QEMU needed)
 cargo test --test kept            # only the messages kept over a restart (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
@@ -156,6 +160,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - TCP takes every byte it promised room for, whatever the socket's queue says by then. Otherwise transfers stall.
 - `acpi.rs` imports nothing from the kernel. Whatever is newly believed from a table needs a lie about it in `damaged_tables_do_no_harm`.
 - `system/zone.rs` imports nothing and takes no memory. Whatever is newly believed from a zone file needs a lie about it in `a_damaged_zone_file_does_no_harm`.
+- Numbers for a key, a salt or a nonce come from `random::for_keys`. `random::fill` also answers before there are enough. Nothing that counts may
+  go into early answers, and a new source needs a rule in `nothing_counts_for_nothing`.
+- The disk driver and the keyboard call `random::moment` too, so nothing in `random.rs` may hold `ALL` while it waits for a device.
+- `random::moment` is called by the tick: it asks for no memory and logs nothing. Never log a number, only where it came from.
+- `system/crypto` has no `unsafe`, makes no system calls and doesn't panic because of its input. The kernel may not contain SSE instructions: the registers belong to the program that called it.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.
@@ -193,6 +202,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `system/` needs its own `cargo:rerun-if-changed` line there, or edits will not rebuild.
 - The nested cargo runs set `RUSTC_BOOTSTRAP=1` and use `-Zbuild-std`. Do not "fix" that:
   the kernel and loader compile `core` themselves, which is why the toolchain is pinned.
+- Every part is built from `system/crypto/vendor` and `rust-src`, never from the network. A library is added as `docs/EXTENDING.md` says.
 - A new file on the disk needs a `put` line in `build.rs`. Two disk paths that differ only in
   capital letters fail the image build on purpose.
 - The Windows samples link with `/nodefaultlib` and `/entry:start` (`system/samples/build.rs`).

@@ -174,13 +174,14 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
 ### Sealing and passwords
 
 - `seal` and `open`: XChaCha20-Poly1305 (52 asks for it): nonce (24 bytes), the text, tag (16 bytes). `seal` makes the
-  nonce itself: it is handed a function that fills bytes with random numbers, and if that fails nothing is sealed. So no caller uses one twice by mistake. Both take a second
+  nonce itself: it is handed a function that fills bytes with random numbers, and if that fails, or leaves only zeros, nothing is sealed. So no caller uses one twice by mistake. Both take a second
   text, `about`, that isn't kept but must be the same when opening: what the sealed thing is for.
 - `password`: Argon2id with one lane, 32 bytes. The caller says how much memory (64 KB to 4 GB) and how many rounds (1 to 64),
   because 50 and 52 want different ones, and keeps both beside the salt. Memory times rounds is 4 GB at most, because 52 reads these
   figures from a disk that may be damaged or hostile, and asks where nothing else can run meanwhile. Anything else is refused. **Whether there
   is so much memory is for the caller to look at first:** a program reads `/proc/meminfo`, because AXIOM, like Linux, hands memory out when it is used and closes
-  a program that uses more than there is; the kernel asks `mem::tight`, because it stops when memory runs out.
+  a program that uses more than there is; the kernel asks `mem::tight`, because it stops when memory runs out. The
+  memory it worked in is wiped: its last piece gives the key away. What is stored to check a password against (50) is never also a key (52): two salts.
 - `same` compares two sums or keys and takes equally long whether they are alike or not.
 
 ### Licences

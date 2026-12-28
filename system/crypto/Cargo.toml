@@ -8,7 +8,7 @@ publish = false
 # Only what docs/specs/49-cryptography.md lists. Each version is exact, and its source is in vendor/.
 # `full` is for programs. The kernel builds only what it uses.
 [features]
-full = ["dep:argon2", "dep:chacha20poly1305", "dep:ed25519-dalek", "dep:subtle"]
+full = ["dep:argon2", "dep:blake2", "dep:chacha20poly1305", "dep:ed25519-dalek", "dep:poly1305", "dep:subtle"]
 [dependencies]
 chacha20 = { version = "=0.10.2", default-features = false, features = ["cipher", "zeroize"] }
 sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
@@ -17,3 +17,6 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "z
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"], optional = true }
 subtle = { version = "=2.6.1", default-features = false, optional = true }
+# Nothing here calls these two. The libraries above use them, and don't ask them to wipe what they leave behind: this does.
+blake2 = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
+poly1305 = { version = "=0.9.1", default-features = false, features = ["zeroize"], optional = true }

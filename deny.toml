@@ -22,6 +22,7 @@ allow = [
     # what those need
     "aead", "base64ct", "blake2", "block-buffer", "cfg-if", "cipher", "cmov", "cpufeatures", "crypto-common", "ctutils", "digest", "ed25519", "fiat-crypto",
     "hybrid-array", "inout", "libc", "poly1305", "signature", "typenum", "universal-hash",
+    # `password-hash` and `phc` are in vendor/ and the lock files too, because argon2 could use them. Nothing builds them.
     # only while building
     "curve25519-dalek-derive", "proc-macro2", "quote", "rustc_version", "semver", "syn", "unicode-ident",
 ]

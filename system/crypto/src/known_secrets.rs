@@ -150,23 +150,32 @@ fn purposes() -> Result<(), &'static str> {
     }
     Ok(())
 }
-/// A key and a signature that fit every message, for whoever checks less strictly.
+/// Signatures that whoever checks less strictly takes: with a weak key, which fits every message, with a weak first half, and with a
+/// second half that is too large, so that there are two for one message.
 fn weak_keys_are_refused() -> Result<(), &'static str> {
-    let (mut weak, sum) = ([0; 32], sum(&[b"anything"]));
-    weak[0] = 1;
-    let mut r = [0; 79];
-    r[..6].copy_from_slice(b"AXSIG1");
-    r[6..14].copy_from_slice(&number(&weak));
-    r[14] = 1;
-    r[15..47].copy_from_slice(&weak);
-    // The library's ordinary check takes it: so this is one, and the strict check is what keeps it out.
+    const ONE: [u8; 32] = hex("0100000000000000000000000000000000000000000000000000000000000000");
+    // The curve's base point: with it as first half and 1 as second, the weak key fits every message too.
+    const BASE: [u8; 32] = hex("5866666666666666666666666666666666666666666666666666666666666666");
+    // Worked out once from the first secret key of RFC 8032 and `signs_as_others_do`'s message: S = k * a, and S + L.
+    const WEAK_HALF: [u8; 64] = hex("010000000000000000000000000000000000000000000000000000000000000021db83d1f5c9e1a1509dfecb7cd72a6e3317d4a405685f3ddf8258cffce34e0f");
+    const TOO_LARGE: [u8; 64] = hex("3bc585db964c2d89096f184ba0bbc063629eaa615af9e2525f28288bebc933237ee8931db9d991bbe265be0e82243c99eb9f6de025a4dffb985c228350f26d17");
+    let (sum, public) = (sum(&[b"abc"]), SIGNED[0].1);
+    let both = |a: [u8; 32], b: [u8; 32]| { let mut s = [0; 64]; s[..32].copy_from_slice(&a); s[32..].copy_from_slice(&b); s };
     let mut said = [0; 39];
     said[..6].copy_from_slice(b"AXSIG1");
-    said[6] = 1;
+    said[6] = Purpose::App as u8;
     said[7..].copy_from_slice(&sum);
-    let s = Signature::from_bytes(&r[15..].try_into().unwrap());
-    is(ed25519_dalek::Verifier::verify(&VerifyingKey::from_bytes(&weak).unwrap(), &said, &s).is_ok(), "this is no example of a weak key")?;
-    is(!verify(&weak, Purpose::System, &sum, &r), "a weak key was taken")
+    for (key, s, careless) in [(ONE, both(ONE, [0; 32]), true), (ONE, both(BASE, ONE), true), (public, WEAK_HALF, true), (public, TOO_LARGE, false)] {
+        // The library's ordinary check takes three of them: so these are examples, and only the strict check keeps them out.
+        is(ed25519_dalek::Verifier::verify(&VerifyingKey::from_bytes(&key).unwrap(), &said, &Signature::from_bytes(&s)).is_ok() == careless, "this is no example")?;
+        let mut r = [0; 79];
+        r[..6].copy_from_slice(b"AXSIG1");
+        r[6..14].copy_from_slice(&number(&key));
+        r[14] = Purpose::App as u8;
+        r[15..].copy_from_slice(&s);
+        is(!verify(&key, Purpose::App, &sum, &r), "a weak one was taken")?;
+    }
+    Ok(())
 }
 
 /// Every bit of a sealed text and of a record, and every shorter length.
@@ -209,7 +218,9 @@ fn nonsense_does_no_harm() -> Result<(), &'static str> {
 }
 fn without_random_numbers() -> Result<(), &'static str> {
     is(seal(&KEY, b"", TEXT, &mut |_| None).is_none(), "it sealed without random numbers")?;
-    is(pair(&mut |_| None).is_none(), "it made a key without random numbers")
+    is(pair(&mut |_| None).is_none(), "it made a key without random numbers")?;
+    // One that says yes and fills nothing.
+    is(seal(&KEY, b"", TEXT, &mut |_| Some(())).is_none() && pair(&mut |_| Some(())).is_none(), "it took zeros for random numbers")
 }
 fn impossible_costs() -> Result<(), &'static str> {
     const MOST: u32 = 4 << 20;

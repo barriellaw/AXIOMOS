@@ -63,6 +63,9 @@ fn without_random_numbers_nothing_is_made() { knows("without_random_numbers_noth
 fn impossible_costs() { knows("impossible_costs"); }
 #[test]
 fn same_is_the_same() { knows("same_is_the_same"); }
+// This one is in `knows` itself, because it looks at the memory that a program gives back.
+#[test]
+fn nothing_is_left_behind() { knows("nothing_is_left_behind"); }
 
 /// What a lock file names: name and version, and the sum of the source it was made with. None: it lies in this repository.
 fn locked(part: &str) -> BTreeMap<String, Option<String>> {
@@ -97,7 +100,7 @@ fn one_version_of_each() {
     }
     assert_eq!(kept, all, "system/crypto/vendor isn't what system/crypto/Cargo.lock names");
     let toml = fs::read_to_string(root.join("crypto/Cargo.toml")).unwrap();
-    let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty()).collect();
+    let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     assert!(direct.len() > 1 && direct.iter().all(|l| l.contains("version = \"=")), "each version has to be exact: {direct:?}");
 }
 /// What the licences ask for is on AXIOM's disk.

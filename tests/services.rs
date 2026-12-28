@@ -778,15 +778,16 @@ fn next_agrees_with_trying_every_minute() {
 // ---- The watcher: what to do when ----
 
 /// Stands in for `main.rs`: does what the watcher says, and notes it. A service here has a main program and may have left a child behind.
-struct World { w: Watch, ms: u64, clock: i64, did: Vec<(u64, String)>, main: BTreeSet<usize>, group: BTreeSet<usize>, open: BTreeSet<usize>, names: Vec<String>, /** Programs that can't run. */ bad: BTreeSet<String>, gone: bool, files: (Vec<Service>, Vec<Refused>) }
+struct World { w: Watch, ms: u64, clock: i64, did: Vec<(u64, String)>, main: BTreeSet<usize>, group: BTreeSet<usize>, open: BTreeSet<usize>, names: Vec<String>, /** Programs that can't run. */ bad: BTreeSet<String>, gone: bool, files: (Vec<Service>, Vec<Refused>), /** What was read last. */ read: Vec<Service>, /** What is on the disk of what the watcher remembers, and whether it asked for more to be written. */ disk: ([String; 2], bool) }
 /// When the world begins, unless a test says otherwise: a Monday.
 const MONDAY: &str = "2026-12-28 10:00";
 impl World {
     fn new(all: Vec<Service>) -> World { World::with(all, vec![], "") }
     fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World { World::from(at(MONDAY), all, refused, [state, ""], "") }
     fn from(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str) -> World {
-        let (w, first) = Watch::new(all.clone(), refused.clone(), state, ran, Now { ms: 0, clock });
-        let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, files: (all, refused) };
+        let (mut w, mut first) = Watch::new(all.clone(), refused.clone(), state, ran, Now { ms: 0, clock });
+        first.extend(w.gone());
+        let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, read: all.clone(), files: (all, refused), disk: (state.map(String::from), false) };
         o.act(first);
         o
     }
@@ -795,7 +796,7 @@ impl World {
     fn state(&self, name: &str) -> State { self.w.rows().iter().find(|r| r.name == name).unwrap().state }
     fn name(&mut self, i: usize) -> String { while self.names.len() <= i { self.names.push(String::new()); } self.names[i] = self.w.service(i).name.clone(); self.names[i].clone() }
     fn act(&mut self, todo: Vec<Do>) {
-        let mut todo: VecDeque<Do> = todo.into();
+        let (mut todo, mut gone): (VecDeque<Do>, Vec<usize>) = (todo.into(), vec![]);
         while let Some(d) = todo.pop_front() {
             let now = self.now();
             let (what, more) = match d {
@@ -807,11 +808,11 @@ impl World {
                     if self.bad.contains(&n) { let mut m = self.w.ended(i, End::Cannot("There is no file with that name.".into()), now); m.extend(self.w.empty(i, now)); (format!("cannot {n}"), m) }
                     else { self.main.insert(i); self.group.insert(i); (format!("start {n}"), self.w.started(i, now)) }
                 }
-                Do::Signal(i, s) => { if s == 9 { self.group.remove(&i); if self.main.remove(&i) { let m = self.w.ended(i, End::Signal(9), now); todo.extend(m); } todo.extend(self.w.empty(i, now)); } (format!("signal {s} {}", self.name(i)), vec![]) }
+                Do::Signal(i, s) => { if s == 9 { gone.push(i); } (format!("signal {s} {}", self.name(i)), vec![]) }
                 Do::Log(i, t) => (format!("log {}: {t}", self.name(i)), vec![]),
                 Do::Notice(t, x) => (format!("notice {t}: {x}"), vec![]),
-                Do::Remember => ("remember".into(), vec![]),
-                Do::Read => { let (a, r) = self.files.clone(); ("read".into(), self.w.read_again(a, r, now)) }
+                Do::Remember => { self.disk.1 = true; ("remember".into(), vec![]) }
+                Do::Read => { let (a, r) = self.files.clone(); if self.read != a { self.did.push((self.ms, "other files".into())); self.read = a.clone(); } ("read".into(), self.w.read_again(a, r, now)) }
                 Do::Answer(who, ok, lines) => (format!("answer {who} {} {}", if ok { "ok" } else { "no" }, lines.join("|")), vec![]),
                 Do::List(who) => (format!("list {who}"), vec![]),
                 Do::Gone => { assert!(!std::mem::replace(&mut self.gone, true), "gone twice"); assert!(self.main.is_empty() && self.group.is_empty(), "gone too early"); ("gone".into(), vec![]) }
@@ -819,7 +820,18 @@ impl World {
             self.did.push((self.ms, what));
             todo.extend(more);
         }
+        self.keep();
+        // The watcher hears only later that they are gone.
+        for i in gone {
+            let now = self.now();
+            self.group.remove(&i);
+            if self.main.remove(&i) { let d = self.w.ended(i, End::Signal(9), now); self.act(d); }
+            let d = self.w.empty(i, now);
+            self.act(d);
+        }
     }
+    /// What happens later in AXIOM happens after this.
+    fn keep(&mut self) { if std::mem::take(&mut self.disk.1) { self.disk.0 = [false, true].map(|p| self.w.state(p)); } }
     /// The main program ends; a child stays behind if `child`.
     fn ends(&mut self, name: &str, how: End, child: bool) {
         let i = self.i(name);
@@ -864,8 +876,8 @@ impl World {
     /// When it started, as clocks showed it.
     fn starts(&self, name: &str) -> Vec<String> { self.when(&format!("start {name}")).into_iter().map(|t| shown(self.clock + (t / 1000) as i64)).collect() }
     fn next(&self, name: &str) -> Option<String> { self.w.rows().iter().find(|r| r.name == name).unwrap().next.map(shown) }
-    /// AXIOM goes off here and comes back then, with what was remembered.
-    fn later(self, clock: &str) -> World { let (a, p) = (self.w.state(false), self.w.state(true)); World::from(at(clock), self.files.0, self.files.1, [&a, &p], "") }
+    /// AXIOM goes off here and comes back then, with what was written down.
+    fn later(self, clock: &str) -> World { let [a, p] = &self.disk.0; World::from(at(clock), self.files.0.clone(), self.files.1.clone(), [a, p], "") }
 }
 fn named_so(name: &str, whose: Whose, lines: &[&str]) -> Service { let mut s = with(whose, lines).unwrap(); s.name = name.into(); s }
 fn own(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Admin, lines) }
@@ -1408,16 +1420,64 @@ fn a_job_begins_with_what_its_file_says() {
 #[test]
 fn turned_on_in_its_file() {
     let job = |on: &str| vec![own("n", &["at = \"03:30\"", on])];
-    for how in ["file", "gone", "restart"] {
-        let mut o = World::new(if how == "gone" { job("on = \"yes\"") } else { job("on = \"no\"") });
-        if how == "gone" { o.files.0.clear(); o.ask(1, "again n"); }
+    for how in ["file", "gone", "restart", "gone, restart", "gone while off, restart"] {
+        let gone = how.starts_with("gone");
+        let mut o = World::new(if gone { job("on = \"yes\"") } else { job("on = \"no\"") });
+        if gone { o.files.0.clear(); }
+        if how == "gone while off, restart" { o = o.later("2026-12-28 12:00"); } else if gone { o.ask(1, "again n"); }
         o.until("2026-12-31 10:00", 1000, End::Code(0));
         o.files.0 = job("on = \"yes\"");
-        let mut o = if how == "restart" { o.later("2026-12-31 10:00") } else { o };
+        let mut o = if how.ends_with("restart") { o.later("2026-12-31 10:00") } else { o };
         o.ask(1, "again n");
         assert_eq!(o.took(&["answer 1 ok"]), ["answer 1 ok n runs next at 2027-01-01 03:30 UTC."], "{how}");
         o.until("2027-01-01 03:00", 1000, End::Code(0));
         assert!(o.starts("n").is_empty(), "{how}");
+    }
+}
+
+/// A mistake in a file is put right without a word to anybody, as any other change. What was missed meanwhile is made up for.
+#[test]
+fn a_mistake_put_right() {
+    let job = vec![own("n", &["at = \"03:30\""])];
+    let broken = vec![Refused { name: "n".into(), whose: Whose::Admin, folder: "/f".into(), why: "n.service isn't used".into() }];
+    for from_the_start in [false, true] {
+        let mut o = if from_the_start { World::with(vec![], broken.clone(), "") } else { World::new(job.clone()) };
+        o.files = (vec![], broken.clone());
+        o.until("2026-12-29 09:00", 1000, End::Code(0));
+        assert!(o.when("start n").is_empty() && o.w.refused() == ["n.service isn't used"]);
+        o.files = (job.clone(), vec![]);
+        o.until("2026-12-29 09:10", 1000, End::Code(0));
+        assert!(o.w.refused().is_empty());
+        assert_eq!(o.starts("n").len(), !from_the_start as usize);
+        o.until("2026-12-30 04:00", 1000, End::Code(0));
+        assert_eq!(o.starts("n").last().unwrap(), "2026-12-30 03:30");
+        // Nobody looks when there is nothing wrong.
+        o.did.clear();
+        o.until("2026-12-30 23:00", 1000, End::Code(0));
+        assert!(o.took(&["read"]).is_empty());
+    }
+}
+
+/// A job whose time has come may still wait for a service. `stop` ends that as well, and its next time stands.
+#[test]
+fn a_job_that_waits_can_be_stopped() {
+    for when in ["at = \"03:30\"", "every = \"1d\""] {
+        let mut o = World::from(at("2026-12-29 03:29"), vec![own("a", &["ready = \"says-so\"", "again = \"always\""]), own("n", &[when, "after = [\"a\"]"])], vec![], ["n - 1798000000 1798428600 1798428605 0 03:30", ""], "");
+        o.wait(70_000);
+        assert_eq!(o.state("n"), State::Waiting);
+        o.did.clear();
+        o.ask(1, "stop n");
+        o.wait(10_000);
+        o.says_ready("a");
+        o.wait(60_000);
+        assert_eq!(o.took(&["answer", "start n"]), ["answer 1 ok n has ended."], "{when}");
+        assert!(o.next("n").unwrap().starts_with("2026-12-30 03:"), "{:?}", o.next("n"));
+        // Nor does it run at the next start.
+        let mut o = o.later("2026-12-29 09:00");
+        o.wait(0);
+        o.says_ready("a");
+        o.wait(1000);
+        assert!(o.when("start n").is_empty(), "{when}");
     }
 }
 
@@ -1758,7 +1818,7 @@ fn a_strange_service_does_no_harm() {
         // Whoever nobody asks about begins at most seven times in any minute: a run of six tries, and the first of the next.
         for n in ["a", "b", "c", "d"] {
             let all: Vec<u64> = o.did.iter().filter(|d| d.1 == format!("start {n}") || d.1 == format!("cannot {n}")).map(|d| d.0).collect();
-            let asked: Vec<u64> = o.did.iter().filter(|d| d.1 == "read" || d.1 == "clock" || d.1.starts_with("answer")).map(|d| d.0).collect();
+            let asked: Vec<u64> = o.did.iter().filter(|d| d.1 == "other files" || d.1 == "clock" || d.1.starts_with("answer")).map(|d| d.0).collect();
             for w in all.windows(8) { assert!(w[7] - w[0] > 59_000 || asked.iter().any(|t| (w[0]..=w[7]).contains(t)), "{n}: {w:?}"); }
         }
         // Everybody gets signal 9 in the end, and then it is over.

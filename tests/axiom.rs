@@ -2690,6 +2690,17 @@ fn all_folders_share_the_256() {
     has(&c, &[&format!("2 files in {MINE} aren't used: AXIOM takes 256 services at most.\n"), "AXIOM takes 256 services at most, and there are that many. Remove one first.\n", "mine.service other.service third.service zz.service\n"]);
     assert!(["ours on 20", "mine on 20", "other on 20"].iter().all(|l| c.contains(&format!("\n{l}"))) && !c.contains("\nzz ") && !c.contains("\nthird "), "{t}");
 }
+/// A folder that can't be read isn't an empty one: what runs goes on.
+#[test]
+fn a_folder_that_cannot_be_read_stops_nobody() {
+    if !ready() || !tools() { return; }
+    let script = "/axiom/services watch &\nbusybox sleep 1\nbusybox mv /etc/axiom/services /etc/axiom/aside\nbusybox ln -s services /etc/axiom/services\nservices again mine\nservices\nbusybox rm /etc/axiom/services\nbusybox mv /etc/axiom/aside /etc/axiom/services\nservices again mine\necho [whole\nservices\necho ]\n";
+    let t = with_services("folder", script, &[placed("ours", "stays", ""), theirs("mine", "stays", "")], None);
+    let c = close(&t);
+    has(&c, &["mine runs.\n", "\nours on 20", "/etc/axiom/services can't be read ("]);
+    let whole = &c[c.find("[whole").unwrap()..];
+    assert!(whole.contains("\nours on 20") && whole.contains("\nmine on 20") && !whole.contains("can't be read"), "{t}");
+}
 /// One line in Terminal puts in a job, and says what will happen.
 #[test]
 fn a_command_becomes_a_job() {
@@ -2702,6 +2713,7 @@ fn a_command_becomes_a_job() {
     script += &say("add", "services add 'at 03:30' busybox cat 'a \"b\\' /home/list.txt");
     // It would run in another folder, where the same words mean something else.
     script += &say("here", "services add 'every 7d' busybox rm -r list.txt");
+    script += &say("letters", "busybox sh -c '/axiom/services add \"every 7d\" busybox rm \"/home/caf$(printf \"\\351\")\"'");
     script += &say("dot", "services add 'every 7d' busybox cp -r . /tmp/x");
     script += &say("file", &format!("cat {MINE}/busybox-2.service\nbusybox stat -c %a {MINE}/busybox-2.service"));
     script += &say("list", "services");
@@ -2725,6 +2737,7 @@ fn a_command_becomes_a_job() {
     let add = part("add");
     assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30 UTC.\nTo turn it off, type \"services off busybox-2\". To remove it, delete that file.\nadd gave 0"), "{t}");
     is("here", "\"list.txt\" would be looked for in /, not in this folder. Write its whole path: /home/list.txt\nhere gave 1");
+    is("letters", "The command has a letter in it that AXIOM can't read. Give the file another name first.\nletters gave 1");
     is("dot", "\".\" would be looked for in /, not in this folder. Write its whole path: /home\ndot gave 1");
     is("file", "name = \"busybox-2\"\nsays = \"/bin/busybox cat a \\\"b\\\\ /home/list.txt\"\nat = \"03:30\"\nagain = \"never\"\nrun = [\"/bin/busybox\", \"cat\", \"a \\\"b\\\\\", \"/home/list.txt\"]\n600\nfile gave 0");
     let list = part("list");

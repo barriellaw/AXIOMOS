@@ -30,6 +30,8 @@ const PATIENCE: u64 = 10_000;
 /// Whoever ran this long wasn't a failure, and this many failures in a row are enough.
 const LONG: u64 = 60_000;
 const TRIES: u32 = 6;
+/// How long a mistake that was put right in a file may stay unnoticed.
+const LOOK: u64 = 600_000;
 /// How many services that aren't there now are remembered.
 const STRANGERS: usize = 1000;
 
@@ -42,7 +44,7 @@ enum Phase {
     /** On its way out: when it gets signal 9, whether the main program is gone, and what comes after the last of its group. */ Goes { kill: u64, main: bool, then: Then },
 }
 struct Run {
-    s: Service, /** Its file has changed. This counts from the next start. */ new: Option<Service>, /** Whether there is a file for it. */ here: bool, /** It is in a circle: why it can't start. */ stuck: Option<String>,
+    s: Service, /** Its file has changed. This counts from the next start. */ new: Option<Service>, /** Whether there is a file for it that can be used. */ here: bool, /** Somebody took its file away, which is more than a mistake in it. */ gone: bool, /** It is in a circle: why it can't start. */ stuck: Option<String>,
     choice: Option<bool>, past: Past, result: String, since: i64, phase: Phase, tries: u32, given_up: bool, open: bool, notes: Vec<String>,
     /** When a job runs next. Never one that has passed while it runs. */ due: Option<i64>, /** Its log says already that a time came during this run. */ late: bool, /** So was the run before: whoever was told once needn't hear it every hour. */ lost: bool,
 }
@@ -50,7 +52,7 @@ impl Run {
     /// What its file says now.
     fn file(&self) -> &Service { self.new.as_ref().unwrap_or(&self.s) }
     /// What is remembered of when it runs: `off` says that no time counts.
-    fn seen(&self) -> String { if self.file().timed() && !self.on() { "off".into() } else { word(self.file().when) } }
+    fn seen(&self) -> String { if self.gone { "-".into() } else if self.file().timed() && !self.on() { "off".into() } else { word(self.file().when) } }
     fn is_due(&self, now: Now) -> bool { matches!(self.phase, Phase::Idle | Phase::Pause(_)) && self.due.is_some_and(|t| t <= now.clock) }
     fn on(&self) -> bool { let s = self.file(); self.choice.filter(|_| s.stays_on.is_none()).unwrap_or(s.on) }
     fn state(&self) -> State {
@@ -69,7 +71,7 @@ impl Run {
 enum Want { Runs, Gone }
 struct Line { choice: Option<bool>, past: Past, result: String, when: String }
 #[derive(Default)]
-pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** A job's time has come, and the folders are being read before it begins. */ due: bool, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
+pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** A job's time has come, and the folders are being read before it begins. */ due: bool, /** When to look whether what was wrong with a file has been put right. */ look: Option<u64>, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
 
 impl Watch {
     /// `state` is what `state` gave the last time, for a person's as the second. `ran` names those that ran since AXIOM started, when only the watcher starts again.
@@ -83,6 +85,12 @@ impl Watch {
         let d = w.read_again(all, refused, now);
         w.ran.clear();
         (w, d)
+    }
+    /// Every folder was read at the start. Whoever has no file there any more has missed nothing if it comes back one day.
+    pub fn gone(&mut self) -> Vec<Do> {
+        let mut d = vec![];
+        for ((_, name), l) in &mut self.strangers { if l.when != "-" && !self.refused.iter().any(|r| r.name == *name) { l.when = "-".into(); d = vec![Do::Remember]; } }
+        d
     }
     /// The folders were read. What runs is left alone, unless its file is gone.
     pub fn read_again(&mut self, all: Vec<Service>, refused: Vec<Refused>, now: Now) -> Vec<Do> {
@@ -98,7 +106,7 @@ impl Watch {
                 let old = self.strangers.remove(&key(&s)).unwrap_or(Line { choice: None, past: Past { since: now.clock, start: None, end: None }, result: "-".into(), when: String::new() });
                 let (past, lost) = (read::settled(old.past, now.clock), s.timed() && old.result == LOST);
                 fresh.push(self.all.len());
-                let mut r = Run { s, new: None, here: true, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: lost, open: false, notes: vec![], due: None, late: false, lost };
+                let mut r = Run { s, new: None, here: true, gone: false, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: lost, open: false, notes: vec![], due: None, late: false, lost };
                 // Another time than the one that was last seen, or it was off then: that one wasn't missed.
                 if r.s.timed() && old.when != r.seen() { r.past.since = now.clock; }
                 self.all.push(r);
@@ -107,7 +115,8 @@ impl Watch {
             let r = &mut self.all[i];
             let back = !std::mem::replace(&mut r.here, true);
             if back { fresh.push(i); }
-            let (was, old) = (r.file().timed(), if back { String::new() } else { r.seen() });
+            let (was, old) = (r.file().timed(), r.seen());
+            r.gone = false;
             // From now on it runs all the time, and nothing else would ever start it.
             if was && !s.timed() && r.phase == Phase::Idle { fresh.push(i); }
             let waits = !was && s.timed() && matches!(r.phase, Phase::Held | Phase::Pause(_));
@@ -118,7 +127,9 @@ impl Watch {
         }
         for i in 0..self.all.len() {
             let r = &mut self.all[i];
-            if there.contains(&key(&r.s)) || !r.here { continue; }
+            if there.contains(&key(&r.s)) { continue; }
+            if !broken.contains(&r.s.name[..]) && !std::mem::replace(&mut r.gone, true) { d.push(Do::Remember); }
+            if !r.here { continue; }
             // One with a mistake in its file goes on, but isn't started again.
             r.here = false;
             if !broken.contains(&r.s.name[..]) { self.stop(i, Then::Nothing, now, &mut d); } else if matches!(r.phase, Phase::Held | Phase::Pause(_)) { self.idle(i, now, &mut d); }
@@ -145,6 +156,7 @@ impl Watch {
             }
             self.pump(now, &mut d);
         }
+        self.look = (!self.refused.is_empty() || !self.circles.is_empty()).then_some(now.ms.saturating_add(LOOK));
         if !fresh.is_empty() || turned { d.push(Do::Remember); }
         for (who, what, name) in std::mem::take(&mut self.first) { 
             // One that was only now put in is on its way already.
@@ -216,7 +228,7 @@ impl Watch {
                 r.tries = if long && (r.s.when == When::Always || r.s.again == Again::Always) { 0 } else { r.tries + 1 };
                 if r.tries >= TRIES {
                     r.given_up = true;
-                    if job { r.result = LOST.into(); }
+                    if job { r.result = LOST.into(); d.push(Do::Remember); }
                     let told = std::mem::replace(&mut r.lost, true) && job;
                     let mut name = r.s.name.clone();
                     if let Some(c) = name.get_mut(..1) { c.make_ascii_uppercase(); }
@@ -266,6 +278,7 @@ impl Watch {
                 _ => {}
             }
         }
+        if !self.leaving && self.look.is_some_and(|t| t <= now.ms) { self.look = None; d.push(Do::Read); }
         self.pump(now, &mut d);
         d
     }
@@ -273,7 +286,7 @@ impl Watch {
     pub fn next(&self, now: Now) -> Option<u64> {
         let phase = |r: &Run| match &r.phase { Phase::Pause(t) | Phase::Runs { until: Some(t), .. } | Phase::Goes { kill: t, .. } => Some(*t), _ => None };
         let job = |r: &Run| (!self.leaving && r.here && r.on() && r.file().timed() && r.stuck.is_none()).then(|| now.ms.saturating_add(r.due.map_or(60, |t| t.saturating_sub(now.clock).clamp(0, 60)) as u64 * 1000));
-        self.all.iter().flat_map(|r| [phase(r), job(r)]).flatten().min()
+        self.all.iter().flat_map(|r| [phase(r), job(r)]).flatten().chain(self.look.filter(|_| !self.leaving)).min()
     }
     /// AXIOM turns off: everybody is asked to end at the same time, or a few who don't would take too long.
     pub fn leave(&mut self, now: Now) -> Vec<Do> {
@@ -339,6 +352,9 @@ impl Watch {
             // A run that was given up stays so until the next one begins.
             if !job || what == "off" { r.given_up = false; }
             self.asks.push((who, i, Want::Gone));
+            // Its time has come and it still waits for another: without this it would be due again at once.
+            let r = &mut self.all[i];
+            if job && what == "stop" && r.phase == Phase::Held { (r.past.start, r.past.end) = (Some(now.clock), None); d.push(Do::Remember); }
             self.tell(i, Want::Runs, false, |n| format!("{n} was stopped."), d);
             if !idle { self.stop(i, Then::Nothing, now, d); } else {
                 self.tell(i, Want::Gone, true, |n| if !job { format!("{n} isn't running.") } else if what == "off" { format!("{n} is off.") } else { format!("{n} isn't running. To leave out its times, type \"services off {n}\".") }, d);

@@ -63,6 +63,8 @@ fn main() {
         [what @ ("start" | "stop" | "again" | "on" | "off"), name] => tell(what, name),
         ["log", name] => log(name),
         ["check", file] => check(file),
+        // Another letter in its place would be another file.
+        ["add", ..] if std::env::args_os().any(|a| a.to_str().is_none()) => { eprintln!("The command has a letter in it that AXIOM can't read. Give the file another name first."); false }
         ["add", when, program, ref more @ ..] => add_one(when, program, more).map_err(|why| eprintln!("{why}")).is_ok(),
         _ => { eprintln!("Use:\n  services             list what runs by itself\n  services start NAME  start it now, until AXIOM is turned off\n  services stop NAME   stop it, until AXIOM starts again\n  services again NAME  stop it and start it\n  services on NAME     start it now and every time\n  services off NAME    stop it for good\n  services log NAME    show what it said\n  services check FILE  say what is wrong with a service's file\n  services add WHEN COMMAND...  run a command by itself; WHEN is like \"at 03:30\", \"at sun 03:30\", \"at sign-in\" or \"every 6h\""); false }
     };
@@ -195,16 +197,21 @@ fn contents(p: &Path, follow: bool) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 struct Found { whose: Whose, folder: String, name: String, text: Result<Vec<u8>, String> }
-/// Reads every service there is: in the folders, or in the files that were named.
-fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
-    let (mut all, mut more): (Vec<Found>, Vec<Refused>) = (vec![], vec![]);
+/// Reads every service there is: in the folders, or in the files that were named. The third says which folders couldn't be read: they aren't empty.
+fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>, Vec<Refused>) {
+    let (mut all, mut more, mut failed): (Vec<Found>, Vec<Refused>, Vec<Refused>) = (vec![], vec![], vec![]);
     for f in files {
         let p = Path::new(f);
         all.push(Found { whose: Whose::Admin, folder: p.parent().unwrap_or(p).to_string_lossy().into_owned(), name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), text: contents(p, true) });
     }
     for (whose, folder) in [(Whose::Axiom, OWN), (Whose::Admin, ADMIN), (Whose::Person, MINE)] {
         if !files.is_empty() || own && whose != Whose::Axiom { continue; }
-        let mut names: Vec<String> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".service")).collect();
+        let there = match fs::read_dir(folder).and_then(|d| d.collect::<io::Result<Vec<_>>>()) {
+            Ok(there) => there,
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => vec![],
+            Err(e) => { failed.push(Refused { name: String::new(), whose, folder: folder.into(), why: format!("{folder} can't be read ({e}), so nothing new there counts yet.") }); vec![] }
+        };
+        let mut names: Vec<String> = there.iter().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".service")).collect();
         names.sort();
         let room = MOST - all.len();
         if names.len() > room { more.push(Refused { name: String::new(), whose, folder: folder.into(), why: format!("{} files in {folder} aren't used: AXIOM takes {MOST} services at most.", names.len() - room) }); }
@@ -218,7 +225,7 @@ fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
         if let Some(r) = refused.iter_mut().find(|r| f.name.strip_suffix(".service") == Some(&r.name) && r.why.ends_with(" isn't text.")) { r.why = format!("{} in {} isn't used: {why}", read::short(&f.name), r.folder); }
     }
     refused.extend(more);
-    (services, refused)
+    (services, refused, failed)
 }
 
 // ---- The watcher ----
@@ -226,7 +233,7 @@ fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
 #[derive(Default)]
 struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, /** Lines that found no room. */ lost: usize, socket: Option<OwnedFd>, /** Its name, and the number of the file that got it. */ path: Option<(String, u64)> }
 struct Client { id: u64, s: UnixStream, got: Vec<u8>, asked: bool, say: Option<Vec<u8>>, until: u64 }
-struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, began: Instant, write_at: Option<u64>, dirty: bool, /** What the two files of what is remembered say, a person's as the second. */ kept: [String; 2], gone: bool }
+struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, /** What the folders had when all of them could be read. */ known: (Vec<Service>, Vec<Refused>), began: Instant, write_at: Option<u64>, dirty: bool, /** What the two files of what is remembered say, a person's as the second. */ kept: [String; 2], gone: bool }
 
 /// Moves a file up and out of the way. The copy closes when a program starts.
 fn lift(f: OwnedFd) -> io::Result<OwnedFd> { let n = call(72, [f.as_raw_fd() as u64, 1030, HIGH]); if n < 0 { Err(io::Error::from_raw_os_error(-n as i32)) } else { Ok(unsafe { OwnedFd::from_raw_fd(n as i32) }) } }
@@ -246,14 +253,18 @@ fn watcher(own: bool, files: &[&str]) -> bool {
     let bell = call(289, [u64::MAX, &raw const mask as u64, 8, 0o2004000]);
     let bell: fs::File = match lift(unsafe { OwnedFd::from_raw_fd(bell as i32) }) { Ok(b) => b.into(), Err(e) => { mistake(&format!("Services can't start: {e}.")); return false; } };
     let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
-    let (all, refused) = gather(own, &files);
+    let (all, refused, failed) = gather(own, &files);
+    let known = (all.clone(), refused.clone());
+    let whole = failed.is_empty() && !own && files.is_empty();
+    let refused = [refused, failed].concat();
     // From a watcher before this one. Nobody answers there any more.
     for s in &all { if let Some(Socket::Path(p)) = &s.socket { let p = place(p); if is_socket(&p) { let _ = fs::remove_file(p); } } }
     let began = Instant::now();
     // In a safe start nothing of a person's is even looked at.
     let kept = [text(STATE), if own { String::new() } else { text(&format!("{KEPT}/state")) }];
-    let (w, first) = Watch::new(all, refused, [&kept[0], &kept[1]], &text(RAN), Now { ms: 0, clock: clock() });
-    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, began, write_at: None, dirty: false, kept, gone: false };
+    let (mut w, mut first) = Watch::new(all, refused, [&kept[0], &kept[1]], &text(RAN), Now { ms: 0, clock: clock() });
+    if whole { first.extend(w.gone()); }
+    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, known, began, write_at: None, dirty: false, kept, gone: false };
     me.act(first);
     while !me.gone { me.round(&ear, &bell); }
     me.write_all();
@@ -297,7 +308,12 @@ impl Watcher {
                 Do::Log(i, t) => self.log(i, &t),
                 Do::Notice(title, text) => { userland::message(&title, &text); }
                 Do::Remember => self.dirty = true,
-                Do::Read => { let (all, refused) = gather(self.own, &self.files); let now = self.now(); todo.extend(self.w.read_again(all, refused, now)); }
+                Do::Read => {
+                    let (all, refused, failed) = gather(self.own, &self.files);
+                    if failed.is_empty() { self.known = (all, refused); }
+                    let ((all, refused), now) = (self.known.clone(), self.now());
+                    todo.extend(self.w.read_again(all, [refused, failed].concat(), now));
+                }
                 Do::Answer(who, ok, lines) => self.answer(who, ok, &lines),
                 Do::List(who) => { let l = self.table(); self.answer(who, true, &l); }
                 Do::Gone => self.gone = true,

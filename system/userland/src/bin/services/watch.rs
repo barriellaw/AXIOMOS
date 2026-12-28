@@ -51,8 +51,9 @@ impl Run {
             Phase::Held | Phase::Pause(_) | Phase::Runs { ready: None, .. } => State::Waiting,
             Phase::Runs { .. } | Phase::Goes { then: Then::Nothing, .. } => State::On,
             Phase::Goes { .. } => State::Waiting,
-            Phase::Idle if self.given_up || self.stuck.is_some() => State::GivenUp,
-            Phase::Idle => if self.on() { State::Ended } else { State::Off },
+            Phase::Idle if self.given_up => State::GivenUp,
+            Phase::Idle if !self.on() => State::Off,
+            Phase::Idle => if self.stuck.is_some() { State::GivenUp } else { State::Ended },
         }
     }
 }
@@ -100,6 +101,8 @@ impl Watch {
         }
         self.refused = refused;
         self.sort();
+        // Whom it waits for waits for it by now.
+        for i in 0..self.all.len() { if self.all[i].stuck.is_some() && matches!(self.all[i].phase, Phase::Held | Phase::Pause(_)) { self.idle(i, now, &mut d); } }
         if !self.leaving {
             // A port is held whether its service is on or not: whoever else sat there would be trusted (76).
             for i in fresh.iter().copied() { if self.all[i].stuck.is_none() && (self.all[i].on() || matches!(self.all[i].s.socket, Some(Socket::Port(_)))) { self.open(i, &mut d); } }
@@ -169,7 +172,7 @@ impl Watch {
         let then = then.clone();
         let back = r.here && r.stuck.is_none();
         match then {
-            Then::Start if back => { r.phase = Phase::Idle; self.wish(i, now); }
+            Then::Start if back => { r.phase = Phase::Idle; self.tell(i, Want::Gone, true, |n| format!("{n} has ended."), &mut d); self.wish(i, now); }
             Then::Judge(how, long) if back && match r.s.again { Again::Always => true, Again::OnFailure => how != End::Code(0), Again::Never => false } => {
                 r.tries = if long { 0 } else { r.tries + 1 };
                 if r.tries >= TRIES {
@@ -258,10 +261,11 @@ impl Watch {
     /// Does what somebody asked, or says why not.
     fn order_to(&mut self, who: u64, what: &str, name: &str, now: Now, d: &mut Vec<Do>) {
         let mut say = |ok: bool, s: String| d.push(Do::Answer(who, ok, vec![s]));
-        let found = self.all.iter().position(|r| r.s.name == name && r.here);
+        let away = matches!(what, "stop" | "off");
+        // What runs can be stopped, also when there is something wrong with its file by now.
+        let found = self.all.iter().position(|r| r.s.name == name && (r.here || away && r.phase != Phase::Idle));
         let Some(i) = found else { return say(false, self.refused.iter().find(|r| r.name == name).map_or_else(|| format!("There is no service called \"{name}\"."), |r| r.why.clone())) };
         let r = &mut self.all[i];
-        let away = matches!(what, "stop" | "off");
         if away && let Some(why) = &r.new.as_ref().unwrap_or(&r.s).stays_on { return say(false, why.clone()); }
         if !away && let Some(why) = &r.stuck { return say(false, why.clone()); }
         if matches!(what, "on" | "off") {
@@ -270,6 +274,7 @@ impl Watch {
             d.push(Do::Remember);
         }
         if away {
+            r.given_up = false;
             let idle = r.phase == Phase::Idle;
             self.asks.push((who, i, Want::Gone));
             self.tell(i, Want::Runs, false, |n| format!("{n} was stopped."), d);
@@ -340,6 +345,9 @@ impl Watch {
         // Nobody will answer there, and whoever connects would wait for ever. A port is kept from others.
         if r.open && (!r.here || !matches!(r.s.socket, Some(Socket::Port(_)))) { r.open = false; d.push(Do::Shut(i)); }
         self.tell(i, Want::Gone, true, |n| format!("{n} has ended."), d);
+        // Nobody starts it any more.
+        let why = self.all[i].stuck.clone();
+        self.tell(i, Want::Runs, false, |n| why.clone().unwrap_or_else(|| format!("{n} has ended.")), d);
     }
     fn open(&mut self, i: usize, d: &mut Vec<Do>) { let r = &mut self.all[i]; if r.s.socket.is_some() && !r.open { r.open = true; d.push(Do::Open(i)); } }
     /// Who starts before whom, and who can't at all.

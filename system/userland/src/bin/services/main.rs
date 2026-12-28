@@ -7,7 +7,7 @@ mod watch;
 #[allow(dead_code)]
 mod zone;
 use read::{File, Refused, Service, Socket, When, Whose};
-use std::{collections::{HashMap, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
+use std::{collections::{HashMap, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
 use watch::{Do, End, Lines, Now, Room, State, Watch};
 
 const RUN: &str = "/run/axiom";
@@ -37,9 +37,18 @@ fn clock() -> i64 { SystemTime::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() a
 fn stamp(t: i64) -> String { let (y, m, d) = zone::date(t.div_euclid(86400)); let s = t.rem_euclid(86400); format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 fn mistake(why: &str) {
     eprintln!("{why}");
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(MISTAKES) { let _ = writeln!(f, "{} {why}", stamp(clock())); }
+    let _ = fs::create_dir_all("/var/log");
+    if let Ok(mut f) = open(fs::OpenOptions::new().create(true).append(true), MISTAKES) { let _ = writeln!(f, "{} {why}", stamp(clock())); }
 }
+/// Opens one of the watcher's own files. Every service can put something else there: a link isn't followed, and opening a pipe would wait for good.
+fn open(o: &mut fs::OpenOptions, p: &str) -> io::Result<fs::File> {
+    let f = o.mode(0o600).custom_flags(0o404000).open(p)?;
+    if f.metadata()?.is_file() { Ok(f) } else { Err(io::Error::other("it isn't an ordinary file")) }
+}
+fn text(p: &str) -> String { let mut b = vec![]; if let Ok(f) = open(fs::OpenOptions::new().read(true), p) { let _ = f.take(1 << 20).read_to_end(&mut b); } String::from_utf8_lossy(&b).into_owned() }
 fn is_socket(p: &str) -> bool { fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_socket()) }
+/// The number of the file that has this name: whether a socket's name is still its own.
+fn number(p: &str) -> Option<u64> { fs::symlink_metadata(p).ok().map(|m| m.ino()) }
 
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -101,8 +110,9 @@ fn log(name: &str) -> bool {
     if !read::named(name) { eprintln!("\"{}\" can't be a service's name.", read::short(name)); return false; }
     // What the watcher hasn't written down yet. Without one, all there is lies in the file.
     ask("logs");
-    match fs::read(format!("{LOGS}/{name}.log")) {
-        Ok(b) => { let _ = io::stdout().write_all(&b); true }
+    let mut b = vec![];
+    match open(fs::OpenOptions::new().read(true), &format!("{LOGS}/{name}.log")).and_then(|mut f| f.read_to_end(&mut b)) {
+        Ok(_) => { let _ = io::stdout().write_all(&b); true }
         Err(_) => { eprintln!("{name} has no log yet."); false }
     }
 }
@@ -159,7 +169,7 @@ fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
 // ---- The watcher ----
 
 #[derive(Default)]
-struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, socket: Option<OwnedFd>, path: Option<String> }
+struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, socket: Option<OwnedFd>, /** Its name, and the number of the file that got it. */ path: Option<(String, u64)> }
 struct Client { id: u64, s: UnixStream, got: Vec<u8>, asked: bool, say: Option<Vec<u8>>, until: u64 }
 struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, began: Instant, write_at: Option<u64>, dirty: bool, gone: bool }
 
@@ -185,7 +195,7 @@ fn watcher(own: bool, files: &[&str]) -> bool {
     // From a watcher before this one. Nobody answers there any more.
     for s in &all { if let Some(Socket::Path(p)) = &s.socket { let p = place(p); if is_socket(&p) { let _ = fs::remove_file(p); } } }
     let began = Instant::now();
-    let (w, first) = Watch::new(all, refused, &String::from_utf8_lossy(&fs::read(STATE).unwrap_or_default()), &fs::read_to_string(RAN).unwrap_or_default(), Now { ms: 0, clock: clock() });
+    let (w, first) = Watch::new(all, refused, &text(STATE), &text(RAN), Now { ms: 0, clock: clock() });
     let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, began, write_at: None, dirty: false, gone: false };
     me.act(first);
     while !me.gone { me.round(&ear, &bell); }
@@ -200,7 +210,9 @@ fn listen(p: &str, mode: u32) -> io::Result<OwnedFd> {
     let old = call(95, [0o177]);
     let l = UnixListener::bind(p);
     call(95, [old as u64]);
-    fs::set_permissions(p, fs::Permissions::from_mode(mode)).and(l).map(OwnedFd::from)
+    let l = l?;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+    Ok(l.into())
 }
 fn person() { let _ = fs::create_dir_all("/run/user"); let _ = fs::DirBuilder::new().mode(0o700).create(PERSON); }
 
@@ -213,7 +225,7 @@ impl Watcher {
         while let Some(d) = todo.pop_front() {
             match d {
                 Do::Open(i) => if let Err(why) = self.open(i) { self.log(i, &why); },
-                Do::Shut(i) => { let l = self.live(i); l.socket = None; if let Some(p) = l.path.take() && is_socket(&p) { let _ = fs::remove_file(p); } }
+                Do::Shut(i) => { let l = self.live(i); l.socket = None; if let Some((p, n)) = l.path.take() && number(&p) == Some(n) { let _ = fs::remove_file(p); } }
                 Do::Start(i) => {
                     let r = self.start(i);
                     let now = self.now();
@@ -238,12 +250,12 @@ impl Watcher {
     fn remember(&self) {
         let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create("/var/lib/axiom");
         let new = format!("{STATE}.new");
-        let done = fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&new).and_then(|mut f| f.write_all(self.w.state().as_bytes())).and_then(|_| fs::rename(&new, STATE));
+        let done = open(fs::OpenOptions::new().create(true).write(true).truncate(true), &new).and_then(|mut f| f.write_all(self.w.state().as_bytes())).and_then(|_| fs::rename(&new, STATE));
         if let Err(e) = done { mistake(&format!("What services were told can't be written down: {e}.")); }
     }
     fn had_its_turn(&self, i: usize) {
         let s = self.w.service(i);
-        if s.when != When::Always && let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(RAN) { let _ = writeln!(f, "{}", s.name); }
+        if s.when != When::Always && let Ok(mut f) = open(fs::OpenOptions::new().create(true).append(true), RAN) { let _ = writeln!(f, "{}", s.name); }
     }
 
     /// One wait, and whatever came.
@@ -392,7 +404,8 @@ impl Watcher {
     fn open(&mut self, i: usize) -> Result<(), String> {
         let s = self.w.service(i).clone();
         let l = self.live(i);
-        if l.socket.is_some() { return Ok(()); }
+        // One whose name somebody took away can't be reached any more.
+        if l.socket.is_some() { if l.path.as_ref().is_none_or(|(p, n)| number(p) == Some(*n)) { return Ok(()); } (l.socket, l.path) = (None, None); }
         match &s.socket {
             None => {}
             Some(Socket::Port(n)) => l.socket = Some(TcpListener::bind(("127.0.0.1", *n)).and_then(|t| lift(t.into())).map_err(|e| format!("its port {n} can't be had ({e})."))?),
@@ -400,9 +413,11 @@ impl Watcher {
                 if p.starts_with("$RUN/") { person(); }
                 let p = place(p);
                 let _ = fs::create_dir_all(Path::new(&p).parent().unwrap_or(Path::new("/")));
+                if let Some(k) = self.live.iter().position(|l| l.path.as_ref().is_some_and(|(q, n)| *q == p && number(q) == Some(*n))) { return Err(format!("Its socket {p} belongs to {}.", self.w.service(k).name)); }
                 if is_socket(&p) { let _ = fs::remove_file(&p); } else if fs::symlink_metadata(&p).is_ok() { return Err(format!("something else is at {p}, where its socket belongs.")); }
-                l.socket = Some(listen(&p, s.mode).and_then(lift).map_err(|e| format!("its socket {p} can't be made ({e})."))?);
-                l.path = Some(p);
+                let made = listen(&p, s.mode).and_then(lift).map_err(|e| format!("its socket {p} can't be made ({e})."))?;
+                let l = self.live(i);
+                (l.socket, l.path) = (Some(made), number(&p).map(|n| (p, n)));
             }
         }
         Ok(())
@@ -472,7 +487,7 @@ impl Watcher {
             Room::Turn => { let _ = fs::rename(format!("{LOGS}/{new}"), format!("{LOGS}/{old}")); taken.insert(old, a); taken.insert(new.clone(), 0); }
             Room::Write => {}
         }
-        let done = fs::OpenOptions::new().create(true).append(true).mode(0o600).custom_flags(0o400000).open(format!("{LOGS}/{new}")).and_then(|mut f| f.write_all(text.as_bytes()));
+        let done = open(fs::OpenOptions::new().create(true).append(true), &format!("{LOGS}/{new}")).and_then(|mut f| f.write_all(text.as_bytes()));
         if done.is_ok() { *taken.entry(new).or_insert(0) += text.len() as u64; }
     }
 }

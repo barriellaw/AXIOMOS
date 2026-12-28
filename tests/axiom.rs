@@ -2603,8 +2603,36 @@ fn services_start_and_come_back() {
     is("check wrong", "wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\ncheck wrong gave 1");
     has(&part("flood"), &["That request is too long."]);
     is("long", "no\n\"\" isn't something services can do.\n.\nlong gave 0");
+    has(&t, &["101 came, most were let go: true"]);
     is("crowd", "slow runs already.\ncrowd gave 0");
     is("after", "Services aren't running, so there is nothing to list.\nservices\nafter gave 0");
+}
+
+/// Two services and one path. Whoever gets it later must not lose it when the one before lets go, and a name that is gone comes back.
+#[test]
+fn a_socket_changes_hands() {
+    if !ready() || !tools() { return; }
+    let socket = |n: &str, at: &str| service(n, "answers", &format!("socket = \"/run/t/{at}\"\n"));
+    let (a, a2, b) = (socket("a", "x"), socket("a", "y"), socket("b", "x"));
+    let script = "/axiom/services watch /t/a.service /t/b.service &\nbusybox sleep 1\n/t/serves asks /run/t/x\ncp /t/a2 /t/a.service\ncp /t/b2 /t/b.service\nservices again b\nservices again a\nbusybox sleep 3\necho moved\n/t/serves asks /run/t/x\n/t/serves asks /run/t/y\nrm /run/t/y\nservices again a\n/t/serves asks /run/t/y\necho done\n";
+    let t = with_services("hands", script, &[a, ("/t/a2".into(), a2.1), ("/t/b2".into(), b.1)], None);
+    has(&t, &["Its socket /run/t/x belongs to a."]);
+    let (before, after) = t.split_once("moved\n").unwrap();
+    assert!(before.contains("hello from a,") && !before.contains("hello from b,"), "{t}");
+    let who: Vec<&str> = after.split("done").next().unwrap().lines().filter_map(|l| l.strip_prefix("hello from ")?.split(',').next()).collect();
+    assert_eq!(who, ["b", "a", "a"], "{t}");
+}
+/// A pipe in the place of one of the watcher's own files: opening one waits for somebody at the other end, and there is nobody.
+#[test]
+fn a_pipe_doesnt_stop_the_watcher() {
+    if !ready() || !tools() { return; }
+    let odd = b"name = \"odd\"\nsays = \"Test odd\"\nrun = [\"/bin/busybox\", \"sh\", \"-c\", \"echo here; exec /t/serves stays\"]\n".to_vec();
+    let script = "mkdir -p /var/log/services /var/lib/axiom /run/axiom\nfor f in /var/log/services/odd.log /var/lib/axiom/services /var/lib/axiom/services.new /run/axiom/ran /var/log/services.log; do busybox mkfifo $f; done\n/axiom/services watch /t/odd.service /t/once.service &\nbusybox sleep 1\nservices log odd\nservices off once\nservices stop odd\nservices\necho still here\n";
+    // AXIOM's shell has no loops.
+    let script = format!("busybox sh -c '{}'\n{}", script.split("/axiom/services watch").next().unwrap().trim_end().replace('\n', "; "), script.split_once("done\n").unwrap().1);
+    let t = with_services("pipes", &script, &[("/t/odd.service".into(), odd), service("once", "ends 0", "at = \"start\"\n")], None);
+    let c = close(&t);
+    has(&c, &["odd has ended.", "\nodd ended 20", "\nonce off 20", "still here"]);
 }
 
 /// A service that never stops printing must not take the room that a person's files need.
@@ -2623,9 +2651,9 @@ fn logs_leave_room_for_files() {
 #[test]
 fn without_services_nothing_is_written() {
     if !ready() || !tools() { return; }
-    let t = with_services("none", "mkdir /tmp/e\n/axiom/services watch --own &\nbusybox sleep 1\nservices\nls /var /var/lib /var/log\n/t/serves kills 'services watch'\nbusybox sleep 1\necho then\nls /var /run/axiom\n", &[], None);
-    has(&t, &["There are no services yet.", "then\n"]);
-    for w in ["services.log", "ran"] { assert!(!t.lines().any(|l| l.trim() == w), "{w}\n{t}"); }
+    let t = with_services("none", "busybox find /var | busybox sort > /tmp/before\n/axiom/services watch --own &\nbusybox sleep 1\nservices\n/t/serves stops 'services watch'\nbusybox sleep 1\nservices\nbusybox find /var | busybox sort > /tmp/after\nbusybox cmp /tmp/before /tmp/after\necho the same $?\nbusybox find /run\n", &[], None);
+    has(&t, &["There are no services yet.", "Services aren't running", "the same 0\n"]);
+    assert!(!t.contains("/run/axiom/"), "{t}");
 }
 
 /// A service's file as the administrator puts it on the disk, for the tests with a desktop, where the kernel starts the watcher.
@@ -2675,15 +2703,20 @@ fn turning_off_waits_for_services() {
     let start = Instant::now();
     d.keys("e c h o spc b shift+dot slash h o m e slash b ret");
     shows(&mut d, "The desktop", &["AXIOM is turning off. It waits for its services to finish."], &draw::UI);
-    d.menu(12);
+    // Nor does a click: the menu stays closed.
+    d.r.click(58, 776, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    let p = d.r.picture();
+    assert!(shown(&p, "Terminal", &draw::UI).is_some() && shown(&p, "Restart", &draw::UI).is_none(), "the menu opened");
     d.off("turning off with a service that doesn't end");
     let took = start.elapsed();
-    assert!((9.5..15.0).contains(&took.as_secs_f32()) || took > limit() / 5, "{took:?}");
+    // 14 seconds with KVM. Whoever starts the services again on the way out gets the full 15.
+    assert!(took.as_secs_f32() > 9.5 && took < limit() * 28 / 100, "{took:?}");
     let t = inside_with("wait2", "ls /home\ncat /var/log/services/deaf.log\necho polite:\ncat /var/log/services/polite.log\n", &[], Some(&data));
     let words: Vec<&str> = t.split_whitespace().collect();
     assert!(words.contains(&"a") && !words.contains(&"b"), "{t}");
     let (deaf, polite) = t.split_once("polite:\n").unwrap();
-    assert!(deaf.trim_end().ends_with("ended by signal 9") && polite.contains("ended by signal 15"), "{t}");
+    assert!(deaf.trim_end().ends_with("ended by signal 9") && deaf.matches("started").count() == 1 && polite.contains("ended by signal 15"), "{t}");
     let _ = fs::remove_file(data);
 }
 
@@ -2692,17 +2725,21 @@ fn turning_off_waits_for_services() {
 fn axiom_works_without_services() {
     if !ready() || !tools() { return; }
     let serves = fs::read(axiom_host::SERVES).unwrap();
-    std::thread::scope(|s| for how in ["ends", "deaf"] { let serves = &serves; s.spawn(move || {
+    std::thread::scope(|s| for how in ["ends", "deaf", "can't"] { let serves = &serves; s.spawn(move || {
         let data = save_disk(how, 1024);
-        let mut d = desk_with(how, &data, &[("/axiom/services", serves), ("/t/watch", how.as_bytes())]);
+        // A program for another processor can't even be started. That is tried again too: memory may only have been short.
+        let mut other = serves[..4096].to_vec();
+        other[18] = 0xB7;
+        let mut d = desk_with(how, &data, &[("/axiom/services", if how == "can't" { &other } else { serves }), ("/t/watch", how.as_bytes())]);
         if how == "ends" { d.said("[axiom] services: given up after six ends in a minute", 1); }
+        if how == "can't" { d.said("[axiom] services: can't be started", 2); }
         d.terminal("e c h o spc a shift+dot slash h o m e slash a");
         std::thread::sleep(Duration::from_millis(1500));
         d.menu(0);
         let start = Instant::now();
         d.off("turning off");
         let took = start.elapsed().as_secs_f32();
-        assert!(if how == "ends" { took < 5.0 } else { (14.0..20.0).contains(&took) } || took > limit().as_secs_f32() / 2.0, "{how}: {took}");
+        assert!(if how != "deaf" { took < 5.0 } else { (14.0..20.0).contains(&took) } || took > limit().as_secs_f32() / 2.0, "{how}: {took}");
         has(&inside_with(&format!("{how}2"), "cat /home/a\n", &[], Some(&data)), &["\na\n"]);
         let _ = fs::remove_file(data);
     }); });

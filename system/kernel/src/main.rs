@@ -172,11 +172,11 @@ extern "C" fn start(b: *const BootInfo) -> ! {
 }
 
 /// The program that starts services (63), and how AXIOM turns off: not before they had time to end.
-struct Services { /** Not when a script runs, nor after it was given up. */ wanted: bool, watcher: Option<Rc<task::Proc>>, /** When it ended, the last few times. */ ends: Vec<u64>, leaving: Option<Leaving> }
+struct Services { /** Not when a script runs, nor after it was given up. */ wanted: bool, watcher: Option<Rc<task::Proc>>, /** When it ended or couldn't be started, the last few times. */ ends: Vec<u64>, /** Not to be started before. */ rest: u64, leaving: Option<Leaving> }
 /// `asks`: the person gets to hear when something can't be saved.
 #[derive(Clone, Copy)]
 struct Leaving { restart: bool, asks: bool, since: u64, told: bool }
-static SERVICES: Global<Services> = Global::new(Services { wanted: false, watcher: None, ends: Vec::new(), leaving: None });
+static SERVICES: Global<Services> = Global::new(Services { wanted: false, watcher: None, ends: Vec::new(), rest: 0, leaving: None });
 const LEAVING: &str = "AXIOM is turning off";
 
 fn start_services() {
@@ -184,9 +184,10 @@ fn start_services() {
     match task::spawn("/axiom/services", &own, "/", None) {
         // Whatever it starts has the mark from it, and nobody can take it off.
         Ok(p) => { p.service.set(true); SERVICES.get().watcher = Some(p); }
-        Err(why) => { log!("[axiom] services: can't be started"); log_passing!("[axiom] services: {why}"); SERVICES.get().wanted = false; }
+        Err(why) => { log!("[axiom] services: can't be started"); log_passing!("[axiom] services: {why}"); services_ended(); SERVICES.get().rest = arch::now_ns() + 10_000_000_000; }
     }
 }
+fn services_ended() { let ends = &mut SERVICES.get().ends; ends.push(arch::now_ns()); if ends.len() > 6 { ends.remove(0); } }
 /// Whether AXIOM is turning off. What is typed or clicked now would be lost without a question.
 pub fn leaving() -> bool { SERVICES.get().leaving.is_some() }
 /// Turns AXIOM off, or restarts it, once its services have ended or had 15 seconds. A later call only changes which of the two it is.
@@ -211,8 +212,7 @@ fn services() {
         s.watcher = None;
         if s.leaving.is_none() {
             log!("[axiom] services: ended with {} by signal {}", status >> 8, status & 127);
-            s.ends.push(now);
-            if s.ends.len() > 6 { s.ends.remove(0); }
+            services_ended();
         }
     }
     let leaving = s.leaving;
@@ -230,7 +230,7 @@ fn services() {
         return;
     }
     // A new one couldn't wait for the old one's children, and would start a second copy of each.
-    if !s.wanted || s.watcher.is_some() || marked(9) { return; }
+    if !s.wanted || s.watcher.is_some() || marked(9) || now < s.rest { return; }
     if s.ends.len() == 6 && now - s.ends[0] < 60_000_000_000 {
         s.wanted = false;
         log!("[axiom] services: given up after six ends in a minute");

@@ -22,12 +22,12 @@ fn main() {
         // The first time it leaves a child behind, which goes on.
         ["child", file] => { if before(file) == 0 { Command::new(std::env::current_exe().unwrap()).args(["stays", "left-behind"]).spawn().unwrap(); exit(1); } stay() }
         ["stays", _] => stay(),
-        // Programs whose command line has these words in it: how many there are, or an end to them by signal 9.
-        [what @ ("counts" | "kills"), words] => {
+        // Programs whose command line has these words in it: how many there are, or signal 9 or 15 for them.
+        [what @ ("counts" | "kills" | "stops"), words] => {
             let own = std::process::id().to_string();
             let found: Vec<u64> = fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| *n != own)
                 .filter(|n| fs::read(format!("/proc/{n}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).replace('\0', " ").contains(words))).filter_map(|n| n.parse().ok()).collect();
-            if what == "kills" { for p in &found { call(62, &[*p, 9]); } }
+            if what != "counts" { for p in &found { call(62, &[*p, if what == "kills" { 9 } else { 15 }]); } }
             println!("{}", found.len());
         }
         ["slow", ms] => { sleep(Duration::from_millis(ms.parse().unwrap())); let mut f = unsafe { fs::File::from_raw_fd(4) }; f.write_all(b"ready\n").unwrap(); println!("ready now"); stay() }
@@ -71,7 +71,11 @@ fn main() {
         }
         ["floods", path] => { let mut s = UnixStream::connect(path).unwrap(); let r = (0..1000).try_for_each(|_| s.write_all(&[b'x'; 1000])); let mut t = String::new(); let _ = (s.shutdown(Shutdown::Write), s.read_to_string(&mut t)); println!("flood: {} {t:?}", r.is_ok()); }
         // A hundred who say nothing, and one who asks and never reads. They stay.
-        ["crowds", path] => { let mut a = vec![]; for _ in 0..100 { if let Ok(s) = UnixStream::connect(path) { a.push(s); } } if let Ok(mut s) = UnixStream::connect(path) { let _ = s.write_all(b"list\n"); a.push(s); } println!("{} are there", a.len()); stay() }
+        ["crowds", path] => { let mut a = vec![]; for _ in 0..100 { if let Ok(s) = UnixStream::connect(path) { a.push(s); } } if let Ok(mut s) = UnixStream::connect(path) { let _ = s.write_all(b"list\n"); a.push(s); } std::thread::sleep(std::time::Duration::from_millis(400));
+            let gone = a.iter().filter(|s| { let _ = s.set_nonblocking(true); matches!((&**s).read(&mut [0; 4096]), Ok(0)) }).count();
+            println!("{} came, most were let go: {}", a.len(), gone >= 80);
+            stay()
+        }
         _ => { eprintln!("serves: what?"); exit(2) }
     }
 }

@@ -1048,6 +1048,51 @@ fn stopping() {
     assert_eq!(o.took(&[""]), ["gone"]);
 }
 
+/// Whoever asked for something gets an answer, whatever comes in between: the command waits for it without an end.
+#[test]
+fn nobody_waits_for_ever() {
+    // Started again before it had ended: it did end.
+    let mut o = World::new(vec![own("a", &[])]);
+    o.did.clear();
+    o.ask(1, "stop a");
+    o.ask(2, "start a");
+    o.ends("a", End::Signal(15), false);
+    assert_eq!(o.took(&["answer", "start"]), ["answer 1 ok a has ended.", "start a", "answer 2 ok a runs."]);
+    // Its file goes while somebody waits for it to be ready.
+    let mut o = World::new(vec![own("a", &["ready = \"says-so\""]), own("b", &[])]);
+    o.ask(1, "start a");
+    o.files.0.remove(0);
+    o.ask(2, "again b");
+    o.did.clear();
+    o.ends("a", End::Signal(15), false);
+    assert_eq!(o.took(&["answer"]), ["answer 1 no a has ended."]);
+    // It waits for another, and new files make them a circle.
+    let mut o = World::new(vec![own("a", &["ready = \"says-so\""]), own("b", &["after = [\"a\"]"])]);
+    o.ask(1, "start b");
+    o.files.0 = vec![own("a", &["ready = \"says-so\"", "after = [\"b\"]"]), own("b", &["after = [\"a\"]"])];
+    o.did.clear();
+    o.ask(2, "on a");
+    let told = o.took(&["answer 1"]);
+    assert!(told.len() == 1 && told[0].starts_with("answer 1 no ") && o.state("b") == State::GivenUp, "{told:?}");
+}
+/// What a person can see running they can stop, whatever is wrong with its file by now.
+#[test]
+fn one_with_a_mistake_can_be_stopped() {
+    for (what, again) in [("stop", "bad"), ("off", "bad"), ("stop", "timed")] {
+        let mut o = World::new(vec![own("a", &[])]);
+        o.files = if again == "bad" { (vec![], vec![Refused { name: "a".into(), whose: Whose::Admin, folder: "/etc/axiom/services".into(), why: "a.service isn't text.".into() }]) } else { (vec![own("a", &["at = \"03:30\""])], vec![]) };
+        o.ask(1, "again a");
+        assert!(o.main.len() == 1, "a mistake stopped it");
+        o.did.clear();
+        o.ask(1, &format!("{what} a"));
+        o.ends("a", End::Signal(15), false);
+        assert_eq!(o.took(&["signal", "answer", "start"]), ["signal 15 a", "answer 1 ok a has ended."], "{what}");
+        assert!(o.w.rows().is_empty() && o.w.refused().len() == 1);
+        o.ask(1, "stop a");
+        assert!(o.took(&["answer"])[0].starts_with("answer 1 no a.service is"));
+    }
+}
+
 #[test]
 fn requests() {
     let stays = named_so("keys", Whose::Axiom, &["stays-on = \"Without it nobody can sign in.\""]);
@@ -1087,6 +1132,18 @@ fn requests() {
     assert_eq!((o.took(&["answer", "signal"]), o.state("a")), (vec!["answer 1 ok a has ended.".to_string()], State::Ended));
     o.ask(1, "stop a");
     assert_eq!(o.took(&["answer"]), ["answer 1 ok a isn't running."]);
+    // Given up, and then turned off: it is off.
+    o.ask(1, "start a");
+    for _ in 0..6 { while !o.main.contains(&o.i("a")) { o.wait(1000); } o.ends("a", End::Code(1), false); }
+    assert_eq!(o.state("a"), State::GivenUp);
+    o.ask(1, "off a");
+    assert_eq!(o.state("a"), State::Off);
+    o.ask(1, "on a");
+    o.says_ready("a");
+    o.ask(1, "stop a");
+    o.ends("a", End::Code(0), false);
+    assert_eq!(o.state("a"), State::Ended);
+    o.did.clear();
     // Off and on are for good, start and stop aren't.
     o.ask(1, "off a");
     assert_eq!((o.took(&["answer", "remember"]), o.state("a")), (vec!["remember".to_string(), "answer 1 ok a isn't running.".into()], State::Off));

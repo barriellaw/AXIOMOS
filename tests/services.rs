@@ -10,6 +10,8 @@ mod zone;
 mod read;
 #[path = "../system/userland/src/bin/services/watch.rs"]
 mod watch;
+#[path = "../system/userland/src/bin/services/add.rs"]
+mod add;
 mod common;
 use common::skip;
 use read::*;
@@ -1189,6 +1191,63 @@ fn requests() {
     let t = o.ms;
     o.wait(10_000);
     assert_eq!(o.when("start a"), [t, t + 1000]);
+}
+
+/// What `services add` makes of its first word, and what it says about one it can't use.
+#[test]
+fn what_add_understands() {
+    for (words, line, when) in [("at 03:30", "at = \"03:30\"", When::Day(210)), ("at sun 03:30", "at = \"sun 03:30\"", When::Week(0, 210)), ("At  Sun 03:30 ", "at = \"sun 03:30\"", When::Week(0, 210)), ("at sign-in", "at = \"sign-in\"", When::SignIn), ("every 6h", "every = \"6h\"", When::Every(21600)), ("every 1m", "every = \"1m\"", When::Every(60))] {
+        assert_eq!(add::when(words), Ok(line.to_string()), "{words}");
+        assert_eq!(with(Whose::Person, &[line]).unwrap().when, when);
+    }
+    let takes = "It takes \"at 03:30\", \"at sun 03:30\", \"at sign-in\" or \"every 6h\", with the quotes.";
+    for words in ["", "at 25:00", "at 3:30", "every 30s", "every 0m", "every", "at", "daily", "at sun", "at 03:30 04:30", "at start", "every 6h x", "\u{202e}"] { let e = add::when(words).unwrap_err(); assert!(e.ends_with(takes) && !e.contains('\u{202e}'), "{words}: {e}"); }
+    assert_eq!(add::when("at 25:00").unwrap_err(), format!("\"at 25:00\" can't be used. {takes}"));
+    // What cron takes, where there is something that does the same.
+    for (fields, same) in [("*/15 * * * *", "every 15m"), ("* * * * *", "every 1m"), ("0 * * * *", "every 1h"), ("0 */6 * * *", "every 6h"), ("30 3 * * *", "at 03:30"), ("5 23 * * *", "at 23:05"), ("30 3 * * 0", "at sun 03:30"), ("30 3 * * 7", "at sun 03:30"), ("0 12 * * Fri", "at fri 12:00")] {
+        assert_eq!(add::when(fields), Err(format!("AXIOM doesn't take cron's fields. Write \"{same}\" instead.")));
+        assert!(add::when(same).is_ok_and(|l| with(Whose::Person, &[&l]).is_ok()), "{same}");
+    }
+    for fields in ["*/7 * * * *", "0 */5 * * *", "30 3 1 * *", "30 3 * 1 *", "30 3 * * 1-5", "1,2 3 * * *", "61 3 * * *", "30 24 * * *", "30 3 * * 8", "5 * * * *", "*/0 * * * *", "0 */0 * * *", "99999999999999999999 3 * * *"] { assert_eq!(add::when(fields), Err(format!("AXIOM doesn't take cron's fields. {takes}")), "{fields}"); }
+}
+
+/// Whatever a person has typed: the service gets exactly these words, or it is refused.
+#[test]
+fn what_add_writes_can_be_read() {
+    let mut dice = Dice(0x5e12);
+    let pieces = ["a", "b c", "\"", "\\", "\\\\\"", "'", " ", "", "]", ",", "#", "=", "[", "ä", "漢", "\n", "\r", "\t", "\0", "\u{202e}", "\u{200b}", "7", "$HOME", "-x"];
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..20_000 {
+        let mut run = vec!["/bin/x".to_string()];
+        for _ in 0..dice.below(6) { run.push((0..dice.below(5)).map(|_| pieces[dice.below(if dice.0 % 3 == 0 { 24 } else { 15 })]).collect()); }
+        if dice.below(50) == 0 { run.push("long ".repeat(dice.below(20_000))); }
+        let odd = run.iter().any(|w| w.contains(['\n', '\r', '\t', '\0', '\u{202e}', '\u{200b}']));
+        match add::text("x", "every = \"1h\"", &run) {
+            Ok(t) => {
+                assert!(!odd, "{run:?}");
+                let s = read::read(&File { whose: Whose::Person, folder: "/f", name: "x.service", text: t.as_bytes() }).unwrap();
+                assert_eq!((&s.run, s.when, s.user), (&run, When::Every(3600), "person".into()));
+                assert!(s.says.chars().count() <= 80 && s.says.starts_with("/bin/x"));
+                good += 1;
+            }
+            Err(e) => { assert!(odd && e == "The command has a line end or a letter in it that can't be shown, so it can't be used." || e.contains("longer than 64 KB"), "{e} {run:?}"); bad += 1; }
+        }
+    }
+    assert!(good > 5000 && bad > 1000, "{good} {bad}");
+}
+
+#[test]
+fn names_that_are_taken() {
+    let mut there = BTreeSet::new();
+    let mut new = |program: &str| { let n = add::name(program, |n| there.contains(n)); assert!(named(&n), "{n}"); there.insert(n.clone()); n };
+    assert_eq!(["/home/Backup.sh", "/home/backup", "/x/BACKUP.PY"].map(&mut new), ["backup", "backup-2", "backup-3"]);
+    assert_eq!(["/home/my backup_now!.sh", "/home/漢字", "/home/.sh", "/home/---", "/home/a.tar.gz"].map(&mut new), ["my-backup-now", "job", "sh", "job-2", "a-tar"]);
+    let long = "/home/".to_string() + &"x".repeat(40);
+    assert_eq!([&long[..], &long].map(&mut new), ["x".repeat(32), "x".repeat(30) + "-2"]);
+    // The hyphen that would come before the number falls away.
+    let odd = "/".to_string() + &"y".repeat(29) + "-zzzz";
+    assert_eq!([&odd[..], &odd].map(&mut new), ["y".repeat(29) + "-zz", "y".repeat(29) + "-2"]);
+    for _ in 0..300 { new(&long); }
 }
 
 fn axioms(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Axiom, lines) }

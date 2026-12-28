@@ -1,13 +1,14 @@
 //! `/axiom/services`: with `watch`, the program that starts AXIOM's services, keeps what they say, starts them again and stops them; with anything
 //! else, the command that asks it. `docs/specs/63-services.md` has the rules, `watch.rs` decides, and of this folder only this file makes system calls.
 //! The watcher never waits for one service or for one who asks: everything goes through one `poll`.
+mod add;
 mod read;
 mod watch;
 #[path = "../../../../zone.rs"]
 #[allow(dead_code)]
 mod zone;
 use read::{File, Refused, Service, Socket, When, Whose};
-use std::{collections::{HashMap, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
+use std::{collections::{HashMap, HashSet, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
 use watch::{Do, End, Lines, Now, Room, State, Watch, stamp};
 
 const RUN: &str = "/run/axiom";
@@ -20,6 +21,9 @@ const STATE: &str = "/var/lib/axiom/services";
 const MISTAKES: &str = "/var/log/services.log";
 const OWN: &str = "/axiom/services.d";
 const ADMIN: &str = "/etc/axiom/services";
+/// The one person's own, and what is kept of theirs: `state`, and a log for each beside it.
+const MINE: &str = "/home/.config/axiom/services";
+const KEPT: &str = "/home/.local/state/axiom/services";
 /// The folder of the one person there is before 50.
 const PERSON: &str = "/run/user/0";
 /// The watcher's own files lie from here on, so that a service's can be put at 0 to 4.
@@ -58,7 +62,8 @@ fn main() {
         [what @ ("start" | "stop" | "again" | "on" | "off"), name] => tell(what, name),
         ["log", name] => log(name),
         ["check", file] => check(file),
-        _ => { eprintln!("Use:\n  services             list what runs by itself\n  services start NAME  start it now, until AXIOM is turned off\n  services stop NAME   stop it, until AXIOM starts again\n  services again NAME  stop it and start it\n  services on NAME     start it now and every time\n  services off NAME    stop it for good\n  services log NAME    show what it said\n  services check FILE  say what is wrong with a service's file"); false }
+        ["add", when, program, ref more @ ..] => add_one(when, program, more).map_err(|why| eprintln!("{why}")).is_ok(),
+        _ => { eprintln!("Use:\n  services             list what runs by itself\n  services start NAME  start it now, until AXIOM is turned off\n  services stop NAME   stop it, until AXIOM starts again\n  services again NAME  stop it and start it\n  services on NAME     start it now and every time\n  services off NAME    stop it for good\n  services log NAME    show what it said\n  services check FILE  say what is wrong with a service's file\n  services add WHEN COMMAND...  run a command by itself; WHEN is like \"at 03:30\", \"at sun 03:30\", \"at sign-in\" or \"every 6h\""); false }
     };
     exit(!good as i32);
 }
@@ -85,45 +90,88 @@ fn tell(what: &str, name: &str) -> bool {
 }
 fn list() -> bool {
     let Some((_, lines)) = ask("list") else { eprintln!("Services aren't running, so there is nothing to list."); return false };
-    let (mut rows, mut not) = (vec![["name", "state", "since", "memory", "whose", "what it does"].map(String::from)], vec![]);
+    let (mut rows, mut not) = (vec![["name", "state", "since", "memory", "next", "whose", "what it does"].map(String::from)], vec![]);
     for l in &lines {
         match l.split('\t').collect::<Vec<_>>()[..] {
             ["-", why] => not.push(why),
-            [name, state, since, memory, whose, says] => rows.push([
-                name.into(), state.replace('-', " "), since.parse().map_or(String::new(), |t| format!("{} UTC", &stamp(t)[..16])),
-                match memory.parse::<u64>() { Ok(n) if n > 0 => format!("{:.1} MB", n as f64 / 1048576.0), _ => "-".into() }, whose.into(), says.into(),
+            [name, state, since, memory, next, whose, says] => rows.push([
+                name.into(), state.replace('-', " "), since.parse().map_or(String::new(), minute),
+                match memory.parse::<u64>() { Ok(n) if n > 0 => format!("{:.1} MB", n as f64 / 1048576.0), _ => "-".into() }, next.parse().map_or("-".into(), minute), whose.into(), says.into(),
             ]),
             _ => {}
         }
     }
     println!("Everything here runs as the administrator until AXIOM has accounts.");
-    if rows.len() == 1 { println!("There are no services yet. To add one, put its file in {ADMIN} and type \"services again NAME\"."); } else {
-        let wide: Vec<usize> = (0..5).map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0)).collect();
-        for r in &rows { println!("{}{}", (0..5).map(|c| format!("{:<1$}  ", r[c], wide[c])).collect::<String>(), r[5]); }
+    if rows.len() == 1 { println!("There are no services yet. To add one, type a line like this: services add \"at 03:30\" /home/backup.sh"); } else {
+        let wide: Vec<usize> = (0..6).map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0)).collect();
+        for r in &rows { println!("{}{}", (0..6).map(|c| format!("{:<1$}  ", r[c], wide[c])).collect::<String>(), r[6]); }
     }
     for why in not { println!("{why}"); }
+    if clock() < read::SET { println!("The clock isn't set, so nothing runs at a time of the day yet."); }
     true
 }
+/// A time without its seconds.
+fn minute(t: i64) -> String { format!("{} UTC", &stamp(t)[..16]) }
 fn log(name: &str) -> bool {
     if !read::named(name) { eprintln!("\"{}\" can't be a service's name.", read::short(name)); return false; }
     // What the watcher hasn't written down yet. Without one, all there is lies in the file.
     ask("logs");
     let mut b = vec![];
-    match open(fs::OpenOptions::new().read(true), &format!("{LOGS}/{name}.log")).and_then(|mut f| f.read_to_end(&mut b)) {
+    // A name can have moved from one to the other. The one that somebody wrote to last counts.
+    let last = [LOGS, KEPT].map(|l| format!("{l}/{name}.log")).into_iter().max_by_key(|p| fs::symlink_metadata(p).and_then(|m| m.modified()).ok()).unwrap_or_default();
+    match open(fs::OpenOptions::new().read(true), &last).and_then(|mut f| f.read_to_end(&mut b)) {
         Ok(_) => { let _ = io::stdout().write_all(&b); true }
         Err(_) => { eprintln!("{name} has no log yet."); false }
     }
 }
 fn check(file: &str) -> bool {
+    // The watcher follows none either.
+    if fs::symlink_metadata(file).is_ok_and(|m| m.is_symlink()) { eprintln!("{} can't be used: it isn't an ordinary file.", read::short(&Path::new(file).file_name().unwrap_or_default().to_string_lossy())); return false; }
     let at = fs::canonicalize(file).unwrap_or_else(|_| file.into());
     let folder = at.parent().unwrap_or(Path::new("/")).to_string_lossy().into_owned();
     let whose = if folder == OWN { Whose::Axiom } else if folder.ends_with("/.config/axiom/services") { Whose::Person } else { Whose::Admin };
     let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let s = match contents(&at, true).and_then(|text| read::read(&File { whose, folder: &folder, name: &name, text: &text })) { Ok(s) => s, Err(why) => { eprintln!("{}", if why.contains(".service") { why } else { format!("{} can't be used: {why}", read::short(&name)) }); return false; } };
-    if s.timed() { eprintln!("{name} isn't used: AXIOM can't start jobs at a time yet."); return false; }
     if let Some(why) = userland::explain(&s.run[0]) { eprintln!("{} can't be started: {why}", s.run[0]); return false; }
-    println!("{name} is right.\nIts program has to stay in the foreground: what it leaves running when it ends is ended too.\nAXIOM doesn't hold services to \"memory\" and \"files\" yet.");
+    let now = clock();
+    let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &[]) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
+    println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nAXIOM doesn't hold services to \"memory\" and \"files\" yet.");
     true
+}
+
+/// Puts a command into a file of the person's own, and asks the watcher to read it.
+fn add_one(when: &str, program: &str, more: &[&str]) -> Result<(), String> {
+    let when = add::when(when)?;
+    let here = std::env::current_dir().map_err(|e| format!("The present folder can't be read ({e})."))?;
+    let at = if program.contains('/') { here.join(program) } else {
+        let path = std::env::var("PATH").unwrap_or("/bin:/usr/bin:/usr/local/bin".into());
+        path.split(':').filter(|p| p.starts_with('/')).map(|p| Path::new(p).join(program)).find(|p| p.is_file())
+            .ok_or_else(|| format!("There is no program called \"{}\".{}", read::short(program), if program.contains(' ') { " Put quotes only around the time, not around the command." } else { "" }))?
+    };
+    // Without `..`, which a file can't have. The program's own name stays: with BusyBox a link's name says what to do.
+    let folder = at.parent().and_then(|p| fs::canonicalize(p).ok()).unwrap_or(here.clone());
+    let at = folder.join(at.file_name().ok_or("That is a folder, not a program.")?).to_string_lossy().into_owned();
+    if let Some(why) = userland::explain(&at) { return Err(format!("{} can't be started: {why}", read::short(&at))); }
+    let run: Vec<String> = [&at[..]].into_iter().chain(more.iter().copied()).map(String::from).collect();
+    // Also names that something is remembered of, or a new job could begin with the "off" of an old one.
+    let mut taken: HashSet<String> = [STATE.to_string(), format!("{KEPT}/state")].iter().flat_map(|f| text(f).lines().filter_map(|l| Some(l.split(' ').next()?.to_string())).collect::<Vec<_>>()).collect();
+    taken.extend([OWN, ADMIN, MINE, LOGS, KEPT].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| { let n = e.file_name().into_string().ok()?; [".service", ".log", ".log.1"].iter().find_map(|x| n.strip_suffix(x)).map(String::from) }));
+    let name = add::name(&at, |n| taken.contains(n));
+    let says = add::text(&name, &when, &run)?;
+    let file = format!("{MINE}/{name}.service");
+    let failed = |e: io::Error| format!("{file} can't be written ({e}).");
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(MINE).map_err(failed)?;
+    let done = open(fs::OpenOptions::new().create_new(true).write(true), &file).map_err(failed)?.write_all(says.as_bytes());
+    if let Err(e) = done { let _ = fs::remove_file(&file); return Err(failed(e)); }
+    let next = match ask(&format!("again {name}")) {
+        Some((true, l)) => l.join("\n"),
+        Some((false, l)) => { let _ = fs::remove_file(&file); return Err(format!("{}\nNothing was added.", l.join("\n"))); }
+        None => "Services aren't running. It counts from their next start.".into(),
+    };
+    println!("{name} is in {file}.\n{next}");
+    for a in more { if here != Path::new("/") && !a.is_empty() && !a.starts_with(['/', '-']) && fs::symlink_metadata(here.join(a)).is_ok() { println!("\"{a}\" will be looked for in /. Write its whole path."); } }
+    println!("To turn it off, type \"services off {name}\".");
+    Ok(())
 }
 
 // ---- Files ----
@@ -145,7 +193,7 @@ fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
         let p = Path::new(f);
         all.push(Found { whose: Whose::Admin, folder: p.parent().unwrap_or(p).to_string_lossy().into_owned(), name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), text: contents(p, true) });
     }
-    for (whose, folder) in [(Whose::Axiom, OWN), (Whose::Admin, ADMIN)] {
+    for (whose, folder) in [(Whose::Axiom, OWN), (Whose::Admin, ADMIN), (Whose::Person, MINE)] {
         if !files.is_empty() || own && whose != Whose::Axiom { continue; }
         let mut names: Vec<String> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".service")).collect();
         names.sort();
@@ -167,9 +215,9 @@ fn gather(own: bool, files: &[String]) -> (Vec<Service>, Vec<Refused>) {
 // ---- The watcher ----
 
 #[derive(Default)]
-struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, socket: Option<OwnedFd>, /** Its name, and the number of the file that got it. */ path: Option<(String, u64)> }
+struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, /** Lines that found no room. */ lost: usize, socket: Option<OwnedFd>, /** Its name, and the number of the file that got it. */ path: Option<(String, u64)> }
 struct Client { id: u64, s: UnixStream, got: Vec<u8>, asked: bool, say: Option<Vec<u8>>, until: u64 }
-struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, began: Instant, write_at: Option<u64>, dirty: bool, gone: bool }
+struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, began: Instant, write_at: Option<u64>, dirty: bool, /** What the two files of what is remembered say, a person's as the second. */ kept: [String; 2], gone: bool }
 
 /// Moves a file up and out of the way. The copy closes when a program starts.
 fn lift(f: OwnedFd) -> io::Result<OwnedFd> { let n = call(72, [f.as_raw_fd() as u64, 1030, HIGH]); if n < 0 { Err(io::Error::from_raw_os_error(-n as i32)) } else { Ok(unsafe { OwnedFd::from_raw_fd(n as i32) }) } }
@@ -193,8 +241,10 @@ fn watcher(own: bool, files: &[&str]) -> bool {
     // From a watcher before this one. Nobody answers there any more.
     for s in &all { if let Some(Socket::Path(p)) = &s.socket { let p = place(p); if is_socket(&p) { let _ = fs::remove_file(p); } } }
     let began = Instant::now();
-    let (w, first) = Watch::new(all, refused, [&text(STATE), ""], &text(RAN), Now { ms: 0, clock: clock() });
-    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, began, write_at: None, dirty: false, gone: false };
+    // In a safe start nothing of a person's is even looked at.
+    let kept = [text(STATE), if own { String::new() } else { text(&format!("{KEPT}/state")) }];
+    let (w, first) = Watch::new(all, refused, [&kept[0], &kept[1]], &text(RAN), Now { ms: 0, clock: clock() });
+    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, began, write_at: None, dirty: false, kept, gone: false };
     me.act(first);
     while !me.gone { me.round(&ear, &bell); }
     me.write_all();
@@ -245,15 +295,20 @@ impl Watcher {
         // Before whoever asked can hear that it is done.
         if std::mem::take(&mut self.dirty) { self.remember(); }
     }
-    fn remember(&self) {
-        let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create("/var/lib/axiom");
-        let new = format!("{STATE}.new");
-        let done = open(fs::OpenOptions::new().create(true).write(true).truncate(true), &new).and_then(|mut f| f.write_all(self.w.state(false).as_bytes())).and_then(|_| fs::rename(&new, STATE));
-        if let Err(e) = done { mistake(&format!("What services were told can't be written down: {e}.")); }
+    /// Writes down what changed. Each write puts off saving everybody's files.
+    fn remember(&mut self) {
+        for (person, folder, file) in [(false, "/var/lib/axiom", STATE.to_string()), (true, KEPT, format!("{KEPT}/state"))] {
+            let says = self.w.state(person);
+            if says == self.kept[person as usize] || person && self.own { continue; }
+            let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
+            let new = format!("{file}.new");
+            let done = open(fs::OpenOptions::new().create(true).write(true).truncate(true), &new).and_then(|mut f| f.write_all(says.as_bytes())).and_then(|_| fs::rename(&new, &file));
+            match done { Ok(()) => self.kept[person as usize] = says, Err(e) => mistake(&format!("What services were told can't be written down: {e}.")) }
+        }
     }
     fn had_its_turn(&self, i: usize) {
         let s = self.w.service(i);
-        if s.when != When::Always && let Ok(mut f) = open(fs::OpenOptions::new().create(true).append(true), RAN) { let _ = writeln!(f, "{}", s.name); }
+        if matches!(s.when, When::Start | When::SignIn) && let Ok(mut f) = open(fs::OpenOptions::new().create(true).append(true), RAN) { let _ = writeln!(f, "{}", s.name); }
     }
 
     /// One wait, and whatever came.
@@ -393,8 +448,8 @@ impl Watcher {
     }
     fn table(&self) -> Vec<String> {
         let memory = |i: usize| self.live.get(i).filter(|l| l.pid > 0).and_then(|l| fs::read_to_string(format!("/proc/{}/status", l.pid)).ok()).and_then(|t| t.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok())).unwrap_or(0) * 1024;
-        self.w.rows().iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}", r.name, match r.state { State::On => "on", State::Waiting => "waiting", State::Off => "off", State::Ended => "ended", State::GivenUp => "given-up" }, r.since, memory(r.i),
-            match r.whose { Whose::Axiom => "AXIOM's", Whose::Admin => "the administrator's", Whose::App => "an app's", Whose::Person => "yours" }, r.says)).chain(self.w.refused().iter().map(|r| format!("-\t{r}"))).collect()
+        self.w.rows().iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", r.name, match r.state { State::On => "on", State::Waiting => "waiting", State::Off => "off", State::Ended => "ended", State::GivenUp => "given-up" }, r.since, memory(r.i), r.next.map_or("-".into(), |t| t.to_string()),
+            match r.whose { Whose::Axiom => "AXIOM's", Whose::Admin => "the administrator's", Whose::App => "an app's", Whose::Person => "yours" }, r.says)).chain(self.w.refused().iter().map(|r| format!("-\t{r}"))).chain(self.own.then(|| "-\tThis is a safe start: only AXIOM's own services run.".into())).collect()
     }
 
     // ---- Starting ----
@@ -472,25 +527,31 @@ impl Watcher {
     }
     fn write(&mut self, i: usize) { if !self.live(i).text.is_empty() { self.write_to(i, &mut taken()); } }
     fn write_to(&mut self, i: usize, taken: &mut HashMap<String, u64>) {
-        let text = std::mem::take(&mut self.live(i).text);
+        let l = self.live(i);
+        let mut text = std::mem::take(&mut l.text);
         if text.is_empty() { return; }
-        let _ = fs::DirBuilder::new().recursive(true).create(LOGS);
-        let (new, old) = (format!("{}.log", self.w.service(i).name), format!("{}.log.1", self.w.service(i).name));
+        let (lines, lost) = (text.lines().count(), std::mem::take(&mut l.lost));
+        if lost > 0 { text.insert_str(0, &format!("{} {lost} lines were left out: there was no room for them.\n", stamp(clock()))); }
+        let s = self.w.service(i);
+        let folder = if s.whose == Whose::Person { KEPT } else { LOGS };
+        let (new, old) = (format!("{folder}/{}.log", s.name), format!("{folder}/{}.log.1", s.name));
+        let _ = fs::DirBuilder::new().recursive(true).mode(if s.whose == Whose::Person { 0o700 } else { 0o755 }).create(folder);
         let size = |t: &HashMap<String, u64>, n: &str| t.get(n).copied().unwrap_or(0);
         let (a, b) = (size(taken, &new), size(taken, &old));
         let mut s = [0u64; 15];
-        call(137, [c"/var/log/services".as_ptr() as u64, s.as_mut_ptr() as u64]);
+        // Both folders are on the same disk, the one that is saved.
+        call(137, [c"/var".as_ptr() as u64, s.as_mut_ptr() as u64]);
         match watch::room(a, b, taken.values().sum::<u64>() - a - b, text.len() as u64, s[1].saturating_mul(s[4])) {
-            Room::Drop => return,
-            Room::Turn => { let _ = fs::rename(format!("{LOGS}/{new}"), format!("{LOGS}/{old}")); taken.insert(old, a); taken.insert(new.clone(), 0); }
+            Room::Drop => { self.live(i).lost = lost + lines; return; }
+            Room::Turn => { let _ = fs::rename(&new, &old); taken.insert(old, a); taken.insert(new.clone(), 0); }
             Room::Write => {}
         }
-        let done = open(fs::OpenOptions::new().create(true).append(true), &format!("{LOGS}/{new}")).and_then(|mut f| f.write_all(text.as_bytes()));
+        let done = open(fs::OpenOptions::new().create(true).append(true), &new).and_then(|mut f| f.write_all(text.as_bytes()));
         if done.is_ok() { *taken.entry(new).or_insert(0) += text.len() as u64; }
     }
 }
-/// How large each log is.
-fn taken() -> HashMap<String, u64> { fs::read_dir(LOGS).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?.len()))).collect() }
+/// How large each log is, everybody's.
+fn taken() -> HashMap<String, u64> { [LOGS, KEPT].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| Some((e.path().to_str()?.into(), e.metadata().ok()?.len()))).collect() }
 
 /// What a new program does before it is the service. It is a copy of the watcher, so nothing here may ask for memory or stop with a panic.
 fn child(files: [i32; 5], tells: i32, args: &[u64], env: &[u64], own: &mut [u8; 23]) -> ! {

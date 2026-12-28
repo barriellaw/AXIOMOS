@@ -2566,12 +2566,14 @@ fn services_start_and_come_back() {
     is("second", "Services are running already.\nsecond gave 1");
     is("copies", "1\n0\ncopies gave 0");
     let list = part("list");
-    assert!(list.starts_with("Everything here runs as the administrator until AXIOM has accounts.\nname state since memory whose what it does\n"), "{t}");
+    assert!(list.starts_with("Everything here runs as the administrator until AXIOM has accounts.\nname state since memory next whose what it does\n"), "{t}");
     for (n, state) in [("fails", "on"), ("gone", "given up"), ("silent", "ended"), ("family", "on"), ("slow", "on"), ("answers", "on"), ("looks", "on"), ("spare", "off"), ("pipes", "ended"), ("missing", "ended")] {
         let l = list.lines().find(|l| l.starts_with(&format!("{n} "))).unwrap_or_else(|| panic!("{n} isn't listed\n{t}"));
         assert!(l.starts_with(&format!("{n} {state} 20")) && l.contains(" UTC ") && l.ends_with(&format!("the administrator's Test {n}")) && l.contains(" MB ") == (state == "on"), "{l}");
     }
-    has(&list, &["nightly.service isn't used: AXIOM can't start jobs at a time yet.\n", "wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\n", "list gave 0"]);
+    let nightly = list.lines().find(|l| l.starts_with("nightly waiting 20")).unwrap_or_else(|| panic!("{t}"));
+    assert!(nightly.contains(" UTC - 20") && nightly.ends_with(" 03:30 UTC the administrator's Test nightly"), "{nightly}");
+    has(&list, &["wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\n", "list gave 0"]);
     is("stop", "slow has ended.\nstop gave 0");
     is("stop again", "slow isn't running.\nstop again gave 0");
     is("stopped", "ended\nstopped gave 0");
@@ -2583,7 +2585,7 @@ fn services_start_and_come_back() {
     assert_eq!(kept, ["gone - 1 -", "looks off signal-15 -", "spare on - -", "kept gave 0"], "{t}");
     is("nobody", "There is no service called \"nobody\".\nnobody gave 1");
     is("bad name", "\"../../etc/passwd\" can't be a service's name.\nbad name gave 1");
-    is("timed", "nightly.service isn't used: AXIOM can't start jobs at a time yet.\ntimed gave 1");
+    is("timed", "nightly runs.\ntimed gave 0");
     assert!(part("silly").starts_with("Use:\n") && part("silly").ends_with("silly gave 1"), "{t}");
     // A line without its time.
     let log = |n: &str| part(n).lines().map(|l| if l.starts_with("20") && l.len() > 19 { l[20..].to_string() } else { l.into() }).collect::<Vec<_>>();
@@ -2635,14 +2637,110 @@ fn a_pipe_doesnt_stop_the_watcher() {
     has(&c, &["odd has ended.", "\nodd ended 20", "\nonce off 20", "still here"]);
 }
 
+/// The person's own folder: used as the administrator's is, after it, and with what is remembered and said in their own folder too.
+#[test]
+fn a_person_has_services_too() {
+    if !ready() || !tools() { return; }
+    let state = "/home/.local/state/axiom/services";
+    let say = |n: &str, c: &str| format!("echo [{n}\n{c}\necho {n} gave $?]\n");
+    let mut script = format!("busybox ln -s /t/link.service {MINE}/link.service\nbusybox mkfifo {MINE}/pipe.service\n/axiom/services watch &\nbusybox sleep 1\n");
+    script += &say("list", "services");
+    script += &say("off", "services off mine");
+    script += &say("modes", &format!("busybox stat -c '%n %a' {state} {state}/state"));
+    script += &say("theirs", &format!("busybox cut -d ' ' -f 1,2 {state}/state"));
+    script += &say("others", "busybox cut -d ' ' -f 1,2 /var/lib/axiom/services");
+    script += &say("log", "services log mine");
+    script += &say("logs", &format!("busybox stat -c '%n %a' {state}/mine.log\nls /var/log/services"));
+    script += &say("link", &format!("services check {MINE}/link.service"));
+    // What isn't theirs changes nothing in their file: it isn't even written again.
+    script += &say("same", &format!("busybox stat -c %i {state}/state > /tmp/a\nservices off ours\nbusybox stat -c %i {state}/state > /tmp/b\nbusybox cmp /tmp/a /tmp/b"));
+    script += "/t/serves stops 'services watch'\nbusybox sleep 1\n/axiom/services watch --own &\nbusybox sleep 1\n";
+    script += &say("own", "services\nservices again mine");
+    script += &format!("/t/serves stops 'services watch'\nbusybox sleep 1\nbusybox stat -c %i {state}/state > /tmp/c\n");
+    script += &say("untouched", "busybox cmp /tmp/a /tmp/c");
+    script += "/axiom/services watch &\nbusybox sleep 1\n";
+    script += &say("back", "services");
+    let t = with_services("person", &script, &[placed("ours", "stays", ""), placed("both", "stays", ""), theirs("mine", "looks", ""), theirs("both", "stays", ""), service("link", "stays", "")], None);
+    let c = close(&t);
+    let part = |n: &str| { let from = c.find(&format!("[{n}\n")).unwrap_or_else(|| panic!("{n} isn't there\n{t}")); let c = &c[from + n.len() + 2..]; c[..c.find(&format!("{n} gave ")).unwrap_or_else(|| panic!("{n} never ended\n{t}")) + n.len() + 7].to_string() };
+    let is = |n: &str, want: &str| assert_eq!(part(n), want, "{t}");
+    let list = part("list");
+    for (n, whose) in [("mine", "yours"), ("ours", "the administrator's"), ("both", "the administrator's")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} on 20")) && l.ends_with(&format!(" {whose} Test {n}"))), "{n}\n{t}"); }
+    has(&list, &[&format!("both.service in {MINE} isn't used: there is already a service called \"both\"."), &format!("link.service in {MINE} isn't used: it isn't an ordinary file."), &format!("pipe.service in {MINE} isn't used: it isn't an ordinary file.")]);
+    is("off", "mine has ended.\noff gave 0");
+    is("modes", &format!("{state} 700\n{state}/state 600\nmodes gave 0"));
+    is("theirs", "mine off\ntheirs gave 0");
+    is("others", "both -\nours -\nothers gave 0");
+    has(&part("log"), &["started", "knows AXIOM_SERVICE=mine HOME=/home PATH=/bin:/usr/bin:/usr/local/bin USER=root XDG_RUNTIME_DIR=/run/user/0"]);
+    is("logs", &format!("{state}/mine.log 600\nboth.log ours.log\nlogs gave 0"));
+    is("link", "link.service can't be used: it isn't an ordinary file.\nlink gave 1");
+    is("same", "ours has ended.\nsame gave 0");
+    is("own", "Everything here runs as the administrator until AXIOM has accounts.\nThere are no services yet. To add one, type a line like this: services add \"at 03:30\" /home/backup.sh\nThis is a safe start: only AXIOM's own services run.\nThere is no service called \"mine\".\nown gave 1");
+    is("untouched", "untouched gave 0");
+    assert!(part("back").lines().any(|l| l.starts_with("mine off 20")), "{t}");
+}
+
+/// One line in Terminal puts in a job, and says what will happen.
+#[test]
+fn a_command_becomes_a_job() {
+    if !ready() || !tools() { return; }
+    let say = |n: &str, c: &str| format!("echo [{n}\n{c}\necho {n} gave $?]\n");
+    let mut script = "cd /home\necho in the list > list.txt\n".to_string();
+    script += &say("alone", "services add 'every 1h' busybox echo it ran");
+    script += "/axiom/services watch &\nbusybox sleep 1\n";
+    script += &say("log", "services log busybox");
+    script += &say("add", "services add 'at 03:30' busybox cat list.txt 'a \"b\\' /home/list.txt");
+    script += &say("file", &format!("cat {MINE}/busybox-2.service\nbusybox stat -c %a {MINE}/busybox-2.service"));
+    script += &say("list", "services");
+    // A name that something is remembered of isn't given again: this one would begin turned off.
+    script += &say("next", &format!("services off busybox-2\nrm {MINE}/busybox-2.service\nservices add 'at sun 03:30' ../bin/busybox true"));
+    script += &say("check", &format!("services check {MINE}/busybox-3.service"));
+    script += &say("nobody", "services add 'at 03:30' nobody-here");
+    script += &say("no path", "services add 'at 03:30' ./nobody-here");
+    script += &say("no program", "services add 'at 03:30' ./list.txt");
+    script += &say("quotes", "services add 'at 03:30' 'busybox date'");
+    script += &say("cron", "services add '*/15 * * * *' busybox date");
+    script += &say("words", "services add at 03:30 busybox");
+    script += &say("nothing", "services add 'at 03:30'");
+    script += &say("left", &format!("ls {MINE}"));
+    let t = with_services("add", &script, &[], None);
+    let c = close(&t);
+    let part = |n: &str| { let from = c.find(&format!("[{n}\n")).unwrap_or_else(|| panic!("{n} isn't there\n{t}")); let c = &c[from + n.len() + 2..]; c[..c.find(&format!("{n} gave ")).unwrap_or_else(|| panic!("{n} never ended\n{t}")) + n.len() + 7].to_string() };
+    let is = |n: &str, want: &str| assert_eq!(part(n), want, "{t}");
+    is("alone", &format!("busybox is in {MINE}/busybox.service.\nServices aren't running. It counts from their next start.\nTo turn it off, type \"services off busybox\".\nalone gave 0"));
+    has(&part("log"), &["started\n", "it ran\n", "ended with 0\n"]);
+    let add = part("add");
+    assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30 UTC.\n\"list.txt\" will be looked for in /. Write its whole path.\nTo turn it off, type \"services off busybox-2\".\nadd gave 0"), "{t}");
+    is("file", "name = \"busybox-2\"\nsays = \"/bin/busybox cat list.txt a \\\"b\\\\ /home/list.txt\"\nat = \"03:30\"\nrun = [\"/bin/busybox\", \"cat\", \"list.txt\", \"a \\\"b\\\\\", \"/home/list.txt\"]\n600\nfile gave 0");
+    let list = part("list");
+    for (n, end) in [("busybox", "yours /bin/busybox echo it ran"), ("busybox-2", " 03:30 UTC yours /bin/busybox cat list.txt a \"b\\ /home/list.txt")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} waiting 20")) && l.contains(" UTC - 20") && l.ends_with(end)), "{n}\n{t}"); }
+    let next = part("next");
+    assert!(next.contains(&format!("busybox-3 is in {MINE}/busybox-3.service.\nbusybox-3 runs next at 20")) && next.ends_with("next gave 0"), "{t}");
+    assert!(part("check").starts_with("busybox-3.service is right.\nIt runs next at 20"), "{t}");
+    is("nobody", "There is no program called \"nobody-here\".\nnobody gave 1");
+    is("no path", "/home/nobody-here can't be started: There is no file with that name.\nno path gave 1");
+    assert!(part("no program").starts_with("/home/list.txt can't be started: ") && part("no program").ends_with(" gave 1"), "{t}");
+    is("quotes", "There is no program called \"busybox date\". Put quotes only around the time, not around the command.\nquotes gave 1");
+    is("cron", "AXIOM doesn't take cron's fields. Write \"every 15m\" instead.\ncron gave 1");
+    assert!(part("words").starts_with("\"at\" can't be used. It takes \"at 03:30\"") && part("nothing").starts_with("Use:\n"), "{t}");
+    is("left", "busybox-3.service busybox.service\nleft gave 0");
+}
+
 /// A service that never stops printing must not take the room that a person's files need.
 #[test]
 fn logs_leave_room_for_files() {
     if !ready() || !tools() { return; }
     let data = save_disk("logs", 2048);
-    let t = with_services("logs1", "/axiom/services watch /t/loud.service &\nbusybox sleep 5\nseq 1 20000 > /home/mine\nsync\necho synced $?\nbusybox du -k /var/log/services\n", &[service("loud", "chatters", "")], Some(&data));
+    // The administrator's and the person's share the eighth. When there is room again, the log says that something is missing.
+    let script = "/axiom/services watch &\nbusybox sleep 5\nseq 1 20000 > /home/mine\nsync\necho synced $?\nbusybox du -k /var/log/services /home/.local/state/axiom/services\nservices stop loud\nservices stop mine\nservices log loud > /tmp/l\nrm /var/log/services/loud.log\nservices start loud\nservices log loud >> /tmp/l\nbusybox grep left /tmp/l | busybox cut -c 21-\n";
+    let t = with_services("logs1", script, &[placed("loud", "chatters", ""), theirs("mine", "chatters", "")], Some(&data));
     has(&t, &["synced 0", "script finished with 0"]);
     assert!(!t.contains("save disk is full"), "{t}");
+    let kb = |f: &str| t.lines().find_map(|l| l.strip_suffix(f)?.trim().parse::<u64>().ok()).unwrap_or_else(|| panic!("{t}"));
+    let both = kb("/var/log/services") + kb("/home/.local/state/axiom/services");
+    // One piece of 64 KB fits, and not one of each.
+    assert!((60..=100).contains(&both), "{both}\n{t}");
+    assert!(t.lines().any(|l| l.strip_suffix(" lines were left out: there was no room for them.").is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 100))), "{t}");
     let t = inside_with("logs2", "busybox tail -n 1 /home/mine\nls /var/log/services\n", &[], Some(&data));
     has(&t, &["20000\n", "loud.log"]);
     let _ = fs::remove_file(data);
@@ -2656,6 +2754,9 @@ fn without_services_nothing_is_written() {
     assert!(!t.contains("/run/axiom/"), "{t}");
 }
 
+/// The folder for the person's own.
+const MINE: &str = "/home/.config/axiom/services";
+fn theirs(name: &str, does: &str, more: &str) -> (String, Vec<u8>) { (format!("{MINE}/{name}.service"), service(name, does, more).1) }
 /// A service's file as the administrator puts it on the disk, for the tests with a desktop, where the kernel starts the watcher.
 fn placed(name: &str, does: &str, more: &str) -> (String, Vec<u8>) { let (_, b) = service(name, does, more); (format!("/etc/axiom/services/{name}.service"), b) }
 fn desk_serving(name: &str, data: &Path, more: &[(String, Vec<u8>)]) -> Desk {
@@ -2766,13 +2867,13 @@ fn a_safe_start_has_only_axioms_own_services() {
     let data = save_disk("own", 1024);
     let serves = fs::read(axiom_host::SERVES).unwrap();
     let (own, mine) = (b"name = \"own\"\nsays = \"a\"\nrun = \"/t/serves stays\"\nif-off = \"a\"\n", placed("mine", "stays", ""));
-    let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\npoweroff\n")], &["-no-reboot"]);
+    let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\npoweroff\n")], &["-no-reboot", "-rtc", "base=2020-01-01T00:00:00"]);
     d.hold_shift();
     d.appears(1);
     d.terminal(RUN_S);
     d.off("poweroff in Terminal");
     let t = close(&inside_with("own2", "cat /home/out\n", &[], Some(&data)));
-    assert!(t.contains("\nown on 20") && t.contains(" AXIOM's a\n") && !t.contains("mine"), "{t}");
+    assert!(t.contains("\nown on 20") && t.contains(" AXIOM's a\n") && t.contains("\nThis is a safe start: only AXIOM's own services run.\n") && t.contains("\nThe clock isn't set, so nothing runs at a time of the day yet.\n") && !t.contains("mine"), "{t}");
     let _ = fs::remove_file(data);
 }
 

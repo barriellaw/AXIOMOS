@@ -306,7 +306,7 @@ the rest needs the administrator (50).
   `"tmp" would be looked for in /, not in this folder. Write its whole path: /home/project/tmp`
 - For a job it adds `again = "never"`, as cron does: many scripts end with something else than 0 and mean nothing by it. Whoever wants tries takes the line out.
 - It prints the path of the file, what the watcher answers to `again NAME`, and `To turn it off, type "services off backup". To remove it, delete that file.` Without a watcher:
-  `Services aren't running. It counts from their next start.` In a safe start: `This is a safe start. It counts from the next ordinary start.` If the watcher doesn't take it, the file goes again.
+  `Services aren't running. It counts from their next start.` In a safe start: `This is a safe start. It counts from the next ordinary start.` If the watcher doesn't take it, the file goes again. When there are 256 already, `add` refuses: the new one could push out another.
 - One with `at sign-in` runs now as well, like whatever else is put in.
 - Any other `WHEN`: `"at 25:00" can't be used. It takes "at 03:30", "at sun 03:30", "at sign-in" or "every 6h", with the quotes.`
 - Five fields as cron has them are refused, with what does the same or nearly: `30 3 * * *` is `at 03:30`, `30 3 * * 0` is `at sun 03:30`; `*/15 * * * *` is about `every 15m` and `0 * * * *` about `every 1h`, for steps that fit into the hour or the day:

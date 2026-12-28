@@ -2680,6 +2680,16 @@ fn a_person_has_services_too() {
     assert!(part("back").lines().any(|l| l.starts_with("mine off 20")), "{t}");
 }
 
+/// 256 for everybody together, those before first: a person's folder can't push out the administrator's.
+#[test]
+fn all_folders_share_the_256() {
+    if !ready() || !tools() { return; }
+    let script = "busybox sh -c 'cd /etc/axiom/services; for i in $(busybox seq 1 253); do echo x > a$i.service; done'\n/axiom/services watch &\nbusybox sleep 1\nservices | busybox grep -v 'is missing\\|a line like'\nservices add 'every 1h' busybox date\nls /home/.config/axiom/services\n";
+    let t = with_services("many", script, &[placed("ours", "stays", ""), theirs("mine", "stays", ""), theirs("other", "stays", ""), theirs("third", "stays", ""), theirs("zz", "stays", "")], None);
+    let c = close(&t);
+    has(&c, &[&format!("2 files in {MINE} aren't used: AXIOM takes 256 services at most.\n"), "AXIOM takes 256 services at most, and there are that many. Remove one first.\n", "mine.service other.service third.service zz.service\n"]);
+    assert!(["ours on 20", "mine on 20", "other on 20"].iter().all(|l| c.contains(&format!("\n{l}"))) && !c.contains("\nzz ") && !c.contains("\nthird "), "{t}");
+}
 /// One line in Terminal puts in a job, and says what will happen.
 #[test]
 fn a_command_becomes_a_job() {
@@ -2797,6 +2807,53 @@ fn the_watcher_comes_back() {
     let _ = fs::remove_file(data);
 }
 
+/// Gate 1: put in with one command, AXIOM off at its time, on again: it has run, once, and its log says when.
+#[test]
+fn a_job_runs_after_a_night_off() {
+    if !ready() || !tools() { return; }
+    let (data, serves) = (save_disk("night", 1024), fs::read(axiom_host::SERVES).unwrap());
+    let day = |name: &str, clock: &str| { let mut d = desk_starting(name, Some(&data), &[("/t/serves", &serves)], &["-rtc", &format!("base={clock}")]); d.appears(1); d };
+    let ran = "[axiom] serves asked for unknown system call 998";
+    let mut d = day("evening", "2026-12-28T22:00:00");
+    d.terminal("s e r v i c e s spc a d d spc shift+apostrophe a t spc 0 3 shift+semicolon 3 0 shift+apostrophe spc slash t slash s e r v e s spc c a l l s spc 9 9 8");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.menu(0);
+    d.off("Off in the evening");
+    let mut d = day("morning", "2026-12-29T09:00:00");
+    d.said(ran, 1);
+    d.menu(0);
+    d.off("Off in the morning");
+    let mut d = day("noon", "2026-12-29T12:00:00");
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!d.log().contains(ran), "it ran again\n{}", d.log());
+    d.menu(0);
+    d.off("Off at noon");
+    let t = inside_with("night2", &format!("cat {MINE}/serves.service\ncat /home/.local/state/axiom/services/serves.log\n"), &[], Some(&data));
+    has(&t, &["at = \"03:30\"\n"]);
+    let log: Vec<&str> = t.lines().filter(|l| l.starts_with("2026-")).collect();
+    assert!(log.len() == 2 && log.iter().all(|l| l.starts_with("2026-12-29 09:0")) && log[0].ends_with(" started") && log[1].ends_with(" ended with 0"), "{t}");
+    let _ = fs::remove_file(data);
+}
+/// Nobody does anything: at half past three it runs.
+#[test]
+fn a_job_runs_while_axiom_is_on() {
+    if !ready() { return; }
+    let (data, serves, job) = (save_disk("on", 1024), fs::read(axiom_host::SERVES).unwrap(), theirs("nightly", "calls 998", "at = \"03:30\"\n"));
+    // Time enough to start before that, also without KVM.
+    let before = if limit() > Duration::from_secs(120) { "03:25:00" } else { "03:29:20" };
+    let mut d = desk_starting("on", Some(&data), &[("/t/serves", &serves), (&job.0, &job.1)], &["-rtc", &format!("base=2026-12-28T{before}")]);
+    d.appears(1);
+    d.r.end += Duration::from_secs(if before == "03:25:00" { 330 } else { 60 });
+    std::thread::sleep(Duration::from_secs(3));
+    let ran = "[axiom] serves asked for unknown system call 998";
+    assert!(!d.log().contains(ran), "too early\n{}", d.log());
+    d.said(ran, 1);
+    d.menu(0);
+    d.off("turning off");
+    let t = inside_with("on2", "cat /home/.local/state/axiom/services/nightly.log\n", &[], Some(&data));
+    assert!(t.contains("2026-12-28 03:30:0") && t.matches(" started").count() == 1, "{t}");
+    let _ = fs::remove_file(data);
+}
 /// The power goes while a job runs, which may be the job's own doing. It had its turn: that is on the disk before it begins.
 #[test]
 fn a_job_that_takes_axiom_along_runs_once() {

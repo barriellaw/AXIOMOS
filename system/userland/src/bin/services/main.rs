@@ -162,6 +162,9 @@ fn add_one(when: &str, program: &str, more: &[&str]) -> Result<(), String> {
     // Also names that something is remembered of, or a new job could begin with the "off" of an old one.
     let mut taken: HashSet<String> = [STATE.to_string(), format!("{KEPT}/state")].iter().flat_map(|f| text(f).lines().filter_map(|l| Some(l.split(' ').next()?.to_string())).collect::<Vec<_>>()).collect();
     taken.extend([OWN, ADMIN, MINE, LOGS, KEPT].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| { let n = e.file_name().into_string().ok()?; [".service", ".log", ".log.1"].iter().find_map(|x| n.strip_suffix(x)).map(String::from) }));
+    // Those beyond are the last by their names, so this one could push out another.
+    let there = [OWN, ADMIN, MINE].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter(|e| e.file_name().to_string_lossy().ends_with(".service")).count();
+    if there >= MOST { return Err(format!("AXIOM takes {MOST} services at most, and there are that many. Remove one first.")); }
     let name = add::name(&at, |n| taken.contains(n));
     let says = add::text(&name, &when, &run)?;
     let file = format!("{MINE}/{name}.service");

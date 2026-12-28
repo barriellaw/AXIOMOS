@@ -380,7 +380,17 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
         0x5410 => t.pgrp.set(get(a)?),
         0x5429 => put(a, cur().proc.sid.get())?,
         0x541B => put(a, t.pending() as u32)?,
-        0x540E | 0x5422 | 0x540B | 0x5409 | 0x540A => {}
+        // Whoever leads a session and has no terminal gets this one.
+        0x540E => {
+            let p = cur().proc.clone();
+            let (leads, has) = (p.sid.get() == p.pid, p.tty.borrow().clone());
+            match has {
+                Some(h) if leads && Rc::ptr_eq(&h, t) => {}
+                None if leads => { *p.tty.borrow_mut() = Some(t.clone()); t.pgrp.set(p.pgid.get()); }
+                _ => return Err(1),
+            }
+        }
+        0x5422 | 0x540B | 0x5409 | 0x540A => {}
         _ => return Err(25),
     }
     Ok(0)
@@ -886,9 +896,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if !(0..=64).contains(&sig) { return Err(22); }
             match id {
                 i if i > 0 => { let q = task::proc(i).ok_or(3)?; task::signal_proc(&q, sig) }
-                0 => task::signal_group(p.pgid.get(), sig),
+                0 => if !task::signal_group(p.pgid.get(), sig) { return Err(3); },
                 -1 => for q in task::procs() { if q.pid != p.pid { task::signal_proc(&q, sig); } },
-                i => task::signal_group(-i, sig),
+                i => if !task::signal_group(i.wrapping_neg(), sig) { return Err(3); },
             }
             0
         }
@@ -1014,7 +1024,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         109 => { let q = if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }; q.pgid.set(if a[1] == 0 { q.pid } else { a[1] as i32 }); 0 }
         111 => p.pgid.get() as u64,
         121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
-        112 => { p.sid.set(p.pid); p.pgid.set(p.pid); p.pid as u64 }
+        112 => {
+            // Others may be in a group it leads, and they stay in the old session.
+            if task::signal_group(p.pid, 0) { return Err(1); }
+            p.sid.set(p.pid); p.pgid.set(p.pid);
+            drop(p.tty.take());
+            p.pid as u64
+        }
         124 => p.sid.get() as u64,
         118 | 120 => { for x in &a[..3] { put(*x, 0u32)?; } 0 }
         131 => {

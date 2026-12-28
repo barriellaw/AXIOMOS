@@ -335,7 +335,7 @@ pub fn put(path: &str, data: Vec<u8>) -> bool {
 pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Result<(), i32> {
     *EPOCH.get() = epoch;
     *ROOT.get() = Some(Node::dir());
-    for d in ["/dev/shm", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root"] { mkdirs(d); }
+    for d in ["/dev/shm", "/tmp", "/proc", "/bin", "/etc", "/home", "/programs", "/usr/bin", "/var/tmp", "/root", "/run"] { mkdirs(d); }
     for (path, data) in files {
         mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(data), 0o755));
     }
@@ -437,6 +437,7 @@ impl Drop for Open {
         match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()), _ => {} }
     }
 }
+pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null".into(), 0, 2) }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
 pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
     let p = Rc::new(Pipe::default());

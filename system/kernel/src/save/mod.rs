@@ -28,7 +28,7 @@ const NEEDED: (&str, &str) = ("Saving stopped working", "A part of the start-up 
 const PARTLY: (&str, &str) = ("Some files weren't brought back", "The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new changes will be gone when AXIOM is turned off.");
 
 /// `/axiom` is left out so that a damaged system file is whole again at the next start.
-pub fn unsaved(path: &str) -> bool { ["/tmp", "/var/tmp", "/proc", "/dev", "/axiom"].iter().any(|u| path.strip_prefix(u).is_some_and(|r| r.is_empty() || r.starts_with('/'))) }
+pub fn unsaved(path: &str) -> bool { ["/tmp", "/var/tmp", "/run", "/proc", "/dev", "/axiom"].iter().any(|u| path.strip_prefix(u).is_some_and(|r| r.is_empty() || r.starts_with('/'))) }
 fn state(n: &Node) -> State { (n.ino, n.ver.get(), n.mode.get(), n.mtime.get()) }
 fn tree(all: &[(String, NodeRef)]) -> Tree { all.iter().map(|(p, n)| (p.clone(), state(n))).collect() }
 

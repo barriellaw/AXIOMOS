@@ -387,6 +387,21 @@ fn attack() {
     let mut status = 0i32;
     call!(61, p, &raw mut status, 0, 0);
     assert_eq!(status & 127, 11);
+    // Sessions and terminals: a file that is no terminal, one's own while there already is one, and groups that can't be.
+    let terminal = || call!(2, c"/dev/tty".as_ptr(), 2);
+    let own = terminal();
+    assert!(own >= 0 && call!(16, own, 0x540E, 0) < 0 && call!(16, 1000, 0x540E, 0) < 0);
+    let p = call!(57);
+    if p == 0 {
+        let pipe = { let mut p = [0i32; 2]; call!(293, p.as_mut_ptr(), 0); p[0] };
+        let mut wrong = call!(112) != call!(39) || terminal() >= 0 || call!(16, pipe, 0x540E, 0) >= 0 || call!(16, KERNEL, 0x540E, 0) >= 0 || terminal() >= 0;
+        // Now it takes the one it still has open, and can open it by name again.
+        wrong |= call!(16, own, 0x540E, 0) != 0 || terminal() < 0 || call!(16, own, 0x540E, 0) != 0;
+        call!(231, wrong);
+    }
+    call!(61, p, &raw mut status, 0, 0);
+    assert_eq!(status, 0);
+    for g in [i32::MIN, i32::MIN + 1, -i32::MAX, -0x4000_0000] { for sig in [0, 9] { assert_eq!(call!(62, g, sig), -1); } }
     // Memory that grows by a size that wraps around, and a heap that ends inside the kernel.
     let page = || call!(9, 0, 8192, 3, 0x22, -1i64, 0);
     let m = page();
@@ -1814,9 +1829,9 @@ fn files_survive_power_off() {
     let data = save_disk("keep", 1024);
     let t = inside_with("keep1", "mkdir /home/a\necho one > /home/a/x\necho two > /home/a/y\necho old > /home/first\nmv /home/first /home/second\nln -s /home/a/x /home/link\necho mine > /home/welcome.txt\n\
         mkdir -p /home/s/box/in\necho 11 > /home/s/p\necho 22 > /home/s/q\necho 33 > /home/s/box/in/r\necho 44 > /home/s/t\nsync\n\
-        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\nsync /home/a/x\necho synced $?\nbusybox touch -d @1000000000 /home/a/x\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
+        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\necho lost > /run/lost\nsync /home/a/x\necho synced $?\nbusybox touch -d @1000000000 /home/a/x\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
     has(&t, &["0 saves put back", "swapped: 0\nswapped: 0\n", "synced 0", "script finished with 0"]);
-    let look = "busybox stat -c %Y /home/a/x\ncat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
+    let look = "busybox stat -c %Y /home/a/x\ncat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /run /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
     let kept = |t: &str| {
         has(t, &["1000000000\none\ntwo\nold\none\nmine\n", "drwx------", "-rwxr-x--x", "/home/link -> /home/a/x", "22\n11\n33\n44\n", "script finished with 0"]);
         for w in ["first", "lost", "hello-dos.com"] { assert!(!t.contains(w), "{w} is back\n{t}"); }
@@ -1867,7 +1882,7 @@ fn a_damaged_save_disk_is_survived() {
     let deep = format!("/home{}", "/d".repeat(2040));
     let mut out = vec![];
     let mut w = Writer::new(Log::new(head(&good)), |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
-    for p in ["/proc/x", "/../../axiom/shell", "/axiom/shell", "/tmp/../axiom/shell", "//dev//null", "/", "..", "/home/fine"] { w.add(save::FILE, 0o644, 1, p.as_bytes(), b"tricked").unwrap(); }
+    for p in ["/proc/x", "/run/axiom/x", "/../../axiom/shell", "/axiom/shell", "/tmp/../axiom/shell", "//dev//null", "/", "..", "/home/fine"] { w.add(save::FILE, 0o644, 1, p.as_bytes(), b"tricked").unwrap(); }
     w.add(save::FILE, 0o644, u64::MAX, b"/home/late", b"tricked").unwrap();
     w.add(save::FILE, 0o644, 1, b"/home/\xFF\xFE", b"no name").unwrap();
     w.add(save::FILE, 0o644, 1, format!("{deep}/e").as_bytes(), b"deep").unwrap();
@@ -1884,7 +1899,7 @@ fn a_damaged_save_disk_is_survived() {
         ("tiny", bytes[..1024].to_vec(), "echo on", &["some files weren't brought back", "on\n"]),
         ("flipped", flipped, "cat /home/first\nls /home", &["first\n", "1 saves put back"]),
         ("random", random, "echo on", &["0 saves put back", "on\n"]),
-        ("tricky", tricky, "cat /home/fine\ncat /proc/x /dev/null\nmv /home/d /tmp/d\nsync /home/fine\necho gone $?\nls /home\nbusybox stat -c 'late %Y' /home/late", &["tricked", "2 saves put back", "gone 0", "late 18446744073\n"]),
+        ("tricky", tricky, "cat /home/fine\ncat /proc/x /run/axiom/x /dev/null\nmv /home/d /tmp/d\nsync /home/fine\necho gone $?\nls /home\nbusybox stat -c 'late %Y' /home/late", &["tricked", "2 saves put back", "gone 0", "late 18446744073\n"]),
     ];
     std::thread::scope(|s| for (name, b, script, want) in &cases { s.spawn(move || {
         let p = temp(&format!("damage-{name}.data"));

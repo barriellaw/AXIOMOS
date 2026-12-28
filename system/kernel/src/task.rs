@@ -22,6 +22,8 @@ pub struct Proc {
     pub trace: Cell<bool>,
     /// The files it holds ranges of.
     pub locked: RefCell<Vec<Weak<Node>>>,
+    /// Belongs to the watcher over services: what it starts, and what that starts, ends with it.
+    pub service: Cell<bool>,
     /// Why it ended, in plain words, when it didn't end by itself.
     pub story: RefCell<String>,
 }
@@ -141,7 +143,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
-        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), locked: RefCell::default(), story: RefCell::new(String::new()),
+        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -227,7 +229,12 @@ static SIGNALS: Global<u64> = Global::new(0);
 /// How many signals were ever sent, to anyone.
 pub fn signals() -> u64 { *SIGNALS.get() }
 pub fn signal_proc(p: &Proc, sig: i32) { if sig > 0 { *SIGNALS.get() += 1; p.pending.set(p.pending.get() | 1 << (sig - 1)); } }
-pub fn signal_group(pgid: i32, sig: i32) { for p in PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()) { signal_proc(p, sig); } }
+/// Says whether anybody living is in the group. Signal 0 only asks.
+pub fn signal_group(pgid: i32, sig: i32) -> bool {
+    let mut any = false;
+    for p in PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()) { any = true; signal_proc(p, sig); }
+    any
+}
 
 /// Rings every alarm whose time has come. However many rings were missed, a program gets one.
 pub fn alarms() {
@@ -300,14 +307,14 @@ pub fn fault(f: &Frame, sig: i32, what: &str) {
     exit_all(sig);
 }
 
-/// Starts a program from the desktop, attached to `tty`.
-pub fn spawn(path: &str, args: &[String], cwd: &str, tty: &Rc<Tty>) -> Result<Rc<Proc>, String> {
+/// Starts a program for the kernel, attached to `tty`. Without one, what it prints goes nowhere.
+pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> Result<Rc<Proc>, String> {
     let p = new_proc(0, None);
     let fail = |m: String| { reap(p.pid); Err(m) };
     *p.cwd.borrow_mut() = cwd.into();
-    *p.tty.borrow_mut() = Some(tty.clone());
+    *p.tty.borrow_mut() = tty.cloned();
     let Some(space) = Space::new() else { return fail("There isn't enough free memory.".into()) };
-    let f = crate::fs::open_tty(tty);
+    let f = tty.map_or_else(crate::fs::open_null, crate::fs::open_tty);
     let files: Files = Rc::new(RefCell::new((0..3).map(|_| Some(Fd { file: f.clone(), cloexec: false })).collect()));
     let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, Frame::default());
     let mut argv = vec![path.as_bytes().to_vec()];
@@ -322,7 +329,7 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: &Rc<Tty>) -> Result<Rc
     *CUR.get() = before;
     arch::load_cr3(mem::kernel_cr3());
     match r {
-        Ok(()) => { p.pgid.set(p.pid); p.sid.set(p.pid); tty.pgrp.set(p.pid); Ok(p) }
+        Ok(()) => { p.pgid.set(p.pid); p.sid.set(p.pid); if let Some(t) = tty { t.pgrp.set(p.pid); } Ok(p) }
         Err((_, why)) => { t.done.set(true); fail(why) }
     }
 }

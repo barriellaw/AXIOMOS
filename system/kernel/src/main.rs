@@ -137,7 +137,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         *SCRIPTED.get() = true;
         fs::put("/tmp/script", s);
         let t = tty::Tty::new(tty::Screen::Serial, 80, 25);
-        match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", &t) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
+        match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", Some(&t)) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
     } else { desktop::welcome(); }
     let mut unexpected = script.is_none() && before.is_some_and(|(end, early, _)| end != kept::ON_PURPOSE || early > 1);
     let mut safely = script.is_none() && safe();

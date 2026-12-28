@@ -81,7 +81,7 @@ pub fn letter() {
 pub fn welcome() {
     // Linux programs open their windows through this one. It has no window, and says so if it stops.
     let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-    match task::spawn("/axiom/xserver", &[], "/", &tty) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
+    match task::spawn("/axiom/xserver", &[], "/", Some(&tty)) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
@@ -434,7 +434,7 @@ impl Desk {
     fn terminal(&mut self, path: &str, args: &[String], cwd: &str, title: &str) {
         let (cols, rows) = (88, 26);
         let tty = Tty::new(Screen::Window(RefCell::new(Term::new(cols, rows))), cols as u16, rows as u16);
-        match task::spawn(path, args, cwd, &tty) {
+        match task::spawn(path, args, cwd, Some(&tty)) {
             Ok(p) => { self.open(title, cols as i32 * 9 + 12, rows as i32 * 18 + 8, Body::Term { tty, proc: Some(p), ended: false, scroll: 0 }); }
             Err(e) => message(title, &e),
         }
@@ -453,7 +453,7 @@ impl Desk {
             Some(p) => message(&format!("{name} can't run yet"), &format!("{}. {p}", a.label)),
             None if a.gui => {
                 let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-                match task::spawn(path, &[], dir, &tty) { Ok(p) => self.quiet.push((p, tty)), Err(e) => message(name, &e) }
+                match task::spawn(path, &[], dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty)), Err(e) => message(name, &e) }
             }
             None => self.terminal(path, &[], dir, name),
         }

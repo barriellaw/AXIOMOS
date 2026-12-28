@@ -230,7 +230,28 @@ fn wake_two() {
         }
     });
 }
+/// Sessions, groups and signals to a group. In processes of their own, because it can't be undone.
+fn groups() {
+    let child = |f: &dyn Fn()| { let p = call!(57); if p == 0 { f(); call!(231, 0); } p };
+    let wait = |p: i64| { let mut s = 0i32; call!(61, p, &raw mut s, 0, 0); s };
+    let tty = || call!(2, c"/dev/tty".as_ptr(), 2);
+    let p = child(&|| { println!("lead a group: {}, then a session: {}", call!(109, 0, 0), call!(112)); });
+    println!("ended with {}", wait(p));
+    let p = child(&|| {
+        let me = call!(39);
+        println!("a session of its own: {} {} {}", call!(112) == me, call!(111) == me, call!(124, 0) == me);
+        println!("once more: {}, no terminal: {}, one that is none: {}", call!(112), tty(), call!(16, pipe().0, 0x540E, 0));
+    });
+    println!("ended with {}", wait(p));
+    let (r, w) = pipe();
+    let p = child(&|| { close(w); let e = epoll(); control(e, 1, r, IN, 1); wait_long(e); });
+    println!("a group of one: {}, asked {}", call!(109, p, p), call!(62, -p, 0));
+    println!("signal 15: {}, ended with {}", call!(62, -p, 15), wait(p));
+    println!("nobody is in it: {} {}", call!(62, -p, 0), call!(62, -p, 15));
+}
+fn wait_long(ep: i64) { call!(232, ep, [[0u32; 3]; 8].as_mut_ptr(), 8, 10_000); }
 fn main() {
+    groups();
     edges();
     lists();
     threads();

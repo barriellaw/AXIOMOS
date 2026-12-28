@@ -3,7 +3,7 @@
 **Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `5c941f7`): reading the files,
 their order, and when a job is due. Stage 2 built 2026-12-28 (`989332f`, `a162138`, `dcda418`, `937dea1`, `ad08a4e`, `d975d62`, `d628e51`): the watcher, the
 command, and turning off. Stages 3 to 5 aren't built. What stage 3 finds is under "Notes for stage 3".
-**Needs first:** nothing; 24, stage 3 (limits) for stage 3; 43, 44, 50 and 51 for stage 4.
+**Needs first:** nothing; 24, stage 3 (limits), 43, 44, 50 and 51 for stage 4.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.
 
 ## Why
@@ -52,6 +52,7 @@ instead of failing. `after` exists for the few cases where that isn't enough.
 | `system/userland/src/bin/services/main.rs` | **new**. `/axiom/services`: the watcher and the command. Of this folder only this file makes system calls |
 | `system/userland/src/bin/services/watch.rs` | **new**. What to do when: tries, states, `ready`, requests, what is remembered. No system calls, for `tests/services.rs` too |
 | `system/userland/src/bin/services/read.rs` | **new**. The files, and working out the next time. No system calls, so `tests/services.rs` can include it by `#[path]` |
+| `system/userland/src/bin/services/add.rs` | **new**. What `services add` understands and writes: the time, cron's fields, the name, the file. No system calls |
 | `system/services/` | **new**. One file for each of AXIOM's own, put at `/axiom/services.d/`. `build.rs` copies every `.service` file there, so a spec only adds its file. A `README.md` says how |
 | `system/zone.rs` | There since stage 1. Time zones, as 14 describes them; that spec's `settings.rs` uses it too. **Stage 2 gives it a `cargo:rerun-if-changed` line in `build.rs`:** until then no program inside AXIOM uses it |
 | `system/kernel/src/task.rs` | `Proc::service`, inherited by children; `spawn` takes no terminal when given none; `signal_group` says whether anyone is in the group |
@@ -138,10 +139,10 @@ files = 256
   `... isn't used: "keys" already has the socket /run/keys.` A file that is refused keeps its name, or a mistake in it would
   let somebody else's take its place; but one that can't have that name takes it from nobody. Of an app only the
   version in use is read. A person's are compared with the first three folders and their own, never with another
-  person's.
+  person's. Before 50 the person's folder is `/home/.config/axiom/services`.
 - **`after` waits only for what will come.** It is as if the other one had been given up, and the service starts with
   a line in its log, when nobody has that name in the same folder or an earlier one (a person's file could otherwise
-  hold up AXIOM's own), and when that one is off, was stopped, has ended for good, has `every` or a time in `at`, can't start, or is `person` and this
+  hold up AXIOM's own), and when that one is off, was stopped, has ended for good, has `every` or a time in `at` (also while it runs, and between its tries), can't start, or is `person` and this
   one isn't. In a circle the members alone are refused:
   `These services wait for each other, so none of them can start: a, b, c.`
 - **The socket** arrives as file 3, already listening, with `LISTEN_FDS=1`, `LISTEN_FDNAMES=<name>`
@@ -151,7 +152,8 @@ files = 256
 - **`ready`** is a pipe at file 4, there only with `ready = "says-so"`, and `AXIOM_READY=4` says
   so. Nothing within 30 seconds counts as an end: it is stopped and `again` decides. Services that
   name it in `after` start when it is ready, or when it is given up, with a line in their logs. The socket of one that is off
-  or given up is closed and its name removed, or programs would wait at it for ever; only a port (76) is kept.
+  or given up is closed and its name removed, or programs would wait at it for ever; only a port (76) is kept. For the same reason a job's socket is there only while
+  the job runs, and that of a service with `at = "start"` or `"sign-in"` isn't made again when only the watcher restarted.
 - **No terminal:** a session that `setsid` (112) makes has none, so `/dev/tty` gives error 6, and a program that leads its group
   gets error 1 from it and keeps its terminal. Call 16 with `0x540E` gives the leader of a session without a terminal the one
   it names, and makes its group the one that Ctrl+C reaches. All of this is as on Linux; before stage 2 `setsid` kept the terminal.
@@ -205,19 +207,25 @@ files = 256
   of a service that isn't there now is kept, up to 1,000 of them; an `off` for one with `stays-on` doesn't count. `-` in the second place means that nobody has chosen, and the file's `on` decides. `since` is when the
   service was first seen, last turned on, or got another time: `when` is its `every` or `at` as last seen.
   Without it, a job put in while the computer goes off before its first time would never count as missed.
+  The last start is written when a run begins, before the program is there: otherwise a job whose program is missing would always be due. Its tries after that
+  don't change it. The two files are kept apart: a line in a person's says nothing about a service of AXIOM's or the administrator's, or
+  `keys off` there would turn off AXIOM's own. A person's file is written only when something of theirs changed, and a safe start neither reads nor writes it.
 - **Failing:** started again after 1, 2, 4, 8 and 16 seconds. The sixth end in a row with less than a minute of
-  running, once ready, before each gives it up. 48 and 53 mean this. For a job that ends only this run: its next
-  time stands, and the tries in between don't change its last start. A person sees one notice (57), only for AXIOM's own and
+  running, once ready, before each gives it up. 48 and 53 mean this. For whatever runs once or at its times (`every`, any `at`) every end counts that `again` answers with a new try,
+  however long the run was: a backup that fails after ten minutes would otherwise start again for ever. For a job, giving up ends only this run: its next
+  time stands and has six tries of its own, and the tries in between don't change its last start. It counts as `given up` until the next run begins. A person sees one notice (57), only for AXIOM's own and
   their own:
   `Backup stopped working and couldn't be started again. Your files are safe, but no new copies are being made.`
   The second sentence comes from the file: `if-off = "..."`, needed for AXIOM's own. Until 57 is built it is a window (`0xA007`)
-  with the title `Backup stopped working`, and only for AXIOM's own.
+  with the title `Backup stopped working`, and only for AXIOM's own. For a job the title is `Backup failed` and the text
+  `Backup failed 6 times in a row. AXIOM tries again at its next time.` with the sentence from the file; it comes only when the run before wasn't given up too, or an hourly job would open a window every hour.
 - **Logs:** `/var/log/services/<name>.log`, each line with the time in front; at 1 MB renamed to
   `.1`, and one old one is kept. AXIOM's own write no names of files or pages into them
   (81). The watcher adds `started` and `ended` with the result, so that a job which prints nothing still says when it
-  ran. A person's own: `~/.local/state/axiom/services/`. Mode 600. A line longer than 4,096 bytes becomes several, and control
+  ran. A person's own: `~/.local/state/axiom/services/`, which counts towards the eighth below. Mode 600. A line longer than 4,096 bytes becomes several, and control
   characters are left out. **Logs never keep a person's files from being saved:** lines that would make all logs together, old ones
-  included, larger than an eighth of what is free on the save disk are dropped. Lines are collected and written every 30 seconds, when 64 KB
+  included, larger than an eighth of what is free on the save disk are dropped, and the next line that finds room is
+  `12 lines were left out: there was no room for them.` Lines are collected and written every 30 seconds, when 64 KB
   have come together, when the service ends, and when somebody asks for a log: each write puts off saving everybody's files, and saves the log whole. With no services the watcher writes nothing, not even a folder.
 - **In a person's folder** the watcher works with that person's rights, on ordinary files only and following no links:
   otherwise a link would show them a file they may not read, or let them write one. At most 256 services in all.
@@ -227,7 +235,8 @@ files = 256
   `services` says so beside each time. An hour that doesn't exist when clocks change runs at the
   next minute that does; one that comes twice runs once, the first time. So each day has one such time,
   and it can lie after midnight: `sat 23:30` in Nuuk when clocks go forward at 23:00. A time that comes while the job still
-  runs is left out, whatever `missed` says; the log says so. Without a clock that can be trusted (before 1
+  runs is left out, whatever `missed` says; the log says so once for each run: `Its time came while it was still running, so that one is left out.` One that
+  comes between two tries begins a new run. A run that was cut off, by turning off or with the power, counts as a run and isn't made up for. Without a clock that can be trusted (before 1
   January 2026), `at` waits.
 - **When a job is due:** `at`: at the first of its times after its last start or after `since`, whichever is later, so what
   was turned off on purpose has missed nothing. `every`: so long after its last start, and at once when it never started. If
@@ -240,13 +249,16 @@ files = 256
   right the watcher puts right what a wrong one left (`settled` in `read.rs`), and writes that down: a last start that
   doesn't count is forgotten and `since` becomes the present time; a `since` that doesn't count becomes the last
   start, or the present time. While the clock itself is before 2026, `at` waits.
-- **When the time zone changes,** `since` of every job with `at` becomes the present time, and the watcher works all
+- **The watcher looks at the clock** at least once a minute while there is a job that is on, and works all times out anew when the clock has jumped.
+- **Another time in the file** counts as soon as the folders are read, not from the next start as other changes do: otherwise the job would run once more at its old
+  time. One that ran all the time and now has a time goes on until it ends, and then waits for it; the other way round it starts at once.
+- **When the time zone changes** (from 14 on), `since` of every job with `at` becomes the present time, and the watcher works all
   times out anew. Otherwise moving west would run a daily job at once a second time, and an earlier time would be
   slept through.
 - **AXIOM without the watcher still works:** if `/axiom/services` ends six times in a minute the
   kernel logs `[axiom] services: given up after six ends in a minute` and goes on without it. The kernel gives it `/dev/null` as files 0 to 2; what stopped it by a mistake of its own is in
   `/var/log/services.log`. **Safe start** (37) runs AXIOM's own
-  only: the kernel then starts `/axiom/services watch --own`.
+  only: the kernel then starts `/axiom/services watch --own`, and `services` says `This is a safe start: only AXIOM's own services run.`
 - **`/axiom/services watch [FILE...]`** is the watcher; with files, only those, and they count as the administrator's. Anything else is
   the command. The kernel doesn't start it when it was given a script (`opt/axiom/script`), so a
   script that wants services runs `/axiom/services watch FILE &` first. Tests with a desktop do get
@@ -256,9 +268,9 @@ files = 256
 
 `services` lists: name, state, since when, memory, next time (from stage 3), whose
 it is, what it says, and below that the files that aren't used and why. The watcher answers `list` with a line each: name, state, since when,
-bytes of memory, whose, what it says, with tabs between them, times in seconds since 1970, and the states `on`, `waiting`, `off`, `ended`, `given-up`;
+bytes of memory, the next time or `-`, whose, what it says, with tabs between them, times in seconds since 1970, and the states `on`, `waiting`, `off`, `ended`, `given-up`;
 then for each file that isn't used a line of `-`, a tab and the reason. Settings and 53 read this. The states: `on`; `waiting`, for `after`, for `ready`, or between two
-tries; `off`; `ended`, by itself or with `stop`; `given up`. `services start|stop|again NAME`, `services on|off NAME` (remembered),
+tries, and a job until its next time; `off`; `ended`, by itself or with `stop`; `given up`. `services start|stop|again NAME`, `services on|off NAME` (remembered),
 `services log NAME`, `services check FILE`. It talks to the watcher over `/run/axiom/services`: one
 request on a line of at most 1,024 bytes, an answer of lines that begins with `ok` or `no` and ends with `.`. The answer comes when the thing
 is done: `stop` when the group is gone, `start` when the service is ready. The command ends with 0 or 1. `log` and `check` read the file themselves; `log`
@@ -267,14 +279,34 @@ first asks the watcher, if there is one, to write down what it has (`logs`). The
 read the answer; how long the thing takes in between doesn't count. When all places are taken, the one that has gone longest without a whole request has to
 go, or if there is none, the one that has waited longest; what it asked for is still done. `start` and `again` answer `no`, and why, as soon as the first try fails.
 
-`stop` and `start` hold until the watcher starts again, usually with AXIOM. `start` also works for one that is off or given up, and counts its
-tries from 0. `stays-on` refuses `stop` and `off` with its sentence. `check` goes by the administrator's rules unless the file is in AXIOM's or a person's folder. It also says that a service has to stay in the foreground, and until
-stage 3 that `memory` and `files` aren't held to yet.
+`stop` and `start` hold until the watcher starts again, usually with AXIOM, except for a job. `start` also works for one that is off or given up, and counts its
+tries from 0. `stays-on` refuses `stop` and `off` with its sentence. `check` goes by the administrator's rules unless the file is in AXIOM's or a person's folder. It refuses a link, as the watcher does. It also says that a service has to stay in the foreground, and until
+stage 4 that `memory` and `files` aren't held to yet.
+
+For a job:
+
+| Command | What it does | It answers |
+|---|---|---|
+| `start` | Runs it now, also when it is off. That counts as its last start | `nightly runs.` |
+| `stop` | Ends this run and its tries. The next time stands | `nightly has ended.`, or `nightly isn't running. To leave out its times, type "services off nightly".` |
+| `on`, `off` | Whether its times count. `on` doesn't run it, unless it has `every` and that has passed | `nightly runs next at 2026-12-29 03:30 UTC.`; `nightly has ended.` or `nightly isn't running.` |
+| `again` | Reads its file. Stops it and starts it if it is running; if not, only the time counts | `nightly runs.`, or as `on`; `nightly is off.` |
 
 A person may do all of this with their own;
-the rest needs the administrator (50). `services add "at 03:30" COMMAND...` writes a file into the
-person's folder and prints its path. It makes the first word a full path, takes the name from it, with a number if that is
-taken, uses the command as `says`, and refuses a line end. `add`, `on`, `off` and `again` read the folders first and then look for the name. What
+the rest needs the administrator (50).
+
+**`services add WHEN COMMAND...`** writes a file into the person's folder. `WHEN` is one word for the shell: `"at 03:30"`, `"at sun 03:30"`, `"at sign-in"` or `"every 6h"`.
+- The program is looked up in `PATH`, or from the present folder if there is a `/` in it, and written with its full path. If it can't run, `add` says why and writes nothing.
+- The name is the program's: small letters, everything else a `-`, none of those at the ends, at most 32 with a number behind it when it is taken (`backup-2`). `job` if nothing is left. Taken is what any of the folders has, what was refused, and what
+  is remembered, or a new job could begin with an old one's `off` or last start.
+- `says` is the command, cut to 80 letters. `run` is the list. A line end, or a letter that can't be shown, is refused. What is written has passed `read` first, and never takes the place of a file.
+- Services run in `/`. An argument that names a file in the present folder and has no `/` in front brings the line `"list.txt" will be looked for in /. Write its whole path.`
+- It prints the path of the file, what the watcher answers to `again NAME`, and `To turn it off, type "services off backup".` Without a watcher:
+  `Services aren't running. It counts from their next start.`
+- Five fields as cron has them are refused, with what does the same where there is something: `*/15 * * * *` is `every 15m`, `0 * * * *` is `every 1h`, `30 3 * * *` is `at 03:30`, `30 3 * * 0` is `at sun 03:30`:
+  `AXIOM doesn't take cron's fields. Write "every 15m" instead.`
+
+`add`, `on`, `off` and `again` read the folders first and then look for the name. What
 runs is left alone: a changed file counts from its next start, one whose file is gone is stopped, and a new one is started.
 
 Settings shows the same list under `What runs by itself`, in the words of `says`, with a switch for
@@ -287,8 +319,8 @@ each. Those with `stays-on` show that sentence instead of a switch.
    starts it. Logs turn over at 1 MB. A file with `every` or a time in `at` keeps its name but isn't used:
    `nightly.service isn't used: AXIOM can't start jobs at a time yet.` Not yet: the lines of `proxy.env` (76), `/apps` (56), a person's
    folder, and `prlimit`, to which AXIOM says yes without doing anything.
-3. **Limits, jobs, `missed`, `services add`, a person's folder.** Gate 1's check passes here.
-4. **Own users, `as = "person"` for more than one, `only`, `start-up` and `background`** asked for
+3. **Jobs, `missed`, `services add`, a person's folder.** Gate 1's check passes here.
+4. **The limits,** which can go first, as soon as stage 3 of 24 is there: until then the kernel says yes to `prlimit` and does nothing. **Own users, `as = "person"` for more than one, `only`, `start-up` and `background`** asked for
    as 51 says. On a station (81), which throws `/var` away, the state lies in `/var/lib/axiom/keep/`.
 5. **The specs that wait:** each adds its file to `system/services/` in its own change.
 
@@ -301,11 +333,13 @@ each. Those with `stays-on` show that sentence instead of a switch.
 
 ## Tests
 
-- `tests/services.rs`: every line of the table right and wrong; circles; the next time across both
+- `tests/services.rs`: weeks of jobs: at their times, missed, failing, still running, changed, with a clock that jumps; what `add` writes is read back word for word; every line of the table right and wrong; circles; the next time across both
   clock changes in Lisbon and in Sydney, across a leap day, and for a zone without them.
 - `services_start_and_come_back`, a script that runs `watch FILE... &`: a sample that ends with 1 five times and
   then stays; one that never says `ready`; one given up; one that leaves a child behind; the socket; the log's text and that it
   turns over; `/dev/tty` can't be opened; the command.
+- `a_job_runs_after_a_night_off`: put in with one command in the evening, AXIOM off at its time, on in the morning, and on again at noon: it ran once. `a_job_runs_while_axiom_is_on`. QEMU's `-rtc base=` sets the clock.
+- `a_person_has_services_too`: both folders, both states, one name in both.
 - With a desktop, because there the kernel starts the watcher: `the_watcher_comes_back`, one copy of each service afterwards;
   `turning_off_waits_for_services`, with one that ignores signal 15; `axiom_works_without_services`; `one_given_up_is_told`; a
   safe start.

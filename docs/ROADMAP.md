@@ -192,7 +192,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | 44, 50, 52, 53, 54 and 56 stand on it |
-| 63 | [Services and timed jobs](specs/63-services.md) | none; 24 for stage 3; 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stage 2 on 2026-12-28: programs run by themselves. Jobs at a time are stage 3; its limits wait for 24 |
+| 63 | [Services and timed jobs](specs/63-services.md) | none; 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stage 2 on 2026-12-28: programs run by themselves. Jobs at a time are stage 3; its limits wait for 24 |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 | 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Two files with odd names become one: a file is lost. SQLite with a write-ahead log fails in `/home` |

@@ -240,6 +240,10 @@ list of characters and line ends.
 Compiles `lock.rs` directly. 20,000 random locks by three owners do what they do to a plain list of bytes. Also limits, places that
 wrap around, and programs that wait for each other in a circle.
 
+### `tests/names.rs`
+
+Compiles `name.rs` directly: every byte, every pair, cut-off letters and 100,000 random names come back as they were, and no two are kept as one.
+
 ### `tests/squeeze.rs`
 
 Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd` and `tar` pack comes back; a changed or cut file is an
@@ -276,6 +280,13 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `everyday_linux_programs_agree_with_this_computer` | bash, perl and BusyBox print exactly what they print on this computer |
 | `waiting_works_as_it_does_on_linux` | `waits` (epoll, timers, signals, alarms, sleeping) prints the same on this computer and inside AXIOM |
 | `file_calls_do_what_they_say` | `files` (swapping names, clearing pieces of files, listing while deleting, times, links, locks, copying) prints the same on this computer and inside AXIOM |
+| `odd_names_survive_a_restart` | Names that aren't text stay apart over a restart, and the shell deletes them; names that are too long, written to the save disk by the test, can be read, renamed and deleted, but not made |
+| `old_zip_comes_out_whole` | BusyBox's `unzip` with two names that differ in one byte |
+| `programs_with_odd_names_start` | A Linux program, a script and the shell with such a name and such a word after it. Windows and DOS programs are refused, also through a link and from such a folder |
+| `the_shell_runs_no_programs_as_scripts` | `axiom FILE` with a program or other data: refused, and nothing in it runs |
+| `the_shell_keeps_odd_values` | `rm -r $PLACE/old`, `cd` and `PATH` with values that aren't text. Once such a value counted as empty, and `/old` was deleted |
+| `windows_names_that_are_not_text_are_refused` | `names.exe` gives functions half a letter in 60 ways, and some a name that is too long. It also shows what it gets of variables that aren't text |
+| `listings_come_out_short_without_memory` | Listings kept open until memory is full. It runs `many_listings` inside AXIOM, the way `attack` is run, in a start of its own: see "small pieces of memory" in `docs/STATUS.md` |
 | `git_keeps_a_history` | This computer's `git` commits, goes back, cleans up and checks itself, and prints the same as here |
 | `a_full_memory_can_be_emptied` | Files fill the memory; `rm -r` still removes them, and writing works again |
 | `local_sockets_work_as_they_do_on_linux` | `locals` (sockets, named pipes, shared memory and its locks, passing open files) prints the same on this computer and inside AXIOM |

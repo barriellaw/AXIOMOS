@@ -1,6 +1,6 @@
 # 75. Calls that still say yes, and file times
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-28 (`08a09d1`, `b7b37ab`, `a7af7dc`, `ea88b39`, `3b8fb28`, `8e5718e`): names. Stages 2 to 6 aren't built. The table under "Why" says how it was before.
 **Needs first:** nothing for all stages; 40 to keep creation times after a restart.
 **Needed by:** none. 47 is happier with stages 2 and 3: `make` and `git` look at folders' times.
 
@@ -107,7 +107,7 @@ save.
 - **A wrong byte `b` (always 0x80 to 0xFF) is kept as the sign U+10FE00 + `b`:** U+10FE80 to U+10FEFF, which are nobody's letters.
   **If a name has one of these signs itself, its four bytes are kept one by one like wrong ones.** Without that, a name with the sign and one with the
   byte would be the same file. `raw(kept(x)) == x` for all bytes `x`.
-- **A path is read by `sys::name`, not by `text`.** `text` also reads window titles, messages and arguments, and goes on as it is. `name` is used
+- **A path is read by `sys::path`, not by `text`.** `text` also reads window titles, messages and arguments, and goes on as it is. `path` is used
   for every path and for the text of a link: in `at`, `meta_at`, `set_times`, arms 88 and 266, and by `kept` for sockets, `#!` lines and
   ELF interpreters. It reads at most 4096 bytes itself, and not through `mem::cstr`, which would hold a megabyte: no end among them is 36. Memory that ends before that is 14.
 - **Every way out gives bytes:** `getdents64` (its record's length too), `getcwd`, `readlink`, a link's size, the arguments and `AT_EXECFN` that
@@ -118,15 +118,20 @@ save.
 - A long part that `..` folds away, in a program's own path or in a link's text: 36, since nobody sees it afterwards. The parts of the current folder don't count. Linux
   answers 2 for `missing/<long>/../../f`; that difference is accepted.
 - On a save disk the kernel's own form is written, so `save/format.rs` doesn't change, and an older AXIOM reads it and shows strange signs. A record's path is brought into the one right form with `kept(raw(x))` when it is put back.
-  A path over 4096 bytes in that form isn't saved, as today.
+  A path over 4096 bytes in that form isn't saved, as today, and the desktop says so.
 - A name that an older AXIOM made one out of two stays what it became, with U+FFFD in it. Its program no longer finds it under the old bytes; `ls` shows it. `docs/STATUS.md` says so.
 - A name that is too long, from an older AXIOM, is put back and can be opened, renamed and deleted.
 - `winrun` turns 36 into 206. Windows names are pairs of bytes, and half a letter among them can't be written as bytes that Linux programs would know;
   `wstr` puts one sign for all of them, so two names become one there too. `astr` does the same for the calls that end in `A` and for the C functions. For file names all
-  refuse: 123 (`GetLastError`), and C functions `EILSEQ` (42 there). **The A forms check before they widen, and what hands a path back refuses too:** `GetFullPathName`,
-  `GetLongPathName`, `GetShortPathName`, `GetTempFileName`, `SearchPath`, `PathCombineW`, `_wsplitpath`, `_fullpath`. Rust's own library sends every name through `GetFullPathNameW` before it opens it, so
+  refuse, libraries and programs to start included: 123 (`GetLastError`), and C functions `EILSEQ` (42 there). **The A forms check before they widen, and what hands a path back refuses too:** `GetFullPathName`,
+  `GetLongPathName`, `GetShortPathName`, `GetTempFileName`, `SearchPath`, `PathCombineW`, `_wsplitpath`, `_splitpath`, `_makepath`, `_fullpath`. Rust's own library sends every name through `GetFullPathNameW` before it opens it, so
   without these the check in `CreateFileW` sees nothing. The C functions that always answer 2 or 17 take the number from what failed.
 - A name on AXIOM's disk that isn't text is shown to Windows and DOS programs with U+FFFD, and they can't open it: not found, never another file.
+- Windows and DOS programs know names as text only. Bytes that are none in their own path, in a word after it or in the folder they start in would make two files look the same to them, so they
+  aren't started, and the message says which part (`userland::words`). Nor can they go into such a folder through a link (`userland::enter`), nor start a program with half a letter anywhere on its command line:
+  a word there can be a file's name. A variable that is no text doesn't stop them, because bash keeps the last folder in one; it reaches them with U+FFFD in it,
+  never as empty, and in PATH only that entry is left out.
+- AXIOM's own shell keeps names and the values of variables the kernel's way (it includes `name.rs`), so that `rm a*` deletes what `*` found, and a script or a word after `-c` may hold any bytes. A file with a zero byte in it is no script and isn't run: before, a file that wasn't UTF-8 was refused, which kept programs out by chance.
 - For a person: 36 is `That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.` in `explain`, in `trouble` and in the shell. Notes passes it on
   when a file can't be saved, and doesn't say that the folder is gone.
 
@@ -219,6 +224,9 @@ save.
 - `old_zip_comes_out_whole`, new: BusyBox's `unzip` in AXIOM brings out 3 files of 3.
 - `odd_names_survive_a_restart`, new: with a save disk; and one record with a name of 300 bytes, written with `save::Writer`, is opened, renamed and deleted.
 - `windows_names_that_are_not_text_are_refused`, new: `GetFullPathNameW` and then `CreateFileW` with two halves of letters: 123, and no file.
+- `programs_with_odd_names_start`, new: a Linux program, a script and the shell, with such a name and such a word after it. A Windows and a DOS program are refused.
+- `the_shell_runs_no_programs_as_scripts`, new.
+- `the_shell_keeps_odd_values`, new: `rm -r $PLACE/old` with a value that is no text deletes that folder, not `/old`.
 - `a_harmful_package_does_nothing` gets a part of 256 bytes.
 - `waiting_works_as_it_does_on_linux`: `waits` gets `the owner died`: a thread ends with the lock; a
   program that is killed ends with one in shared memory; both must print 130, on Linux too.

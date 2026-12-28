@@ -66,7 +66,7 @@ from one.
 | No service has a user or a limit of its own | Services start with AXIOM and at their times since stage 3 of 63, all as the administrator; `prlimit` says yes and does nothing. Spec 63, stage 4 |
 | The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
 | Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
-| Two files become one when their names aren't text; a dead thread's lock is never given on | `sys::text`; arm 273 in `sys::call`. Spec 75 |
+| A dead thread's lock is never given on; folders' times don't change | Arm 273 in `sys::call`; `fs.rs`. Spec 75, stages 2 to 4 |
 | Nothing knows of proxies or of networks that want a sign-in | No word of either in `system/` or, before spec 76, in `docs/` |
 | Pointer shapes, wallpaper and shortcuts are fixed | `SetCursor` in `winrun/gui.rs` does nothing; `wallpaper` in `desktop.rs`. Spec 72 |
 | **No game that needs a graphics card runs, and no game has been tried** | No `/dev/dri`, no GLX or DRI3 in the X11 server (`tree.rs`, request 98). `docs/STATUS.md` names none. Specs 83 to 86 |
@@ -195,7 +195,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 63 | [Services and timed jobs](specs/63-services.md) | 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stages 2 and 3 on 2026-12-28: programs run by themselves, and at a time. Limits and users of their own are stage 4 |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
-| 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Two files with odd names become one: a file is lost. SQLite with a write-ahead log fails in `/home` |
+| 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Stage 1 (names) is built. SQLite with a write-ahead log fails in `/home` |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -317,15 +317,15 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
-| 75 | All stages; names first | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stages 1 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
+| 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 | 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
-**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 30, 19. The one exception is stage 1 of
-75: it is small, and a file is lost without it. In order of weight: 75, stage 1 of 82
+**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 30, 19. The one exception, stage 1 of
+75, is built. In order of weight: the rest of 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 

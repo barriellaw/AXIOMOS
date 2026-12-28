@@ -5,7 +5,7 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 382 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 392 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed the 323 there were before spec 49 on 2026-12-28 (`48db957`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -272,6 +272,13 @@ packages, Windows scripts.
 - The memory in which a password was worked on is all zeros when it is given back. Copies of a key that the compiler leaves on the stack aren't wiped.
 - **Nothing in AXIOM uses them yet.** They wait for 50, 52, 53, 54 and 82. The kernel doesn't have them.
 
+**Names that aren't text** (75, stage 1)
+
+- `files` prints the same inside AXIOM and on Linux for one odd byte in every call that takes a path, for names of 255 and 256 bytes, and for paths of 4095 and 4096.
+- BusyBox's `unzip` brings three files of three out of a zip with two names that differ in one odd byte. They stay apart after a restart, and AXIOM's own shell reads, renames and deletes them.
+- Names of 300 bytes, which an older AXIOM took, are read, renamed and deleted. New ones are refused.
+- 41 ways to give a Windows function half a letter or an odd folder, and 19 for the C library, are all refused (123 and 42) and leave no file. Programs made for Linux start when their own name is odd; those for Windows and DOS are refused with the reason.
+
 **Certificates and secure connections** (49, stage 4)
 
 - 112 roots, the ones Mozilla's report of 2026-12-28 trusts for websites, are in `system/certs` and go to Linux programs. AXIOM's own programs do without four that Mozilla limits.
@@ -335,9 +342,17 @@ packages, Windows scripts.
 - Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
 - Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
-- Names longer than 255 bytes are accepted. Linux refuses them with error 36. Spec 75.
-- **Two files whose names differ only in bytes that aren't text (UTF-8) become one, and the second writes over the
-  first.** Seen on 2026-12-26 at `02dfb36` with the names `a` and byte `0xFF`, `a` and byte `0xFE`. Spec 75, stage 1.
+- Names that aren't text: Windows and DOS programs see `?` signs (U+FFFD) in them and can't open such a file; if another really has that sign in its name, they open that one. They don't start when their own name, a word after it, or the folder they
+  start in has such bytes; a sentence says so. A variable with such a value reaches Windows programs with U+FFFD in it, and such an entry in PATH is left out. What an older AXIOM made one
+  file out of two stays one, with that sign in its name. The workshop still makes one out of two when files from `programs/` or `--add` have such names (`src/image.rs`, `src/main.rs`): only on the
+  start-up disk, never among a person's files.
+- The converters in Windows' C library (`mbstowcs` and its kin) turn bytes that are no letter into U+FFFD, where Windows says no. File names are refused before that; other text isn't.
+- **The kernel's small pieces of memory never become whole pages again.** A program that has enough of them taken, for example by opening long listings until nothing is left, leaves an AXIOM in which
+  other programs can't start, also after it ended. Found on 2026-12-28 when the names in a step of `attack` had to get shorter. Older than that; in no spec.
+- **Copying a file onto itself empties it** when a Windows program spells the name with other capital letters: `CopyFile("self", "SELF")` says yes and leaves 0 bytes. Seen on 2026-12-28; older than that.
+- Writing to a link that leads to nothing (`echo x > link`) puts a file in the link's place; Linux makes the file it leads to. Deleting `f/` deletes the file `f`; Linux says it is no folder. Both seen on 2026-12-28.
+- A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well.
+- A script whose first line names its interpreter by a path that doesn't begin with `/` doesn't start, and one that names a missing interpreter gives error 8, not 2 as on Linux.
 - Calls that say yes and do nothing: `setrlimit` (spec 24), and `flock` on what isn't a file or folder.
 - A folder's time doesn't change when something is put into it or taken out. Access and creation times are the time of the
   last change. Spec 75. Two names for one file become two files after turning off: spec 40.

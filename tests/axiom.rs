@@ -1789,7 +1789,9 @@ fn packages_share_and_let_go() {
     let (one, two) = (with("one"), with("two"));
     let far = format!("usr/share/{}/{}", ["d".repeat(240), "e".repeat(240), "f".repeat(240)].join("/"), "g".repeat(200));
     let up = far.rsplit_once('/').unwrap().0;
-    let last = format!("{up}/{}", "g".repeat(1000 - up.len() - 1));
+    // The longest path a package may have, of parts that the kernel takes.
+    let last = format!("{up}/{}/{}", "g".repeat(200), "g".repeat(1000 - up.len() - 202));
+    assert!(last.len() == 1000 && last.split('/').all(|p| p.len() < 256));
     let long = deb("long", "1", &[(b'0', &last, 0o644, "", b"x"), (b'2', "usr/far", 0o777, "share", b"")]);
     // Through a link that is there already, a name can get longer than the package says.
     let (via, over) = (deb("via", "1", &[(b'0', &far, 0o644, "", b"x")]), deb("over", "1", &[(b'0', &format!("home/far/{}", "h".repeat(250)), 0o644, "", b"x"), (b'0', &format!("home/far/{0}/{0}", "h".repeat(249)), 0o644, "", b"x")]));

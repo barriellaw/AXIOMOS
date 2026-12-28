@@ -109,6 +109,8 @@ compile the same source file through `#[path]`. Change it in one place and both 
   that is never freed, or a row that needs more stack than the kernel has when it is.
 - An Internet socket is the same `Sock` with an `inet::End` in it. What arrives goes into the queue every
   socket has, so receiving hardly differs. See "The network" below.
+- A file's name is a `String` in the kernel, and any bytes for a program. `system/kernel/src/name.rs` keeps each byte that isn't part of a letter as a sign of its own
+  (U+10FE80 to U+10FEFF) and gives the byte back. `sys::path` reads every path, `name::raw` writes every name, `name::shown` is for people. The save disk has the kernel's form.
 - File locks (`system/kernel/src/lock.rs`) belong to the file, not to its path, and are gone with it. The file has no kernel in it, so
   `tests/locks.rs` includes it. A lock on a whole file belongs to the open file and goes in `Drop for Open`. A range belongs
   to the program and goes when it closes any number for that file (`sys::shut`) or ends (`Proc::locked`).
@@ -347,6 +349,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
   linked C++ exceptions work through it.
 - `gui.rs` and `res.rs` implement windows, controls, menus, dialogs and drawing, on top of
   AXIOM's window system calls.
+- A file's name comes in through `wname` or `aname`, or `wpath` and `apath` for one to open. They refuse half letters, which `wstr` and `astr` would make alike.
 - Windows paths map onto AXIOM's files: the whole disk is drive `C:` (`base::unix_path`).
 
 ## The X11 server

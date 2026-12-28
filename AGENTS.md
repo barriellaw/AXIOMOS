@@ -37,7 +37,7 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
@@ -68,6 +68,7 @@ Deeper reference, read when the task needs it:
 | `tests/crypto.rs` | Published examples, the generator of random numbers, and the versions of the libraries, without QEMU |
 | `tests/fetch.rs` | Addresses, and damaged and lying answers of web servers, without QEMU |
 | `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
+| `tests/names.rs` | Names that aren't text, kept and given back with `name.rs`, without QEMU |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
@@ -114,6 +115,7 @@ cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
+cargo test --test names           # only names that aren't text (no QEMU needed)
 cd site && bun run test           # only the website
 ```
 
@@ -144,6 +146,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   use calls `ps2::listen` in that loop. Without it, what a person types meanwhile is lost.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
+- A path or a link's text from a program is read with `sys::path`, never `text`, and leaves the kernel through `name::raw`, never as the kernel's own bytes. Otherwise two files become one, and one is lost.
+  In `winrun` a file's name comes in through `wname`, `aname`, `wpath` or `apath`, never `wstr` or `astr`. `winrun` and `dosrun` read their command line with `userland::words`, which refuses what isn't text, and change folders with `userland::enter`, which refuses to go where a whole path would lie.
+  In AXIOM's shell a variable is read with `value`, never `env::var`: one that isn't text would count as empty, and `rm -r $PLACE/old` delete another folder.
 - Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise
   the program's locks on that file stay.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.

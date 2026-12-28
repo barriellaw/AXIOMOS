@@ -217,6 +217,12 @@ Compiles `unpack`'s decoders and archive readers directly. What this computer's 
 error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
 `cargo test --test squeeze ten_million -- --ignored`.
 
+### `tests/services.rs`
+
+Compiles `system/zone.rs` and the service file reader directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
+message word for word; 100,000 spoiled files; 20,000 random orders; when a job is due, against a walk that tries every minute over two years in eight
+zones. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
+
 ### `tests/xserver.rs`
 
 Compiles the X11 server's core directly, without QEMU. Every kind of request, what is refused, limits on memory and work, and 150 programs that send

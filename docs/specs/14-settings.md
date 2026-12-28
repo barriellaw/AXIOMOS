@@ -56,7 +56,7 @@ anyway.
 
 | File | Change |
 |---|---|
-| `system/zone.rs` | **new**, unless 63 has made it. The arithmetic of time zones, for the kernel and for programs. No memory, no imports |
+| `system/zone.rs` | There since stage 1 of 63. The arithmetic of time zones, for the kernel and for programs. No memory, no imports |
 | `system/kernel/src/settings.rs` | **new**. Reading and writing the file; the current values in a `Global`; zone-file reading |
 | `system/kernel/src/ps2.rs` | `Key::ch` becomes `char`; layout tables; right Alt as the third level; scan code `0x56` |
 | `system/kernel/src/desktop.rs` | `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do`; the clock uses local time; every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now) |
@@ -120,7 +120,8 @@ new command: `echo 'zone Asia/Tokyo' > /etc/axiom/settings` followed by any prog
    hour east. Support the `Mm.w.d` form and no daylight rule; for the rarer `Jn` and `n`
    forms fall back to the standard offset. A name may stand in `< >`. A time may be from -167 to 167 hours: zones in use
    today have -1, 24, 26 and 50. Start may come after end (the south), and the second offset may be the smaller one. Without
-   rule text the last transition goes on.
+   rule text the last transition goes on. A rule longer than 256 bytes is an inconsistency: the
+   kernel asks with interrupts off, and the file may be anybody's.
 5. On any inconsistency, answer 0.
 
 Work the offset out at most once a minute (`Desk::minute` already ticks) and keep it.

@@ -32,6 +32,7 @@ Deeper reference, read when the task needs it:
 | `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
+| `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services/read.rs` uses it |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
@@ -39,6 +40,7 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
+| `system/userland/src/bin/services/` | Services and timed jobs (63). So far only `read.rs`, without system calls: the files, their order, when a job is due. It has no `main.rs` yet, so nothing is built from it |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
@@ -54,6 +56,7 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
+| `tests/services.rs` | Service files, their order, time zones and when a job is due, without QEMU |
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
@@ -99,6 +102,7 @@ cargo test --test docs            # only that docs/ agrees with itself (no QEMU 
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
 cargo test --test squeeze         # only reading packages (no QEMU needed)
+cargo test --test services        # only service files, time zones and when a job is due (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
@@ -149,6 +153,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   wait in a queue that `net::settle` empties, and never call back in.
 - TCP takes every byte it promised room for, whatever the socket's queue says by then. Otherwise transfers stall.
 - `acpi.rs` imports nothing from the kernel. Whatever is newly believed from a table needs a lie about it in `damaged_tables_do_no_harm`.
+- `system/zone.rs` imports nothing and takes no memory. Whatever is newly believed from a zone file needs a lie about it in `a_damaged_zone_file_does_no_harm`.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.

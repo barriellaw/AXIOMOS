@@ -5,7 +5,7 @@ Last checked 2026-12-27. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-27
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 253 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 276 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
 hand), on a host with KVM. GitHub's runner passed the 248 there were before stage 3c of spec 37 on 2026-12-27 (`4473840`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -242,10 +242,13 @@ packages, Windows scripts.
 
 ## Known gaps
 
+- **Nothing starts by itself yet.** AXIOM can read a service file, say what is wrong with it, and work out when a job is due in any time zone
+  (stage 1 of spec 63), but only `tests/services.rs` uses that. No program inside AXIOM does until stage 2.
 - The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware
   may. Check before spec 37's stage 4.
 - On a busy computer the tests that wait for a window (and `nobody_waits_long_for_another`) can time out. Seen on 2026-12-27 with a load
-  of 10 and more, on `dev` and on the branch of spec 37, stage 1; run alone, the ones tried passed.
+  of 10 and more, on `dev` and on the branch of spec 37, stage 1; run alone, the ones tried passed. So did
+  `a_linux_program_opens_a_window`, which looked at the window before all of it was drawn, with the other test files running beside it.
 - **AXIOM stands still while it waits for a disk.** Programs, the mouse pointer and the screen wait with it, for 10 seconds at most for each
   request. On 2026-12-27 writing back took up to 2.2 seconds, when this computer's own disk was busy. What is typed meanwhile
   arrives afterwards. There is room for 1,000 bytes, and a key takes two or more; what an ordinary
@@ -352,7 +355,7 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) the file reader and the times are built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

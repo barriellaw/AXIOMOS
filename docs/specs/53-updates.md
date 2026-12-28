@@ -68,7 +68,7 @@ answer, and a computer decides for itself whether it is its turn.
   `/axiom/update`.
 - **Good** is said by `/axiom/update` when, within 10 minutes, someone has signed in, or the
   welcome screen has been up for 2 minutes; files can be written; and no service of AXIOM's was
-  given up.
+  given up. Jobs don't count (63: those with a next time): a backup also fails when its disk is away.
 - **At the address:** `latest` (signed, purpose 1): version, date, the oldest version still
   allowed, size, sum, words for people, share of computers in percent. Then the image, whole, and
   differences from the last three versions in 4 KB pieces.

@@ -121,7 +121,7 @@ Numbers are little-endian, times nanoseconds since 1970, IPv4 as `::ffff:a.b.c.d
   they can't differ. Giving a permission back asks 51's question again. `Undo` for an app shows
   only while 56 still has the old version.
 - Whoever changes something adds the line **after** it worked. `trouble`: a program that crashed, a
-  service given up (63), a printer or disk that failed. The words come from those specs' own
+  service or a job given up (63), a printer or disk that failed. The words come from those specs' own
   messages.
 - **No contents:** `Changed the wallpaper`, not which picture; never a file's name in the
   computer's list.

@@ -96,7 +96,7 @@ with a warning. That is used while building the first stages and never in a buil
 | `apps/brave/build.sh` | **new**. Builds in a container on a host; prints the sums |
 | `src/apps.rs` | **new**. `cargo run -- --apps`: fetches or finds what the recipes name, checks it, puts it on the disk |
 | `system/kernel/src/filter.rs` | **new**. Runs a program's filter over its calls |
-| `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `clone3`, `sendmmsg`, `recvmmsg`, `waitid`, `mincore`, `inotify`, `chroot` |
+| `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `clone3`, `sendmmsg`, `recvmmsg`, `mincore`, `inotify`, `chroot` |
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
 | `system/kernel/src/fs.rs` | `/proc/self/maps`, `smaps`, `mountinfo`, `/proc/N/task/M/...`, a small `/sys` |
 | `system/kernel/src/desktop.rs` | What opens a link and an `.html` file |

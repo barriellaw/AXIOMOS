@@ -372,7 +372,7 @@ each. Those with `stays-on` show that sentence instead of a switch.
   `every` runs makes it run twice (nothing in AXIOM can set the clock yet); five messages that aren't quite true: `at its next time` for a job that is off, what `check` says of
   a file with `on = "no"`, what the help says of `stop` and `on` for a job, `Services aren't running` when the watcher only dropped the request, and `1 lines were left out`.
 - When the save disk is full, a job's last start can't be saved, and one that takes AXIOM along would do so at each start.
-- A service, or anything it starts, that calls `setsid` or `setpgid` leaves its group, and `stop` doesn't reach it. `timeout` in a service's script does. Only what 24 brings, groups that can't be left, closes that.
+- A service, or anything it starts, that calls `setsid` or `setpgid` leaves its group, and `stop` doesn't reach it. `timeout` in a service's script does. Only groups that can't be left would close that, and no spec has them yet.
 
 ## Open questions
 

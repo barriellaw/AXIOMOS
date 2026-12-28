@@ -325,7 +325,7 @@ packages, Windows scripts.
   is empty until somebody adds one. Stage 4 of spec 63.
 - **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
-  (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave (24).
+  (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave, which no spec has yet.
 - What services print is written down after 30 seconds at most, or 64 KB, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
 - No `inotify`, so a program that waits for changes in a folder doesn't hear of them. Spec 02, stage 4.
 - The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware

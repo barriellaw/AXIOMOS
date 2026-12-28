@@ -1,7 +1,7 @@
 # 25. A shell that can run scripts
 
 **Status:** Not built.
-**Needs first:** nothing. 24 for the job commands (stage 4).
+**Needs first:** nothing.
 
 ## Why
 
@@ -23,13 +23,13 @@ a loop at AXIOM's own prompt gets the answers above, and test scripts can't loop
 
 Other gaps in `shell.rs`: scripts run line by line, so nothing can span two lines; `$1`,
 `$$` and `$!` don't exist; no `<<`; no `[a-z]` in file patterns; background programs can't be
-listed or waited for, and are never collected; history is lost when the terminal closes.
+waited for by name; history is lost when the terminal closes.
 
 ## In scope
 
 - The shell language as POSIX describes it, except what is listed below.
 - The friendly messages, the program finder and the line editor that are there now.
-- `jobs`, `fg`, `bg`, and history that is kept.
+- History that is kept. `jobs`, `fg` and `bg` come with 24 and must keep working.
 
 ## Out of scope
 
@@ -116,7 +116,7 @@ with a space isn't kept. Control+R searches back.
 1. **Parser and words, on the host.** Nothing in AXIOM changes.
 2. **The shell runs trees.** All of today's tests pass unchanged.
 3. **Subshells, `$( )`, `<<`, functions, `trap`.**
-4. **History, and `jobs`, `fg`, `bg`** (the last three need spec 24).
+4. **History.**
 
 ## Done when
 

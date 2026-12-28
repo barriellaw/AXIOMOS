@@ -56,7 +56,7 @@ anyway.
 
 | File | Change |
 |---|---|
-| `system/zone.rs` | **new**, unless 63 has made it. The arithmetic of time zones, for the kernel and for programs |
+| `system/zone.rs` | **new**, unless 63 has made it. The arithmetic of time zones, for the kernel and for programs. No memory, no imports |
 | `system/kernel/src/settings.rs` | **new**. Reading and writing the file; the current values in a `Global`; zone-file reading |
 | `system/kernel/src/ps2.rs` | `Key::ch` becomes `char`; layout tables; right Alt as the third level; scan code `0x56` |
 | `system/kernel/src/desktop.rs` | `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do`; the clock uses local time; every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now) |
@@ -111,14 +111,16 @@ new command: `echo 'zone Asia/Tokyo' > /etc/axiom/settings` followed by any prog
 1. The file starts `TZif`, a version byte, 15 unused bytes, then six big-endian `u32`
    counts: UTC flags, standard flags, leap seconds, transitions, types, name bytes.
 2. Version 2 and later files repeat the whole block with 8-byte transition times after the
-   first. Use the second block.
+   first. Use the second block. A version 1 file has only the first, with 4-byte times and no rule text.
 3. Find the last transition at or before the time; its type index selects a 6-byte record
-   whose first 4 bytes are the offset in seconds (signed, big-endian).
+   whose first 4 bytes are the offset in seconds (signed, big-endian). Before the first transition it is type 0, as RFC 8536 says.
 4. After the last transition, use the rule text in the file's last line, between two
    newlines: `STDoffset[DST[offset][,start[/time],end[/time]]]`, with start and end in the
    `Mm.w.d` form (month, week, weekday). Note that the sign is reversed: `CET-1` is one
    hour east. Support the `Mm.w.d` form and no daylight rule; for the rarer `Jn` and `n`
-   forms fall back to the standard offset.
+   forms fall back to the standard offset. A name may stand in `< >`. A time may be from -167 to 167 hours: zones in use
+   today have -1, 24, 26 and 50. Start may come after end (the south), and the second offset may be the smaller one. Without
+   rule text the last transition goes on.
 5. On any inconsistency, answer 0.
 
 Work the offset out at most once a minute (`Desk::minute` already ticks) and keep it.

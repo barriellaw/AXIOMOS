@@ -83,7 +83,7 @@ child who is looked at without knowing it learns that computers do that.
   (`AUDIT`), what `/axiom/update` has fetched, the company's newest rules, and the station's own
   key. `/axiom/apps`' list and its numbers (56) are there too; apps themselves lie in `/apps`, which
   has no layer and which a station can't write to. Only the kernel, `/axiom/update`, `/axiom/apps`,
-  `/axiom/manage` and `/axiom/room` write there, each in its own part, and nothing in it may name a
+  `/axiom/services` (when each job last ran, 63), `/axiom/manage` and `/axiom/room` write there, each in its own part, and nothing in it may name a
   file, page or app that a person used.
 - **To change such a computer,** an administrator chooses `Change this computer` after their password.
   It

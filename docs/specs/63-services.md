@@ -1,6 +1,6 @@
 # 63. Services and timed jobs
 
-**Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `@@`): reading the files,
+**Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `5c941f7`): reading the files,
 their order, and when a job is due. Nothing starts by itself yet; stages 2 to 5 aren't built.
 **Needs first:** nothing; 24, stage 3 (limits) for stage 3; 43, 44, 50 and 51 for stage 4.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.

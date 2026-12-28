@@ -180,7 +180,6 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
             _ => {
                 let line = { let b = Peek::new(&node); if b.starts_with(b"#!") { b.first_line() } else { "/bin/sh".into() } };
                 let (interp, arg) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
-                if name::folds_long(interp) { return Err(oops(36)); }
                 let mut v = vec![name::raw(interp)];
                 if !arg.trim().is_empty() { v.push(name::raw(arg.trim())); }
                 v.push(name::raw(&path));

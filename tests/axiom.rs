@@ -39,7 +39,7 @@ fn file_calls_do_what_they_say() {
     let _ = fs::remove_dir_all(&folder);
     let here = String::from_utf8(here.stdout).unwrap();
     // A folder for temporary files on a file system without these calls would compare the wrong things.
-    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "two names: Ok(\"one\") Ok(\"two\"), [[61, fe], [61, ff]]\n", "not text: 0 -36, listed [255]\n", "644: there (0, 0, 0), run (-13, -13, -13)\n", "one alone: 0, another: -11 -11, its copy: 0\n", "in a circle: -35, 0, then 0\n", "sendfile: 300000 true, places 300000 300000, at the end 0\n", "into a socket: 300000, 0, place 300000, the same there: true\n"]);
+    has(&here, &["swap two files: 0, two one\n", "clear 0x10: 0, 10 bytes, abc....hij\n", "deleted while listing: 0 left\n", "set: 0, 1000000000.123456789\n", "two more: 3 3 3\n", "two names: Ok(\"one\") Ok(\"two\"), [[61, fe], [61, ff]]\n", "not text: 0 -36, listed [255]\n", "[65, ff] [65, ff, 0, 6e, 61, 6d, 65, 64, 0]\ntold its name: 0\n", "folded away by a script: 8\n", "644: there (0, 0, 0), run (-13, -13, -13)\n", "one alone: 0, another: -11 -11, its copy: 0\n", "in a circle: -35, 0, then 0\n", "sendfile: 300000 true, places 300000 300000, at the end 0\n", "into a socket: 300000, 0, place 300000, the same there: true\n"]);
     let t = inside("files", "mkdir /tmp/f\necho start\n/programs/files /tmp/f\necho code $?\n", &[("/programs/files", Path::new(axiom_host::FILES))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
@@ -1904,7 +1904,7 @@ fn odd_names_survive_a_restart() {
     let mut w = Writer::new(Log::new(head(&data)), |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
     // After what is there: `Log::new` begins at the front, so everything is written again.
     let sign = |b: u8| char::from_u32(0x10FE00 + b as u32).unwrap();
-    for (n, c) in [(format!("/home/a{}", sign(0xFE)), "one\n"), (format!("/home/a{}", sign(0xFF)), "two\n"), (format!("/home/d{}/f", sign(0x80)), "deep\n"), (format!("/home/{long}"), "old\n"), (format!("/home/{other}"), "older\n")] { w.add(save::FILE, 0o644, 1, n.as_bytes(), c.as_bytes()).unwrap(); }
+    for (n, c) in [(format!("/home/a{}", sign(0xFE)), "one\n"), (format!("/home/a{}", sign(0xFF)), "two\n"), (format!("/home/d{}/f", sign(0x80)), "deep\n"), (format!("/home/{long}"), "old\n"), (format!("/home/{other}"), "older\n"), (format!("/home/{}{}", sign(0xC3), sign(0xA9)), "one form\n")] { w.add(save::FILE, 0o644, 1, n.as_bytes(), c.as_bytes()).unwrap(); }
     w.finish().unwrap();
     let before = b.clone();
     for (at, p) in out { b[at..at + p.len()].copy_from_slice(&p); }
@@ -1915,24 +1915,38 @@ fn odd_names_survive_a_restart() {
     has(&t, &["one\ntwo\ndeep\nlisted\n", "61fe0a61ff0a6480", "two\none\ntwo\ndeep\ndeep\n", "left\nlink\nwelcome.txt\n"]);
     // Then with the long ones: they can be read, renamed and deleted, but not made.
     fs::write(&data, &b).unwrap();
-    let t = inside_with("odd3", &format!("{look}cat /home/{long} /home/{other}\nmv /home/{long} /home/short\necho moved $?\nrm /home/{other}\necho gone $?\necho x > /home/{long}\nmv /home/short /home/{long}\necho no $?\nsync\n"), &[], Some(&data));
-    has(&t, &["one\ntwo\ndeep\nlisted\n", "old\nolder\nmoved 0\ngone 0\n", "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", "no 1\n"]);
+    let t = inside_with("odd3", &format!("{look}cat /home/é\nrm /home/é\ncat /home/{long} /home/{other}\nmv /home/{long} /home/short\necho moved $?\nrm /home/{other}\necho gone $?\necho x > /home/{long}\nmv /home/short /home/{long}\necho no $?\nsync\n"), &[], Some(&data));
+    has(&t, &["one\ntwo\ndeep\nlisted\n", "one form\nold\nolder\nmoved 0\ngone 0\n", "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", "no 1\n"]);
     let t = inside_with("odd4", &format!("{look}cat /home/short\nbusybox ls -1 /home\n"), &[], Some(&data));
     has(&t, &["one\ntwo\ndeep\nlisted\n", "old\n", "short\n"]);
     assert!(!t.contains("nnn") && !t.contains("mmm"), "{t}");
     let _ = fs::remove_file(data);
 }
-/// Programs of every kind, started by a name and with a word after it that are no text.
+/// Programs of every kind, started by a name and with a word after it that are no text. Windows and DOS programs would take two such words
+/// for the same file, so they aren't started.
 #[test]
 fn programs_with_odd_names_start() {
     if !ready() || !tools() { return; }
-    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; for p in windows.exe dos.com linux; do cp /programs/hello-$p $o-$p; echo Ada | ./$o-$p $o; echo $p gave $?; done; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none'\necho end\n", &[]);
-    has(&t, &["Hello from a Windows program", "windows.exe gave 7", "Ada", "dos.com gave", "Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\nend\n"]);
-    assert!(!t.contains("panicked"), "{t}");
+    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; cp /programs/hello-linux $o-linux; ./$o-linux $o; echo linux gave $?; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none; mkdir in$o; for p in windows.exe dos.com; do cp /programs/hello-$p $o-$p; cp /programs/hello-$p in$o/$p; echo Ada | ./$o-$p; echo own $?; echo Ada | /programs/hello-$p $o; echo word $?; echo Ada | in$o/$p; echo folder $?; cd in$o; echo Ada | /programs/hello-$p; echo here $?; cd ..; done'\necho end\n", &[]);
+    has(&t, &["Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\n", "\nend\n"]);
+    for (kind, name, here) in [("Windows", "\u{FFFD}-windows.exe", "/tmp/in\u{FFFD}/windows.exe"), ("DOS", "\u{FFFD}-dos.com", "/tmp/in\u{FFFD}/dos.com")] {
+        let no = |what: &str, step: &str| format!("{what}: part of this isn't text, so a {kind} program could take it for another file. Give it another name first.\n{step} 126\n");
+        has(&t, &[&(no(&format!("/tmp/{name}"), "own") + &no("\u{FFFD}", "word") + &no(here, "folder") + &no("/tmp/in\u{FFFD}", "here"))]);
+    }
+    assert!(!t.contains("Hello from a Windows") && !t.contains("Hello from a DOS") && !t.contains("panicked"), "{t}");
+}
+/// What a word stands for isn't always text either. If it counted as nothing, `rm -r $PLACE/old` would delete another folder.
+#[test]
+fn the_shell_keeps_odd_values() {
+    if !ready() || !tools() { return; }
+    let make = b"mkdir -p /old /tmp/v/p\xFF/old /tmp/v/p\xFF/bin\necho '#!/bin/sh\necho found it' > /tmp/v/p\xFF/bin/tool\nchmod 755 /tmp/v/p\xFF/bin/tool\n";
+    let odd = b"export PLACE=/tmp/v/p\xFF\nrm -r $PLACE/old\nls -d /old\nls $PLACE\nexport HOME=$PLACE\ncd\nls\ncd /\ncd ~\nls\nexport PATH=$PLACE/bin:/bin\ntool\necho over\n";
+    let t = with_files("oddvalue", "busybox sh /tmp/make\naxiom /tmp/odd\n", &[("/tmp/make", make), ("/tmp/odd", odd)], None);
+    has(&t, &["/old\nbin\nbin\nbin\nfound it\nover\n"]);
 }
 /// A zip file from a computer with another way to write letters. BusyBox stops at the first name that it can't make.
 #[test]
-fn an_old_zip_comes_out_whole() {
+fn old_zip_comes_out_whole() {
     if !ready() || !tools() { return; }
     let all: [(&[u8], &[u8]); 3] = [(b"a\xFFx", b"one"), (b"a\xFEx", b"two"), (b"ok", b"fine")];
     let (mut zip, mut list) = (vec![], vec![]);

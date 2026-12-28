@@ -126,7 +126,7 @@ pub fn split_line(l: &str) -> Vec<String> {
     }
 }
 pub fn environment() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::env::vars_os().map(|(k, x)| (k.to_string_lossy().into_owned(), x.to_string_lossy().into_owned())).map(|(k, x)| if k == "PATH" { (k, x.split(':').map(windows_path).collect::<Vec<_>>().join(";")) } else { (k, x) }).collect();
+    let mut v: Vec<(String, String)> = std::env::vars_os().filter_map(|(k, x)| Some((k.into_string().ok()?, x.into_string().ok()?))).map(|(k, x)| if k == "PATH" { (k, x.split(':').map(windows_path).collect::<Vec<_>>().join(";")) } else { (k, x) }).collect();
     let home = windows_path(&std::env::var("HOME").unwrap_or("/home".into()));
     for (k, x) in [("USERPROFILE", home.as_str()), ("APPDATA", home.as_str()), ("LOCALAPPDATA", home.as_str()), ("TEMP", "C:\\tmp"), ("TMP", "C:\\tmp"), ("SystemRoot", "C:\\Windows"), ("windir", "C:\\Windows"), ("SystemDrive", "C:"), ("OS", "Windows_NT"), ("PATHEXT", ".COM;.EXE"), ("USERNAME", "axiom"), ("COMPUTERNAME", "AXIOM"), ("NUMBER_OF_PROCESSORS", "1"), ("PROCESSOR_ARCHITECTURE", "AMD64")] {
         if !v.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) { v.push((k.into(), x.into())); }

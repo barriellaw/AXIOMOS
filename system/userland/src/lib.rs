@@ -26,6 +26,17 @@ pub const SCREEN: u64 = 0xA008;
 pub const WIN_WAIT: u64 = 0xA00F;
 
 pub fn cstr(s: &str) -> Vec<u8> { s.bytes().filter(|b| *b != 0).chain([0]).collect() }
+/// What a translator was started with: its program and the words for it. Those programs know names only as text. Bytes that are none would
+/// all look the same to them, and so would two files: the second would be written over the first. So they get none, not in the folder they start in either.
+pub fn words(kind: &str) -> Result<Vec<String>, String> {
+    let all: Vec<_> = std::env::args_os().skip(1).collect();
+    let whole = all.first().and_then(|p| std::fs::canonicalize(p).ok());
+    let places = [whole.map(Into::into), std::env::current_dir().ok().map(Into::into)];
+    if let Some(odd) = places[..1].iter().flatten().chain(&all).chain(places[1..].iter().flatten()).find(|a: &&std::ffi::OsString| a.to_str().is_none()) {
+        return Err(format!("{}: part of this isn't text, so a {kind} program could take it for another file. Give it another name first.", odd.to_string_lossy()));
+    }
+    Ok(all.into_iter().filter_map(|a| a.into_string().ok()).collect())
+}
 /// Why AXIOM can't run a file, or nothing if it can.
 pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);

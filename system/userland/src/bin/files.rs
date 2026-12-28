@@ -518,6 +518,10 @@ fn odd_names() {
     let by = |x: &[u8]| [b"#!", std::env::current_dir().unwrap().as_os_str().as_bytes(), x].concat();
     for (p, text) in [(&b"x\xff"[..], &b"#!/bin/sh\nexit 7\n"[..]), (b"y", &by(b"/x\xff\n")), (b"z", &by(b"/x\xfe\n"))] { fs::write(os(p), text).unwrap(); fs::set_permissions(os(p), fs::Permissions::from_mode(0o755)).unwrap(); }
     println!("run: {} {}, by what a script names: {} {}", run(&name(b"x\xff")), run(&name(b"x\xfe")), run(&name(b"y")), run(&name(b"z")) == 7);
+    // What a program is told about its own file, by the name it was started with.
+    fs::copy(std::env::current_exe().unwrap(), os(b"e\xff")).unwrap();
+    let e = name(b"e\xff");
+    println!("told its name: {}", ended(child(|| { let argv = [e.as_ptr(), c"named".as_ptr(), std::ptr::null()]; call!(59, e.as_ptr(), argv.as_ptr(), [std::ptr::null::<u8>()].as_ptr()) })));
     std::env::set_current_dir("..").unwrap();
     fs::remove_dir_all("odd").unwrap();
 }
@@ -538,6 +542,10 @@ fn long_names() {
     println!("rename to it {}, of nothing {}, into nothing {}, of it {}, swap {}", call!(82, f.as_ptr(), long.as_ptr()), call!(82, none.as_ptr(), long.as_ptr()), call!(82, long.as_ptr(), c"none/x".as_ptr()), call!(82, long.as_ptr(), c"new".as_ptr()), call!(316, HERE, f.as_ptr(), HERE, long.as_ptr(), 2));
     println!("in nothing {}, in a file {}, in it {}", make(at(b"none/", b"").as_bytes()), make(at(b"f/", b"").as_bytes()), make(at(b"", b"/f").as_bytes()));
     println!("folded away: {}, by a link: {} {}", make(at(b"", b"/../f").as_bytes()), call!(88, at(b"", b"/../f").as_ptr(), c"m".as_ptr()), call!(4, c"m".as_ptr(), s.as_mut_ptr()));
+    let folded = [b"#!/", &[b'x'; 256][..], b"/../bin/sh\n"].concat();
+    fs::write("script", folded).unwrap();
+    fs::set_permissions("script", std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    println!("folded away by a script: {}", run(&name(b"script")));
     println!("whole paths: {} {} {}", make(&[&b"./".repeat(2047)[..], b"f"].concat()), make(&[&b"./".repeat(2047)[..], b"/f"].concat()), make(&vec![b'/'; 3 << 20]));
     // The memory ends where the path does.
     let p = call!(9, 0, 8192, 3, 0x22, -1i64, 0);
@@ -550,9 +558,10 @@ fn long_names() {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
+    let a: Vec<String> = std::env::args_os().map(|x| x.to_string_lossy().into_owned()).collect();
     if a.len() == 4 && a[1] == "hold" { let n = |i: usize| a[i].parse().unwrap(); (tell([0, n(3)]), hear([n(2), 0])); return; }
     if a.len() == 4 && a[1] == "swap" { println!("swapped: {}", rename(&a[2], &a[3], 2)); return; }
+    if a.last().is_some_and(|x| x == "named") { unsafe extern "C" { fn getauxval(n: u64) -> *const std::ffi::c_char; } println!("{:x?} {:x?}", unsafe { std::ffi::CStr::from_ptr(getauxval(31)) }.to_bytes().rsplit(|c| *c == b'/').next().unwrap(), fs::read("/proc/self/cmdline").unwrap()); return; }
     std::env::set_current_dir(&a[1]).unwrap();
     renames();
     room();

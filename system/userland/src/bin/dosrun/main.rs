@@ -358,9 +358,8 @@ impl Pc {
         }
     }
 
-    fn load(&mut self, file: &std::path::Path, args: &[String]) -> Result<(), String> {
-        let path = &file.to_string_lossy()[..];
-        let f = fs::read(file).map_err(|e| format!("{path}: {e}"))?;
+    fn load(&mut self, path: &str, args: &[String]) -> Result<(), String> {
+        let f = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
         for i in 0..256u16 { self.c.ww(0, i * 4, i); self.c.ww(0, i * 4 + 2, 0xF000); }
         self.c.ww(0x40, 0x10, 0x21); self.c.ww(0x40, 0x13, 640); self.c.wb(0x40, 0x49, 3); self.c.ww(0x40, 0x4A, 80); self.c.wb(0x40, 0x84, 24); self.c.ww(0x40, 0x63, 0x3D4);
         for i in 0..2000 { self.c.mem[0xB8000 + i * 2] = 32; self.c.mem[0xB8001 + i * 2] = 7; }
@@ -455,11 +454,11 @@ fn palette() -> [u32; 256] {
     p
 }
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args = userland::words("DOS").unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(126) });
     let Some(path) = args.first() else { eprintln!("Which DOS program should run?"); std::process::exit(2) };
     let mut pc = Pc { c: Cpu::new(), files: (0..5).map(|_| None).collect(), dta: (PSP, 0x80), blocks: vec![], search: vec![], keys: VecDeque::new(), raw: VecDeque::new(), key_port: 0, mode: 3, old: raw_console(false), high: HIGH.chars().collect(),
         shadow: vec![], screen_used: false, cursor: (0, 0), start: Instant::now(), ticks: 0, next_draw: Instant::now(), pal: palette(), pal_at: 0, window: 0, retrace: false, exit: None, last: 0, pit: 0, line: VecDeque::new(), waited: 0 };
-    if let Err(e) = pc.load(path.as_ref(), &args[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()) { if let Some(o) = &pc.old { set_console(o); } eprintln!("{e}"); std::process::exit(1); }
+    if let Err(e) = pc.load(path, &args[1..]) { if let Some(o) = &pc.old { set_console(o); } eprintln!("{e}"); std::process::exit(1); }
     let code = pc.run();
     pc.finish();
     std::process::exit(code as i32)

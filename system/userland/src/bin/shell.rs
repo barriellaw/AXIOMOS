@@ -13,6 +13,8 @@ extern "C" fn ignore(_: i32) {}
 // A line is text, and a name in it may not be. So the shell keeps names as the kernel does: `file` on the way in, `os` on the way out.
 fn file(n: &OsStr) -> String { name::kept(n.as_bytes()) }
 fn os(n: &str) -> OsString { OsString::from_vec(name::raw(n)) }
+/// Nothing only if it isn't set. A value that is no text must not count as nothing: `rm -r $PLACE/old` would delete another folder.
+fn value(n: &str) -> Option<String> { env::var_os(os(n)).map(|v| file(&v)) }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok { Word(String, bool), Op(&'static str) }
@@ -37,7 +39,7 @@ fn split(s: &str) -> Result<Vec<Tok>, String> {
                 }
                 '$' => var(&c, &mut i, &mut w),
                 '\\' if i + 1 < c.len() => { if c[i + 1].is_alphanumeric() { w.push('\\'); } w.push(c[i + 1]); i += 2; }
-                '~' if w.is_empty() => { w += &env::var("HOME").unwrap_or("/".into()); i += 1; }
+                '~' if w.is_empty() => { w += &value("HOME").unwrap_or("/".into()); i += 1; }
                 k => { glob |= k == '*' || k == '?'; w.push(k); i += 1; }
             }
         }
@@ -51,7 +53,7 @@ fn var(c: &[char], i: &mut usize, w: &mut String) {
     if c.get(*i) == Some(&'?') { w.push(LAST); *i += 1; return; }
     let s = *i;
     while *i < c.len() && (c[*i].is_alphanumeric() || c[*i] == '_') { *i += 1; }
-    if s == *i { w.push('$'); } else { *w += &env::var(c[s..*i].iter().collect::<String>()).unwrap_or_default(); }
+    if s == *i { w.push('$'); } else { *w += &value(&c[s..*i].iter().collect::<String>()).unwrap_or_default(); }
 }
 fn matches(p: &[char], s: &[char]) -> bool {
     match p.first() { None => s.is_empty(), Some('*') => (0..=s.len()).any(|k| matches(&p[1..], &s[k..])), Some('?') => !s.is_empty() && matches(&p[1..], &s[1..]), Some(c) => s.first() == Some(c) && matches(&p[1..], &s[1..]) }
@@ -70,7 +72,7 @@ fn expand(w: String, out: &mut Vec<String>) {
 /// PATH, with or without .exe/.com, capitals or not.
 fn find(word: &str) -> Option<PathBuf> {
     let name = &os(word);
-    let dirs: Vec<PathBuf> = if word.contains('/') { vec![Path::new(name).parent()?.to_path_buf()] } else { env::split_paths(&env::var("PATH").unwrap_or_default()).chain([PathBuf::from(".")]).collect() };
+    let dirs: Vec<PathBuf> = if word.contains('/') { vec![Path::new(name).parent()?.to_path_buf()] } else { env::split_paths(&env::var_os("PATH").unwrap_or_default()).chain([PathBuf::from(".")]).collect() };
     let base = file(Path::new(name).file_name()?);
     for d in &dirs { let p = d.join(os(&base)); if p.is_file() { return Some(if word.contains('/') { PathBuf::from(name) } else { p }); } }
     for d in &dirs {
@@ -101,7 +103,7 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
     let each = |f: &dyn Fn(&Path) -> io::Result<()>| { for p in a[1..].iter().filter(|p| !p.starts_with('-')) { f(os(p).as_ref()).map_err(|e| format!("{}: {}", name::shown(p), plain(&e)))?; } Ok(0) };
     let have = |n: &str| find(n).is_some();
     Some(match a[0].as_str() {
-        "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| env::var("HOME").unwrap_or("/".into())); say(env::set_current_dir(os(&d)), &d) }
+        "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| value("HOME").unwrap_or("/".into())); say(env::set_current_dir(os(&d)), &d) }
         "pwd" => { let _ = writeln!(out, "{}", env::current_dir().unwrap_or_default().display()); Ok(0) }
         "help" => { let _ = out.write_all(HELP.as_bytes()); Ok(0) }
         "exit" => std::process::exit(a.get(1).and_then(|v| v.parse().ok()).unwrap_or(0)),
@@ -251,7 +253,7 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                 let word: String = l[s..x].iter().collect();
                 let (d, p) = word.rsplit_once('/').map_or((".".to_string(), word.clone()), |(d, p)| (if d.is_empty() { "/".into() } else { d.to_string() }, p.to_string()));
                 let mut dirs = vec![PathBuf::from(os(&d))];
-                if s == 0 && !word.contains('/') { dirs.extend(env::split_paths(&env::var("PATH").unwrap_or_default())); }
+                if s == 0 && !word.contains('/') { dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default())); }
                 let mut v: Vec<String> = dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).map(|e| file(&e.file_name()) + if e.path().is_dir() { "/" } else { "" }).filter(|n| n.starts_with(&p)).collect();
                 v.sort();
                 v.dedup();

@@ -1,8 +1,8 @@
 //! A text console: what programs see as their keyboard and screen. Each terminal window
-//! has one, and so does the serial line used for testing.
+//! has one, and so does the serial line used for testing. A program can be the other end of one too (`Pty`).
 use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, bootinfo::BootInfo, draw, kept::{self, Kept}, mem, task, term::Term};
+use crate::{arch::{self, Global}, bootinfo::BootInfo, draw, kept::{self, Kept}, fs::NodeRef, mem, task, term::Term};
 
 pub const ICRNL: u32 = 0x100;
 const ONLCR: u32 = 4;
@@ -10,7 +10,37 @@ const OPOST: u32 = 1;
 const ISIG: u32 = 1;
 const ICANON: u32 = 2;
 const ECHO: u32 = 8;
-pub enum Screen { Serial, Window(RefCell<Term>) }
+pub enum Screen { Serial, Window(RefCell<Term>), Pty(Pty) }
+/// The bytes that wait at either end of a pseudo-terminal at most, and the bytes of a line that isn't finished with the end it will get.
+const PTY_MAX: usize = 65536;
+const LINE_MAX: usize = 4096;
+/// A screen that is another program: what is printed waits here until that program reads it.
+pub struct Pty {
+    queue: RefCell<VecDeque<u8>>,
+    /// Its name in `/dev/pts`, which goes with the controlling end.
+    pub node: NodeRef, pub number: u32, pub locked: Cell<bool>,
+    /// How many terminal ends are open, and whether the last one was closed since one was opened.
+    pub ends: Cell<u32>, pub hung: Cell<bool>,
+    /// These go up with everything that may let the controlling end read, the terminal end write and the controlling end write; see `Open::arrivals`.
+    pub wrote: Cell<u64>, pub room: Cell<u64>, pub taken: Cell<u64>,
+}
+impl Pty {
+    pub fn new(node: NodeRef, number: u32) -> Pty { Pty { queue: RefCell::default(), node, number, locked: Cell::new(true), ends: Cell::new(0), hung: Cell::new(false), wrote: Cell::new(0), room: Cell::new(0), taken: Cell::new(0) } }
+    /// What has no room is dropped. Whoever can wait asks `room` first.
+    fn print(&self, b: &[u8]) { let n = b.len().min(self.room()); self.queue.borrow_mut().extend(&b[..n]); up(&self.wrote); }
+    pub fn room(&self) -> usize { PTY_MAX.saturating_sub(self.queue.borrow().len()) }
+    pub fn printed(&self) -> usize { self.queue.borrow().len() }
+    pub fn read(&self, out: &mut [u8]) -> usize {
+        let mut q = self.queue.borrow_mut();
+        let n = out.len().min(q.len());
+        for (o, v) in out.iter_mut().zip(q.drain(..n)) { *o = v; }
+        up(&self.room);
+        n
+    }
+    pub fn enter(&self) { self.ends.set(self.ends.get() + 1); self.hung.set(false); up(&self.wrote); }
+    pub fn leave(&self) { self.ends.set(self.ends.get() - 1); if self.ends.get() == 0 { self.hung.set(true); up(&self.wrote); } }
+}
+fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
 pub struct Tty {
     pub flags: Cell<[u32; 4]>, pub cc: Cell<[u8; 19]>,
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
@@ -27,8 +57,11 @@ impl Tty {
     }
     fn out(&self, b: &[u8]) {
         self.dirty.set(true);
-        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => t.borrow_mut().write(b) }
+        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => t.borrow_mut().write(b), Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
     }
+    pub fn pty(&self) -> Option<&Pty> { match &self.screen { Screen::Pty(p) => Some(p), _ => None } }
+    /// Whether more may be typed at a pseudo-terminal. The desktop can't wait, and what a person types has no limit.
+    pub fn takes_keys(&self) -> bool { self.closed.get() || self.pending() < PTY_MAX }
     pub fn write(&self, b: &[u8]) {
         let f = self.flags.get()[1];
         if f & (OPOST | ONLCR) == OPOST | ONLCR {
@@ -39,7 +72,14 @@ impl Tty {
     fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b); } } }
     pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.eof.get() || self.closed.get() }
     pub fn pending(&self) -> usize { self.ready.borrow().len() }
-    pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); }
+    pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); self.taken(); }
+    fn taken(&self) { if let Some(p) = self.pty() { up(&p.taken); } }
+    pub fn set_modes(&self, flags: [u32; 4], cc: [u8; 19]) {
+        let lines = self.flags.replace(flags)[3] & ICANON != 0;
+        self.cc.set(cc);
+        // Without lines nobody finishes the one that was begun, so what there is of it can be read now.
+        if lines && flags[3] & ICANON == 0 { self.ready.borrow_mut().extend(self.line.borrow_mut().drain(..)); up(&self.arrived); }
+    }
     pub fn read(&self, out: &mut [u8]) -> usize {
         let canon = self.flags.get()[3] & ICANON != 0;
         let mut r = self.ready.borrow_mut();
@@ -51,12 +91,21 @@ impl Tty {
             n += 1;
             if canon && c == b'\n' { break; }
         }
+        self.taken();
         n
     }
-    pub fn close(&self) { self.closed.set(true); self.arrived.set(self.arrived.get() + 1); }
-    /// Keys arriving from the keyboard.
+    pub fn close(&self) {
+        self.closed.set(true);
+        up(&self.arrived);
+        if let Some(p) = self.pty() {
+            *p.queue.borrow_mut() = VecDeque::new();
+            (*self.ready.borrow_mut(), *self.line.borrow_mut()) = (VecDeque::new(), Vec::new());
+            up(&p.room);
+        }
+    }
+    /// Keys arriving from the keyboard, or from the program that is one.
     pub fn input(&self, keys: &[u8]) {
-        self.arrived.set(self.arrived.get() + 1);
+        up(&self.arrived);
         let ([i, _, _, l], cc) = (self.flags.get(), self.cc.get());
         for &k in keys {
             let k = if k == b'\r' && i & ICRNL != 0 { b'\n' } else { k };
@@ -88,6 +137,8 @@ impl Tty {
                 if line.is_empty() { self.eof.set(true); }
                 self.ready.borrow_mut().extend(line.drain(..));
             } else {
+                // Letters without room are dropped, but the end of the line is not: the reader waits for it.
+                if k != b'\n' && line.len() >= LINE_MAX - 1 && self.pty().is_some() { continue; }
                 line.push(k);
                 if l & ECHO != 0 { self.write(&[k]); }
                 if k == b'\n' { self.ready.borrow_mut().extend(line.drain(..)); }

@@ -61,6 +61,17 @@ fn local_sockets_work_as_they_do_on_linux() {
     let t = inside("locals", "echo start\n/programs/locals\necho code $?\n", &[("/programs/locals", Path::new(axiom_host::LOCALS))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
+/// What `terms` prints of these parts, here and inside AXIOM.
+fn terminals(name: &str, parts: &str, known: &str) {
+    if !ready() { return; }
+    let here = Command::new(axiom_host::TERMS).args(parts.split(' ')).output().unwrap();
+    let here = String::from_utf8(here.stdout).unwrap();
+    has(&here, &[known]);
+    let t = inside(name, &format!("echo start\n/programs/terms {parts}\necho code $?\n"), &[("/programs/terms", Path::new(axiom_host::TERMS))]);
+    has(&t, &[&format!("start\n{here}code 0\n")]);
+}
+#[test]
+fn one_program_is_the_terminal_of_another() { terminals("terms", "opening talking closing waiting filling", "the first end waited from before it was open: \"x\" error 5\n"); }
 
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
@@ -436,6 +447,88 @@ fn attack() {
     }
     call!(61, p, &raw mut status, 0, 0);
     assert_eq!(status, 0);
+    // One program as the terminal of another. Addresses that lead nowhere, at both ends.
+    let failed = |r: i64| if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r };
+    let pair = || {
+        let (m, mut n, zero) = (call!(2, c"/dev/ptmx".as_ptr(), 0o402), 0u32, 0u32);
+        assert_eq!((call!(16, m, 0x80045430u32, &raw mut n), failed(call!(16, m, 0x5441, 0o402)), call!(16, m, 0x40045431, &raw const zero)), (0, -5, 0));
+        let s = call!(16, m, 0x5441, 0o402);
+        assert!(m > 0 && s > 0);
+        (m, s, n)
+    };
+    // Letter by letter and without an echo.
+    let plain = |s: i64| { let mut m = [0u32; 15]; assert_eq!(call!(16, s, 0x5401, m.as_mut_ptr()), 0); m[3] &= !10; assert_eq!(call!(16, s, 0x5402, m.as_ptr()), 0); };
+    let later = |fd: i64, on: bool| assert_eq!(call!(72, fd, 4, if on { 0o4002 } else { 2 }), 0);
+    let mut much = vec![b'x'; 20 << 20];
+    let (m, s, n) = pair();
+    call!(1, m, c"some\n".as_ptr(), 5);
+    for at in [KERNEL, NOWHERE, 8] {
+        for req in [0x80045430u32, 0x40045431, 0x541B, 0x5401, 0x5402, 0x5404, 0x5413] { assert_eq!(failed(call!(16, m, req, at)), -14, "{req:#x} {at:#x}"); }
+        for req in [0x541B, 0x5401, 0x5402, 0x5404, 0x5413] { assert_eq!(failed(call!(16, s, req, at)), -14, "{req:#x} {at:#x}"); }
+        for fd in [m, s] { assert_eq!((failed(call!(0, fd, at, 100)), failed(call!(1, fd, at, 100))), (-14, -14), "{at:#x}"); }
+    }
+    // More than there is room for, in every way: printed, typed in one line, in many, and letter by letter, each with the echo of it.
+    let free = || fs::read_to_string("/proc/meminfo").unwrap().lines().find(|l| l.starts_with("MemFree")).unwrap().split_whitespace().nth(1).unwrap().parse::<i64>().unwrap();
+    let before = free();
+    (later(m, true), later(s, true));
+    assert!((1000..70_000).contains(&call!(1, s, much.as_ptr(), much.len())));
+    assert_eq!(call!(1, m, much.as_ptr(), much.len()), much.len() as i64);
+    much.iter_mut().step_by(50).for_each(|b| *b = b'\n');
+    assert!((1000..80_000).contains(&call!(1, m, much.as_ptr(), much.len())));
+    plain(s);
+    assert!(call!(1, m, much.as_ptr(), much.len()) < 80_000);
+    for _ in 0..1000 { call!(1, m, c"\x03\x03\x03".as_ptr(), 3); }
+    assert!(before - free() < 2000, "{before} {}", free());
+    assert_eq!((call!(3, m), call!(3, s)), (0, 0));
+    // Memory that goes while either end waits for room in the other's, or for something to read.
+    for typed in [false, true] {
+        let ((m, s, _), at) = (pair(), call!(9, 0, 400_000, 3, 0x22, -1i64, 0));
+        plain(s);
+        let (to, from) = if typed { (m, s) } else { (s, m) };
+        let writes = std::thread::spawn(move || call!(1, to, at, 400_000));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(call!(11, at, 400_000), 0);
+        later(from, true);
+        let mut b = [0u8; 4096];
+        while !writes.is_finished() { if call!(0, from, b.as_mut_ptr(), 4096) < 0 { std::thread::sleep(Duration::from_millis(1)); } }
+        assert!((1000..400_000).contains(&writes.join().unwrap()));
+        while call!(0, from, b.as_mut_ptr(), 4096) > 0 {}
+        later(from, false);
+        let at = call!(9, 0, 4096, 3, 0x22, -1i64, 0);
+        let reads = std::thread::spawn(move || call!(0, from, at, 4096));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((call!(11, at, 4096), call!(1, to, c"x".as_ptr(), 1), reads.join().unwrap()), (0, 1, -1));
+        assert_eq!((call!(3, m), call!(3, s)), (0, 0));
+    }
+    // Names there are the kernel's own.
+    let (m, s, n2) = pair();
+    let name = format!("/dev/pts/{n2}\0");
+    let name = name.as_ptr();
+    let made = [call!(87, name), call!(82, name, c"/tmp/pts".as_ptr()), call!(86, name, c"/tmp/pts".as_ptr()), call!(82, c"/tmp/attack-made".as_ptr(), name), call!(83, c"/dev/pts/77".as_ptr(), 0o777), call!(88, name, c"/dev/pts/77".as_ptr()),
+        call!(133, c"/dev/pts/77".as_ptr(), 0o010666, 0), call!(2, c"/dev/pts/77".as_ptr(), 0o102, 0o666), call!(84, c"/dev/pts".as_ptr()), call!(82, c"/dev/pts".as_ptr(), c"/tmp/pts".as_ptr()), call!(316, -100i64, c"/dev/pts".as_ptr(), -100i64, c"/tmp".as_ptr(), 2)];
+    assert_eq!((n2, made, fs::read_dir("/dev/pts").unwrap().count()), (n, [-1; 11], 1));
+    // The number isn't given to anybody else while something is left of it, and the name is gone all the same.
+    assert_eq!((call!(3, m), fs::read_dir("/dev/pts").unwrap().count()), (0, 0));
+    let (m, s2, n3) = pair();
+    assert!(n3 != n2);
+    for fd in [m, s, s2] { assert_eq!(call!(3, fd), 0); }
+    // As many as there may be, and all of them again. The last copy of some lies in a socket that nobody reads.
+    for round in 0..3 {
+        let mut all = vec![];
+        loop { let m = failed(call!(2, c"/dev/ptmx".as_ptr(), 0o402)); if m < 0 { assert_eq!(m, -28); break; } all.push(m); }
+        assert_eq!((all.len(), fs::read_dir("/dev/pts").unwrap().count()), (256, 256), "{round}");
+        for m in all {
+            if m % 4 == 0 {
+                let (mut two, byte) = ([0i32; 2], [c"x".as_ptr() as u64, 1]);
+                assert_eq!(call!(53, 1, 1, 0, two.as_mut_ptr()), 0);
+                let rights = [20u64, 1 | 1 << 32, m as u64];
+                assert_eq!(call!(46, two[0], [0u64, 0, byte.as_ptr() as u64, 1, rights.as_ptr() as u64, 24, 0].as_ptr(), 0), 1);
+                assert_eq!((call!(3, m), call!(3, two[0]), call!(3, two[1])), (0, 0, 0));
+            } else { assert_eq!(call!(3, m), 0); }
+        }
+        assert_eq!(fs::read_dir("/dev/pts").unwrap().count(), 0, "{round}");
+    }
+    drop(much);
     for g in [i32::MIN, i32::MIN + 1, -i32::MAX, -0x4000_0000] { for sig in [0, 9] { assert_eq!(call!(62, g, sig), -1); } }
     // Memory that grows by a size that wraps around, and a heap that ends inside the kernel.
     let page = || call!(9, 0, 8192, 3, 0x22, -1i64, 0);

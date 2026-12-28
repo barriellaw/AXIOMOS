@@ -107,13 +107,15 @@ impl Open {
         if let What::Sock(s) = &self.what { return s.ready(); }
         // A pipe whose writers are gone has hung up. Bytes that are left are another matter.
         if let What::PipeR(p) = &self.what { return on(!p.buf.borrow().is_empty(), IN) | on(self.hung_up(), HUNG_UP); }
-        on(self.readable(), IN) | on(self.writable(), OUT) | on(self.hung_up(), HUNG_UP) | on(matches!(&self.what, What::PipeW(p) if p.readers.get() == 0), ERROR)
+        if let What::Master(t) = &self.what { return on(t.pty().is_some_and(|p| p.printed() > 0), IN) | on(self.writable(), OUT) | on(self.hung_up(), HUNG_UP); }
+        on(matches!(&self.what, What::Tty(t) if t.closed.get() && t.pty().is_some()), ERROR) | on(self.readable(), IN) | on(self.writable(), OUT) | on(self.hung_up(), HUNG_UP) | on(matches!(&self.what, What::PipeW(p) if p.readers.get() == 0), ERROR)
     }
     /// Two counts, for what came in and for room that appeared. Reporting an edge depends on them, so whatever
     /// makes a file readable or writable has to raise one. Too often does no harm; too seldom hangs a program.
     pub fn arrivals(&self) -> (u64, u64) {
         match &self.what {
-            What::Tty(t) => (t.arrived.get(), 0),
+            What::Tty(t) => (t.arrived.get(), t.pty().map_or(0, |p| p.room.get())),
+            What::Master(t) => t.pty().map_or((0, 0), |p| (p.wrote.get(), p.taken.get())),
             What::PipeR(p) => (p.wrote.get(), 0),
             What::PipeW(p) => (0, p.room.get()),
             What::PipeRW(p) => (p.wrote.get(), p.room.get()),

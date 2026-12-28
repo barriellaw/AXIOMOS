@@ -243,6 +243,8 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
     let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
     let what = match dev {
+        Some(Dev::Ptmx) if flags & 0o10000000 == 0 => return add_fd(fs::new_pty(flags)?, flags & 0o2000000 != 0, 0),
+        Some(Dev::Pts(n)) if flags & 0o10000000 == 0 => return add_fd(fs::open_pty(n, flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Tty) => What::Tty(cur().proc.tty.borrow().clone().ok_or(6)?),
         Some(d) => What::Dev(d),
         None => What::Node(core::mem::replace(&mut node, fs::root())),
@@ -251,10 +253,10 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
-    match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
+    match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
     let mut s = [0u64; 18];
@@ -387,10 +389,21 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
     if let (What::PipeR(p) | What::PipeRW(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
     if let (What::Sock(s), 0x541B) = (&o.what, req) { put(a, s.waiting() as u32)?; return Ok(0); }
-    let What::Tty(t) = &o.what else { return Err(25) };
+    let (t, controls) = match &o.what { What::Tty(t) => (t, None), What::Master(t) => (t, t.pty()), _ => return Err(25) };
+    if t.pty().is_some() && t.closed.get() { return Err(5); }
+    if let Some(p) = controls {
+        match req {
+            0x80045430 => { put(a, p.number)?; return Ok(0); }
+            0x40045431 => { p.locked.set(get::<u32>(a)? != 0); return Ok(0); }
+            0x5441 => return add_fd(fs::open_pty(p.number, a as u32)?, a & 0o2000000 != 0, 0),
+            0x541B => { put(a, p.printed() as u32)?; return Ok(0); }
+            _ => {}
+        }
+    }
     match req {
         0x5401 => { put(a, t.flags.get())?; user_mut(a + 16, 1)?[0] = 0; user_mut(a + 17, 19)?.copy_from_slice(&t.cc.get()); }
-        0x5402..=0x5404 => { t.flags.set(get(a)?); t.cc.set(get(a + 17)?); if req == 0x5404 { t.flush(); } }
+        0x5402..=0x5404 => { t.set_modes(get(a)?, get(a + 17)?); if req == 0x5404 { t.flush(); } }
+        0x5441 => return Err(5),
         0x5413 => { let (r, c) = t.size.get(); put(a, [r, c, c * 9, r * 18])?; }
         0x5414 => {}
         0x540F => put(a, t.pgrp.get())?,
@@ -658,11 +671,13 @@ fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
 fn rename(from: &str, to: &str, flags: u32) -> Res {
     if flags > 2 { return Err(22); }
     let ((fd, fnm, from), (td, tn, to)) = (fs::place(from)?, fs::place(to)?);
+    if fs::is_pts(&fd) || fs::is_pts(&td) { return Err(1); }
     // What is in /proc is made anew at every look, so anything moved there would be gone.
     for p in [&from, &to] { if p == "/proc" { return Err(16); } if p.starts_with("/proc/") { return Err(18); } }
     // No path is looked up after this: that would make everything in /proc anew.
     let n = fd.get(&fnm).ok_or_else(|| fs::absent(&fnm))?;
     let old = td.get(&tn);
+    if fs::is_pts(&n) || old.as_ref().is_some_and(fs::is_pts) { return Err(1); }
     if old.is_none() && fs::absent(&tn) == 36 { return Err(36); }
     if flags == 1 && old.is_some() { return Err(17); }
     if flags == 2 && old.is_none() { return Err(2); }
@@ -685,6 +700,7 @@ fn unlink(path: &str, dir: bool) -> Res {
     let (d, name, real) = fs::place(path)?;
     let n = d.get(&name).ok_or_else(|| fs::absent(&name))?;
     if dir && real == "/proc" { return Err(16); }
+    if fs::is_pts(&d) || fs::is_pts(&n) { return Err(1); }
     match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
     d.take(&name);
     Ok(0)
@@ -973,7 +989,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if off < 0 || len <= 0 { return Err(22); }
             if !matches!(mode, 0 | 1 | 3 | 0x10 | 0x11) { return Err(95); }
             if o.flags.get() & 3 == 0 { return Err(9); }
-            let What::Node(nd) = &o.what else { return Err(if matches!(o.what, What::Dev(_) | What::Tty(_)) { 19 } else { 29 }) };
+            let What::Node(nd) = &o.what else { return Err(if matches!(o.what, What::Dev(_) | What::Tty(_) | What::Master(_)) { 19 } else { 29 }) };
             let end = off.checked_add(len).ok_or(27)? as u64;
             // Longer first: when there is no room for that, nothing has changed.
             if mode & 1 == 0 && end > nd.len() { nd.truncate(end)?; }
@@ -998,7 +1014,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
             let nd = fs::resolve(&x, false)?.0;
             if fs::resolve(&y, false).is_ok() { return Err(17); }
-            if nd.is_dir() { return Err(1); }
+            if nd.is_dir() || matches!(*nd.kind.borrow(), Kind::Dev(Dev::Pts(_))) { return Err(1); }
             fs::create(&y, nd)?; 0
         }
         88 | 266 => {

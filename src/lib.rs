@@ -16,6 +16,8 @@ pub const WAITS: &str = env!("AXIOM_WAITS");
 pub const FILES: &str = env!("AXIOM_FILES");
 /// The same for how they talk to each other.
 pub const LOCALS: &str = env!("AXIOM_LOCALS");
+/// The same for one program that is the terminal of another.
+pub const TERMS: &str = env!("AXIOM_TERMS");
 /// The same for how they talk over the Internet.
 pub const NETS: &str = env!("AXIOM_NETS");
 /// The program that behaves badly on purpose, for the tests of the desktop.

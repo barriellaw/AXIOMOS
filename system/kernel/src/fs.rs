@@ -2,10 +2,10 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Dev { Null, Zero, Random, Full, Tty }
+pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
 pub enum Data { Disk(&'static [u8]), /** Still on the start-up disk. */ Later(Later), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** When anything about it last changed, which programs can't choose. Not on the save disk. */ pub ctime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, /** Nothing for nearly every file. */ locks: RefCell<Option<Box<Locks>>>, pub kind: RefCell<Kind> }
@@ -315,6 +315,7 @@ pub fn place(path: &str) -> Result<(NodeRef, String, String), i32> {
 }
 pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
     let (d, name) = parent(path)?;
+    if is_pts(&d) { return Err(1); }
     if d.get(&name).is_none() && absent(&name) == 36 { return Err(36); }
     d.insert(&name, node.clone());
     Ok(node)
@@ -343,9 +344,10 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Re
     for (path, data) in files {
         mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(data), 0o755));
     }
-    for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty)] {
+    for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty), ("ptmx", Dev::Ptmx)] {
         mkdirs("/dev").insert(n, Node::new(Kind::Dev(d), 0o666));
     }
+    *PTS.get() = Some(mkdirs("/dev/pts"));
     for (n, t) in [("fd", "/proc/self/fd"), ("stdin", "/proc/self/fd/0"), ("stdout", "/proc/self/fd/1"), ("stderr", "/proc/self/fd/2")] {
         mkdirs("/dev").insert(n, Node::new(Kind::Link(t.into()), 0o777));
     }
@@ -430,7 +432,7 @@ impl Pipe {
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What happens to the windows of the program with this number. */ Windows(i32) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What happens to the windows of the program with this number. */ Windows(i32) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -438,8 +440,40 @@ pub const APPEND: u32 = 0o2000;
 
 impl Drop for Open {
     fn drop(&mut self) {
-        match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()), _ => {} }
+        match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()),
+            What::Tty(t) => if let Some(p) = t.pty() { p.leave() }, What::Master(t) => end_pty(t), _ => {} }
     }
+}
+/// The pseudo-terminals by number. A number is free again when nothing is left of its terminal: programs may have the other end open for
+/// longer than the controlling one.
+static PTYS: Global<BTreeMap<u32, Weak<Tty>>> = Global::new(BTreeMap::new());
+const PTYS_MOST: u32 = 256;
+/// `/dev/pts`. Only the kernel puts names there: one that a program made or moved could lead to whoever gets that number next.
+static PTS: Global<Option<NodeRef>> = Global::new(None);
+pub fn is_pts(d: &NodeRef) -> bool { PTS.get().as_ref().is_some_and(|p| Rc::ptr_eq(p, d)) }
+/// Makes a pseudo-terminal and opens its controlling end.
+pub fn new_pty(flags: u32) -> Result<OpenRef, i32> {
+    let all = PTYS.get();
+    all.retain(|_, t| t.strong_count() > 0);
+    let n = (0..PTYS_MOST).find(|n| !all.contains_key(n)).ok_or(28)?;
+    if mem::tight(1 << 20) { return Err(12); }
+    let node = Node::new(Kind::Dev(Dev::Pts(n)), 0o620);
+    PTS.get().as_ref().ok_or(2)?.insert(&format!("{n}"), node.clone());
+    let t = Tty::new(Screen::Pty(Pty::new(node, n)), 0, 0);
+    all.insert(n, Rc::downgrade(&t));
+    Ok(Open::new(What::Master(t), "/dev/ptmx".into(), 0, flags & !0o1700))
+}
+/// Opens the terminal end.
+pub fn open_pty(n: u32, flags: u32) -> Result<OpenRef, i32> {
+    let t = PTYS.get().get(&n).and_then(|t| t.upgrade()).ok_or(5)?;
+    if t.closed.get() || t.pty().is_none_or(|p| p.locked.get()) { return Err(5); }
+    Ok(Open::new(What::Tty(t), format!("/dev/pts/{n}"), 0, flags & !0o1700))
+}
+/// The controlling end is gone. This may run while a program ends: there is no current task to ask, and tables of files may be in use.
+fn end_pty(t: &Rc<Tty>) {
+    let Some(p) = t.pty() else { return };
+    if let Some(d) = PTS.get() { d.take(&format!("{}", p.number)); }
+    t.close();
 }
 pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null".into(), 0, 2) }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
@@ -465,6 +499,8 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
     Ok(o)
 }
 const PIPE_MAX: usize = 65536;
+/// How much is typed at a pseudo-terminal in one go, and the room it takes for one to be ready for printing.
+const PIECE: usize = 4096;
 
 /// Programs tell computers apart by this number. It's made up on the first start, never on the disk AXIOM comes on, which many may
 /// have. Call it once kept files are back: then it is kept too.
@@ -478,18 +514,20 @@ pub fn name_computer() {
 pub const RANDOM_MOST: usize = 32 << 20;
 
 impl Open {
-    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
+    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef {
+        if let What::Tty(t) = &what && let Some(p) = t.pty() { p.enter(); }
+        Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
     /// This open file as the holder of locks. Every copy of its number is the same one.
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
-        match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
+        match &self.what { What::Tty(t) => t.readable(), What::Master(t) => t.pty().is_some_and(|p| p.printed() > 0 || p.hung.get()), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
         match &self.what { What::PipeW(p) | What::PipeRW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
-            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Node(_) | What::Dev(_) | What::Tty(_) => true }
+            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Node(_) | What::Dev(_) => true }
     }
-    pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), _ => false } }
+    pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), What::Master(t) => t.pty().is_some_and(|p| p.hung.get()), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
     fn wait(&self, ready: impl Fn() -> bool) -> Result<(), i32> {
         while !ready() {
@@ -522,7 +560,21 @@ impl Open {
                 done
             }
             What::Dev(_) => 0,
-            What::Tty(t) => { self.wait(|| t.readable())?; mem::still(out, true)?; t.read(out) }
+            What::Tty(t) => {
+                let gone = t.closed.get();
+                self.wait(|| t.readable())?;
+                // Whoever waited when the controlling end closed is told so. After that there is nothing any more.
+                if !gone && t.closed.get() && t.pty().is_some() { return Err(5); }
+                mem::still(out, true)?;
+                t.read(out)
+            }
+            What::Master(t) => {
+                let p = t.pty().ok_or(5)?;
+                self.wait(|| p.printed() > 0 || p.hung.get())?;
+                if p.printed() == 0 { return Err(5); }
+                mem::still(out, true)?;
+                p.read(out)
+            }
             What::PipeR(p) | What::PipeRW(p) => {
                 self.wait(|| !p.buf.borrow().is_empty() || p.writers.get() == 0)?;
                 mem::still(out, true)?;
@@ -572,7 +624,35 @@ impl Open {
             }
             What::Dev(Dev::Full) => Err(28),
             What::Dev(_) => Ok(data.len()),
-            What::Tty(t) => { t.write(data); Ok(data.len()) }
+            What::Tty(t) => {
+                let Some(p) = t.pty() else { t.write(data); return Ok(data.len()) };
+                let mut done = 0;
+                while done < data.len() {
+                    if t.closed.get() { return if done > 0 { Ok(done) } else { Err(5) }; }
+                    // Every byte may become two.
+                    let n = (p.room() / 2).min(data.len() - done);
+                    if n == 0 {
+                        match self.wait(|| t.closed.get() || p.room() >= PIECE).and_then(|_| mem::still(data, false)) { Err(_) if done > 0 => return Ok(done), r => r? }
+                        continue;
+                    }
+                    t.write(&data[done..done + n]);
+                    done += n;
+                }
+                Ok(done)
+            }
+            What::Master(t) => {
+                let mut done = 0;
+                while done < data.len() {
+                    // Letters of a line that is full are dropped, so this could go on for long without waiting for anyone.
+                    let turn = if done % (PIECE * 16) == PIECE * 15 { task::give_way() } else { Ok(()) };
+                    let r = turn.and_then(|_| self.wait(|| t.takes_keys())).and_then(|_| mem::still(data, false));
+                    if let Err(e) = r { return if done > 0 { Ok(done) } else { Err(e) }; }
+                    let n = PIECE.min(data.len() - done);
+                    t.input(&data[done..done + n]);
+                    done += n;
+                }
+                Ok(done)
+            }
             What::PipeW(p) | What::PipeRW(p) => {
                 let mut done = 0;
                 while done < data.len() {

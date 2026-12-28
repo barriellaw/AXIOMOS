@@ -470,13 +470,16 @@ pub fn name_computer() {
     random::fill(&mut b);
     put("/etc/machine-id", (b.iter().map(|b| alloc::format!("{b:02x}")).collect::<String>() + "\n").into_bytes());
 }
+/// What one read of `/dev/random` or `/dev/urandom` gives at most, as on Linux.
+pub const RANDOM_MOST: usize = 32 << 20;
+
 impl Open {
     pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
     /// This open file as the holder of locks. Every copy of its number is the same one.
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
-            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Node(_) | What::Dev(_) => true }
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
         match &self.what { What::PipeW(p) | What::PipeRW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
@@ -502,7 +505,18 @@ impl Open {
                 got
             }
             What::Dev(Dev::Zero | Dev::Full) => { out.fill(0); out.len() }
-            What::Dev(Dev::Random) => { random::fill(out); out.len() }
+            What::Dev(Dev::Random) => {
+                self.wait(random::ready)?;
+                let (most, mut done) = (out.len().min(RANDOM_MOST), 0);
+                for part in out[..most].chunks_mut(1 << 20) {
+                    // The others go on in between. Meanwhile a signal may come, or this memory may go.
+                    let gone = if done == 0 { mem::still(part, true) } else { task::give_way().and_then(|_| mem::still(part, true)) };
+                    if let Err(e) = gone { if done == 0 { return Err(e); } break; }
+                    random::for_keys(part)?;
+                    done += part.len();
+                }
+                done
+            }
             What::Dev(_) => 0,
             What::Tty(t) => { self.wait(|| t.readable())?; mem::still(out, true)?; t.read(out) }
             What::PipeR(p) | What::PipeRW(p) => {

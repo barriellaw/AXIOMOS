@@ -123,6 +123,7 @@ impl Open {
             What::Signals(_) => (crate::task::signals(), 0),
             What::Sock(s) => s.arrivals(),
             What::Windows(_) => (crate::desktop::events_seen(), 0),
+            What::Dev(Dev::Random) => (crate::random::ready() as u64, 0),
             What::Node(_) | What::Dev(_) => (0, 0),
         }
     }

@@ -208,10 +208,13 @@ pub fn yield_now(idle: bool) {
     unsafe { arch::switch_stack(t.sp.as_ptr(), *SCHED_SP.get()) };
 }
 /// Waits a moment inside a system call; fails when the program must react to a signal.
-pub fn block() -> Result<(), i32> {
+pub fn block() -> Result<(), i32> { rest(true) }
+/// Lets the others go on in the middle of long work; fails as `block` does.
+pub fn give_way() -> Result<(), i32> { rest(false) }
+fn rest(idle: bool) -> Result<(), i32> {
     let t = cur();
     if t.killed.get().is_some() || t.deliverable() != 0 { return Err(4); }
-    yield_now(true);
+    yield_now(idle);
     if t.killed.get().is_some() || t.deliverable() != 0 { Err(4) } else { Ok(()) }
 }
 

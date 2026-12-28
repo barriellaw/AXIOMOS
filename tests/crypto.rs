@@ -22,6 +22,10 @@ fn early_numbers() { knows("early_numbers"); }
 #[test]
 fn not_before_256_bits() { knows("not_before_256_bits"); }
 #[test]
+fn nothing_counts_for_nothing() { knows("nothing_counts_for_nothing"); }
+#[test]
+fn time_parts_them() { knows("time_parts_them"); }
+#[test]
 fn any_length() { knows("any_length"); }
 
 /// What a lock file names: name and version, and the sum of the source it was made with. None: it lies in this repository.

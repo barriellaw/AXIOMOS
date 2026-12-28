@@ -5,7 +5,7 @@ use super::{Sum, random::{LASTS, MOMENTS, Random, Source}, stream, sum};
 
 type Check = fn() -> Result<(), &'static str>;
 pub const ALL: &[(&str, Check)] = &[("sums", sums), ("chacha20", chacha20), ("the_same_gives_the_same", the_same_gives_the_same), ("old_numbers_stay_secret", old_numbers_stay_secret),
-    ("early_numbers", early_numbers), ("not_before_256_bits", not_before_256_bits), ("any_length", any_length)];
+    ("early_numbers", early_numbers), ("not_before_256_bits", not_before_256_bits), ("nothing_counts_for_nothing", nothing_counts_for_nothing), ("time_parts_them", time_parts_them), ("any_length", any_length)];
 
 /// Reads bytes written as two digits each.
 const fn hex<const N: usize>(s: &str) -> [u8; N] {
@@ -54,7 +54,8 @@ fn chacha20() -> Result<(), &'static str> {
 
 type Said = (Source, [u8; 32]);
 /// A bit of everything: enough to be ready.
-const ALL_KINDS: [Said; 5] = [(Source::Known, [1; 32]), (Source::Early, [2; 32]), (Source::Processor, [3; 32]), (Source::Moment, [4; 32]), (Source::Device, [5; 32])];
+const DEVICE: [u8; 32] = hex("5500aa00550102030405060708090a0b0c0d0e0f1011121314151617181920aa");
+const ALL_KINDS: [Said; 5] = [(Source::Known, [1; 32]), (Source::Early, [2; 32]), (Source::Processor, [3; 32]), (Source::Moment, [4; 32]), (Source::Device, DEVICE)];
 fn after(all: &[Said]) -> Random { let mut r = Random::new(); for (s, b) in all { r.mix(*s, b); } r }
 fn next(r: &mut Random, now: u64) -> [u8; 32] { let mut b = [0; 32]; r.fill(now, &mut b); b }
 
@@ -92,14 +93,16 @@ fn old_numbers_stay_secret() -> Result<(), &'static str> {
     // Nor is what the state holds what was given last.
     is(!r.holds(&given[2]), "the last numbers are the key")?;
     // What is gathered later reaches the numbers, after a while and when it is enough.
+    let mut changed = DEVICE;
+    changed[3] ^= 4;
     let (mut one, mut other) = (r.twin(), r.twin());
-    one.mix(Source::Device, &[6; 32]);
-    other.mix(Source::Device, &[7; 32]);
+    one.mix(Source::Device, &DEVICE);
+    other.mix(Source::Device, &changed);
     is(next(&mut one, LASTS - 1) == next(&mut other, LASTS - 1), "too early")?;
     is(next(&mut one, LASTS) != next(&mut other, LASTS), "nothing new after a minute")?;
     let (mut one, mut other) = (r.twin(), r.twin());
-    one.mix(Source::Device, &[6; 31]);
-    other.mix(Source::Device, &[7; 31]);
+    one.mix(Source::Device, &DEVICE[..31]);
+    other.mix(Source::Device, &changed[..31]);
     is(next(&mut one, LASTS) == next(&mut other, LASTS), "too little was used")
 }
 
@@ -115,39 +118,70 @@ fn early_numbers() -> Result<(), &'static str> {
         is((next(&mut after(&other), 0) != first) == reaches, if reaches { "a changed bit made no difference early" } else { "what is counted was given away early" })?;
         // Later it counts all the same.
         let (mut a, mut b) = (after(&FEW), after(&other));
-        for r in [&mut a, &mut b] { next(r, 0); r.mix(Source::Device, &[5; 32]); }
+        for r in [&mut a, &mut b] { next(r, 0); r.mix(Source::Device, &DEVICE); }
         is(next(&mut a, 0) != next(&mut b, 0), "what came early was forgotten")?;
     }
     // Asking early uses nothing up.
+    r.mix(Source::Device, &DEVICE[..16]);
     let before = r.bits();
     for _ in 0..100 { next(&mut r, 0); }
     is(before == r.bits() && before == 128, "asking used something up")
 }
 
+/// `n` moments that count: a millisecond apart, and never quite.
+fn moments(r: &mut Random, n: u32, from: &mut u64) { for _ in 0..n { *from += 1; r.moment(*from * 2_000_000 + *from * *from % 977, *from * 1_000_000); } }
 fn not_before_256_bits() -> Result<(), &'static str> {
     let mut r = Random::new();
-    for _ in 0..1000 { r.mix(Source::Processor, &[1; 32]); r.mix(Source::Known, &[2; 32]); r.mix(Source::Early, &[3; 32]); }
+    for i in 0..1000u64 { r.mix(Source::Processor, &(i * 0x1234_5678_9ABC).to_le_bytes()); r.mix(Source::Known, &[2; 32]); r.mix(Source::Early, &[3; 32]); }
     is(r.bits() == 128 && !r.look(LASTS * 9), "the processor was enough alone")?;
-    for i in 0..128 * MOMENTS { is(!r.look(0), "too early")?; r.mix(Source::Moment, &i.to_le_bytes()); }
+    let mut at = 1;
+    for _ in 0..128 * MOMENTS { is(!r.look(0), "too early")?; moments(&mut r, 1, &mut at); }
     is(!r.ready() && r.look(0) && r.ready() && r.bits() == 0, "not ready with enough")?;
     let mut r = Random::new();
-    for i in 0..256 * MOMENTS { is(!r.look(0), "too early with moments alone")?; r.mix(Source::Moment, &i.to_le_bytes()); }
+    for _ in 0..256 * MOMENTS { is(!r.look(0), "too early with moments alone")?; moments(&mut r, 1, &mut at); }
     is(r.look(0), "moments alone are never enough")?;
+    let some: [u8; 32] = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     let mut r = Random::new();
-    r.mix(Source::Device, &[1; 31]);
-    is(!r.look(0), "31 bytes were enough")?;
-    r.mix(Source::Device, &[1]);
-    is(r.look(0), "32 bytes weren't enough")?;
+    is(r.mix(Source::Device, &some[..31]) == 248 && !r.look(0), "31 bytes were enough")?;
+    r.mix(Source::Device, &some[..1]);
+    is(!r.look(0), "one byte, which is like itself, counted")?;
+    r.mix(Source::Device, &some[..2]);
+    is(r.look(0), "33 bytes weren't enough")?;
     // The setting for tests only ever makes it take longer.
     let mut r = Random::new();
     r.slower(1);
-    r.mix(Source::Moment, &[]);
+    moments(&mut r, 1, &mut at);
     is(r.bits() == 0, "it became faster")?;
     r.slower(MOMENTS * 2);
-    for _ in 0..MOMENTS * 2 - 2 { r.mix(Source::Moment, &[]); }
+    moments(&mut r, MOMENTS * 2 - 2, &mut at);
     is(r.bits() == 0, "it became no slower")?;
-    r.mix(Source::Moment, &[]);
+    moments(&mut r, 1, &mut at);
     is(r.bits() == 1, "it stopped counting")
+}
+
+/// Sources that say yes and give nothing. What they give is mixed in all the same, which harms nobody.
+fn nothing_counts_for_nothing() -> Result<(), &'static str> {
+    let mut r = Random::new();
+    for same in [0, 7, 0xFF] { is(r.mix(Source::Device, &[same; 64]) == 0, "a device that gives one byte again and again counted")?; }
+    // Some processors said yes and gave all ones, others the same number each time.
+    for n in [0, u64::MAX] { is(r.mix(Source::Processor, &n.to_le_bytes()) == 0, "a broken processor counted")?; }
+    is(r.mix(Source::Processor, &77u64.to_le_bytes()) == 32 && r.mix(Source::Processor, &77u64.to_le_bytes()) == 0, "the same number counted twice")?;
+    // Ticks that come like clockwork hold nothing, and neither does what a tick finds: it happened when the tick did.
+    let mut r = Random::new();
+    for i in 1..100 * MOMENTS as u64 { r.moment(i * 2_000_000, i * 1_000_000); }
+    is(r.bits() == 0, "regular ticks counted")?;
+    let mut r = Random::new();
+    for i in 1..100 * MOMENTS as u64 { r.moment(5_000_000 + i * i, 1_000_000 + i); }
+    is(r.bits() == 0, "one moment counted often")
+}
+
+/// A computer that is continued twice from one saved state: the numbers part as soon as the time does.
+fn time_parts_them() -> Result<(), &'static str> {
+    for r in [after(&ALL_KINDS), after(&ALL_KINDS[..4])] {
+        let (mut one, mut other) = (r.twin(), r.twin());
+        is(next(&mut one, 5) != next(&mut other, 6) && next(&mut one, 7) != next(&mut other, 7), "the time made no difference")?;
+    }
+    Ok(())
 }
 
 fn any_length() -> Result<(), &'static str> {

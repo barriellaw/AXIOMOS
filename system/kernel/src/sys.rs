@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, mem::{self, Back, R, W, X, get, put, user, user_mut}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -27,7 +27,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0..=2 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288);
+            let restartable = matches!(n, 0..=2 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -364,7 +364,10 @@ fn copy(i: &OpenRef, from: u64, o: &OpenRef, to: u64, len: u64, files: bool) -> 
 }
 fn read(o: &OpenRef, at: Option<u64>, buf: u64, len: u64) -> Res {
     if matches!(o.what, What::Sock(_)) { return if at.is_some() { Err(29) } else if len == 0 { Ok(0) } else { Ok(sock::recv(o, &[(buf, len as usize)], 0, &|| Ok(()))?.n as u64) }; }
-    Ok(o.read(at, user_mut(buf, len.min(1 << 30) as usize)?)? as u64) }
+    // Cut first: looking at a buffer brings all of it into memory.
+    let most = if matches!(o.what, What::Dev(fs::Dev::Random)) { fs::RANDOM_MOST } else { 1 << 30 };
+    Ok(o.read(at, user_mut(buf, len.min(most as u64) as usize)?)? as u64)
+}
 
 fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
@@ -1109,7 +1112,16 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             s.set(which);
             a[0]
         }
-        318 => { let l = a[1].min(1 << 20) as usize; crate::random::fill(user_mut(a[0], l)?); l as u64 }
+        // getrandom. Flags first, then waiting, then the buffer, as on Linux: asking for nothing waits too.
+        318 => {
+            let (how, l) = (a[2] as u32, a[1].min(1 << 20) as usize);
+            if how & !7 != 0 || how & 6 == 6 { return Err(22); }
+            let early = how & 4 != 0;
+            while !early && !random::ready() { if how & 1 != 0 { return Err(11); } task::block()?; }
+            let out = user_mut(a[0], l)?;
+            if early { random::fill(out); } else { random::for_keys(out)?; }
+            l as u64
+        }
         319 => add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), "memfd".into(), 0, 2), a[1] & 1 != 0, 0)?,
         324 => { decline(p, n); return Err(38) }
         41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }

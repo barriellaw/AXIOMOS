@@ -311,7 +311,7 @@ api! {
     labs(v: i32) -> i32 { v.wrapping_abs() }
     rand() -> i32 { let s = CELLS[11].load(SeqCst).wrapping_mul(214_013).wrapping_add(2_531_011) & 0xFFFF_FFFF; CELLS[11].store(s, SeqCst); (s >> 16 & 0x7FFF) as i32 }
     srand(s: u32) { CELLS[11].store(s as usize, SeqCst) }
-    rand_s(p: *mut u32) -> i32 { kernel::ProcessPrng(p as *mut u8, 4); 0 }
+    rand_s(p: *mut u32) -> i32 { if kernel::ProcessPrng(p as *mut u8, 4) != 0 { 0 } else { 22 } }
     _byteswap_ushort(n: u16) -> u16 { n.swap_bytes() }
     _byteswap_ulong(n: u32) -> u32 { n.swap_bytes() }
     qsort(p: *mut u8, n: usize, w: usize, f: usize) { sort(p, n, w, f) }

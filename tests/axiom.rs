@@ -407,6 +407,14 @@ fn attack() {
     let m = page();
     assert!(call!(25, m, 4096, KERNEL, 1) < 0 && call!(25, m, KERNEL, 4096, 1) < 0);
     assert!((call!(12, KERNEL) as u64) < KERNEL);
+    // Random numbers for the kernel's memory, for none, over the end of what there is, and of sizes that wrap around.
+    let (m, from) = (page(), call!(2, c"/dev/urandom".as_ptr(), 0));
+    assert_eq!(call!(11, m + 4096, 4096), 0);
+    for (at, len) in [(KERNEL as i64, 32), (NOWHERE as i64, 32), (m + 4090, 32), (m, -1i64), (m, i64::MAX), (-16, 32), (0, 1)] {
+        for flags in [0, 1, 4] { assert_eq!(call!(318, at, len, flags), -1, "{at:#x} {len:#x}"); }
+        assert_eq!(call!(0, from, at, len), -1, "{at:#x} {len:#x}");
+    }
+    for flags in [6u64, 8, 0xFFFF_FFFF] { assert_eq!(call!(318, m, 32, flags), -1); }
     // A file written at a position that wraps around.
     let f = fs::File::create("/tmp/attack").unwrap();
     assert!(call!(18, std::os::fd::AsRawFd::as_raw_fd(&f), c"12345678".as_ptr(), 8, -1i64) < 0);
@@ -2211,6 +2219,145 @@ fn two_starts_differ() {
     };
     let [a, b] = std::thread::scope(|s| [1, 2].map(|n| s.spawn(move || start(n))).map(|h| h.join().unwrap()));
     assert!(a[0] != b[0] && a[1] != b[1], "{a:?} {b:?}");
+}
+
+/// Not tests of their own: `waits_for_numbers` and the two after it run these inside AXIOM.
+mod numbers {
+    use std::{io::Error, sync::atomic::{AtomicU32, Ordering::SeqCst}, thread::{sleep, spawn}, time::Duration};
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn signal(n: i32, f: usize) -> usize; fn siginterrupt(n: i32, on: i32) -> i32; }
+    macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { let r = syscall($n $(, $a as u64)*); if r < 0 { -(Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } } } }
+    fn memory(len: u64) -> i64 { let m = call!(9, 0, len, 3, 0x22, -1i64, 0); assert!(m > 0, "{m}"); m }
+    fn inside() -> bool { std::path::Path::new("/axiom/winrun").exists() }
+    static CAME: AtomicU32 = AtomicU32::new(0);
+    extern "C" fn came(_: i32) { CAME.fetch_add(1, SeqCst); }
+
+    #[test]
+    #[ignore = "runs inside AXIOM, started by waits_for_numbers"]
+    fn waiting() {
+        if !inside() { return; }
+        let m = memory(4096);
+        let open = |name: &std::ffi::CStr, how: u64| { let f = call!(2, name.as_ptr(), how); assert!(f >= 0); f };
+        let there = || call!(318, m, 32, 1) == 32;
+        assert_eq!(call!(318, m, 32, 1), -11, "there were enough numbers before this could look");
+        let (random, urandom) = (c"/dev/random", c"/dev/urandom");
+        for name in [random, urandom] { assert_eq!((call!(0, open(name, 0x800), m, 32), call!(0, open(name, 0x800), m, 0)), (-11, 0)); }
+        // Flag 4 takes what there is, and gets something else each time.
+        let mut early = [[0u8; 32]; 2];
+        for b in &mut early { assert_eq!(call!(318, b.as_mut_ptr(), 32, 4), 32); }
+        assert!(early[0] != early[1] && early[0] != [0; 32]);
+        for wrong in [6, 8, 7, u32::MAX, 1 << 31] { assert_eq!(call!(318, m, 32, wrong), -22, "{wrong:#x}"); }
+        // Nothing to read yet, for poll and for edges.
+        for name in [random, urandom] { let p = [open(name, 0) as u64 | 1 << 32]; assert_eq!(call!(7, p.as_ptr(), 1, 0), 0); }
+        let (ep, f, on, mut told) = (call!(291, 0), open(random, 2), [0x8000_0005u32, 0, 0], [0u32; 3]);
+        assert_eq!((call!(233, ep, 1, f, on.as_ptr()), call!(232, ep, told.as_mut_ptr(), 1, 0), told[0], call!(232, ep, told.as_mut_ptr(), 1, 0)), (0, 1, 4, 0));
+        // Four who wait: for the edge, for no numbers at all, and with memory that is given back meanwhile.
+        let edge = spawn(move || { let mut told = [0u32; 3]; (call!(232, ep, told.as_mut_ptr(), 1, 60_000), told[0] & 1) });
+        let none = spawn(move || (call!(318, m, 0, 0), call!(318, m, 1, 1)));
+        let (a, b, from) = (memory(8192), memory(8192), open(urandom, 0));
+        let lost = [spawn(move || call!(318, a, 4096, 0)), spawn(move || call!(0, from, b, 4096))];
+        sleep(Duration::from_millis(100));
+        assert_eq!((call!(11, a, 8192), call!(11, b, 8192)), (0, 0));
+        // A signal ends the waiting, unless its program asked for calls to go on.
+        unsafe { signal(10, came as *const () as usize) };
+        let (pid, me) = (call!(39), call!(186));
+        let nudge = move || spawn(move || { sleep(Duration::from_millis(100)); call!(234, pid, me, 10) });
+        for file in [false, true] {
+            unsafe { siginterrupt(10, 1) };
+            let n = nudge();
+            assert_eq!(if file { call!(0, from, m, 32) } else { call!(318, m, 32, 0) }, -4);
+            assert_eq!(n.join().unwrap(), 0);
+        }
+        unsafe { siginterrupt(10, 0) };
+        let n = nudge();
+        assert!(!there(), "there were enough numbers before the last step");
+        assert_eq!((call!(318, m, 32, 0), CAME.load(SeqCst), n.join().unwrap()), (32, 3, 0));
+        assert!(there());
+        assert_eq!((edge.join().unwrap(), none.join().unwrap()), ((1, 1), (0, 1)));
+        assert_eq!(lost.map(|l| l.join().unwrap()), [-14, -14]);
+        println!("every wait ended as it should");
+    }
+
+    #[test]
+    #[ignore = "runs inside AXIOM, started by large_reads"]
+    fn large() {
+        if !inside() { return; }
+        const MOST: usize = 32 << 20;
+        let f = call!(2, c"/dev/urandom".as_ptr(), 0);
+        let m = memory(1 << 30);
+        assert_eq!(call!(0, f, m, 4 << 20), 4 << 20);
+        // While one thread reads, others have their turns.
+        let turns = std::sync::Arc::new(AtomicU32::new(0));
+        let t = turns.clone();
+        spawn(move || loop { t.fetch_add(1, SeqCst); call!(24); });
+        while turns.load(SeqCst) == 0 { call!(24); }
+        let before = turns.load(SeqCst);
+        assert_eq!(call!(0, f, m, 1 << 30), MOST as i64);
+        let during = turns.load(SeqCst) - before;
+        assert!(during >= 16, "{during} turns");
+        let b = unsafe { std::slice::from_raw_parts(m as *const u8, MOST + 4096) };
+        assert!(b[..MOST].chunks(4096).all(|p| p.iter().any(|b| *b != 0)) && b[MOST..].iter().all(|b| *b == 0));
+        assert_eq!(call!(318, m, 4 << 20, 0), 1 << 20);
+        // Into memory that another thread takes away between two pieces.
+        let gone = memory(MOST as u64);
+        let reader = spawn(move || call!(0, f, gone, MOST));
+        sleep(Duration::from_millis(5));
+        call!(11, gone, MOST);
+        let r = reader.join().unwrap();
+        assert!(r == -14 || r > 0 && r % (1 << 20) == 0, "{r}");
+        // The kernel's own memory in between.
+        let to = call!(2, c"/tmp/random".as_ptr(), 0o1102, 0o600);
+        assert_eq!((call!(40, to, f, 0, 100_000), std::fs::read("/tmp/random").unwrap().iter().filter(|b| **b != 0).count() > 99_000), (100_000, true));
+        println!("large reads went well");
+    }
+
+    /// The kernel doesn't save these registers when a program calls it, so nothing in it may use them.
+    #[test]
+    #[ignore = "runs inside AXIOM, started by registers_survive"]
+    fn registers() {
+        if !inside() { return; }
+        let mut full = [[0u8; 16]; 16];
+        for (i, b) in full.as_flattened_mut().iter_mut().enumerate() { *b = i as u8 ^ 0x5A; }
+        let (mut after, mut b) = ([[0u8; 16]; 16], [0u8; 100]);
+        unsafe { std::arch::asm!(
+            "movdqu xmm0, [r12]", "movdqu xmm1, [r12+16]", "movdqu xmm2, [r12+32]", "movdqu xmm3, [r12+48]", "movdqu xmm4, [r12+64]", "movdqu xmm5, [r12+80]", "movdqu xmm6, [r12+96]", "movdqu xmm7, [r12+112]",
+            "movdqu xmm8, [r12+128]", "movdqu xmm9, [r12+144]", "movdqu xmm10, [r12+160]", "movdqu xmm11, [r12+176]", "movdqu xmm12, [r12+192]", "movdqu xmm13, [r12+208]", "movdqu xmm14, [r12+224]", "movdqu xmm15, [r12+240]",
+            "2:", "mov eax, 318", "mov rdi, r14", "mov esi, 100", "xor edx, edx", "syscall", "cmp rax, 100", "jne 3f", "dec r15", "jnz 2b", "3:",
+            "movdqu [r13], xmm0", "movdqu [r13+16], xmm1", "movdqu [r13+32], xmm2", "movdqu [r13+48], xmm3", "movdqu [r13+64], xmm4", "movdqu [r13+80], xmm5", "movdqu [r13+96], xmm6", "movdqu [r13+112], xmm7",
+            "movdqu [r13+128], xmm8", "movdqu [r13+144], xmm9", "movdqu [r13+160], xmm10", "movdqu [r13+176], xmm11", "movdqu [r13+192], xmm12", "movdqu [r13+208], xmm13", "movdqu [r13+224], xmm14", "movdqu [r13+240], xmm15",
+            in("r12") full.as_ptr(), in("r13") after.as_mut_ptr(), in("r14") b.as_mut_ptr(), inout("r15") 1_000_000u64 => _,
+            out("rax") _, out("rdi") _, out("rsi") _, out("rdx") _, out("rcx") _, out("r11") _,
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _, out("xmm6") _, out("xmm7") _,
+            out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _, out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _) };
+        assert_eq!(after, full);
+        assert!(b != [0; 100]);
+        println!("the registers are as they were");
+    }
+}
+/// Runs one of those inside AXIOM.
+fn numbers(name: &str) -> String { format!("/programs/numbers --ignored --exact numbers::{name} --nocapture\n") }
+/// Nobody gets numbers for a key before there are enough of them. Here that takes some 15 seconds: 60 moments count one bit.
+#[test]
+fn waits_for_numbers() {
+    if !ready() { return; }
+    let t = with_less("waits-numbers", axiom_host::Less::Both, &numbers("waiting"), &[("/programs/numbers", &std::env::current_exe().unwrap())], None, &["-fw_cfg", "name=opt/axiom/moments,string=60"]);
+    has(&t, &["every wait ended as it should", "[axiom] random numbers: ready after "]);
+}
+#[test]
+fn large_reads() {
+    if !ready() { return; }
+    has(&inside("large-reads", &numbers("large"), &[("/programs/numbers", &std::env::current_exe().unwrap())]), &["large reads went well"]);
+}
+#[test]
+fn registers_survive() {
+    if !ready() { return; }
+    has(&inside("registers", &numbers("registers"), &[("/programs/numbers", &std::env::current_exe().unwrap())]), &["the registers are as they were"]);
+}
+/// A Windows program that hears "yes" believes that its key was made.
+#[test]
+fn windows_programs_hear_when_there_are_no_numbers() {
+    if !ready() { return; }
+    let t = inside("win-random", "/programs/random.exe\n", &[("/programs/random.exe", &Path::new(axiom_host::SOCKETS).with_file_name("random.exe"))]);
+    has(&t, &["random numbers: they came\n", "BCryptGenRandom said no\n", "ProcessPrng said no\n", "SystemFunction036 said no\n", "rand_s said no\n"]);
 }
 
 /// Runs a script on a changed virtual computer and gives back what was said once every one of `until` has been said as often as

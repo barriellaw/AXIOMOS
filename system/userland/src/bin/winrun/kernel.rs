@@ -936,8 +936,8 @@ api! {
     VerSetConditionMask(m: u64, t: u32, c: u8) -> u64 { m | 1 }
 
     // Randomness, registry (empty), system odds and ends
-    ProcessPrng(b: *mut u8, n: usize) -> i32 { let mut k = 0; while k < n { let r = syscall(318, [b.add(k) as u64, (n - k) as u64, 0, 0, 0, 0]); if r <= 0 { return 0; } k += r as usize; } 1 }
-    BCryptGenRandom(h: H, b: *mut u8, n: u32, f: u32) -> u32 { ProcessPrng(b, n as usize); 0 }
+    ProcessPrng(b: *mut u8, n: usize) -> i32 { let mut k = 0; while k < n { let r = syscall(318, [b.add(k) as u64, (n - k) as u64, 0, 0, 0, 0]); if r == -4 { continue; } if r <= 0 { return 0; } k += r as usize; } 1 }
+    BCryptGenRandom(h: H, b: *mut u8, n: u32, f: u32) -> u32 { if ProcessPrng(b, n as usize) != 0 { 0 } else { 0xC000_0001 } }
     SystemFunction036(b: *mut u8, n: u32) -> u8 { ProcessPrng(b, n as usize) as u8 }
     CryptGenRandom(h: H, n: u32, b: *mut u8) -> i32 { ProcessPrng(b, n as usize) }
     CryptAcquireContextA(h: *mut H, a: usize, b: usize, t: u32, f: u32) -> i32 { give(h, 1); 1 }

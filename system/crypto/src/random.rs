@@ -10,8 +10,8 @@ use chacha20::{ChaCha20, cipher::{KeyIvInit, StreamCipher}};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
     /** A device made for this: every bit counts. */ Device = 1,
-    /** The processor's own numbers. They never suffice alone. */ Processor,
-    /** When something happened. Many count one bit. */ Moment,
+    /** The processor's own numbers count half, and never suffice alone. */ Processor,
+    /** When something happened: `moment` says what that counts. */ Moment,
     /** What another start may have too: the clock, the secret kept with the files. Counts nothing, and is for both heaps. */ Known,
     /** Only for those who can't wait. */ Early,
 }
@@ -19,28 +19,45 @@ pub const ENOUGH: u32 = 256;
 pub const PROCESSOR_MOST: u32 = 128;
 /// How many moments count one bit. A guess, and a careful one: the time counter has steps of less than a nanosecond.
 pub const MOMENTS: u32 = 16;
+/// Two moments closer together than this are one: what a tick finds happened when the tick did.
+pub const APART: u64 = 100_000;
 /// From one key to the next that has something new in it.
 pub const LASTS: u64 = 60_000_000_000;
 
-pub struct Random { key: [u8; 32], counted: [u8; 32], early: [u8; 32], device: u32, processor: u32, moments: u32, per_bit: u32, since: Option<u64> }
+pub struct Random { key: [u8; 32], counted: [u8; 32], early: [u8; 32], device: u32, processor: u32, moments: u32, per_bit: u32, since: Option<u64>, /** The processor's last number. */ last: u64, /** The last moment by the counter and by the clock, and how far it was from the one before. */ at: (u64, u64, u64) }
 
 impl Random {
-    pub const fn new() -> Random { Random { key: [0; 32], counted: [0; 32], early: [0; 32], device: 0, processor: 0, moments: 0, per_bit: MOMENTS, since: None } }
+    pub const fn new() -> Random { Random { key: [0; 32], counted: [0; 32], early: [0; 32], device: 0, processor: 0, moments: 0, per_bit: MOMENTS, since: None, last: 0, at: (0, 0, 0) } }
     /// For tests: more moments for one bit, so that it takes longer. Never fewer.
     pub fn slower(&mut self, per_bit: u32) { self.per_bit = self.per_bit.max(per_bit); }
-    /// Puts something on the heaps, however little it may be worth.
-    pub fn mix(&mut self, from: Source, bytes: &[u8]) {
+    /// Puts something on the heaps, however little it may be worth. Says how many bits it counted.
+    pub fn mix(&mut self, from: Source, bytes: &[u8]) -> u32 {
         // Up to 14 bytes take one step of SHA-256, so this is quick enough for every tick.
         let on = |heap: &mut [u8; 32]| *heap = sum(&[heap, &[from as u8], &(bytes.len() as u64).to_le_bytes(), bytes]);
         if from != Source::Early { on(&mut self.counted); }
         if matches!(from, Source::Known | Source::Early) { on(&mut self.early); }
+        // Something broken may say yes and give the same byte or number again and again.
+        if bytes.iter().all(|b| *b == bytes[0]) { return 0; }
         let bits = (bytes.len() as u32).saturating_mul(8);
         match from {
-            Source::Device => self.device = self.device.saturating_add(bits),
-            Source::Processor => self.processor = self.processor.saturating_add(bits),
-            Source::Moment => self.moments = self.moments.saturating_add(1),
-            Source::Known | Source::Early => {}
+            Source::Device => { self.device = self.device.saturating_add(bits); bits }
+            Source::Processor => {
+                let n = bytes.iter().take(8).fold(0, |n, b| n << 8 | *b as u64);
+                if core::mem::replace(&mut self.last, n) == n { return 0; }
+                self.processor = self.processor.saturating_add(bits / 2);
+                bits / 2
+            }
+            Source::Moment | Source::Known | Source::Early => 0,
         }
+    }
+    /// Something happened: `at` by a counter as fine as there is, `now` in nanoseconds.
+    pub fn moment(&mut self, at: u64, now: u64) {
+        self.mix(Source::Moment, &at.to_le_bytes());
+        let (last, when, far) = self.at;
+        if now.saturating_sub(when) < APART { return; }
+        self.at = (at, now, at.wrapping_sub(last));
+        // Ticks that come like clockwork hold nothing.
+        if self.at.2 != far { self.moments = self.moments.saturating_add(1); }
     }
     /// How many bits were gathered since the last key with something new in it.
     pub fn bits(&self) -> u32 { self.device.saturating_add(self.processor.min(PROCESSOR_MOST)).saturating_add(self.moments / self.per_bit) }
@@ -56,7 +73,8 @@ impl Random {
     }
     /// Gives numbers, ready or not. Whoever makes a secret of them waits for `ready` first.
     pub fn fill(&mut self, now: u64, out: &mut [u8]) {
-        let key = if self.look(now) { self.key } else { sum(&[b"AXIOM early", &self.key, &self.early]) };
+        // With the time in it, a computer that is continued twice from one saved state doesn't repeat itself.
+        let key = if self.look(now) { sum(&[b"AXIOM use", &self.key, &now.to_le_bytes()]) } else { sum(&[b"AXIOM early", &self.key, &self.early, &now.to_le_bytes()]) };
         // The next key comes first and is never given to anyone, so that nobody can go back from it to these numbers.
         let mut from = ChaCha20::new(&key.into(), &[0; 12].into());
         self.key = [0; 32];

@@ -253,10 +253,10 @@ pub fn moved(a: io::Result<String>, b: io::Result<String>, over: bool) -> io::Re
     fs::rename(a, b)
 }
 fn copied(a: io::Result<String>, b: io::Result<String>, new: bool) -> i32 {
-    named(a.and_then(|a| Ok((a, b?))), 0, |(a, b)| { if new && fs::metadata(&b).is_ok() { set_error(80); return 0; } ok(fs::copy(a, b)) })
+    named(a.and_then(|a| Ok((a, b?))), 0, |(a, b)| { if new && fs::metadata(&b).is_ok() { set_error(80); return 0; } if userland::same_file(&a, &b) { set_error(32); return 0; } ok(fs::copy(a, b)) })
 }
 fn message_text(n: u32) -> &'static str {
-    match n { 0 => "The operation completed successfully.", 2 => "The system cannot find the file specified.", 3 => "The system cannot find the path specified.", 5 => "Access is denied.", 6 => "The handle is invalid.", 8 => "Not enough memory.", 87 => "The parameter is incorrect.", 109 => "The pipe has been ended.", 112 => "There is not enough space on the disk.", 126 => "The specified module could not be found.", 127 => "The specified procedure could not be found.", 183 | 80 => "The file already exists.", 193 => "It is not a valid program.", _ => "The operation failed." }
+    match n { 0 => "The operation completed successfully.", 2 => "The system cannot find the file specified.", 3 => "The system cannot find the path specified.", 5 => "Access is denied.", 6 => "The handle is invalid.", 8 => "Not enough memory.", 32 => "The process cannot access the file because it is being used by another process.", 87 => "The parameter is incorrect.", 109 => "The pipe has been ended.", 112 => "There is not enough space on the disk.", 126 => "The specified module could not be found.", 127 => "The specified procedure could not be found.", 183 | 80 => "The file already exists.", 193 => "It is not a valid program.", _ => "The operation failed." }
 }
 unsafe fn create_process(app: &str, line: &str, flags: u32, env: Option<Vec<(String, String)>>, dir: &str, si: usize, pi: usize) -> i32 {
     let args = split_line(line);

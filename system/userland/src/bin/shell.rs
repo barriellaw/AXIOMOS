@@ -126,6 +126,7 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
         "cat" if !have("cat") => { for p in &a[1..] { match fs::read(os(p)) { Ok(b) => { let _ = out.write_all(&b); } Err(e) => return Some(Err(format!("{}: {}", name::shown(p), plain(&e)))) } } Ok(0) }
         "mkdir" if !have("mkdir") => each(&|p| fs::create_dir_all(p)),
         "rm" if !have("rm") => each(&|p| if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }),
+        "cp" if !have("cp") && a.len() == 3 && same_file(os(&a[1]), os(&a[2])) => Err(format!("{}: this is the same file as {}, so nothing was copied", name::shown(&a[1]), name::shown(&a[2]))),
         "cp" if !have("cp") && a.len() == 3 => say(fs::copy(os(&a[1]), os(&a[2])).map(|_| ()), &a[1]),
         "mv" if !have("mv") && a.len() == 3 => say(fs::rename(os(&a[1]), os(&a[2])), &a[1]),
         "ps" if !have("ps") => { for e in fs::read_dir("/proc").into_iter().flatten().flatten() { if let Ok(c) = fs::read_to_string(e.path().join("comm")) && e.file_name() != "self" { let _ = write!(out, "{:>6} {c}", e.file_name().to_string_lossy()); } } Ok(0) }

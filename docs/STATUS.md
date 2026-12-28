@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 392 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 323 there were before spec 49 on 2026-12-28 (`48db957`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 393 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 392 there were on 2026-12-28 (`4bda20d`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -351,7 +351,6 @@ packages, Windows scripts.
 - The converters in Windows' C library (`mbstowcs` and its kin) turn bytes that are no letter into U+FFFD, where Windows says no. File names are refused before that; other text isn't.
 - **The kernel's small pieces of memory never become whole pages again.** A program that has enough of them taken, for example by opening long listings until nothing is left, leaves an AXIOM in which
   other programs can't start, also after it ended. Found on 2026-12-28 when the names in a step of `attack` had to get shorter. Older than that; in no spec.
-- **Copying a file onto itself empties it** when a Windows program spells the name with other capital letters: `CopyFile("self", "SELF")` says yes and leaves 0 bytes. Seen on 2026-12-28; older than that.
 - Writing to a link that leads to nothing (`echo x > link`) puts a file in the link's place; Linux makes the file it leads to. Deleting `f/` deletes the file `f`; Linux says it is no folder. Both seen on 2026-12-28.
 - A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well. A file that was saved and is then moved that deep is gone
   after the next start, from its old place too. Tried on 2026-12-28.

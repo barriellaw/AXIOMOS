@@ -150,6 +150,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   In `winrun` a file's name comes in through `wname`, `aname`, `wpath` or `apath`, never `wstr` or `astr`. `winrun` and `dosrun` read their command line with `userland::words`, which refuses what isn't text, change folders with `userland::enter`, which refuses to go where a whole path would lie, and
   `winrun` lists them with `userland::listed`, which never shows two files under one name.
   In AXIOM's shell a variable is read with `value`, never `env::var`: one that isn't text would count as empty, and `rm -r $PLACE/old` delete another folder.
+- `fs::copy` empties the place it writes to before it reads. Ask `userland::same_file` first, or a file copied onto itself, also by a link or in other capitals, is lost.
 - Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise
   the program's locks on that file stay.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.

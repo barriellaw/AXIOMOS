@@ -51,6 +51,12 @@ pub fn listed(d: impl AsRef<std::path::Path>) -> std::io::Result<Vec<(String, st
     let real: std::collections::HashSet<String> = all.iter().filter(|(n, e)| n.contains('\u{FFFD}') && text(e)).map(|(n, _)| n.to_lowercase()).collect();
     Ok(all.into_iter().filter(|(n, e)| text(e) || !real.contains(&n.to_lowercase())).collect())
 }
+/// Whether two names lead to one file: spelled in two ways, or one of them a link. `fs::copy` empties the place it writes to before it reads, so ask this first.
+pub fn same_file(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |p: &std::path::Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.dev(), m.ino()));
+    of(a.as_ref()).is_some_and(|x| of(b.as_ref()) == Some(x))
+}
 /// Why AXIOM can't run a file, or nothing if it can.
 pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);

@@ -2498,6 +2498,18 @@ fn windows_names_that_are_not_text_are_refused() {
     assert_eq!(of("long CreateFileW", "good CreateFileW"), ["long CreateFileW: no, 206", "long DeleteFileW: no, 206", "long MoveFileW: no, 206", "long fopen: no 38", "long remove: no 38", "missing remove: no 2", "in a file _access: no 2", "a folder remove: no 13", "missing _findfirst64i32: no 2", "_mkdir there: no 17", "rename there: no 17"]);
     has(&t, &["good CreateFileW: yes\ngood GetFullPathNameW: yes\ngood fopen: yes 0\ngood remove: yes 0\ncode 0\nleft\nkeep\nkept\nend\n"]);
 }
+/// The place to write to is emptied before anything is read. Under two names for one file, that is the file itself.
+#[test]
+fn a_file_copied_onto_itself_stays() {
+    if !ready() || !tools() { return; }
+    let t = inside("copies", "mkdir /tmp/c\ncd /tmp/c\necho what a person wrote > self\necho longer than that, and of no use to anyone > other\nbusybox ln -s self soft\nbusybox ln self hard\n/programs/copies.exe\necho code $?\ncat other\necho what a person wrote > self\nexport PATH=/nowhere\ncp self self\necho same $?\ncp self soft\necho soft $?\ncp hard self\necho hard $?\ncat self\necho what a robot wrote. > other2\ncp self other2\necho other $?\ncat other2\necho end\n", &[("/programs/copies.exe", &Path::new(axiom_host::SOCKETS).with_file_name("copies.exe"))]);
+    let said: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("the same name")).take_while(|l| *l != "end").collect();
+    let same = ["the same name", "other capitals", "another way there", "onto a link", "from a link", "a second name", "in bytes"].map(|n| format!("{n}: no 32, 20 bytes left"));
+    assert_eq!(said[..same.len().min(said.len())], same, "{t}");
+    assert_eq!(said[same.len()..], ["only if new: no 80, 20 bytes left", "one that is missing: no 2, 20 bytes left", "over another: yes 0, 20 bytes left", "32 means: The process cannot access the file because it is being used by another process.", "code 0", "what a person wrote",
+        "self: this is the same file as self, so nothing was copied", "same 1", "self: this is the same file as soft, so nothing was copied", "soft 1", "hard: this is the same file as self, so nothing was copied", "hard 1", "what a person wrote",
+        "other 0", "what a person wrote"], "{t}");
+}
 /// A Windows program that hears "yes" believes that its key was made.
 #[test]
 fn windows_programs_hear_when_there_are_no_numbers() {

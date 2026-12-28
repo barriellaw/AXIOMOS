@@ -185,14 +185,14 @@ pub enum Fault { Ready, Refused, /** The program may use the address, but the fi
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
-pub struct Space { pub cr3: u64, pub regions: Vec<Region>, pub brk0: u64, pub brk: u64, pub clock: bool }
+pub struct Space { pub cr3: u64, pub regions: Vec<Region>, pub brk0: u64, pub brk: u64, pub clock: bool, /** Pages in use, and the most there ever were. */ pub pages: (u64, u64) }
 
 impl Space {
     pub fn new() -> Option<Space> {
         let cr3 = alloc_user()?;
         let (new, k) = (p2v(cr3) as *mut u64, p2v(kernel_cr3()) as *const u64);
         unsafe { for i in 256..512 { *new.add(i) = *k.add(i); } }
-        Some(Space { cr3, regions: Vec::new(), brk0: 0, brk: 0, clock: false })
+        Some(Space { cr3, regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0) })
     }
     pub fn find(&self, a: u64) -> Option<&Region> {
         let i = self.regions.partition_point(|r| r.end <= a);
@@ -236,17 +236,18 @@ impl Space {
         if start >= end || end > USER_TOP || self.is_free(start, end) { return; }
         self.split(start);
         self.split(end);
-        let cr3 = self.cr3;
+        let (cr3, pages) = (self.cr3, &mut self.pages.0);
         self.regions.retain(|r| {
             let gone = r.start >= start && r.end <= end;
-            if gone { each_page(cr3, r.start, r.end, &mut |e, va| { let_go(*e); *e = 0; arch::invlpg(va); }); }
+            if gone { each_page(cr3, r.start, r.end, &mut |e, va| { let_go(*e); *e = 0; *pages -= 1; arch::invlpg(va); }); }
             !gone
         });
     }
     /// Drops the contents but keeps the range (they read as fresh pages afterwards).
     pub fn discard(&mut self, start: u64, end: u64) {
-        each_page(self.cr3, start, end, &mut |e, va| { let_go(*e); *e = 0; arch::invlpg(va); });
+        each_page(self.cr3, start, end, &mut |e, va| { let_go(*e); *e = 0; self.pages.0 -= 1; arch::invlpg(va); });
     }
+    fn one_more(&mut self) { self.pages.0 += 1; self.pages.1 = self.pages.1.max(self.pages.0); }
     pub fn protect(&mut self, start: u64, end: u64, prot: u8) -> Result<(), i32> {
         let mut a = start;
         while a < end {
@@ -272,7 +273,7 @@ impl Space {
         // Already present with the right permission: a stale translation, just retry.
         if *e & 1 != 0 { arch::invlpg(page); return if !write || *e & 2 != 0 { Ready } else { Refused }; }
         if let Back::Shared { node, off, .. } = &r.back {
-            return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; Ready } Some(None) => Refused, None => PastEnd };
+            return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; self.one_more(); Ready } Some(None) => Refused, None => PastEnd };
         }
         let Some(p) = alloc_user() else { return Refused };
         if let Back::File { node, off, len } = &r.back {
@@ -283,6 +284,7 @@ impl Space {
             }
         }
         *e = p | bits(r.prot);
+        self.one_more();
         Ready
     }
     pub fn lookup(&self, a: u64) -> Option<u64> { if a >= USER_TOP { return None; } entry(self.cr3, a, false).filter(|e| **e & 1 != 0).map(|e| (*e & ADDR) + a % PAGE) }
@@ -296,7 +298,7 @@ impl Space {
                 // The new space finds shared pages by itself when it needs them.
                 if !ok || *e & NOT_OURS != 0 { return; }
                 match (alloc_user(), entry(s.cr3, va, true)) {
-                    (Some(p), Some(n)) => { unsafe { core::ptr::copy_nonoverlapping(p2v(*e & ADDR), p2v(p), 4096) }; *n = p | *e & !ADDR; }
+                    (Some(p), Some(n)) => { unsafe { core::ptr::copy_nonoverlapping(p2v(*e & ADDR), p2v(p), 4096) }; *n = p | *e & !ADDR; s.one_more(); }
                     _ => ok = false,
                 }
             });
@@ -312,11 +314,8 @@ impl Space {
         put(0x14, crate::fs::unix_ns() / 100 + 116_444_736_000_000_000);
         unsafe { (p2v(p + 0x320) as *mut u64).write_volatile(up / 1_000_000 * 64 / 1000) };
     }
-    pub fn resident(&self) -> u64 {
-        let mut n = 0;
-        for r in &self.regions { each_page(self.cr3, r.start, r.end, &mut |_, _| n += 1); }
-        n * PAGE
-    }
+    pub fn resident(&self) -> u64 { self.pages.0 * PAGE }
+    pub fn most(&self) -> u64 { self.pages.1 * PAGE }
 }
 fn bits(prot: u8) -> u64 {
     if prot == 0 { return 0x200; } // kept, but unreachable (bit 9 marks "page is still owned")

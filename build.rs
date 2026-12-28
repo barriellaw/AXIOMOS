@@ -127,6 +127,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_FILES={}", dirs[2].join("files").display());
     println!("cargo:rustc-env=AXIOM_LOCALS={}", dirs[2].join("locals").display());
     println!("cargo:rustc-env=AXIOM_TERMS={}", dirs[2].join("terms").display());
+    println!("cargo:rustc-env=AXIOM_JOBS={}", dirs[2].join("jobs").display());
     println!("cargo:rustc-env=AXIOM_NETS={}", dirs[2].join("nets").display());
     println!("cargo:rustc-env=AXIOM_STUCK={}", dirs[2].join("stuck").display());
     println!("cargo:rustc-env=AXIOM_SERVES={}", dirs[2].join("serves").display());

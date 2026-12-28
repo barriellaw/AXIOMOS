@@ -297,6 +297,9 @@ packages, Windows scripts.
 - **Terminals of programs:** Control+Z does nothing, and a program behind may read and print as if it were in front (24). A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
   Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
 - Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).
+- A program's file can be written into while the program runs. What it hasn't read yet then comes from the changed file, so it can crash; Linux refuses with error 26. Putting a new
+  file in its place, as `mv` and installers do, is safe.
+- Calls 127 and 128 (which signals wait, and waiting for one) are missing.
 - `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.

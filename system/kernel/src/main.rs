@@ -198,6 +198,8 @@ fn start_services() {
     }
 }
 fn services_ended() { let ends = &mut SERVICES.get().ends; ends.push(arch::now_ns()); if ends.len() > 6 { ends.remove(0); } }
+/// The watcher itself, not what it started.
+pub fn is_watcher(p: &task::Proc) -> bool { SERVICES.get().watcher.as_ref().is_some_and(|w| w.pid == p.pid) }
 /// Whether AXIOM is turning off. What is typed or clicked now would be lost without a question.
 pub fn leaving() -> bool { SERVICES.get().leaving.is_some() }
 /// Turns AXIOM off, or restarts it, once its services have ended or had 15 seconds. A later call only changes which of the two it is.

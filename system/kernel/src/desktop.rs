@@ -312,8 +312,8 @@ impl Win {
                     if y > h - 80 { break; }
                     if p.pid == *sel { g.round(12, y - 2, w - 24, 26, 7, ACCENT, 70); }
                     g.text_clip(&UI, 20, y, w - 230, &p.name(), TEXT);
-                    let c = p.cpu_ns.get() / 10_000_000;
-                    g.text(&UI, w - 200, y, &format!("{}.{:02} s", c / 100, c % 100), MUTED);
+                    let c = p.used() / 10_000_000;
+                    g.text(&UI, w - 200, y, &if p.stopped.get() != 0 { "stopped".into() } else { format!("{}.{:02} s", c / 100, c % 100) }, MUTED);
                     g.text(&UI, w - 100, y, &size(p.rss()), MUTED);
                 }
                 button(g, w - 144, h - 44, 124, "End program", false);

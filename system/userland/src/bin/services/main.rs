@@ -310,7 +310,7 @@ impl Watcher {
                         Err(why) => { todo.extend(self.w.ended(i, End::Cannot(why), now)); todo.extend(self.w.empty(i, now)); }
                     }
                 }
-                Do::Signal(i, s) => { let g = self.live(i).group; if g > 0 { call(62, [-g as u64, s as u64]); } }
+                Do::Signal(i, s) => { let g = self.live(i).group; if g > 0 { call(62, [-g as u64, s as u64]); if s == 15 { call(62, [-g as u64, 18]); } } } // one that is stopped hears nothing
                 Do::Log(i, t) => self.log(i, &t),
                 Do::Notice(title, text) => { userland::message(&title, &text); }
                 Do::Remember => self.dirty = true,

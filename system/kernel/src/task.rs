@@ -30,8 +30,30 @@ pub struct Proc {
     pub ended: Cell<(i32, i32, i32)>,
     /// The group that was in front of its terminal when that was closed. It hears of it when this program, the leader of the session, ends.
     left: Cell<i32>,
+    /// The signal that stopped it. 0: it isn't stopped. Set by `Task::stop`, cleared by `send`.
+    pub stopped: Cell<i32>,
+    /// How often it was stopped. Some calls that wait mind that.
+    pub stops: Cell<u32>,
+    /// The last stop or going on that its parent hasn't asked about, as `wait4` tells it. 0: none.
+    pub report: Cell<i32>,
+    /// The most memory it had before it started the program it is now, and the time and the most memory of the children it waited for.
+    pub most: Cell<u64>, pub kids: Cell<(u64, u64)>,
 }
+/// The signals that stop a program: 19 to 22.
+const STOPS: u64 = 15 << 18;
+/// What `Proc::report` says when a program goes on.
+pub const GOES_ON: i32 = 0xFFFF;
 impl Proc {
+    /// The time it had, with the turn that is running.
+    pub fn used(&self) -> u64 { self.cpu_ns.get() + try_cur().filter(|t| core::ptr::eq(&*t.proc, self)).map_or(0, |_| turn()) }
+    pub fn most(&self) -> u64 { self.most.get().max(self.space.borrow().as_ref().map_or(0, |s| s.borrow().most())) }
+    /// Time and most memory, with the children it waited for.
+    pub fn whole(&self) -> (u64, u64) { let (t, m) = self.kids.get(); (t + self.used(), m.max(self.most())) }
+    /// How it is, as `/proc` says it.
+    pub fn state(&self) -> (char, &'static str) {
+        if self.exited.get().is_some() { ('Z', "zombie") } else if self.stopped.get() != 0 { ('T', "stopped") }
+        else if TASKS.get().iter().any(|t| core::ptr::eq(&*t.proc, self) && !t.done.get() && !t.idle.get()) { ('R', "running") } else { ('S', "sleeping") }
+    }
     pub fn name(&self) -> String {
         // Windows and DOS programs run through a translator: show the program, not the translator.
         let exe = self.exe.borrow();
@@ -69,7 +91,7 @@ pub struct Task {
     pub fs: Cell<u64>, pub gs: Cell<u64>, pub mask: Cell<u64>, pub pending: Cell<u64>,
     pub killed: Cell<Option<i32>>, done: Cell<bool>, idle: Cell<bool>,
     pub clear_tid: Cell<u64>, pub altstack: Cell<(u64, u64)>, pub saved_mask: Cell<Option<u64>>,
-    pub futex: Cell<u64>,
+    pub futex: Cell<u64>, cpu_ns: Cell<u64>,
     /// Gets no turn before this time, unless a signal comes. See `doze`.
     pub wake_at: Cell<u64>,
     /// The range of a file it waits for.
@@ -80,6 +102,9 @@ static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
 static CUR: Global<Option<Rc<Task>>> = Global::new(None);
 static SCHED_SP: Global<u64> = Global::new(0);
 static SLICE: Global<u32> = Global::new(0);
+/// When the turn that is running began.
+static TURN: Global<u64> = Global::new(0);
+fn turn() -> u64 { arch::now_ns() - *TURN.get() }
 static NEXT_PID: Global<i32> = Global::new(1);
 pub const STACK: usize = 40 * 1024;
 
@@ -96,6 +121,7 @@ impl Task {
     pub fn files(&self) -> Files { self.files.borrow().clone() }
     pub fn set_space(&self, s: Space) {
         arch::load_cr3(s.cr3);
+        self.proc.most.set(self.proc.most());
         let s = Rc::new(RefCell::new(s));
         *self.proc.space.borrow_mut() = Some(s.clone());
         *self.space.borrow_mut() = s;
@@ -105,7 +131,34 @@ impl Task {
         *self.proc.files.borrow_mut() = Some(f.clone());
         *self.files.borrow_mut() = f;
     }
-    pub fn raise(&self, sig: i32) { *SIGNALS.get() += 1; self.pending.set(self.pending.get() | 1 << (sig - 1)); }
+    /// Sends a signal to this thread only.
+    pub fn raise(&self, sig: i32) { send(&self.proc, &self.pending, sig); }
+    pub fn used(&self) -> u64 { self.cpu_ns.get() + turn() }
+    /// Whether it is ending, or 9 came. What waits without looking at other signals looks at this.
+    pub fn dying(&self) -> bool { self.killed.get().is_some() || (self.pending.get() | self.proc.pending.get()) & 1 << 8 != 0 }
+    /// This program stops here, with all its threads, until somebody sends 18 or 9.
+    pub fn stop(&self, sig: i32) {
+        let (p, bit) = (&self.proc, 1u64 << (sig - 1));
+        for from in [&self.pending, &p.pending] { from.set(from.get() & !bit); }
+        if p.stopped.get() == 0 {
+            p.stopped.set(sig);
+            p.stops.set(p.stops.get().wrapping_add(1));
+            p.report.set(sig << 8 | 0x7F);
+            tell(p, 5, sig);
+        }
+        while p.stopped.get() != 0 && self.killed.get().is_none() { yield_now(true); }
+    }
+    /// Whether the program must react to something. A stop isn't that: it is done here, and what the thread waits for goes on afterwards.
+    fn called(&self) -> bool {
+        loop {
+            if self.killed.get().is_some() { return true; }
+            let d = self.deliverable();
+            if d == 0 { return false; }
+            let caught = |s: usize| self.proc.actions.borrow()[s].handler > 1;
+            if d & !STOPS != 0 || (19..=22).any(|s| d & 1 << (s - 1) != 0 && caught(s)) { return true; }
+            self.stop(d.trailing_zeros() as i32 + 1);
+        }
+    }
     fn asleep(&self) -> bool { self.wake_at.get() != 0 && self.wake_at.get() > arch::now_ns() && self.killed.get().is_none() && self.deliverable() == 0 }
     /// Signals waiting that this thread is willing to take now.
     pub fn deliverable(&self) -> u64 {
@@ -115,7 +168,9 @@ impl Task {
         for s in 1..=64 {
             if all & 1 << (s - 1) == 0 { continue; }
             let h = acts[s].handler;
-            if h == 1 || h == 0 && matches!(s, 17 | 18 | 20 | 21 | 22 | 23 | 28) {
+            // Nobody would let the watcher over services go on, nor a group without a shell.
+            let stays = || crate::is_watcher(&self.proc) || s != 19 && orphaned(self.proc.pgid.get());
+            if h == 1 || h == 0 && (matches!(s, 17 | 18 | 23 | 28) || matches!(s, 19..=22) && stays()) {
                 // Ignored: forget it, so it doesn't interrupt anything.
                 self.pending.set(self.pending.get() & !(1 << (s - 1)));
                 self.proc.pending.set(self.proc.pending.get() & !(1 << (s - 1)));
@@ -149,6 +204,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), ended: Cell::default(), left: Cell::new(0),
+        stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -168,7 +224,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), pending: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), space: RefCell::new(space), files: RefCell::new(files),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -186,7 +242,7 @@ impl Task {
 pub fn run_all() -> bool {
     let list = TASKS.get().clone();
     let mut busy = false;
-    for t in list.iter().filter(|t| !t.done.get() && !t.asleep()) {
+    for t in list.iter().filter(|t| !t.done.get() && (t.proc.stopped.get() == 0 || t.killed.get().is_some()) && !t.asleep()) {
         *CUR.get() = Some(t.clone());
         *SLICE.get() = 5;
         arch::set_kernel_stack((t.stack.as_ptr() as u64 + STACK as u64) & !15);
@@ -194,10 +250,11 @@ pub fn run_all() -> bool {
         arch::load_cr3(cr3);
         t.set_bases();
         t.load_fx();
-        let t0 = arch::now_ns();
+        *TURN.get() = arch::now_ns();
         unsafe { arch::switch_stack(SCHED_SP.get(), t.sp.get()) };
         t.save_fx();
-        t.proc.cpu_ns.set(t.proc.cpu_ns.get() + arch::now_ns() - t0);
+        let had = turn();
+        for n in [&t.proc.cpu_ns, &t.cpu_ns] { n.set(n.get() + had); }
         *CUR.get() = None;
         busy |= !t.idle.get();
     }
@@ -218,9 +275,9 @@ pub fn block() -> Result<(), i32> { rest(true) }
 pub fn give_way() -> Result<(), i32> { rest(false) }
 fn rest(idle: bool) -> Result<(), i32> {
     let t = cur();
-    if t.killed.get().is_some() || t.deliverable() != 0 { return Err(4); }
+    if t.called() { return Err(4); }
     yield_now(idle);
-    if t.killed.get().is_some() || t.deliverable() != 0 { Err(4) } else { Ok(()) }
+    if t.called() { Err(4) } else { Ok(()) }
 }
 
 /// `block` for a thread that waits for nothing but a time (`u64::MAX`: none), a signal, or someone who
@@ -236,12 +293,42 @@ pub fn doze(until: u64) -> Result<(), i32> {
 static SIGNALS: Global<u64> = Global::new(0);
 /// How many signals were ever sent, to anyone.
 pub fn signals() -> u64 { *SIGNALS.get() }
-pub fn signal_proc(p: &Proc, sig: i32) { if sig > 0 { *SIGNALS.get() += 1; p.pending.set(p.pending.get() | 1 << (sig - 1)); } }
+pub fn signal_proc(p: &Proc, sig: i32) { send(p, &p.pending, sig); }
+/// Every signal goes through here. `to` is where it waits: the program's place or a thread's. Keys send signals while no program is
+/// running, so nothing in it may use `cur()`; and it looks into `PROCS`, so nobody may be walking that.
+fn send(p: &Proc, to: &Cell<u64>, sig: i32) {
+    if sig <= 0 { return; }
+    *SIGNALS.get() += 1;
+    let threads = || TASKS.get().iter().filter(|t| core::ptr::eq(&*t.proc, p));
+    // Stopping and going on take each other's place, whoever they wait for.
+    let not = match sig { 18 => STOPS, 19..=22 => 1 << 17, _ => 0 };
+    if not != 0 { for from in threads().map(|t| &t.pending).chain([&p.pending]) { from.set(from.get() & !not); } }
+    to.set(to.get() | 1 << (sig - 1));
+    // A stopped program does nothing, not even end. Whoever wants it to go on does it for the program.
+    if !matches!(sig, 9 | 18) || p.stopped.replace(0) == 0 { return; }
+    threads().for_each(|t| t.wake_at.set(0));
+    p.report.set(if sig == 18 { GOES_ON } else { 0 });
+    if sig == 18 { tell(p, 6, 18); }
+}
+/// Tells the parent with signal 17 that a program ended by itself (1) or by a signal (2), stopped (5) or goes on (6).
+fn tell(p: &Proc, how: i32, status: i32) {
+    let Some(pp) = proc(p.ppid.get()).filter(|pp| pp.exited.get().is_none()) else { return };
+    let a = pp.actions.borrow()[17];
+    if how > 2 && (a.handler == 1 || a.flags & 1 != 0) { return; }
+    if pp.pending.get() & 1 << 16 == 0 { pp.ended.set((p.pid, how, status)); }
+    signal_proc(&pp, 17);
+}
+/// Whether nobody is left who could let a stopped program of this group go on: no living parent in the same session but outside the group.
+fn orphaned(pgid: i32) -> bool {
+    let all = PROCS.get();
+    !all.values().filter(|p| p.pgid.get() == pgid && p.exited.get().is_none())
+        .any(|p| all.get(&p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != pgid && pp.sid.get() == p.sid.get()))
+}
 /// Says whether anybody living is in the group. Signal 0 only asks.
 pub fn signal_group(pgid: i32, sig: i32) -> bool {
-    let mut any = false;
-    for p in PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()) { any = true; signal_proc(p, sig); }
-    any
+    let to: Vec<_> = PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()).cloned().collect();
+    to.iter().for_each(|p| signal_proc(p, sig));
+    !to.is_empty()
 }
 
 /// The program whose session this terminal belongs to: it leads the session, is alive and has the terminal. Nothing else says whose it is.
@@ -278,9 +365,9 @@ fn leave_terminal(p: &Proc) {
 /// Rings every alarm whose time has come. However many rings were missed, a program gets one.
 pub fn alarms() {
     let now = arch::now_ns();
-    for p in PROCS.get().values().filter(|p| p.exited.get().is_none()) {
+    let due = |p: &&Rc<Proc>| p.exited.get().is_none() && p.alarm.get().0 != 0 && p.alarm.get().0 <= now;
+    for p in &PROCS.get().values().filter(due).cloned().collect::<Vec<_>>() {
         let (at, every) = p.alarm.get();
-        if at == 0 || now < at { continue; }
         p.alarm.set(if every == 0 { (0, 0) } else { (at.saturating_add(((now - at) / every + 1).saturating_mul(every)), every) });
         signal_proc(p, 14);
     }
@@ -306,29 +393,34 @@ fn finish(status: i32) {
     p.threads.set(p.threads.get() - 1);
     p.parent_waits.set(false);
     // Let go of memory and files now; a waiting parent only needs the exit status.
-    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false })), Files::default()));
+    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0) })), Files::default()));
     arch::load_cr3(mem::kernel_cr3());
     *t.space.borrow_mut() = empty.0.clone();
     // Files are let go only when no table of them is in use: the last end of a pseudo-terminal reaches other programs.
     drop(t.files.replace(empty.1.clone()));
     if p.threads.get() == 0 {
+        p.most.set(p.most());
         *p.space.borrow_mut() = None;
         drop(p.files.take());
+        // Groups that somebody could still let go on.
+        let mut held: Vec<i32> = PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.exited.get().is_none()).map(|c| c.pgid.get()).chain([p.pgid.get()]).collect();
+        held.sort_unstable();
+        held.dedup();
+        held.retain(|g| !orphaned(*g));
         leave_terminal(&p);
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
         crate::desktop::program_gone(p.pid);
         p.exited.set(Some(status));
         for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid) { c.ppid.set(0); }
         PROCS.get().retain(|_, c| c.exited.get().is_none() || c.ppid.get() != 0);
-        match proc(p.ppid.get()) {
-            Some(pp) if pp.exited.get().is_none() => {
-                let a = pp.actions.borrow()[17];
-                if a.handler == 1 || a.flags & 2 != 0 { PROCS.get().remove(&p.pid); }
-                if pp.pending.get() & 1 << 16 == 0 { pp.ended.set(if status & 127 == 0 { (p.pid, 1, status >> 8 & 255) } else { (p.pid, 2, status & 127) }); }
-                signal_proc(&pp, 17);
-            }
-            _ => { PROCS.get().remove(&p.pid); }
+        // Nobody would ever let these go on again.
+        for g in held {
+            let stopped = PROCS.get().values().any(|c| c.pgid.get() == g && c.stopped.get() != 0 && c.exited.get().is_none());
+            if stopped && orphaned(g) { for s in [1, 18] { signal_group(g, s); } }
         }
+        let wanted = proc(p.ppid.get()).is_some_and(|pp| { let a = pp.actions.borrow()[17]; pp.exited.get().is_none() && a.handler != 1 && a.flags & 2 == 0 });
+        if status & 127 == 0 { tell(&p, 1, status >> 8 & 255) } else { tell(&p, 2, status & 127) }
+        if !wanted { PROCS.get().remove(&p.pid); }
     }
     t.done.set(true);
 }

@@ -4,10 +4,10 @@ extern crate alloc;
 #[path = "../../../kernel/src/name.rs"]
 #[allow(dead_code)] // its lengths are the kernel's business
 mod name;
-use std::{env, ffi::{OsStr, OsString}, os::unix::ffi::{OsStrExt, OsStringExt}, fs::{self, File, OpenOptions}, io::{self, BufRead, Read, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
+use std::{cell::{Cell, RefCell}, env, ffi::{OsStr, OsString}, os::unix::{ffi::{OsStrExt, OsStringExt}, process::CommandExt}, fs::{self, File, OpenOptions}, io::{self, BufRead, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
 use userland::{draw::{cells, walk}, *};
 
-unsafe extern "C" { fn signal(n: i32, h: extern "C" fn(i32)) -> usize; }
+unsafe extern "C" { fn signal(n: i32, h: usize) -> usize; }
 extern "C" fn ignore(_: i32) {}
 
 // A line is text, and a name in it may not be. So the shell keeps names as the kernel does: `file` on the way in, `os` on the way out.
@@ -91,6 +91,7 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mcat\x1b[0m, \x1b[36mcp\x1b[0m, \x1b[36mmv\x1b[0m, \x1b[36mrm\x1b[0m     read, copy, move and delete files
   \x1b[36mmkdir\x1b[0m, \x1b[36mecho\x1b[0m         make a folder, print text
   \x1b[36mps\x1b[0m, \x1b[36mkill\x1b[0m            see and end running programs
+  \x1b[36mjobs\x1b[0m, \x1b[36mfg\x1b[0m, \x1b[36mbg\x1b[0m        list what is stopped or in the background, go on with it here or there
   \x1b[36mfetch\x1b[0m               get a file from a website: fetch https://example.com/file
   \x1b[36mclear\x1b[0m, \x1b[36mexit\x1b[0m         tidy the screen, close the terminal
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
@@ -106,8 +107,11 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
         "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| value("HOME").unwrap_or("/".into())); say(env::set_current_dir(os(&d)), &d) }
         "pwd" => { let _ = out.write_all(&[env::current_dir().unwrap_or_default().as_os_str().as_bytes(), b"\n"].concat()); Ok(0) }
         "help" => { let _ = out.write_all(HELP.as_bytes()); Ok(0) }
+        "exit" if let Some(why) = keeps() => Err(why),
         "exit" => std::process::exit(a.get(1).and_then(|v| v.parse().ok()).unwrap_or(0)),
         "export" | "set" => { for v in &a[1..] { if let Some((k, v)) = v.split_once('=') { unsafe { env::set_var(os(k), os(v)) } } } Ok(0) }
+        "jobs" => { look(); JOBS.with_borrow(|v| for j in v { let _ = writeln!(out, "{}", j.line()); }); Ok(0) }
+        "fg" | "bg" => go_on(a.get(1).map(|s| s.as_str()), a[0] == "fg"),
         "programs" => {
             let mut v: Vec<_> = fs::read_dir("/programs").into_iter().flatten().flatten().filter(|e| e.path().is_file() && e.file_name() != "README.txt").collect();
             v.sort_by_key(|e| e.file_name());
@@ -137,6 +141,87 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
 fn plain(e: &io::Error) -> String {
     if e.raw_os_error() == Some(36) { return "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.".into(); }
     match e.kind() { io::ErrorKind::NotFound => "there is no such file or folder".into(), io::ErrorKind::NotADirectory => "that isn't a folder".into(), io::ErrorKind::AlreadyExists => "it already exists".into(), io::ErrorKind::DirectoryNotEmpty => "the folder isn't empty".into(), _ => e.to_string() }
+}
+
+/// The programs of one line that was typed. They are a group of their own.
+struct Job { number: usize, group: i32, /** Those that haven't ended, and whether each is stopped. */ pids: Vec<(i32, bool)>, name: String, /** The one whose end counts, and how that was. */ last: i32, code: i32, /** A signal ended one of them. */ hurt: bool, /** What it had made of the terminal when it stopped. */ modes: Option<Termios> }
+impl Job {
+    fn stopped(&self) -> bool { self.pids.iter().all(|p| p.1) }
+    fn line(&self) -> String { format!("[{}] {}  {}", self.number, if self.stopped() { "stopped" } else { "running" }, self.name) }
+}
+thread_local! {
+    static JOBS: RefCell<Vec<Job>> = const { RefCell::new(Vec::new()) };
+    /// The terminal, if lines are typed there. Without one there are no jobs, and what is started stays in the shell's group.
+    static TERMINAL: Cell<Option<u64>> = const { Cell::new(None) };
+    /// 2: `exit` was held back just now. 1: by the line before.
+    static ASKED: Cell<u8> = const { Cell::new(0) };
+}
+/// Puts a group in front of the terminal: it gets the keys.
+fn put_in_front(terminal: u64, group: i32) { syscall(16, [terminal, 0x5410, &raw const group as u64, 0, 0, 0]); }
+fn own_group() -> i32 { syscall(111, [0; 6]) as i32 }
+/// Hears what became of one child, any of them. 1 in `how` doesn't wait, 2 and 8 also hear of stops and going on.
+fn hear(how: u64) -> i64 {
+    let mut s = 0i32;
+    let pid = syscall(61, [-1i64 as u64, &raw mut s as u64, how, 0, 0, 0]);
+    if pid > 0 { JOBS.with_borrow_mut(|v| {
+        let Some((j, i)) = v.iter_mut().find_map(|j| j.pids.iter().position(|p| p.0 as i64 == pid).map(|i| (j, i))) else { return };
+        match s { 0xFFFF => j.pids[i].1 = false, s if s & 0xFF == 0x7F => j.pids[i].1 = true, s => {
+            j.pids.remove(i);
+            j.hurt |= s & 127 != 0;
+            if pid == j.last as i64 { j.code = if s & 127 == 0 { s >> 8 & 255 } else { 128 + (s & 127) }; }
+        } }
+    }); }
+    pid
+}
+/// What happened behind since the last time. Says which jobs stopped meanwhile.
+fn look() -> Vec<String> {
+    let stopped = || JOBS.with_borrow(|v| v.iter().filter(|j| j.stopped()).map(|j| j.number).collect::<Vec<_>>());
+    let before = stopped();
+    while hear(1 | 2 | 8) > 0 {}
+    JOBS.with_borrow_mut(|v| { v.retain(|j| !j.pids.is_empty()); v.iter().filter(|j| j.stopped() && !before.contains(&j.number)).map(Job::line).collect() })
+}
+/// Waits for the job in front until it ended or stopped, and takes the terminal back.
+fn wait(terminal: u64, number: usize, before: &Option<Termios>) -> i32 {
+    let with = |f: &mut dyn FnMut(&mut Job)| JOBS.with_borrow_mut(|v| f(v.iter_mut().find(|j| j.number == number).unwrap()));
+    let (mut going, mut hurt, mut code) = (true, false, 0);
+    while going {
+        // Nobody left to wait for: somebody else heard of their end.
+        if !matches!(hear(2), -4 | 1..) { with(&mut |j| j.pids.clear()); }
+        with(&mut |j| { going = !j.stopped(); (hurt, code) = (j.hurt, j.code); });
+    }
+    put_in_front(terminal, own_group());
+    let mut stopped = None;
+    with(&mut |j| if !j.pids.is_empty() { j.modes = console_mode(); stopped = Some(j.name.clone()); });
+    // It had no chance to put the terminal in order.
+    if (hurt || stopped.is_some()) && let Some(m) = before { set_console(m); }
+    let Some(name) = stopped else { JOBS.with_borrow_mut(|v| v.retain(|j| j.number != number)); return code };
+    println!("\n{name} is stopped. Type fg to go on with it, or bg to let it go on in the background.");
+    148
+}
+fn go_on(which: Option<&str>, front: bool) -> Result<i32, String> {
+    look();
+    let found = JOBS.with_borrow_mut(|v| {
+        let at = match which {
+            Some(w) => v.iter().position(|j| w.trim_start_matches('%') == j.number.to_string()).ok_or_else(|| format!("There is no job {}. Type jobs for a list.", name::shown(w)))?,
+            None => v.iter().rposition(Job::stopped).or(if front { v.len().checked_sub(1) } else { None }).ok_or("There is nothing to go on with.")?,
+        };
+        let j = &mut v[at];
+        j.pids.iter_mut().for_each(|p| p.1 = false);
+        println!("{}", if front { j.name.clone() } else { j.line() });
+        Ok::<_, String>((j.number, j.group, j.modes.take()))
+    });
+    let ((number, group, modes), Some(t)) = (found?, TERMINAL.get()) else { return Ok(1) };
+    let before = console_mode();
+    if front { put_in_front(t, group); if let Some(m) = modes { set_console(&m); } }
+    syscall(62, [-group as u64, 18, 0, 0, 0, 0]);
+    Ok(if front { wait(t, number, &before) } else { 0 })
+}
+/// Why the shell shouldn't end now. Asked again right after, it may.
+fn keeps() -> Option<String> {
+    look();
+    let name = JOBS.with_borrow(|v| v.iter().find(|j| j.stopped()).map(|j| j.name.clone()))?;
+    if ASKED.replace(2) == 1 { return None; }
+    Some(format!("{name} is stopped and would be closed. Type exit again to close it."))
 }
 
 #[derive(Default)]
@@ -171,7 +256,8 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
     }
     let n = cmds.len();
     let mut prev: Option<Stdio> = None;
-    let mut kids: Vec<Child> = Vec::new();
+    let mut kids: Vec<i32> = Vec::new();
+    let (terminal, before) = (TERMINAL.get(), console_mode());
     let mut code = 0;
     for (i, c) in cmds.iter().enumerate() {
         if c.args.is_empty() { return if n == 1 { Ok(0) } else { Err("There's an empty command in the middle of that line.".into()) }; }
@@ -193,25 +279,40 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
         }
         let Some(path) = find(&c.args[0]) else { code = 127; eprintln!("{}: there's no program or command with that name. Type help for a list.", name::shown(&c.args[0])); prev = Some(Stdio::null()); continue };
         let mut p = Command::new(&path);
-        std::os::unix::process::CommandExt::arg0(&mut p, os(&c.args[0]));
+        p.arg0(os(&c.args[0]));
         p.args(c.args[1..].iter().map(|a| os(a)));
         if let Some(s) = stdin { p.stdin(s); }
         if c.join { match &file { Some(f) => { p.stderr(f.try_clone().map_err(|e| e.to_string())?); } None => { p.stderr(io::stdout().lock().try_clone_fd()); } } }
         if let Some(f) = &c.errors { p.stderr(File::create(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?); }
         if let Some(f) = file { p.stdout(f); } else if i + 1 < n { p.stdout(Stdio::piped()); }
+        if let Some(t) = terminal {
+            // The first one's number is the group's. It goes in front before the program starts, which may look at once.
+            let first = kids.is_empty();
+            p.process_group(kids.first().copied().unwrap_or(0));
+            unsafe { p.pre_exec(move || { if first && !background { put_in_front(t, own_group()); } for n in [20, 22] { signal(n, 0); } Ok(()) }); }
+        }
         match p.spawn() {
-            Ok(mut k) => { prev = k.stdout.take().map(Stdio::from); kids.push(k); }
+            Ok(mut k) => { prev = k.stdout.take().map(Stdio::from); kids.push(k.id() as i32); }
             Err(e) => { code = 126; eprintln!("{}: {}", name::shown(&c.args[0]), explain(path.as_os_str().as_bytes()).unwrap_or_else(|| plain(&e))); prev = Some(Stdio::null()); }
         }
     }
     drop(prev);
+    let Some(&last) = kids.last() else { return Ok(if background { 0 } else { code }) };
+    let name = name::shown(&cmds.iter().map(|c| c.args.join(" ")).collect::<Vec<_>>().join(" | "));
+    let number = JOBS.with_borrow_mut(|v| {
+        let number = v.iter().map(|j| j.number).max().unwrap_or(0) + 1;
+        v.push(Job { number, group: kids[0], pids: kids.iter().map(|p| (*p, false)).collect(), name, last, code: 0, hurt: false, modes: None });
+        if background && terminal.is_some() { println!("{}", v[v.len() - 1].line()); }
+        number
+    });
     if background { return Ok(0); }
-    let count = kids.len();
-    for (i, mut k) in kids.into_iter().enumerate() {
-        use std::os::unix::process::ExitStatusExt;
-        loop { match k.wait() { Ok(s) => { if i + 1 == count && code == 0 { code = s.code().unwrap_or(128 + s.signal().unwrap_or(0)); } break; } Err(e) if e.kind() == io::ErrorKind::Interrupted => {} Err(_) => break } }
-    }
-    Ok(code)
+    let end = if let Some(t) = terminal { wait(t, number, &before) } else {
+        // No jobs, so a stop is nobody's business here.
+        let there = || JOBS.with_borrow(|v| v.iter().any(|j| j.number == number && !j.pids.is_empty()));
+        while there() && matches!(hear(0), -4 | 1..) {}
+        JOBS.with_borrow_mut(|v| v.iter().position(|j| j.number == number).map_or(0, |i| v.remove(i).code))
+    };
+    Ok(if code == 0 { end } else { code })
 }
 trait CloneFd { fn try_clone_fd(&self) -> Stdio; }
 impl CloneFd for io::StdoutLock<'_> { fn try_clone_fd(&self) -> Stdio { use std::os::fd::AsFd; self.as_fd().try_clone_to_owned().map(Stdio::from).unwrap_or_else(|_| Stdio::inherit()) } }
@@ -285,7 +386,7 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
 const DATA: &str = "This is a program or other data, not a list of commands.";
 
 fn main() {
-    unsafe { signal(2, ignore) };
+    unsafe { signal(2, ignore as *const () as usize) };
     let args: Vec<String> = env::args_os().map(|a| file(&a)).collect();
     let mut last = 0;
     if args.len() > 2 && args[1] == "-c" { run_line(&args[2], &mut last); std::process::exit(last); }
@@ -295,10 +396,21 @@ fn main() {
     }
     if console_mode().is_none() { for l in io::stdin().lock().split(b'\n').map_while(Result::ok) { if l.contains(&0) { eprintln!("{DATA} It stops here."); last = 126; break; } run_line(name::kept(&l).trim_end_matches('\r'), &mut last); } std::process::exit(last); }
     println!("\x1b[1mAXIOM\x1b[0m terminal. Type \x1b[36mhelp\x1b[0m for commands, or a program's name to run it.");
+    let t = syscall(2, [c"/dev/tty".as_ptr() as u64, 0o2000002, 0, 0, 0, 0]);
+    if t >= 0 {
+        // Started in the background it waits here until somebody brings it in front.
+        let mut front = 0i32;
+        syscall(16, [t as u64, 0x540F, &raw mut front as u64, 0, 0, 0]);
+        if front != own_group() { syscall(62, [0, 21, 0, 0, 0, 0]); }
+        unsafe { for n in [20, 22] { signal(n, 1); } }
+        TERMINAL.set(Some(t as u64));
+    }
     let mut history: Vec<String> = Vec::new();
     loop {
+        look().iter().for_each(|l| println!("{l}"));
+        ASKED.set(ASKED.get() / 2);
         let here = env::current_dir().unwrap_or_default().display().to_string();
-        let Some(l) = edit(&format!("\x1b[32m{here}\x1b[0m \x1b[{}m>\x1b[0m ", if last == 0 { "36" } else { "31" }), &format!("{here} > "), &history) else { break };
+        let Some(l) = edit(&format!("\x1b[32m{here}\x1b[0m \x1b[{}m>\x1b[0m ", if last == 0 { "36" } else { "31" }), &format!("{here} > "), &history) else { match keeps() { Some(why) => { println!("{why}"); continue } None => break } };
         if l.trim().is_empty() { continue; }
         if history.last() != Some(&l) { history.push(l.clone()); }
         run_line(&l, &mut last);

@@ -61,19 +61,38 @@ fn local_sockets_work_as_they_do_on_linux() {
     let t = inside("locals", "echo start\n/programs/locals\necho code $?\n", &[("/programs/locals", Path::new(axiom_host::LOCALS))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
-/// What `terms` prints of these parts, here and inside AXIOM.
-fn terminals(name: &str, parts: &str, known: &str) {
+/// What a program of AXIOM's own that prints facts says to these words, here and inside AXIOM.
+fn agrees(name: &str, program: &str, parts: &str, known: &str) {
     if !ready() { return; }
-    let here = Command::new(axiom_host::TERMS).args(parts.split(' ')).output().unwrap();
+    let here = Command::new(program).args(parts.split(' ')).output().unwrap();
     let here = String::from_utf8(here.stdout).unwrap();
     has(&here, &[known]);
-    let t = inside(name, &format!("echo start\n/programs/terms {parts}\necho code $?\n"), &[("/programs/terms", Path::new(axiom_host::TERMS))]);
+    let t = inside(name, &format!("echo start\n/programs/facts {parts}\necho code $?\n"), &[("/programs/facts", Path::new(program))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 #[test]
-fn one_program_is_the_terminal_of_another() { terminals("terms", "opening talking closing waiting filling typing", "the first end waited from before it was open: \"x\" error 5\n"); }
+fn one_program_is_the_terminal_of_another() { agrees("terms", axiom_host::TERMS, "opening talking closing waiting filling typing", "the first end waited from before it was open: \"x\" error 5\n"); }
 #[test]
-fn whose_terminal_it_is() { terminals("terms-whose", "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
+fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
+
+/// Stopping, going on, what a parent hears of it, and the time that was used.
+#[test]
+fn stopping_works_as_it_does_on_linux() { agrees("jobs", axiom_host::JOBS, "calls reports details used orphans", "its shell ended, stopped: 1 came Some(1), 18 came Some(1)\n"); }
+
+/// AXIOM's own shell at a terminal. `typed` waits until the screen is still before each of these.
+fn typed(name: &str, extra: &[(&str, &Path)], keys: &[&str]) -> String {
+    let line = keys.iter().map(|k| quoted(k)).collect::<Vec<_>>().join(" ");
+    inside(name, &format!("/programs/facts at /axiom/shell {line}\n"), &[&[("/programs/facts", Path::new(axiom_host::JOBS))], extra].concat())
+}
+/// A program that stops itself, as some editors do, used to freeze the shell for good.
+#[test]
+fn a_stopped_program_can_go_on_from_the_shell() {
+    if !ready() { return; }
+    let t = typed("shell-jobs", &[], &["cd /programs\\r", "fg\\r", "facts stops\\r", "jobs\\r", "echo still here\\r", "fg\\r", "jobs\\r", "facts idle &\\r", "facts stops | facts idle\\r", "^C", "fg 7\\r", "facts stops\\r", "bg\\r", "facts stops\\r", "jobs\\r", "exit\\r", "exit\\r"]);
+    let stopped = "facts stops is stopped. Type fg to go on with it, or bg to let it go on in the background.\n/programs > ";
+    has(&t, &["/programs > fg\nThere is nothing to go on with.\n", &format!("/programs > facts stops\nit stops\n\n{stopped}jobs\n[1] stopped  facts stops\n/programs > echo still here\nstill here\n/programs > fg\nfacts stops\nit goes on\n/programs > jobs\n/programs > facts idle &\n[1] running  facts idle\n"),
+        "/programs > fg 7\nThere is no job 7. Type jobs for a list.\n", "/programs > bg\n[3] running  facts stops\n", "[1] running  facts idle\n[2] stopped  facts stops | facts idle\n[4] stopped  facts stops\n/programs > exit\nfacts stops | facts idle is stopped and would be closed. Type exit again to close it.\n/programs > exit\n", "the shell: ended with 0\n"]);
+}
 
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
@@ -442,6 +461,43 @@ fn attack() {
     let mut status = 0i32;
     call!(61, p, &raw mut status, 0, 0);
     assert_eq!(status & 127, 11);
+    // Places for what is known about a child. The child is used up all the same.
+    let errno = || -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64);
+    let gone = || { let p = call!(57); if p == 0 { call!(231, 3); } p };
+    for at in [KERNEL, NOWHERE, u64::MAX - 8] {
+        for told in [0, 4] {
+            let p = gone();
+            let r = if told == 0 { call!(247, 1, p, at, 4, 0) } else { call!(247, 1, p, 0, 4, at) };
+            assert_eq!((r, errno()), (-1, -14));
+            assert_eq!((call!(61, p, 0, 0, 0), errno()), (-1, -10));
+        }
+        let p = gone();
+        assert_eq!((call!(61, p, 0, 0, at), errno()), (-1, -14));
+        assert!(call!(98, 0, at) < 0 && call!(98, -1i64, at) < 0 && call!(100, at) < 0);
+    }
+    assert_eq!((call!(247, 0, 0, 0, 0, 0), errno()), (-1, -22));
+    // A stopped program ends when it is told to, also through its thread.
+    for n in [62, 200] {
+        let p = call!(57);
+        if p == 0 { let me = call!(39); call!(62, me, 19); call!(231, 0); }
+        assert_eq!((call!(61, p, &raw mut status, 2, 0), status), (p, 0x137F));
+        assert_eq!((call!(n, p, 9), call!(61, p, &raw mut status, 0, 0), status), (0, p, 9));
+    }
+    // Eight programs that stop each other, themselves and their group and let it all go on, as fast as they can, in the middle of calls that wait.
+    let storm: Vec<i64> = (0..8u64).map(|i| {
+        let p = call!(57);
+        if p == 0 {
+            let (me, mut x) = (call!(39), i * 7919 + 1);
+            loop {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let (sig, short) = ([18, 19, 18, 20, 18, 21][(x >> 40) as usize % 6], [0u64, 50_000]);
+                match x >> 60 { 0 => call!(62, 0, 18), 1..=9 => call!(62, me + (x >> 50) as i64 % 8 - i as i64, sig), 10 => call!(35, short.as_ptr(), 0), 11 => call!(7, 0, 0, 1), 12 => call!(24), _ => call!(200, me, sig) };
+            }
+        }
+        p
+    }).collect();
+    for _ in 0..500 { for p in &storm { call!(62, *p, 18); } call!(35, [0u64, 1_000_000].as_ptr(), 0); while call!(61, -1i64, 0, 11, 0) > 0 {} }
+    for p in storm { call!(62, p, 9); assert_eq!((call!(61, p, &raw mut status, 0, 0), status), (p, 9)); }
     // Sessions and terminals: a file that is no terminal, one's own while there already is one, and groups that can't be.
     let terminal = || call!(2, c"/dev/tty".as_ptr(), 2);
     let own = terminal();
@@ -2054,7 +2110,7 @@ fn files_survive_power_off() {
     let data = save_disk("keep", 1024);
     let t = inside_with("keep1", "mkdir /home/a\necho one > /home/a/x\necho two > /home/a/y\necho old > /home/first\nmv /home/first /home/second\nln -s /home/a/x /home/link\necho mine > /home/welcome.txt\n\
         mkdir -p /home/s/box/in\necho 11 > /home/s/p\necho 22 > /home/s/q\necho 33 > /home/s/box/in/r\necho 44 > /home/s/t\nsync\n\
-        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/shell\necho lost > /tmp/lost\necho lost > /run/lost\nsync /home/a/x\necho synced $?\nbusybox touch -d @1000000000 /home/a/x\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
+        /programs/files swap /home/s/p /home/s/q\n/programs/files swap /home/s/t /home/s/box\nrm /programs/hello-dos.com\necho broken > /axiom/new\nmv /axiom/new /axiom/shell\necho lost > /tmp/lost\necho lost > /run/lost\nsync /home/a/x\necho synced $?\nbusybox touch -d @1000000000 /home/a/x\nchmod 700 /home/a\nchmod 751 /home/a/y\n", &[("/programs/files", Path::new(axiom_host::FILES))], Some(&data));
     has(&t, &["0 saves put back", "swapped: 0\nswapped: 0\n", "synced 0", "script finished with 0"]);
     let look = "busybox stat -c %Y /home/a/x\ncat /home/a/x /home/a/y /home/second /home/link /home/welcome.txt\nls -ld /home/a /home/a/y /home/link\nls /home /tmp /run /programs\ncat /home/s/p /home/s/q /home/s/t/in/r /home/s/box\n";
     let kept = |t: &str| {
@@ -3466,6 +3522,22 @@ fn a_job_that_takes_axiom_along_runs_once() {
     std::thread::sleep(Duration::from_secs(3));
     assert!(!d.log().contains(calls), "{}", d.log());
     drop(d);
+    let _ = fs::remove_file(data);
+}
+
+/// Nobody would ever let the watcher go on, and a stopped service hears nothing: either would keep AXIOM from turning off as it should.
+#[test]
+fn the_watcher_cannot_be_stopped() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("held", 4096);
+    let script = "busybox sh -c 'kill -STOP $(pidof serves); kill -STOP $(pidof services); kill -TSTP $(pidof services)'\nbusybox sleep 1\nservices > /home/out\nbusybox sh -c 'grep State /proc/[0-9]*/status' >> /home/out\npoweroff\n";
+    let mut d = desk_serving("held", &data, &[("/t/s".into(), script.into()), placed("one", "stays", "")]);
+    d.terminal(RUN_S);
+    d.off("turning off with a stopped service");
+    let t = inside_with("held2", "cat /home/out\necho one:\ncat /var/log/services/one.log\n", &[], Some(&data));
+    let (list, one) = t.split_once("one:\n").unwrap();
+    assert!(close(list).contains("\none on 20") && list.matches("T (stopped)").count() == 1, "{t}");
+    assert!(one.contains("ended by signal 15") && !one.contains("signal 9"), "{t}");
     let _ = fs::remove_file(data);
 }
 

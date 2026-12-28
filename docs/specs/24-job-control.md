@@ -50,7 +50,7 @@ program can't act on anything, so whoever sends 18 or 9 must clear `stopped`.
 **A stop doesn't end a call that waits.** `task::rest` acts on it in the middle: it stops, gives its turns away, and
 then goes on waiting with its old deadline. So `sleep 100`, Control+Z and `fg` still sleeps 100 seconds. That is done only when no other signal
 is to be acted on; otherwise the call answers 4 as before and `sys::leave` acts on all of them. Asked of Linux 7.0 on 2026-12-28: `nanosleep`,
-`poll`, futexes, `pause` and reads go on; 232, 281 and 128 answer 4 after a stop, so they do here. Raw `ppoll` and `select` go on there with the
+`poll`, futexes, `pause` and reads go on; 232 and 281 answer 4 after a stop, so they do here. Raw `ppoll` and `select` go on there with the
 time that was left; here they keep their deadline.
 
 **One function sends every signal:** for 62, 200, 234 and the kernel. It clears `stopped` for 9 and 18 and takes opposite signals away from the
@@ -78,7 +78,7 @@ program and from each of its threads. It tells the parent of a continue, so it l
 
 | Signal | Default action |
 |---|---|
-| 19 | Stops. Can't be caught, blocked or ignored, and isn't given to `signalfd` or 128; the same goes for 9 |
+| 19 | Stops. Can't be caught, blocked or ignored, and isn't given to `signalfd`; the same goes for 9 |
 | 20, 21, 22 | Stop, if not caught or ignored. Forgotten in `deliverable`, and interrupt nothing, when the group is orphaned: no living member has a living parent in another group of the same session |
 | 18 | Continues, even when blocked or ignored; then the handler runs, if there is one |
 
@@ -92,8 +92,8 @@ stopped member, all of it gets 1, then 18. Otherwise what was stopped would stay
 
 **`vfork`:** 19 doesn't stop the parent while it waits for the child. 9 ends it at once, also while the child is stopped.
 
-**The watcher over services** isn't stopped by 19 to 22: nobody would continue it. Whoever sends 15 to end a service, the watcher or the
-kernel, sends 18 after it.
+**The watcher over services** isn't stopped by 19 to 22: nobody would continue it. When it sends 15 to end a service, 18
+follows: a stopped one would hear nothing.
 
 ### `wait4` (61)
 
@@ -146,8 +146,12 @@ group that nobody in the caller's session is in (except a program's own number);
 Only for lines typed at a terminal. Scripts, `-c` and lines from a pipe work as before, in the shell's own group.
 
 Each line's programs get a group of their own, set by the shell and by the child before it starts the program, and are put in front. The shell waits
-with option 2 and takes the front back. It ignores 20, 21 and 22; what it starts gets the default back. A program that ended by a signal or
+with option 2 and takes the front back. It ignores 20 and 22; what it starts gets the default back. 21 stays as it is, so that a shell started with `&` waits
+until it is brought in front. A program that ended by a signal or
 stopped may have left the terminal in a strange state, so the shell puts back the modes it had.
+
+A line with `&` says `[1] running  NAME`, and one that stopped behind is named before the next line is typed. `NAME` is what was typed, without
+`<` and `>`.
 
 `jobs` lists what is stopped or behind. `fg` and `bg` take a number or, without one, the last. Words:
 

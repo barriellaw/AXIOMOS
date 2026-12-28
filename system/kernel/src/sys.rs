@@ -83,7 +83,7 @@ pub fn leave(f: &mut Frame) {
         t.pending.set(t.pending.get() & !bit);
         t.proc.pending.set(t.proc.pending.get() & !bit);
         let a = t.proc.actions.borrow()[sig as usize];
-        if a.handler <= 1 { if sig != 19 { task::exit_all(sig as i32); } continue; }
+        if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig as i32) } else { task::exit_all(sig as i32) } continue; }
         if deliver(f, sig as u64, a).is_err() { task::exit_all(11); continue; }
         return;
     }
@@ -479,6 +479,7 @@ fn epoll_wait(ep: u64, a: u64, max: u64, until: Option<u64>) -> Res {
     let max = max as u32 as u64;
     if max == 0 || max > i32::MAX as u64 / 12 { return Err(22); }
     if a.checked_add(max * 12).is_none_or(|e| e > mem::USER_TOP) { return Err(14); }
+    let stops = cur().proc.stops.get();
     loop {
         let hits = e.look(max as usize);
         if !hits.is_empty() {
@@ -486,6 +487,8 @@ fn epoll_wait(ep: u64, a: u64, max: u64, until: Option<u64>) -> Res {
             e.took(&hits);
             return Ok(hits.len() as u64);
         }
+        // Unlike other calls that wait, this one ends when the program was stopped, as on Linux.
+        if cur().proc.stops.get() != stops { return Err(4); }
         if until.is_some_and(|u| arch::now_ns() >= u) { return Ok(0); }
         task::block()?;
     }
@@ -659,25 +662,64 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     drop(n);
     if flags & 0x4000 != 0 {
         proc.parent_waits.set(true);
-        while proc.parent_waits.get() && t.killed.get().is_none() { task::yield_now(true); }
+        while proc.parent_waits.get() && !t.dying() { task::yield_now(true); }
     }
     Ok(tid as u64)
 }
-fn wait4(pid: i32, status: u64, opts: u64) -> Res {
-    let me = cur().proc.pid;
+/// A child with something to tell, and what: its status as `wait4` gives it. `pid` is -1 for any child, -group, or one child's number. In
+/// `opts`, 1 doesn't wait, 2, 4 and 8 ask for stops, ends and going on, and 0x0100_0000 leaves it to be told again.
+fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
+    let me = &cur().proc;
     loop {
-        let kids: Vec<_> = task::procs().into_iter().filter(|p| p.ppid.get() == me && match pid { -1 => true, 0 => p.pgid.get() == cur().proc.pgid.get(), n if n > 0 => p.pid == n, n => p.pgid.get() == -n }).collect();
-        if kids.is_empty() { return Err(10); }
-        if let Some(p) = kids.iter().find(|p| p.exited.get().is_some()) {
-            if status != 0 { put(status, p.exited.get().unwrap())?; }
-            task::reap(p.pid);
-            return Ok(p.pid as u64);
+        let kids: Vec<_> = task::procs().into_iter().filter(|p| p.ppid.get() == me.pid && match pid { -1 => true, 0 => p.pgid.get() == me.pgid.get(), n if n > 0 => p.pid == n, n => p.pgid.get() == -n }).collect();
+        let (mut some, keep) = (false, opts & 0x0100_0000 != 0);
+        for p in kids {
+            if let Some(s) = p.exited.get() {
+                if opts & 4 == 0 { continue; }
+                if !keep {
+                    let ((t, m), (time, most)) = (me.kids.get(), p.whole());
+                    me.kids.set((t + time, m.max(most)));
+                    task::reap(p.pid);
+                }
+                return Ok(Some((p, s)));
+            }
+            some = true;
+            let r = p.report.get();
+            if r != 0 && opts & (if r == task::GOES_ON { 8 } else { 2 }) != 0 {
+                if !keep { p.report.set(0); }
+                return Ok(Some((p, r)));
+            }
         }
-        drop(kids);
-        if opts & 1 != 0 { return Ok(0); }
+        if !some { return Err(10); }
+        if opts & 1 != 0 { return Ok(None); }
         task::block()?;
     }
 }
+fn wait4(pid: i32, status: u64, opts: u64, used: u64) -> Res {
+    if opts as u32 & !0xE000_000B != 0 { return Err(22); }
+    if pid == i32::MIN { return Err(3); }
+    let Some((p, s)) = child(pid, opts & 11 | 4)? else { return Ok(0) };
+    if status != 0 { put(status, s)?; }
+    if used != 0 { put(used, usage(p.whole()))?; }
+    Ok(p.pid as u64)
+}
+fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
+    let which = || match kind as u32 { _ if opts as u32 & !0xE100_000F != 0 || opts & 14 == 0 => Err(22), 0 => Ok(-1), 1 if id > 0 => Ok(id), 2 if id == 0 => Ok(0), 2 if id > 1 => Ok(-id), _ => Err(22) };
+    let r = which().and_then(|pid| child(pid, opts));
+    if let Ok(Some((p, _))) = &r && used != 0 { put(used, usage(p.whole()))?; }
+    if info != 0 {
+        let [sig, how, pid, status] = match &r {
+            Ok(Some((p, task::GOES_ON))) => [17, 6, p.pid, 18],
+            Ok(Some((p, s))) => { let (how, n) = match (s & 127, s >> 8 & 255) { (0, n) => (1, n), (127, n) => (5, n), (n, _) => (2, n) }; [17, how, p.pid, n] }
+            _ => [0; 4],
+        };
+        put(info, [sig, 0, how])?;
+        put(info.wrapping_add(16), [pid, 0, status])?;
+    }
+    r.map(|_| 0)
+}
+/// Time and memory as programs get told. Time in the kernel isn't measured apart.
+fn usage((ns, most): (u64, u64)) -> [u64; 18] { let mut r = [0; 18]; (r[0], r[1], r[4]) = (ns / 1_000_000_000, ns / 1000 % 1_000_000, most >> 10); r }
 fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
     let list = |mut a: u64| -> Result<Vec<Vec<u8>>, i32> {
         let mut v = Vec::new();
@@ -761,7 +803,7 @@ fn sleep_until(until: u64, rem: u64) -> Res {
     }
     Ok(0)
 }
-fn clock(id: u64) -> u64 { match id { 0 | 5 => fs::unix_ns(), 2 | 3 => cur().proc.cpu_ns.get(), _ => arch::now_ns() } }
+fn clock(id: u64) -> u64 { match id { 0 | 5 => fs::unix_ns(), 2 => cur().proc.used(), 3 => cur().used(), _ => arch::now_ns() } }
 fn split_ns(n: u64) -> [u64; 2] { [n / 1_000_000_000, n % 1_000_000_000] }
 
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
@@ -948,7 +990,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         322 => do_exec(&at(a[0], a[1])?, a[2], a[3], f)?,
         60 => { t.killed.set(Some((a[0] as i32 & 0xFF) << 8)); 0 }
         231 => { task::exit_all((a[0] as i32 & 0xFF) << 8); 0 }
-        61 => wait4(a[0] as i32, a[1], a[2])?,
+        61 => wait4(a[0] as i32, a[1], a[2], a[3])?,
+        247 => waitid(a[0], a[1] as i32, a[2], a[3], a[4])?,
         62 => {
             let (id, sig) = (a[0] as i32, a[1] as i32);
             if !(0..=64).contains(&sig) { return Err(22); }
@@ -1072,13 +1115,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if out != 0 { put(out, match which { 3 => [8 << 20, u64::MAX], 7 => [1024, 1024], _ => [u64::MAX, u64::MAX] })?; }
             0
         }
-        98 => { let c = p.cpu_ns.get() / 1000; let mut r = [0u64; 18]; (r[0], r[1]) = (c / 1_000_000, c % 1_000_000); put(a[1], r)?; 0 }
+        98 => { put(a[1], usage(match a[0] as i32 { 0 => (p.used(), p.most()), 1 => (t.used(), p.most()), -1 => p.kids.get(), _ => return Err(22) }))?; 0 }
         99 => {
             let (free, total) = mem::usage();
             put(a[0], [arch::now_ns() / 1_000_000_000, 0, 0, 0, total, free, 0, 0, 0, 0, task::procs().len() as u64, 0, 0, 1])?;
             0
         }
-        100 => { let c = p.cpu_ns.get() / 10_000_000; if a[0] != 0 { put(a[0], [c, 0, 0, 0])?; } arch::now_ns() / 10_000_000 }
+        100 => { if a[0] != 0 { put(a[0], [p.used() / 10_000_000, 0, p.kids.get().0 / 10_000_000, 0])?; } arch::now_ns() / 10_000_000 }
         102 | 104 | 107 | 108 => 0,
         109 => { let q = if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }; q.pgid.set(if a[1] == 0 { q.pid } else { a[1] as i32 }); 0 }
         111 => p.pgid.get() as u64,

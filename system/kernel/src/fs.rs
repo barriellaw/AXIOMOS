@@ -393,10 +393,10 @@ fn refresh_proc() {
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
             ("cmdline".into(), Node::new(Kind::File(Data::Own(pr.cmdline.borrow().clone())), 0o444)),
             ("comm".into(), file(format!("{}\n", pr.name()))),
-            ("stat".into(), file(format!("{} ({}) {} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
-                pr.pid, pr.name(), if pr.exited.get().is_some() { 'Z' } else { 'S' }, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.cpu_ns.get() / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096))),
-            ("status".into(), file(format!("Name:\t{}\nState:\tS (sleeping)\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
-                pr.name(), pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()))),
+            ("stat".into(), file(format!("{} ({}) {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
+                pr.pid, pr.name(), pr.state().0, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.used() / 10_000_000, pr.kids.get().0 / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096))),
+            ("status".into(), file(format!("Name:\t{}\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
+                pr.name(), pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()))),
             ("maps".into(), file(pr.maps())),
             ("fd".into(), {
                 let fd = Node::dir();

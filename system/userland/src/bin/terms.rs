@@ -162,13 +162,14 @@ fn filling() {
     get(m);
     get(s);
     let fill = |fd| { let mut n = 0; loop { let r = put(fd, [b'x'; 1000]); if r < 0 { return (n > 2000, r); } n += r; } };
+    (wait(em, 0), wait(es, 0));
     println!("printed until full: {:?}, ready {}", fill(s), ready(s));
-    wait(es, 0);
+    // Nobody asked while it was full, so only a count of what was taken can tell.
     while !get(m).starts_with("error") {}
     println!("room again: {}, ready {}", wait(es, 100), ready(s));
     modes(s, LINES | ECHO);
+    (wait(em, 0), wait(es, 0));
     println!("typed until full: {:?}, ready {}", fill(m), ready(m));
-    wait(em, 0);
     while !get(s).starts_with("error") {}
     rest();
     while !get(s).starts_with("error") {}

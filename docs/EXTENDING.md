@@ -113,6 +113,17 @@ different behaviour would collide; none do so far.
 To add someone else's program for a session, copy it into `programs/` and run again. Its
 shared libraries come along; its other support files do not.
 
+## A service
+
+A program that runs without a window, from the start on. `docs/specs/63-services.md` has every line its file may have.
+
+1. The program stays in the foreground, prints what it has to say, and ends when it gets signal 15. With `socket` its socket is file 3; with
+   `ready = "says-so"` it writes `ready` and a new line to file 4.
+2. One of AXIOM's own: put `<name>.service` in `system/services/`. `build.rs` places it in `/axiom/services.d`. `if-off` is needed and says what a
+   person misses without it. For your own computer: put it in `/etc/axiom/services` and type `services again <name>`.
+3. `services check FILE` says what is wrong with a file, `services log <name>` what the program said.
+4. The mouse tests start AXIOM's own services too. In a test with a script, start the watcher yourself: `/axiom/services watch FILE... &`.
+
 ## A message for a file AXIOM can't run
 
 1. `identify` in `system/kernel/src/exec.rs`: return `no(family, label, why)`. `label` is the

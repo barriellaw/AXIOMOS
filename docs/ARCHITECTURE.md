@@ -40,11 +40,11 @@ windows on the desktop.
    `lazy::init`, `fs::init`, `ps2::init`, `dev::network`, `desktop::letter` (the welcome text),
    `save::init`, and then `/var/log/last-start.txt`, if anything was kept.
 4. Then one of two modes:
-   - **Desktop**: `desktop::welcome()` opens the Programs window.
+   - **Desktop**: `start_services` starts `/axiom/services watch`, and `desktop::welcome()` opens the Programs window.
    - **Script**: when QEMU passes a `fw_cfg` entry named `opt/axiom/script`, the kernel saves
      it as `/tmp/script`, runs `/axiom/shell /tmp/script` on the serial line, prints
      `script finished with N` and powers off. The tests use this.
-5. The main loop repeats `desktop::tick()`, `save::tick()`, `task::run_all()`, and `arch::idle()` when
+5. The main loop repeats `desktop::tick()`, `services()` (looks after the watcher), `save::tick()`, `task::run_all()`, and `arch::idle()` when
    nothing was busy.
 
 **After a crash** `panic` notes it in the kept memory, logs the reason, shows it for 30 seconds or until a key, and restarts the
@@ -56,7 +56,7 @@ A start counts as failed until the desktop has been up for a minute. The loader 
 ones that never reach the kernel, and offers a safe start after three.
 
 **A safe start** is a bit in `BootInfo.flags`, which `safe()` in `main.rs` reads. The loader then leaves the screen's mode alone, and the kernel never
-touches the network card. A driver that the desktop doesn't need, or a program that starts by itself, asks `safe()` and stays off.
+touches the network card. The watcher gets `--own` and starts only AXIOM's own services. A driver that the desktop doesn't need, or a program that starts by itself, asks `safe()` and stays off.
 
 `BootInfo` (`system/bootinfo.rs`) is the whole contract between loader and kernel. Both
 compile the same source file through `#[path]`. Change it in one place and both follow.
@@ -266,7 +266,23 @@ writes the processor's registers whole. `clock.rs` measures the processor's coun
 and, where the processor makes no promise, compares it again every second (`clock::check`, from the main loop). `now_ns`
 never goes back: `arch::set_rate` takes a new rate and starting point together.
 
+## Services
+
+`/axiom/services watch` (`system/userland/src/bin/services/`) starts what the files in `/axiom/services.d` and `/etc/axiom/services` name.
+`read.rs` reads them, `watch.rs` decides what to do when, and `main.rs` does it: it alone makes system calls. It makes every socket before it
+starts anything, keeps logs in `/var/log/services`, and listens on `/run/axiom/services` for the command `services`. Without a service it writes nothing.
+`docs/specs/63-services.md` has the rules.
+
+The kernel starts it and marks it (`Proc::service`); whatever it starts inherits the mark, and nothing can take it off. When the watcher ends, the
+kernel sends signal 9 to everything marked, waits until that is gone, and only then starts it again, so there are never two copies of a service. After six ends
+or failed starts in a minute it gives up, and AXIOM goes on without services. With a script there is no watcher.
+
 ## Turning off and restarting
+
+The desktop and call `0xA006` go through `leave` in `main.rs`, never straight to `power`. It asks the watcher to end, which gives services 10 seconds, and
+waits 15 at most. Meanwhile the desktop takes no new keys or clicks, and after a second a window says what it waits for. If the desktop asked, and
+what services wrote last can't be saved, AXIOM stays on and starts the watcher again. The end of a script and a crash go to `power` at once.
+
 
 The loader hands the kernel the address of the firmware's ACPI tables (`BootInfo.acpi`). `acpi.rs` reads them at the
 start and `main::power` keeps only the ports. Off: the sleep registers, then the firmware. Restart: the reset
@@ -286,7 +302,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA003` | `WIN_CLOSE` | Closes a window |
 | `0xA004` | `WIN_TITLE` | Sets a window's title |
 | `0xA005` | `EXPLAIN` | Why AXIOM can't run a file, or nothing |
-| `0xA006` | `POWER` | Turns AXIOM off, or restarts it |
+| `0xA006` | `POWER` | Turns AXIOM off, or restarts it, once its services have ended |
 | `0xA007` | `MESSAGE` | Shows a message box on the desktop |
 | `0xA008` | `SCREEN` | Screen size |
 | `0xA009` | `WIN_SIZE` | Resizes a window |

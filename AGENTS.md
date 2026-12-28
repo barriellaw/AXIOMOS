@@ -32,15 +32,16 @@ Deeper reference, read when the task needs it:
 | `system/list.rs` | `/axiom/files`, the start-up disk's list of its files. Compiled into the workshop, the loader and the kernel |
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
-| `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services/read.rs` uses it |
+| `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services` uses it |
+| `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
-| `system/userland/src/bin/services/` | Services and timed jobs (63). So far only `read.rs`, without system calls: the files, their order, when a job is due. It has no `main.rs` yet, so nothing is built from it |
+| `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and two files without system calls, `read` (the files, their order, when a job is due) and `watch` (what to do when) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
@@ -56,7 +57,7 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
-| `tests/services.rs` | Service files, their order, time zones and when a job is due, without QEMU |
+| `tests/services.rs` | Service files, their order, what the watcher does when, time zones and when a job is due, without QEMU |
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
@@ -102,7 +103,7 @@ cargo test --test docs            # only that docs/ agrees with itself (no QEMU 
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
 cargo test --test squeeze         # only reading packages (no QEMU needed)
-cargo test --test services        # only service files, time zones and when a job is due (no QEMU needed)
+cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cd site && bun run test           # only the website
@@ -145,6 +146,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - What `log!` says outlives a restart and ends up in a file that every program can read. A line with a file's or a program's name, an
   address on a network or a person's words uses `log_passing!`. A panic's text is kept too: never put such a thing in one.
 - Nothing `panic` calls may ask for memory. Nothing may be logged between `arch::wbinvd` and the reset after it.
+- Turning off and restarting go through `leave` in `main.rs`, never straight to `power`: services write until they are told to end.
 - What the desktop can do without asks `safe()` in `main.rs` and stays off in a safe start: a new driver, a program that starts by itself.
 - `system/kept.rs` imports nothing. Whatever is newly believed from that memory needs a lie about it in `tests/kept.rs`; a new layout needs a new `MARK`.
 - A socket may hold open files, sockets included. Whatever puts files in a queue asks `Sock::may_take`, and
@@ -170,6 +172,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
+- In `services`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file, a service or
+  a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
+  Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.
+- With no service files the watcher writes nothing, not even a folder: every start of the desktop has one, and save disks can be tiny.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list. Letting go of a folder is safe
   anywhere, because `Drop` for `fs::Node` does that.
 - The layout in `save/format.rs` is on people's disks. Raise its version before changing it.
@@ -247,10 +253,10 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2026-12-27
+## State on 2026-12-28
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services`.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

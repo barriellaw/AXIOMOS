@@ -1,7 +1,8 @@
 # 63. Services and timed jobs
 
 **Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `5c941f7`): reading the files,
-their order, and when a job is due. Nothing starts by itself yet; stages 2 to 5 aren't built.
+their order, and when a job is due. Stage 2 built 2026-12-28 (`989332f`, `a162138`, `dcda418`, `937dea1`, `ad08a4e`, `d975d62`, `d628e51`): the watcher, the
+command, and turning off. Stages 3 to 5 aren't built. What stage 3 finds is under "Notes for stage 3".
 **Needs first:** nothing; 24, stage 3 (limits) for stage 3; 43, 44, 50 and 51 for stage 4.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.
 
@@ -310,8 +311,22 @@ each. Those with `stays-on` show that sentence instead of a switch.
   safe start.
 - `dbus_runs_as_a_service`: this computer's `dbus-daemon`, unchanged.
 - `trouble_is_explained_and_stays_contained`: a file with a misspelt line shows the message above.
-- `attack`: a million bytes without a new line to `/run/axiom/services`; 100 clients that stay and say nothing; one that never
-  reads; a service name of `../../etc/passwd`; from stage 4, an ordinary person stopping `keys`.
+- Also in `services_start_and_come_back`, because `attack` uses up all memory and would hide which one did harm: a million bytes without a new
+  line to `/run/axiom/services`; 100 clients that stay and say nothing; one that never reads; a service name of `../../etc/passwd`.
+- `attack`, from stage 4: an ordinary person stopping `keys`.
+
+## Notes for stage 3
+
+- `Watch::new` and `read_again` take out services with `every` or a time in `at` (`Service::timed`). That one line is what refuses them.
+  `what_is_remembered` in `tests/services.rs` shows the last three columns of `/var/lib/axiom/services`, which are already written and read back.
+- `read::next` answers when a job is due, and `read::settled` puts right what a wrong clock left; `Watch::next` is the moment `poll` waits for, so a job's time belongs in there.
+- `MOST`, 256 services in all, counts files. A person's folder has to share that number, not get its own.
+- The jobs, `missed` and `services add` need nothing from 24; only the limits do.
+- `prlimit` has to be called in `child` in `main.rs`, between `fork` and `execve`, where nothing may ask for memory.
+- Small things left from the review of stage 2: after only the watcher restarted, the socket of a service with `at = "start"` is open and nobody
+  answers; log lines dropped for lack of space leave no trace; a safe start doesn't say which services it left out; `services check` follows a
+  link that the watcher refuses.
+- A service, or anything it starts, that calls `setsid` or `setpgid` leaves its group, and `stop` doesn't reach it. `timeout` in a service's script does. Only what 24 brings, groups that can't be left, closes that.
 
 ## Open questions
 

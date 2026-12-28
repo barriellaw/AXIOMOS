@@ -1,12 +1,12 @@
 # Status
 
-Last checked 2026-12-27. Update this file when something new runs or stops running. Every
+Last checked 2026-12-28. Update this file when something new runs or stops running. Every
 "ran" line names a program that actually ran inside AXIOM.
 
-## Verified on 2026-12-27
+## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 276 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
-hand), on a host with KVM. GitHub's runner passed the 248 there were before stage 3c of spec 37 on 2026-12-27 (`4473840`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 300 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
+hand), on a host with KVM. GitHub's runner passed the 276 there were before stage 2 of spec 63 on 2026-12-28 (`173beab`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -236,14 +236,26 @@ hand), on a host with KVM. GitHub's runner passed the 248 there were before stag
 - AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
   and keeps files on a save disk. Never tried: a real computer, another virtual computer.
 
+**Services** (stage 2 of spec 63)
+
+- This computer's `dbus-daemon` 1.14.10, unchanged, from a file of four lines: AXIOM holds its socket, `dbus-send` asks and gets its
+  answer, and again after `services again bus`. It says that `inotify` is missing and goes on.
+- With programs made for the tests: tries after 1, 2, 4, 8 and 16 seconds and then giving up, sockets, logs, every command of `services`, and turning
+  off, which waits up to 15 seconds. The watcher, killed from Terminal, is back within 2 seconds with one copy of each service.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
 packages, Windows scripts.
 
 ## Known gaps
 
-- **Nothing starts by itself yet.** AXIOM can read a service file, say what is wrong with it, and work out when a job is due in any time zone
-  (stage 1 of spec 63), but only `tests/services.rs` uses that. No program inside AXIOM does until stage 2.
+- **Services: what is missing.** Nothing runs at a time yet: a file with `every` or a clock time is refused, and says so. `memory` and `files` in a
+  file aren't held to. Every service is the administrator. AXIOM has none of its own, so the list is empty until somebody puts a file in
+  `/etc/axiom/services`. Stages 3 and 4 of spec 63.
+- A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
+  (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave (24).
+- What services print is written down after 30 seconds at most, or 64 KB, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
+- No `inotify`, so a program that waits for changes in a folder doesn't hear of them. Spec 02, stage 4.
 - The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware
   may. Check before spec 37's stage 4.
 - On a busy computer the tests that wait for a window (and `nobody_waits_long_for_another`) can time out. Seen on 2026-12-27 with a load
@@ -355,7 +367,7 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) the file reader and the times are built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but jobs at a time, limits and users of their own is built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None has passed.
 

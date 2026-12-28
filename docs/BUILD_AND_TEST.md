@@ -13,7 +13,7 @@
   the basics.
 - Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq`, `rg`, `gh` and `timeout` in
   `/usr/bin`, used by another.
-- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows.
+- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
 
 No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 
@@ -219,9 +219,10 @@ error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever change
 
 ### `tests/services.rs`
 
-Compiles `system/zone.rs` and the service file reader directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
+Compiles `system/zone.rs`, the service file reader and `watch.rs`, which decides what the watcher does, directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
 message word for word; 100,000 spoiled files; 20,000 random orders; when a job is due, against a walk that tries every minute over two years in eight
-zones. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
+zones. The watcher's rules run against a made-up clock: tries, `ready`, `after`, stopping, requests, what is remembered, logs, and 100,000 random orders of
+events without ever two copies of one service. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
 
 ### `tests/xserver.rs`
 
@@ -282,6 +283,18 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_new_copy_of_the_saves_drops_nothing` | Writing the save disk anew never loses what only the old copy had |
 | `a_strange_disk_is_left_alone` | A disk that isn't AXIOM's is unchanged |
 | `turning_off_waits_when_something_cannot_be_saved` | Turning off with a full save disk: AXIOM stays on to say so, and turns off the second time |
+| `services_start_and_come_back` | A script with fourteen services: tries and giving up, `ready`, `after`, a socket asked before its service is there, a child left behind, no terminal, signals at their defaults, logs and their modes, every command, and clients that flood, stay or never read |
+| `a_socket_changes_hands` | Two services and one path: the later one gets it once the first has let go, and keeps it. A name somebody deleted is made again |
+| `a_pipe_doesnt_stop_the_watcher` | Named pipes in the place of the watcher's own files: it goes on and answers |
+| `logs_leave_room_for_files` | A service that never stops printing, on a small save disk: a file written afterwards is saved |
+| `without_services_nothing_is_written` | The watcher without a service leaves nothing in `/var` |
+| `the_watcher_comes_back` | Killed from Terminal, it is there again with one copy of each service, and what a person started goes on. One with `at = "start"` ran once |
+| `turning_off_waits_for_services` | A service that ignores signal 15 gets its 10 seconds, a window says so, and what is typed meanwhile does nothing |
+| `axiom_works_without_services` | A watcher that ends at once is given up, one that can't be started is tried again, and one that never ends holds AXIOM up for 15 seconds, no longer |
+| `one_given_up_is_told` | A window says which of AXIOM's own services stopped, and what is missing without it |
+| `a_safe_start_has_only_axioms_own_services` | With Shift held, a service from `/etc/axiom/services` doesn't start |
+| `the_last_save_is_not_lost_in_silence` | A service writes more on its way out than the save disk holds: AXIOM stays on, says so, and can be used |
+| `dbus_runs_as_a_service` | This computer's `dbus-daemon`, unchanged, answers `dbus-send` through a socket AXIOM holds |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 | `what_is_typed_while_a_disk_is_slow_arrives` | QEMU lets the save disk write only 100 KB a second. A line typed while a large file is being saved arrives whole, although the mouse moves all the time |
 | `an_ordinary_mouse_takes_no_key_away` | The same with a mouse that shares the keyboard's line, not QEMU's own pointer. The pointer stays where it belongs |

@@ -138,7 +138,7 @@ pub fn init() {
     let (end, mac) = (arch::now_ns() + PATIENCE, card.mac);
     NET.get().card = Some(card);
     let mut id = [0; 4];
-    fs::random(&mut id);
+    crate::random::fill(&mut id);
     let id = u32::from_ne_bytes(id);
     let ask = |offered: Option<(Addr, Addr)>, kind: u8| {
         let f = wire::udp(&Ip { from: NOBODY, to: ALL }, 68, 67, &wire::dhcp(mac, id, offered));

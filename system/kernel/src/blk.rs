@@ -87,6 +87,7 @@ impl Disk {
             ps2::listen();
             core::hint::spin_loop();
         }
+        crate::random::moment();
         if unsafe { head.add(16).read_volatile() } == 0 { Ok(()) } else { Err(5) }
     }
 }

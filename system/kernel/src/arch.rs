@@ -222,6 +222,7 @@ extern "C" fn trap(f: &mut Frame) {
     let user = f.cs & 3 == 3;
     if f.vec == 32 {
         lapic(0xB0, 0);
+        crate::random::moment();
         crate::ps2::poll();
         if user && task::slice_over() { task::yield_now(false); }
         if user { task::cur().space().borrow().show_time(); }

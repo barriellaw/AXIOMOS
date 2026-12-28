@@ -1109,7 +1109,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             s.set(which);
             a[0]
         }
-        318 => { let l = a[1].min(1 << 20) as usize; fs::random(user_mut(a[0], l)?); l as u64 }
+        318 => { let l = a[1].min(1 << 20) as usize; crate::random::fill(user_mut(a[0], l)?); l as u64 }
         319 => add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), "memfd".into(), 0, 2), a[1] & 1 != 0, 0)?,
         324 => { decline(p, n); return Err(38) }
         41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }

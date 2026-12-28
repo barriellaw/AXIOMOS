@@ -27,6 +27,7 @@ mod net;
 mod notes;
 mod pci;
 mod ps2;
+mod random;
 mod save;
 mod sys;
 mod task;
@@ -90,6 +91,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     clock::init(clocks, b.tsc_hz * percent("opt/axiom/tsc").unwrap_or(100) / 100, percent("opt/axiom/drift"));
     desktop::init(screen, b.width as i32, b.height as i32, b.stride as usize, b.bgr != 0);
     dev::disks();
+    random::init(b.epoch, setting("opt/axiom/moments").and_then(|s| core::str::from_utf8(&s).ok()?.trim().parse().ok()));
     let bytes = |p: u64, n: u64| if n == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(mem::p2v(p), n as usize) } };
     let mut count = 0;
     let started = if b.list_len != 0 {
@@ -104,6 +106,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     dev::network();
     desktop::letter();
     save::init();
+    random::keep();
     fs::name_computer();
     let before = tty::last_start();
     let mut written = false;
@@ -132,6 +135,11 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         }
     }
     if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
+    if setting("opt/axiom/knowntest").is_some() {
+        *SCRIPTED.get() = true;
+        for (part, check) in crypto::known::ALL { match check() { Ok(()) => log!("[axiom] known {part}: right"), Err(what) => log!("[axiom] known {part}: wrong: {what}") } }
+        power(false);
+    }
     let mut script = None;
     if let Some(s) = setting("opt/axiom/script") {
         *SCRIPTED.get() = true;
@@ -152,6 +160,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         services();
         if *ASKED.get() == Some(Crash::Later) { crash_on_purpose(); }
         save::tick();
+        random::tick();
         // Not before the first round, whose windows would cover it, and what `save` has to say.
         if core::mem::take(&mut unexpected) {
             let place = if written { " What it said last is in /var/log/last-start.txt." } else { "" };

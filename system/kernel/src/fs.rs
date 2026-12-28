@@ -2,7 +2,7 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, random, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
@@ -462,29 +462,14 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
 }
 const PIPE_MAX: usize = 65536;
 
-static SEED: Global<u64> = Global::new(0x9E37_79B9_7F4A_7C15);
 /// Programs tell computers apart by this number. It's made up on the first start, never on the disk AXIOM comes on, which many may
 /// have. Call it once kept files are back: then it is kept too.
 pub fn name_computer() {
     if lookup("/etc/machine-id").is_ok() { return; }
     let mut b = [0; 16];
-    random(&mut b);
+    random::fill(&mut b);
     put("/etc/machine-id", (b.iter().map(|b| alloc::format!("{b:02x}")).collect::<String>() + "\n").into_bytes());
 }
-/// Uses the processor's random generator when it has one, stirred with the clock.
-pub fn random(out: &mut [u8]) {
-    let hw = core::arch::x86_64::__cpuid(1).ecx & 1 << 30 != 0;
-    for c in out.chunks_mut(8) {
-        let mut r = 0u64;
-        if hw { unsafe { core::arch::asm!("rdrand {}", out(reg) r) } }
-        let s = SEED.get();
-        *s = (*s ^ arch::rdtsc()).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        *s ^= *s >> 29;
-        let v = (r ^ *s).to_le_bytes();
-        c.copy_from_slice(&v[..c.len()]);
-    }
-}
-
 impl Open {
     pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef { Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
     /// This open file as the holder of locks. Every copy of its number is the same one.
@@ -517,7 +502,7 @@ impl Open {
                 got
             }
             What::Dev(Dev::Zero | Dev::Full) => { out.fill(0); out.len() }
-            What::Dev(Dev::Random) => { random(out); out.len() }
+            What::Dev(Dev::Random) => { random::fill(out); out.len() }
             What::Dev(_) => 0,
             What::Tty(t) => { self.wait(|| t.readable())?; mem::still(out, true)?; t.read(out) }
             What::PipeR(p) | What::PipeRW(p) => {

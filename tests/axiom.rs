@@ -2124,6 +2124,95 @@ fn windows_programs_show_other_alphabets() {
     let _ = fs::remove_file(data);
 }
 
+/// The libraries for cryptography choose how to work by the processor. `tests/crypto.rs` checks one way; a program in AXIOM, where not all
+/// of the processor is on, may use another, and the kernel, which leaves the programs' registers alone, uses a third.
+#[test]
+fn known_answers_inside() {
+    if !ready() { return; }
+    let t = inside("knows", "/programs/knows\necho all $?\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]);
+    has(&t, &["sums: right\n", "chacha20: right\n", "all 0\n"]);
+    let (disk, on, out) = (temp("known.img"), temp("known.on"), temp("known.txt"));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    fs::write(&on, "1").unwrap();
+    let c = axiom_host::computer(&disk).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-fw_cfg"]).arg(format!("name=opt/axiom/knowntest,file={}", axiom_host::plain(&on)))
+        .arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, "known answers in the kernel", limit(), &out);
+    let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, on, out] { let _ = fs::remove_file(f); }
+    has(&t, &["[axiom] known sums: right\n", "[axiom] known chacha20: right\n"]);
+}
+
+/// Runs a script on a computer that has less to make random numbers from. `more` is for the virtual computer.
+fn with_less(name: &str, less: axiom_host::Less, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, more: &[&str]) -> String {
+    let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
+    axiom_host::make_disk(&disk, extra).unwrap();
+    fs::write(&sc, script).unwrap();
+    let c = axiom_host::with_less(&axiom_host::scripted(&disk, &sc, data).unwrap(), less).args(more).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, name, limit(), &out);
+    let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, sc, out] { let _ = fs::remove_file(f); }
+    t
+}
+#[test]
+fn random_numbers_have_sources() {
+    if !ready() || !tools() { return; }
+    let t = inside("sources", "echo on\n", &[]);
+    has(&t, &["[axiom] random numbers: device 512, processor "]);
+    assert!(t.split("[axiom] kernel ready").next().unwrap().contains(", ready at once\n"), "{t}");
+    // Without the device it takes the ticks of some seconds, and the processor's own numbers never suffice.
+    let start = |name, less| with_less(name, less, "busybox sleep 8\necho slept\n", &[], None, &[]);
+    let (t, with) = std::thread::scope(|s| { let other = s.spawn(|| start("sources-processor", axiom_host::Less::Device)); (start("sources-none", axiom_host::Less::Both), other.join().unwrap()) });
+    has(&t, &["[axiom] random numbers: device 0, processor 0, not ready yet\n"]);
+    let ms = |t: &str| t.split_once("[axiom] random numbers: ready after ").unwrap_or_else(|| panic!("{t}")).1.split(' ').next().unwrap().parse::<u64>().unwrap();
+    let alone = ms(&t);
+    let t = with;
+    if t.contains("processor 128, not ready yet\n") { assert!(ms(&t) < alone, "{t}"); } else { has(&t, &["processor 0, not ready yet\n"]); }
+}
+#[test]
+fn a_silent_random_device_does_not_stop_the_start() {
+    if !ready() { return; }
+    has(&with_less("silent", axiom_host::Less::Silent, "echo on\n", &[], None, &[]), &["[axiom] the device for random numbers doesn't answer\n", "[axiom] random numbers: device 0, processor 0, not ready yet\n", "\non\n"]);
+}
+/// A secret from the last start is mixed in, and another takes its place. It never takes the last room.
+#[test]
+fn the_kept_secret_is_replaced() {
+    if !ready() || !tools() { return; }
+    let look = "busybox stat -c 'mode %a, %s bytes' /var/lib/axiom/random\nbusybox md5sum /var/lib/axiom/random\n";
+    let sum = |t: &str| t.lines().find(|l| l.ends_with("  /var/lib/axiom/random")).unwrap_or_else(|| panic!("{t}")).to_string();
+    let data = save_disk("secret", 1024);
+    let first = inside_with("secret-1", look, &[], Some(&data));
+    has(&first, &["mode 600, 32 bytes\n", "[axiom] random numbers: the last start left no secret\n"]);
+    let second = inside_with("secret-2", look, &[], Some(&data));
+    has(&second, &["mode 600, 32 bytes\n", "[axiom] random numbers: the last start left a secret\n"]);
+    assert_ne!(sum(&first), sum(&second));
+    // Someone put something else there.
+    has(&inside_with("secret-odd", "busybox rm /var/lib/axiom/random\nbusybox mkdir /var/lib/axiom/random\necho made $?\n", &[], Some(&data)), &["made 0\n"]);
+    has(&inside_with("secret-odd-after", "echo on\n", &[], Some(&data)), &["\non\n", "the last start left no secret\n"]);
+    let _ = fs::remove_file(&data);
+    let data = save_disk("secret-full", 1024);
+    let fill = "busybox sh -c 'n=$(busybox df -k /home | busybox tail -1 | busybox awk \"{print \\$4}\"); busybox dd if=/dev/zero of=/home/big bs=1024 count=$((n-2))'\n";
+    let before = inside_with("secret-full-1", &format!("{look}{fill}"), &[], Some(&data));
+    let after = inside_with("secret-full-2", &format!("{look}echo mine > /home/small\nbusybox sync\necho gave $?\n"), &[], Some(&data));
+    has(&after, &["gave 0\n"]);
+    assert!(sum(&before) == sum(&after) && !after.contains("the save disk is full"), "{after}");
+    let _ = fs::remove_file(&data);
+    has(&inside("secret-none", "busybox test -e /var/lib/axiom/random\necho there $?\n", &[]), &["there 1\n"]);
+}
+/// The same picture and the same clock, and nothing made for the purpose. What shows that the kernel really uses what differs
+/// is `the_same_gives_the_same` in `tests/crypto.rs`.
+#[test]
+fn two_starts_differ() {
+    if !ready() || !tools() { return; }
+    let start = |n: u32| {
+        let t = with_less(&format!("start-{n}"), axiom_host::Less::Both, "busybox sh -c 'echo numbers $(busybox head -c 32 /dev/urandom | busybox od -An -v -tx1)'\ncat /etc/machine-id\n", &[], None, &["-rtc", "base=2026-12-28T12:00:00"]);
+        let said = t.split_once("numbers ").unwrap_or_else(|| panic!("{t}")).1.to_string();
+        assert!(said.lines().next().unwrap().split_whitespace().count() == 32 && said.lines().nth(1).unwrap().len() == 32, "{t}");
+        [said.lines().next().unwrap().to_string(), said.lines().nth(1).unwrap().to_string()]
+    };
+    let [a, b] = std::thread::scope(|s| [1, 2].map(|n| s.spawn(move || start(n))).map(|h| h.join().unwrap()));
+    assert!(a[0] != b[0] && a[1] != b[1], "{a:?} {b:?}");
+}
+
 /// Runs a script on a changed virtual computer and gives back what was said once every one of `until` has been said as often as
 /// asked, or once the computer has stopped by itself, which the second answer says. AXIOM says how it tries to turn off or
 /// restart before each try.

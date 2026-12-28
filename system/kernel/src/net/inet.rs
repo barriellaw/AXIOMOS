@@ -34,7 +34,7 @@ static SOCKS: Global<Vec<Weak<Sock>>> = Global::new(Vec::new());
 fn all() -> Vec<Rc<Sock>> { SOCKS.get().iter().filter_map(|s| s.upgrade()).filter(|s| !s.closed.get()).collect() }
 fn lines() -> Vec<Rc<Line>> { OPEN.get().clone() }
 fn end(s: &Sock) -> &End { s.net.as_ref().unwrap() }
-fn random() -> u32 { let mut b = [0; 4]; fs::random(&mut b); u32::from_ne_bytes(b) }
+fn random() -> u32 { let mut b = [0; 4]; crate::random::fill(&mut b); u32::from_ne_bytes(b) }
 fn largest(to: Addr) -> u16 { if is_inside(to) { 16384 } else { wire::MOST as u16 - 40 } }
 fn stir(s: &Sock) { s.wrote.set(s.wrote.get() + 1); s.room.set(s.room.get() + 1); }
 

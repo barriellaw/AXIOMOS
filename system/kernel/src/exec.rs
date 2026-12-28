@@ -236,7 +236,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
         let execfn = push(path.as_bytes())?;
         let platform = push(b"x86_64")?;
         let mut seed = [0u8; 16];
-        fs::random(&mut seed);
+        crate::random::fill(&mut seed);
         let random = push(&seed)?;
         let av = argv.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;
         let ev = envp.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;

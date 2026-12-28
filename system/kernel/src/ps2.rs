@@ -28,6 +28,7 @@ pub fn poll() {
         let s = inb(0x64);
         if s & 1 == 0 || s == 0xFF { break; }
         let (b, mouse) = (inb(0x60), s & 0x20 != 0);
+        crate::random::moment();
         if mouse && !q.keeps(b) { continue; }
         if (q.w + 1) % N != q.r { q.buf[q.w] = (b, mouse); q.w = (q.w + 1) % N; }
     }

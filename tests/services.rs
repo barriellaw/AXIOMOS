@@ -1,6 +1,6 @@
 //! Reads service files, puts them in order and works out when a job is due, with the code of `/axiom/services`. No virtual
 //! computer is needed. Time zones are compared with this computer's `zdump`.
-use std::{fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::{BTreeSet, VecDeque}, fs, path::{Path, PathBuf}, process::Command};
 
 #[path = "../system/zone.rs"]
 #[allow(dead_code)]
@@ -8,9 +8,12 @@ mod zone;
 #[path = "../system/userland/src/bin/services/read.rs"]
 #[allow(dead_code)]
 mod read;
+#[path = "../system/userland/src/bin/services/watch.rs"]
+mod watch;
 mod common;
 use common::skip;
 use read::*;
+use watch::{Do, End, Lines, Now, Room, State, Watch, room};
 
 struct Dice(u64);
 impl Dice {
@@ -766,4 +769,491 @@ fn next_agrees_with_trying_every_minute() {
         }
     };
     std::thread::scope(|s| for (n, rule) in RULES.into_iter().enumerate() { s.spawn(move || try_all(rule, 21 + n as u64)); });
+}
+
+// ---- The watcher: what to do when ----
+
+/// Stands in for `main.rs`: does what the watcher says, and notes it. A service here has a main program and may have left a child behind.
+struct World { w: Watch, ms: u64, clock: i64, did: Vec<(u64, String)>, main: BTreeSet<usize>, group: BTreeSet<usize>, open: BTreeSet<usize>, names: Vec<String>, /** Programs that can't run. */ bad: BTreeSet<String>, gone: bool, files: (Vec<Service>, Vec<Refused>) }
+impl World {
+    fn new(all: Vec<Service>) -> World { World::with(all, vec![], "") }
+    fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World {
+        let clock = at("2026-12-28 10:00");
+        let (w, first) = Watch::new(all.clone(), refused.clone(), state, "", Now { ms: 0, clock });
+        let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, files: (all, refused) };
+        o.act(first);
+        o
+    }
+    fn now(&self) -> Now { Now { ms: self.ms, clock: self.clock + (self.ms / 1000) as i64 } }
+    fn i(&self, name: &str) -> usize { self.w.rows().iter().find(|r| r.name == name).unwrap_or_else(|| panic!("no {name}")).i }
+    fn state(&self, name: &str) -> State { self.w.rows().iter().find(|r| r.name == name).unwrap().state }
+    fn name(&mut self, i: usize) -> String { while self.names.len() <= i { self.names.push(String::new()); } self.names[i] = self.w.service(i).name.clone(); self.names[i].clone() }
+    fn act(&mut self, todo: Vec<Do>) {
+        let mut todo: VecDeque<Do> = todo.into();
+        while let Some(d) = todo.pop_front() {
+            let now = self.now();
+            let (what, more) = match d {
+                Do::Open(i) => { assert!(self.open.insert(i), "opened twice"); (format!("open {}", self.name(i)), vec![]) }
+                Do::Shut(i) => { self.open.remove(&i); (format!("shut {}", self.name(i)), vec![]) }
+                Do::Start(i) => {
+                    assert!(!self.main.contains(&i) && !self.group.contains(&i), "two copies of {}", self.name(i));
+                    let n = self.name(i);
+                    if self.bad.contains(&n) { let mut m = self.w.ended(i, End::Cannot("There is no file with that name.".into()), now); m.extend(self.w.empty(i, now)); (format!("cannot {n}"), m) }
+                    else { self.main.insert(i); self.group.insert(i); (format!("start {n}"), self.w.started(i, now)) }
+                }
+                Do::Signal(i, s) => { if s == 9 { self.group.remove(&i); if self.main.remove(&i) { let m = self.w.ended(i, End::Signal(9), now); todo.extend(m); } todo.extend(self.w.empty(i, now)); } (format!("signal {s} {}", self.name(i)), vec![]) }
+                Do::Log(i, t) => (format!("log {}: {t}", self.name(i)), vec![]),
+                Do::Notice(t, x) => (format!("notice {t}: {x}"), vec![]),
+                Do::Remember => ("remember".into(), vec![]),
+                Do::Read => { let (a, r) = self.files.clone(); ("read".into(), self.w.read_again(a, r, now)) }
+                Do::Answer(who, ok, lines) => (format!("answer {who} {} {}", if ok { "ok" } else { "no" }, lines.join("|")), vec![]),
+                Do::List(who) => (format!("list {who}"), vec![]),
+                Do::Gone => { assert!(!std::mem::replace(&mut self.gone, true), "gone twice"); assert!(self.main.is_empty() && self.group.is_empty(), "gone too early"); ("gone".into(), vec![]) }
+            };
+            self.did.push((self.ms, what));
+            todo.extend(more);
+        }
+    }
+    /// The main program ends; a child stays behind if `child`.
+    fn ends(&mut self, name: &str, how: End, child: bool) {
+        let i = self.i(name);
+        assert!(self.main.remove(&i), "{name} doesn't run");
+        let now = self.now();
+        let d = self.w.ended(i, how, now);
+        self.act(d);
+        if !child { self.empties(i); }
+    }
+    fn empties(&mut self, i: usize) { if self.group.remove(&i) { let now = self.now(); let d = self.w.empty(i, now); self.act(d); } }
+    fn says_ready(&mut self, name: &str) { let (i, now) = (self.i(name), self.now()); let d = self.w.ready(i, now); self.act(d); }
+    /// Lets time pass, and does what comes due on the way at its own time.
+    fn wait(&mut self, ms: u64) {
+        let end = self.ms + ms;
+        while let Some(t) = self.w.next().filter(|t| *t <= end) { self.ms = self.ms.max(t); let now = self.now(); let d = self.w.tick(now); self.act(d); }
+        self.ms = end;
+    }
+    fn ask(&mut self, who: u64, line: &str) { let now = self.now(); let d = self.w.asked(who, line, now); self.act(d); }
+    fn leaves(&mut self) { let now = self.now(); let d = self.w.leave(now); self.act(d); }
+    /// What was done since the last look, without what isn't asked about.
+    fn took(&mut self, kinds: &[&str]) -> Vec<String> { std::mem::take(&mut self.did).into_iter().map(|d| d.1).filter(|d| kinds.iter().any(|k| d.starts_with(k))).collect() }
+    fn when(&self, what: &str) -> Vec<u64> { self.did.iter().filter(|d| d.1 == what).map(|d| d.0).collect() }
+}
+fn named_so(name: &str, whose: Whose, lines: &[&str]) -> Service { let mut s = with(whose, lines).unwrap(); s.name = name.into(); s }
+fn own(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Admin, lines) }
+
+#[test]
+fn tries_and_giving_up() {
+    for whose in [Whose::Axiom, Whose::Admin] {
+        let mut o = World::new(vec![named_so("backup", whose, &[])]);
+        for _ in 0..6 { o.wait(0); while o.main.is_empty() { o.wait(1000); } o.ends("backup", End::Code(1), false); }
+        o.wait(1_000_000);
+        assert_eq!(o.when("start backup"), [0, 1000, 3000, 7000, 15_000, 31_000]);
+        assert_eq!(o.state("backup"), State::GivenUp);
+        let told = o.took(&["notice"]);
+        if whose == Whose::Axiom { assert_eq!(told, ["notice Backup stopped working: Backup stopped working and couldn't be started again. No copies are made."]); } else { assert!(told.is_empty(), "{told:?}"); }
+    }
+    // A minute of running, from when it was ready, starts the count anew. One millisecond less doesn't.
+    for (ran, tries) in [(60_000, 0), (59_999, 5)] {
+        let mut o = World::new(vec![own("a", &["ready = \"says-so\""])]);
+        for _ in 0..5 { while o.main.is_empty() { o.wait(1000); } o.ends("a", End::Code(1), false); }
+        while o.main.is_empty() { o.wait(1000); }
+        o.wait(20_000); // the time before it was ready doesn't count
+        o.says_ready("a");
+        o.wait(ran);
+        o.did.clear();
+        let t = o.ms;
+        o.ends("a", End::Code(1), false);
+        o.wait(100_000);
+        if tries == 0 { assert_eq!(o.when("start a")[0], t + 1000); } else { assert_eq!((o.when("start a"), o.state("a")), (vec![], State::GivenUp)); }
+    }
+    // One that can't be started at all is tried in the same way, and its log says why.
+    let mut o = World::with(vec![], vec![], "");
+    o.bad.insert("a".into());
+    o.files.0 = vec![own("a", &[])];
+    o.ask(1, "again a");
+    o.wait(100_000);
+    assert_eq!(o.when("cannot a").len(), 6);
+    let said = o.took(&["log a", "answer"]);
+    assert_eq!(said[0], "log a: couldn't start: There is no file with that name.");
+    assert!(said.contains(&"answer 1 no a couldn't start: There is no file with that name.".to_string()) && said.last().unwrap().starts_with("log a: given up"), "{said:?}");
+}
+
+#[test]
+fn again_decides() {
+    for (line, code, one, signal) in [("always", true, true, true), ("on-failure", false, true, true), ("never", false, false, false)] {
+        for (how, back) in [(End::Code(0), code), (End::Code(1), one), (End::Signal(11), signal)] {
+            let mut o = World::new(vec![own("a", &[&format!("again = \"{line}\"")])]);
+            o.ends("a", how.clone(), false);
+            assert_eq!(o.state("a"), if back { State::Waiting } else { State::Ended }, "{line} {how:?}");
+            o.wait(5000);
+            assert_eq!(o.when("start a").len(), 1 + back as usize, "{line} {how:?}");
+        }
+    }
+    // Once at the start of AXIOM: when it ends well, that is all.
+    let mut o = World::new(vec![own("a", &["at = \"start\""])]);
+    o.ends("a", End::Code(0), false);
+    o.wait(1_000_000);
+    assert_eq!((o.when("start a").len(), o.state("a")), (1, State::Ended));
+    // One with a time isn't used yet, says so, and keeps its name.
+    for line in ["every = \"1m\"", "at = \"03:30\"", "at = \"sun 03:30\""] {
+        let mut o = World::new(vec![own("nightly", &[line])]);
+        o.wait(1_000_000);
+        assert!(o.did.is_empty() && o.w.rows().is_empty());
+        assert_eq!(o.w.refused(), ["nightly.service isn't used: AXIOM can't start jobs at a time yet."]);
+    }
+}
+
+#[test]
+fn ready_and_after() {
+    let says = "ready = \"says-so\"";
+    let mut o = World::new(vec![own("b", &["after = [\"a\"]"]), own("a", &[says])]);
+    assert_eq!((o.took(&["start"]), o.state("a"), o.state("b")), (vec!["start a".to_string()], State::Waiting, State::Waiting));
+    o.wait(29_999);
+    o.says_ready("a");
+    assert_eq!((o.took(&["start", "log b", "signal"]), o.state("a")), (vec!["start b".to_string(), "log b: started".into()], State::On));
+    o.wait(1_000_000);
+    assert!(o.took(&["signal"]).is_empty());
+    // Silence for 30 seconds is an end: it is stopped, and `again` decides.
+    let mut o = World::new(vec![own("a", &[says])]);
+    o.wait(29_999);
+    assert!(o.took(&["signal"]).is_empty());
+    o.wait(1);
+    assert_eq!(o.took(&["signal", "log a: It"]), ["log a: It didn't say within 30 seconds that it is ready.", "signal 15 a"]);
+    o.ends("a", End::Signal(15), false);
+    o.wait(1000);
+    assert_eq!(o.took(&["start"]), ["start a"]);
+    let mut o = World::new(vec![own("a", &[says, "again = \"never\""]), own("b", &["after = [\"a\"]"])]);
+    o.wait(30_000);
+    o.ends("a", End::Code(0), false);
+    assert_eq!((o.state("a"), o.took(&["start b", "log b"])), (State::Ended, vec!["start b".to_string(), "log b: It doesn't wait for \"a\", which has ended.".into(), "log b: started".into()]));
+    // Whoever waited starts when the other is given up, not before, and its log says that.
+    let mut o = World::new(vec![own("a", &[says]), own("b", &["after = [\"a\"]"])]);
+    for k in 0..6 { while o.main.is_empty() { o.wait(1000); } assert!(o.when("start b").is_empty(), "{k}"); o.ends("a", End::Code(1), false); }
+    assert_eq!(o.took(&["start b", "log b"]), ["start b", "log b: It doesn't wait for \"a\", which was given up.", "log b: started"]);
+    // One that is off, or that nobody has, holds nobody up.
+    let mut o = World::new(vec![own("a", &["on = \"no\""]), own("b", &["after = [\"a\", \"c\"]"])]);
+    assert_eq!(o.took(&["start", "log b"]), ["start b", "log b: It doesn't wait for \"a\", which is off.", "log b: It doesn't wait for \"c\": no service in its own folder or an earlier one has that name, or its file was refused.", "log b: started"]);
+    assert_eq!(o.state("a"), State::Off);
+    // In a circle nobody starts, and whoever waits for one of them does.
+    let mut o = World::new(services(&[("a", &["b"]), ("b", &["a"]), ("c", &["a"])]));
+    assert_eq!((o.took(&["start"]), o.state("a")), (vec!["start c".to_string()], State::GivenUp));
+    assert_eq!(o.w.refused(), ["These services wait for each other, so none of them can start: a, b."]);
+    o.ask(1, "start a");
+    assert_eq!(o.took(&["start", "answer"]), ["answer 1 no These services wait for each other, so none of them can start: a, b."]);
+}
+
+#[test]
+fn sockets_open_first() {
+    let port = named_so("p", Whose::Axiom, &["socket = \"127.0.0.1:80\""]);
+    let mut o = World::new(vec![own("a", &["socket = \"/run/a\""]), port.clone(), own("n", &[]), own("b", &["socket = \"/run/b\"", "after = [\"a\"]"]), own("c", &["socket = \"/run/c\"", "on = \"no\""])]);
+    let did = o.took(&["open", "start", "shut"]);
+    assert_eq!(did[..3], ["open a", "open p", "open b"]);
+    assert!(did[3..].iter().all(|d| d.starts_with("start")) && did.len() == 7, "{did:?}");
+    // It stays open while the service comes back, and is closed once nobody will answer there. A port is kept.
+    o.ends("a", End::Code(1), false);
+    o.wait(1000);
+    assert!(o.took(&["open", "shut"]).is_empty());
+    for (n, shut) in [("a", vec!["shut a".to_string()]), ("p", vec![])] {
+        o.ask(1, &format!("stop {n}"));
+        assert!(o.took(&["shut"]).is_empty());
+        o.ends(n, End::Signal(15), false);
+        assert_eq!(o.took(&["shut"]), shut);
+    }
+    o.ask(1, "start a");
+    assert_eq!(o.took(&["open", "start"]), ["open a", "start a"]);
+    for _ in 0..6 { while !o.main.contains(&o.i("b")) { o.wait(1000); } o.ends("b", End::Code(1), false); }
+    assert_eq!(o.took(&["shut"]), ["shut b"]);
+    // Held also while it is off, or somebody else could sit there (76).
+    let mut off = port;
+    off.on = false;
+    let mut o = World::new(vec![off]);
+    assert_eq!(o.took(&["open", "start"]), ["open p"]);
+}
+
+#[test]
+fn stopping() {
+    let mut o = World::new(vec![own("a", &[])]);
+    let i = o.i("a");
+    // The main program is gone at once, its child isn't: that one has its 10 seconds too.
+    o.ask(1, "stop a");
+    assert_eq!(o.took(&["signal", "answer"]), ["signal 15 a"]);
+    o.ends("a", End::Signal(15), true);
+    o.wait(9999);
+    assert_eq!(o.took(&["signal", "answer", "log"]), ["log a: ended by signal 15"]);
+    o.wait(1);
+    assert_eq!(o.took(&["signal", "answer"]), ["signal 9 a", "answer 1 ok a has ended."]);
+    assert_eq!(o.state("a"), State::Ended);
+    o.wait(1_000_000);
+    assert!(o.took(&["start"]).is_empty());
+    // It ends by itself: what it left behind goes at once, and nothing starts before that is gone.
+    o.ask(1, "start a");
+    o.did.clear();
+    o.main.remove(&i);
+    let now = o.now();
+    let d = o.w.ended(i, End::Code(1), now);
+    assert_eq!(d.iter().filter(|d| matches!(d, Do::Signal(..))).collect::<Vec<_>>(), [&Do::Signal(i, 9)]);
+    assert!(!d.iter().any(|d| matches!(d, Do::Start(_))));
+    // Even if it takes long, and then the wait before the next try begins.
+    o.ms += 700;
+    let now = o.now();
+    assert!(o.w.tick(now).iter().all(|d| !matches!(d, Do::Start(_))));
+    o.group.remove(&i);
+    let d = o.w.empty(i, now);
+    o.act(d);
+    o.wait(999);
+    assert!(o.took(&["start"]).is_empty());
+    o.wait(1);
+    assert_eq!(o.took(&["start"]), ["start a"]);
+    // `again` starts it anew once the old one is gone.
+    o.ask(2, "again a");
+    assert_eq!(o.took(&["signal", "start", "answer"]), ["signal 15 a"]);
+    o.ends("a", End::Code(0), false);
+    assert_eq!(o.took(&["start", "answer"]), ["start a", "answer 2 ok a runs."]);
+    // Turning off: all at once, nobody comes back, and it says when all are gone.
+    let mut o = World::new(vec![own("a", &[]), own("b", &["after = [\"a\"]"]), own("c", &["ready = \"says-so\""]), own("d", &["after = [\"c\"]"]), own("e", &[])]);
+    o.ends("e", End::Code(1), false);
+    o.did.clear();
+    o.leaves();
+    assert_eq!(o.took(&["signal", "start", "gone"]), ["signal 15 a", "signal 15 b", "signal 15 c"]);
+    o.ends("a", End::Signal(15), false);
+    o.ends("c", End::Code(1), false);
+    o.wait(9999);
+    o.ask(5, "start a");
+    assert_eq!(o.took(&["start", "gone", "answer"]), ["answer 5 no AXIOM is turning off."]);
+    o.wait(1);
+    assert_eq!(o.took(&["signal", "start", "gone"]), ["signal 9 b", "gone"]);
+    o.wait(1_000_000);
+    assert!(o.took(&["start"]).is_empty() && o.w.next().is_none());
+    // Somebody asks, and before the folders are read AXIOM turns off: nobody starts, whoever asked hears why, and it still ends.
+    let mut o = World::new(vec![own("a", &[])]);
+    o.ends("a", End::Code(0), false);
+    let now = o.now();
+    assert_eq!(o.w.asked(3, "again a", now), [Do::Read]);
+    o.did.clear();
+    o.leaves();
+    let (all, refused) = o.files.clone();
+    let d = o.w.read_again(all, refused, now);
+    o.act(d);
+    assert_eq!(o.took(&["answer", "start", "gone"]), ["answer 3 no AXIOM is turning off.", "gone"]);
+    // The group looks empty before anybody was told that the main program ended: that isn't the end yet.
+    let mut o = World::new(vec![own("a", &[])]);
+    o.ask(1, "again a");
+    let (i, now) = (o.i("a"), o.now());
+    assert_eq!(o.w.empty(i, now), []);
+    o.did.clear();
+    o.ends("a", End::Signal(15), false);
+    assert_eq!(o.took(&["start"]), ["start a"]);
+    let mut o = World::new(vec![]);
+    assert!(o.did.is_empty() && o.w.next().is_none());
+    o.leaves();
+    assert_eq!(o.took(&[""]), ["gone"]);
+}
+
+#[test]
+fn requests() {
+    let stays = named_so("keys", Whose::Axiom, &["stays-on = \"Without it nobody can sign in.\""]);
+    let mut o = World::with(vec![stays, own("a", &["ready = \"says-so\""])], vec![Refused { name: "bad".into(), whose: Whose::Admin, folder: "/etc/axiom/services".into(), why: "bad.service isn't text.".into() }], "");
+    o.did.clear();
+    for (line, answer) in [
+        ("", "no \"\" isn't something services can do."), ("dance a", "no \"dance\" isn't something services can do."), ("start", "no A service's name is missing after \"start\"."), ("stop a b", "no There is something behind the name \"a\"."),
+        ("start ../../etc/passwd", "no \"../../etc/passwd\" can't be a service's name."), ("start b", "no There is no service called \"b\"."), ("start bad", "no bad.service isn't text."), ("again bad", "no bad.service isn't text."),
+        ("stop keys", "no Without it nobody can sign in."), ("off keys", "no Without it nobody can sign in."), ("start keys", "ok keys runs already."), ("stop a\u{1b}[2J", "no \"a[2J\" can't be a service's name."),
+    ] {
+        o.ask(7, line);
+        assert_eq!(o.took(&["answer", "signal", "start", "remember"]), [format!("answer 7 {answer}")], "{line:?}");
+    }
+    assert!(!o.gone && o.state("keys") == State::On);
+    let long = format!("start {}", "x".repeat(100_000));
+    o.ask(7, &long);
+    assert!(o.took(&["answer"])[0].len() < 200);
+    o.ask(7, "list");
+    assert_eq!(o.took(&["list"]), ["list 7"]);
+    // Answers come when it is done, to everybody who asked, and to nobody who has left.
+    for who in [1, 2, 3] { o.ask(who, "start a"); }
+    o.w.forget(2);
+    assert!(o.took(&["answer"]).is_empty());
+    o.says_ready("a");
+    assert_eq!(o.took(&["answer"]), ["answer 1 ok a runs.", "answer 3 ok a runs."]);
+    // Whoever waits for a start hears that it was stopped instead, or that it failed.
+    o.ask(1, "again a");
+    o.ends("a", End::Code(0), false);
+    o.ask(2, "stop a");
+    o.ends("a", End::Code(0), false);
+    assert_eq!(o.took(&["answer"]), ["answer 1 no a was stopped.", "answer 2 ok a has ended."]);
+    o.ask(1, "start a");
+    o.ends("a", End::Code(3), false);
+    assert_eq!(o.took(&["answer"]), ["answer 1 no a ended with 3. Type \"services log a\" to see what it said."]);
+    // Stopped between two tries: that is all there was to stop.
+    o.ask(1, "stop a");
+    assert_eq!((o.took(&["answer", "signal"]), o.state("a")), (vec!["answer 1 ok a has ended.".to_string()], State::Ended));
+    o.ask(1, "stop a");
+    assert_eq!(o.took(&["answer"]), ["answer 1 ok a isn't running."]);
+    // Off and on are for good, start and stop aren't.
+    o.ask(1, "off a");
+    assert_eq!((o.took(&["answer", "remember"]), o.state("a")), (vec!["remember".to_string(), "answer 1 ok a isn't running.".into()], State::Off));
+    assert!(o.w.state().starts_with("a off "), "{}", o.w.state());
+    o.ask(1, "start a");
+    o.says_ready("a");
+    assert_eq!(o.state("a"), State::On);
+    assert!(o.w.state().starts_with("a off "));
+    o.ask(1, "on a");
+    assert!(o.w.state().starts_with("a on "));
+    // `start` counts the tries of one that was given up from 0.
+    while o.state("a") != State::GivenUp { while !o.main.contains(&o.i("a")) { o.wait(1000); } o.ends("a", End::Code(1), false); }
+    o.did.clear();
+    o.ask(1, "start a");
+    o.ends("a", End::Code(1), false);
+    let t = o.ms;
+    o.wait(10_000);
+    assert_eq!(o.when("start a"), [t, t + 1000]);
+}
+
+#[test]
+fn what_is_remembered() {
+    let all = || vec![own("a", &[]), own("b", &[]), own("c", &["on = \"no\""]), own("d", &["on = \"no\""])];
+    let mut o = World::new(all());
+    for l in ["off a", "on c"] { o.ask(1, l); }
+    o.ends("a", End::Signal(15), false);
+    o.wait(5000);
+    o.ends("b", End::Code(4), false);
+    let kept = o.w.state();
+    let t = at("2026-12-28 10:00");
+    assert_eq!(kept, format!("a off {t} {t} {t} signal-15 -\nb - {t} {t} {} 4 -\nc on {t} {t} - - -\nd - {t} - - - -\n", t + 5));
+    let mut o = World::with(all(), vec![], &kept);
+    assert_eq!(o.took(&["start"]), ["start b", "start c"]);
+    // Whoever isn't there now, as in a safe start, is remembered all the same.
+    let mut o = World::with(vec![own("b", &[])], vec![], &kept);
+    assert_eq!(o.took(&["start"]), ["start b"]);
+    assert!(o.w.state().contains(&format!("a off {t} {t} {t} signal-15 -\n")) && o.w.state().contains("c on "), "{}", o.w.state());
+    // A damaged file: what makes no sense is left out, and the rest counts.
+    let mut o = World::with(all(), vec![], "a off\n../x off 1 2 3 4 5\nb maybe 1 1 1 0 -\n\u{1b}\nc on 9 x - - -\nd on 1767300000 - - - -\nd off 1 1 1 1 1\n");
+    assert_eq!(o.took(&["start"]), ["start a", "start b", "start d"]);
+    assert!(!o.w.state().contains("../x"));
+    // An `off` from before its file said that it stays on.
+    let mut o = World::with(vec![named_so("keys", Whose::Axiom, &["stays-on = \"Without it nobody can sign in.\""])], vec![], "keys off 1767300000 - - - -\n");
+    assert_eq!(o.took(&["start"]), ["start keys"]);
+    // Only the watcher started again, not AXIOM: what runs once at the start has had its turn, and what runs all the time hasn't.
+    let now = Now { ms: 0, clock: t };
+    let (mut w, first) = Watch::new(vec![own("tidy", &["at = \"start\""]), own("late", &["at = \"start\""]), own("a", &[])], vec![], "", "tidy\na\n", now);
+    assert_eq!(first.iter().filter(|d| matches!(d, Do::Start(_))).collect::<Vec<_>>(), [&Do::Start(1), &Do::Start(2)]);
+    assert_eq!((w.rows()[0].state, w.asked(1, "start tidy", now)[0].clone()), (State::Ended, Do::Start(0)));
+    // What a clock that was wrong left is put right.
+    let mut o = World::with(vec![own("a", &[])], vec![], "a - 9999999999 9999999999 9999999999 0 -\n");
+    assert_eq!(o.w.state(), format!("a - {t} {t} - 0 -\n"));
+    o.did.clear();
+    // However often it is damaged, it doesn't grow without end.
+    let many: String = (0..5000).map(|n| format!("x{n} off 1767300000 - - - -\n")).collect();
+    assert!(World::with(all(), vec![], &many).w.state().lines().count() <= 1100);
+}
+
+#[test]
+fn the_folders_are_read_again() {
+    let mut o = World::new(vec![own("a", &["socket = \"/run/a\""]), own("b", &[]), own("c", &[])]);
+    o.did.clear();
+    // `a` is changed, `b` is gone, `d` is new. What runs isn't touched, except for what has no file any more.
+    let new = own("a", &["socket = \"/run/other\"", "ready = \"says-so\""]);
+    o.files.0 = vec![new.clone(), own("c", &[]), own("d", &[])];
+    o.ask(1, "on c");
+    assert_eq!(o.took(&["read", "open", "shut", "signal", "start", "answer"]), ["read", "signal 15 b", "start d", "answer 1 ok c runs already."]);
+    assert_eq!(o.w.service(o.i("a")).socket, Some(Socket::Path("/run/a".into())));
+    o.ends("b", End::Signal(15), false);
+    assert!(!o.w.rows().iter().any(|r| r.name == "b"));
+    // The change counts from the next start.
+    o.ask(1, "again a");
+    o.did.clear();
+    o.ends("a", End::Signal(15), false);
+    assert_eq!(o.took(&["shut", "open", "start"]), ["shut a", "open a", "start a"]);
+    assert_eq!(o.w.service(o.i("a")), &new);
+    assert_eq!(o.state("a"), State::Waiting);
+    // A mistake in the file of one that runs: it goes on, and whoever asks hears about the mistake.
+    let bad = |n: &str| Refused { name: n.into(), whose: Whose::Admin, folder: String::new(), why: format!("{n}.service isn't text.") };
+    o.files = (vec![new, own("d", &[])], vec![bad("c")]);
+    o.ask(1, "again c");
+    assert_eq!(o.took(&["signal", "answer"]), ["answer 1 no c.service isn't text."]);
+    assert_eq!(o.state("c"), State::On);
+    // It comes back while the old one is still on its way out.
+    o.files = (vec![own("c", &[])], vec![]);
+    o.ask(1, "again c");
+    o.files.0 = vec![own("c", &[]), own("d", &[])];
+    o.ask(2, "again d");
+    let i = o.i("d");
+    o.did.clear();
+    o.main.remove(&i);
+    let now = o.now();
+    let d = o.w.ended(i, End::Signal(15), now);
+    o.act(d);
+    o.empties(i);
+    assert_eq!(o.took(&["start", "answer"]), ["start d", "answer 2 ok d runs."]);
+}
+
+#[test]
+fn a_strange_service_does_no_harm() {
+    let mut dice = Dice(0x5EED_0063);
+    let extra = ["ready = \"says-so\"", "again = \"always\"", "again = \"never\"", "on = \"no\"", "at = \"start\"", "every = \"1m\"", "after = [\"a\"]", "after = [\"b\", \"c\"]", "after = [\"d\"]", "files = 16"];
+    let make = |dice: &mut Dice| -> Vec<Service> { ["a", "b", "c", "d"].iter().filter(|_| dice.below(8) > 0).collect::<Vec<_>>().into_iter().map(|n| { let mut l = vec![extra[dice.below(extra.len())]]; let s = format!("socket = \"/run/{n}\""); if dice.below(2) == 0 { l.push(&s); } own(n, &l) }).collect() };
+    let mut steps = 0;
+    while steps < 100_000 {
+        let mut o = World::new(make(&mut dice));
+        let mut leaving = false;
+        for _ in 0..200 {
+            steps += 1;
+            let live: Vec<usize> = o.main.iter().copied().collect();
+            let left: Vec<usize> = o.group.iter().copied().filter(|i| !o.main.contains(i)).collect();
+            match dice.below(12) {
+                0..=2 if !live.is_empty() => {
+                    let i = live[dice.below(live.len())];
+                    let how = match dice.below(4) { 0 => End::Code(0), 1 => End::Signal(9), _ => End::Code(1) };
+                    o.main.remove(&i);
+                    let now = o.now();
+                    let d = o.w.ended(i, how, now);
+                    // What was asked to go by signal 9 is gone before anybody looks.
+                    o.act(d);
+                }
+                3 | 4 if !left.is_empty() => o.empties(left[dice.below(left.len())]),
+                5 if !live.is_empty() => { let (i, now) = (live[dice.below(live.len())], o.now()); let d = o.w.ready(i, now); o.act(d); }
+                6 => { let l = ["start", "stop", "again", "on", "off", "list", "x"][dice.below(7)]; let n = ["a", "b", "c", "d", "e", ""][dice.below(6)]; let who = dice.next(); o.ask(who, &format!("{l} {n}")); }
+                7 => { o.files.0 = make(&mut dice); }
+                8 if dice.below(20) == 0 => { o.leaves(); leaving = true; }
+                // Things that never happen to one that isn't there.
+                9 => { let (i, now) = (dice.below(9), o.now()); if !o.main.contains(&i) && !o.group.contains(&i) { let mut d = o.w.ready(i, now); d.extend(o.w.ended(i, End::Code(0), now)); d.extend(o.w.empty(i, now)); d.extend(o.w.started(i, now)); o.act(d); } }
+                _ => { let n = [1, 1000, 20_000, 70_000][dice.below(4)]; o.wait(n); }
+            }
+            assert!(o.w.next().is_none_or(|t| t + 1_000_000 > o.ms));
+            if o.gone { break; }
+        }
+        if !leaving { o.leaves(); }
+        // Everybody gets signal 9 in the end, and then it is over.
+        o.wait(20_000);
+        assert!(o.gone, "it never left: {:?}", o.did.iter().rev().take(20).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_log_is_cut_into_lines() {
+    let mut l = Lines::default();
+    assert_eq!(l.push(b"one\ntwo\r\nth"), ["one", "two"]);
+    assert_eq!(l.push(b"ree\n\n\x1b[31mred\x07\tx\n"), ["three", "", "[31mred x"]);
+    assert_eq!((l.push(b"rest"), l.rest(), l.rest()), (vec![], Some("rest".to_string()), None));
+    // A line without an end is cut, never in the middle of a letter, and nothing is lost.
+    let long = "\u{20ac}".repeat(10_001);
+    let mut got = vec![];
+    for b in long.as_bytes().chunks(777) { got.extend(l.push(b)); }
+    got.extend(l.rest());
+    assert!(got.len() == 8 && got.iter().all(|g| g.len() <= 4096) && got.concat() == long, "{:?}", got.iter().map(|g| g.len()).collect::<Vec<_>>());
+    // Letters that nobody can see, and bytes that are none.
+    assert_eq!(l.push(b"a\xff\xe2\x80\xaeb\n"), ["a\u{fffd}b"]);
+    let mut dice = Dice(0x5EED_0A06);
+    for _ in 0..20_000 {
+        let b: Vec<u8> = (0..dice.below(300)).map(|_| match dice.below(5) { 0 => b'\n', 1 => 0xC3, 2 => 0x80, _ => dice.next() as u8 }).collect();
+        for s in l.push(&b) { assert!(s.len() <= 3 * 4096 && !s.contains(|c: char| c.is_control())); }
+    }
+    // Where a line goes: a full log is put aside, and one that takes too much of the save disk gets nothing more.
+    let mb = 1 << 20;
+    assert_eq!(room(0, 0, 0, 100, 100 * mb), Room::Write);
+    assert_eq!((room(mb - 100, 0, 0, 100, 100 * mb), room(mb - 99, 0, 0, 100, 100 * mb)), (Room::Write, Room::Turn));
+    assert_eq!((room(0, 0, 0, 100, 800), room(0, 0, 0, 101, 800), room(0, 0, 0, 1, 0)), (Room::Write, Room::Drop, Room::Drop));
+    assert_eq!((room(1000, mb, 0, 100, 8 * mb), room(1000, mb, 0, 100, 9 * mb)), (Room::Drop, Room::Write));
+    // The others' logs count as well. When this one turns over, its old one goes and leaves its room.
+    assert_eq!((room(0, 0, mb, 100, 8 * mb), room(0, 0, mb, 100, 9 * mb)), (Room::Drop, Room::Write));
+    assert_eq!((room(mb, mb, 0, 100, 9 * mb), room(mb, mb, mb, 100, 9 * mb)), (Room::Turn, Room::Drop));
+    assert_eq!(room(u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), Room::Drop);
 }

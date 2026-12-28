@@ -150,12 +150,12 @@ fn right_name(f: &File) -> Result<(), String> {
     Err(format!("{file} has to be renamed: an app's services are called \"{app}\", or \"{app}-\" and more."))
 }
 /// Whether a letter shows as itself. Those that can't be seen, or turn the direction of a line round, could make a text say something else.
-fn shows(c: char) -> bool {
+pub(super) fn shows(c: char) -> bool {
     !c.is_control() && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
         | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 /// What a message repeats from a file.
-fn short(s: &str) -> String {
+pub(super) fn short(s: &str) -> String {
     let mut c = s.chars().filter(|c| shows(*c));
     let mut out: String = c.by_ref().take(40).collect();
     if c.next().is_some() { out += "..."; }

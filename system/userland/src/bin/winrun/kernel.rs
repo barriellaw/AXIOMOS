@@ -1,6 +1,6 @@
 //! AXIOM's versions of the Windows system functions (kernel32, ntdll, advapi32 and friends).
 use crate::{EXE, MODULES, api, base::*, crt, fmt, function, module, net, pe, tls_callbacks};
-use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::Write, os::{fd::{AsRawFd, FromRawFd}, unix::{fs::MetadataExt, process::{CommandExt, ExitStatusExt}}},
+use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{self, Write}, os::{fd::{AsRawFd, FromRawFd}, unix::{fs::MetadataExt, process::{CommandExt, ExitStatusExt}}},
     sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use userland::{console_mode, console_size, raw_console, set_console, syscall};
 
@@ -126,7 +126,7 @@ pub fn split_line(l: &str) -> Vec<String> {
     }
 }
 pub fn environment() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::env::vars().map(|(k, x)| if k == "PATH" { (k, x.split(':').map(windows_path).collect::<Vec<_>>().join(";")) } else { (k, x) }).collect();
+    let mut v: Vec<(String, String)> = std::env::vars_os().map(|(k, x)| (k.to_string_lossy().into_owned(), x.to_string_lossy().into_owned())).map(|(k, x)| if k == "PATH" { (k, x.split(':').map(windows_path).collect::<Vec<_>>().join(";")) } else { (k, x) }).collect();
     let home = windows_path(&std::env::var("HOME").unwrap_or("/home".into()));
     for (k, x) in [("USERPROFILE", home.as_str()), ("APPDATA", home.as_str()), ("LOCALAPPDATA", home.as_str()), ("TEMP", "C:\\tmp"), ("TMP", "C:\\tmp"), ("SystemRoot", "C:\\Windows"), ("windir", "C:\\Windows"), ("SystemDrive", "C:"), ("OS", "Windows_NT"), ("PATHEXT", ".COM;.EXE"), ("USERNAME", "axiom"), ("COMPUTERNAME", "AXIOM"), ("NUMBER_OF_PROCESSORS", "1"), ("PROCESSOR_ARCHITECTURE", "AMD64")] {
         if !v.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) { v.push((k.into(), x.into())); }
@@ -173,7 +173,7 @@ fn open(path: &str, access: u32, how: u32, flags: u32) -> H {
     let write = access & 0x4000_0002 != 0 || access & 0x1000_0000 != 0;
     let append = access & 4 != 0 && access & 0x4000_0002 == 0;
     let there = fs::metadata(&p);
-    if there.is_err() && fs::metadata(p.rsplit_once('/').map_or(".", |d| if d.0.is_empty() { "/" } else { d.0 })).is_err() { set_error(3); return BAD; }
+    if there.is_err() && let Err(e) = fs::metadata(p.rsplit_once('/').map_or(".", |d| if d.0.is_empty() { "/" } else { d.0 })) { set_error(if e.raw_os_error() == Some(36) { 206 } else { 3 }); return BAD; }
     if there.as_ref().is_ok_and(|m| m.is_dir()) && flags & 0x0200_0000 == 0 { set_error(5); return BAD; }
     let mut o = OpenOptions::new();
     o.read(access & 0x9000_0000 != 0 || !(write || append)).write(write).append(append);
@@ -240,6 +240,17 @@ unsafe fn find_next(h: H, out: usize, w: bool) -> i32 {
     let Some(o) = obj(h) else { return 0 };
     let Obj::Find(v) = &*o else { return 0 };
     match v.lock().unwrap().pop() { Some((n, m)) => { unsafe { find_data(out, &n, &m, w) }; 1 } None => { set_error(18); 0 } }
+}
+fn look(p: io::Result<String>) -> u32 { named(p.and_then(fs::metadata), u32::MAX, |m| attributes(&m)) }
+/// Gives a file another name. Only with `over` may it take the place of another.
+pub fn moved(a: io::Result<String>, b: io::Result<String>, over: bool) -> io::Result<()> {
+    let (a, b) = (a?, b?);
+    fs::symlink_metadata(&a)?;
+    if !over && fs::metadata(&b).is_ok() { return Err(io::Error::from_raw_os_error(17)); }
+    fs::rename(a, b)
+}
+fn copied(a: io::Result<String>, b: io::Result<String>, new: bool) -> i32 {
+    named(a.and_then(|a| Ok((a, b?))), 0, |(a, b)| { if new && fs::metadata(&b).is_ok() { set_error(80); return 0; } ok(fs::copy(a, b)) })
 }
 fn message_text(n: u32) -> &'static str {
     match n { 0 => "The operation completed successfully.", 2 => "The system cannot find the file specified.", 3 => "The system cannot find the path specified.", 5 => "Access is denied.", 6 => "The handle is invalid.", 8 => "Not enough memory.", 87 => "The parameter is incorrect.", 109 => "The pipe has been ended.", 112 => "There is not enough space on the disk.", 126 => "The specified module could not be found.", 127 => "The specified procedure could not be found.", 183 | 80 => "The file already exists.", 193 => "It is not a valid program.", _ => "The operation failed." }
@@ -453,8 +464,8 @@ api! {
     }
     GetModuleFileNameW(m: H, b: *mut u16, n: u32) -> u32 { out_w(&module_path(m), b, n) }
     GetModuleFileNameA(m: H, b: *mut u8, n: u32) -> u32 { out_a(&module_path(m), b, n) }
-    LoadLibraryW(n: W) -> H { let m = module(&wstr(n), true); if m == 0 { set_error(126); } m }
-    LoadLibraryA(n: A) -> H { let m = module(&astr(n), true); if m == 0 { set_error(126); } m }
+    LoadLibraryW(n: W) -> H { named(wname(n), 0, |n| { let m = module(&n, true); if m == 0 { set_error(126); } m }) }
+    LoadLibraryA(n: A) -> H { named(aname(n), 0, |n| { let m = module(&n, true); if m == 0 { set_error(126); } m }) }
     LoadLibraryExW(n: W, h: H, f: u32) -> H { LoadLibraryW(n) }
     LoadLibraryExA(n: A, h: H, f: u32) -> H { LoadLibraryA(n) }
     FreeLibrary(m: H) -> i32 { 1 }
@@ -480,8 +491,8 @@ api! {
     }
     GetCurrentDirectoryW(n: u32, b: *mut u16) -> u32 { out_w(&windows_path(&absolute(".")), b, n) }
     GetCurrentDirectoryA(n: u32, b: *mut u8) -> u32 { out_a(&windows_path(&absolute(".")), b, n) }
-    SetCurrentDirectoryW(p: W) -> i32 { ok(std::env::set_current_dir(path_in(&wstr(p)))) }
-    SetCurrentDirectoryA(p: A) -> i32 { ok(std::env::set_current_dir(path_in(&astr(p)))) }
+    SetCurrentDirectoryW(p: W) -> i32 { ok(wpath(p).and_then(std::env::set_current_dir)) }
+    SetCurrentDirectoryA(p: A) -> i32 { ok(apath(p).and_then(std::env::set_current_dir)) }
     GetSystemDirectoryW(b: *mut u16, n: u32) -> u32 { out_w("C:\\Windows\\System32", b, n) }
     GetWindowsDirectoryW(b: *mut u16, n: u32) -> u32 { out_w("C:\\Windows", b, n) }
     GetTempPathW(n: u32, b: *mut u16) -> u32 { out_w("C:\\tmp\\", b, n) }
@@ -490,9 +501,11 @@ api! {
     GetTempFileNameW(d: W, p: W, u: u32, b: *mut u16) -> u32 {
         static N: AtomicU32 = AtomicU32::new(1);
         let n = if u != 0 { u } else { std::process::id() * 64 + N.fetch_add(1, SeqCst) };
-        let s = format!("{}\\{}{:X}.tmp", wstr(d).trim_end_matches('\\'), wstr(p).chars().take(3).collect::<String>(), n & 0xFFFF);
-        if u == 0 && ok(File::create(path_in(&s))) == 0 { return 0; }
-        out_w(&s, b, 260); n & 0xFFFF
+        named(wname(d).and_then(|d| Ok((d, wname(p)?))), 0, |(d, p)| {
+            let s = format!("{}\\{}{:X}.tmp", d.trim_end_matches('\\'), p.chars().take(3).collect::<String>(), n & 0xFFFF);
+            if u == 0 && ok(File::create(path_in(&s))) == 0 { return 0; }
+            out_w(&s, b, 260); n & 0xFFFF
+        })
     }
     GetUserProfileDirectoryW(t: H, b: *mut u16, n: *mut u32) -> i32 { let h = variable("USERPROFILE").unwrap_or_default(); let r = out_w(&h, b, *n); let need = wide(&h).len() as u32; let fits = r < need; *n = need; if !fits { set_error(122); } fits as i32 }
     GetComputerNameExW(k: u32, b: *mut u16, n: *mut u32) -> i32 { let r = out_w("AXIOM", b, *n); if r == 6 { *n = 6; set_error(234); return 0; } *n = r; 1 }
@@ -566,8 +579,8 @@ api! {
     IsBadReadPtr(p: usize, n: usize) -> i32 { (p < 4096) as i32 }
 
     // Files
-    CreateFileW(n: W, a: u32, s: u32, x: usize, how: u32, f: u32, t: H) -> H { open(&wstr(n), a, how, f) }
-    CreateFileA(n: A, a: u32, s: u32, x: usize, how: u32, f: u32, t: H) -> H { open(&astr(n), a, how, f) }
+    CreateFileW(n: W, a: u32, s: u32, x: usize, how: u32, f: u32, t: H) -> H { named(wname(n), BAD, |n| open(&n, a, how, f)) }
+    CreateFileA(n: A, a: u32, s: u32, x: usize, how: u32, f: u32, t: H) -> H { named(aname(n), BAD, |n| open(&n, a, how, f)) }
     ReadFile(h: H, b: *mut u8, n: u32, got: *mut u32, ov: usize) -> i32 { read(h, b, n, got, ov) }
     WriteFile(h: H, b: *const u8, n: u32, got: *mut u32, ov: usize) -> i32 { write(h, b, n, got, ov) }
     ReadFileEx(h: H, b: *mut u8, n: u32, ov: usize, f: usize) -> i32 { let mut g = 0; let r = read(h, b, n, &mut g, ov); let e = if r == 0 { last_error() } else { 0 }; let f: extern "win64" fn(u32, u32, usize) = std::mem::transmute(f); f(e, g, ov); 1 }
@@ -647,33 +660,33 @@ api! {
     GetFinalPathNameByHandleA(h: H, b: *mut u8, n: u32, f: u32) -> u32 { match obj(h).as_deref() { Some(Obj::File { path, .. }) if !path.is_empty() => out_a(&format!("\\\\?\\{}", windows_path(path)), b, n), _ => { set_error(6); 0 } } }
     GetFileTime(h: H, a: *mut u64, b: *mut u64, c: *mut u64) -> i32 { let Some(f) = fd(h) else { return 0 }; let Ok(m) = borrow(f).metadata() else { return 0 }; let t = file_time(m.mtime(), m.mtime_nsec()); give(a, t); give(b, t); give(c, t); 1 }
     SetFileTime(h: H, a: usize, b: usize, c: usize) -> i32 { 1 }
-    GetFileAttributesW(p: W) -> u32 { match fs::metadata(path_in(&wstr(p))) { Ok(m) => attributes(&m), Err(e) => { set_error(win_error(&e)); u32::MAX } } }
-    GetFileAttributesA(p: A) -> u32 { GetFileAttributesW(wide(&astr(p)).as_ptr()) }
-    GetFileAttributesExW(p: W, l: u32, o: usize) -> i32 { match fs::metadata(path_in(&wstr(p))) { Ok(m) => { let t = file_time(m.mtime(), m.mtime_nsec()); (wr(o, attributes(&m)), wr(o + 4, t), wr(o + 12, t), wr(o + 20, t), wr(o + 28, (m.len() >> 32) as u32), wr(o + 32, m.len() as u32)); 1 } Err(e) => { set_error(win_error(&e)); 0 } } }
-    SetFileAttributesW(p: W, a: u32) -> i32 { ok(fs::metadata(path_in(&wstr(p)))) }
-    DeleteFileW(p: W) -> i32 { ok(fs::remove_file(path_in(&wstr(p)))) }
-    DeleteFileA(p: A) -> i32 { ok(fs::remove_file(path_in(&astr(p)))) }
-    CreateDirectoryW(p: W, s: usize) -> i32 { ok(fs::create_dir(path_in(&wstr(p)))) }
-    CreateDirectoryA(p: A, s: usize) -> i32 { ok(fs::create_dir(path_in(&astr(p)))) }
-    RemoveDirectoryW(p: W) -> i32 { ok(fs::remove_dir(path_in(&wstr(p)))) }
-    RemoveDirectoryA(p: A) -> i32 { ok(fs::remove_dir(path_in(&astr(p)))) }
-    MoveFileExW(a: W, b: W, f: u32) -> i32 { let (a, b) = (path_in(&wstr(a)), path_in(&wstr(b))); if f & 1 == 0 && fs::metadata(&b).is_ok() { set_error(183); return 0; } ok(fs::rename(a, b)) }
-    MoveFileExA(a: A, b: A, f: u32) -> i32 { MoveFileExW(wide(&astr(a)).as_ptr(), wide(&astr(b)).as_ptr(), f) }
+    GetFileAttributesW(p: W) -> u32 { look(wpath(p)) }
+    GetFileAttributesA(p: A) -> u32 { look(apath(p)) }
+    GetFileAttributesExW(p: W, l: u32, o: usize) -> i32 { match wpath(p).and_then(fs::metadata) { Ok(m) => { let t = file_time(m.mtime(), m.mtime_nsec()); (wr(o, attributes(&m)), wr(o + 4, t), wr(o + 12, t), wr(o + 20, t), wr(o + 28, (m.len() >> 32) as u32), wr(o + 32, m.len() as u32)); 1 } Err(e) => { set_error(win_error(&e)); 0 } } }
+    SetFileAttributesW(p: W, a: u32) -> i32 { ok(wpath(p).and_then(fs::metadata)) }
+    DeleteFileW(p: W) -> i32 { ok(wpath(p).and_then(fs::remove_file)) }
+    DeleteFileA(p: A) -> i32 { ok(apath(p).and_then(fs::remove_file)) }
+    CreateDirectoryW(p: W, s: usize) -> i32 { ok(wpath(p).and_then(fs::create_dir)) }
+    CreateDirectoryA(p: A, s: usize) -> i32 { ok(apath(p).and_then(fs::create_dir)) }
+    RemoveDirectoryW(p: W) -> i32 { ok(wpath(p).and_then(fs::remove_dir)) }
+    RemoveDirectoryA(p: A) -> i32 { ok(apath(p).and_then(fs::remove_dir)) }
+    MoveFileExW(a: W, b: W, f: u32) -> i32 { ok(moved(wpath(a), wpath(b), f & 1 != 0)) }
+    MoveFileExA(a: A, b: A, f: u32) -> i32 { ok(moved(apath(a), apath(b), f & 1 != 0)) }
     MoveFileW(a: W, b: W) -> i32 { MoveFileExW(a, b, 0) }
-    MoveFileA(a: A, b: A) -> i32 { MoveFileExW(wide(&astr(a)).as_ptr(), wide(&astr(b)).as_ptr(), 0) }
-    CopyFileW(a: W, b: W, new: i32) -> i32 { let (a, b) = (path_in(&wstr(a)), path_in(&wstr(b))); if new != 0 && fs::metadata(&b).is_ok() { set_error(80); return 0; } ok(fs::copy(a, b)) }
-    CopyFileA(a: A, b: A, new: i32) -> i32 { CopyFileW(wide(&astr(a)).as_ptr(), wide(&astr(b)).as_ptr(), new) }
-    FindFirstFileW(p: W, o: usize) -> H { find_first(&wstr(p), o, true) }
-    FindFirstFileA(p: A, o: usize) -> H { find_first(&astr(p), o, false) }
-    FindFirstFileExW(p: W, l: u32, o: usize, s: u32, x: usize, f: u32) -> H { find_first(&wstr(p), o, true) }
-    FindFirstFileExA(p: A, l: u32, o: usize, s: u32, x: usize, f: u32) -> H { find_first(&astr(p), o, false) }
+    MoveFileA(a: A, b: A) -> i32 { MoveFileExA(a, b, 0) }
+    CopyFileW(a: W, b: W, new: i32) -> i32 { copied(wpath(a), wpath(b), new != 0) }
+    CopyFileA(a: A, b: A, new: i32) -> i32 { copied(apath(a), apath(b), new != 0) }
+    FindFirstFileW(p: W, o: usize) -> H { named(wname(p), BAD, |p| find_first(&p, o, true)) }
+    FindFirstFileA(p: A, o: usize) -> H { named(aname(p), BAD, |p| find_first(&p, o, false)) }
+    FindFirstFileExW(p: W, l: u32, o: usize, s: u32, x: usize, f: u32) -> H { FindFirstFileW(p, o) }
+    FindFirstFileExA(p: A, l: u32, o: usize, s: u32, x: usize, f: u32) -> H { FindFirstFileA(p, o) }
     FindNextFileW(h: H, o: usize) -> i32 { find_next(h, o, true) }
     FindNextFileA(h: H, o: usize) -> i32 { find_next(h, o, false) }
     FindClose(h: H) -> i32 { CloseHandle(h) }
-    GetFullPathNameW(p: W, n: u32, b: *mut u16, f: *mut usize) -> u32 { let s = windows_path(&absolute(&unix_path(&wstr(p)))); let r = out_w(&s, b, n); if !f.is_null() && r < n { *f = s.rfind('\\').map_or(0, |i| b as usize + s[..i + 1].encode_utf16().count() * 2); } r }
-    GetFullPathNameA(p: A, n: u32, b: *mut u8, f: *mut usize) -> u32 { let s = windows_path(&absolute(&unix_path(&astr(p)))); let r = out_a(&s, b, n); if !f.is_null() && r < n { *f = s.rfind('\\').map_or(0, |i| b as usize + i + 1); } r }
-    GetLongPathNameW(p: W, b: *mut u16, n: u32) -> u32 { out_w(&wstr(p), b, n) }
-    GetShortPathNameW(p: W, b: *mut u16, n: u32) -> u32 { out_w(&wstr(p), b, n) }
+    GetFullPathNameW(p: W, n: u32, b: *mut u16, f: *mut usize) -> u32 { named(wname(p), 0, |p| { let s = windows_path(&absolute(&unix_path(&p))); let r = out_w(&s, b, n); if !f.is_null() && r < n { *f = s.rfind('\\').map_or(0, |i| b as usize + s[..i + 1].encode_utf16().count() * 2); } r }) }
+    GetFullPathNameA(p: A, n: u32, b: *mut u8, f: *mut usize) -> u32 { named(aname(p), 0, |p| { let s = windows_path(&absolute(&unix_path(&p))); let r = out_a(&s, b, n); if !f.is_null() && r < n { *f = s.rfind('\\').map_or(0, |i| b as usize + i + 1); } r }) }
+    GetLongPathNameW(p: W, b: *mut u16, n: u32) -> u32 { named(wname(p), 0, |p| out_w(&p, b, n)) }
+    GetShortPathNameW(p: W, b: *mut u16, n: u32) -> u32 { GetLongPathNameW(p, b, n) }
     GetDriveTypeW(p: W) -> u32 { if wstr(p).to_uppercase().starts_with('C') || p.is_null() { 3 } else { 1 } }
     GetDriveTypeA(p: A) -> u32 { if astr(p).to_uppercase().starts_with('C') || p.is_null() { 3 } else { 1 } }
     GetLogicalDrives() -> u32 { 4 }
@@ -753,8 +766,8 @@ api! {
     GenerateConsoleCtrlEvent(e: u32, g: u32) -> i32 { syscall(62, [-(g as i64) as u64, 2, 0, 0, 0, 0]); 1 }
 
     // Processes, threads and waiting
-    CreateProcessW(a: W, l: W, x: usize, y: usize, i: i32, f: u32, e: usize, d: W, si: usize, pi: usize) -> i32 { create_process(&wstr(a), &wstr(l), f, env_block(e, f & 0x400 != 0), &wstr(d), si, pi) }
-    CreateProcessA(a: A, l: A, x: usize, y: usize, i: i32, f: u32, e: usize, d: A, si: usize, pi: usize) -> i32 { create_process(&astr(a), &astr(l), f, env_block(e, f & 0x400 != 0), &astr(d), si, pi) }
+    CreateProcessW(a: W, l: W, x: usize, y: usize, i: i32, f: u32, e: usize, d: W, si: usize, pi: usize) -> i32 { named(wname(a).and_then(|a| Ok((a, wname(l)?, wname(d)?))), 0, |(a, l, d)| create_process(&a, &l, f, env_block(e, f & 0x400 != 0), &d, si, pi)) }
+    CreateProcessA(a: A, l: A, x: usize, y: usize, i: i32, f: u32, e: usize, d: A, si: usize, pi: usize) -> i32 { named(aname(a).and_then(|a| Ok((a, aname(l)?, aname(d)?))), 0, |(a, l, d)| create_process(&a, &l, f, env_block(e, f & 0x400 != 0), &d, si, pi)) }
     GetExitCodeProcess(h: H, c: *mut u32) -> i32 { let Some(o) = obj(h) else { return 0 }; take(&o, true); if let Obj::Process { code, .. } = &*o { give(c, code.lock().unwrap().unwrap_or(259)); return 1; } 0 }
     InitializeProcThreadAttributeList(p: usize, n: u32, f: u32, s: *mut usize) -> i32 { if p == 0 { give(s, 64); set_error(122); return 0; } 1 }
     CreateThread(s: usize, n: usize, f: usize, a: usize, fl: u32, id: *mut u32) -> H { let (h, i) = thread(f, a, n, fl & 4 != 0); give(id, i); h }
@@ -954,7 +967,7 @@ api! {
     K32GetProcessMemoryInfo(h: H, p: usize, n: u32) -> i32 { std::ptr::write_bytes(p as *mut u8, 0, n as usize); wr(p, n); 1 }
     FindResourceW(m: H, n: W, t: W) -> usize { set_error(1812); 0 }
     FindResourceA(m: H, n: A, t: A) -> usize { set_error(1812); 0 }
-    SearchPathW(p: W, f: W, e: W, n: u32, b: *mut u16, l: usize) -> u32 { let f = wstr(f); let x = wstr(e); for d in [exe_dir(), absolute(".")].into_iter().chain(std::env::var("PATH").unwrap_or_default().split(':').map(String::from)) { for f in [f.clone(), format!("{f}{x}")] { if let Some(r) = real_case(&format!("{d}/{f}")) && fs::metadata(&r).is_ok_and(|m| m.is_file()) { return out_w(&windows_path(&absolute(&r)), b, n); } } } set_error(2); 0 }
+    SearchPathW(p: W, f: W, e: W, n: u32, b: *mut u16, l: usize) -> u32 { let Ok((f, x)) = wname(f).and_then(|f| Ok((f, wname(e)?))) else { set_error(123); return 0 }; for d in [exe_dir(), absolute(".")].into_iter().chain(std::env::var("PATH").unwrap_or_default().split(':').map(String::from)) { for f in [f.clone(), format!("{f}{x}")] { if let Some(r) = real_case(&format!("{d}/{f}")) && fs::metadata(&r).is_ok_and(|m| m.is_file()) { return out_w(&windows_path(&absolute(&r)), b, n); } } } set_error(2); 0 }
 }
 /// Functions that only need to say yes, or no, or nothing.
 fn more() -> Vec<(&'static str, usize)> {

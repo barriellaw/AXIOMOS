@@ -27,8 +27,8 @@ pub const WIN_WAIT: u64 = 0xA00F;
 
 pub fn cstr(s: &str) -> Vec<u8> { s.bytes().filter(|b| *b != 0).chain([0]).collect() }
 /// Why AXIOM can't run a file, or nothing if it can.
-pub fn explain(path: &str) -> Option<String> {
-    let (p, mut b) = (cstr(path), vec![0u8; 600]);
+pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
+    let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);
     let n = syscall(EXPLAIN, [p.as_ptr() as u64, b.as_mut_ptr() as u64, 600, 0, 0, 0]);
     (n > 0).then(|| String::from_utf8_lossy(&b[..n as usize]).into_owned())
 }

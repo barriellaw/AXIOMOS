@@ -1,10 +1,18 @@
 //! AXIOM's command line. Starts Linux, Windows and DOS programs alike, joins them with
 //! pipes, and says why when something can't run.
-use std::{env, fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
+extern crate alloc;
+#[path = "../../../kernel/src/name.rs"]
+#[allow(dead_code)] // its lengths are the kernel's business
+mod name;
+use std::{env, ffi::{OsStr, OsString}, os::unix::ffi::{OsStrExt, OsStringExt}, fs::{self, File, OpenOptions}, io::{self, BufRead, Read, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}};
 use userland::{draw::{cells, walk}, *};
 
 unsafe extern "C" { fn signal(n: i32, h: extern "C" fn(i32)) -> usize; }
 extern "C" fn ignore(_: i32) {}
+
+// A line is text, and a name in it may not be. So the shell keeps names as the kernel does: `file` on the way in, `os` on the way out.
+fn file(n: &OsStr) -> String { name::kept(n.as_bytes()) }
+fn os(n: &str) -> OsString { OsString::from_vec(name::raw(n)) }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok { Word(String, bool), Op(&'static str) }
@@ -52,7 +60,7 @@ fn expand(w: String, out: &mut Vec<String>) {
     let (dir, pat) = w.rsplit_once('/').map_or(("", w.as_str()), |(d, p)| (d, p));
     let look = if w.starts_with('/') && dir.is_empty() { "/" } else if dir.is_empty() { "." } else { dir };
     let p: Vec<char> = pat.chars().collect();
-    let mut v: Vec<String> = fs::read_dir(look).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned())
+    let mut v: Vec<String> = fs::read_dir(os(look)).into_iter().flatten().flatten().map(|e| file(&e.file_name()))
         .filter(|n| (!n.starts_with('.') || pat.starts_with('.')) && matches(&p, &n.chars().collect::<Vec<_>>())).map(|n| if w.contains('/') { format!("{dir}/{n}") } else { n }).collect();
     v.sort();
     if v.is_empty() { out.push(w) } else { out.extend(v) }
@@ -60,13 +68,14 @@ fn expand(w: String, out: &mut Vec<String>) {
 
 /// Finds a program the way people expect from any system: by path, in this folder, on the
 /// PATH, with or without .exe/.com, capitals or not.
-fn find(name: &str) -> Option<PathBuf> {
-    let dirs: Vec<PathBuf> = if name.contains('/') { vec![Path::new(name).parent()?.to_path_buf()] } else { env::split_paths(&env::var("PATH").unwrap_or_default()).chain([PathBuf::from(".")]).collect() };
-    let base = Path::new(name).file_name()?.to_string_lossy().into_owned();
-    for d in &dirs { let p = d.join(&base); if p.is_file() { return Some(if name.contains('/') { PathBuf::from(name) } else { p }); } }
+fn find(word: &str) -> Option<PathBuf> {
+    let name = &os(word);
+    let dirs: Vec<PathBuf> = if word.contains('/') { vec![Path::new(name).parent()?.to_path_buf()] } else { env::split_paths(&env::var("PATH").unwrap_or_default()).chain([PathBuf::from(".")]).collect() };
+    let base = file(Path::new(name).file_name()?);
+    for d in &dirs { let p = d.join(os(&base)); if p.is_file() { return Some(if word.contains('/') { PathBuf::from(name) } else { p }); } }
     for d in &dirs {
         for e in fs::read_dir(if d.as_os_str().is_empty() { Path::new(".") } else { d }).into_iter().flatten().flatten() {
-            let n = e.file_name().to_string_lossy().to_lowercase();
+            let n = file(&e.file_name()).to_lowercase();
             if [String::new(), ".exe".into(), ".com".into()].iter().any(|x| n == format!("{}{x}", base.to_lowercase())) && e.path().is_file() { return Some(e.path()); }
         }
     }
@@ -88,41 +97,42 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
 
 /// Commands the shell does itself. `None` means it isn't one.
 fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
-    let say = |r: io::Result<()>, what: &str| r.map(|_| 0).map_err(|e| format!("{what}: {}", plain(&e)));
-    let each = |f: &dyn Fn(&str) -> io::Result<()>| { for p in a[1..].iter().filter(|p| !p.starts_with('-')) { f(p).map_err(|e| format!("{p}: {}", plain(&e)))?; } Ok(0) };
+    let say = |r: io::Result<()>, what: &str| r.map(|_| 0).map_err(|e| format!("{}: {}", name::shown(what), plain(&e)));
+    let each = |f: &dyn Fn(&Path) -> io::Result<()>| { for p in a[1..].iter().filter(|p| !p.starts_with('-')) { f(os(p).as_ref()).map_err(|e| format!("{}: {}", name::shown(p), plain(&e)))?; } Ok(0) };
     let have = |n: &str| find(n).is_some();
     Some(match a[0].as_str() {
-        "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| env::var("HOME").unwrap_or("/".into())); say(env::set_current_dir(&d), &d) }
+        "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| env::var("HOME").unwrap_or("/".into())); say(env::set_current_dir(os(&d)), &d) }
         "pwd" => { let _ = writeln!(out, "{}", env::current_dir().unwrap_or_default().display()); Ok(0) }
         "help" => { let _ = out.write_all(HELP.as_bytes()); Ok(0) }
         "exit" => std::process::exit(a.get(1).and_then(|v| v.parse().ok()).unwrap_or(0)),
-        "export" | "set" => { for v in &a[1..] { if let Some((k, v)) = v.split_once('=') { unsafe { env::set_var(k, v) } } } Ok(0) }
+        "export" | "set" => { for v in &a[1..] { if let Some((k, v)) = v.split_once('=') { unsafe { env::set_var(os(k), os(v)) } } } Ok(0) }
         "programs" => {
             let mut v: Vec<_> = fs::read_dir("/programs").into_iter().flatten().flatten().filter(|e| e.path().is_file() && e.file_name() != "README.txt").collect();
             v.sort_by_key(|e| e.file_name());
-            for e in v { let n = e.file_name().to_string_lossy().into_owned(); let _ = match explain(&e.path().to_string_lossy()) { None => writeln!(out, "  {n:24} \x1b[32mready to run\x1b[0m"), Some(w) => writeln!(out, "  {n:24} \x1b[31mcan't run yet\x1b[0m  {w}") }; }
+            for e in v { let n = e.file_name().to_string_lossy().into_owned(); let _ = match explain(e.path().as_os_str().as_bytes()) { None => writeln!(out, "  {n:24} \x1b[32mready to run\x1b[0m"), Some(w) => writeln!(out, "  {n:24} \x1b[31mcan't run yet\x1b[0m  {w}") }; }
             Ok(0)
         }
         "poweroff" => { syscall(POWER, [0; 6]); Ok(0) }
         "restart" => { syscall(POWER, [1, 0, 0, 0, 0, 0]); Ok(0) }
         // The rest stand in for the usual tools when those aren't on the disk.
         "clear" if !have("clear") => { let _ = out.write_all(b"\x1b[H\x1b[2J\x1b[3J"); Ok(0) }
-        "echo" if !have("echo") => { let _ = writeln!(out, "{}", a[1..].join(" ")); Ok(0) }
+        "echo" if !have("echo") => { let _ = out.write_all(&name::raw(&(a[1..].join(" ") + "\n"))); Ok(0) }
         "ls" if !have("ls") => {
             let d = a.get(1).map_or(".", |s| s.as_str());
-            match fs::read_dir(d) { Err(e) => Err(format!("{d}: {}", plain(&e))), Ok(r) => { let mut v: Vec<String> = r.flatten().map(|e| e.file_name().to_string_lossy().into_owned() + if e.path().is_dir() { "/" } else { "" }).collect(); v.sort(); for n in v { let _ = writeln!(out, "{n}"); } Ok(0) } }
+            match fs::read_dir(os(d)) { Err(e) => Err(format!("{}: {}", name::shown(d), plain(&e))), Ok(r) => { let mut v: Vec<String> = r.flatten().map(|e| file(&e.file_name()) + if e.path().is_dir() { "/" } else { "" }).collect(); v.sort(); for n in v { let _ = out.write_all(&name::raw(&(n + "\n"))); } Ok(0) } }
         }
-        "cat" if !have("cat") => { for p in &a[1..] { match fs::read(p) { Ok(b) => { let _ = out.write_all(&b); } Err(e) => return Some(Err(format!("{p}: {}", plain(&e)))) } } Ok(0) }
+        "cat" if !have("cat") => { for p in &a[1..] { match fs::read(os(p)) { Ok(b) => { let _ = out.write_all(&b); } Err(e) => return Some(Err(format!("{}: {}", name::shown(p), plain(&e)))) } } Ok(0) }
         "mkdir" if !have("mkdir") => each(&|p| fs::create_dir_all(p)),
-        "rm" if !have("rm") => each(&|p| if Path::new(p).is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }),
-        "cp" if !have("cp") && a.len() == 3 => say(fs::copy(&a[1], &a[2]).map(|_| ()), &a[1]),
-        "mv" if !have("mv") && a.len() == 3 => say(fs::rename(&a[1], &a[2]), &a[1]),
+        "rm" if !have("rm") => each(&|p| if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }),
+        "cp" if !have("cp") && a.len() == 3 => say(fs::copy(os(&a[1]), os(&a[2])).map(|_| ()), &a[1]),
+        "mv" if !have("mv") && a.len() == 3 => say(fs::rename(os(&a[1]), os(&a[2])), &a[1]),
         "ps" if !have("ps") => { for e in fs::read_dir("/proc").into_iter().flatten().flatten() { if let Ok(c) = fs::read_to_string(e.path().join("comm")) && e.file_name() != "self" { let _ = write!(out, "{:>6} {c}", e.file_name().to_string_lossy()); } } Ok(0) }
         "kill" if !have("kill") => { for p in &a[1..] { if let Ok(n) = p.parse::<u64>() { syscall(62, [n, 15, 0, 0, 0, 0]); } } Ok(0) }
         _ => return None,
     })
 }
 fn plain(e: &io::Error) -> String {
+    if e.raw_os_error() == Some(36) { return "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.".into(); }
     match e.kind() { io::ErrorKind::NotFound => "there is no such file or folder".into(), io::ErrorKind::NotADirectory => "that isn't a folder".into(), io::ErrorKind::AlreadyExists => "it already exists".into(), io::ErrorKind::DirectoryNotEmpty => "the folder isn't empty".into(), _ => e.to_string() }
 }
 
@@ -163,8 +173,8 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
     for (i, c) in cmds.iter().enumerate() {
         if c.args.is_empty() { return if n == 1 { Ok(0) } else { Err("There's an empty command in the middle of that line.".into()) }; }
         let mut stdin = prev.take();
-        if let Some(f) = &c.input { stdin = Some(File::open(f).map_err(|e| format!("{f}: {}", plain(&e)))?.into()); }
-        let mut file = match &c.output { Some((f, add)) => Some(OpenOptions::new().create(true).write(true).append(*add).truncate(!add).open(f).map_err(|e| format!("{f}: {}", plain(&e)))?), None => None };
+        if let Some(f) = &c.input { stdin = Some(File::open(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?.into()); }
+        let mut file = match &c.output { Some((f, add)) => Some(OpenOptions::new().create(true).write(true).append(*add).truncate(!add).open(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?), None => None };
         let mut buf = Vec::new();
         if let Some(r) = builtin(&c.args, &mut buf) {
             code = r.unwrap_or_else(|e| { eprintln!("{e}"); 1 });
@@ -178,17 +188,17 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
             } else { let _ = io::stdout().write_all(&buf); let _ = io::stdout().flush(); }
             continue;
         }
-        let Some(path) = find(&c.args[0]) else { code = 127; eprintln!("{}: there's no program or command with that name. Type help for a list.", c.args[0]); prev = Some(Stdio::null()); continue };
+        let Some(path) = find(&c.args[0]) else { code = 127; eprintln!("{}: there's no program or command with that name. Type help for a list.", name::shown(&c.args[0])); prev = Some(Stdio::null()); continue };
         let mut p = Command::new(&path);
-        std::os::unix::process::CommandExt::arg0(&mut p, &c.args[0]);
-        p.args(&c.args[1..]);
+        std::os::unix::process::CommandExt::arg0(&mut p, os(&c.args[0]));
+        p.args(c.args[1..].iter().map(|a| os(a)));
         if let Some(s) = stdin { p.stdin(s); }
         if c.join { match &file { Some(f) => { p.stderr(f.try_clone().map_err(|e| e.to_string())?); } None => { p.stderr(io::stdout().lock().try_clone_fd()); } } }
-        if let Some(f) = &c.errors { p.stderr(File::create(f).map_err(|e| format!("{f}: {}", plain(&e)))?); }
+        if let Some(f) = &c.errors { p.stderr(File::create(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?); }
         if let Some(f) = file { p.stdout(f); } else if i + 1 < n { p.stdout(Stdio::piped()); }
         match p.spawn() {
             Ok(mut k) => { prev = k.stdout.take().map(Stdio::from); kids.push(k); }
-            Err(e) => { code = 126; eprintln!("{}: {}", c.args[0], explain(&path.to_string_lossy()).unwrap_or_else(|| plain(&e))); prev = Some(Stdio::null()); }
+            Err(e) => { code = 126; eprintln!("{}: {}", name::shown(&c.args[0]), explain(path.as_os_str().as_bytes()).unwrap_or_else(|| plain(&e))); prev = Some(Stdio::null()); }
         }
     }
     drop(prev);
@@ -213,7 +223,7 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
     let mut rows = 0; // rows the text used last time, to redraw from its start
     let r = loop {
         let w = console_size().0.max(10) as usize;
-        let s: String = l.iter().collect();
+        let s = name::shown(&l.iter().collect::<String>());
         let mut t = String::new();
         if rows > 0 { t += &format!("\x1b[{rows}A"); }
         t += &format!("\r\x1b[J{prompt}{s}");
@@ -240,9 +250,9 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                 let s = l[..x].iter().rposition(|c| *c == ' ').map_or(0, |i| i + 1);
                 let word: String = l[s..x].iter().collect();
                 let (d, p) = word.rsplit_once('/').map_or((".".to_string(), word.clone()), |(d, p)| (if d.is_empty() { "/".into() } else { d.to_string() }, p.to_string()));
-                let mut dirs = vec![PathBuf::from(d)];
+                let mut dirs = vec![PathBuf::from(os(&d))];
                 if s == 0 && !word.contains('/') { dirs.extend(env::split_paths(&env::var("PATH").unwrap_or_default())); }
-                let mut v: Vec<String> = dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.file_name().to_string_lossy().into_owned() + if e.path().is_dir() { "/" } else { "" }).filter(|n| n.starts_with(&p)).collect();
+                let mut v: Vec<String> = dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).map(|e| file(&e.file_name()) + if e.path().is_dir() { "/" } else { "" }).filter(|n| n.starts_with(&p)).collect();
                 v.sort();
                 v.dedup();
                 if let Some(f) = v.first() {
@@ -251,7 +261,7 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                     let n = (0..=n).rev().find(|n| f.is_char_boundary(*n)).unwrap_or(0);
                     let mut add = f.get(p.len()..n).unwrap_or("").to_string();
                     if v.len() == 1 && !f.ends_with('/') { add.push(' '); }
-                    if add.is_empty() { println!(); println!("{}", v.iter().take(60).cloned().collect::<Vec<_>>().join("  ")); rows = 0; }
+                    if add.is_empty() { println!(); println!("{}", v.iter().take(60).map(|n| name::shown(n)).collect::<Vec<_>>().join("  ")); rows = 0; }
                     for c in add.chars() { l.insert(x, c); x += 1; }
                 }
             }
@@ -260,7 +270,7 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                 Some(b'C') => x = (x + 1).min(l.len()), Some(b'D') => x = x.saturating_sub(1), Some(b'H') => x = 0, Some(b'F') => x = l.len(),
                 Some(b'3') => { byte(); if x < l.len() { l.remove(x); } } Some(b'0'..=b'9') => { byte(); } _ => {} } } }
             32..=126 => { l.insert(x, b as char); x += 1; }
-            0xC0.. => { let n = if b >= 0xF0 { 3 } else if b >= 0xE0 { 2 } else { 1 }; let mut v = vec![b]; for _ in 0..n { v.extend(byte()); } for c in String::from_utf8_lossy(&v).chars() { l.insert(x, c); x += 1; } }
+            0xC0.. => { let n = if b >= 0xF0 { 3 } else if b >= 0xE0 { 2 } else { 1 }; let mut v = vec![b]; for _ in 0..n { v.extend(byte()); } for c in name::kept(&v).chars() { l.insert(x, c); x += 1; } }
             _ => {}
         }
     };
@@ -270,14 +280,14 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
 
 fn main() {
     unsafe { signal(2, ignore) };
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = env::args_os().map(|a| file(&a)).collect();
     let mut last = 0;
     if args.len() > 2 && args[1] == "-c" { run_line(&args[2], &mut last); std::process::exit(last); }
     if let Some(f) = args.get(1) {
-        match fs::read_to_string(f) { Ok(s) => for l in s.lines() { run_line(l, &mut last); }, Err(e) => { eprintln!("{f}: {}", plain(&e)); last = 1; } }
+        match fs::read(os(f)) { Ok(s) => for l in name::kept(&s).lines() { run_line(l, &mut last); }, Err(e) => { eprintln!("{}: {}", name::shown(f), plain(&e)); last = 1; } }
         std::process::exit(last);
     }
-    if console_mode().is_none() { for l in io::stdin().lines().map_while(Result::ok) { run_line(&l, &mut last); } std::process::exit(last); }
+    if console_mode().is_none() { for l in io::stdin().lock().split(b'\n').map_while(Result::ok) { run_line(name::kept(&l).trim_end_matches('\r'), &mut last); } std::process::exit(last); }
     println!("\x1b[1mAXIOM\x1b[0m terminal. Type \x1b[36mhelp\x1b[0m for commands, or a program's name to run it.");
     let mut history: Vec<String> = Vec::new();
     loop {

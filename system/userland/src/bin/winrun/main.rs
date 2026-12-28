@@ -109,8 +109,9 @@ pub fn die(why: &str) -> ! {
     std::process::exit(120)
 }
 
-fn load_image(path: &str) -> Result<usize, String> {
-    let f = std::fs::read(path).map_err(|e| e.to_string())?;
+fn load_image(file: impl AsRef<std::path::Path>) -> Result<usize, String> {
+    let f = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let path = file.as_ref().to_string_lossy();
     let g = |o: usize, n: usize| f.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64) as usize).ok_or("The file is incomplete or damaged.".to_string());
     let p = g(0x3C, 4)?;
     if f.get(p..p + 4) != Some(b"PE\0\0") || g(p + 4, 2)? != 0x8664 { return Err("It isn't a 64-bit Windows program.".into()); }
@@ -188,10 +189,13 @@ pub fn tls_callbacks(why: u32) {
 /// a trace in its log, which leaves what the program prints alone.
 pub fn traced() -> bool { std::env::var_os("AXIOM_TRACE").is_some_and(|v| v != "calls") }
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(path) = args.first() else { die("Which Windows program should run?") };
-    let full = std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or(path.clone());
-    let _ = EXE.set((0, full.clone()));
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let Some(file) = args.first() else { die("Which Windows program should run?") };
+    let full = std::fs::canonicalize(file).unwrap_or(file.into());
+    // The program sees its own name and what follows it as text, whatever they are.
+    let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let path = &args[0];
+    let _ = EXE.set((0, full.to_string_lossy().into_owned()));
     kernel::start(&args);
     thread_block();
     let b = load_image(&full).unwrap_or_else(|e| die(&format!("{path}: {e}")));

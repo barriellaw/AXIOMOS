@@ -17,6 +17,8 @@ pub const TWICE: &str = "two things in it have the same name";
 pub const MANY: usize = 200_000;
 /// The longest path, without the slash in front. The longest in 36 real packages has 172 bytes.
 pub const LENGTH: usize = 1000;
+/// The longest part of a path that AXIOM's kernel takes, in bytes.
+const PART: usize = 255;
 const CUT: Bad = Damaged("it ends too early");
 const NUMBER: Bad = Damaged("a number in it makes no sense");
 
@@ -27,7 +29,7 @@ pub fn clean(b: &[u8]) -> Result<String, Bad> {
     if b.len() > LENGTH { return Err(Unsafe(LONG)); }
     let mut out = String::new();
     for p in shown(b)?.split('/') {
-        match p { "" | "." => {} ".." => return Err(Unsafe(OUTSIDE)), p => { if !out.is_empty() { out.push('/'); } out += p; } }
+        match p { "" | "." => {} ".." => return Err(Unsafe(OUTSIDE)), p if p.len() > PART => return Err(Unsafe(LONG)), p => { if !out.is_empty() { out.push('/'); } out += p; } }
     }
     Ok(out)
 }

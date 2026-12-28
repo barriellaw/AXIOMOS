@@ -38,18 +38,23 @@ impl Stream {
 fn put(fd: i32, mut b: &[u8]) -> i32 { while !b.is_empty() { let r = syscall(1, [fd as u64, b.as_ptr() as u64, b.len() as u64, 0, 0, 0]); if r == -4 { continue; } if r < 0 { return -1; } b = &b[r as usize..]; } 0 }
 fn on<T>(f: usize, bad: T, g: impl FnOnce(&mut Stream) -> T) -> T { match STREAMS.lock().unwrap().get_mut(&f) { Some(s) => g(s), None => bad } }
 pub fn flush_all() { for s in STREAMS.lock().unwrap().values_mut() { s.flush(); } }
-unsafe fn open(name: &str, mode: &str) -> usize {
+unsafe fn open(name: std::io::Result<String>, mode: &str) -> usize {
     let mut o = std::fs::OpenOptions::new();
     let plus = mode.contains('+');
     match mode.chars().next() { Some('r') => { o.read(true).write(plus); } Some('w') => { o.write(true).create(true).truncate(true).read(plus); } Some('a') => { o.append(true).create(true).read(plus); } _ => return 0 }
-    match o.open(path_in(name)) {
+    match name.and_then(|n| o.open(path_in(&n))) {
         Ok(f) => { let fd = std::os::fd::IntoRawFd::into_raw_fd(f); unsafe { let p = alloc(48, true); STREAMS.lock().unwrap().insert(p, stream(fd, !mode.contains('b'), false)); p } }
         Err(e) => { set_errno(e.raw_os_error().unwrap_or(22)); 0 }
     }
 }
 thread_local! { static ERRNO: std::cell::UnsafeCell<i32> = const { std::cell::UnsafeCell::new(0) }; }
 /// The two systems number the first 34 errors alike. Of the others only these ever come from Linux here.
-fn set_errno(e: i32) { let e = match e { 35 => 36, 36 => 38, 37 => 39, 38 => 40, 39 => 41, 84 => 42, e => e }; ERRNO.with(|p| unsafe { *p.get() = e }) }
+pub fn set_errno(e: i32) { let e = match e { 35 => 36, 36 => 38, 37 => 39, 38 => 40, 39 => 41, 84 => 42, e => e }; ERRNO.with(|p| unsafe { *p.get() = e }) }
+
+/// Goes on with a name, or answers `bad` and remembers why, for C.
+pub fn given<N, T>(n: std::io::Result<N>, bad: T, f: impl FnOnce(N) -> T) -> T { match n { Ok(n) => f(n), Err(e) => { set_errno(e.raw_os_error().unwrap_or(22)); bad } } }
+/// 0, or -1 and why. The Windows functions below C's leave an error of their own behind as well.
+fn did<T>(r: std::io::Result<T>) -> i32 { if let Err(e) = &r { set_errno(e.raw_os_error().unwrap_or(22)); } ok(r) - 1 }
 
 static ATEXIT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 fn at_exit() { loop { let f = ATEXIT.lock().unwrap().pop(); match f { Some(f) => { let f: extern "win64" fn() = unsafe { std::mem::transmute(f) }; f(); } None => break } } }
@@ -82,8 +87,8 @@ extern "win64" fn wsprintf_w_(a: *const u64) -> i32 { unsafe { fit_w(&fmt::forma
 extern "win64" fn snwprintf_(a: *const u64) -> i32 { unsafe { fit_w(&fmt::format_w(*a.add(2) as W, a.add(3)), *a as _, *a.add(1) as usize) } }
 extern "win64" fn sscanf_(a: *const u64) -> i32 { unsafe { scan(&astr(*a as A), &astr(*a.add(1) as A), a.add(2)) } }
 extern "win64" fn scanf_(a: *const u64) -> i32 { unsafe { let mut l = String::new(); while l.trim().is_empty() { let mut b = vec![]; let more = on(std_stream(0), false, |s| { while let Some(c) = s.get() { b.push(c); if c == b'\n' { return true; } } !b.is_empty() }); if !more { return -1; } l = String::from_utf8_lossy(&b).into_owned(); } scan(&l, &astr(*a as A), a.add(1)) } }
-extern "win64" fn open_(a: *const u64) -> i32 { unsafe { open_fd(&astr(*a as A), *a.add(1) as i32) } }
-extern "win64" fn wopen_(a: *const u64) -> i32 { unsafe { open_fd(&wstr(*a as W), *a.add(1) as i32) } }
+extern "win64" fn open_(a: *const u64) -> i32 { unsafe { open_fd(aname(*a as A), *a.add(1) as i32) } }
+extern "win64" fn wopen_(a: *const u64) -> i32 { unsafe { open_fd(wname(*a as W), *a.add(1) as i32) } }
 variadic!(v_printf => printf_); variadic!(v_wprintf => wprintf_); variadic!(v_fprintf => fprintf_); variadic!(v_fwprintf => fwprintf_);
 variadic!(v_sprintf => sprintf_); variadic!(v_snprintf => snprintf_); variadic!(v_sprintf_s => sprintf_s_); variadic!(v_wsprintf_w => wsprintf_w_);
 variadic!(v_snwprintf => snwprintf_); variadic!(v_sscanf => sscanf_); variadic!(v_scanf => scanf_); variadic!(v_open => open_); variadic!(v_wopen => wopen_);
@@ -130,11 +135,13 @@ unsafe fn found(h: usize, w: usize, p: usize) {
         std::ptr::copy_nonoverlapping((w + 44) as *const u8, (p + 36) as *mut u8, 260);
     }
 }
-fn open_fd(p: &str, f: i32) -> i32 {
+fn open_fd(p: std::io::Result<String>, f: i32) -> i32 {
     let l = f as u32 & 3 | if f & 8 != 0 { 0o2000 } else { 0 } | if f & 0x100 != 0 { 0o100 } else { 0 } | if f & 0x200 != 0 { 0o1000 } else { 0 } | if f & 0x400 != 0 { 0o200 } else { 0 };
-    let p = userland::cstr(&path_in(p));
-    let r = syscall(2, [p.as_ptr() as u64, l as u64, 0o666, 0, 0, 0]);
-    if r < 0 { set_errno(-r as i32); -1 } else { r as i32 }
+    given(p, -1, |p| {
+        let p = userland::cstr(&path_in(&p));
+        let r = syscall(2, [p.as_ptr() as u64, l as u64, 0o666, 0, 0, 0]);
+        if r < 0 { set_errno(-r as i32); -1 } else { r as i32 }
+    })
 }
 /// The common scanf conversions: %d %i %u %x %f %s %c with sizes and widths.
 unsafe fn scan(s: &str, f: &str, mut va: *const u64) -> i32 {
@@ -361,12 +368,12 @@ api! {
     // Streams
     __acrt_iob_func(i: u32) -> usize { std_stream(i as usize) }
     __iob_func() -> usize { std_stream(0) }
-    fopen(n: A, m: A) -> usize { open(&astr(n), &astr(m)) }
-    _wfopen(n: W, m: W) -> usize { open(&wstr(n), &wstr(m)) }
-    _fsopen(n: A, m: A, share: i32) -> usize { open(&astr(n), &astr(m)) }
+    fopen(n: A, m: A) -> usize { open(aname(n), &astr(m)) }
+    _wfopen(n: W, m: W) -> usize { open(wname(n), &wstr(m)) }
+    _fsopen(n: A, m: A, share: i32) -> usize { open(aname(n), &astr(m)) }
     freopen_s(o: *mut usize, n: A, m: A, f: usize) -> i32 {
         // The stream stays the same and gets another file.
-        let new = open(&astr(n), &astr(m));
+        let new = open(aname(n), &astr(m));
         if new == 0 { *o = 0; return *_errno(); }
         let s = STREAMS.lock().unwrap().remove(&new).unwrap();
         release(new);
@@ -377,16 +384,16 @@ api! {
         0
     }
     _fdopen(d: i32, m: A) -> usize { if syscall(72, [d as u64, 1, 0, 0, 0, 0]) < 0 { set_errno(9); return 0; } let p = alloc(48, true); STREAMS.lock().unwrap().insert(p, stream(d, !astr(m).contains('b'), false)); p }
-    _sopen_s(d: *mut i32, n: A, f: i32, share: i32, mode: i32) -> i32 { *d = open_fd(&astr(n), f); if *d < 0 { *_errno() } else { 0 } }
+    _sopen_s(d: *mut i32, n: A, f: i32, share: i32, mode: i32) -> i32 { *d = open_fd(aname(n), f); if *d < 0 { *_errno() } else { 0 } }
     _chsize_s(d: i32, n: i64) -> i32 { let r = syscall(77, [d as u64, n as u64, 0, 0, 0, 0]); if r < 0 { set_errno(-r as i32); -r as i32 } else { 0 } }
-    _stat64(p: A, o: usize) -> i32 { about(std::fs::metadata(path_in(&astr(p))), o) }
+    _stat64(p: A, o: usize) -> i32 { about(apath(p).and_then(std::fs::metadata), o) }
     _fstat64(d: i32, o: usize) -> i32 { about(std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(if d < 0 { set_errno(9); return -1 } else { d })).metadata(), o) }
-    _fullpath(b: *mut u8, p: A, n: usize) -> usize { let s = windows_path(&absolute(&unix_path(&astr(p)))); let (b, n) = if b.is_null() { (alloc(s.len() + 1, true) as *mut u8, s.len() + 1) } else { (b, n) }; if s.len() >= n { set_errno(34); return 0; } fit(&s, b, n); b as usize }
-    _findfirst64i32(p: A, o: usize) -> usize { let mut w = [0u64; 40]; let h = kernel::FindFirstFileA(p, w.as_mut_ptr() as usize); if h == usize::MAX { set_errno(2); } else { found(h, w.as_ptr() as usize, o); } h }
+    _fullpath(b: *mut u8, p: A, n: usize) -> usize { given(aname(p), 0, |p| { let s = windows_path(&absolute(&unix_path(&p))); let (b, n) = if b.is_null() { (alloc(s.len() + 1, true) as *mut u8, s.len() + 1) } else { (b, n) }; if s.len() >= n { set_errno(34); return 0; } fit(&s, b, n); b as usize }) }
+    _findfirst64i32(p: A, o: usize) -> usize { let mut w = [0u64; 40]; let h = kernel::FindFirstFileA(p, w.as_mut_ptr() as usize); if h == usize::MAX { set_errno(if last_error() == 123 { 84 } else { 2 }); } else { found(h, w.as_ptr() as usize, o); } h }
     _findnext64i32(h: usize, o: usize) -> i32 { let mut w = [0u64; 40]; if kernel::FindNextFileA(h, w.as_mut_ptr() as usize) == 0 { set_errno(2); return -1; } found(h, w.as_ptr() as usize, o); 0 }
     _findclose(h: usize) -> i32 { kernel::FindClose(h) - 1 }
-    fopen_s(f: *mut usize, n: A, m: A) -> i32 { *f = open(&astr(n), &astr(m)); if *f == 0 { *_errno() } else { 0 } }
-    _wfopen_s(f: *mut usize, n: W, m: W) -> i32 { *f = open(&wstr(n), &wstr(m)); if *f == 0 { *_errno() } else { 0 } }
+    fopen_s(f: *mut usize, n: A, m: A) -> i32 { *f = open(aname(n), &astr(m)); if *f == 0 { *_errno() } else { 0 } }
+    _wfopen_s(f: *mut usize, n: W, m: W) -> i32 { *f = open(wname(n), &wstr(m)); if *f == 0 { *_errno() } else { 0 } }
     fclose(f: usize) -> i32 { let Some(mut s) = STREAMS.lock().unwrap().remove(&f) else { return -1 }; s.flush(); if s.fd > 2 { drop(std::fs::File::from_raw_fd(s.fd)); release(f); } 0 }
     fflush(f: usize) -> i32 { if f == 0 { flush_all(); 0 } else { on(f, -1, |s| { s.flush(); 0 }) } }
     fwrite(b: *const u8, w: usize, n: usize, f: usize) -> usize { if w == 0 { return 0; } on(f, 0, |s| { s.write(std::slice::from_raw_parts(b, w * n)); n }) }
@@ -424,14 +431,14 @@ api! {
     _write(d: i32, b: *const u8, n: u32) -> i32 { flush_all(); syscall(1, [d as u64, b as u64, n as u64, 0, 0, 0]).max(-1) as i32 }
     _lseek(d: i32, o: i32, h: i32) -> i32 { syscall(8, [d as u64, o as i64 as u64, h as u64, 0, 0, 0]).max(-1) as i32 }
     _lseeki64(d: i32, o: i64, h: i32) -> i64 { syscall(8, [d as u64, o as u64, h as u64, 0, 0, 0]).max(-1) }
-    _access(p: A, m: i32) -> i32 { if std::fs::metadata(path_in(&astr(p))).is_ok() { 0 } else { set_errno(2); -1 } }
-    remove(p: A) -> i32 { if kernel::DeleteFileA(p) != 0 { 0 } else { set_errno(2); -1 } }
+    _access(p: A, m: i32) -> i32 { did(apath(p).and_then(std::fs::metadata)) }
+    remove(p: A) -> i32 { did(apath(p).and_then(std::fs::remove_file)) }
     _unlink(p: A) -> i32 { remove(p) }
-    rename(a: A, b: A) -> i32 { if kernel::MoveFileA(a, b) != 0 { 0 } else { set_errno(2); -1 } }
-    _mkdir(p: A) -> i32 { if kernel::CreateDirectoryA(p, 0) != 0 { 0 } else { set_errno(17); -1 } }
+    rename(a: A, b: A) -> i32 { did(kernel::moved(apath(a), apath(b), false)) }
+    _mkdir(p: A) -> i32 { did(apath(p).and_then(std::fs::create_dir)) }
     _getcwd(b: *mut u8, n: i32) -> usize { let s = windows_path(&absolute(".")); let b = if b.is_null() { alloc(s.len() + 1, true) as *mut u8 } else { b }; fit(&s, b, usize::MAX); b as usize }
-    _chdir(p: A) -> i32 { if kernel::SetCurrentDirectoryA(p) != 0 { 0 } else { set_errno(2); -1 } }
-    system(c: A) -> i32 { if c.is_null() { return 1; } flush_all(); let s = astr(c); if s.trim() == "cls" { print!("\x1b[H\x1b[2J"); let _ = std::io::stdout().flush(); return 0; } if s.trim() == "pause" { print!("Press any key to continue . . . "); let _ = std::io::stdout().flush(); _getch(); println!(); return 0; } std::process::Command::new("/axiom/shell").args(["-c", &s]).status().ok().and_then(|s| s.code()).unwrap_or(-1) }
+    _chdir(p: A) -> i32 { did(apath(p).and_then(std::env::set_current_dir)) }
+    system(c: A) -> i32 { if c.is_null() { return 1; } flush_all(); let s = match aname(c) { Ok(s) => s, Err(_) => { set_errno(84); return -1 } }; if s.trim() == "cls" { print!("\x1b[H\x1b[2J"); let _ = std::io::stdout().flush(); return 0; } if s.trim() == "pause" { print!("Press any key to continue . . . "); let _ = std::io::stdout().flush(); _getch(); println!(); return 0; } std::process::Command::new("/axiom/shell").args(["-c", &s]).status().ok().and_then(|s| s.code()).unwrap_or(-1) }
     _getch() -> i32 { flush_all(); let old = raw_console(false); let mut b = [0u8]; let n = std::io::stdin().read(&mut b); if let Some(o) = old { set_console(&o); } if matches!(n, Ok(1)) { b[0] as i32 } else { -1 } }
     _getche() -> i32 { let c = _getch(); putchar(c); c }
     _kbhit() -> i32 { let old = raw_console(false); let mut n = 0u32; syscall(16, [0, 0x541B, &mut n as *mut _ as u64, 0, 0, 0]); if let Some(o) = old { set_console(&o); } (n > 0) as i32 }
@@ -553,8 +560,8 @@ api! {
     }
     mktime(p: *mut [i32; 9]) -> i64 { let t = *p; let (y, m) = (t[5] as i64 + 1900 - (t[4] < 2) as i64, (t[4] as i64 + 10) % 12); (y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (m * 306 + 5) / 10 + t[3] as i64 - 1 - 719_468) * 86400 + t[2] as i64 * 3600 + t[1] as i64 * 60 + t[0] as i64 }
     _mktime64(p: *mut [i32; 9]) -> i64 { mktime(p) }
-    _splitpath(p: A, d: *mut u8, r: *mut u8, n: *mut u8, e: *mut u8) { let s = astr(p); let (dr, rest) = if s.as_bytes().get(1) == Some(&b':') { s.split_at(2) } else { ("", s.as_str()) }; let i = rest.rfind(['\\', '/']).map_or(0, |i| i + 1); let f = &rest[i..]; let j = f.rfind('.').unwrap_or(f.len()); for (o, t) in [(d, dr), (r, &rest[..i]), (n, &f[..j]), (e, &f[j..])] { if !o.is_null() { fit(t, o, usize::MAX); } } }
-    _makepath(o: *mut u8, d: A, r: A, n: A, e: A) { let (d, mut r, n, e) = (astr(d), astr(r), astr(n), astr(e)); if !r.is_empty() && !r.ends_with(['\\', '/']) { r.push('\\'); } let d = if d.is_empty() || d.ends_with(':') { d } else { d + ":" }; let e = if e.is_empty() || e.starts_with('.') { e } else { format!(".{e}") }; fit(&format!("{d}{r}{n}{e}"), o, usize::MAX); }
+    _splitpath(p: A, d: *mut u8, r: *mut u8, n: *mut u8, e: *mut u8) { let s = given(aname(p), String::new(), |p| p); let (dr, rest) = if s.as_bytes().get(1) == Some(&b':') { s.split_at(2) } else { ("", s.as_str()) }; let i = rest.rfind(['\\', '/']).map_or(0, |i| i + 1); let f = &rest[i..]; let j = f.rfind('.').unwrap_or(f.len()); for (o, t) in [(d, dr), (r, &rest[..i]), (n, &f[..j]), (e, &f[j..])] { if !o.is_null() { fit(t, o, usize::MAX); } } }
+    _makepath(o: *mut u8, d: A, r: A, n: A, e: A) { let of = |p| aname(p); let (d, mut r, n, e) = given(of(d).and_then(|d| Ok((d, of(r)?, of(n)?, of(e)?))), Default::default(), |a| a); if !r.is_empty() && !r.ends_with(['\\', '/']) { r.push('\\'); } let d = if d.is_empty() || d.ends_with(':') { d } else { d + ":" }; let e = if e.is_empty() || e.starts_with('.') { e } else { format!(".{e}") }; fit(&format!("{d}{r}{n}{e}"), o, usize::MAX); }
 }
 extern "win64" fn nothing() -> i32 { 0 }
 fn more() -> Vec<(&'static str, usize)> {

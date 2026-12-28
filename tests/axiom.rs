@@ -344,6 +344,41 @@ fn git_keeps_a_history() {
     has(&inside("git", &script("/programs/git", "/home/g"), &[("/programs/git", git)]), &[&here]);
 }
 
+/// Not a test of its own: the next test runs this inside AXIOM. It has a start of its own because the kernel's small pieces of memory
+/// never become whole pages again, so nothing that needs much memory can come after it.
+#[test]
+#[ignore = "runs inside AXIOM, started by listings_come_out_short_without_memory"]
+fn many_listings() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n $(, $a as u64)*) } } }
+    // Listings kept open until the kernel has no room for more. Bytes that are no text take four times their size there.
+    // The last of the memory goes in small steps, each followed by a large listing, so that one of them comes out short.
+    for (dir, n) in [("/tmp/large", 20_000), ("/tmp/small", 1600)] {
+        fs::create_dir(dir).unwrap();
+        std::env::set_current_dir(dir).unwrap();
+        for i in 0..n { let mut b = vec![0xFF; 250]; b.extend(format!("{i:05}").bytes()); fs::write(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&b), "").unwrap(); }
+    }
+    let mut b = vec![0u8; 65536];
+    let mut list = |dir: &std::ffi::CStr| { let d = call!(2, dir.as_ptr(), 0o200000, 0); (d, call!(217, d, b.as_mut_ptr(), 65536) > 0) };
+    let free = || fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(4).unwrap().parse::<u64>().unwrap() >> 10;
+    while free() > 120 { assert!(list(c"/tmp/large").1); }
+    let mut refused = 0;
+    while list(c"/tmp/small").1 { let (d, all) = list(c"/tmp/large"); refused += !all as u32; call!(3, d); }
+    assert!(refused > 5, "{refused}");
+    for d in 3..1024 { call!(3, d); }
+    std::env::set_current_dir("/").unwrap();
+    for dir in ["/tmp/large", "/tmp/small"] { fs::remove_dir_all(dir).unwrap(); }
+    println!("listed until the memory was full");
+}
+#[test]
+fn listings_come_out_short_without_memory() {
+    if !ready() { return; }
+    let me = std::env::current_exe().unwrap();
+    let t = inside("listings", "/programs/tests many_listings --exact --ignored --nocapture\necho the shell goes on\n", &[("/programs/tests", &me)]);
+    has(&t, &["listed until the memory was full", "test result: ok", "the shell goes on"]);
+}
+
 /// Not a test of its own: the next test runs this inside AXIOM. Every step hands AXIOM an address
 /// or a size that reaches into, or wraps around to, the kernel's half of memory, or a file number
 /// too large to be one.
@@ -483,6 +518,19 @@ fn attack() {
     assert_eq!((call!(103, 3, KERNEL, 4096), call!(103, 3, NOWHERE, 4096), call!(103, 3, m + 4090, 100)), (-1, -1, -1));
     assert_eq!((call!(103, 3, m, 1u64 << 40), call!(103, 3, m, -1i64), call!(103, 3, 0, 10), call!(103, 99, m, 10)), (0, -1, -1, -1));
     assert_eq!((call!(103, 3, m, 100), call!(103, 10)), (100, 262144));
+    // Paths that go nowhere for a long time: refused by their length, before the kernel keeps them. Memory that ends before the path does.
+    let slow = |n: usize| std::ffi::CString::new("./".repeat(n / 2)).unwrap();
+    let why = || std::io::Error::last_os_error().raw_os_error();
+    for n in [4096, 3 << 20] { let p = slow(n); assert_eq!((call!(2, p.as_ptr(), 0), why()), (-1, Some(36)), "{n}"); assert_eq!((call!(21, p.as_ptr(), 0), why()), (-1, Some(36)), "{n}"); }
+    assert!(call!(2, slow(4094).as_ptr(), 0) >= 0);
+    let m = page();
+    assert_eq!(call!(11, m + 4096, 4096), 0);
+    for i in 0..4096 { unsafe { *((m + i) as *mut u8) = b'/' }; }
+    assert_eq!((call!(2, m, 0), why(), call!(2, m + 1, 0), why()), (-1, Some(36), -1, Some(14)));
+    // Sixteen parts of nothing but bytes that are no text, which the kernel keeps four times as long.
+    let odd = [&[0xFFu8; 254][..]; 16].join(&b'/');
+    let odd = std::ffi::CString::new(odd).unwrap();
+    for n in [2, 21, 83, 87] { assert_eq!((call!(n, odd.as_ptr(), 0), why()), (-1, Some(2)), "{n}"); }
     // The ways to wait: answers written into the kernel, sizes that wrap around, and numbers that do.
     let (ep, full, at) = (call!(291, 0), call!(290, 1, 0x800), [0u64, 0, 0, 1]);
     let ready = [1u32, 0, 0];
@@ -692,25 +740,6 @@ fn attack() {
     for _ in 1..1900 { p.push_str("/d"); fs::create_dir(&p).unwrap(); }
     assert!(fs::read("/proc/version").is_ok() && fs::metadata("/proc/d").is_err());
     assert_eq!(call!(3, d), 0);
-    // Listings kept open until the kernel has no room for more. Names just over 2048 bytes take twice their size there.
-    // The last of the memory goes in small steps, each followed by a large listing, so that one of them comes out short.
-    assert_eq!(ends(&|| {
-        for (dir, n) in [("/tmp/large", 10_000), ("/tmp/small", 400)] {
-            fs::create_dir(dir).unwrap();
-            std::env::set_current_dir(dir).unwrap();
-            for i in 0..n { fs::write(format!("{i:02049}"), "").unwrap(); }
-        }
-        let mut b = vec![0u8; 65536];
-        let mut list = |dir: &std::ffi::CStr| { let d = call!(2, dir.as_ptr(), 0o200000, 0); (d, call!(217, d, b.as_mut_ptr(), 65536) > 0) };
-        let free = || fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(4).unwrap().parse::<u64>().unwrap() >> 10;
-        while free() > 120 { assert!(list(c"/tmp/large").1); }
-        let mut refused = 0;
-        while list(c"/tmp/small").1 { let (d, all) = list(c"/tmp/large"); refused += !all as u32; call!(3, d); }
-        assert!(refused > 5, "{refused}");
-        for d in 3..1024 { call!(3, d); }
-        std::env::set_current_dir("/").unwrap();
-        for dir in ["/tmp/large", "/tmp/small"] { fs::remove_dir_all(dir).unwrap(); }
-    }), 0);
     let f = memory(8192);
     assert!(call!(9, KERNEL, 4096, 3, 0x11, f, 0) < 0 && call!(9, NOWHERE, 4096, 3, 0x11, f, 0) < 0 && call!(9, 0, u64::MAX, 3, 1, f, 0) < 0 && call!(9, 0, 4096, 3, 1, f, 1) < 0);
     assert!(call!(77, f, -1i64) < 0 && call!(77, f, 1u64 << 50) < 0 && call!(18, f, page(), 8, i64::MAX - 4) < 0);
@@ -1701,6 +1730,7 @@ fn a_harmful_package_does_nothing() {
         ("record", bad(&[(b'0', "var/lib/axiom/packages/other.files", 0o644, "", b"x")]), outside),
         ("line", bad(&[(b'0', "usr/a\nf\t/etc/passwd", 0o644, "", b"x")]), "isn't safe to unpack: it has a name that can't be shown."),
         ("target", bad(&[(b'2', "usr/a", 0o777, "b\nf\t/etc/passwd", b"")]), "isn't safe to unpack: it has a name that can't be shown."),
+        ("long", bad(&[(b'0', &format!("usr/{}", "x".repeat(256)), 0o644, "", b"")]), "isn't safe to unpack: it has a name that is too long."),
         ("device", bad(&[(b'3', "usr/a", 0o666, "", b"")]), "isn't safe to unpack: it holds something that isn't a file, a folder or a link."),
         ("name", deb("../../x", "1", &[good]), "isn't safe to unpack: it doesn't have a proper name."),
         ("arm", deb_of("Package: bad\nVersion: 1\nArchitecture: arm64\n", &gz(&tar_of(&[good])), ".gz"), "was made for a different kind of processor (arm64)."),
@@ -1859,6 +1889,66 @@ fn files_survive_power_off() {
     let _ = fs::remove_file(data);
 }
 
+/// Names from a time before computers agreed on letters: bytes that are no text. No two may become one, and a person can delete them.
+#[test]
+fn odd_names_survive_a_restart() {
+    if !ready() || !tools() { return; }
+    use axiom_host::save::{self, Log, Writer};
+    let data = save_disk("odd", 4096);
+    let t = inside_with("odd1", "busybox sh -c 'cd /home; echo one > $(printf \"a\\376\"); echo two > $(printf \"a\\377\"); mkdir $(printf \"d\\200\"); echo deep > $(printf \"d\\200\")/f; ln -s $(printf \"a\\377\") link; sync; echo synced $?'\n", &[], Some(&data));
+    has(&t, &["synced 0", "script finished with 0"]);
+    // Two files with names that only an older AXIOM took.
+    let (long, other) = ("n".repeat(300), "m".repeat(300));
+    let mut b = fs::read(&data).unwrap();
+    let mut out = vec![];
+    let mut w = Writer::new(Log::new(head(&data)), |at, b: &[u8]| { out.push((at as usize * save::SECTOR, b.to_vec())); Ok(()) });
+    // After what is there: `Log::new` begins at the front, so everything is written again.
+    let sign = |b: u8| char::from_u32(0x10FE00 + b as u32).unwrap();
+    for (n, c) in [(format!("/home/a{}", sign(0xFE)), "one\n"), (format!("/home/a{}", sign(0xFF)), "two\n"), (format!("/home/d{}/f", sign(0x80)), "deep\n"), (format!("/home/{long}"), "old\n"), (format!("/home/{other}"), "older\n")] { w.add(save::FILE, 0o644, 1, n.as_bytes(), c.as_bytes()).unwrap(); }
+    w.finish().unwrap();
+    let before = b.clone();
+    for (at, p) in out { b[at..at + p.len()].copy_from_slice(&p); }
+    // First as the kernel wrote it itself.
+    fs::write(&data, &before).unwrap();
+    let look = "busybox sh -c 'cd /home; cat $(printf \"a\\376\") $(printf \"a\\377\") $(printf \"d\\200\")/f'\necho listed\nbusybox sh -c 'cd /home; for f in *; do echo \"$f\"; done' | busybox od -An -tx1 -v | busybox tr -d ' \\n'\necho\n";
+    let t = inside_with("odd2", &format!("{look}cat /home/link\ncat /home/a*\ncd /home/d*\ncat f\nmv f g\ncat g\ncd /\nrm /home/a*\nrm -r /home/d*\necho left\nbusybox ls -1 /home\n"), &[], Some(&data));
+    has(&t, &["one\ntwo\ndeep\nlisted\n", "61fe0a61ff0a6480", "two\none\ntwo\ndeep\ndeep\n", "left\nlink\nwelcome.txt\n"]);
+    // Then with the long ones: they can be read, renamed and deleted, but not made.
+    fs::write(&data, &b).unwrap();
+    let t = inside_with("odd3", &format!("{look}cat /home/{long} /home/{other}\nmv /home/{long} /home/short\necho moved $?\nrm /home/{other}\necho gone $?\necho x > /home/{long}\nmv /home/short /home/{long}\necho no $?\nsync\n"), &[], Some(&data));
+    has(&t, &["one\ntwo\ndeep\nlisted\n", "old\nolder\nmoved 0\ngone 0\n", "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", "no 1\n"]);
+    let t = inside_with("odd4", &format!("{look}cat /home/short\nbusybox ls -1 /home\n"), &[], Some(&data));
+    has(&t, &["one\ntwo\ndeep\nlisted\n", "old\n", "short\n"]);
+    assert!(!t.contains("nnn") && !t.contains("mmm"), "{t}");
+    let _ = fs::remove_file(data);
+}
+/// Programs of every kind, started by a name and with a word after it that are no text.
+#[test]
+fn programs_with_odd_names_start() {
+    if !ready() || !tools() { return; }
+    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; for p in windows.exe dos.com linux; do cp /programs/hello-$p $o-$p; echo Ada | ./$o-$p $o; echo $p gave $?; done; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none'\necho end\n", &[]);
+    has(&t, &["Hello from a Windows program", "windows.exe gave 7", "Ada", "dos.com gave", "Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\nend\n"]);
+    assert!(!t.contains("panicked"), "{t}");
+}
+/// A zip file from a computer with another way to write letters. BusyBox stops at the first name that it can't make.
+#[test]
+fn an_old_zip_comes_out_whole() {
+    if !ready() || !tools() { return; }
+    let all: [(&[u8], &[u8]); 3] = [(b"a\xFFx", b"one"), (b"a\xFEx", b"two"), (b"ok", b"fine")];
+    let (mut zip, mut list) = (vec![], vec![]);
+    for (name, b) in all {
+        let crc = !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+        let mut about = vec![10, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        about.extend([crc, b.len() as u32, b.len() as u32].map(u32::to_le_bytes).concat());
+        about.extend([name.len() as u8, 0, 0, 0]);
+        list.extend([&b"PK\x01\x02\x14\0"[..], &about, &[0; 10], &(zip.len() as u32).to_le_bytes(), name].concat());
+        zip.extend([&b"PK\x03\x04"[..], &about, name, b].concat());
+    }
+    let at = zip.len() as u32;
+    zip.extend([&list[..], b"PK\x05\x06\0\0\0\0\x03\0\x03\0", &(list.len() as u32).to_le_bytes(), &at.to_le_bytes(), &[0, 0]].concat());
+    let t = with_files("zip", "mkdir /tmp/z\ncd /tmp/z\nbusybox unzip -q /tmp/old.zip\necho code $?\nbusybox sh -c 'cat $(printf \"a\\377x\"); echo; cat $(printf \"a\\376x\"); echo; cat ok; echo; ls | wc -l'\n", &[("/tmp/old.zip", &zip)], None);
+    has(&t, &["code 0\none\ntwo\nfine\n3\n"]);
+}
 /// A file that programs shared is kept in pages, which the save disk gets one by one.
 #[test]
 fn shared_files_survive_power_off() {
@@ -2363,6 +2453,20 @@ fn large_reads() {
 fn registers_survive() {
     if !ready() { return; }
     has(&inside("registers", &numbers("registers"), &[("/programs/numbers", &std::env::current_exe().unwrap())]), &["the registers are as they were"]);
+}
+/// Half a letter in a name, and names that are too long, in every Windows function that takes one.
+#[test]
+fn windows_names_that_are_not_text_are_refused() {
+    if !ready() || !tools() { return; }
+    let t = inside("win-names", "mkdir /tmp/w\necho kept > /tmp/w/keep\necho x > /tmp/hosts\n/programs/names.exe\necho code $?\necho left\nbusybox ls -A /tmp/w\ncat /tmp/w/keep\necho end\n", &[("/programs/names.exe", &Path::new(axiom_host::SOCKETS).with_file_name("names.exe"))]);
+    let said: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("full and create one")).take_while(|l| !l.starts_with("code ")).collect();
+    let of = |from: &str, to: &str| { let at = |n: &str| said.iter().position(|l| l.starts_with(n)).unwrap_or_else(|| panic!("{n}\n{t}")); said[at(from)..at(to)].to_vec() };
+    let (win, c) = (of("full and create one", "fopen:"), of("fopen:", "long CreateFileW"));
+    assert!(win.len() == 40 && c.len() == 18, "{t}");
+    let wrong: Vec<&&str> = win.iter().filter(|l| !l.ends_with(": no, 123")).chain(c.iter().filter(|l| !l.ends_with(": no 42"))).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(of("long CreateFileW", "good CreateFileW"), ["long CreateFileW: no, 206", "long DeleteFileW: no, 206", "long MoveFileW: no, 206", "long fopen: no 38", "long remove: no 38", "missing remove: no 2", "missing _findfirst64i32: no 2", "_mkdir there: no 17", "rename there: no 17"]);
+    has(&t, &["good CreateFileW: yes\ngood GetFullPathNameW: yes\ngood fopen: yes 0\ngood remove: yes 0\ncode 0\nleft\nkeep\nkept\nend\n"]);
 }
 /// A Windows program that hears "yes" believes that its key was made.
 #[test]

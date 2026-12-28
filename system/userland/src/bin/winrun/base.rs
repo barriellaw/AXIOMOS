@@ -1,6 +1,6 @@
 //! Groundwork: raw memory, text in Windows' two encodings, paths, and the per-thread
 //! block every Windows program expects to find through the GS register.
-use std::cell::Cell;
+use std::{cell::Cell, io};
 use userland::syscall;
 
 pub unsafe fn rd<T: Copy>(a: usize) -> T { unsafe { (a as *const T).read_unaligned() } }
@@ -16,6 +16,14 @@ pub unsafe fn wlen(p: W) -> usize { let mut n = 0; while unsafe { *p.add(n) } !=
 pub unsafe fn alen(p: A) -> usize { let mut n = 0; while unsafe { *p.add(n) } != 0 { n += 1; } n }
 pub unsafe fn wstr(p: W) -> String { if p.is_null() { return String::new(); } unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(p, wlen(p))) } }
 pub unsafe fn astr(p: A) -> String { if p.is_null() { return String::new(); } unsafe { String::from_utf8_lossy(std::slice::from_raw_parts(p, alen(p))).into_owned() } }
+/// The name of a file, from a program. Half a letter, or bytes that are no letter, all look the same as text: a program would
+/// open, or overwrite, another file than the one it named. So such a name is an error (84, which becomes Windows' 123, or 42 in C).
+pub unsafe fn wname(p: W) -> io::Result<String> { if p.is_null() { return Ok(String::new()); } unsafe { String::from_utf16(std::slice::from_raw_parts(p, wlen(p))) }.map_err(|_| io::Error::from_raw_os_error(84)) }
+pub unsafe fn aname(p: A) -> io::Result<String> { if p.is_null() { return Ok(String::new()); } unsafe { std::str::from_utf8(std::slice::from_raw_parts(p, alen(p))) }.map(String::from).map_err(|_| io::Error::from_raw_os_error(84)) }
+pub unsafe fn wpath(p: W) -> io::Result<String> { unsafe { wname(p) }.map(|p| path_in(&p)) }
+pub unsafe fn apath(p: A) -> io::Result<String> { unsafe { aname(p) }.map(|p| path_in(&p)) }
+/// Goes on with a name, or answers `bad` and remembers why.
+pub fn named<N, T>(n: io::Result<N>, bad: T, f: impl FnOnce(N) -> T) -> T { match n { Ok(n) => f(n), Err(e) => { set_error(win_error(&e)); bad } } }
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 /// Copies text out the way most Windows calls do: returns the length, or the room needed.
 pub unsafe fn out_w(s: &str, p: *mut u16, room: u32) -> u32 {
@@ -117,7 +125,7 @@ pub fn refresh_tls() {
 pub fn set_error(e: u32) { unsafe { wr(teb() + 0x68, e) } }
 pub fn last_error() -> u32 { unsafe { rd(teb() + 0x68) } }
 pub fn win_error(e: &std::io::Error) -> u32 {
-    match e.raw_os_error().unwrap_or(0) { 0 => 87, 1 | 13 | 21 => 5, 2 => 2, 20 => 3, 17 => 183, 39 => 145, 28 => 112, 12 => 8, 22 => 87, 9 => 6, 32 => 109, 24 => 4, 11 => 232, 18 => 17, _ => 31 }
+    match e.raw_os_error().unwrap_or(0) { 0 => 87, 1 | 13 | 21 => 5, 2 => 2, 20 => 3, 17 => 183, 39 => 145, 28 => 112, 12 => 8, 22 => 87, 9 => 6, 32 => 109, 24 => 4, 11 => 232, 18 => 17, 36 => 206, 84 => 123, _ => 31 }
 }
 /// Remembers the error of a failed file operation; says whether it worked.
 pub fn ok<T>(r: std::io::Result<T>) -> i32 { match r { Ok(_) => 1, Err(e) => { set_error(win_error(&e)); 0 } } }

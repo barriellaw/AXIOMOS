@@ -2747,17 +2747,19 @@ fn logs_leave_room_for_files() {
     if !ready() || !tools() { return; }
     let data = save_disk("logs", 2048);
     // The administrator's and the person's share the eighth. When there is room again, the log says that something is missing.
-    let script = "/axiom/services watch &\nbusybox sleep 5\nseq 1 20000 > /home/mine\nsync\necho synced $?\nbusybox du -k /var/log/services /home/.local/state/axiom/services\nservices stop loud\nservices stop mine\nservices log loud > /tmp/l\nrm /var/log/services/loud.log\nservices start loud\nservices log loud >> /tmp/l\nbusybox grep left /tmp/l | busybox cut -c 21-\n";
+    let script = "/axiom/services watch &\nbusybox sleep 5\nseq 1 20000 > /home/mine\nsync\necho synced $?\nbusybox du -k /var/log/services /home/.local/state/axiom/services\nservices stop loud\nservices stop mine\nservices log loud > /tmp/l\nrm /var/log/services/loud.log\nservices start loud\nservices log loud >> /tmp/l\nbusybox grep left /tmp/l | busybox cut -c 21-\nservices stop loud\nrm /var/log/services/loud.log /home/.local/state/axiom/services/mine.log\nservices start mine\nbusybox sleep 2\nservices start loud\nbusybox sleep 2\necho the other way round\nbusybox du -k /var/log/services /home/.local/state/axiom/services\n";
     let t = with_services("logs1", script, &[placed("loud", "chatters", ""), theirs("mine", "chatters", "")], Some(&data));
     has(&t, &["synced 0", "script finished with 0"]);
     assert!(!t.contains("save disk is full"), "{t}");
-    let kb = |f: &str| t.lines().find_map(|l| l.strip_suffix(f)?.trim().parse::<u64>().ok()).unwrap_or_else(|| panic!("{t}"));
-    let both = kb("/var/log/services") + kb("/home/.local/state/axiom/services");
-    // One piece of 64 KB fits, and not one of each.
-    assert!((60..=100).contains(&both), "{both}\n{t}");
+    // One piece of 64 KB fits, and not one of each, whoever comes first.
+    for t in t.split_once("the other way round").map(|(a, b)| [a, b]).unwrap() {
+        let kb = |f: &str| t.lines().find_map(|l| l.strip_suffix(f)?.trim().parse::<u64>().ok()).unwrap_or_else(|| panic!("{t}"));
+        let both = kb("/var/log/services") + kb("/home/.local/state/axiom/services");
+        assert!((60..=100).contains(&both), "{both}\n{t}");
+    }
     assert!(t.lines().any(|l| l.strip_suffix(" lines were left out: there was no room for them.").is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 100))), "{t}");
-    let t = inside_with("logs2", "busybox tail -n 1 /home/mine\nls /var/log/services\n", &[], Some(&data));
-    has(&t, &["20000\n", "loud.log"]);
+    let t = inside_with("logs2", "busybox tail -n 1 /home/mine\nls /home/.local/state/axiom/services\n", &[], Some(&data));
+    has(&t, &["20000\n", "mine.log"]);
     let _ = fs::remove_file(data);
 }
 /// Every start of the desktop has a watcher now. Without a service it must leave nothing behind.

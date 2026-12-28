@@ -418,6 +418,25 @@ fn refresh_proc() {
 #[derive(Default)]
 pub struct Pipe { pub buf: RefCell<VecDeque<u8>>, pub readers: Cell<u32>, pub writers: Cell<u32>, came: [Cell<u64>; 2], pub wrote: Cell<u64>, pub room: Cell<u64> }
 impl Pipe {
+    /// Room for what has to go in in one piece. False: there isn't enough memory. Without it a pipe can't be opened, so there is always this much.
+    fn reserve(&self) -> bool {
+        let mut b = self.buf.borrow_mut();
+        b.capacity() >= PIPE_LEAST || !mem::tight(mem::heap_cost(PIPE_LEAST) as usize) && b.try_reserve_exact(PIPE_LEAST).is_ok()
+    }
+    /// How many bytes fit now. A pipe grows only while there is memory to spare; otherwise the writer waits for the reader.
+    fn free(&self) -> usize {
+        let b = self.buf.borrow();
+        let most = if b.capacity() >= PIPE_MAX || !mem::tight(mem::heap_cost(PIPE_MAX) as usize) { PIPE_MAX } else { b.capacity() };
+        most.saturating_sub(b.len())
+    }
+    /// Puts in what `free` has said there is room for. False: there was no memory after all.
+    fn put(&self, data: &[u8]) -> bool {
+        let mut b = self.buf.borrow_mut();
+        let n = b.len();
+        if n + data.len() > b.capacity() && b.try_reserve_exact((n + data.len()).next_power_of_two() - n).is_err() { return false; }
+        b.extend(data);
+        true
+    }
     fn enter(&self, r: bool, w: bool) {
         if r { self.readers.set(self.readers.get() + 1); up(&self.came[0]); up(&self.room); }
         if w { self.writers.set(self.writers.get() + 1); up(&self.came[1]); up(&self.wrote); }
@@ -479,16 +498,18 @@ fn end_pty(t: &Rc<Tty>) {
 }
 pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null".into(), 0, 2) }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
-pub fn pipe(flags: u32) -> (OpenRef, OpenRef) {
+pub fn pipe(flags: u32) -> Result<(OpenRef, OpenRef), i32> {
     let p = Rc::new(Pipe::default());
+    if !p.reserve() { return Err(12); }
     p.enter(true, true);
     let o = |what, f| Open::new(what, "pipe".into(), 0, f);
-    (o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1))
+    Ok((o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1)))
 }
 /// Opens a named pipe. Unless it is opened for both, it waits until someone has opened the other side.
 pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32> {
     let (r, w) = (flags & 3 != 1, flags & 3 != 0);
     if !r && flags & NONBLOCK != 0 && p.readers.get() == 0 { return Err(6); }
+    if !p.reserve() { return Err(12); }
     p.enter(r, w);
     let what = match (r, w) { (true, true) => What::PipeRW(p.clone()), (true, _) => What::PipeR(p.clone()), _ => What::PipeW(p.clone()) };
     // Made before waiting, so that giving up lowers the counts again.
@@ -501,6 +522,7 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
     Ok(o)
 }
 const PIPE_MAX: usize = 65536;
+const PIPE_LEAST: usize = 4096;
 
 /// Programs tell computers apart by this number. It's made up on the first start, never on the disk AXIOM comes on, which many may
 /// have. Call it once kept files are back: then it is kept too.
@@ -524,7 +546,7 @@ impl Open {
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
-        match &self.what { What::PipeW(p) | What::PipeRW(p) => p.buf.borrow().len() < PIPE_MAX || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
+        match &self.what { What::PipeW(p) | What::PipeRW(p) => p.free() > 0 || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
             What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), What::Master(t) => t.pty().is_some_and(|p| p.hung.get()), _ => false } }
@@ -659,9 +681,9 @@ impl Open {
                 let mut done = 0;
                 while done < data.len() {
                     if p.readers.get() == 0 { task::cur().raise(13); return Err(32); }
-                    let room = PIPE_MAX.saturating_sub(p.buf.borrow().len());
-                    if room == 0 || (data.len() <= 4096 && room < data.len()) {
-                        match self.wait(|| p.readers.get() == 0 || PIPE_MAX - p.buf.borrow().len() >= (data.len() - done).min(4096)) {
+                    let room = p.free();
+                    if room == 0 || (data.len() <= PIPE_LEAST && room < data.len()) {
+                        match self.wait(|| p.readers.get() == 0 || p.free() >= (data.len() - done).min(PIPE_LEAST)) {
                             Err(_) if done > 0 => return Ok(done),
                             r => r?,
                         }
@@ -669,7 +691,7 @@ impl Open {
                         continue;
                     }
                     let n = room.min(data.len() - done);
-                    p.buf.borrow_mut().extend(&data[done..done + n]);
+                    if !p.put(&data[done..done + n]) { return if done > 0 { Ok(done) } else { Err(12) }; }
                     up(&p.wrote);
                     done += n;
                 }

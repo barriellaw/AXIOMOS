@@ -876,7 +876,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         439 => may(a[0], a[1], a[2], a[3])?,
         22 | 293 => {
             let fl = if n == 293 { a[1] as u32 } else { 0 };
-            let (r, w) = fs::pipe(fl);
+            let (r, w) = fs::pipe(fl)?;
             let c = fl & 0o2000000 != 0;
             let fds = [add_fd(r, c, 0)? as u32, add_fd(w, c, 0)? as u32];
             put(a[0], fds)?;

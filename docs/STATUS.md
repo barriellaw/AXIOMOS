@@ -6,7 +6,7 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 ## Verified on 2026-12-28
 
 `cargo test` with `AXIOM_NO_SKIP=1`: 395 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 393 there were on 2026-12-28 (`f577e1b`). The outside-program tests for `windows`,
+hand), on a host with KVM. GitHub's runner passed the same 395 on 2026-12-28 (`4589dac`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -296,8 +296,8 @@ packages, Windows scripts.
 
 - **Terminals of programs:** Control+Z does nothing, and a program behind may read and print as if it were in front (24). A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
   Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
-- **Two programs can stop the kernel with pipes:** about 500 full pipes each while memory is all taken, and the kernel asks for more than there is (seen 2026-12-28, also before pseudo-terminals).
-  Terminals ask for their room when they are made; pipes don't yet.
+- Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).
+- `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.
 - `busybox sh -c 'set -m; (trap "echo hup" HUP; sleep 1 & wait) & sleep 2; echo x'` hangs, also before pseudo-terminals (seen 2026-12-28, cause unknown).

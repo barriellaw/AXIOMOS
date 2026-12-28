@@ -554,20 +554,25 @@ fn attack() {
         }
         assert_eq!(fs::read_dir("/dev/pts").unwrap().count(), 0, "{round}");
     }
+    // All the memory a program can get.
+    let everything = || {
+        let mut taken = vec![];
+        for size in [64 << 20, 1 << 20, 4096i64] { loop {
+            let at = call!(9, 0, size, 3, 0x22, -1i64, 0);
+            if at < 0 { break; }
+            // Reading into it brings the memory in, or says that there is none. Writing to it would end this program.
+            let zero = call!(2, c"/dev/zero".as_ptr(), 0);
+            let got = call!(0, zero, at, size);
+            call!(3, zero);
+            if got != size { call!(11, at, size); break; }
+            taken.push((at, size));
+        } }
+        taken
+    };
     // All of them full while no program can get any memory: the kernel may not ask for more then.
     let mut all = vec![];
     for _ in 0..200 { let (m, s, _) = pair(); plain(s); (later(m, true), later(s, true)); all.push((m, s)); }
-    let mut taken = vec![];
-    for size in [64 << 20, 1 << 20, 4096i64] { loop {
-        let at = call!(9, 0, size, 3, 0x22, -1i64, 0);
-        if at < 0 { break; }
-        // Reading into it brings the memory in, or says that there is none. Writing to it would end this program.
-        let zero = call!(2, c"/dev/zero".as_ptr(), 0);
-        let got = call!(0, zero, at, size);
-        call!(3, zero);
-        if got != size { call!(11, at, size); break; }
-        taken.push((at, size));
-    } }
+    let taken = everything();
     // Nor for a new one: it is refused before the kernel asks for its room.
     let mut late = vec![];
     let refused = loop { let m = failed(call!(2, c"/dev/ptmx".as_ptr(), 2 | 0o4400)); if m < 0 || late.len() > 56 { break m; } late.push(m); };
@@ -579,6 +584,42 @@ fn attack() {
     let (m, s, _) = pair();
     assert_eq!((call!(3, m), call!(3, s)), (0, 0));
     for (m, s) in all { assert_eq!((call!(3, m), call!(3, s)), (0, 0)); }
+    // Pipes the same way: as many as one program can have, filled when there is nothing left. They stay small then, and lose nothing.
+    let pipe = || { let mut p = [0i32; 2]; let r = failed(call!(293, p.as_mut_ptr(), 0o4000)); if r < 0 { Err(r) } else { Ok((p[0] as i64, p[1] as i64)) } };
+    let can = |fd: i64| { let mut p = [fd as u64 & 0xffff_ffff | 4 << 32]; call!(7, p.as_mut_ptr(), 1, 0); p[0] >> 48 & 4 != 0 };
+    let mut all = vec![];
+    while let Ok(p) = pipe() { all.push(p); }
+    assert!(all.len() > 450, "{} pipes", all.len());
+    for fd in [all[0].0, all[0].1] { call!(3, fd); }
+    all.remove(0);
+    let taken = everything();
+    let refused = pipe();
+    let held: Vec<i64> = all.iter().map(|(_, w)| { let mut n = 0; loop { let k = call!(1, *w, much.as_ptr(), 65536); if k <= 0 { break n; } n += k; } }).collect();
+    let full = all.iter().all(|(_, w)| !can(*w));
+    // One of them carries more than it holds: what comes out is what went in, and it says when it can be written to.
+    let (r, w) = all[0];
+    let mut out = vec![0u8; 65536];
+    while call!(0, r, out.as_mut_ptr(), 65536) > 0 {}
+    let (mut put, mut got, mut same) = (0usize, 0usize, true);
+    while got < 300_000 {
+        let bytes: [u8; 3000] = std::array::from_fn(|i| ((put + i) % 251) as u8);
+        let (free, n) = (can(w), call!(1, w, bytes.as_ptr(), 3000));
+        same &= n == 3000 || !free || n < 0 && got < put;
+        if n > 0 { put += n as usize; continue; }
+        let n = call!(0, r, out.as_mut_ptr(), 65536);
+        same &= n > 0 && (0..n as usize).all(|i| out[i] == ((got + i) % 251) as u8) && can(w);
+        if n <= 0 { break; }
+        got += n as usize;
+    }
+    for (at, size) in taken { call!(11, at, size); }
+    assert_eq!((refused, full, same, put >= got && got >= 300_000), (Err(-12), true, true, true), "a pipe without memory, {put} in, {got} out");
+    assert!(held.iter().all(|n| (4096..=65536).contains(n)), "{held:?}");
+    // With memory again they hold as much as ever.
+    while call!(0, r, out.as_mut_ptr(), 65536) > 0 {}
+    let mut n = 0;
+    loop { let k = call!(1, w, much.as_ptr(), 65536); if k <= 0 { break; } n += k; }
+    assert_eq!(n, 65536);
+    for (r, w) in all { assert_eq!((call!(3, r), call!(3, w)), (0, 0)); }
     drop(much);
     for g in [i32::MIN, i32::MIN + 1, -i32::MAX, -0x4000_0000] { for sig in [0, 9] { assert_eq!(call!(62, g, sig), -1); } }
     // Memory that grows by a size that wraps around, and a heap that ends inside the kernel.

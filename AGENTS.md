@@ -161,7 +161,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   those queues later. Only a program that writes waits for room, and `Tty::out` drops the rest.
 - A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
   `free_frame` directly.
-- The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program.
+- The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program. Bytes go into a pipe only with `Pipe::put`, after `Pipe::free` said how many: without memory a pipe stays small and its writer waits.
 - What `log!` says outlives a restart and ends up in a file that every program can read. A line with a file's or a program's name, an
   address on a network or a person's words uses `log_passing!`. A panic's text is kept too: never put such a thing in one.
 - Nothing `panic` calls may ask for memory. Nothing may be logged between `arch::wbinvd` and the reset after it.

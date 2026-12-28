@@ -2690,15 +2690,17 @@ fn all_folders_share_the_256() {
     has(&c, &[&format!("2 files in {MINE} aren't used: AXIOM takes 256 services at most.\n"), "AXIOM takes 256 services at most, and there are that many. Remove one first.\n", "mine.service other.service third.service zz.service\n"]);
     assert!(["ours on 20", "mine on 20", "other on 20"].iter().all(|l| c.contains(&format!("\n{l}"))) && !c.contains("\nzz ") && !c.contains("\nthird "), "{t}");
 }
-/// A folder that can't be read isn't an empty one: what runs goes on.
+/// A folder that can't be read isn't an empty one: what runs goes on. The other folders count as always, whoever they belong to.
 #[test]
 fn a_folder_that_cannot_be_read_stops_nobody() {
     if !ready() || !tools() { return; }
-    let script = "/axiom/services watch &\nbusybox sleep 1\nbusybox mv /etc/axiom/services /etc/axiom/aside\nbusybox ln -s services /etc/axiom/services\nservices again mine\nservices\nbusybox rm /etc/axiom/services\nbusybox mv /etc/axiom/aside /etc/axiom/services\nservices again mine\necho [whole\nservices\necho ]\n";
+    let script = "/axiom/services watch &\nbusybox sleep 1\nbusybox mv /etc/axiom/services /etc/axiom/aside\nbusybox ln -s services /etc/axiom/services\nservices again mine\nservices add 'every 7d' busybox date\nservices\nbusybox rm /etc/axiom/services\nbusybox mv /etc/axiom/aside /etc/axiom/services\nservices again mine\necho [whole\nservices\necho ]\nbusybox mv /home/.config/axiom/services /home/.config/axiom/aside\nbusybox ln -s services /home/.config/axiom/services\nbusybox rm /etc/axiom/services/ours.service\nservices again mine\nbusybox sleep 1\necho [other\nservices\necho ]\n";
     let t = with_services("folder", script, &[placed("ours", "stays", ""), theirs("mine", "stays", "")], None);
     let c = close(&t);
     has(&c, &["mine runs.\n", "\nours on 20", "/etc/axiom/services can't be read ("]);
-    let whole = &c[c.find("[whole").unwrap()..];
+    has(&c, &["\nbusybox runs now.\n"]);
+    let (whole, other) = c[c.find("[whole").unwrap()..].split_once("[other").unwrap();
+    assert!(other.contains("\nmine on 20") && !other.contains("\nours ") && other.contains(&format!("{MINE} can't be read (")), "{t}");
     assert!(whole.contains("\nours on 20") && whole.contains("\nmine on 20") && !whole.contains("can't be read"), "{t}");
 }
 /// One line in Terminal puts in a job, and says what will happen.

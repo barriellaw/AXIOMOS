@@ -175,7 +175,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - In `services`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file, a service or
   a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
   Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.
-- A job begins only in `read_again`, after its folder was read, and its last start is on the disk before it does. What sets a job's due time goes through `plan` in `watch.rs`.
+- A job begins at its time only in `read_again`, after the folders were read. Its last start is on the disk before it does, also with `start`. What sets a job's due time goes through `plan` in `watch.rs`.
   A folder that can't be read never counts as empty there: every service in it would be stopped.
 - With no service files the watcher writes nothing, not even a folder: every start of the desktop has one, and save disks can be tiny.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list. Letting go of a folder is safe

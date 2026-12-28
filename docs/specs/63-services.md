@@ -253,7 +253,7 @@ files = 256
 - **The watcher looks at the clock** at least once a minute while there is a job that is on, and works all times out anew when the clock has jumped.
 - **Before a job begins at its time** the folders are read again: whoever has deleted its file, or changed what it does, needn't tell anybody. `start` doesn't read them. While a file isn't used because something is wrong with it, the watcher also looks every
   10 minutes, so that a mistake put right counts without a command; a time missed because of it is made up for.
-- **A folder that can't be read** (no memory, a disk that doesn't answer) isn't an empty one: what was known of the folders goes on counting, and the list says which one it is.
+- **A folder that can't be read** (no memory, a disk that doesn't answer) isn't an empty one: what was known of it goes on counting, and the list says which one it is. The other folders count as always.
 - **Another time in the file** counts as soon as the folders are read, not from the next start as other changes do: otherwise the job would run once more at its old
   time. One that ran all the time and now has a time goes on until it ends, and then waits for it; the other way round it starts at once.
 - **When the time zone changes** (from 14 on), `since` of every job with `at` becomes the present time, and the watcher works all

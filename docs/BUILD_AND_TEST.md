@@ -291,7 +291,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `git_keeps_a_history` | This computer's `git` commits, goes back, cleans up and checks itself, and prints the same as here |
 | `a_full_memory_can_be_emptied` | Files fill the memory; `rm -r` still removes them, and writing works again |
 | `local_sockets_work_as_they_do_on_linux` | `locals` (sockets, named pipes, shared memory and its locks, passing open files) prints the same on this computer and inside AXIOM |
-| `one_program_is_the_terminal_of_another`, `whose_terminal_it_is` | `terms` (pseudo-terminals: opening, reading, writing, closing, waiting, full queues; size, signals, sessions) prints the same on this computer and inside AXIOM. `terms PART` runs one part of it |
+| `one_program_is_the_terminal_of_another`, `whose_terminal_it_is` | `terms` (pseudo-terminals: opening, reading, writing, closing, waiting, full queues, what is typed; size, signals, sessions) prints the same on this computer and inside AXIOM. `terms PART` runs one part of it |
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |

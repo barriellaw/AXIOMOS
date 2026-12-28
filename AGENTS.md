@@ -157,7 +157,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   Without it, a program waiting with edge-triggered epoll hangs.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
 - `Drop for Open` can close the last end of a pseudo-terminal, also while a program ends. Nothing in it may use `task::cur()`, look up a path or look at a table of files, and files are let go only
-  when no table is borrowed. What prints or types into a `Pty` has a limit: only a program that writes waits for room, and `Tty::out` drops the rest.
+  when no table is borrowed. What prints or types into a `Pty` has a limit, and `Tty::reserve` asks for all that memory when it is made: nothing may grow
+  those queues later. Only a program that writes waits for room, and `Tty::out` drops the rest.
 - A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
   `free_frame` directly.
 - The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program.

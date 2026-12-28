@@ -1,7 +1,7 @@
 //! One program as the keyboard and screen of another: both ends of pseudo-terminals. Nothing in it knows about AXIOM. A test
 //! runs it on this computer too and compares, so it prints facts, and no numbers that depend on what else is open. It runs the
 //! parts that it is given the names of.
-use std::{fs, os::unix::fs::MetadataExt, sync::atomic::{AtomicU32, Ordering::SeqCst}, time::Duration};
+use std::{fs, os::unix::fs::MetadataExt, sync::atomic::{AtomicU32, Ordering::SeqCst}, time::{Duration, Instant}};
 
 unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn signal(n: i32, h: usize) -> usize; fn fork() -> i32; fn _exit(c: i32) -> !; fn __errno_location() -> *mut i32; }
 /// The answer, or the error's number below 0.
@@ -21,6 +21,8 @@ const SET_SIZE: u64 = 0x5414;
 const WAITING: u64 = 0x541B;
 const GIVE_UP: u64 = 0x5422;
 const SESSION: u64 = 0x5429;
+const FORGET: u64 = 0x540B;
+const UNPRINTED: u64 = 0x5411;
 const NUMBER: u64 = 0x80045430;
 const LOCK: u64 = 0x40045431;
 const OTHER_END: u64 = 0x5441;
@@ -99,6 +101,47 @@ fn talking() {
     let n = call!(0, s, b.as_mut_ptr(), 8192);
     if n > 0 { got = n; }
     println!("a line of 5000: {got}, ends with its end: {}, then {}", b[got as usize - 1] == b'\n', get(s));
+}
+/// Without line editing: how many letters a read waits for, and how many tenths of a second.
+fn letters(fd: i64, least: u8, tenths: u8) -> i64 { let mut m = [0u8; 60]; call!(16, fd, GET, m.as_mut_ptr()); (m[12], m[17 + 6], m[17 + 5]) = (m[12] & !(LINES | ECHO) as u8, least, tenths); call!(16, fd, SET, m.as_ptr()) }
+fn typing() {
+    let (m, path) = pair();
+    let s = open(&path, RW | NOT_MINE | LATER);
+    println!("an end between lines {}: {} {} {} {}", keys(m, "one\n\x04two\n"), get(s), get(s), get(s), get(s));
+    println!("an end inside a line {}: {} {} {}", keys(m, "ab\x04cd\n"), get(s), get(s), get(s));
+    println!("two ends {}: ready {}, waiting {:?}, {} {} {}", keys(m, "\x04\x04"), ready(s), ask(s, WAITING), get(s), get(s), get(s));
+    let mut two = [0u8; 2];
+    println!("an end just after a full read {}: {}, {}", keys(m, "ab\x04"), call!(0, s, two.as_mut_ptr(), 2), get(s));
+    get(m);
+    println!("typed ahead of Control+C {}: {}, screen {}", keys(m, "ahead\nhalf\x03"), get(s), get(m));
+    println!("Control+\\ {}: screen {}, then {} {}", keys(m, "\x1c"), get(m), keys(m, "x\n"), get(s));
+    get(m);
+    println!("forget what was typed {}: {} {}", keys(m, "left\nha"), call!(16, s, FORGET, 0), get(s));
+    println!("the rest of that line {}: {}", keys(m, "lf\n"), get(s));
+    println!("forget both {}: {} {}, neither: {}, still to print: {:?}", keys(m, "left\n"), call!(16, s, FORGET, 2), get(s), call!(16, s, FORGET, 7), ask(s, UNPRINTED));
+    let s = open(&path, RW | NOT_MINE);
+    println!("wait for nothing {}: {}", letters(s, 0, 0), get(s));
+    let before = Instant::now();
+    println!("for two tenths {}: {}, waited {}", letters(s, 0, 2), get(s), (150..1500).contains(&before.elapsed().as_millis()));
+    println!("with a letter there {}: {}", keys(m, "k"), get(s));
+}
+/// Without a free number for the file nothing may happen to the terminal.
+fn numbers() {
+    println!("ended with {:x}", other(|| {
+        call!(112);
+        let (m, path) = pair();
+        // Not more than there are at least; without a limit of its own this would take long here.
+        let mut limit = [0u64; 2];
+        call!(97, 7, limit.as_mut_ptr());
+        limit[0] = limit[0].min(1024);
+        call!(160, 7, limit.as_ptr());
+        let mut all = vec![];
+        let last = loop { let f = call!(32, 0); if f < 0 { break f; } all.push(f); };
+        println!("no more: {last}, by name {}, by the first end {}, a new one {}", open(&path, RW), call!(16, m, OTHER_END, RW), open("/dev/ptmx", RW));
+        println!("the first end: {} {}", ready(m), get(m));
+        for f in all { close(f); }
+        println!("mine: {}, by name again: {}, and now: {}", mine(), open(&path, RW) > 0, mine());
+    }));
 }
 fn sizes() {
     let (m, path) = pair();
@@ -248,6 +291,21 @@ fn leaving() {
     }));
     close(last[1]);
     println!("in front, when the leader has ended: {}", get(last[0]));
+    let (told, go) = (line(), line());
+    let next = pair();
+    println!("one after the other: {:x}", other(|| {
+        call!(112);
+        let p = pair();
+        let s = open(&p.1, RW);
+        let ready = line();
+        start(|| { call!(109, 0, 0); tell(s, SET_GROUP, call!(39) as u32); CAME[1].store(0, SeqCst); close(p.0); say(ready); hear(go); put(told[1], format!("{:?}", signals())); });
+        hear(ready);
+        println!("  the first closes {}: {}, the next is mine: {} {}", close(p.0), signals(), open(&next.1, RW) > 0, mine());
+    }));
+    say(go);
+    close(told[1]);
+    println!("who was in front of the first hears {}", get(told[0]));
+    close(next.0);
     let (m, path) = pair();
     let (ready, told) = (line(), line());
     let p = start(|| {
@@ -278,7 +336,7 @@ fn main() {
     for a in std::env::args().skip(1) {
         println!("== {a}");
         match a.as_str() {
-            "opening" => opening(), "talking" => talking(), "closing" => closing(), "waiting" => waiting_while_it_closes(), "filling" => filling(),
+            "opening" => opening(), "talking" => talking(), "closing" => closing(), "waiting" => waiting_while_it_closes(), "filling" => filling(), "typing" => typing(), "numbers" => numbers(),
             "sizes" => sizes(), "owning" => owning(), "leaving" => leaving(), "ended" => ended(), _ => panic!("no such part"),
         }
     }

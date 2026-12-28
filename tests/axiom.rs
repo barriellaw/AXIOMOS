@@ -71,9 +71,9 @@ fn terminals(name: &str, parts: &str, known: &str) {
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 #[test]
-fn one_program_is_the_terminal_of_another() { terminals("terms", "opening talking closing waiting filling", "the first end waited from before it was open: \"x\" error 5\n"); }
+fn one_program_is_the_terminal_of_another() { terminals("terms", "opening talking closing waiting filling typing", "the first end waited from before it was open: \"x\" error 5\n"); }
 #[test]
-fn whose_terminal_it_is() { terminals("terms-whose", "sizes owning leaving ended", "in front, when the leader has ended: \"1+18\"\n"); }
+fn whose_terminal_it_is() { terminals("terms-whose", "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
 
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
@@ -531,7 +531,7 @@ fn attack() {
     // A program that has ended and that nobody has asked about yet holds no number either.
     let (m, s, n4) = pair();
     let p = call!(57);
-    if p == 0 { call!(112); call!(60, call!(16, s, 0x540E, 0)); }
+    if p == 0 { call!(112); let r = call!(16, s, 0x540E, 0); call!(60, r); }
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!((call!(3, m), call!(3, s)), (0, 0));
     let (m, s, n5) = pair();
@@ -554,6 +554,23 @@ fn attack() {
         }
         assert_eq!(fs::read_dir("/dev/pts").unwrap().count(), 0, "{round}");
     }
+    // All of them full while no program can get any memory: the kernel may not ask for more then.
+    let mut all = vec![];
+    for _ in 0..200 { let (m, s, _) = pair(); plain(s); (later(m, true), later(s, true)); all.push((m, s)); }
+    let mut taken = vec![];
+    for size in [64 << 20, 1 << 20, 4096i64] { loop {
+        let at = call!(9, 0, size, 3, 0x22, -1i64, 0);
+        if at < 0 { break; }
+        // Reading into it brings the memory in, or says that there is none. Writing to it would end this program.
+        let zero = call!(2, c"/dev/zero".as_ptr(), 0);
+        let got = call!(0, zero, at, size);
+        call!(3, zero);
+        if got != size { call!(11, at, size); break; }
+        taken.push((at, size));
+    } }
+    for (m, s) in &all { for fd in [*m, *s] { while call!(1, fd, much.as_ptr(), 65536) > 0 {} } }
+    for (at, size) in taken { call!(11, at, size); }
+    for (m, s) in all { assert_eq!((call!(3, m), call!(3, s)), (0, 0)); }
     drop(much);
     for g in [i32::MIN, i32::MIN + 1, -i32::MAX, -0x4000_0000] { for sig in [0, 9] { assert_eq!(call!(62, g, sig), -1); } }
     // Memory that grows by a size that wraps around, and a heap that ends inside the kernel.

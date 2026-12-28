@@ -243,6 +243,8 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
     let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
     let what = match dev {
+        // Without a number for the file nothing may happen to the terminal.
+        Some(Dev::Ptmx | Dev::Pts(_)) if flags & 0o10000000 == 0 && fds_left() == 0 => return Err(24),
         Some(Dev::Ptmx) if flags & 0o10000000 == 0 => return add_fd(fs::new_pty(flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Pts(n)) if flags & 0o10000000 == 0 => return add_fd(fs::open_pty(n, flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Tty) => What::Tty(cur().proc.tty.borrow().clone().ok_or(6)?),
@@ -395,6 +397,7 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
         match req {
             0x80045430 => { put(a, p.number)?; return Ok(0); }
             0x40045431 => { p.locked.set(get::<u32>(a)? != 0); return Ok(0); }
+            0x5441 if fds_left() == 0 => return Err(24),
             0x5441 => return add_fd(fs::open_pty(p.number, a as u32)?, a & 0o2000000 != 0, 0),
             0x541B => { put(a, p.printed() as u32)?; return Ok(0); }
             _ => {}
@@ -429,7 +432,15 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
             if t.pty().is_some() { for s in [1, 18] { task::signal_group(t.pgrp.get(), s); } }
             task::lose_terminal(p.pid, t);
         },
-        0x540B | 0x5409 | 0x540A => {}
+        // Forget what this end could read (0), what it wrote (1), or both (2).
+        0x540B => {
+            if a > 2 { return Err(22); }
+            let (typed, printed) = if controls.is_some() { (a != 0, a != 1) } else { (a != 1, a != 0) };
+            if typed { t.flush(); }
+            if printed { t.unprint(); }
+        }
+        0x5411 => put(a, 0u32)?,
+        0x5409 | 0x540A => {}
         _ => return Err(25),
     }
     Ok(0)

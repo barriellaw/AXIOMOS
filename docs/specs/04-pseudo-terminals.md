@@ -65,7 +65,7 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
   `Kind::Dev(Dev::Pts(N))` node at `/dev/pts/N` (mode 620), and returns a `What::Master`. It never makes the terminal anybody's own.
 - **A number is free when nothing is left of its terminal**, not when the controlling end closes: terminal ends may still be open. The table holds
   `Weak<Tty>`. A program that has ended lets go of its terminal at once, or one that nobody waits for would hold a number.
-- 256 at most; one more answers 28. Without enough memory (`mem::tight`): 12.
+- 256 at most; one more answers 28. Without enough memory: 12. Without a free number for the file: 24, and nothing has happened to the terminal.
 - Opening `/dev/pts/N`, or `0x5441` at the controlling end, answers 5 while it is locked, otherwise returns `What::Tty`.
 - `ends` goes up in `Open::new` and down in `Drop for Open`, for every `What::Tty`: `/dev/tty` makes one too. `dup`, `fork` and sockets share an `Open` and
   don't count.
@@ -85,11 +85,13 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
 | Controlling | Bytes from the queue; waits when empty (11 when non-blocking) | `Tty::input(bytes)` |
 | Terminal | As any console (`Tty::read`) | `Tty::write`, which reaches `Tty::out` and the queue |
 
-- **Limits, for pseudo-terminals only.** 65536 bytes printed and not read, 65536 typed and not read, and a line of 4096 with its end. Only `write` by a program waits
+- **Limits, for pseudo-terminals only.** 65536 bytes printed and not read, 16384 typed and not read, and a line of 4096 with its end. The memory for all of it is
+  asked for when the terminal is made (12 without it), never later: a program can fill 256 of them when there is no more to be had. Only `write` by a program waits
   for room, in pieces, with `mem::still` after each wait, and gives back how much it wrote when it can't go on. A new line may count as two bytes.
   Echo and the message about a crash don't wait: what has no room is dropped. A line that is full drops letters but takes its end, rubbing out and Control keys, or
   the controlling end would wait for a reader that waits for the line. What is typed is worked through 4096 bytes at a time, and others get their turn.
-- Leaving line mode gives what was typed of a line to the reader. This is for every terminal.
+- For every terminal: leaving line mode gives what was typed of a line to the reader. Control+D keeps its place among the lines. Control+C and Control+\ forget what was typed ahead. A read
+  without line mode that waits for no letter (`VMIN` 0) waits as long as `VTIME` says.
 - Each end counts what came and what room appeared, for `Open::arrivals`. The last close and an opening count too.
 - Ready: the controlling end `IN` with bytes, `OUT` with room, `HUNG_UP` as above; the terminal end `OUT` with room, and all four bits once the controlling end is gone.
 
@@ -102,6 +104,8 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
 | `0x5441` | open the terminal end | returns a new file number for `/dev/pts/N`; the argument holds open flags. Controlling end only |
 | `0x5401` to `0x5404` | modes | already there; make them work on the controlling end too |
 | `0x541B` | how much is waiting | each end what it could read itself |
+| `0x540B` | forget | 0 what the caller could read, 1 what it wrote, 2 both; anything else 22 |
+| `0x5411` | how much isn't printed yet | 0 |
 | `0x5413` | get size | already there; make it work on the controlling end too. All four numbers as they were set |
 | `0x5414` | set size | reads `[u16; 4]`; sends signal 28 to the group in front if any of them changed |
 | `0x540F`, `0x5429` | the group in front, the session | 25 at a terminal that isn't the caller's own. The controlling end always says the group (0: none), and the session if there is one |
@@ -129,8 +133,8 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
 
 ## Stages
 
-1. **Open, read, write, number, lock, close.** The parts `opening`, `talking`, `closing`, `waiting` and `filling` of `terms` print the same as here.
-2. **Size, signals, controlling terminal.** The parts `sizes`, `owning`, `leaving` and `ended` do too, and `script` runs.
+1. **Open, read, write, number, lock, close.** The parts `opening`, `talking`, `closing`, `waiting`, `filling` and `typing` of `terms` print the same as here.
+2. **Size, signals, controlling terminal.** The parts `sizes`, `owning`, `leaving`, `numbers` and `ended` do too, and `script` runs.
 
 ## Done when
 

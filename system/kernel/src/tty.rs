@@ -10,10 +10,18 @@ const OPOST: u32 = 1;
 const ISIG: u32 = 1;
 const ICANON: u32 = 2;
 const ECHO: u32 = 8;
+/// Leave what was typed alone when a signal is sent.
+const NOFLSH: u32 = 0x80;
 pub enum Screen { Serial, Window(RefCell<Term>), Pty(Pty) }
-/// The bytes that wait at either end of a pseudo-terminal at most, and the bytes of a line that isn't finished with the end it will get.
+/// What waits at either end of a pseudo-terminal at most: bytes printed, bytes typed, and those of a line that isn't finished with the end it will
+/// get. Room for all of it is asked for once, when it is made, so that no program can make the kernel ask when there is none.
 const PTY_MAX: usize = 65536;
+const TYPED_MAX: usize = 16384;
 const LINE_MAX: usize = 4096;
+/// How much is typed at a pseudo-terminal in one go, and the room it takes for one to be ready for printing.
+pub const PIECE: usize = 4096;
+/// Among what was typed: Control+D. A read stops here, and one that finds nothing before it has come to the end.
+const END: u16 = 256;
 /// A screen that is another program: what is printed waits here until that program reads it.
 pub struct Pty {
     queue: RefCell<VecDeque<u8>>,
@@ -46,14 +54,22 @@ pub struct Tty {
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
     /// Goes up whenever there may be something new to read; see `Open::arrivals`.
     pub arrived: Cell<u64>,
-    line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u8>>, eof: Cell<bool>, pub screen: Screen,
+    line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
 }
 impl Tty {
     pub fn new(screen: Screen, cols: u16, rows: u16) -> Rc<Tty> {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), eof: Cell::new(false), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
+    }
+    /// Asks for all the memory a pseudo-terminal will ever need. False: there isn't enough.
+    pub fn reserve(&self) -> bool {
+        let Some(p) = self.pty() else { return true };
+        // Keys are taken while there is room for one more: a piece, and the line that was waiting for its end.
+        let typed = TYPED_MAX + PIECE + LINE_MAX;
+        !mem::tight([PTY_MAX, typed * 2, LINE_MAX].iter().map(|n| mem::heap_cost(*n)).sum::<u64>() as usize)
+            && p.queue.borrow_mut().try_reserve_exact(PTY_MAX).is_ok() && self.ready.borrow_mut().try_reserve_exact(typed).is_ok() && self.line.borrow_mut().try_reserve_exact(LINE_MAX).is_ok()
     }
     fn out(&self, b: &[u8]) {
         self.dirty.set(true);
@@ -61,7 +77,7 @@ impl Tty {
     }
     pub fn pty(&self) -> Option<&Pty> { match &self.screen { Screen::Pty(p) => Some(p), _ => None } }
     /// Whether more may be typed at a pseudo-terminal. The desktop can't wait, and what a person types has no limit.
-    pub fn takes_keys(&self) -> bool { self.closed.get() || self.pending() < PTY_MAX }
+    pub fn takes_keys(&self) -> bool { self.closed.get() || self.ready.borrow().len() < TYPED_MAX }
     pub fn write(&self, b: &[u8]) {
         let f = self.flags.get()[1];
         if f & (OPOST | ONLCR) == OPOST | ONLCR {
@@ -70,26 +86,32 @@ impl Tty {
     }
     /// Clears the letter before the cursor, which takes this many cells.
     fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b); } } }
-    pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.eof.get() || self.closed.get() }
-    pub fn pending(&self) -> usize { self.ready.borrow().len() }
+    pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.closed.get() }
+    pub fn pending(&self) -> usize { self.ready.borrow().iter().filter(|c| **c != END).count() }
     pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); self.taken(); }
+    /// Forgets what was printed and not read yet.
+    pub fn unprint(&self) { if let Some(p) = self.pty() { p.queue.borrow_mut().clear(); up(&p.room); } }
+    /// Until when a read waits for a key, when the program has said how long that may be.
+    pub fn until(&self) -> Option<u64> { let cc = self.cc.get(); (self.flags.get()[3] & ICANON == 0 && cc[6] == 0).then(|| arch::now_ns() + cc[5] as u64 * 100_000_000) }
     fn taken(&self) { if let Some(p) = self.pty() { up(&p.taken); } }
     pub fn set_modes(&self, flags: [u32; 4], cc: [u8; 19]) {
         let lines = self.flags.replace(flags)[3] & ICANON != 0;
         self.cc.set(cc);
         // Without lines nobody finishes the one that was begun, so what there is of it can be read now.
-        if lines && flags[3] & ICANON == 0 { self.ready.borrow_mut().extend(self.line.borrow_mut().drain(..)); up(&self.arrived); }
+        if lines && flags[3] & ICANON == 0 { self.ready.borrow_mut().extend(self.line.borrow_mut().drain(..).map(u16::from)); up(&self.arrived); }
     }
     pub fn read(&self, out: &mut [u8]) -> usize {
         let canon = self.flags.get()[3] & ICANON != 0;
         let mut r = self.ready.borrow_mut();
-        if r.is_empty() { self.eof.set(false); return 0; }
         let mut n = 0;
-        while n < out.len() {
-            let Some(c) = r.pop_front() else { break };
-            out[n] = c;
+        while let Some(&c) = r.front() {
+            // The end that comes right after what was asked for goes with it, or the next read would take it for the end of everything.
+            if n == out.len() && !(canon && c == END) { break; }
+            r.pop_front();
+            if canon && c == END { break; }
+            out[n] = if c == END { 0 } else { c as u8 };
             n += 1;
-            if canon && c == b'\n' { break; }
+            if canon && c == b'\n' as u16 { break; }
         }
         self.taken();
         n
@@ -110,13 +132,14 @@ impl Tty {
         for &k in keys {
             let k = if k == b'\r' && i & ICRNL != 0 { b'\n' } else { k };
             if l & ISIG != 0 && k != 0 && (k == cc[0] || k == cc[1]) {
-                if l & ECHO != 0 { self.out(b"^C\r\n"); }
-                self.line.borrow_mut().clear();
+                // What was typed ahead was meant for the program that is being stopped.
+                if l & NOFLSH == 0 { self.flush(); self.unprint(); } else { self.line.borrow_mut().clear(); }
+                if l & ECHO != 0 { self.out(if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }); }
                 task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else { 3 });
                 continue;
             }
             if l & ICANON == 0 {
-                self.ready.borrow_mut().push_back(k);
+                self.ready.borrow_mut().push_back(k as u16);
                 if l & ECHO != 0 { self.write(&[k]); }
                 continue;
             }
@@ -134,14 +157,15 @@ impl Tty {
                     if l & ECHO != 0 { self.rub(n); }
                 }
             } else if k == cc[4] {
-                if line.is_empty() { self.eof.set(true); }
-                self.ready.borrow_mut().extend(line.drain(..));
+                let mut r = self.ready.borrow_mut();
+                r.extend(line.drain(..).map(u16::from));
+                r.push_back(END);
             } else {
                 // Letters without room are dropped, but the end of the line is not: the reader waits for it.
                 if k != b'\n' && line.len() >= LINE_MAX - 1 && self.pty().is_some() { continue; }
                 line.push(k);
                 if l & ECHO != 0 { self.write(&[k]); }
-                if k == b'\n' { self.ready.borrow_mut().extend(line.drain(..)); }
+                if k == b'\n' { self.ready.borrow_mut().extend(line.drain(..).map(u16::from)); }
             }
         }
     }

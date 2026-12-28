@@ -2,7 +2,7 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
@@ -456,10 +456,10 @@ pub fn new_pty(flags: u32) -> Result<OpenRef, i32> {
     let all = PTYS.get();
     all.retain(|_, t| t.strong_count() > 0);
     let n = (0..PTYS_MOST).find(|n| !all.contains_key(n)).ok_or(28)?;
-    if mem::tight(1 << 20) { return Err(12); }
     let node = Node::new(Kind::Dev(Dev::Pts(n)), 0o620);
-    PTS.get().as_ref().ok_or(2)?.insert(&format!("{n}"), node.clone());
-    let t = Tty::new(Screen::Pty(Pty::new(node, n)), 0, 0);
+    let t = Tty::new(Screen::Pty(Pty::new(node.clone(), n)), 0, 0);
+    if !t.reserve() { return Err(12); }
+    PTS.get().as_ref().ok_or(2)?.insert(&format!("{n}"), node);
     all.insert(n, Rc::downgrade(&t));
     Ok(Open::new(What::Master(t), "/dev/ptmx".into(), 0, flags & !0o1700))
 }
@@ -501,8 +501,6 @@ pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32>
     Ok(o)
 }
 const PIPE_MAX: usize = 65536;
-/// How much is typed at a pseudo-terminal in one go, and the room it takes for one to be ready for printing.
-const PIECE: usize = 4096;
 
 /// Programs tell computers apart by this number. It's made up on the first start, never on the disk AXIOM comes on, which many may
 /// have. Call it once kept files are back: then it is kept too.
@@ -564,7 +562,8 @@ impl Open {
             What::Dev(_) => 0,
             What::Tty(t) => {
                 let gone = t.closed.get();
-                self.wait(|| t.readable())?;
+                let until = t.until();
+                self.wait(|| t.readable() || until.is_some_and(|u| arch::now_ns() >= u))?;
                 // Whoever waited when the controlling end closed is told so. After that there is nothing any more.
                 if !gone && t.closed.get() && t.pty().is_some() { return Err(5); }
                 mem::still(out, true)?;

@@ -251,6 +251,7 @@ pub fn take_terminal(p: &Proc, t: &Rc<Tty>) -> bool {
     if p.sid.get() != p.pid || p.tty.borrow().is_some() || holder(t).is_some() { return false; }
     *p.tty.borrow_mut() = Some(t.clone());
     t.pgrp.set(p.pgid.get());
+    p.left.set(0);
     true
 }
 /// Takes the terminal from a whole session.

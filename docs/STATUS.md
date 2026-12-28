@@ -296,6 +296,11 @@ packages, Windows scripts.
 
 - **Terminals of programs:** Control+Z does nothing, and a program behind may read and print as if it were in front (24). A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
   Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
+- **Two programs can stop the kernel with pipes:** about 500 full pipes each while memory is all taken, and the kernel asks for more than there is (seen 2026-12-28, also before pseudo-terminals).
+  Terminals ask for their room when they are made; pipes don't yet.
+- Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
+  place (`pread`) answers 11 instead of 29.
+- `busybox sh -c 'set -m; (trap "echo hup" HUP; sleep 1 & wait) & sleep 2; echo x'` hangs, also before pseudo-terminals (seen 2026-12-28, cause unknown).
 - A program that stores up whatever it reads can use all the memory, and is then closed as if it had touched memory that isn't its own. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code

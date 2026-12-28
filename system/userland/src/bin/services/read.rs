@@ -197,6 +197,7 @@ fn every(s: &str) -> Option<When> {
     let t = count(n)?.checked_mul(unit)?;
     (60..=366 * 86400).contains(&t).then_some(When::Every(t as i64))
 }
+pub const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 fn time(s: &str) -> Option<When> {
     let minute = |s: &str| {
         let (h, m) = s.split_once(':').filter(|(h, m)| h.len() == 2 && m.len() == 2)?;
@@ -205,7 +206,7 @@ fn time(s: &str) -> Option<When> {
     };
     match s { "start" => return Some(When::Start), "sign-in" => return Some(When::SignIn), _ => {} }
     let Some((day, rest)) = s.split_once(' ') else { return minute(s).map(When::Day) };
-    let day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].iter().position(|d| *d == day)?;
+    let day = DAYS.iter().position(|d| *d == day)?;
     Some(When::Week(day as u32, minute(rest)?))
 }
 fn size(s: &str) -> Option<u64> {
@@ -336,7 +337,7 @@ fn circles(next: &[Vec<usize>]) -> Vec<usize> {
 
 const DAY: i64 = 86400;
 /// 2026-01-01. No clock that shows less has been set.
-const SET: i64 = 1_767_225_600;
+pub const SET: i64 = 1_767_225_600;
 /// A time that passed this long ago hasn't been missed, only looked at late.
 const LATE: i64 = 60;
 

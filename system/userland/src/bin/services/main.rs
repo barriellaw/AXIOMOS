@@ -8,7 +8,7 @@ mod watch;
 mod zone;
 use read::{File, Refused, Service, Socket, When, Whose};
 use std::{collections::{HashMap, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
-use watch::{Do, End, Lines, Now, Room, State, Watch};
+use watch::{Do, End, Lines, Now, Room, State, Watch, stamp};
 
 const RUN: &str = "/run/axiom";
 const SOCKET: &str = "/run/axiom/services";
@@ -33,8 +33,6 @@ const PLENTY: usize = 64 << 10;
 
 fn call<const N: usize>(n: u64, a: [u64; N]) -> i64 { let mut all = [0; 6]; all[..N].copy_from_slice(&a); userland::syscall(n, all) }
 fn clock() -> i64 { SystemTime::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as i64) }
-/// Until 14 is built the only zone is UTC.
-fn stamp(t: i64) -> String { let (y, m, d) = zone::date(t.div_euclid(86400)); let s = t.rem_euclid(86400); format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 fn mistake(why: &str) {
     eprintln!("{why}");
     let _ = fs::create_dir_all("/var/log");
@@ -195,7 +193,7 @@ fn watcher(own: bool, files: &[&str]) -> bool {
     // From a watcher before this one. Nobody answers there any more.
     for s in &all { if let Some(Socket::Path(p)) = &s.socket { let p = place(p); if is_socket(&p) { let _ = fs::remove_file(p); } } }
     let began = Instant::now();
-    let (w, first) = Watch::new(all, refused, &text(STATE), &text(RAN), Now { ms: 0, clock: clock() });
+    let (w, first) = Watch::new(all, refused, [&text(STATE), ""], &text(RAN), Now { ms: 0, clock: clock() });
     let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, began, write_at: None, dirty: false, gone: false };
     me.act(first);
     while !me.gone { me.round(&ear, &bell); }
@@ -250,7 +248,7 @@ impl Watcher {
     fn remember(&self) {
         let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create("/var/lib/axiom");
         let new = format!("{STATE}.new");
-        let done = open(fs::OpenOptions::new().create(true).write(true).truncate(true), &new).and_then(|mut f| f.write_all(self.w.state().as_bytes())).and_then(|_| fs::rename(&new, STATE));
+        let done = open(fs::OpenOptions::new().create(true).write(true).truncate(true), &new).and_then(|mut f| f.write_all(self.w.state(false).as_bytes())).and_then(|_| fs::rename(&new, STATE));
         if let Err(e) = done { mistake(&format!("What services were told can't be written down: {e}.")); }
     }
     fn had_its_turn(&self, i: usize) {
@@ -273,7 +271,7 @@ impl Watcher {
         let ms = self.now().ms;
         // Nobody says when a group is empty: the end of a child's child is told to nobody.
         let looks = self.live.iter().any(|l| l.pid == 0 && l.group > 0).then_some(ms + 50);
-        let until = self.w.next().into_iter().chain(self.write_at).chain(looks).chain(self.clients.iter().filter(|c| !c.asked || c.say.is_some()).map(|c| c.until)).min();
+        let until = self.w.next(self.now()).into_iter().chain(self.write_at).chain(looks).chain(self.clients.iter().filter(|c| !c.asked || c.say.is_some()).map(|c| c.until)).min();
         let wait = until.map_or(-1, |t| t.saturating_sub(ms).min(1 << 30) as i64);
         let n = call(7, [files.as_mut_ptr() as u64, files.len() as u64, wait as u64]);
         let there: Vec<Who> = if n > 0 { files.iter().zip(&who).filter(|(f, _)| f[1] >> 16 != 0).map(|(_, w)| *w).collect() } else { vec![] };

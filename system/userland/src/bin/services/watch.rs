@@ -8,8 +8,9 @@ use super::read::{self, Again, Past, Refused, Service, Socket, When, Whose};
 /// Milliseconds since the start, for waiting, and seconds since 1970, for writing down.
 #[derive(Clone, Copy, Debug)]
 pub struct Now { pub ms: u64, pub clock: i64 }
+impl Now { fn shift(self) -> i64 { self.clock.saturating_sub((self.ms / 1000) as i64) } }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum State { On, /** For another one, until it is ready, or between two tries. */ Waiting, Off, Ended, GivenUp }
+pub enum State { On, /** For another one, until it is ready, between two tries, or a job for its time. */ Waiting, Off, Ended, GivenUp }
 /// How a service's main program ended, or that it couldn't be started, and why.
 #[derive(Clone, Debug, PartialEq)]
 pub enum End { Code(i32), Signal(i32), Cannot(String) }
@@ -21,7 +22,7 @@ pub enum Do {
     /** To whom, whether it was done, and what to say. */ Answer(u64, bool, Vec<String>), List(u64), /** Nothing runs any more. */ Gone,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Row { pub i: usize, pub name: String, pub state: State, /** Since when. */ pub since: i64, pub whose: Whose, pub says: String }
+pub struct Row { pub i: usize, pub name: String, pub state: State, /** Since when. */ pub since: i64, pub whose: Whose, pub says: String, /** When it runs next, for a job. */ pub next: Option<i64> }
 
 /// How long a service has to say that it is ready, and how long to end when it is asked to.
 const SILENT: u64 = 30_000;
@@ -43,9 +44,12 @@ enum Phase {
 struct Run {
     s: Service, /** Its file has changed. This counts from the next start. */ new: Option<Service>, /** Whether there is a file for it. */ here: bool, /** It is in a circle: why it can't start. */ stuck: Option<String>,
     choice: Option<bool>, past: Past, result: String, since: i64, phase: Phase, tries: u32, given_up: bool, open: bool, notes: Vec<String>,
+    /** When a job runs next. Never one that has passed while it runs. */ due: Option<i64>, /** Its log says already that a time came during this run. */ late: bool, /** So was the run before: whoever was told once needn't hear it every hour. */ lost: bool,
 }
 impl Run {
-    fn on(&self) -> bool { let s = self.new.as_ref().unwrap_or(&self.s); self.choice.filter(|_| s.stays_on.is_none()).unwrap_or(s.on) }
+    /// What its file says now.
+    fn file(&self) -> &Service { self.new.as_ref().unwrap_or(&self.s) }
+    fn on(&self) -> bool { let s = self.file(); self.choice.filter(|_| s.stays_on.is_none()).unwrap_or(s.on) }
     fn state(&self) -> State {
         match &self.phase {
             Phase::Held | Phase::Pause(_) | Phase::Runs { ready: None, .. } => State::Waiting,
@@ -53,6 +57,7 @@ impl Run {
             Phase::Goes { .. } => State::Waiting,
             Phase::Idle if self.given_up => State::GivenUp,
             Phase::Idle if !self.on() => State::Off,
+            Phase::Idle if self.stuck.is_none() && self.file().timed() => State::Waiting,
             Phase::Idle => if self.stuck.is_some() { State::GivenUp } else { State::Ended },
         }
     }
@@ -61,36 +66,47 @@ impl Run {
 enum Want { Runs, Gone }
 struct Line { choice: Option<bool>, past: Past, result: String, when: String }
 #[derive(Default)]
-pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, strangers: BTreeMap<String, Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool }
+pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
 
 impl Watch {
-    /// `state` is what `state` gave the last time. `ran` names those that ran since AXIOM started, when only the watcher starts again.
-    pub fn new(all: Vec<Service>, refused: Vec<Refused>, state: &str, ran: &str, now: Now) -> (Watch, Vec<Do>) {
-        let mut w = Watch::default();
-        for l in state.lines() { if w.strangers.len() < STRANGERS && let Some((name, l)) = line(l) { w.strangers.entry(name).or_insert(l); } }
+    /// `state` is what `state` gave the last time, for a person's as the second. `ran` names those that ran since AXIOM started, when only the watcher starts again.
+    pub fn new(all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str, now: Now) -> (Watch, Vec<Do>) {
+        let mut w = Watch { clock: (now.clock, now.shift()), ..Watch::default() };
+        for (person, state) in [false, true].into_iter().zip(state) {
+            let most = w.strangers.len() + STRANGERS;
+            for l in state.lines() { if w.strangers.len() < most && let Some((name, l)) = line(l) { w.strangers.entry((person, name)).or_insert(l); } }
+        }
         w.ran = ran.lines().map(String::from).collect();
         let d = w.read_again(all, refused, now);
         w.ran.clear();
         (w, d)
     }
     /// The folders were read. What runs is left alone, unless its file is gone.
-    pub fn read_again(&mut self, all: Vec<Service>, mut refused: Vec<Refused>, now: Now) -> Vec<Do> {
-        let mut d = vec![];
-        let (timed, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| s.timed());
-        refused.extend(timed.into_iter().map(|s| Refused { why: format!("{}.service isn't used: AXIOM can't start jobs at a time yet.", s.name), name: s.name, whose: s.whose, folder: s.folder }));
+    pub fn read_again(&mut self, all: Vec<Service>, refused: Vec<Refused>, now: Now) -> Vec<Do> {
+        let (mut d, mut turned) = (vec![], false);
         let known: BTreeMap<String, usize> = self.all.iter().enumerate().map(|(i, r)| (r.s.name.clone(), i)).collect();
         let (there, broken): (BTreeSet<String>, BTreeSet<&str>) = (all.iter().map(|s| s.name.clone()).collect(), refused.iter().map(|r| &r.name[..]).collect());
         let mut fresh = vec![];
         for s in all {
             let Some(&i) = known.get(&s.name) else {
-                let old = self.strangers.remove(&s.name).unwrap_or(Line { choice: None, past: Past { since: now.clock, start: None, end: None }, result: "-".into(), when: String::new() });
+                let old = self.strangers.remove(&(s.whose == Whose::Person, s.name.clone())).unwrap_or(Line { choice: None, past: Past { since: now.clock, start: None, end: None }, result: "-".into(), when: String::new() });
+                let mut past = read::settled(old.past, now.clock);
+                // Another time than the one that was last seen: that one wasn't missed.
+                if s.timed() && old.when != word(s.when) { past.since = now.clock; }
                 fresh.push(self.all.len());
-                self.all.push(Run { s, new: None, here: true, stuck: None, choice: old.choice, past: read::settled(old.past, now.clock), result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: false, open: false, notes: vec![] });
+                self.all.push(Run { s, new: None, here: true, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: false, open: false, notes: vec![], due: None, late: false, lost: false });
                 continue;
             };
             let r = &mut self.all[i];
             if !std::mem::replace(&mut r.here, true) { fresh.push(i); }
+            let (was, old) = (r.file().timed(), r.file().when);
+            if s.timed() && s.when != old { r.past.since = now.clock; turned = true; }
+            // From now on it runs all the time, and nothing else would ever start it.
+            if was && !s.timed() && r.phase == Phase::Idle { fresh.push(i); }
+            let waits = !was && s.timed() && matches!(r.phase, Phase::Held | Phase::Pause(_));
             r.new = (s != r.s).then_some(s);
+            if waits { self.idle(i, now, &mut d); }
+            if self.all[i].phase == Phase::Idle { self.take_new(i, &mut d); }
         }
         for i in 0..self.all.len() {
             let r = &mut self.all[i];
@@ -105,14 +121,17 @@ impl Watch {
         for i in 0..self.all.len() { if self.all[i].stuck.is_some() && matches!(self.all[i].phase, Phase::Held | Phase::Pause(_)) { self.idle(i, now, &mut d); } }
         if !self.leaving {
             // A port is held whether its service is on or not: whoever else sat there would be trusted (76).
-            for i in fresh.iter().copied() { if self.all[i].stuck.is_none() && (self.all[i].on() || matches!(self.all[i].s.socket, Some(Socket::Port(_)))) { self.open(i, &mut d); } }
-            for i in fresh.iter().copied() { let r = &self.all[i]; if r.on() && (r.s.when == When::Always || !self.ran.contains(&r.s.name)) { self.wish(i, now); } }
+            // Whoever starts only later, or not again, has nobody yet who would answer at any other socket.
+            let begins: Vec<usize> = fresh.iter().copied().filter(|i| { let r = &self.all[*i]; r.on() && (r.s.when == When::Always || !r.s.timed() && !self.ran.contains(&r.s.name)) }).collect();
+            for i in 0..self.all.len() { let r = &self.all[i]; if r.here && r.stuck.is_none() && (begins.contains(&i) || matches!(r.s.socket, Some(Socket::Port(_)))) { self.open(i, &mut d); } }
+            for i in begins { self.wish(i, now); }
+            for i in 0..self.all.len() { self.plan(i, now, &mut d); }
             self.pump(now, &mut d);
         }
-        if !fresh.is_empty() { d.push(Do::Remember); }
+        if !fresh.is_empty() || turned { d.push(Do::Remember); }
         for (who, what, name) in std::mem::take(&mut self.first) { 
             // One that was only now put in is on its way already.
-            let what = if what == "again" && fresh.iter().any(|i| self.all[*i].s.name == name) { "start" } else { &what };
+            let what = if what == "again" && fresh.iter().any(|i| self.all[*i].s.name == name && !self.all[*i].s.timed()) { "start" } else { &what };
             self.order_to(who, what, &name, now, &mut d);
         }
         self.over(&mut d);
@@ -123,8 +142,8 @@ impl Watch {
         let mut d = vec![];
         let Some(r) = self.all.get_mut(i) else { return d };
         if !matches!(r.phase, Phase::Runs { .. }) { return d; }
-        r.past.start = Some(now.clock);
-        r.past.end = None;
+        // That of a job was written down when its run began: its tries don't count.
+        if !r.s.timed() { (r.past.start, r.past.end) = (Some(now.clock), None); }
         let own = r.s.says_so;
         d.extend([Do::Log(i, "started".into()), Do::Remember]);
         if !own { d.extend(self.ready(i, now)); }
@@ -170,17 +189,22 @@ impl Watch {
         let Some(r) = self.all.get_mut(i) else { return d };
         let Phase::Goes { main: true, then, .. } = &r.phase else { return d };
         let then = then.clone();
-        let back = r.here && r.stuck.is_none();
+        let (back, was, job) = (r.here && r.stuck.is_none(), r.s.timed(), r.file().timed());
         match then {
+            // Its file has turned one kind into the other meanwhile. A job waits for its time now, and what is no job any more runs all the time.
+            Then::Judge(..) if back && was != job => { self.idle(i, now, &mut d); if was && self.all[i].on() { self.wish(i, now); } }
             Then::Start if back => { r.phase = Phase::Idle; self.tell(i, Want::Gone, true, |n| format!("{n} has ended."), &mut d); self.wish(i, now); }
             Then::Judge(how, long) if back && match r.s.again { Again::Always => true, Again::OnFailure => how != End::Code(0), Again::Never => false } => {
-                r.tries = if long { 0 } else { r.tries + 1 };
+                // What isn't to run for ever would otherwise fail for ever, if only each run took long enough.
+                r.tries = if long && (r.s.when == When::Always || r.s.again == Again::Always) { 0 } else { r.tries + 1 };
                 if r.tries >= TRIES {
                     r.given_up = true;
+                    let told = std::mem::replace(&mut r.lost, true) && job;
                     let mut name = r.s.name.clone();
                     if let Some(c) = name.get_mut(..1) { c.make_ascii_uppercase(); }
-                    d.push(Do::Log(i, format!("given up: it ended {TRIES} times in a row within a minute")));
-                    if r.s.whose == Whose::Axiom { d.push(Do::Notice(format!("{name} stopped working"), format!("{name} stopped working and couldn't be started again. {}", r.s.if_off.as_deref().unwrap_or("")).trim_end().into())); }
+                    d.push(Do::Log(i, if job { format!("given up until its next time: it failed {TRIES} times in a row") } else if r.s.when == When::Always { format!("given up: it ended {TRIES} times in a row within a minute") } else { format!("given up: it failed {TRIES} times in a row") }));
+                    let (title, text) = if job { (format!("{name} failed"), format!("{name} failed {TRIES} times in a row. AXIOM tries again at its next time.")) } else { (format!("{name} stopped working"), format!("{name} stopped working and couldn't be started again.")) };
+                    if r.s.whose == Whose::Axiom && !told { d.push(Do::Notice(title, format!("{text} {}", r.s.if_off.as_deref().unwrap_or("")).trim_end().into())); }
                     self.idle(i, now, &mut d);
                 } else {
                     let wait = 1u64 << r.tries.saturating_sub(1);
@@ -189,15 +213,32 @@ impl Watch {
                     d.push(Do::Log(i, format!("starts again in {wait} second{}", if wait == 1 { "" } else { "s" })));
                 }
             }
-            _ => self.idle(i, now, &mut d),
+            _ => { r.lost = false; self.idle(i, now, &mut d); }
         }
+        self.plan(i, now, &mut d);
         self.pump(now, &mut d);
         self.over(&mut d);
         d
     }
     pub fn tick(&mut self, now: Now) -> Vec<Do> {
         let mut d = vec![];
+        let old = std::mem::replace(&mut self.clock, (now.clock, now.shift()));
+        // Somebody set the clock, or it has become one that can be believed.
+        if old.1.abs_diff(self.clock.1) > 2 || old.0 < read::SET && now.clock >= read::SET {
+            for i in 0..self.all.len() {
+                let past = read::settled(self.all[i].past, now.clock);
+                if past != self.all[i].past { self.all[i].past = past; d.push(Do::Remember); }
+                self.all[i].due = None;
+                self.plan(i, now, &mut d);
+            }
+        }
         for i in 0..self.all.len() {
+            if self.all[i].due.is_some_and(|t| t <= now.clock) {
+                // Between two tries it begins anew.
+                if let Phase::Pause(_) = self.all[i].phase { self.all[i].phase = Phase::Idle; }
+                if self.all[i].phase == Phase::Idle { self.all[i].tries = 0; self.wish(i, now); }
+                self.plan(i, now, &mut d);
+            }
             match &mut self.all[i].phase {
                 Phase::Pause(t) if *t <= now.ms => self.start(i, now, &mut d),
                 Phase::Runs { until: Some(t), .. } if *t <= now.ms => {
@@ -210,15 +251,20 @@ impl Watch {
                 _ => {}
             }
         }
+        self.pump(now, &mut d);
         d
     }
-    /// When `tick` has something to do.
-    pub fn next(&self) -> Option<u64> { self.all.iter().filter_map(|r| match &r.phase { Phase::Pause(t) | Phase::Runs { until: Some(t), .. } | Phase::Goes { kill: t, .. } => Some(*t), _ => None }).min() }
+    /// When `tick` has something to do. While a job is on that is a minute away at most: nobody says when the clock was set.
+    pub fn next(&self, now: Now) -> Option<u64> {
+        let phase = |r: &Run| match &r.phase { Phase::Pause(t) | Phase::Runs { until: Some(t), .. } | Phase::Goes { kill: t, .. } => Some(*t), _ => None };
+        let job = |r: &Run| (!self.leaving && r.here && r.on() && r.file().timed() && r.stuck.is_none()).then(|| now.ms.saturating_add(r.due.map_or(60, |t| t.saturating_sub(now.clock).clamp(0, 60)) as u64 * 1000));
+        self.all.iter().flat_map(|r| [phase(r), job(r)]).flatten().min()
+    }
     /// AXIOM turns off: everybody is asked to end at the same time, or a few who don't would take too long.
     pub fn leave(&mut self, now: Now) -> Vec<Do> {
         let mut d = vec![];
         if std::mem::replace(&mut self.leaving, true) { return d; }
-        for i in 0..self.all.len() { self.stop(i, Then::Nothing, now, &mut d); }
+        for i in 0..self.all.len() { self.stop(i, Then::Nothing, now, &mut d); self.all[i].due = None; }
         for who in std::mem::take(&mut self.asks).into_iter().map(|a| a.0).chain(std::mem::take(&mut self.first).into_iter().map(|a| a.0)) { d.push(Do::Answer(who, false, vec![OFF.into()])); }
         self.over(&mut d);
         d
@@ -245,15 +291,15 @@ impl Watch {
     /// Whoever asked has gone.
     pub fn forget(&mut self, who: u64) { self.asks.retain(|a| a.0 != who); self.first.retain(|a| a.0 != who); }
     pub fn service(&self, i: usize) -> &Service { &self.all[i].s }
-    pub fn rows(&self) -> Vec<Row> { self.all.iter().enumerate().filter(|(_, r)| r.here || r.phase != Phase::Idle).map(|(i, r)| Row { i, name: r.s.name.clone(), state: r.state(), since: r.since, whose: r.s.whose, says: r.s.says.clone() }).collect() }
+    pub fn rows(&self) -> Vec<Row> { self.all.iter().enumerate().filter(|(_, r)| r.here || r.phase != Phase::Idle).map(|(i, r)| Row { i, name: r.s.name.clone(), state: r.state(), since: r.since, whose: r.s.whose, says: r.s.says.clone(), next: r.due }).collect() }
     /// What isn't used, and why.
     pub fn refused(&self) -> Vec<String> { self.refused.iter().map(|r| r.why.clone()).chain(self.circles.iter().cloned()).collect() }
-    /// A line for each: `name on|off|- since last-start last-end result when`.
-    pub fn state(&self) -> String {
+    /// A line for each: `name on|off|- since last-start last-end result when`. A person's are apart: what is said there about AXIOM's own doesn't count.
+    pub fn state(&self, person: bool) -> String {
         let time = |t: Option<i64>| t.map_or("-".to_string(), |t| t.to_string());
         let one = |name: &str, choice: Option<bool>, p: &Past, result: &str, when: &str| format!("{name} {} {} {} {} {result} {when}\n", match choice { None => "-", Some(true) => "on", Some(false) => "off" }, p.since, time(p.start), time(p.end));
-        let mut all: Vec<String> = self.all.iter().map(|r| one(&r.s.name, r.choice, &r.past, &r.result, match r.s.when { When::Start => "start", When::SignIn => "sign-in", _ => "-" }))
-            .chain(self.strangers.iter().map(|(n, l)| one(n, l.choice, &l.past, &l.result, &l.when))).collect();
+        let mut all: Vec<String> = self.all.iter().filter(|r| (r.s.whose == Whose::Person) == person).map(|r| one(&r.s.name, r.choice, &r.past, &r.result, &word(r.file().when)))
+            .chain(self.strangers.iter().filter(|(k, _)| k.0 == person).map(|(k, l)| one(&k.1, l.choice, &l.past, &l.result, &l.when))).collect();
         all.sort();
         all.concat()
     }
@@ -273,14 +319,24 @@ impl Watch {
             r.choice = Some(what == "on");
             d.push(Do::Remember);
         }
+        let (job, idle) = (r.file().timed(), r.phase == Phase::Idle);
         if away {
-            r.given_up = false;
-            let idle = r.phase == Phase::Idle;
+            // A run that was given up stays so until the next one begins.
+            if !job || what == "off" { r.given_up = false; }
             self.asks.push((who, i, Want::Gone));
             self.tell(i, Want::Runs, false, |n| format!("{n} was stopped."), d);
-            if idle { self.tell(i, Want::Gone, true, |n| format!("{n} isn't running."), d); } else { self.stop(i, Then::Nothing, now, d); }
+            if !idle { self.stop(i, Then::Nothing, now, d); } else {
+                self.tell(i, Want::Gone, true, |n| if !job { format!("{n} isn't running.") } else if what == "off" { format!("{n} is off.") } else { format!("{n} isn't running. To leave out its times, type \"services off {n}\".") }, d);
+            }
+            self.plan(i, now, d);
             // One that waited for it doesn't have to any more.
             return self.pump(now, d);
+        }
+        // Only `start` runs a job that doesn't run. For the others it is enough that its times count.
+        if job && (what == "on" || what == "again" && idle) {
+            self.plan(i, now, d);
+            let r = &self.all[i];
+            return d.push(Do::Answer(who, true, vec![match r.due { _ if !r.on() => format!("{name} is off."), Some(t) if t <= now.clock => format!("{name} runs now."), Some(t) => format!("{name} runs next at {} UTC.", &stamp(t)[..16]), None => format!("{name} waits until the clock is set.") }]));
         }
         r.tries = 0;
         match &mut r.phase {
@@ -292,6 +348,7 @@ impl Watch {
             Phase::Idle | Phase::Pause(_) => { r.phase = Phase::Idle; self.wish(i, now); }
         }
         self.asks.push((who, i, Want::Runs));
+        self.plan(i, now, d);
         self.pump(now, d);
     }
     fn tell(&mut self, i: usize, want: Want, ok: bool, text: impl Fn(&str) -> String, d: &mut Vec<Do>) {
@@ -301,7 +358,16 @@ impl Watch {
     /// It is to run, as soon as those it waits for are there.
     fn wish(&mut self, i: usize, now: Now) {
         let r = &mut self.all[i];
-        if r.phase == Phase::Idle && r.stuck.is_none() { (r.phase, r.given_up, r.since) = (Phase::Held, false, now.clock); }
+        if r.phase == Phase::Idle && r.stuck.is_none() { (r.phase, r.given_up, r.since, r.late) = (Phase::Held, false, now.clock, false); }
+    }
+    /// Works out when a job runs next. A time that comes while it runs is left out, and its log says so once.
+    fn plan(&mut self, i: usize, now: Now, d: &mut Vec<Do>) {
+        let r = &mut self.all[i];
+        let runs = !matches!(r.phase, Phase::Idle | Phase::Pause(_));
+        if matches!(r.phase, Phase::Runs { .. } | Phase::Goes { .. }) && !r.late && r.due.is_some_and(|t| t <= now.clock) && r.past.start != Some(now.clock) { r.late = true; d.push(Do::Log(i, "Its time came while it was still running, so that one is left out.".into())); }
+        // As if it ended now, or the time that has just come would come for ever.
+        let past = if runs { Past { start: Some(r.past.start.map_or(now.clock, |t| t.min(now.clock))), end: Some(now.clock), ..r.past } } else { r.past };
+        r.due = if self.leaving || !r.here || r.stuck.is_some() || !r.on() { None } else { read::next(r.file(), past, now.clock, &[]) };
     }
     /// Starts whoever has nobody left to wait for. Each start can only make others ready later, through `started`.
     fn pump(&mut self, now: Now, d: &mut Vec<Do>) {
@@ -310,13 +376,10 @@ impl Watch {
     /// Whom it waits for: as `read::turns` has it, or a person's service could hold up AXIOM's own.
     fn waits_for(&self, i: usize) -> Vec<usize> {
         let s = &self.all[i].s;
-        s.after.iter().filter_map(|a| self.all.iter().position(|o| o.here && o.s.name == *a && (o.s.whose < s.whose || o.s.folder == s.folder) && (o.s.user != "person" || s.user == "person"))).collect()
+        s.after.iter().filter_map(|a| self.all.iter().position(|o| o.here && o.s.name == *a && (o.s.whose < s.whose || o.s.folder == s.folder) && !o.file().timed() && !o.s.timed() && (o.s.user != "person" || s.user == "person"))).collect()
     }
     fn start(&mut self, i: usize, now: Now, d: &mut Vec<Do>) {
-        if let Some(s) = self.all[i].new.take() {
-            if self.all[i].open && (&s.socket, s.mode) != (&self.all[i].s.socket, self.all[i].s.mode) { self.all[i].open = false; d.push(Do::Shut(i)); }
-            self.all[i].s = s;
-        }
+        self.take_new(i, d);
         self.open(i, d);
         let mut notes = std::mem::take(&mut self.all[i].notes);
         for j in self.waits_for(i) {
@@ -326,10 +389,21 @@ impl Watch {
             if !notes.iter().any(|n| n.contains(&quoted)) { notes.push(format!("It doesn't wait for {quoted}, which {why}.")); }
         }
         let r = &mut self.all[i];
+        let begins = r.phase == Phase::Held;
         r.phase = Phase::Runs { ready: None, until: r.s.says_so.then_some(now.ms.saturating_add(SILENT)) };
         r.since = now.clock;
+        // Also when there is no such program: a job that never started would be due for ever.
+        if begins && r.s.timed() { (r.past.start, r.past.end) = (Some(now.clock), None); d.push(Do::Remember); }
+        self.plan(i, now, d);
         d.push(Do::Start(i));
         d.extend(notes.into_iter().map(|n| Do::Log(i, n)));
+    }
+    /// From now on what its file says counts.
+    fn take_new(&mut self, i: usize, d: &mut Vec<Do>) {
+        let r = &mut self.all[i];
+        let Some(s) = r.new.take() else { return };
+        if r.open && (&s.socket, s.mode) != (&r.s.socket, r.s.mode) { r.open = false; d.push(Do::Shut(i)); }
+        r.s = s;
     }
     fn stop(&mut self, i: usize, after: Then, now: Now, d: &mut Vec<Do>) {
         match &mut self.all[i].phase {
@@ -370,6 +444,11 @@ impl Watch {
 }
 const OFF: &str = "AXIOM is turning off.";
 
+/// When it runs, in one word, for the list of what is remembered.
+fn word(w: When) -> String {
+    let time = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
+    match w { When::Always => "-".into(), When::Start => "start".into(), When::SignIn => "sign-in".into(), When::Every(n) => format!("every-{n}"), When::Day(m) => time(m), When::Week(d, m) => format!("{}-{}", read::DAYS[d as usize % 7], time(m)) }
+}
 /// One line of what was remembered. Whatever doesn't make sense is as if it weren't there.
 fn line(l: &str) -> Option<(String, Line)> {
     let w: Vec<&str> = l.split(' ').collect();
@@ -407,6 +486,9 @@ impl Lines {
     pub fn rest(&mut self) -> Option<String> { (!self.0.is_empty()).then(|| clean(&std::mem::take(&mut self.0))) }
 }
 fn clean(b: &[u8]) -> String { String::from_utf8_lossy(b).chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| read::shows(*c)).collect() }
+
+/// Until 14 is built the only zone is UTC.
+pub fn stamp(t: i64) -> String { let (y, m, d) = super::zone::date(t.div_euclid(86400)); let s = t.rem_euclid(86400); format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 
 #[derive(Debug, PartialEq)]
 pub enum Room { Write, /** The log is full: put it aside and begin a new one. */ Turn, Drop }

@@ -623,6 +623,8 @@ fn any_order_keeps_its_promises() {
 
 /// A service with this line for its time, and maybe `missed`.
 fn job(lines: &[&str]) -> Service { with(Whose::Admin, lines).unwrap() }
+/// The day and the time, without the seconds when there are none.
+fn shown(t: i64) -> String { let s = watch::stamp(t); s.strip_suffix(":00").map(String::from).unwrap_or(s) }
 fn never(since: i64) -> Past { Past { since, start: None, end: None } }
 fn ran(start: i64) -> Past { Past { since: at("2026-01-02 00:00"), start: Some(start), end: None } }
 
@@ -775,11 +777,13 @@ fn next_agrees_with_trying_every_minute() {
 
 /// Stands in for `main.rs`: does what the watcher says, and notes it. A service here has a main program and may have left a child behind.
 struct World { w: Watch, ms: u64, clock: i64, did: Vec<(u64, String)>, main: BTreeSet<usize>, group: BTreeSet<usize>, open: BTreeSet<usize>, names: Vec<String>, /** Programs that can't run. */ bad: BTreeSet<String>, gone: bool, files: (Vec<Service>, Vec<Refused>) }
+/// When the world begins, unless a test says otherwise: a Monday.
+const MONDAY: &str = "2026-12-28 10:00";
 impl World {
     fn new(all: Vec<Service>) -> World { World::with(all, vec![], "") }
-    fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World {
-        let clock = at("2026-12-28 10:00");
-        let (w, first) = Watch::new(all.clone(), refused.clone(), state, "", Now { ms: 0, clock });
+    fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World { World::from(at(MONDAY), all, refused, [state, ""], "") }
+    fn from(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str) -> World {
+        let (w, first) = Watch::new(all.clone(), refused.clone(), state, ran, Now { ms: 0, clock });
         let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, files: (all, refused) };
         o.act(first);
         o
@@ -828,7 +832,15 @@ impl World {
     /// Lets time pass, and does what comes due on the way at its own time.
     fn wait(&mut self, ms: u64) {
         let end = self.ms + ms;
-        while let Some(t) = self.w.next().filter(|t| *t <= end) { self.ms = self.ms.max(t); let now = self.now(); let d = self.w.tick(now); self.act(d); }
+        let mut same = 0;
+        while let Some(t) = self.w.next(self.now()).filter(|t| *t <= end) {
+            same = if t > self.ms { 0 } else { same + 1 };
+            assert!(same < 1000, "it never waits: {:?}", self.did.iter().rev().take(10).collect::<Vec<_>>());
+            self.ms = self.ms.max(t);
+            let now = self.now();
+            let d = self.w.tick(now);
+            self.act(d);
+        }
         self.ms = end;
     }
     fn ask(&mut self, who: u64, line: &str) { let now = self.now(); let d = self.w.asked(who, line, now); self.act(d); }
@@ -836,6 +848,22 @@ impl World {
     /// What was done since the last look, without what isn't asked about.
     fn took(&mut self, kinds: &[&str]) -> Vec<String> { std::mem::take(&mut self.did).into_iter().map(|d| d.1).filter(|d| kinds.iter().any(|k| d.starts_with(k))).collect() }
     fn when(&self, what: &str) -> Vec<u64> { self.did.iter().filter(|d| d.1 == what).map(|d| d.0).collect() }
+    /// Lets time pass until clocks show this. Whatever starts meanwhile ends after `takes` milliseconds, as `how` says.
+    fn until(&mut self, clock: &str, takes: u64, how: End) {
+        let end = ((at(clock) - self.clock) * 1000) as u64;
+        while self.ms < end {
+            if self.main.is_empty() { self.wait((self.w.next(self.now()).unwrap_or(end)).clamp(self.ms, end) - self.ms); }
+            if self.main.is_empty() { continue; }
+            self.wait(takes.min(end - self.ms));
+            if self.ms == end && takes > 0 { return; }
+            for i in self.main.clone() { let n = self.name(i); self.ends(&n, how.clone(), false); }
+        }
+    }
+    /// When it started, as clocks showed it.
+    fn starts(&self, name: &str) -> Vec<String> { self.when(&format!("start {name}")).into_iter().map(|t| shown(self.clock + (t / 1000) as i64)).collect() }
+    fn next(&self, name: &str) -> Option<String> { self.w.rows().iter().find(|r| r.name == name).unwrap().next.map(shown) }
+    /// AXIOM goes off here and comes back then, with what was remembered.
+    fn later(self, clock: &str) -> World { let (a, p) = (self.w.state(false), self.w.state(true)); World::from(at(clock), self.files.0, self.files.1, [&a, &p], "") }
 }
 fn named_so(name: &str, whose: Whose, lines: &[&str]) -> Service { let mut s = with(whose, lines).unwrap(); s.name = name.into(); s }
 fn own(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Admin, lines) }
@@ -893,12 +921,11 @@ fn again_decides() {
     o.ends("a", End::Code(0), false);
     o.wait(1_000_000);
     assert_eq!((o.when("start a").len(), o.state("a")), (1, State::Ended));
-    // One with a time isn't used yet, says so, and keeps its name.
-    for line in ["every = \"1m\"", "at = \"03:30\"", "at = \"sun 03:30\""] {
-        let mut o = World::new(vec![own("nightly", &[line])]);
-        o.wait(1_000_000);
-        assert!(o.did.is_empty() && o.w.rows().is_empty());
-        assert_eq!(o.w.refused(), ["nightly.service isn't used: AXIOM can't start jobs at a time yet."]);
+    // However long each run was: nobody wants it to go on for ever. One that is always to run is another matter.
+    for (line, tries) in [("at = \"start\"", 6), ("at = \"start\"\nagain = \"always\"", 20)] {
+        let mut o = World::new(vec![own("a", &line.split('\n').collect::<Vec<_>>())]);
+        for _ in 0..20 { o.wait(20_000); if o.main.is_empty() { break; } o.wait(600_000); o.ends("a", End::Code(1), false); }
+        assert_eq!(o.when("start a").len(), tries, "{line}");
     }
 }
 
@@ -1022,7 +1049,7 @@ fn stopping() {
     o.wait(1);
     assert_eq!(o.took(&["signal", "start", "gone"]), ["signal 9 b", "gone"]);
     o.wait(1_000_000);
-    assert!(o.took(&["start"]).is_empty() && o.w.next().is_none());
+    assert!(o.took(&["start"]).is_empty() && o.w.next(o.now()).is_none());
     // Somebody asks, and before the folders are read AXIOM turns off: nobody starts, whoever asked hears why, and it still ends.
     let mut o = World::new(vec![own("a", &[])]);
     o.ends("a", End::Code(0), false);
@@ -1043,7 +1070,7 @@ fn stopping() {
     o.ends("a", End::Signal(15), false);
     assert_eq!(o.took(&["start"]), ["start a"]);
     let mut o = World::new(vec![]);
-    assert!(o.did.is_empty() && o.w.next().is_none());
+    assert!(o.did.is_empty() && o.w.next(o.now()).is_none());
     o.leaves();
     assert_eq!(o.took(&[""]), ["gone"]);
 }
@@ -1078,9 +1105,9 @@ fn nobody_waits_for_ever() {
 /// What a person can see running they can stop, whatever is wrong with its file by now.
 #[test]
 fn one_with_a_mistake_can_be_stopped() {
-    for (what, again) in [("stop", "bad"), ("off", "bad"), ("stop", "timed")] {
+    for what in ["stop", "off"] {
         let mut o = World::new(vec![own("a", &[])]);
-        o.files = if again == "bad" { (vec![], vec![Refused { name: "a".into(), whose: Whose::Admin, folder: "/etc/axiom/services".into(), why: "a.service isn't text.".into() }]) } else { (vec![own("a", &["at = \"03:30\""])], vec![]) };
+        o.files = (vec![], vec![Refused { name: "a".into(), whose: Whose::Admin, folder: "/etc/axiom/services".into(), why: "a.service isn't text.".into() }]);
         o.ask(1, "again a");
         assert!(o.main.len() == 1, "a mistake stopped it");
         o.did.clear();
@@ -1147,13 +1174,13 @@ fn requests() {
     // Off and on are for good, start and stop aren't.
     o.ask(1, "off a");
     assert_eq!((o.took(&["answer", "remember"]), o.state("a")), (vec!["remember".to_string(), "answer 1 ok a isn't running.".into()], State::Off));
-    assert!(o.w.state().starts_with("a off "), "{}", o.w.state());
+    assert!(o.w.state(false).starts_with("a off "), "{}", o.w.state(false));
     o.ask(1, "start a");
     o.says_ready("a");
     assert_eq!(o.state("a"), State::On);
-    assert!(o.w.state().starts_with("a off "));
+    assert!(o.w.state(false).starts_with("a off "));
     o.ask(1, "on a");
-    assert!(o.w.state().starts_with("a on "));
+    assert!(o.w.state(false).starts_with("a on "));
     // `start` counts the tries of one that was given up from 0.
     while o.state("a") != State::GivenUp { while !o.main.contains(&o.i("a")) { o.wait(1000); } o.ends("a", End::Code(1), false); }
     o.did.clear();
@@ -1164,6 +1191,310 @@ fn requests() {
     assert_eq!(o.when("start a"), [t, t + 1000]);
 }
 
+fn axioms(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Axiom, lines) }
+fn theirs(name: &str, lines: &[&str]) -> Service { named_so(name, Whose::Person, lines) }
+
+#[test]
+fn a_job_runs_at_its_time() {
+    let mut o = World::new(vec![own("nightly", &["at = \"03:30\""]), own("weekly", &["at = \"thu 12:00\""]), own("often", &["every = \"12h\""]), own("off", &["every = \"1h\"", "on = \"no\""])]);
+    // Only what has never run and has no time of the day runs now.
+    assert_eq!(o.took(&["start"]), Vec::<String>::new());
+    assert_eq!([o.next("nightly"), o.next("weekly"), o.next("often"), o.next("off")], [Some("2026-12-29 03:30".into()), Some("2026-12-31 12:00".into()), Some(MONDAY.into()), None]);
+    assert_eq!((o.state("nightly"), o.state("off")), (State::Waiting, State::Off));
+    o.until("2027-01-04 10:00", 90_000, End::Code(0));
+    assert_eq!(o.starts("nightly"), ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"].map(|d| format!("{d} 03:30")));
+    assert_eq!(o.starts("weekly"), ["2026-12-31 12:00"]);
+    let often = o.starts("often");
+    assert!(often.len() == 15 && often.iter().all(|t| t.ends_with(" 10:00") || t.ends_with(" 22:00")), "{often:?}");
+    assert!(o.starts("off").is_empty() && o.took(&["log nightly: s", "log nightly: e"])[..2] == ["log nightly: started", "log nightly: ended with 0"]);
+    // It sleeps for a minute at most, so that a clock that jumps is noticed; without a job as long as it likes.
+    let now = o.now();
+    assert_eq!(o.w.next(now), Some(now.ms + 60_000));
+    assert_eq!(World::new(vec![own("a", &[])]).w.next(now), None);
+    // Nothing begins any more once AXIOM turns off.
+    let mut o = World::new(vec![own("a", &["every = \"1m\""])]);
+    o.wait(0);
+    assert_eq!(o.took(&["start"]), ["start a"]);
+    o.leaves();
+    o.wait(200_000);
+    assert!(o.gone && o.took(&["start"]).is_empty());
+}
+
+#[test]
+fn a_missed_job_is_made_up_for() {
+    let jobs = || vec![own("run", &["at = \"03:30\""]), own("skip", &["at = \"03:30\"", "missed = \"skip\""]), own("often", &["every = \"6h\""])];
+    let mut o = World::new(jobs());
+    o.until("2026-12-28 22:00", 1000, End::Code(0));
+    // Four nights off: once, not four times.
+    let mut o = o.later("2027-01-01 09:00");
+    o.until("2027-01-01 09:20", 1000, End::Code(0));
+    assert_eq!((o.starts("run"), o.starts("skip"), o.starts("often")), (vec!["2027-01-01 09:00".to_string()], vec![], vec!["2027-01-01 09:00".to_string()]));
+    assert_eq!((o.next("run"), o.next("skip")), (Some("2027-01-02 03:30".into()), Some("2027-01-02 03:30".into())));
+    // On again the same day: it had its turn.
+    let mut o = o.later("2027-01-01 12:00");
+    o.until("2027-01-02 04:00", 1000, End::Code(0));
+    assert_eq!((o.starts("run"), o.starts("skip")), (vec!["2027-01-02 03:30".to_string()], vec!["2027-01-02 03:30".to_string()]));
+    // Cut off in the middle of a run, by the power or because the watcher itself ended: that was its run.
+    let mut o = World::new(jobs());
+    o.until("2026-12-29 03:30", 1000, End::Code(0));
+    o.wait(1000);
+    assert!(o.main.len() == 2, "{:?}", o.did);
+    let mut o = o.later("2026-12-29 03:31");
+    o.until("2026-12-29 09:00", 1000, End::Code(0));
+    assert!(o.starts("run").is_empty() && o.starts("skip").is_empty(), "{:?}", o.did);
+    // Off on purpose for a week: nothing was missed. The next night is the first.
+    let mut o = World::new(jobs());
+    o.ask(1, "off run");
+    let mut o = o.later("2027-01-05 09:00");
+    o.did.clear();
+    o.ask(1, "on run");
+    assert_eq!(o.took(&["answer", "start run"]), ["answer 1 ok run runs next at 2027-01-06 03:30 UTC."]);
+}
+
+#[test]
+fn a_job_that_fails() {
+    // Six tries, however long each takes, and the next night six more.
+    for takes in [1000, 600_000] {
+        let mut o = World::new(vec![axioms("backup", &["at = \"03:30\""])]);
+        o.until("2026-12-29 12:00", takes, End::Code(1));
+        assert_eq!((o.starts("backup").len(), o.state("backup"), o.next("backup")), (6, State::GivenUp, Some("2026-12-30 03:30".into())), "{takes}");
+        // What counts is when the run began, not its tries.
+        let t = at("2026-12-29 03:30");
+        assert!(o.w.state(false).starts_with(&format!("backup - {} {t} ", at(MONDAY))) && o.w.state(false).ends_with(" 1 03:30\n"), "{}", o.w.state(false));
+        // One window, however many nights it fails; and one again after it had worked.
+        assert_eq!(o.took(&["notice"]), ["notice Backup failed: Backup failed 6 times in a row. AXIOM tries again at its next time. No copies are made."]);
+        o.until("2026-12-31 12:00", takes, End::Code(1));
+        assert_eq!((o.starts("backup").len(), o.took(&["notice"]).len()), (12, 0));
+        o.until("2027-01-01 12:00", takes, End::Code(0));
+        assert_eq!((o.starts("backup").len(), o.state("backup")), (1, State::Waiting));
+        o.until("2027-01-02 12:00", takes, End::Code(1));
+        assert_eq!(o.took(&["notice"]).len(), 1);
+    }
+    // A person's own has none until 57.
+    let mut o = World::new(vec![own("a", &["every = \"1h\""])]);
+    o.until("2026-12-28 10:30", 1000, End::Code(1));
+    assert!(o.starts("a").len() == 6 && o.took(&["notice"]).is_empty());
+    // A program that isn't there: tried six times, and then not before the next time.
+    let mut o = World::with(vec![], vec![], "");
+    o.bad.insert("a".into());
+    o.files.0 = vec![own("a", &["every = \"1h\""])];
+    o.ask(1, "again a");
+    o.wait(3_599_000);
+    assert_eq!((o.when("cannot a"), o.state("a")), (vec![0, 1000, 3000, 7000, 15_000, 31_000], State::GivenUp));
+    o.wait(3_600_000);
+    assert_eq!(o.when("cannot a").len(), 12);
+    assert!(o.w.state(false).contains(" cannot every-3600\n"), "{}", o.w.state(false));
+    // `never`: one try is all.
+    let mut o = World::new(vec![own("a", &["every = \"1h\"", "again = \"never\""])]);
+    o.until("2026-12-28 10:59", 1000, End::Code(1));
+    assert_eq!((o.starts("a").len(), o.state("a")), (1, State::Waiting));
+}
+
+const LEFT_OUT: &str = "log a: Its time came while it was still running, so that one is left out.";
+#[test]
+fn a_time_during_a_run() {
+    let mut o = World::new(vec![own("a", &["every = \"15m\""])]);
+    o.wait(50 * 60_000);
+    // Three of its times came. The log says it once.
+    assert_eq!((o.starts("a").len(), o.took(&["log a: Its"])), (1, vec![LEFT_OUT.to_string()]));
+    assert_eq!(o.next("a"), Some("2026-12-28 11:00".into()));
+    o.ends("a", End::Code(0), false);
+    o.wait(9 * 60_000);
+    assert!(o.took(&["start"]).is_empty());
+    o.wait(2 * 60_000);
+    assert_eq!(o.took(&["start", "log a: Its"]), ["start a"]);
+    // The next run says it again.
+    o.wait(20 * 60_000);
+    assert_eq!(o.took(&["log a: Its"]), [LEFT_OUT]);
+    // A time that comes between two tries begins a new run, with six tries of its own.
+    let mut o = World::new(vec![own("a", &["every = \"1m\""])]);
+    o.wait(0);
+    for _ in 0..5 { while o.main.is_empty() { o.wait(500); } o.wait(6000); o.ends("a", End::Code(1), false); }
+    o.did.clear();
+    let t = o.ms;
+    // 45 seconds in, and 16 to wait until the sixth try: the minute is there before that.
+    assert_eq!(t, 45_000);
+    o.wait(15_000);
+    assert_eq!(o.when("start a"), [60_000]);
+    o.ends("a", End::Code(1), false);
+    o.wait(1000);
+    assert_eq!(o.when("start a"), [60_000, 61_000]);
+}
+
+#[test]
+fn a_job_and_the_commands() {
+    let one = |lines: &[&str]| { let mut o = World::new(vec![own("n", lines)]); o.did.clear(); o };
+    let night = &["at = \"03:30\""][..];
+    let next = "answer 1 ok n runs next at 2026-12-29 03:30 UTC.";
+    let all = ["answer", "start", "signal"];
+    let mut o = one(night);
+    // Not running: only `start` runs it.
+    for (line, answer) in [("on n", next), ("again n", next), ("stop n", "answer 1 ok n isn't running. To leave out its times, type \"services off n\"."), ("off n", "answer 1 ok n is off."), ("again n", "answer 1 ok n is off."), ("off n", "answer 1 ok n is off."), ("on n", next)] {
+        o.ask(1, line);
+        assert_eq!(o.took(&all), [answer], "{line}");
+    }
+    o.ask(1, "start n");
+    assert_eq!(o.took(&all), ["start n", "answer 1 ok n runs."]);
+    o.ask(1, "start n");
+    o.ask(1, "on n");
+    assert_eq!(o.took(&all), ["answer 1 ok n runs already.", next]);
+    o.ask(1, "again n");
+    assert_eq!(o.took(&all), ["signal 15 n"]);
+    o.ends("n", End::Signal(15), false);
+    assert_eq!(o.took(&all), ["start n", "answer 1 ok n runs."]);
+    // `stop` ends this run and its tries, and the next time stands.
+    o.ends("n", End::Code(1), false);
+    o.did.clear();
+    o.ask(1, "stop n");
+    assert_eq!((o.took(&all), o.state("n"), o.next("n")), (vec!["answer 1 ok n has ended.".to_string()], State::Waiting, Some("2026-12-29 03:30".into())));
+    o.wait(100_000);
+    assert!(o.took(&["start"]).is_empty());
+    // Off while it runs: it ends, and its times don't count.
+    o.ask(1, "start n");
+    o.did.clear();
+    o.ask(1, "off n");
+    o.ends("n", End::Signal(15), false);
+    assert_eq!((o.took(&all), o.state("n"), o.next("n")), (vec!["signal 15 n".to_string(), "answer 1 ok n has ended.".into()], State::Off, None));
+    // One that is off can be run by hand, once.
+    o.ask(1, "start n");
+    o.ends("n", End::Code(0), false);
+    o.until("2026-12-31 10:00", 1000, End::Code(0));
+    assert_eq!((o.starts("n").len(), o.state("n")), (1, State::Off));
+    // By hand counts as its last start: an hour from then, not from before.
+    let mut o = one(&["every = \"1h\""]);
+    o.until("2026-12-28 10:40", 1000, End::Code(0));
+    o.ask(1, "start n");
+    o.ends("n", End::Code(0), false);
+    assert_eq!(o.next("n"), Some("2026-12-28 11:40".into()));
+    // Turned on when its time has passed.
+    o.ask(1, "off n");
+    o.until("2026-12-28 15:00", 1000, End::Code(0));
+    o.did.clear();
+    o.ask(1, "on n");
+    o.wait(0);
+    assert_eq!(o.took(&all), ["answer 1 ok n runs now.", "start n"]);
+    // Given up it stays until the next run begins, also when somebody stops what isn't there.
+    let mut o = one(night);
+    o.until("2026-12-29 04:00", 1000, End::Code(1));
+    o.ask(1, "stop n");
+    assert_eq!(o.state("n"), State::GivenUp);
+    o.until("2026-12-30 03:30", 1000, End::Code(1));
+    o.wait(0);
+    assert_eq!(o.state("n"), State::On);
+}
+
+#[test]
+fn a_new_time_counts_at_once() {
+    // Idle: neither at the old time, nor now because the new one was missed today.
+    let mut o = World::new(vec![own("n", &["at = \"03:30\""])]);
+    o.files.0 = vec![own("n", &["at = \"09:00\""])];
+    o.wait(1000);
+    o.ask(1, "again n");
+    assert_eq!(o.took(&["answer", "start"]), ["answer 1 ok n runs next at 2026-12-29 09:00 UTC."]);
+    o.until("2026-12-29 12:00", 1000, End::Code(0));
+    assert_eq!(o.starts("n"), ["2026-12-29 09:00"]);
+    // Something else changed: `since` stays, so what was missed stays missed.
+    let since = |o: &World| o.w.state(false).split(' ').nth(2).unwrap().parse::<i64>().unwrap();
+    let old = since(&o);
+    o.files.0 = vec![own("n", &["at = \"09:00\"", "missed = \"skip\""])];
+    o.ask(1, "again n");
+    assert_eq!(since(&o), old);
+    // While it runs.
+    let mut o = World::new(vec![own("n", &["at = \"03:30\""])]);
+    o.ask(1, "start n");
+    o.files.0 = vec![own("n", &["at = \"05:00\""])];
+    o.ask(1, "on n");
+    assert_eq!(o.took(&["answer 1 ok n runs n", "signal"]), ["answer 1 ok n runs next at 2026-12-29 05:00 UTC."]);
+    o.ends("n", End::Code(0), false);
+    o.did.clear();
+    o.until("2026-12-29 12:00", 1000, End::Code(0));
+    assert_eq!(o.starts("n"), ["2026-12-29 05:00"]);
+    // While AXIOM was off.
+    let mut o = World::new(vec![own("n", &["at = \"03:30\""])]);
+    o.files.0 = vec![own("n", &["at = \"05:00\""])];
+    let mut o = o.later("2026-12-29 09:00");
+    o.until("2026-12-29 12:00", 1000, End::Code(0));
+    assert!(o.starts("n").is_empty(), "{:?}", o.did);
+    // One that always ran gets a time: it goes on, and once it has ended it waits. Between two tries it waits at once.
+    for between in [false, true] {
+        let mut o = World::new(vec![own("n", &["again = \"always\""])]);
+        if between { o.ends("n", End::Code(0), false); }
+        o.files.0 = vec![own("n", &["at = \"03:30\""])];
+        o.ask(1, "on n");
+        if !between { assert!(o.took(&["signal"]).is_empty()); o.ends("n", End::Code(0), false); }
+        o.did.clear();
+        o.until("2026-12-29 12:00", 1000, End::Code(0));
+        assert_eq!(o.starts("n"), ["2026-12-29 03:30"], "{between}");
+    }
+    // And the other way round it starts at once, or when the run has ended.
+    for running in [false, true] {
+        let mut o = World::new(vec![own("n", &["at = \"03:30\""])]);
+        if running { o.ask(1, "start n"); }
+        o.did.clear();
+        o.files.0 = vec![own("n", &[])];
+        o.ask(1, "on n");
+        if running { assert!(o.took(&["start", "signal"]).is_empty()); o.ends("n", End::Code(0), false); }
+        assert_eq!((o.took(&["start"]), o.state("n"), o.next("n")), (vec!["start n".to_string()], State::On, None), "{running}");
+    }
+    // Its file is gone: it ends, and has no next time.
+    let mut o = World::new(vec![own("n", &["every = \"1h\""]), own("b", &[])]);
+    o.files.0.remove(0);
+    o.wait(0);
+    o.ends("n", End::Code(0), false);
+    o.ask(1, "again b");
+    o.did.clear();
+    o.wait(9_000_000);
+    assert!(o.starts("n").is_empty());
+}
+
+#[test]
+fn a_job_holds_nobody_up() {
+    let mut o = World::new(vec![own("job", &["every = \"1h\"", "ready = \"says-so\"", "socket = \"/run/job\""]), own("b", &["after = [\"job\"]"]), axioms("p", &["at = \"03:30\"", "socket = \"127.0.0.1:80\""])]);
+    assert_eq!(o.took(&["open", "start"]), ["open p", "start b"]);
+    o.wait(0);
+    assert_eq!(o.took(&["open", "start"]), ["open job", "start job"]);
+    // While it isn't ready yet, and between its tries.
+    for step in 0..2 {
+        o.ask(1, "again b");
+        o.ends("b", End::Signal(15), false);
+        assert_eq!(o.took(&["start"]), ["start b"], "{step}");
+        if step == 0 { o.ends("job", End::Code(1), false); }
+    }
+    // Between runs nobody answers there.
+    o.wait(1000);
+    assert!(o.took(&["shut"]).is_empty());
+    o.says_ready("job");
+    o.ends("job", End::Code(0), false);
+    assert_eq!(o.took(&["shut"]), ["shut job"]);
+    // One that ran once at the start, when only the watcher begins again: nobody will answer.
+    let once = || own("once", &["at = \"start\"", "socket = \"/run/once\""]);
+    assert_eq!(World::from(at(MONDAY), vec![once()], vec![], ["", ""], "once\n").took(&["open", "start"]), Vec::<String>::new());
+    assert_eq!(World::new(vec![once()]).took(&["open", "start"]), ["open once", "start once"]);
+}
+
+#[test]
+fn a_clock_that_jumps() {
+    // Before 2026 no clock was set: the day's times wait, and as soon as it is right they count, but nothing counts as missed.
+    let mut o = World::from(at("2020-01-01 00:00"), vec![own("n", &["at = \"03:30\""])], vec![], ["", ""], "");
+    o.wait(5 * 3_600_000);
+    assert_eq!((o.starts("n").len(), o.next("n")), (0, None));
+    o.clock = at("2026-12-28 10:00") - (o.ms / 1000) as i64;
+    o.wait(60_000);
+    assert_eq!((o.starts("n").len(), o.next("n")), (0, Some("2026-12-29 03:30".into())));
+    // Forward over its time: a minute later at most it runs. Back by a day: it doesn't wait for a day more.
+    let mut o = World::new(vec![own("n", &["at = \"03:30\""]), own("e", &["every = \"1h\""])]);
+    o.until("2026-12-28 10:10", 1000, End::Code(0));
+    o.did.clear();
+    o.clock += 20 * 3600;
+    o.wait(60_000);
+    assert_eq!((o.when("start n").len(), o.when("start e").len()), (1, 1));
+    for n in ["n", "e"] { o.ends(n, End::Code(0), false); }
+    o.clock -= 5 * DAY;
+    o.did.clear();
+    o.wait(60_000);
+    assert_eq!((o.when("start n").len(), o.when("start e").len(), o.next("n")), (0, 1, Some("2026-12-25 03:30".into())));
+}
+
 #[test]
 fn what_is_remembered() {
     let all = || vec![own("a", &[]), own("b", &[]), own("c", &["on = \"no\""]), own("d", &["on = \"no\""])];
@@ -1172,7 +1503,7 @@ fn what_is_remembered() {
     o.ends("a", End::Signal(15), false);
     o.wait(5000);
     o.ends("b", End::Code(4), false);
-    let kept = o.w.state();
+    let kept = o.w.state(false);
     let t = at("2026-12-28 10:00");
     assert_eq!(kept, format!("a off {t} {t} {t} signal-15 -\nb - {t} {t} {} 4 -\nc on {t} {t} - - -\nd - {t} - - - -\n", t + 5));
     let mut o = World::with(all(), vec![], &kept);
@@ -1180,26 +1511,37 @@ fn what_is_remembered() {
     // Whoever isn't there now, as in a safe start, is remembered all the same.
     let mut o = World::with(vec![own("b", &[])], vec![], &kept);
     assert_eq!(o.took(&["start"]), ["start b"]);
-    assert!(o.w.state().contains(&format!("a off {t} {t} {t} signal-15 -\n")) && o.w.state().contains("c on "), "{}", o.w.state());
+    assert!(o.w.state(false).contains(&format!("a off {t} {t} {t} signal-15 -\n")) && o.w.state(false).contains("c on "), "{}", o.w.state(false));
     // A damaged file: what makes no sense is left out, and the rest counts.
     let mut o = World::with(all(), vec![], "a off\n../x off 1 2 3 4 5\nb maybe 1 1 1 0 -\n\u{1b}\nc on 9 x - - -\nd on 1767300000 - - - -\nd off 1 1 1 1 1\n");
     assert_eq!(o.took(&["start"]), ["start a", "start b", "start d"]);
-    assert!(!o.w.state().contains("../x"));
+    assert!(!o.w.state(false).contains("../x"));
     // An `off` from before its file said that it stays on.
     let mut o = World::with(vec![named_so("keys", Whose::Axiom, &["stays-on = \"Without it nobody can sign in.\""])], vec![], "keys off 1767300000 - - - -\n");
     assert_eq!(o.took(&["start"]), ["start keys"]);
     // Only the watcher started again, not AXIOM: what runs once at the start has had its turn, and what runs all the time hasn't.
     let now = Now { ms: 0, clock: t };
-    let (mut w, first) = Watch::new(vec![own("tidy", &["at = \"start\""]), own("late", &["at = \"start\""]), own("a", &[])], vec![], "", "tidy\na\n", now);
+    let (mut w, first) = Watch::new(vec![own("tidy", &["at = \"start\""]), own("late", &["at = \"start\""]), own("a", &[])], vec![], ["", ""], "tidy\na\n", now);
     assert_eq!(first.iter().filter(|d| matches!(d, Do::Start(_))).collect::<Vec<_>>(), [&Do::Start(1), &Do::Start(2)]);
     assert_eq!((w.rows()[0].state, w.asked(1, "start tidy", now)[0].clone()), (State::Ended, Do::Start(0)));
     // What a clock that was wrong left is put right.
     let mut o = World::with(vec![own("a", &[])], vec![], "a - 9999999999 9999999999 9999999999 0 -\n");
-    assert_eq!(o.w.state(), format!("a - {t} {t} - 0 -\n"));
+    assert_eq!(o.w.state(false), format!("a - {t} {t} - 0 -\n"));
     o.did.clear();
+    // Of jobs also the time that was last seen, in one word.
+    let jobs = || vec![own("a", &["every = \"6h\""]), own("b", &["at = \"03:30\""]), own("c", &["at = \"sun 03:30\""]), own("d", &["at = \"start\""])];
+    let o = World::new(jobs());
+    let words: Vec<String> = o.w.state(false).lines().map(|l| l.split(' ').next_back().unwrap().into()).collect();
+    assert_eq!(words, ["every-21600", "03:30", "sun-03:30", "start"]);
+    // A person's are kept apart, also those of one name: theirs can't turn off somebody else's.
+    let both = || vec![axioms("keys", &[]), theirs("mine", &[])];
+    let o = World::from(t, both(), vec![], ["", "keys off 1767300000 - - - -\nmine off 1767300000 - - 0 -\n"], "");
+    assert_eq!((o.state("keys"), o.state("mine")), (State::On, State::Off));
+    assert!(o.w.state(false).starts_with("keys - ") && !o.w.state(false).contains("mine"), "{}", o.w.state(false));
+    assert_eq!(o.w.state(true), "keys off 1767300000 - - - -\nmine off 1767300000 - - 0 -\n");
     // However often it is damaged, it doesn't grow without end.
     let many: String = (0..5000).map(|n| format!("x{n} off 1767300000 - - - -\n")).collect();
-    assert!(World::with(all(), vec![], &many).w.state().lines().count() <= 1100);
+    assert!(World::with(all(), vec![], &many).w.state(false).lines().count() <= 1100);
 }
 
 #[test]
@@ -1257,11 +1599,14 @@ fn the_folders_are_read_again() {
 #[test]
 fn a_strange_service_does_no_harm() {
     let mut dice = Dice(0x5EED_0063);
-    let extra = ["ready = \"says-so\"", "again = \"always\"", "again = \"never\"", "on = \"no\"", "at = \"start\"", "every = \"1m\"", "after = [\"a\"]", "after = [\"b\", \"c\"]", "after = [\"d\"]", "files = 16"];
+    let extra = ["ready = \"says-so\"", "again = \"always\"", "again = \"never\"", "on = \"no\"", "at = \"start\"", "every = \"1m\"", "every = \"2m\"", "at = \"10:02\"", "after = [\"a\"]", "after = [\"b\", \"c\"]", "after = [\"d\"]", "files = 16"];
     let make = |dice: &mut Dice| -> Vec<Service> { ["a", "b", "c", "d"].iter().filter(|_| dice.below(8) > 0).collect::<Vec<_>>().into_iter().map(|n| { let mut l = vec![extra[dice.below(extra.len())]]; let s = format!("socket = \"/run/{n}\""); if dice.below(2) == 0 { l.push(&s); } own(n, &l) }).collect() };
     let mut steps = 0;
     while steps < 100_000 {
-        let mut o = World::new(make(&mut dice));
+        let mut o = World::with(vec![], vec![], "");
+        for n in ["a", "b", "c", "d"] { if dice.below(8) == 0 { o.bad.insert(n.into()); } }
+        o.files.0 = make(&mut dice);
+        o.ask(0, "again a");
         let mut leaving = false;
         for _ in 0..200 {
             steps += 1;
@@ -1281,15 +1626,22 @@ fn a_strange_service_does_no_harm() {
                 5 if !live.is_empty() => { let (i, now) = (live[dice.below(live.len())], o.now()); let d = o.w.ready(i, now); o.act(d); }
                 6 => { let l = ["start", "stop", "again", "on", "off", "list", "x"][dice.below(7)]; let n = ["a", "b", "c", "d", "e", ""][dice.below(6)]; let who = dice.next(); o.ask(who, &format!("{l} {n}")); }
                 7 => { o.files.0 = make(&mut dice); }
+                10 if dice.below(10) == 0 => { o.clock += [-5 * DAY, -3000, 1, 3000, 90_000, 4 * DAY][dice.below(6)]; o.did.push((o.ms, "clock".into())); }
                 8 if dice.below(20) == 0 => { o.leaves(); leaving = true; }
                 // Things that never happen to one that isn't there.
                 9 => { let (i, now) = (dice.below(9), o.now()); if !o.main.contains(&i) && !o.group.contains(&i) { let mut d = o.w.ready(i, now); d.extend(o.w.ended(i, End::Code(0), now)); d.extend(o.w.empty(i, now)); d.extend(o.w.started(i, now)); o.act(d); } }
                 _ => { let n = [1, 1000, 20_000, 70_000][dice.below(4)]; o.wait(n); }
             }
-            assert!(o.w.next().is_none_or(|t| t + 1_000_000 > o.ms));
+            assert!(o.w.next(o.now()).is_none_or(|t| t + 1_000_000 > o.ms));
             if o.gone { break; }
         }
         if !leaving { o.leaves(); }
+        // Whoever nobody asks about begins at most seven times in any minute: a run of six tries, and the first of the next.
+        for n in ["a", "b", "c", "d"] {
+            let all: Vec<u64> = o.did.iter().filter(|d| d.1 == format!("start {n}") || d.1 == format!("cannot {n}")).map(|d| d.0).collect();
+            let asked: Vec<u64> = o.did.iter().filter(|d| d.1 == "read" || d.1 == "clock" || d.1.starts_with("answer")).map(|d| d.0).collect();
+            for w in all.windows(8) { assert!(w[7] - w[0] > 59_000 || asked.iter().any(|t| (w[0]..=w[7]).contains(t)), "{n}: {w:?}"); }
+        }
         // Everybody gets signal 9 in the end, and then it is over.
         o.wait(20_000);
         assert!(o.gone, "it never left: {:?}", o.did.iter().rev().take(20).collect::<Vec<_>>());

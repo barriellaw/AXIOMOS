@@ -65,7 +65,7 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let sys = root.join("system");
-    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/nothing", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
+    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/nothing", "system/certs", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
     let libraries = libraries(&root, &out);
@@ -104,18 +104,22 @@ fn main() {
         put(b.to_path_buf(), "bin/busybox");
         if let Ok(o) = Command::new(b).arg("--list").output() { for a in String::from_utf8_lossy(&o.stdout).lines().filter(|a| *a != "busybox") { links += &format!("/bin/{a} /bin/busybox\n"); } }
     }
-    links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n/bin/services /axiom/services\n";
+    links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n/bin/services /axiom/services\n/usr/lib/ssl/certs /etc/ssl/certs\n";
     fs::write(disk.join("axiom/links"), links).unwrap();
     fs::create_dir_all(disk.join("axiom/licences")).unwrap();
     fs::write(disk.join("axiom/licences/crypto.txt"), licences(&sys.join("crypto/vendor"))).unwrap();
-    // Whom to trust on the Internet: the public list from Mozilla, one file each on Debian and Ubuntu. Not this
-    // computer's own list in /etc/ssl, which may have private ones added, because AXIOM's disk gets shared.
-    println!("cargo:rerun-if-changed=/usr/share/ca-certificates/mozilla");
-    let mut trusted: Vec<_> = fs::read_dir("/usr/share/ca-certificates/mozilla").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "crt")).collect();
-    trusted.sort();
-    let to = disk.join("etc/ssl/certs");
-    fs::create_dir_all(&to).unwrap();
-    fs::write(to.join("ca-certificates.crt"), trusted.iter().flat_map(|p| fs::read(p).unwrap()).collect::<Vec<u8>>()).unwrap();
+    // Whom to trust on the Internet: Mozilla's list, as system/certs keeps it. Never this computer's own, which may have
+    // private ones added, because AXIOM's disk gets shared. AXIOM's own programs do without those Mozilla limits.
+    let certs = sys.join("certs");
+    let limited = fs::read_to_string(certs.join("limited")).unwrap();
+    let mut roots: Vec<_> = fs::read_dir(certs.join("mozilla")).unwrap().flatten().map(|e| (e.file_name().into_string().unwrap(), fs::read(e.path()).unwrap())).collect();
+    roots.sort();
+    assert!(!roots.is_empty(), "system/certs/mozilla is empty: AXIOM would trust nobody on the Internet");
+    let put_text = |to: &str, b: Vec<u8>| { let to = disk.join(to); fs::create_dir_all(to.parent().unwrap()).unwrap(); fs::write(to, b).unwrap(); };
+    for (name, b) in &roots { put_text(&format!("etc/ssl/certs/{name}"), b.clone()); }
+    put_text("etc/ssl/certs/ca-certificates.crt", roots.iter().flat_map(|(_, b)| b.clone()).collect());
+    put_text("axiom/roots.pem", roots.iter().filter(|(n, _)| !limited.lines().any(|l| l.split(' ').next() == Some(n))).flat_map(|(_, b)| b.clone()).collect());
+    put_text("axiom/licences/certificates.txt", ["The list of whom to trust on the Internet comes from the Common CA Database (CCADB), ccadb.org, under this licence.\n\n".into(), fs::read(certs.join("LICENSE")).unwrap()].concat());
     for p in ["hello-dos", "colours"] { put(dirs[4].join(p), &format!("programs/{p}.com")); }
     println!("cargo:rustc-env=AXIOM_SYSTEM={}", disk.display());
     // Only tests need these, so they stay out of AXIOM's menu.

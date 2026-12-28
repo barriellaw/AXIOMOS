@@ -1,6 +1,9 @@
 //! AXIOM's cryptography without QEMU: published examples, and whether what is built is what was chosen. The crate isn't used by
 //! the workshop itself, so that only the nested builds need its libraries; the program `knows` runs the checks.
-use std::{collections::BTreeMap, fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
+
+mod common;
+use common::skip;
 
 /// Runs one check, or with an empty name all of them.
 fn knows(name: &str) -> String {
@@ -116,4 +119,57 @@ fn licences_are_on_the_disk() {
     // Parts that a library took from others, with licences of their own.
     for n in ["ring-0.17.14/third_party/fiat", "ring-0.17.14/src/polyfill/once_cell"] { assert!(t.contains(n), "{n}"); }
     assert!(t.contains("Permission is hereby granted, free of charge") && t.contains("Apache License"));
+}
+
+// Whom programs trust on the Internet: `system/certs`.
+const CERTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/system/certs");
+/// Every root that Mozilla trusts for websites, by file name.
+fn roots() -> Vec<PathBuf> {
+    let mut all: Vec<_> = fs::read_dir(format!("{CERTS}/mozilla")).unwrap().flatten().map(|e| e.path()).collect();
+    all.sort();
+    all
+}
+fn together(of: &[PathBuf]) -> Vec<u8> { of.iter().flat_map(|f| fs::read(f).unwrap()).collect() }
+fn on_disk(at: &str) -> Vec<u8> { fs::read(Path::new(axiom_host::SYSTEM).join(at)).unwrap_or_else(|e| panic!("{at}: {e}")) }
+fn sha256(b: &[u8]) -> String {
+    let mut c = Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(b).unwrap();
+    String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap()[..64].into()
+}
+#[test]
+fn the_roots_are_the_ones_in_the_readme() {
+    let (all, readme) = (roots(), fs::read_to_string(format!("{CERTS}/README.md")).unwrap());
+    let says = |what: &str| readme.lines().find_map(|l| l.strip_prefix(&format!("- {what}: "))).unwrap_or_else(|| panic!("README.md doesn't say: {what}")).to_string();
+    assert!(all.len() > 50);
+    assert_eq!(says("Roots"), all.len().to_string());
+    assert_eq!(says("SHA-256 of all files, in the order of their names"), sha256(&together(&all)));
+    // Linux programs get them all, in one file and one by one.
+    assert!(on_disk("etc/ssl/certs/ca-certificates.crt") == together(&all), "the disk has other roots than system/certs");
+    for f in &all { assert!(on_disk(&format!("etc/ssl/certs/{}", f.file_name().unwrap().to_str().unwrap())) == fs::read(f).unwrap(), "{}", f.display()); }
+    assert_eq!(fs::read_dir(Path::new(axiom_host::SYSTEM).join("etc/ssl/certs")).unwrap().count(), all.len() + 1);
+    assert!(String::from_utf8(on_disk("axiom/links")).unwrap().contains("\n/usr/lib/ssl/certs /etc/ssl/certs\n"));
+    let licence = String::from_utf8(on_disk("axiom/licences/certificates.txt")).unwrap();
+    assert!(licence.contains("Common CA Database") && licence.contains("Community Data License Agreement - Permissive - Version 2.0"));
+}
+/// OpenSSL finds a root in the folder by the hash of its name, so a wrong file name means that it isn't there.
+#[test]
+fn each_root_has_its_name() {
+    if Command::new("openssl").arg("version").output().is_err() { return skip("OpenSSL isn't on this computer"); }
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for f in roots() {
+        let o = Command::new("openssl").args(["x509", "-noout", "-subject_hash", "-in"]).arg(&f).output().unwrap();
+        let hash = String::from_utf8(o.stdout).unwrap().trim().to_string();
+        let n = seen.entry(hash.clone()).or_default(); // two names may have the same one
+        assert_eq!(f.file_name().unwrap().to_str().unwrap(), format!("{hash}.{n}"));
+        *n += 1;
+    }
+}
+/// A plain list can't say what Mozilla limits a root to, so AXIOM's own programs do without those that have a limit.
+#[test]
+fn our_own_list_leaves_out_the_limited() {
+    let limited = fs::read_to_string(format!("{CERTS}/limited")).unwrap();
+    let limited: Vec<&str> = limited.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    let (out, ours): (Vec<_>, Vec<_>) = roots().into_iter().partition(|f| limited.contains(&f.file_name().unwrap().to_str().unwrap()));
+    assert!(!limited.is_empty() && out.len() == limited.len(), "{limited:?}");
+    assert!(on_disk("axiom/roots.pem") == together(&ours));
 }

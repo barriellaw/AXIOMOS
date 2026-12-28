@@ -207,8 +207,8 @@ The libraries' licences (MIT, Apache 2.0, BSD, Unicode) ask for their text besid
 
 ### Certificates
 
-- **The list** is what Mozilla trusts for websites, from its published report, in `system/certs/`. Its `README.md` says the date and sum. It is data under the
-  Mozilla Public License 2.0, kept unchanged; the licence's text goes to `/axiom/licences/`. Nothing is taken from the computer that builds, and an empty list stops the build.
+- **The list** is what Mozilla trusts for websites, from its published report, in `system/certs/`. Its `README.md` says the date and sum. It is data of the
+  Common CA Database (ccadb.org) under CDLA-Permissive 2.0; who made it and that text go to `/axiom/licences/`. Nothing is taken from the computer that builds, and an empty list stops the build.
 - **For Linux programs:** all of it, as `/etc/ssl/certs/ca-certificates.crt`, and beside it one file for each root, named `<hash of its name>.0`, because
   OpenSSL looks in the folder that way. `/usr/lib/ssl/certs` leads there. Any program can change these, and the change is kept.
 - **For AXIOM's own programs:** `/axiom/roots.pem`, never `/etc/ssl`. What is in `/axiom` is new at every start. Four roots are left out, because Mozilla limits them in a way

@@ -583,9 +583,13 @@ impl Open {
             }
             What::Dev(_) => 0,
             What::Tty(t) => {
+                task::ask_front(t, 21)?;
                 let gone = t.closed.get();
                 let until = t.until();
-                self.wait(|| t.readable() || until.is_some_and(|u| arch::now_ns() >= u))?;
+                let (p, stops) = (&task::cur().proc, task::cur().proc.stops.get());
+                self.wait(|| t.readable() || p.stops.get() != stops || until.is_some_and(|u| arch::now_ns() >= u))?;
+                // It goes on after a stop, but maybe no longer in front.
+                if p.stops.get() != stops { return Err(crate::sys::RESTART); }
                 // Whoever waited when the controlling end closed is told so. After that there is nothing any more.
                 if !gone && t.closed.get() && t.pty().is_some() { return Err(5); }
                 mem::still(out, true)?;
@@ -649,6 +653,7 @@ impl Open {
             What::Dev(Dev::Full) => Err(28),
             What::Dev(_) => Ok(data.len()),
             What::Tty(t) => {
+                if t.flags.get()[3] & 0x100 != 0 { task::ask_front(t, 22)?; }
                 let Some(p) = t.pty() else { t.write(data); return Ok(data.len()) };
                 let mut done = 0;
                 while done < data.len() {

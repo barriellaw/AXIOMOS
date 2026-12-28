@@ -131,11 +131,11 @@ impl Tty {
         let ([i, _, _, l], cc) = (self.flags.get(), self.cc.get());
         for &k in keys {
             let k = if k == b'\r' && i & ICRNL != 0 { b'\n' } else { k };
-            if l & ISIG != 0 && k != 0 && (k == cc[0] || k == cc[1]) {
+            if l & ISIG != 0 && k != 0 && (k == cc[0] || k == cc[1] || k == cc[10]) {
                 // What was typed ahead was meant for the program that is being stopped.
                 if l & NOFLSH == 0 { self.flush(); self.unprint(); } else { self.line.borrow_mut().clear(); }
-                if l & ECHO != 0 { self.out(if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }); }
-                task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else { 3 });
+                if l & ECHO != 0 { self.out(if k == cc[10] { b"^Z" } else if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }); }
+                task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else if k == cc[1] { 3 } else { 20 });
                 continue;
             }
             if l & ICANON == 0 {

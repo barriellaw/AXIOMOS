@@ -38,6 +38,8 @@ pub struct Proc {
     pub report: Cell<i32>,
     /// The most memory it had before it started the program it is now, and the time and the most memory of the children it waited for.
     pub most: Cell<u64>, pub kids: Cell<(u64, u64)>,
+    /// Whether it started a program since it is there. Its parent can't move it into another group then.
+    pub execed: Cell<bool>,
 }
 /// The signals that stop a program: 19 to 22.
 const STOPS: u64 = 15 << 18;
@@ -204,7 +206,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), ended: Cell::default(), left: Cell::new(0),
-        stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(),
+        stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -333,6 +335,18 @@ pub fn signal_group(pgid: i32, sig: i32) -> bool {
 
 /// The program whose session this terminal belongs to: it leads the session, is alive and has the terminal. Nothing else says whose it is.
 pub fn holder(t: &Rc<Tty>) -> Option<Rc<Proc>> { PROCS.get().values().find(|p| p.sid.get() == p.pid && p.exited.get().is_none() && p.has(t)).cloned() }
+/// For a program that wants to read from its own terminal (`sig` 21) or change it (22) while another group is in front. Its group is sent
+/// that signal, and the call begins again when it was acted on. 5: nobody could bring the group in front, or it doesn't want the signal and
+/// can't read.
+pub fn ask_front(t: &Rc<Tty>, sig: i32) -> Result<(), i32> {
+    let me = cur();
+    let (p, own) = (&me.proc, me.proc.pgid.get());
+    if [0, own].contains(&t.pgrp.get()) || !p.has(t) { return Ok(()); }
+    if me.mask.get() & 1 << (sig - 1) != 0 || p.actions.borrow()[sig as usize].handler == 1 { return if sig == 21 { Err(5) } else { Ok(()) }; }
+    if orphaned(own) { return Err(5); }
+    signal_group(own, sig);
+    Err(crate::sys::RESTART)
+}
 /// Gives a terminal that is nobody's to a program that leads its session and has none.
 pub fn take_terminal(p: &Proc, t: &Rc<Tty>) -> bool {
     if p.sid.get() != p.pid || p.tty.borrow().is_some() || holder(t).is_some() { return false; }

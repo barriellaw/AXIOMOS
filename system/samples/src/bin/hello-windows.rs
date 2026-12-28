@@ -29,7 +29,15 @@ extern "system" fn start() -> ! {
     unsafe {
         let mut p = GetCommandLineW();
         let _ = write!(o, "I was started as: ");
-        while *p != 0 { let _ = o.write_char(char::from_u32(*p as u32).unwrap_or('?')); p = p.add(1); }
+        let mut last = 0;
+        while *p != 0 { last = last << 8 | *p as u64 & 255; let _ = o.write_char(char::from_u32(*p as u32).unwrap_or('?')); p = p.add(1); }
+        // What is typed, until Control+Z.
+        if last & 0xFF_FFFF_FFFF == u64::from_be_bytes(*b"\0\0\0reads") {
+            let (mut b, mut n) = ([0u8; 64], 0);
+            while ReadFile(GetStdHandle(-10i32 as u32), b.as_mut_ptr(), 64, &mut n, 0) != 0 && n > 0 { let _ = write!(o, "\nread {n}"); }
+            let _ = writeln!(o, "\nthe end of what was typed");
+            ExitProcess(3)
+        }
         let mut h = [0usize; 4];
         for (k, h) in h.iter_mut().enumerate() { *h = CreateThread(0, 0, work, k, 0, core::ptr::null_mut()); }
         WaitForMultipleObjects(4, h.as_ptr(), 1, u32::MAX);

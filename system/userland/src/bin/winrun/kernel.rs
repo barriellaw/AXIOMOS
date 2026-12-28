@@ -187,11 +187,21 @@ fn open(path: &str, access: u32, how: u32, flags: u32) -> H {
         Err(e) => { set_error(if how == 1 && e.raw_os_error() == Some(17) { 80 } else { win_error(&e) }); BAD }
     }
 }
+/// For reading lines from the console. There Control+Z means the end of what is typed, as in Windows; elsewhere it stops the program.
+pub fn asking<T>(d: i32, f: impl FnOnce() -> T) -> T {
+    let Some(old) = console_mode().filter(|m| d == 0 && m.l & 3 == 3) else { return f() };
+    let mut t = old;
+    (t.cc[10], t.cc[4]) = (0, 26);
+    set_console(&t);
+    let r = f();
+    set_console(&old);
+    r
+}
 unsafe fn read(h: H, b: *mut u8, n: u32, got: *mut u32, ov: usize) -> i32 {
     unsafe {
         give(got, 0);
         let Some(d) = fd(h) else { return 0 };
-        let r = if ov != 0 && fs_seekable(d) { syscall(17, [d as u64, b as u64, n as u64, rd::<u64>(ov + 16), 0, 0]) } else { retry(|| syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0])) };
+        let r = if ov != 0 && fs_seekable(d) { syscall(17, [d as u64, b as u64, n as u64, rd::<u64>(ov + 16), 0, 0]) } else { asking(d, || retry(|| syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0]))) };
         done(r, got, ov, n)
     }
 }
@@ -269,13 +279,15 @@ unsafe fn create_process(app: &str, line: &str, flags: u32, env: Option<Vec<(Str
     if !dir.is_empty() { c.current_dir(path_in(dir)); }
     if let Some(e) = env { c.env_clear().envs(e.into_iter().filter(|(k, _)| !k.is_empty()).map(|(k, v)| if k.eq_ignore_ascii_case("PATH") { ("PATH".into(), v.split(';').map(unix_path).collect::<Vec<_>>().join(":")) } else { (k, v) })); }
     unsafe {
+        let mut keys = console_mode().is_some();
         if rd::<u32>(si + 60) & 0x100 != 0 {
             let dup = |o: usize| fd(rd::<usize>(si + o)).and_then(|d| borrow(d).try_clone().ok());
-            if let Some(f) = dup(80) { c.stdin(f); }
+            if let Some(f) = dup(80) { keys = std::io::IsTerminal::is_terminal(&f); c.stdin(f); }
             if let Some(f) = dup(88) { c.stdout(f); }
             if let Some(f) = dup(96) { c.stderr(f); }
         }
-        if flags & 0x200 != 0 { c.process_group(0); }
+        // In Windows a new group may read from the console all the same. Here it would be stopped for that.
+        if flags & 0x200 != 0 && !keys { c.process_group(0); }
         match c.spawn() {
             Ok(k) => { let id = k.id(); let h = Arc::new(Obj::Process { child: Mutex::new(k), code: Mutex::new(None), id }); wr(pi, [add_arc(h.clone()), add_arc(h)]); wr(pi + 16, [id, id]); 1 }
             Err(e) => { if let Some(w) = userland::explain(&absolute(&p)) { eprintln!("{name}: {w}"); } set_error(if e.raw_os_error() == Some(8) { 193 } else { win_error(&e) }); 0 }
@@ -590,7 +602,7 @@ api! {
     WriteFileEx(h: H, b: *const u8, n: u32, ov: usize, f: usize) -> i32 { let mut g = 0; let r = write(h, b, n, &mut g, ov); let e = if r == 0 { last_error() } else { 0 }; let f: extern "win64" fn(u32, u32, usize) = std::mem::transmute(f); f(e, g, ov); 1 }
     NtReadFile(h: H, e: H, f: usize, c: usize, io: usize, b: *mut u8, n: u32, off: *const u64, k: usize) -> u32 {
         let Some(d) = fd(h) else { return 0xC000_0008 };
-        let r = if !off.is_null() && fs_seekable(d) { syscall(17, [d as u64, b as u64, n as u64, *off, 0, 0]) } else { retry(|| syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0])) };
+        let r = if !off.is_null() && fs_seekable(d) { syscall(17, [d as u64, b as u64, n as u64, *off, 0, 0]) } else { asking(d, || retry(|| syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0]))) };
         let s = if r < 0 { 0xC000_0185 } else if r == 0 && n > 0 { 0xC000_0011u32 } else { 0 };
         wr(io, s as usize); wr(io + 8, r.max(0) as usize); s
     }
@@ -766,7 +778,7 @@ api! {
     SetConsoleCursorInfo(h: H, p: usize) -> i32 { out(if rd::<u32>(p + 4) != 0 { "\x1b[?25h" } else { "\x1b[?25l" }); 1 }
     SetConsoleTitleW(t: W) -> i32 { out(&format!("\x1b]0;{}\x07", wstr(t))); 1 }
     SetConsoleTitleA(t: A) -> i32 { out(&format!("\x1b]0;{}\x07", astr(t))); 1 }
-    GenerateConsoleCtrlEvent(e: u32, g: u32) -> i32 { syscall(62, [-(g as i64) as u64, 2, 0, 0, 0, 0]); 1 }
+    GenerateConsoleCtrlEvent(e: u32, g: u32) -> i32 { if syscall(62, [-(g as i64) as u64, 2, 0, 0, 0, 0]) < 0 { syscall(62, [g as u64, 2, 0, 0, 0, 0]); } 1 }
 
     // Processes, threads and waiting
     CreateProcessW(a: W, l: W, x: usize, y: usize, i: i32, f: u32, e: usize, d: W, si: usize, pi: usize) -> i32 { named(wname(a).and_then(|a| Ok((a, wname(l)?, wname(d)?))), 0, |(a, l, d)| create_process(&a, &l, f, env_block(e, f & 0x400 != 0), &d, si, pi)) }

@@ -69,7 +69,7 @@ program and from each of its threads. It tells the parent of a continue, so it l
 | `system/kernel/src/desktop.rs` | Monitor shows "stopped" beside the name |
 | `system/userland/src/bin/shell.rs` | Groups, `jobs`, `fg`, `bg` |
 | `system/userland/src/bin/services/main.rs` | 18 after 15 |
-| `system/userland/src/bin/dosrun/main.rs`, `system/userland/src/bin/winrun/kernel.rs` | `cc[10]` is 0 while they read whole lines |
+| `system/userland/src/bin/winrun/kernel.rs`, `system/userland/src/bin/winrun/crt.rs` | Control+Z while a line is read; new groups |
 | `system/userland/src/bin/jobs.rs` | **new**. Prints facts, for the comparison with Linux |
 
 ## Contracts
@@ -139,7 +139,8 @@ group that nobody in the caller's session is in (except a program's own number);
 | asking, `0x5414`, writing otherwise | works | works | works | works |
 
 - When the front group's last process ends, the group stays as it is; the shell sets it.
-- `dosrun` and `winrun` set `cc[10]` to 0 while they read whole lines: there Control+Z is the end of the input.
+- While a Windows program reads a line from the console, `winrun` makes Control+Z the end of the input (`cc[4]` 26, `cc[10]` 0). `dosrun` takes every key itself, so there it reaches the
+  program. A Windows program started as a new group stays in the old one if it can read from the console: in Windows it may, here it would be stopped.
 
 ### In AXIOM's own shell
 
@@ -156,7 +157,8 @@ A line with `&` says `[1] running  NAME`, and one that stopped behind is named b
 `jobs` lists what is stopped or behind. `fg` and `bg` take a number or, without one, the last. Words:
 
 ```
-NAME is stopped. Type fg to go on with it, or bg to let it go on in the background.
+NAME is stopped.
+Type fg to go on with it, or bg to let it go on in the background.
 [1] stopped  NAME
 [1] running  NAME
 There is nothing to go on with.

@@ -96,6 +96,7 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mclear\x1b[0m, \x1b[36mexit\x1b[0m         tidy the screen, close the terminal
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
   Join programs with |, save output with > file. Up arrow repeats earlier commands.
+  Control+C ends the program in front, Control+Z stops it until you type fg.
 ";
 
 /// Commands the shell does itself. `None` means it isn't one.
@@ -144,7 +145,7 @@ fn plain(e: &io::Error) -> String {
 }
 
 /// The programs of one line that was typed. They are a group of their own.
-struct Job { number: usize, group: i32, /** Those that haven't ended, and whether each is stopped. */ pids: Vec<(i32, bool)>, name: String, /** The one whose end counts, and how that was. */ last: i32, code: i32, /** A signal ended one of them. */ hurt: bool, /** What it had made of the terminal when it stopped. */ modes: Option<Termios> }
+struct Job { number: usize, group: i32, /** Those that haven't ended, and whether each is stopped. */ pids: Vec<(i32, bool)>, name: String, /** The one whose end counts, and how that was. */ last: i32, code: i32, /** A signal ended one of them. */ hurt: bool, /** What it had made of the terminal when it stopped. */ modes: Option<Termios>, /** The person knows that it stopped. */ told: bool }
 impl Job {
     fn stopped(&self) -> bool { self.pids.iter().all(|p| p.1) }
     fn line(&self) -> String { format!("[{}] {}  {}", self.number, if self.stopped() { "stopped" } else { "running" }, self.name) }
@@ -173,13 +174,10 @@ fn hear(how: u64) -> i64 {
     }); }
     pid
 }
-/// What happened behind since the last time. Says which jobs stopped meanwhile.
-fn look() -> Vec<String> {
-    let stopped = || JOBS.with_borrow(|v| v.iter().filter(|j| j.stopped()).map(|j| j.number).collect::<Vec<_>>());
-    let before = stopped();
-    while hear(1 | 2 | 8) > 0 {}
-    JOBS.with_borrow_mut(|v| { v.retain(|j| !j.pids.is_empty()); v.iter().filter(|j| j.stopped() && !before.contains(&j.number)).map(Job::line).collect() })
-}
+/// Hears what happened behind.
+fn look() { while hear(1 | 2 | 8) > 0 {} JOBS.with_borrow_mut(|v| v.retain(|j| !j.pids.is_empty())); }
+/// Names the jobs that stopped behind since the last time.
+fn tell() { look(); JOBS.with_borrow_mut(|v| for j in v { if !j.stopped() { j.told = false } else if !std::mem::replace(&mut j.told, true) { println!("{}", j.line()); } }); }
 /// Waits for the job in front until it ended or stopped, and takes the terminal back.
 fn wait(terminal: u64, number: usize, before: &Option<Termios>) -> i32 {
     let with = |f: &mut dyn FnMut(&mut Job)| JOBS.with_borrow_mut(|v| f(v.iter_mut().find(|j| j.number == number).unwrap()));
@@ -191,11 +189,11 @@ fn wait(terminal: u64, number: usize, before: &Option<Termios>) -> i32 {
     }
     put_in_front(terminal, own_group());
     let mut stopped = None;
-    with(&mut |j| if !j.pids.is_empty() { j.modes = console_mode(); stopped = Some(j.name.clone()); });
+    with(&mut |j| if !j.pids.is_empty() { (j.modes, j.told) = (console_mode(), true); stopped = Some(j.name.clone()); });
     // It had no chance to put the terminal in order.
     if (hurt || stopped.is_some()) && let Some(m) = before { set_console(m); }
     let Some(name) = stopped else { JOBS.with_borrow_mut(|v| v.retain(|j| j.number != number)); return code };
-    println!("\n{name} is stopped. Type fg to go on with it, or bg to let it go on in the background.");
+    println!("\n{name} is stopped.\nType fg to go on with it, or bg to let it go on in the background.");
     148
 }
 fn go_on(which: Option<&str>, front: bool) -> Result<i32, String> {
@@ -207,6 +205,7 @@ fn go_on(which: Option<&str>, front: bool) -> Result<i32, String> {
         };
         let j = &mut v[at];
         j.pids.iter_mut().for_each(|p| p.1 = false);
+        j.told = false;
         println!("{}", if front { j.name.clone() } else { j.line() });
         Ok::<_, String>((j.number, j.group, j.modes.take()))
     });
@@ -301,7 +300,7 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
     let name = name::shown(&cmds.iter().map(|c| c.args.join(" ")).collect::<Vec<_>>().join(" | "));
     let number = JOBS.with_borrow_mut(|v| {
         let number = v.iter().map(|j| j.number).max().unwrap_or(0) + 1;
-        v.push(Job { number, group: kids[0], pids: kids.iter().map(|p| (*p, false)).collect(), name, last, code: 0, hurt: false, modes: None });
+        v.push(Job { number, group: kids[0], pids: kids.iter().map(|p| (*p, false)).collect(), name, last, code: 0, hurt: false, modes: None, told: false });
         if background && terminal.is_some() { println!("{}", v[v.len() - 1].line()); }
         number
     });
@@ -407,7 +406,7 @@ fn main() {
     }
     let mut history: Vec<String> = Vec::new();
     loop {
-        look().iter().for_each(|l| println!("{l}"));
+        tell();
         ASKED.set(ASKED.get() / 2);
         let here = env::current_dir().unwrap_or_default().display().to_string();
         let Some(l) = edit(&format!("\x1b[32m{here}\x1b[0m \x1b[{}m>\x1b[0m ", if last == 0 { "36" } else { "31" }), &format!("{here} > "), &history) else { match keeps() { Some(why) => { println!("{why}"); continue } None => break } };

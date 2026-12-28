@@ -316,17 +316,19 @@ fn printed(m: i64) -> String { ms(60); let mut b = [0u8; 4096]; let n = call!(0,
 fn keys() {
     let (m, s) = terminal(0);
     let old = modes(s);
-    let mut off = old;
+    // Without 0x200, so that a control letter that means nothing is printed as it is.
+    let mut off = change(&old, 0x200, 0);
     off[SUSPEND] = 0;
-    for (what, set) in [("as usual", old), ("keeping what was typed", change(&old, 0, 0x80)), ("no signals", change(&old, 1, 0)), ("no key for it", off), ("no echo", change(&old, 8, 0))] {
+    for (what, set) in [("as usual", old), ("keeping what was typed", change(&old, 0, 0x80)), ("no signals", change(&old, 0x201, 0)), ("no key for it", off), ("no echo", change(&old, 8, 0))] {
         call!(16, s, SET, set.as_ptr());
         let p = start(|| { call!(109, 0, 0); act(22, USUAL, 0); loop { call!(34); } });
         call!(109, p, p);
         ioctl(s, FRONT, p as u32);
         typed(m, "one\ntw");
+        let before = printed(m);
         typed(m, "\x1a");
         ms(60);
-        let (mut left, text) = (0u32, printed(m));
+        let (mut left, text) = (0u32, format!("{before} {}", printed(m)));
         call!(16, s, 0x541B, &raw mut left);
         println!("Control+Z, {what}: {}, printed {text}, left to read {left}", wait(p, 3));
         end(p);

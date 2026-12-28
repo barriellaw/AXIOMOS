@@ -79,6 +79,9 @@ fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owni
 #[test]
 fn stopping_works_as_it_does_on_linux() { agrees("jobs", axiom_host::JOBS, "calls reports details used orphans", "its shell ended, stopped: 1 came Some(1), 18 came Some(1)\n"); }
 
+#[test]
+fn who_may_use_a_terminal() { agrees("behind", axiom_host::JOBS, "keys behind groups", "goes on behind: stopped by 21\n"); }
+
 /// AXIOM's own shell at a terminal. `typed` waits until the screen is still before each of these.
 fn typed(name: &str, extra: &[(&str, &Path)], keys: &[&str]) -> String {
     let line = keys.iter().map(|k| quoted(k)).collect::<Vec<_>>().join(" ");
@@ -89,9 +92,49 @@ fn typed(name: &str, extra: &[(&str, &Path)], keys: &[&str]) -> String {
 fn a_stopped_program_can_go_on_from_the_shell() {
     if !ready() { return; }
     let t = typed("shell-jobs", &[], &["cd /programs\\r", "fg\\r", "facts stops\\r", "jobs\\r", "echo still here\\r", "fg\\r", "jobs\\r", "facts idle &\\r", "facts stops | facts idle\\r", "^C", "fg 7\\r", "facts stops\\r", "bg\\r", "facts stops\\r", "jobs\\r", "exit\\r", "exit\\r"]);
-    let stopped = "facts stops is stopped. Type fg to go on with it, or bg to let it go on in the background.\n/programs > ";
+    let stopped = "facts stops is stopped.\nType fg to go on with it, or bg to let it go on in the background.\n/programs > ";
     has(&t, &["/programs > fg\nThere is nothing to go on with.\n", &format!("/programs > facts stops\nit stops\n\n{stopped}jobs\n[1] stopped  facts stops\n/programs > echo still here\nstill here\n/programs > fg\nfacts stops\nit goes on\n/programs > jobs\n/programs > facts idle &\n[1] running  facts idle\n"),
         "/programs > fg 7\nThere is no job 7. Type jobs for a list.\n", "/programs > bg\n[3] running  facts stops\n", "[1] running  facts idle\n[2] stopped  facts stops | facts idle\n[4] stopped  facts stops\n/programs > exit\nfacts stops | facts idle is stopped and would be closed. Type exit again to close it.\n/programs > exit\n", "the shell: ended with 0\n"]);
+}
+
+/// Control+Z in AXIOM's shell: with one program, with several, with one that reads, and for Windows and DOS programs, where it means something else.
+#[test]
+fn control_z_stops_and_fg_goes_on() {
+    if !ready() || !tools() { return; }
+    let t = typed("control-z", &[], &["cd /programs\\r", "busybox sleep 100\\r", "^Z", "jobs\\r", "echo back\\r", "bg\\r", "jobs\\r", "fg\\r", "^C", "jobs\\r", "busybox sleep 100 | busybox cat\\r", "^Z", "fg\\r", "^C", "busybox cat\\r", "one\\r", "^Z", "fg\\r", "two\\r", "^D", "busybox cat &\\r", "echo next\\r", "fg\\r", "three\\r", "^D", "exit\\r"]);
+    let stopped = |n: &str| format!("^Z\n{n} is stopped.\nType fg to go on with it, or bg to let it go on in the background.\n/programs > ");
+    has(&t, &[&format!("/programs > busybox sleep 100\n{}jobs\n[1] stopped  busybox sleep 100\n/programs > echo back\nback\n/programs > bg\n[1] running  busybox sleep 100\n/programs > jobs\n[1] running  busybox sleep 100\n/programs > fg\nbusybox sleep 100\n/programs > jobs\n/programs > ", stopped("busybox sleep 100")),
+        &stopped("busybox sleep 100 | busybox cat"), &format!("busybox cat\none\none\n{}fg\nbusybox cat\ntwo\ntwo\n/programs > busybox cat &\n[1] running  busybox cat\n", stopped("busybox cat")), "[1] stopped  busybox cat\n", "/programs > fg\nbusybox cat\nthree\nthree\n/programs > exit\n", "the shell: ended with 0\n"]);
+}
+
+/// In Windows, Control+Z is the end of what is typed. For DOS programs it is a key like others.
+#[test]
+fn control_z_ends_what_a_windows_program_reads() {
+    if !ready() { return; }
+    let t = typed("windows-end", &[], &["cd /programs\\r", "hello-windows.exe reads\\r", "one\\r", "^Z", "echo gave $?\\r", "facts idle\\r", "^Z", "exit\\r", "exit\\r"]);
+    // Afterwards the key means what it meant before.
+    has(&t, &["exe readsone\n\nread 4\nthe end of what was typed\n/programs > echo gave $?\ngave 3\n", "facts idle is stopped.\nType fg to go on with it"]);
+}
+/// The keyboard of this computer, the terminal's window and the shell.
+#[test]
+fn control_z_stops_a_program_in_a_window() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("window-z", 1024);
+    let mut d = desk("window-z", &data);
+    d.terminal("b u s y b o x spc s l e e p spc 1 0 0");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.keys("ctrl+z");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("j o b s spc shift+dot spc slash h o m e slash j ret f g ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+c");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("e c h o spc d o n e spc shift+dot spc slash h o m e slash d ret");
+    keep_picture(&mut d, "control-z");
+    d.keys("p o w e r o f f ret");
+    d.off("turning off after Control+Z");
+    has(&inside_with("window-z2", "cat /home/j /home/d\n", &[], Some(&data)), &["\n[1] stopped  busybox sleep 100\ndone\n"]);
+    let _ = fs::remove_file(data);
 }
 
 /// Unmodified programs from this computer have to print exactly what they print here.
@@ -516,8 +559,64 @@ fn attack() {
     }
     call!(61, p, &raw mut status, 0, 0);
     assert_eq!(status, 0);
-    // One program as the terminal of another. Addresses that lead nowhere, at both ends.
+    // Nobody is moved into a group of another session, and only one's own children are moved at all.
+    let p = call!(57);
+    if p == 0 { call!(112); loop { call!(34); } }
+    call!(35, [0u64, 20_000_000].as_ptr(), 0);
     let failed = |r: i64| if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r };
+    assert_eq!([failed(call!(109, p, 0)), failed(call!(109, 0, p)), failed(call!(109, 1, 0)), failed(call!(109, 0, -1i64)), failed(call!(109, 0, i32::MAX))], [-1, -1, -3, -22, -1]);
+    call!(62, p, 9);
+    call!(61, p, 0, 0, 0);
+    // Four groups at one terminal that read, print, change it, put themselves in front, stop each other and swap groups, while their leader
+    // types Control+Z and lets them go on. Then the terminal goes away in the middle of it.
+    let p = call!(57);
+    if p == 0 {
+        call!(112);
+        let (m, zero) = (call!(2, c"/dev/ptmx".as_ptr(), 0o4002), 0u32);
+        call!(16, m, 0x40045431, &raw const zero);
+        let s = call!(16, m, 0x5441, 2);
+        let mut modes = [0u32; 15];
+        call!(16, s, 0x5401, modes.as_mut_ptr());
+        // Printing from behind stops too.
+        modes[3] |= 0x100;
+        call!(16, s, 0x5402, modes.as_ptr());
+        // The leader itself may change who is in front from behind.
+        call!(13, 22, [1u64, 0, 0, 0].as_ptr(), 0, 8);
+        let kids: Vec<i64> = (0..8u64).map(|i| {
+            let k = call!(57);
+            if k == 0 {
+                call!(13, 22, [0u64; 4].as_ptr(), 0, 8);
+                let (me, mut x, mut b) = (call!(39), i * 104_729 + 1, [0u8; 64]);
+                call!(109, 0, 0);
+                call!(3, m);
+                loop {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    let near = me - i as i64 + (x >> 50) as i64 % 8;
+                    match (x >> 40) % 9 { 0 | 1 => call!(0, s, b.as_mut_ptr(), 64), 2 => call!(1, s, c"some\n".as_ptr(), 5), 3 => call!(16, s, 0x5402, modes.as_ptr()), 4 => call!(16, s, 0x5410, &raw const near as *const i32), 5 => call!(109, 0, near), 6 => call!(62, near, 18), 7 => call!(20, s, [[b.as_ptr() as u64, 9]; 3].as_ptr(), 3), _ => call!(24) };
+                }
+            }
+            k
+        }).collect();
+        // It outlives its terminal, to end the others.
+        call!(13, 1, [1u64, 0, 0, 0].as_ptr(), 0, 8);
+        for n in 0..400 {
+            let k = kids[n % 8] as i32;
+            call!(16, s, 0x5410, &raw const k);
+            call!(1, m, c"typed\n\x1amore\n".as_ptr(), 12);
+            call!(0, m, [0u8; 4096].as_mut_ptr(), 4096);
+            for k in &kids { call!(62, *k, 18); }
+            call!(35, [0u64, 1_000_000].as_ptr(), 0);
+            while call!(61, -1i64, 0, 11, 0) > 0 {}
+        }
+        call!(3, m);
+        call!(35, [0u64, 20_000_000].as_ptr(), 0);
+        for k in &kids { call!(62, *k, 9); }
+        while call!(61, -1i64, 0, 0, 0) > 0 {}
+        call!(231, 0);
+    }
+    call!(61, p, &raw mut status, 0, 0);
+    assert_eq!(status, 0);
+    // One program as the terminal of another. Addresses that lead nowhere, at both ends.
     let pair = || {
         let (m, mut n, zero) = (call!(2, c"/dev/ptmx".as_ptr(), 0o402), 0u32, 0u32);
         assert_eq!((call!(16, m, 0x80045430u32, &raw mut n), failed(call!(16, m, 0x5441, 0o402)), call!(16, m, 0x40045431, &raw const zero)), (0, -5, 0));

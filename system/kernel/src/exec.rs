@@ -220,6 +220,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     *t.proc.exe.borrow_mut() = real;
     *t.proc.cmdline.borrow_mut() = argv.iter().flat_map(|a| a.iter().copied().chain([0])).collect();
     t.proc.parent_waits.set(false);
+    t.proc.execed.set(true);
     t.proc.trace.set(envp.iter().any(|e| e == b"AXIOM_TRACE=calls"));
     t.clear_tid.set(0);
     t.altstack.set((0, 0));

@@ -23,7 +23,7 @@ impl Stream {
             if self.at >= self.inp.len() {
                 if self.eof { return None; }
                 self.inp.resize(4096, 0);
-                let n = loop { let n = syscall(0, [self.fd as u64, self.inp.as_mut_ptr() as u64, 4096, 0, 0, 0]); if n != -4 { break n; } };
+                let n = super::kernel::asking(self.fd, || loop { let n = syscall(0, [self.fd as u64, self.inp.as_mut_ptr() as u64, 4096, 0, 0, 0]); if n != -4 { break n; } });
                 self.inp.truncate(n.max(0) as usize);
                 self.at = 0;
                 if n <= 0 { self.eof = n == 0; self.err |= n < 0; return None; }
@@ -428,7 +428,7 @@ api! {
     _get_osfhandle(d: i32) -> usize { if (0..3).contains(&d) { kernel::GetStdHandle(-10 - d) } else { kernel::handle_for_fd(d) } }
     _open_osfhandle(h: usize, f: i32) -> i32 { kernel::fd(h).unwrap_or(-1) }
     _close(d: i32) -> i32 { syscall(3, [d as u64, 0, 0, 0, 0, 0]) as i32 }
-    _read(d: i32, b: *mut u8, n: u32) -> i32 { syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0]).max(-1) as i32 }
+    _read(d: i32, b: *mut u8, n: u32) -> i32 { super::kernel::asking(d, || syscall(0, [d as u64, b as u64, n as u64, 0, 0, 0])).max(-1) as i32 }
     _write(d: i32, b: *const u8, n: u32) -> i32 { flush_all(); syscall(1, [d as u64, b as u64, n as u64, 0, 0, 0]).max(-1) as i32 }
     _lseek(d: i32, o: i32, h: i32) -> i32 { syscall(8, [d as u64, o as i64 as u64, h as u64, 0, 0, 0]).max(-1) as i32 }
     _lseeki64(d: i32, o: i64, h: i32) -> i64 { syscall(8, [d as u64, o as u64, h as u64, 0, 0, 0]).max(-1) }

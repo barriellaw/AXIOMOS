@@ -5,7 +5,8 @@ use core::cell::{Cell, RefCell};
 use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
-const RESTART: i32 = 512;
+/// The call begins again, unless a handler of the program's runs first and doesn't want that.
+pub const RESTART: i32 = 512;
 pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
@@ -27,7 +28,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let t = cur();
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
-            let restartable = matches!(n, 0..=2 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
+            let restartable = matches!(n, 0..=2 | 16 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -405,6 +406,7 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     }
     let p = &cur().proc;
     let own = p.has(t);
+    if matches!(req, 0x5402..=0x5404 | 0x5409..=0x540B | 0x5410) { task::ask_front(t, 22).map_err(|e| if (e, req) == (5, 0x5410) { 25 } else { e })?; }
     match req {
         0x5401 => { put(a, t.flags.get())?; user_mut(a + 16, 1)?[0] = 0; user_mut(a + 17, 19)?.copy_from_slice(&t.cc.get()); }
         0x5402..=0x5404 => { t.set_modes(get(a)?, get(a + 17)?); if req == 0x5404 { t.flush(); } }
@@ -1123,7 +1125,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         100 => { if a[0] != 0 { put(a[0], [p.used() / 10_000_000, 0, p.kids.get().0 / 10_000_000, 0])?; } arch::now_ns() / 10_000_000 }
         102 | 104 | 107 | 108 => 0,
-        109 => { let q = if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }; q.pgid.set(if a[1] == 0 { q.pid } else { a[1] as i32 }); 0 }
+        // Only for oneself and one's children, and only within a session: with a foreign group one could stop others, or have them ended.
+        109 => {
+            let g = a[1] as i32;
+            if g < 0 { return Err(22); }
+            let q = if a[0] as i32 == 0 { p.clone() } else { task::proc(a[0] as i32).filter(|q| q.pid == p.pid || q.ppid.get() == p.pid).ok_or(3)? };
+            if q.sid.get() != p.sid.get() { return Err(1); }
+            if q.pid != p.pid && q.execed.get() { return Err(13); }
+            let there = || task::procs().iter().any(|o| o.pgid.get() == g && o.sid.get() == p.sid.get());
+            if q.sid.get() == q.pid || g != 0 && g != q.pid && !there() { return Err(1); }
+            q.pgid.set(if g == 0 { q.pid } else { g });
+            0
+        }
         111 => p.pgid.get() as u64,
         121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
         112 => {

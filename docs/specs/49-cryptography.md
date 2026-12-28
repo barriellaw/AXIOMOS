@@ -6,8 +6,8 @@
 
 ## Why
 
-`fs::random` mixes its own numbers in a way nobody has reviewed, and `/dev/urandom` hands them to
-programs that make keys. Eight later specs need sums, signatures, encryption or passwords.
+`fs::random` mixes its own numbers in a way nobody has reviewed, never looks whether `RDRAND`
+succeeded, and `/dev/urandom` hands them to programs that make keys. Eight later specs need sums, signatures, encryption or passwords.
 Home-made cryptography fails without showing it. The owner decided on 2026-12-26 that reviewed
 libraries may be used for this, and only this.
 
@@ -36,16 +36,24 @@ libraries. Everything else calls its few functions, whose names say what they ar
 
 | Use | Library | Outside review found |
 |---|---|---|
-| Encrypting | `chacha20poly1305`, `aes-gcm` | NCC Group, February 2020: nothing serious |
+| Random numbers | `chacha20` 0.10.2, and `sha2` for what was gathered | `chacha20` as part of the next line |
+| Encrypting | `chacha20poly1305` 0.11.0, `aes-gcm` | NCC Group, February 2020: nothing serious |
 | Encrypting disk blocks | `aes`, `xts-mode` | **None found for `xts-mode`** |
-| Sums | `sha2`, `hmac`, `hkdf` | **None found** |
+| Sums | `sha2` 0.11.3, `hmac`, `hkdf` | **None found** |
 | Agreeing on keys | `x25519-dalek` | Its base, `curve25519-dalek`: Quarkslab 2019, small things |
-| Signatures | `ed25519-dalek` | Only looked at briefly in 2019. Later warnings: RUSTSEC-2022-0093 (fixed in 2.0) and, for its base, RUSTSEC-2024-0344 (fixed in 4.1.3) |
-| Passwords | `argon2` | **None found** |
+| Signatures | `ed25519-dalek` 3.0.0 on `curve25519-dalek` 5.1.1 | Only looked at briefly in 2019. Later warnings: RUSTSEC-2022-0093 (fixed in 2.0) and, for its base, RUSTSEC-2024-0344 (fixed in 4.1.3) and RUSTSEC-2026-0620 (wrong results with AVX-512, fixed in 5.1.0) |
+| Passwords | `argon2` 0.6.0 | **None found** |
+| Wiping keys; comparing without giving away where two differ | `zeroize` 1.9.2; `subtle` 2.6.1 | `subtle`: with `curve25519-dalek`, 2019 |
 | Secure web connections | `rustls` with `ring`, `rustls-webpki` | `rustls`: Cure53, 2020. Userland only |
 
-"None found" means that we looked on 2026-12-26 and found none. Before gate 2, either someone
-reviews those or a reviewed one takes their place (62 pays for it).
+"None found" means that we looked on 2026-12-26 and found none. **The reviews are of 2019 and 2020 and of
+older main versions:** nobody has reviewed the versions named here. On 2026-12-28 no flaw was known in
+any of them (osv.dev). Before gate 2, either someone reviews those that have no review or an old one, or a
+reviewed one takes their place (62 pays for it).
+
+**A library comes in with its first caller.** The table says what is chosen; one without a version isn't in
+`vendor/` yet. The spec that first uses it adds it, with its version and its known answers, in a commit of its own.
+What nobody calls only adds what can go wrong.
 
 **What later specs need besides.** Not chosen yet means: whoever builds that spec picks a library
 first, looks for its reviews, and adds it to the table above in a commit of its own. Never write
@@ -68,53 +76,115 @@ one, and never take one that isn't in the table.
 
 **Pinned means pinned.** `=x.y.z`, `Cargo.lock` committed, sources kept in
 `system/crypto/vendor/`, no build from the network. Changing a version is its own commit, with the
-changes read.
+changes read. `build.rs` puts links to `vendor/` and to the toolchain's own `library/vendor` in one folder and
+names that to cargo: the kernel builds `core` too, and cargo looks for all parts in one place. All together,
+stages 1 and 2 keep 37 crates, 18 MB. **There is no `.cargo/config.toml` in the main folder:** every nested build
+would follow it. So the workshop crate doesn't use `system/crypto`; its tests run the program `knows`.
 
 **In the kernel, careful with registers.** `task::Task` saves a program's SSE registers when tasks
 switch, not when the kernel is entered. If the kernel uses AES or SHA instructions, it uses those
-registers and would damage the program's. So the kernel is built without them, and one function,
-`crypto::with_registers`, saves them, works, and puts them back.
+registers and would damage the program's. So the kernel is built without them: `chacha20_backend="soft"` and
+`sha2_backend="soft"` in its flags. Whoever first needs the speed (40 or 52) adds `crypto::with_registers`, which
+saves them, works, and puts them back. **Not confirmed:** whether that can be done with these libraries. Their
+`cpufeatures` answers "no" wherever there is no operating system, and the kernel's target has no SSE at all, so
+naming the instructions in the flags may not even compile. It may take a build of the crate of its own.
+Sealing, signatures and passwords are parts of the crate that the kernel leaves off until 52 needs them. It then needs
+`poly1305_backend="soft"` and `curve25519_dalek_backend="serial"` too. **Not confirmed:** that they build for the kernel.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
-| `system/crypto/` | **new**. `no_std`; `lib.rs`, `random.rs`, `vendor/`. Its `cargo:rerun-if-changed` line in `build.rs` |
+| `system/crypto/` | **new**. `no_std`; `lib.rs`, `random.rs` (the generator, without clock or devices), `known.rs` (known answers), `vendor/`. Its `cargo:rerun-if-changed` line in `build.rs` |
 | `system/kernel/Cargo.toml` | Its first dependency, by path |
-| `system/kernel/src/fs.rs` | `random` calls the new one |
-| `system/kernel/src/arch.rs` | `with_registers` |
+| `system/kernel/src/random.rs` | **new**. Where the numbers come from, and when there are enough |
+| `system/kernel/src/fs.rs`, `sys.rs`, `wait.rs`, `task.rs` | Reading the files, `getrandom`, who hears that there are enough, turns for others in between |
+| `system/kernel/src/arch.rs`, `blk.rs`, `ps2.rs` | Hand over the moment of each tick, disk request and key. Later: `with_registers` |
+| `system/kernel/src/main.rs` | When each source is asked; the settings for tests |
+| `system/userland/src/bin/winrun/kernel.rs`, `crt.rs` | A Windows program hears it when there are no numbers |
+| `build.rs`, `.github/workflows/test.yml`, `.gitattributes` | The folder of links, the licences; `cargo deny`; no line end in `vendor/` changes |
+| `src/lib.rs` | The virtual computer gets `virtio-rng-pci`, and can be made with less for the tests |
+| `system/userland/src/bin/knows.rs` | **new**. Runs the known answers, here and inside AXIOM. Only tests use it |
 | `system/userland/src/bin/keys.rs` | **new**. `/axiom/keys`, the keeper of secrets |
 | `system/certs/` | **new**. The list of trusted roots, and where it came from |
-| `tests/crypto.rs` | **new**. Known answers, without QEMU |
+| `tests/crypto.rs` | **new**. Known answers, the generator, and whether the lock files agree, without QEMU |
 | `deny.toml` | **new**. For `cargo deny`: only the crates on the list, known warnings fail |
 
 ## Contracts
 
 ### Random numbers
 
-- ChaCha20 as generator, a new key after every request, so old numbers can't be worked out from
-  new state.
-- Fed from `RDSEED` and `RDRAND`, the time counter at interrupts, device timings, and a secret of
-  32 bytes kept with the files and replaced at every start. The processor's own numbers are mixed
-  in, never used alone.
-- `getrandom` without flags waits until 256 bits have been gathered; with flag 1 it answers 11.
-  `/dev/random` is the same as `/dev/urandom`. After `fork` nothing is shared, because all of it
-  is in the kernel.
-- A virtual computer started twice from one picture must not repeat: feed in the clock and the
-  virtio random device (kind 4) when present.
+- ChaCha20 as generator. The first 32 bytes it makes for a request are the next key and never leave, so old numbers can't
+  be worked out from new state. The time goes into each request's key. What is gathered goes through SHA-256, each piece with its source
+  and length, and makes a new key together with the old one: as soon as it counts 256 bits, and later whenever
+  60 seconds have passed and it counts 256 bits again.
+- **Everything is mixed in; this is what it counts for:**
+
+  | Source | Counts |
+  |---|---|
+  | The virtio random device (kind 4), the first there is | Each byte it says it wrote, 64 at most, asked for once at the start and waited for one second; a device that doesn't even reset can cost two more. All bytes alike count nothing. Not in a safe start |
+  | `RDSEED`, else `RDRAND` | Half, and 128 bits at most, so never enough alone. Each says whether it succeeded: 10 tries. All zeros, all ones and the same number as before count nothing: some processors say yes to those |
+  | The moment (time counter) of each tick, each finished disk request, each key and mouse movement, but never which key | 1 bit for 16 of them. **A guess;** stage 6 is asked about it. Moments less than 0.1 ms apart are one, and one exactly as far from the last as that was from its own counts nothing |
+  | The clock, and a secret of 32 bytes kept with the files | Nothing: a copied disk has the same |
+
+  So AXIOM is ready at once with the device, after about 2 seconds with the processor alone, about 4 with neither. A computer
+  whose ticks came like clockwork would never be; after 30 seconds the log says so once.
+- **Before it is ready** answers are made from another heap: the clock, the time counter at each request, the kept
+  secret, and numbers from the processor that aren't used for anything else. Nothing that counts is in them. Otherwise a
+  program that asks all the time could guess each new moment from the answers before and after it, and know everything
+  once there is enough. What was on this heap goes into the first real key too.
+- **Two ways to ask inside the kernel:** `fill` never waits, and is for the network's numbers, `machine-id` and a program's start
+  value. `for_keys` answers 11 until there are enough. Keys, salts and nonces use only that one (52).
+- **Who waits:** `getrandom`, and reading `/dev/random` or `/dev/urandom`, which are the same. A signal ends the waiting
+  with 4, or the call goes on if the program asked for that; flag 1, or a file that is non-blocking, answers 11. Flag 2 changes nothing, flag 4 never waits, 2 with 4 and
+  unknown flags answer 22. Flags are looked at first, the buffer only after the waiting, so asking for 0 bytes waits too.
+  `poll` hears when either file is ready, `epoll` for `/dev/random`.
+- One read of the files gives 32 MB at most, as on Linux, made in pieces of 1 MB between which other programs have their turns;
+  `getrandom` gives 1 MB. After `fork` nothing is shared, because all of it is in the kernel.
+- **The kept secret** is `/var/lib/axiom/random`, mode 600. It is read once the save disk is back, if it is a file of exactly
+  32 bytes, mixed in, and replaced by new numbers, which reach the disk with the next save. If there weren't enough numbers
+  then, it is replaced again when there are. It isn't written without a save disk, when saving has stopped, or when 2 KB
+  (it may bring two folders along) are more than an eighth of the free space. Until 50 every program can read it, which is another reason why it counts for nothing.
+- A virtual computer started twice from one picture must not repeat: that is what the clock and the device are for. One
+  that is **continued** twice from one saved state is unlikely to, because the time is in every request. Being certain
+  takes another device (`vmgenid`), which no spec has yet.
+- The log names the sources and what they count, never a number.
 
 ### Signatures
 
-- A signed file is `<file>` and `<file>.axsig`: `{ "AXSIG1", key number (8 bytes), purpose u8,
-  signature (64 bytes) }`. Signed is the text `AXIOM`, the purpose, and the file's SHA-256.
-  Purposes: 1 system, 2 app list, 3 app, 4 rules for a company, 5 backup, 6 list of keys (82). A signature for one
-  purpose is wrong for every other.
+- A signed file is `<file>` and `<file>.axsig`: one record, or up to 32 one after the other (82 wants several signatures),
+  each of 79 bytes: `{ "AXSIG1", key number (8 bytes), purpose u8,
+  signature (64 bytes) }`. A key's number is the first 8 bytes of the SHA-256 of its public half. Signed are 39 bytes: `AXSIG1`, the purpose, and
+  the file's SHA-256 (what isn't a file is put through SHA-256 all the same: 52's top, size and version).
+  Purposes: 1 system, 2 app list, 3 app, 4 rules for a company, 5 backup, 6 list of keys (82), 7 `latest` (53), 8 proof
+  that a key works (82). A signature for one purpose is wrong for every other. Whoever checks says which purpose it must
+  be; the record's own is never believed. A `.axsig` that is empty, too long, or no whole number of records is refused as a whole.
+  52, 53 and 82 still say 1 or nothing for the last two: whoever builds them follows this list.
 - **Keys:** a root key that is kept off any computer on two paper copies or tokens (three keys, two of
   which must sign, once 82 is built and there are holders), and working
   keys it signs, each for one purpose and one year. AXIOM carries only the root's public half, and
   a list of keys that no longer count.
 - **No secret key is ever in this repository, in GitHub's settings or in a test.** Tests make
-  their own.
+  their own. The published examples of RFC 8032 are the exception: they contain secret keys that the whole world knows.
+- 52 wants `cargo run -- --sign KEY`, but the workshop doesn't use `system/crypto`: it runs a program that does, as the tests run `knows`.
+- `verify` is the strict kind, which refuses weak keys. It answers for one record and one key; who trusts which key, and how
+  many must have signed, is 82's.
+
+### Sealing and passwords
+
+- `seal` and `open`: XChaCha20-Poly1305 (52 asks for it): nonce (24 bytes), the text, tag (16 bytes). `seal` makes the
+  nonce itself: it is handed a function that fills bytes with random numbers, and if that fails nothing is sealed. So no caller uses one twice by mistake. Both take a second
+  text, `about`, that isn't kept but must be the same when opening: what the sealed thing is for.
+- `password`: Argon2id with one lane, 32 bytes. The caller says how much memory (64 KB to 4 GB) and how many rounds (1 to 64),
+  because 50 and 52 want different ones, and keeps both beside the salt. Memory times rounds is 4 GB at most, because 52 reads these
+  figures from a disk that may be damaged or hostile, and asks where nothing else can run meanwhile. Anything else is refused, and so is a cost that there is no memory for: in
+  a program the library's own request may fail, in the kernel the caller asks `mem::tight` first, because the kernel stops when memory runs out.
+- `same` compares two sums or keys and takes equally long whether they are alike or not.
+
+### Licences
+
+The libraries' licences (MIT, Apache 2.0, BSD, Unicode) ask for their text beside the program:
+`/axiom/licences/crypto.txt`, made by `build.rs` from `vendor/`.
 
 ### Certificates
 
@@ -133,9 +203,10 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 
 ## Stages
 
-1. **Random numbers.** Alone and at once.
-2. **`system/crypto/`** with sums, encryption, signatures, and known answers.
-3. **Registers in the kernel**, with a program that checks its own while the kernel works.
+1. **Random numbers,** and with them `system/crypto/` with `chacha20` and `sha2`: sums, known answers, `vendor/`, `deny.toml`.
+   A program checks its own registers while the kernel works.
+2. **The rest of `system/crypto/`:** sealing, signatures, passwords.
+3. **Registers in the kernel:** `with_registers`. Not before 40 or 52 needs the speed; see "careful with registers".
 4. **Certificates,** and `rustls` in one small program of AXIOM's.
 5. **`/axiom/keys`.** With a fixed key until 50 is built, and saying so: `Passwords kept here
    aren't protected yet.`
@@ -150,11 +221,17 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 
 ## Tests
 
-- `tests/crypto.rs`: vectors from RFC 8439, 8032, 7748, 9106, FIPS 180-4, SP 800-38D and 38E; each
-  with one bit changed must fail.
-- `two_starts_differ`: two starts from one picture give different numbers.
+- `tests/crypto.rs`: vectors from RFC 8439, 8032, 9106, FIPS 180-4 and draft-irtf-cfrg-xchacha (A.3); each with one bit changed must fail. That of RFC 9106
+  has four lanes and goes to the library itself; `password`, `sign` and `seal` get examples made with another implementation. Those of RFC 7748,
+  SP 800-38D and 38E come with their libraries. Three ways of working are checked, because the libraries choose by
+  processor: `knows` on this computer, `knows` inside AXIOM, and the kernel itself (setting `opt/axiom/knowntest`).
+- The generator, without QEMU: the same gives the same, one changed bit of any source changes everything, old
+  numbers can't be had from new state, early ones tell nothing about what counts, sources that say yes and give nothing don't count, and it isn't ready before 256 bits.
+- `two_starts_differ`: two starts from one picture and one clock, without the device and the processor's numbers, give different ones.
+- `waits_for_numbers`: without the device and the processor's numbers. The setting `opt/axiom/moments` makes more moments
+  count one bit, never fewer, so that the test is there before it is ready.
 - `registers_survive`: a program fills its registers, calls `getrandom` a million times, checks.
-- `attack`: `getrandom` with kernel addresses and lengths that wrap.
+- `attack`: `getrandom` with kernel addresses, lengths that wrap and unknown flags, and memory that is taken away while it waits.
 
 ## Open questions
 
@@ -165,6 +242,6 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 
 ## Documents to write from
 
-- RFC 8439, 8032, 7748, 5869, 9106, 8446. FIPS 180-4, 197. NIST SP 800-38D, 38E, 90A to C.
+- RFC 8439, 8032, 7748, 5869, 9106, 8446; draft-irtf-cfrg-xchacha. FIPS 180-4, 197. NIST SP 800-38D, 38E, 90A to C.
 - The RustSec advisory database, rustsec.org. The two audit reports named above.
 - Mozilla's CA Certificate Program page. The freedesktop.org Secret Service description.

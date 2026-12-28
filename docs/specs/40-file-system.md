@@ -1,7 +1,7 @@
 # 40. A file system for big disks
 
 **Status:** Not built.
-**Needs first:** 27, 39; 49, stage 2 (sums).
+**Needs first:** 27, 39; 49, stage 1 (sums).
 **Needed by:** 46 on a real PC, 47, 48, 50, 52, 53, 54, 89, 93.
 
 ## Why
@@ -161,7 +161,8 @@ versions".
 
 - SHA-256 for every block is slow without the processor's help. Default: use spec 49's library,
   which uses the SHA instructions the reference PC has; measure, and if it costs more than 10% of
-  copying speed, use BLAKE3 only after it is on spec 49's list.
+  copying speed, use BLAKE3 only after it is on spec 49's list. **The kernel doesn't use those instructions yet,** and
+  whether it can is not confirmed: 49, "careful with registers", says why. Whoever builds this begins there.
 - Sum over the first 32 or fewer bytes? Default: all 32. Disk space is cheap and it lets 52 build
   on it.
 - One set of files for each account, to give each its own snapshots? Default: yes, from spec 50

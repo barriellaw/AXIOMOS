@@ -182,7 +182,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 37 | [Starting on a real PC](specs/37-real-pc.md) | none | large | Stages 1 to 3 built 2026-12-27: a stick, off and restart, checks at start, messages kept over a crash, a safe start |
 | 38 | [USB, and the laptop's own keyboard and touchpad](specs/38-usb.md) | 37 | large | No keyboard or mouse on most PCs without it |
 | 39 | [Real disks and partitions](specs/39-real-disks.md) | 37 | medium | AXIOM can't be kept on a PC |
-| 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39; 49, stage 2 | very large | Files must fit in memory today |
+| 40 | [A file system for big disks](specs/40-file-system.md) | 27, 39; 49, stage 1 | very large | Files must fit in memory today |
 | 41 | [More than one processor](specs/41-processors.md) | 37 | very large | A PC with 8 processors runs as if it had one |
 | 42 | [Screens and graphics](specs/42-screens.md) | 37 | very large | One size, chosen by the firmware; no second screen |
 | 43 | [Battery, sleep and heat](specs/43-power.md) | 37 | large | A laptop would run hot and flat |
@@ -312,7 +312,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
-| 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
+| 49 | Stages 1 to 4 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |

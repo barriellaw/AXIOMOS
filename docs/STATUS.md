@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 393 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 392 there were on 2026-12-28 (`4bda20d`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 395 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 393 there were on 2026-12-28 (`f577e1b`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -26,7 +26,7 @@ hand), on a host with KVM. GitHub's runner passed the 392 there were on 2026-12-
 
 **One program as the terminal of another**
 
-- `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, epoll, size, signals and whose terminal it is.
+- `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, what is typed, epoll, size, signals and whose terminal it is.
 - `script` (util-linux 2.39) runs a command in a terminal of its own on every test run and ends with its code. By hand on 2026-12-28: 200,000 lines through it, with the same sum as here.
 - Ran once by hand on 2026-12-28: `tmux` 3.4 (a session that nobody looks at, typing into it, reading its screen, a second pane, one shown in a terminal, ending it), an interactive `bash` with a
   program in the background, and Python 3.12's `pty` module. `tmux` needs its description of the terminal: `TERMINFO` has to lead to a copy of `/usr/share/terminfo`. Python needs its library and `PYTHONHOME`.

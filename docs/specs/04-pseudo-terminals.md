@@ -1,6 +1,7 @@
 # 04. Pseudo-terminals
 
-**Status:** Built 2026-12-28: opening, reading, writing and closing (`7834f2c`), size, signals and whose terminal it is (`03ba83e`).
+**Status:** Built 2026-12-28: opening, reading, writing and closing (`7834f2c`), size, signals and whose terminal it is (`03ba83e`),
+and what a review found (`74a447a`).
 **Needs first:** nothing.
 
 ## Why

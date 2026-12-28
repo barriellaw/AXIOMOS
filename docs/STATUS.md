@@ -289,6 +289,8 @@ packages, Windows scripts.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
   from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
+- `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes
+  down, and the test lets go of it 50 ms later, when AXIOM can be off already. Every test that turns off through the menu does it that way (`Remote::click`).
 - **Any program in AXIOM can change whom AXIOM trusts** by writing `/axiom/roots.pem` or `/etc/ssl/certs`, as it can change every other file, until there are accounts (50) and permissions (51).
   `/axiom` comes back with the next start; what is in `/etc` stays.
 - The list of whom to trust gets older until somebody runs `system/certs/renew.py`. Nothing reminds anyone, and a computer gets a new list only with a new build until 53 is built.
@@ -342,7 +344,7 @@ packages, Windows scripts.
 - Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
 - Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
-- Names that aren't text: Windows and DOS programs see `?` signs (U+FFFD) in them and can't open such a file; if another really has that sign in its name, they open that one. They don't start when their own name, a word after it, or the folder they
+- Names that aren't text: Windows and DOS programs see `?` signs (U+FFFD) in them and can't open such a file; if another really has that sign in its name, Windows programs see only that one, and DOS programs see no such file at all. They don't start when their own name, a word after it, or the folder they
   start in has such bytes; a sentence says so. A variable with such a value reaches Windows programs with U+FFFD in it, and such an entry in PATH is left out. What an older AXIOM made one
   file out of two stays one, with that sign in its name. The workshop still makes one out of two when files from `programs/` or `--add` have such names (`src/image.rs`, `src/main.rs`): only on the
   start-up disk, never among a person's files.
@@ -351,7 +353,8 @@ packages, Windows scripts.
   other programs can't start, also after it ended. Found on 2026-12-28 when the names in a step of `attack` had to get shorter. Older than that; in no spec.
 - **Copying a file onto itself empties it** when a Windows program spells the name with other capital letters: `CopyFile("self", "SELF")` says yes and leaves 0 bytes. Seen on 2026-12-28; older than that.
 - Writing to a link that leads to nothing (`echo x > link`) puts a file in the link's place; Linux makes the file it leads to. Deleting `f/` deletes the file `f`; Linux says it is no folder. Both seen on 2026-12-28.
-- A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well.
+- A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well. A file that was saved and is then moved that deep is gone
+  after the next start, from its old place too. Tried on 2026-12-28.
 - A script whose first line names its interpreter by a path that doesn't begin with `/` doesn't start, and one that names a missing interpreter gives error 8, not 2 as on Linux.
 - Calls that say yes and do nothing: `setrlimit` (spec 24), and `flock` on what isn't a file or folder.
 - A folder's time doesn't change when something is put into it or taken out. Access and creation times are the time of the

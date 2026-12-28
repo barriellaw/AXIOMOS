@@ -43,6 +43,7 @@ unsafe extern "system" {
     fn GetShortPathNameW(p: W, b: *mut u16, n: u32) -> u32;
     fn GetTempFileNameW(d: W, p: W, u: u32, b: *mut u16) -> u32;
     fn SearchPathW(p: W, f: W, e: W, n: u32, b: *mut u16, l: usize) -> u32;
+    fn FindNextFileW(h: usize, o: *mut u8) -> i32;
     fn GetEnvironmentVariableW(n: W, b: *mut u16, l: u32) -> u32;
     fn CreateProcessW(a: W, l: W, x: usize, y: usize, i: i32, f: u32, e: usize, d: W, si: *const u8, pi: *mut u8) -> i32;
     fn CreateProcessA(a: A, l: A, x: usize, y: usize, i: i32, f: u32, e: usize, d: A, si: *const u8, pi: *mut u8) -> i32;
@@ -104,6 +105,12 @@ extern "system" fn start() -> ! {
             let _ = writeln!(Out);
         }
         win("found by PATH", || CreateProcessW(null(), wide::<20>("true").as_ptr(), 0, 0, 0, 0, 0, null(), [0u8; 200].as_ptr(), [0u8; 24].as_mut_ptr()) != 0);
+        // A file whose name is no text is shown with a sign for it. If another has that very sign, a program would open the wrong one.
+        for (what, n) in [("alone", "C:\\tmp\\alone*\0"), ("twins", "C:\\tmp\\twins*\0")] {
+            let (h, mut k) = (FindFirstFileW(wide::<20>(n).as_ptr(), o), 0);
+            if h != NONE { k = 1; while FindNextFileW(h, o) != 0 { k += 1; } }
+            let _ = writeln!(Out, "{what}: {k}, the last has {} bytes", (o as *const u32).add(8).read_unaligned());
+        }
         // The way Rust's own library opens a file.
         win("full and create one", || GetFullPathNameW(p, 300, b, 0) != 0 && made(CreateFileW(b, 0x4000_0000, 0, 0, 2, 0, 0)));
         win("full and create two", || GetFullPathNameW(q, 300, b, 0) != 0 && made(CreateFileW(b, 0x4000_0000, 0, 0, 2, 0, 0)));

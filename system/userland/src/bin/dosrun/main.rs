@@ -308,7 +308,7 @@ impl Pc {
                 let p = self.text(ds, dx).replace('/', "\\");
                 let (d, pat) = p.rsplit_once('\\').map_or((".".to_string(), p.clone()), |(d, x)| (if d.is_empty() || d == "C:" { "/".into() } else { unix(d) }, x.to_string()));
                 let pat = pat.to_uppercase();
-                let mut v: Vec<(String, u64, bool)> = fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| { let m = e.metadata().ok()?; let n = e.file_name().to_string_lossy().to_uppercase(); (n.len() <= 12 && (!m.is_dir() || cx & 0x10 != 0) && dos_match(&pat, &n)).then_some((n, m.len(), m.is_dir())) }).collect();
+                let mut v: Vec<(String, u64, bool)> = fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| { let m = e.metadata().ok()?; let n = e.file_name().to_str()?.to_uppercase(); (n.len() <= 12 && (!m.is_dir() || cx & 0x10 != 0) && dos_match(&pat, &n)).then_some((n, m.len(), m.is_dir())) }).collect();
                 v.sort();
                 v.reverse();
                 self.search.push(v);

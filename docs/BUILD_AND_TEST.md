@@ -282,10 +282,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `file_calls_do_what_they_say` | `files` (swapping names, clearing pieces of files, listing while deleting, times, links, locks, copying) prints the same on this computer and inside AXIOM |
 | `odd_names_survive_a_restart` | Names that aren't text stay apart over a restart, and the shell deletes them; names that are too long, written to the save disk by the test, can be read, renamed and deleted, but not made |
 | `old_zip_comes_out_whole` | BusyBox's `unzip` with two names that differ in one byte |
-| `programs_with_odd_names_start` | A Linux program, a script and the shell with such a name and such a word after it. Windows and DOS programs are refused, also through a link and from such a folder |
+| `programs_with_odd_names_start` | A Linux program, a package, a script and the shell with such a name and such a word after it. Windows and DOS programs are refused, also through a link and from such a folder |
 | `the_shell_runs_no_programs_as_scripts` | `axiom FILE` with a program or other data: refused, and nothing in it runs |
 | `the_shell_keeps_odd_values` | `rm -r $PLACE/old`, `cd` and `PATH` with values that aren't text. Once such a value counted as empty, and `/old` was deleted |
-| `windows_names_that_are_not_text_are_refused` | `names.exe` gives functions half a letter in 60 ways, and some a name that is too long. It also shows what it gets of variables that aren't text |
+| `windows_names_that_are_not_text_are_refused` | `names.exe` gives functions half a letter in 60 ways, and some a name that is too long. It also shows what it gets of variables that aren't text, and that no two files are listed under one name |
 | `listings_come_out_short_without_memory` | Listings kept open until memory is full. It runs `many_listings` inside AXIOM, the way `attack` is run, in a start of its own: see "small pieces of memory" in `docs/STATUS.md` |
 | `git_keeps_a_history` | This computer's `git` commits, goes back, cleans up and checks itself, and prints the same as here |
 | `a_full_memory_can_be_emptied` | Files fill the memory; `rm -r` still removes them, and writing works again |

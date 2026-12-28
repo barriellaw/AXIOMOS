@@ -230,9 +230,9 @@ unsafe fn find_first(pat: &str, out: usize, w: bool) -> H {
     let Some(dir) = real_case(d) else { set_error(3); return BAD };
     let p: Vec<char> = if p == "*.*" { vec!['*'] } else { p.chars().collect() };
     let mut v: Vec<(String, fs::Metadata)> = Vec::new();
-    let Ok(l) = fs::read_dir(&dir) else { set_error(3); return BAD };
+    let Ok(l) = userland::listed(&dir) else { set_error(3); return BAD };
     if absolute(&dir) != "/" { for n in [".", ".."] { if like(&p, &n.chars().collect::<Vec<_>>()) && let Ok(m) = fs::metadata(&dir) { v.push((n.into(), m)); } } }
-    for e in l.flatten() { let n = e.file_name().to_string_lossy().into_owned(); if like(&p, &n.chars().collect::<Vec<_>>()) && let Ok(m) = e.metadata() { v.push((n, m)); } }
+    for (n, e) in l { if like(&p, &n.chars().collect::<Vec<_>>()) && let Ok(m) = e.metadata() { v.push((n, m)); } }
     if v.is_empty() { set_error(2); return BAD; }
     v.reverse();
     let (n, m) = v.pop().unwrap();
@@ -622,7 +622,7 @@ api! {
             let mut seen = SEEN.lock().unwrap();
             let from = if matches!(c, 11 | 15) { 0 } else { seen.get(&h).copied().unwrap_or(0) };
             let mut v: Vec<(String, fs::Metadata)> = [".", ".."].iter().filter_map(|x| Some((x.to_string(), fs::metadata(format!("{path}/{x}")).ok()?))).collect();
-            let mut rest: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?))).collect();
+            let mut rest: Vec<_> = userland::listed(path).into_iter().flatten().filter_map(|(n, e)| Some((n, e.metadata().ok()?))).collect();
             rest.sort_by(|a, b| a.0.cmp(&b.0));
             v.extend(rest);
             let head = if c <= 11 { 104 } else { 68 };

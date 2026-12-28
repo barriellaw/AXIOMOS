@@ -126,7 +126,7 @@ save.
   refuse, libraries and programs to start included: 123 (`GetLastError`), and C functions `EILSEQ` (42 there). **The A forms check before they widen, and what hands a path back refuses too:** `GetFullPathName`,
   `GetLongPathName`, `GetShortPathName`, `GetTempFileName`, `SearchPath`, `PathCombineW`, `_wsplitpath`, `_splitpath`, `_makepath`, `_fullpath`. Rust's own library sends every name through `GetFullPathNameW` before it opens it, so
   without these the check in `CreateFileW` sees nothing. The C functions that always answer 2 or 17 take the number from what failed.
-- A name on AXIOM's disk that isn't text is shown to Windows and DOS programs with U+FFFD, and they can't open it: not found, never another file.
+- A name on AXIOM's disk that isn't text is shown to Windows programs with U+FFFD, and they can't open it: not found, never another file. If another file really has that name, only that one is listed (`userland::listed`). DOS programs aren't shown it.
 - Windows and DOS programs know names as text only. Bytes that are none in their own path, in a word after it or in the folder they start in would make two files look the same to them, so they
   aren't started, and the message says which part (`userland::words`). Nor can they go into such a folder through a link (`userland::enter`), nor start a program with half a letter anywhere on its command line:
   a word there can be a file's name. A variable that is no text doesn't stop them, because bash keeps the last folder in one; it reaches them with U+FFFD in it,

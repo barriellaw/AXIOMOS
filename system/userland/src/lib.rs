@@ -43,6 +43,14 @@ pub fn enter(p: impl AsRef<std::path::Path>) -> std::io::Result<()> {
     if p.to_str().is_none() { return Err(std::io::Error::from_raw_os_error(84)); }
     std::env::set_current_dir(p)
 }
+/// A folder as such a program sees it: a name that is no text gets U+FFFD in it, and there is no file to open under that. If another file really is called
+/// so, whatever its capitals, only that one is shown. Otherwise the program would delete it, or write over it, and mean the first.
+pub fn listed(d: impl AsRef<std::path::Path>) -> std::io::Result<Vec<(String, std::fs::DirEntry)>> {
+    let all: Vec<_> = std::fs::read_dir(d)?.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e)).collect();
+    let text = |e: &std::fs::DirEntry| e.file_name().to_str().is_some();
+    let real: std::collections::HashSet<String> = all.iter().filter(|(n, e)| n.contains('\u{FFFD}') && text(e)).map(|(n, _)| n.to_lowercase()).collect();
+    Ok(all.into_iter().filter(|(n, e)| text(e) || !real.contains(&n.to_lowercase())).collect())
+}
 /// Why AXIOM can't run a file, or nothing if it can.
 pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);

@@ -147,7 +147,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
 - A path or a link's text from a program is read with `sys::path`, never `text`, and leaves the kernel through `name::raw`, never as the kernel's own bytes. Otherwise two files become one, and one is lost.
-  In `winrun` a file's name comes in through `wname`, `aname`, `wpath` or `apath`, never `wstr` or `astr`. `winrun` and `dosrun` read their command line with `userland::words`, which refuses what isn't text, and change folders with `userland::enter`, which refuses to go where a whole path would lie.
+  In `winrun` a file's name comes in through `wname`, `aname`, `wpath` or `apath`, never `wstr` or `astr`. `winrun` and `dosrun` read their command line with `userland::words`, which refuses what isn't text, change folders with `userland::enter`, which refuses to go where a whole path would lie, and
+  `winrun` lists them with `userland::listed`, which never shows two files under one name.
   In AXIOM's shell a variable is read with `value`, never `env::var`: one that isn't text would count as empty, and `rm -r $PLACE/old` delete another folder.
 - Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise
   the program's locks on that file stay.

@@ -2,7 +2,7 @@
 
 **Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `5c941f7`): reading the files,
 their order, and when a job is due. Stage 2 built 2026-12-28 (`989332f`, `a162138`, `dcda418`, `937dea1`, `ad08a4e`, `d975d62`, `d628e51`): the watcher, the
-command, and turning off. Stage 3 built 2026-12-28 (`d9a5366`, `7acf3f9`, `58fe520`, `5a7113e`, `affdec0`): jobs, `services add`, a person's folder. Stages 4 and 5 aren't built. What stage 4 finds is under "Notes for stage 4".
+command, and turning off. Stage 3 built 2026-12-28 (`d9a5366`, `7acf3f9`, `58fe520`, `5a7113e`, `affdec0`, `084617b`): jobs, `services add`, a person's folder. Stages 4 and 5 aren't built. What stage 4 finds is under "Notes for stage 4".
 **Needs first:** 24, 43, 44, 50 and 51, all for stage 4. Of 24 it is stage 3, the limits.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.
 

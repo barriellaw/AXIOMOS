@@ -39,3 +39,16 @@ jobs:
           name: axiom-missing
           path: target/axiom-missing.txt
           if-no-files-found: ignore
+  # By itself, because a flaw that became known today would otherwise hide whether AXIOM still works.
+  libraries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Only the libraries for cryptography that were chosen, and none with a known flaw
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: system/crypto/Cargo.toml
+          arguments: --all-features --config deny.toml

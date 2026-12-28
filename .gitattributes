@@ -1,2 +1,4 @@
 # Saved builds. They are compared and stored as they are, never as text.
 *.iso binary
+# Other people's libraries, as they came. Cargo compares each file with a sum, so no line end may change.
+system/crypto/vendor/** -text

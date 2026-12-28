@@ -1,15 +1,44 @@
 //! Compiles AXIOM's parts (boot loader, kernel, programs) and lays them out as they will
 //! appear on the disk. Each part targets a different kind of machine, so each gets its own
 //! cargo run and its own target folder; they run side by side.
-use std::{env, fs, path::{Path, PathBuf}, process::Command, thread};
+use std::{collections::BTreeMap, env, fs, path::{Path, PathBuf}, process::Command, thread};
 #[path = "system/font/font.rs"]
 mod font;
 
-fn part(dir: &Path, out: &Path, fonts: &Path, target: &str, flags: &str, std_parts: &str) -> Result<PathBuf, String> {
+/// One folder with links to the source of every library, for cargo: ours, and those of Rust's own `core`, which the kernel builds
+/// too. Cargo looks for all of them in one place. Nothing is taken from the network.
+fn libraries(root: &Path, out: &Path) -> PathBuf {
+    let rustc = Command::new(env::var("RUSTC").unwrap()).args(["--print", "sysroot"]).output().unwrap();
+    let own = Path::new(String::from_utf8_lossy(&rustc.stdout).trim()).join("lib/rustlib/src/rust/library/vendor");
+    let all = out.join("libraries");
+    let _ = fs::remove_dir_all(&all);
+    fs::create_dir_all(&all).unwrap();
+    for from in [own, root.join("system/crypto/vendor")] {
+        for e in fs::read_dir(&from).unwrap_or_else(|e| panic!("{}: {e}", from.display())).flatten() { let _ = std::os::unix::fs::symlink(e.path(), all.join(e.file_name())); }
+    }
+    all
+}
+/// The licences of the libraries for cryptography, each text once, with the names of those it is for.
+fn licences(vendor: &Path) -> String {
+    let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for lib in fs::read_dir(vendor).unwrap().flatten() {
+        let name = lib.file_name().to_string_lossy().into_owned();
+        let found: Vec<_> = fs::read_dir(lib.path()).unwrap().flatten().filter(|f| { let n = f.file_name().to_string_lossy().to_uppercase(); n.starts_with("LICEN") || n.starts_with("COPYING") }).collect();
+        assert!(!found.is_empty(), "{name} has no licence text");
+        for f in found { texts.entry(fs::read_to_string(f.path()).unwrap().trim().into()).or_default().push(name.clone()); }
+    }
+    let mut all: Vec<_> = texts.into_iter().map(|(t, mut n)| { n.sort(); (n.join(", "), t) }).collect();
+    all.sort();
+    let line = "=".repeat(80);
+    all.iter().fold("AXIOM's cryptography uses these libraries by others. This is what they ask to be kept with them.\n".into(), |s, (n, t)| format!("{s}\n{line}\n{n}\n{line}\n\n{t}\n"))
+}
+
+fn part(dir: &Path, out: &Path, fonts: &Path, target: &str, flags: &str, std_parts: &str, libraries: Option<&Path>) -> Result<PathBuf, String> {
     let name = dir.file_name().unwrap().to_string_lossy().into_owned();
     let target_dir = out.join(format!("target-{name}"));
     let mut c = Command::new(env::var("CARGO").unwrap());
     c.current_dir(dir).args(["build", "--release", "--target", target, "--target-dir"]).arg(&target_dir);
+    if let Some(l) = libraries { c.args(["--locked", "--offline", "--config", "source.crates-io.replace-with='axiom'", "--config"]).arg(format!("source.axiom.directory='{}'", l.display())); }
     if !std_parts.is_empty() { c.arg(format!("-Zbuild-std={std_parts}")).arg("-Zbuild-std-features=compiler-builtins-mem"); }
     for v in ["CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET", "RUSTC_WORKSPACE_WRAPPER"] { c.env_remove(v); }
     // Programs carry the names of their source files. This keeps the builder's own folders out of
@@ -26,12 +55,14 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let sys = root.join("system");
-    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
+    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
+    let libraries = libraries(&root, &out);
     // Frame pointers let a kernel panic say who called whom, and the older way of writing names
     // is the one src/symbol.rs reads.
-    let ld = format!("-Crelocation-model=static -Ccode-model=kernel -Cforce-frame-pointers=yes -Zunstable-options -Csymbol-mangling-version=legacy -Clink-arg=-T{}", sys.join("kernel/link.ld").display());
+    // The two last ones keep the libraries for cryptography from the registers that belong to programs.
+    let ld = format!("-Crelocation-model=static -Ccode-model=kernel -Cforce-frame-pointers=yes -Zunstable-options -Csymbol-mangling-version=legacy -Clink-arg=-T{} --cfg chacha20_backend=\"soft\" --cfg sha2_backend=\"soft\"", sys.join("kernel/link.ld").display());
     let jobs = [
         ("loader", "x86_64-unknown-uefi", String::new(), "core,alloc,compiler_builtins"),
         ("kernel", "x86_64-unknown-none", ld, "core,alloc,compiler_builtins"),
@@ -40,7 +71,7 @@ fn main() {
         ("dos", "x86_64-unknown-none", format!("-Crelocation-model=static -Clink-arg=-T{}", sys.join("dos/com.ld").display()), "core,compiler_builtins"),
     ];
     let built: Vec<Result<PathBuf, String>> = thread::scope(|s| {
-        let h: Vec<_> = jobs.iter().map(|(n, t, f, l)| { let (sys, out, fonts) = (&sys, &out, &fonts); s.spawn(move || part(&sys.join(n), out, fonts, t, f, l)) }).collect();
+        let h: Vec<_> = jobs.iter().map(|(n, t, f, l)| { let (sys, out, fonts, libs) = (&sys, &out, &fonts, matches!(*n, "kernel" | "userland").then_some(&*libraries)); s.spawn(move || part(&sys.join(n), out, fonts, t, f, l, libs)) }).collect();
         h.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let mut dirs = Vec::new();
@@ -65,6 +96,8 @@ fn main() {
     }
     links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n/bin/services /axiom/services\n";
     fs::write(disk.join("axiom/links"), links).unwrap();
+    fs::create_dir_all(disk.join("axiom/licences")).unwrap();
+    fs::write(disk.join("axiom/licences/crypto.txt"), licences(&sys.join("crypto/vendor"))).unwrap();
     // Whom to trust on the Internet: the public list from Mozilla, one file each on Debian and Ubuntu. Not this
     // computer's own list in /etc/ssl, which may have private ones added, because AXIOM's disk gets shared.
     println!("cargo:rerun-if-changed=/usr/share/ca-certificates/mozilla");
@@ -82,6 +115,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_NETS={}", dirs[2].join("nets").display());
     println!("cargo:rustc-env=AXIOM_STUCK={}", dirs[2].join("stuck").display());
     println!("cargo:rustc-env=AXIOM_SERVES={}", dirs[2].join("serves").display());
+    println!("cargo:rustc-env=AXIOM_KNOWS={}", dirs[2].join("knows").display());
     println!("cargo:rustc-env=AXIOM_UNPACK={}", dirs[2].join("unpack").display());
     println!("cargo:rustc-env=AXIOM_HELLO_X={}", dirs[2].join("hello-x").display());
     println!("cargo:rustc-env=AXIOM_MONO={}", fonts.join("mono.bin").display());

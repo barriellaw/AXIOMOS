@@ -1,0 +1,27 @@
+# For `cargo deny check`, about the libraries for cryptography (spec 49): nothing in system/ uses any others.
+#     cargo deny --manifest-path system/crypto/Cargo.toml --all-features --config deny.toml check
+# It asks the network for the list of known flaws, so `cargo test` doesn't run it. GitHub does.
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0"]
+
+# A new name here is a decision: docs/specs/49-cryptography.md, "A short list, and one crate that holds it".
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow = [
+    "crypto",
+    # what the spec lists
+    "chacha20", "sha2", "zeroize",
+    # what those need
+    "block-buffer", "cfg-if", "cipher", "cpufeatures", "crypto-common", "digest", "hybrid-array", "inout", "libc", "typenum",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,11 @@
+[package]
+name = "crypto"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+[workspace]
+# Only what docs/specs/49-cryptography.md lists. Each version is exact, and its source is in vendor/.
+[dependencies]
+chacha20 = { version = "=0.10.2", default-features = false, features = ["cipher", "zeroize"] }
+sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }

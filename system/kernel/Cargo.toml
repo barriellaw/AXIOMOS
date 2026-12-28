@@ -3,6 +3,8 @@ name = "kernel"
 version = "0.1.0"
 edition = "2024"
 [workspace]
+[dependencies]
+crypto = { path = "../crypto" }
 [profile.release]
 panic = "abort"
 opt-level = 3

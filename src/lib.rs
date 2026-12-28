@@ -22,6 +22,8 @@ pub const NETS: &str = env!("AXIOM_NETS");
 pub const STUCK: &str = env!("AXIOM_STUCK");
 /// A service that behaves well or badly on purpose, for the tests of services.
 pub const SERVES: &str = env!("AXIOM_SERVES");
+/// The program that checks AXIOM's cryptography against published examples.
+pub const KNOWS: &str = env!("AXIOM_KNOWS");
 pub const UNPACK: &str = env!("AXIOM_UNPACK");
 /// A small X11 program, for the tests of windows of Linux programs.
 pub const HELLO_X: &str = env!("AXIOM_HELLO_X");
@@ -84,12 +86,29 @@ pub fn computer_on(net: Net, disk: &Path, data: Option<&Path>) -> io::Result<Com
     else { c.args(["-netdev", if net == Net::Open { "user,id=n0" } else { "user,id=n0,restrict=on" }, "-device", "virtio-net-pci,netdev=n0,romfile="]); }
     // Use the processor directly when allowed; otherwise fall back to (slower) emulation.
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
+    // Random numbers from this computer. AXIOM has others, but would take seconds to have enough of them.
+    c.args(["-device", DEVICE]);
     let how = if disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
     c.arg("-drive").arg(format!("{how},format=raw,file={}", plain(disk)));
     if std::env::var_os("AXIOM_READ_ALL").is_some() { c.args(["-fw_cfg", "name=opt/axiom/readall,string=1"]); }
     // Without `werror` a full disk on this computer would freeze AXIOM instead of telling it.
     if let Some(d) = data { c.arg("-drive").arg(format!("if=virtio,format=raw,werror=report,file={}", plain(d))); }
     Ok(c)
+}
+const DEVICE: &str = "virtio-rng-pci";
+/// Sources of random numbers that a virtual computer lacks, for the tests.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Less { /** no device */ Device, /** nor any from the processor */ Both, /** a device that never answers, and none from the processor */ Silent }
+/// The same computer with less to make random numbers from. What QEMU was once told to add can't be taken away by telling it more.
+pub fn with_less(c: &Command, less: Less) -> Command {
+    let mut n = Command::new(c.get_program());
+    let mut args: Vec<String> = c.get_args().map(|a| a.to_str().unwrap().into()).collect();
+    let at = args.iter().position(|a| a == DEVICE).unwrap();
+    if less == Less::Silent { args.splice(at - 1..=at, ["-chardev", "null,id=nobody", "-object", "rng-egd,id=silent,chardev=nobody", "-device", "virtio-rng-pci,rng=silent"].map(String::from)); }
+    else { args.drain(at - 1..=at); }
+    if less != Less::Device { let cpu = args.iter().position(|a| a == "-cpu").unwrap() + 1; args[cpu] += ",-rdrand,-rdseed"; }
+    n.args(args);
+    n
 }
 /// Makes a new save disk with room for `bytes`. It takes up almost nothing until it is used. Only
 /// its owner can read it, and it gets its name when it is complete.

@@ -1,0 +1,65 @@
+//! AXIOM's cryptography without QEMU: published examples, and whether what is built is what was chosen. The crate isn't used by
+//! the workshop itself, so that only the nested builds need its libraries; the program `knows` runs the checks.
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
+
+/// Runs one check, or with an empty name all of them.
+fn knows(name: &str) -> String {
+    let o = Command::new(axiom_host::KNOWS).args((!name.is_empty()).then_some(name)).output().unwrap();
+    let t = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(o.status.success() && t.contains(": right"), "{t}{}", String::from_utf8_lossy(&o.stderr));
+    t
+}
+
+#[test]
+fn known_answers() { for n in ["sums", "chacha20"] { knows(n); } }
+// The generator of random numbers: `system/crypto/src/known.rs` says what each looks at.
+#[test]
+fn the_same_gives_the_same() { knows("the_same_gives_the_same"); }
+#[test]
+fn old_numbers_stay_secret() { knows("old_numbers_stay_secret"); }
+#[test]
+fn early_numbers() { knows("early_numbers"); }
+#[test]
+fn not_before_256_bits() { knows("not_before_256_bits"); }
+#[test]
+fn any_length() { knows("any_length"); }
+
+/// What a lock file names: name and version, and the sum of the source it was made with. None: it lies in this repository.
+fn locked(part: &str) -> BTreeMap<String, Option<String>> {
+    let t = fs::read_to_string(Path::new(axiom_host::ROOT).join("system").join(part).join("Cargo.lock")).unwrap();
+    t.split("[[package]]").skip(1).map(|p| {
+        let field = |f: &str| p.lines().find_map(|l| l.strip_prefix(f)?.strip_prefix(" = \"")?.strip_suffix('"')).map(String::from);
+        (format!("{}-{}", field("name").unwrap(), field("version").unwrap()), field("checksum"))
+    }).collect()
+}
+/// The kernel, the programs and the crate must all have the same source of every library, and it must be the one that is kept here.
+#[test]
+fn one_version_of_each() {
+    let root = Path::new(axiom_host::ROOT).join("system");
+    let all: BTreeMap<_, _> = locked("crypto").into_iter().filter(|(n, _)| n != "crypto-0.1.0").collect();
+    assert!(all.len() > 5 && all.values().all(Option::is_some), "{all:?}");
+    for part in ["kernel", "userland"] {
+        let theirs: BTreeMap<_, _> = locked(part).into_iter().filter(|(n, _)| ![format!("{part}-0.1.0"), "crypto-0.1.0".into()].contains(n)).collect();
+        assert_eq!(theirs, all, "system/{part}/Cargo.lock has other libraries than system/crypto/Cargo.lock");
+        let toml = fs::read_to_string(root.join(part).join("Cargo.toml")).unwrap();
+        let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty()).collect();
+        assert!(direct.len() == 1 && direct[0].starts_with("crypto = { path = \"../crypto\""), "only system/crypto may name libraries: {direct:?}");
+    }
+    let mut kept = BTreeMap::new();
+    for e in fs::read_dir(root.join("crypto/vendor")).unwrap().flatten() {
+        let t = fs::read_to_string(e.path().join(".cargo-checksum.json")).unwrap();
+        let sum = t.split("\"package\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        kept.insert(e.file_name().into_string().unwrap(), Some(sum));
+    }
+    assert_eq!(kept, all, "system/crypto/vendor isn't what system/crypto/Cargo.lock names");
+    let toml = fs::read_to_string(root.join("crypto/Cargo.toml")).unwrap();
+    let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty()).collect();
+    assert!(direct.len() > 1 && direct.iter().all(|l| l.contains("version = \"=")), "each version has to be exact: {direct:?}");
+}
+/// What the licences ask for is on AXIOM's disk.
+#[test]
+fn licences_are_on_the_disk() {
+    let t = fs::read_to_string(Path::new(axiom_host::SYSTEM).join("axiom/licences/crypto.txt")).unwrap();
+    for n in locked("crypto").keys().filter(|n| *n != "crypto-0.1.0") { assert!(t.contains(n.as_str()), "{n}"); }
+    assert!(t.contains("Permission is hereby granted, free of charge") && t.contains("Apache License"));
+}

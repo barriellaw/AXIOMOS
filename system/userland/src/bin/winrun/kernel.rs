@@ -494,8 +494,8 @@ api! {
     }
     GetCurrentDirectoryW(n: u32, b: *mut u16) -> u32 { out_w(&windows_path(&absolute(".")), b, n) }
     GetCurrentDirectoryA(n: u32, b: *mut u8) -> u32 { out_a(&windows_path(&absolute(".")), b, n) }
-    SetCurrentDirectoryW(p: W) -> i32 { ok(wpath(p).and_then(std::env::set_current_dir)) }
-    SetCurrentDirectoryA(p: A) -> i32 { ok(apath(p).and_then(std::env::set_current_dir)) }
+    SetCurrentDirectoryW(p: W) -> i32 { ok(wpath(p).and_then(userland::enter)) }
+    SetCurrentDirectoryA(p: A) -> i32 { ok(apath(p).and_then(userland::enter)) }
     GetSystemDirectoryW(b: *mut u16, n: u32) -> u32 { out_w("C:\\Windows\\System32", b, n) }
     GetWindowsDirectoryW(b: *mut u16, n: u32) -> u32 { out_w("C:\\Windows", b, n) }
     GetTempPathW(n: u32, b: *mut u16) -> u32 { out_w("C:\\tmp\\", b, n) }

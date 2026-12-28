@@ -252,7 +252,7 @@ impl Pc {
             0x36 => { self.c.r[AX] = 32; self.c.r[BX] = 0x7FFF; self.c.r[CX] = 512; self.c.r[DX] = 0xFFFF; }
             0x39 => { let p = unix(&self.text(ds, dx)); if fs::create_dir(p).is_err() { self.fail(3); } }
             0x3A => { let p = unix(&self.text(ds, dx)); if fs::remove_dir(p).is_err() { self.fail(3); } }
-            0x3B => { let p = unix(&self.text(ds, dx)); if std::env::set_current_dir(p).is_err() { self.fail(3); } }
+            0x3B => { let p = unix(&self.text(ds, dx)); if userland::enter(p).is_err() { self.fail(3); } }
             0x3C | 0x3D | 0x5B => {
                 let name = self.text(ds, dx);
                 let p = match name.to_uppercase().trim_end_matches(':') { "CON" => "/dev/tty".into(), "NUL" => "/dev/null".into(), _ => unix(&name) };

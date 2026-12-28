@@ -24,6 +24,7 @@ const NONE: (&str, &str) = ("Files won't be kept", "AXIOM was started without a 
 const FULL: (&str, &str) = ("The save disk is full", "There is no room left to keep new changes. Delete files you don't need; until then, new changes will be lost when AXIOM is turned off.");
 const FAILED: (&str, &str) = ("Saving stopped working", "The save disk gave an error. Changes from now on will be lost when AXIOM is turned off.");
 const LEFT: (&str, &str) = ("A file couldn't be saved", "A file that was moved or changed can't be read from the start-up disk. When AXIOM is turned off, it will be back where it was before. Everything else is saved.");
+const LONG: (&str, &str) = ("A name is too long to be saved", "The names of a file and all the folders it is in are too long together. It will be gone when AXIOM is turned off. Everything else is saved. Give its folders shorter names to keep it.");
 const NEEDED: (&str, &str) = ("Saving stopped working", "A part of the start-up disk that is needed for saving can't be read any more. What was saved before is safe, but new changes will be lost when AXIOM is turned off.");
 const PARTLY: (&str, &str) = ("Some files weren't brought back", "The save disk couldn't be read completely. It won't be changed, so nothing more is lost, but new changes will be gone when AXIOM is turned off.");
 
@@ -32,6 +33,8 @@ pub fn unsaved(path: &str) -> bool { ["/tmp", "/var/tmp", "/run", "/proc", "/dev
 fn state(n: &Node) -> State { (n.ino, n.ver.get(), n.mode.get(), n.mtime.get()) }
 fn tree(all: &[(String, NodeRef)]) -> Tree { all.iter().map(|(p, n)| (p.clone(), state(n))).collect() }
 
+/// Has the desktop tell the person.
+fn note(what: (&'static str, &'static str)) { log!("[axiom] {}", what.0.to_lowercase()); *TELL.get() = Some(what); }
 /// Everything that is saved, folders before what is in them.
 fn walk() -> Vec<(String, NodeRef)> {
     static SKIPPED: Global<bool> = Global::new(false);
@@ -43,7 +46,7 @@ fn walk() -> Vec<(String, NodeRef)> {
             if unsaved(&p) { continue; }
             let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) => continue };
             if !allowed(kind, p.len() as u64, if kind == FOLDER { 0 } else { n.len() }) {
-                if !core::mem::replace(SKIPPED.get(), true) { log!("[axiom] a file or folder isn't saved, because its name with all its folders is too long"); }
+                if !core::mem::replace(SKIPPED.get(), true) { note(LONG); }
                 continue;
             }
             all.push((p, n));
@@ -123,7 +126,7 @@ pub fn init() {
 }
 
 impl Save {
-    fn tell(&mut self, what: (&'static str, &'static str)) { log!("[axiom] {}", what.0.to_lowercase()); *TELL.get() = Some(what); self.told = true; }
+    fn tell(&mut self, what: (&'static str, &'static str)) { note(what); self.told = true; }
     fn stop(&mut self, e: i32, what: (&'static str, &'static str)) { self.stopped = Some(e); self.tell(what); }
 
     /// What a whole new copy could still take, and could take in all, in bytes.

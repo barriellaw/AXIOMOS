@@ -49,7 +49,8 @@ unsafe fn open(name: std::io::Result<String>, mode: &str) -> usize {
 }
 thread_local! { static ERRNO: std::cell::UnsafeCell<i32> = const { std::cell::UnsafeCell::new(0) }; }
 /// The two systems number the first 34 errors alike. Of the others only these ever come from Linux here.
-pub fn set_errno(e: i32) { let e = match e { 35 => 36, 36 => 38, 37 => 39, 38 => 40, 39 => 41, 84 => 42, e => e }; ERRNO.with(|p| unsafe { *p.get() = e }) }
+/// Takes Linux's number. Windows' C library has no "not a folder" and no "is a folder" for a path: it says "not there" and "not allowed".
+pub fn set_errno(e: i32) { let e = match e { 20 => 2, 21 => 13, 35 => 36, 36 => 38, 37 => 39, 38 => 40, 39 => 41, 84 => 42, e => e }; ERRNO.with(|p| unsafe { *p.get() = e }) }
 
 /// Goes on with a name, or answers `bad` and remembers why, for C.
 pub fn given<N, T>(n: std::io::Result<N>, bad: T, f: impl FnOnce(N) -> T) -> T { match n { Ok(n) => f(n), Err(e) => { set_errno(e.raw_os_error().unwrap_or(22)); bad } } }
@@ -437,7 +438,7 @@ api! {
     rename(a: A, b: A) -> i32 { did(kernel::moved(apath(a), apath(b), false)) }
     _mkdir(p: A) -> i32 { did(apath(p).and_then(std::fs::create_dir)) }
     _getcwd(b: *mut u8, n: i32) -> usize { let s = windows_path(&absolute(".")); let b = if b.is_null() { alloc(s.len() + 1, true) as *mut u8 } else { b }; fit(&s, b, usize::MAX); b as usize }
-    _chdir(p: A) -> i32 { did(apath(p).and_then(std::env::set_current_dir)) }
+    _chdir(p: A) -> i32 { did(apath(p).and_then(userland::enter)) }
     system(c: A) -> i32 { if c.is_null() { return 1; } flush_all(); let s = match aname(c) { Ok(s) => s, Err(_) => { set_errno(84); return -1 } }; if s.trim() == "cls" { print!("\x1b[H\x1b[2J"); let _ = std::io::stdout().flush(); return 0; } if s.trim() == "pause" { print!("Press any key to continue . . . "); let _ = std::io::stdout().flush(); _getch(); println!(); return 0; } std::process::Command::new("/axiom/shell").args(["-c", &s]).status().ok().and_then(|s| s.code()).unwrap_or(-1) }
     _getch() -> i32 { flush_all(); let old = raw_console(false); let mut b = [0u8]; let n = std::io::stdin().read(&mut b); if let Some(o) = old { set_console(&o); } if matches!(n, Ok(1)) { b[0] as i32 } else { -1 } }
     _getche() -> i32 { let c = _getch(); putchar(c); c }

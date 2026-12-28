@@ -128,6 +128,8 @@ extern "system" fn start() -> ! {
         win("RemoveDirectoryW", || RemoveDirectoryW(p) != 0);
         win("RemoveDirectoryA", || RemoveDirectoryA(bad) != 0);
         win("SetCurrentDirectoryW", || SetCurrentDirectoryW(p) != 0);
+        // The way there is text, the folder isn't: from then on every whole path the program is told would lead to another one.
+        win("SetCurrentDirectoryW by a link", || SetCurrentDirectoryW(wide::<20>("C:\\tmp\\plain").as_ptr()) != 0);
         win("SetCurrentDirectoryA", || SetCurrentDirectoryA(bad) != 0);
         win("FindFirstFileW", || FindFirstFileW(p, o) != NONE);
         win("FindFirstFileA", || FindFirstFileA(bad, o) != NONE);
@@ -163,6 +165,7 @@ extern "system" fn start() -> ! {
         c("_access", || _access(bad, 0) == 0);
         c("rename", || rename(keep_a, bad) == 0);
         c("_mkdir", || _mkdir(bad) == 0);
+        c("_chdir by a link", || _chdir(c"C:\\tmp\\plain".as_ptr() as A) == 0);
         c("_chdir", || _chdir(bad) == 0);
         c("remove", || remove(bad) == 0);
         c("_unlink", || _unlink(bad) == 0);
@@ -182,6 +185,8 @@ extern "system" fn start() -> ! {
         c("long fopen", || opened(fopen(long_a.as_ptr(), w)));
         c("long remove", || remove(long_a.as_ptr()) == 0);
         c("missing remove", || remove(c"C:\\tmp\\w\\missing".as_ptr() as A) == 0);
+        c("in a file _access", || _access(c"C:\\tmp\\w\\keep\\x".as_ptr() as A, 0) == 0);
+        c("a folder remove", || remove(c"C:\\tmp\\w".as_ptr() as A) == 0);
         c("missing _findfirst64i32", || _findfirst64i32(c"C:\\tmp\\w\\missing".as_ptr() as A, o) != NONE);
         c("_mkdir there", || _mkdir(c"C:\\tmp\\w".as_ptr() as A) == 0);
         c("rename there", || rename(c"C:\\tmp\\hosts".as_ptr() as A, keep_a) == 0);

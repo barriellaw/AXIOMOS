@@ -37,6 +37,12 @@ pub fn words(kind: &str) -> Result<Vec<String>, String> {
     }
     Ok(all.into_iter().filter_map(|a| a.into_string().ok()).collect())
 }
+/// Goes into a folder for such a program. The way there may be text and the folder not: every whole path it is told from then on would lead elsewhere.
+pub fn enter(p: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    let p = std::fs::canonicalize(p)?;
+    if p.to_str().is_none() { return Err(std::io::Error::from_raw_os_error(84)); }
+    std::env::set_current_dir(p)
+}
 /// Why AXIOM can't run a file, or nothing if it can.
 pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);

@@ -104,7 +104,7 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
     let have = |n: &str| find(n).is_some();
     Some(match a[0].as_str() {
         "cd" => { let d = a.get(1).cloned().unwrap_or_else(|| value("HOME").unwrap_or("/".into())); say(env::set_current_dir(os(&d)), &d) }
-        "pwd" => { let _ = writeln!(out, "{}", env::current_dir().unwrap_or_default().display()); Ok(0) }
+        "pwd" => { let _ = out.write_all(&[env::current_dir().unwrap_or_default().as_os_str().as_bytes(), b"\n"].concat()); Ok(0) }
         "help" => { let _ = out.write_all(HELP.as_bytes()); Ok(0) }
         "exit" => std::process::exit(a.get(1).and_then(|v| v.parse().ok()).unwrap_or(0)),
         "export" | "set" => { for v in &a[1..] { if let Some((k, v)) = v.split_once('=') { unsafe { env::set_var(os(k), os(v)) } } } Ok(0) }
@@ -280,16 +280,19 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
     r
 }
 
+/// What stands in a program, or in most other data, and in no script. Run line by line, such a file leaves others behind, or empties them.
+const DATA: &str = "This is a program or other data, not a list of commands.";
+
 fn main() {
     unsafe { signal(2, ignore) };
     let args: Vec<String> = env::args_os().map(|a| file(&a)).collect();
     let mut last = 0;
     if args.len() > 2 && args[1] == "-c" { run_line(&args[2], &mut last); std::process::exit(last); }
     if let Some(f) = args.get(1) {
-        match fs::read(os(f)) { Ok(s) => for l in name::kept(&s).lines() { run_line(l, &mut last); }, Err(e) => { eprintln!("{}: {}", name::shown(f), plain(&e)); last = 1; } }
+        match fs::read(os(f)) { Ok(s) if s.contains(&0) => { eprintln!("{}: {DATA} Nothing in it was run.", name::shown(f)); last = 126; } Ok(s) => for l in name::kept(&s).lines() { run_line(l, &mut last); }, Err(e) => { eprintln!("{}: {}", name::shown(f), plain(&e)); last = 1; } }
         std::process::exit(last);
     }
-    if console_mode().is_none() { for l in io::stdin().lock().split(b'\n').map_while(Result::ok) { run_line(name::kept(&l).trim_end_matches('\r'), &mut last); } std::process::exit(last); }
+    if console_mode().is_none() { for l in io::stdin().lock().split(b'\n').map_while(Result::ok) { if l.contains(&0) { eprintln!("{DATA} It stops here."); last = 126; break; } run_line(name::kept(&l).trim_end_matches('\r'), &mut last); } std::process::exit(last); }
     println!("\x1b[1mAXIOM\x1b[0m terminal. Type \x1b[36mhelp\x1b[0m for commands, or a program's name to run it.");
     let mut history: Vec<String> = Vec::new();
     loop {

@@ -1917,8 +1917,9 @@ fn odd_names_survive_a_restart() {
     fs::write(&data, &b).unwrap();
     let t = inside_with("odd3", &format!("{look}cat /home/é\nrm /home/é\ncat /home/{long} /home/{other}\nmv /home/{long} /home/short\necho moved $?\nrm /home/{other}\necho gone $?\necho x > /home/{long}\nmv /home/short /home/{long}\necho no $?\nsync\n"), &[], Some(&data));
     has(&t, &["one\ntwo\ndeep\nlisted\n", "one form\nold\nolder\nmoved 0\ngone 0\n", "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", "no 1\n"]);
-    let t = inside_with("odd4", &format!("{look}cat /home/short\nbusybox ls -1 /home\n"), &[], Some(&data));
-    has(&t, &["one\ntwo\ndeep\nlisted\n", "old\n", "short\n"]);
+    let t = inside_with("odd4", &format!("{look}cat /home/short\nbusybox ls -1 /home\nbusybox sh -c 'cd /home; o=$(printf \"\\377%.0s\" $(seq 240)); for i in 1 2 3 4 5; do mkdir $o; cd $o || exit; done; echo x > deep; sync; echo made $?'\n"), &[], Some(&data));
+    // On the disk a wrong byte takes four. The person has to hear that this one goes.
+    has(&t, &["one\ntwo\ndeep\nlisted\n", "old\n", "short\n", "made 0\n", "[axiom] a name is too long to be saved\n"]);
     assert!(!t.contains("nnn") && !t.contains("mmm"), "{t}");
     let _ = fs::remove_file(data);
 }
@@ -1927,22 +1928,31 @@ fn odd_names_survive_a_restart() {
 #[test]
 fn programs_with_odd_names_start() {
     if !ready() || !tools() { return; }
-    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; cp /programs/hello-linux $o-linux; ./$o-linux $o; echo linux gave $?; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none; mkdir in$o; for p in windows.exe dos.com; do cp /programs/hello-$p $o-$p; cp /programs/hello-$p in$o/$p; echo Ada | ./$o-$p; echo own $?; echo Ada | /programs/hello-$p $o; echo word $?; echo Ada | in$o/$p; echo folder $?; ln -s in$o/$p plain-$p; echo Ada | ./plain-$p; echo link $?; cd in$o; echo Ada | /programs/hello-$p; echo here $?; cd ..; done'\necho end\n", &[]);
-    has(&t, &["Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\n", "\nend\n"]);
+    let t = inside("oddrun", "busybox sh -c 'o=$(printf \"\\377\"); cd /tmp; cp /programs/hello-linux $o-linux; ./$o-linux $o; echo linux gave $?; printf \"#!/bin/sh\\necho script ran\\n\" > $o.sh; chmod 755 $o.sh; ./$o.sh; axiom -c \"echo said $o > out$o\"; cat out$o | od -An -tx1; axiom $o-none; mkdir in$o; for p in windows.exe dos.com; do cp /programs/hello-$p $o-$p; cp /programs/hello-$p in$o/$p; echo Ada | ./$o-$p; echo own $?; echo Ada | /programs/hello-$p $o; echo word $?; echo Ada | in$o/$p; echo folder $?; ln -s in$o/$p plain-$p; echo Ada | ./plain-$p; echo link $?; cd in$o; echo Ada | /programs/hello-$p; echo here $?; cd ..; done; ln -s in$o plain; printf \"\\264\\073\\272\\020\\001\\315\\041\\270\\000\\114\\163\\002\\260\\007\\315\\041plain\\000\" > enter.com; ./enter.com; echo enter $?; rm plain; mkdir plain; ./enter.com; echo enter $?'\necho end\n", &[]);
+    has(&t, &["Hello from a Linux program", "linux gave", "script ran\n", "73 61 69 64 20 ff 0a\n", "\u{FFFD}-none: there is no such file or folder\n", "enter 7\nenter 0\nend\n"]);
     for (kind, name, here) in [("Windows", "\u{FFFD}-windows.exe", "/tmp/in\u{FFFD}/windows.exe"), ("DOS", "\u{FFFD}-dos.com", "/tmp/in\u{FFFD}/dos.com")] {
         let no = |what: &str, step: &str| format!("{what}: part of this isn't text, so a {kind} program could take it for another file. Give it another name first.\n{step} 126\n");
         has(&t, &[&(no(&format!("/tmp/{name}"), "own") + &no("\u{FFFD}", "word") + &no(here, "folder") + &no(here, "link") + &no("/tmp/in\u{FFFD}", "here"))]);
     }
     assert!(!t.contains("Hello from a Windows") && !t.contains("Hello from a DOS") && !t.contains("panicked"), "{t}");
 }
+/// `axiom FILE` with a program in place of a script. Run line by line, it would leave files behind, or empty some: there is a `>` in most.
+#[test]
+fn the_shell_runs_no_programs_as_scripts() {
+    if !ready() { return; }
+    let t = with_files("noscript", "axiom /tmp/data\necho gave $?\naxiom < /tmp/data\necho gave $?\naxiom /programs/hello-linux\necho gave $?\naxiom /tmp/old\necho gave $?\nls /tmp\n", &[("/tmp/data", b"echo first\n\0 > /tmp/made\necho x > /tmp/made\n"), ("/tmp/old", b"# caf\xE9\r\necho fine\r\n")], None);
+    let no = "This is a program or other data, not a list of commands.";
+    has(&t, &[&format!("/tmp/data: {no} Nothing in it was run.\ngave 126\nfirst\n{no} It stops here.\ngave 126\n/programs/hello-linux: {no} Nothing in it was run.\ngave 126\nfine\ngave 0\n")]);
+    assert!(!t.contains("made"), "{t}");
+}
 /// What a word stands for isn't always text either. If it counted as nothing, `rm -r $PLACE/old` would delete another folder.
 #[test]
 fn the_shell_keeps_odd_values() {
     if !ready() || !tools() { return; }
     let make = b"mkdir -p /old /tmp/v/p\xFF/old /tmp/v/p\xFF/bin\necho '#!/bin/sh\necho found it' > /tmp/v/p\xFF/bin/tool\nchmod 755 /tmp/v/p\xFF/bin/tool\n";
-    let odd = b"export PLACE=/tmp/v/p\xFF\nrm -r $PLACE/old\nls -d /old\nls $PLACE\nexport HOME=$PLACE\ncd\nls\ncd /\ncd ~\nls\nexport PATH=$PLACE/bin:/bin\ntool\necho over\n";
-    let t = with_files("oddvalue", "busybox sh /tmp/make\naxiom /tmp/odd\n", &[("/tmp/make", make), ("/tmp/odd", odd)], None);
-    has(&t, &["/old\nbin\nbin\nbin\nfound it\nover\n"]);
+    let odd = b"export PLACE=/tmp/v/p\xFF\nrm -r $PLACE/old\nls -d /old\nls $PLACE\nexport HOME=$PLACE\ncd\npwd > /tmp/pwd\nls\ncd /\ncd ~\nls\nexport PATH=$PLACE/bin:/bin\ntool\necho over\n";
+    let t = with_files("oddvalue", "busybox sh /tmp/make\naxiom /tmp/odd\nbusybox od -An -tx1 /tmp/pwd\n", &[("/tmp/make", make), ("/tmp/odd", odd)], None);
+    has(&t, &["/old\nbin\nbin\nbin\nfound it\nover\n", " 2f 74 6d 70 2f 76 2f 70 ff 0a\n"]);
 }
 /// A zip file from a computer with another way to write letters. BusyBox stops at the first name that it can't make.
 #[test]
@@ -2472,15 +2482,15 @@ fn registers_survive() {
 #[test]
 fn windows_names_that_are_not_text_are_refused() {
     if !ready() || !tools() { return; }
-    let t = inside("win-names", "mkdir /tmp/w\necho kept > /tmp/w/keep\necho x > /tmp/hosts\nbusybox cp /bin/busybox /tmp/true\nbusybox sh -c 'o=$(printf \"p\\\\377\"); PLACE=$o HOME=/$o PATH=/programs:/$o:/tmp /programs/names.exe'\necho code $?\necho left\nbusybox ls -A /tmp/w\ncat /tmp/w/keep\necho end\n", &[("/programs/names.exe", &Path::new(axiom_host::SOCKETS).with_file_name("names.exe"))]);
+    let t = inside("win-names", "mkdir /tmp/w\necho kept > /tmp/w/keep\necho x > /tmp/hosts\nbusybox cp /bin/busybox /tmp/true\nbusybox sh -c 'o=$(printf \"p\\\\377\"); mkdir /tmp/$o; ln -s $o /tmp/plain; PLACE=$o HOME=/$o PATH=/programs:/$o:/tmp /programs/names.exe'\necho code $?\necho left\nbusybox ls -A /tmp/w\ncat /tmp/w/keep\necho end\n", &[("/programs/names.exe", &Path::new(axiom_host::SOCKETS).with_file_name("names.exe"))]);
     let said: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("full and create one")).take_while(|l| !l.starts_with("code ")).collect();
     let of = |from: &str, to: &str| { let at = |n: &str| said.iter().position(|l| l.starts_with(n)).unwrap_or_else(|| panic!("{n}\n{t}")); said[at(from)..at(to)].to_vec() };
     let (win, c) = (of("full and create one", "fopen:"), of("fopen:", "long CreateFileW"));
-    assert!(win.len() == 40 && c.len() == 18, "{t}");
+    assert!(win.len() == 41 && c.len() == 19, "{t}");
     has(&t, &["PLACE p<fffd>\nHOME /p<fffd>\nUSERPROFILE C:\\p<fffd>\nPATH C:\\programs;C:\\tmp\n", "found by PATH: yes\n"]);
     let wrong: Vec<&&str> = win.iter().filter(|l| !l.ends_with(": no, 123")).chain(c.iter().filter(|l| !l.ends_with(": no 42"))).collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(of("long CreateFileW", "good CreateFileW"), ["long CreateFileW: no, 206", "long DeleteFileW: no, 206", "long MoveFileW: no, 206", "long fopen: no 38", "long remove: no 38", "missing remove: no 2", "missing _findfirst64i32: no 2", "_mkdir there: no 17", "rename there: no 17"]);
+    assert_eq!(of("long CreateFileW", "good CreateFileW"), ["long CreateFileW: no, 206", "long DeleteFileW: no, 206", "long MoveFileW: no, 206", "long fopen: no 38", "long remove: no 38", "missing remove: no 2", "in a file _access: no 2", "a folder remove: no 13", "missing _findfirst64i32: no 2", "_mkdir there: no 17", "rename there: no 17"]);
     has(&t, &["good CreateFileW: yes\ngood GetFullPathNameW: yes\ngood fopen: yes 0\ngood remove: yes 0\ncode 0\nleft\nkeep\nkept\nend\n"]);
 }
 /// A Windows program that hears "yes" believes that its key was made.

@@ -226,13 +226,15 @@ The libraries' licences (MIT, Apache 2.0, BSD, Unicode) ask for their text besid
 
 `fetch ADDRESS [FILE]` gets one file; `-` as the file prints it. Without a name it takes the one in the address. 47, 53 and 56 build on it.
 
-- Only `https`, HTTP/1.1. At most 5 redirects, each to `https`. 15 seconds to connect; 60 seconds without a byte end it.
+- Only `https`, HTTP/1.1. An answer that can be read in two ways (two sizes, a size and pieces) is refused. At most 5 redirects, each to `https`. 15 seconds to connect; 60 seconds without a byte end it.
 - What arrives goes to `<FILE>.part`, which gets its name when everything is there and otherwise goes away. Nothing that exists is overwritten, neither file nor `.part`. An
   answer without a size counts as whole only if the server ended the connection properly. One without an end stops when there is no more room.
-- It ends with 0, with 1 when it didn't work, with 2 when it was typed wrong. No message holds anything a server sent.
+- It ends with 0, with 1 when it didn't work, with 2 when it was typed wrong. No message holds anything a server sent, except the name it
+  sends us on to, which can only have letters, digits, `-`, `_` and `.`.
 - Texts: `There is no address for <name>, or no network.` / `<name> doesn't answer.` / `<name> doesn't speak a secure connection that AXIOM accepts.` /
   `<name> answered <status> instead of the file. Nothing was kept.` / `The connection to <name> ended before everything was there. Nothing was kept.` / `<file> is already there. Nothing was fetched.` /
-  `<file>.part is there from an earlier try. Delete it first.` / `fetch only takes addresses that begin with https://. At others nobody can say who answers.`
+  `<file>.part is there from an earlier try. Delete it first.` /
+  `What <name> answered makes no sense. Nothing was kept.` / `There is no more room. Nothing was kept.` / `fetch only takes addresses that begin with https://. At others nobody can say who answers.`
 
 ### `/axiom/keys`
 

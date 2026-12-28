@@ -46,11 +46,13 @@ pub fn inside_with(name: &str, script: &str, extra: &[(&str, &Path)], data: Opti
 }
 /// The same, but a script that never ends gives back what there was, and false.
 pub fn attempt(name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) { attempt_on(axiom_host::Net::Closed, name, script, extra, data, time) }
-pub fn attempt_on(net: axiom_host::Net, name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) {
+pub fn attempt_on(net: axiom_host::Net, name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration) -> (String, bool) { attempt_with(net, name, script, extra, data, time, &[]) }
+/// The same, with more to say to QEMU.
+pub fn attempt_with(net: axiom_host::Net, name: &str, script: &str, extra: &[(&str, &Path)], data: Option<&Path>, time: Duration, more: &[&str]) -> (String, bool) {
     let (disk, sc, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
     axiom_host::make_disk(&disk, extra).unwrap();
     fs::write(&sc, script).unwrap();
-    let mut c = axiom_host::scripted_on(net, &disk, &sc, data).unwrap().arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let mut c = axiom_host::scripted_on(net, &disk, &sc, data).unwrap().args(more).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     let done = ended(&mut c, time);
     let text = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }

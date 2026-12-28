@@ -116,6 +116,92 @@ fn the_network_reaches_this_computer() {
     assert!(done, "{t}");
     has(&t, &wanted.iter().map(|w| &w[..]).collect::<Vec<_>>());
 }
+/// A web server's certificate for `right.test`, and answers for it to give: whole ones, broken ones, and ones that lead elsewhere.
+fn site(at: &str) -> (tls::Folder, String) {
+    let d = tls::Folder::new(at);
+    d.make("root", tls::P256, None, tls::MAY_SIGN);
+    d.make("leaf", tls::P256, Some("root"), &tls::server("right.test"));
+    let mut x = 88172645463325252u64;
+    let big: Vec<u8> = (0..625_000).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
+    let put = |name: &str, head: &str, body: &[u8]| fs::write(d.at(name), [head.as_bytes(), b"\r\n\r\n", body].concat()).unwrap();
+    put("big", "HTTP/1.1 200 OK\r\nContent-Length: 5000000", &big);
+    put("open", "HTTP/1.0 200 OK", b"until the end\n");
+    put("pieces", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked", b"5\r\nin pi\r\n5\r\neces\n\r\n0\r\n\r\n");
+    put("short", "HTTP/1.1 200 OK\r\nContent-Length: 500", b"not all of it\n");
+    put("gone", "HTTP/1.1 404 Gone away", b"there is nothing here\n");
+    put("on", "HTTP/1.1 302 Found\r\nLocation: ../open", b"");
+    put("away", "HTTP/1.1 302 Found\r\nLocation: http://right.test/open", b"");
+    put("round", "HTTP/1.1 302 Found\r\nLocation: /round", b"");
+    put("odd", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6", b"which?");
+    fs::write(d.at("answer"), b"for knows\n").unwrap();
+    let mut sum = Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    sum.stdin.take().unwrap().write_all(&big).unwrap();
+    (d, String::from_utf8(sum.wait_with_output().unwrap().stdout).unwrap()[..64].into())
+}
+const NAMED: &str = "echo 10.0.2.2 right.test other.test >> /etc/hosts\n";
+/// `fetch`, from a program's first step to a file on the disk: it takes a file only from whom it can be sure of, only whole, and never over another.
+#[test]
+fn fetch_knows_who_answers() {
+    if !ready() || !online() || !tls::openssl() { return; }
+    if !tool("busybox") { return skip("BusyBox isn't on this computer"); }
+    let (d, sum) = site("site");
+    let (server, silent) = (d.serve("leaf", &[]), TcpListener::bind("127.0.0.1:0").unwrap());
+    let (port, quiet, now) = (server.port, silent.local_addr().unwrap().port(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
+    // What a web server without secure connections says to one who begins one.
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let plain = http.local_addr().unwrap().port();
+    thread::spawn(move || for s in http.incoming() { let mut s = s.unwrap(); let _ = s.read(&mut [0; 4096]); let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"); });
+    let at = format!("https://right.test:{port}");
+    let root = d.at("root.pem");
+    let knows = |to: u16| Command::new(axiom_host::KNOWS).args(["web", &format!("127.0.0.1:{to}"), "right.test"]).arg(&root).args([&now.to_string(), "2"]).output().unwrap();
+    let here = String::from_utf8(knows(port).stdout).unwrap();
+    assert!(here.starts_with("sure 10 "), "{here}");
+    let mut script = format!("{NAMED}mkdir /tmp/got\ncd /tmp/got\n");
+    let mut wanted = vec![];
+    let mut step = |line: &str, says: &str, code: i32| { script += &format!("echo @{}\n{line}\necho code $?\n", wanted.len()); wanted.push(format!("@{}\n{says}code {code}\n", wanted.len())); };
+    let unsure = "AXIOM can't be sure that this is really";
+    step(&format!("fetch {at}/open"), &format!("{unsure} right.test. The connection was not made.\nNobody AXIOM trusts vouches for it.\n"), 1);
+    step("busybox cp /root.pem /axiom/roots.pem", "", 0);
+    step(&format!("fetch {at}/big"), "Saved as big (5000000 bytes).\n", 0);
+    step("busybox sha256sum big", &format!("{sum}  big\n"), 0);
+    step(&format!("fetch {at}/open"), "Saved as open (14 bytes).\n", 0);
+    step(&format!("fetch {at}/pieces -"), "in pieces\n", 0);
+    step(&format!("fetch {at}/on onward"), "Saved as onward (14 bytes).\n", 0);
+    step(&format!("fetch https://other.test:{port}/open x"), &format!("{unsure} other.test. The connection was not made.\nWhat it showed belongs to another name.\n"), 1);
+    step(&format!("fetch {at}/gone x"), "right.test answered 404 instead of the file. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/away x"), "right.test answered 302 instead of the file. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/round x"), "right.test answered 302 instead of the file. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/short x"), "The connection to right.test ended before everything was there. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/odd x"), "What right.test answered makes no sense. Nothing was kept.\n", 1);
+    step(&format!("fetch https://right.test:{plain}/ x"), "right.test doesn't speak a secure connection that AXIOM accepts.\n", 1);
+    step("fetch https://right.test:1/ x", "right.test doesn't answer.\n", 1);
+    step("fetch https://nobody.test/ x", "There is no address for nobody.test, or no network.\n", 1);
+    // Nothing of all that is left.
+    step("busybox ls -1", "big\nonward\nopen\n", 0);
+    step(&format!("echo mine > mine\nfetch {at}/open mine"), "mine is already there. Nothing was fetched.\n", 1);
+    step(&format!("echo half > half.part\nfetch {at}/open half"), "half.part is there from an earlier try. Delete it first.\n", 1);
+    step("cat mine half.part", "mine\nhalf\n", 0);
+    step(&format!("fetch {at}/big - > /dev/full"), "There is no more room. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/open nowhere/x"), "nowhere/x can't be written: there is no such folder.\n", 1);
+    step(&format!("fetch http://right.test:{port}/open x"), "fetch only takes addresses that begin with https://. At others nobody can say who answers.\n", 2);
+    step(&format!("fetch {at}/"), "That address doesn't end in a name for the file. Type one after it, or - to only look at it.\n", 2);
+    step(&format!("/programs/knows web 10.0.2.2:{port} right.test /root.pem {now} 2"), &here, 0);
+    step(&format!("/programs/knows web 10.0.2.2:{quiet} right.test /root.pem {now} 2"), "silent\n", 1);
+    let (t, done) = attempt_on(Net::Open, "fetch", &script, &[("/root.pem", &root), ("/programs/knows", Path::new(axiom_host::KNOWS))], None, limit());
+    assert!(done, "{t}");
+    has(&t, &wanted.iter().map(|w| &w[..]).collect::<Vec<_>>());
+    drop(silent);
+}
+/// A computer whose battery is empty shows a wrong date. Then nobody can be sure of anyone, and the message has to say where to look.
+#[test]
+fn fetch_goes_by_the_clock() {
+    if !ready() || !online() || !tls::openssl() { return; }
+    let (d, _) = site("clock");
+    let s = d.serve("leaf", &[]);
+    let (t, done) = attempt_with(Net::Open, "clock", &format!("{NAMED}fetch https://right.test:{}/open -\necho code $?\n", s.port), &[("/axiom/roots.pem", &d.at("root.pem"))], None, limit(), &["-rtc", "base=2040-01-01T12:00:00"]);
+    assert!(done, "{t}");
+    has(&t, &["AXIOM can't be sure that this is really right.test. The connection was not made.\nWhat it showed isn't valid on 1 January 2040, today by this computer's clock. If that date is wrong, this may be too.\ncode 1\n"]);
+}
 fn tool(name: &str) -> bool { std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).exists())) }
 
 /// Names are found the way Linux programs find them, from a name server inside AXIOM. Every other test runs like

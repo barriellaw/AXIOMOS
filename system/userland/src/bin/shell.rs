@@ -80,6 +80,7 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mcat\x1b[0m, \x1b[36mcp\x1b[0m, \x1b[36mmv\x1b[0m, \x1b[36mrm\x1b[0m     read, copy, move and delete files
   \x1b[36mmkdir\x1b[0m, \x1b[36mecho\x1b[0m         make a folder, print text
   \x1b[36mps\x1b[0m, \x1b[36mkill\x1b[0m            see and end running programs
+  \x1b[36mfetch\x1b[0m               get a file from a website: fetch https://example.com/file
   \x1b[36mclear\x1b[0m, \x1b[36mexit\x1b[0m         tidy the screen, close the terminal
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
   Join programs with |, save output with > file. Up arrow repeats earlier commands.

@@ -463,10 +463,11 @@ pub fn new_pty(flags: u32) -> Result<OpenRef, i32> {
     all.insert(n, Rc::downgrade(&t));
     Ok(Open::new(What::Master(t), "/dev/ptmx".into(), 0, flags & !0o1700))
 }
-/// Opens the terminal end.
+/// Opens the terminal end. Unless the program says no (`0o400`) or only writes, it becomes its own if it can.
 pub fn open_pty(n: u32, flags: u32) -> Result<OpenRef, i32> {
     let t = PTYS.get().get(&n).and_then(|t| t.upgrade()).ok_or(5)?;
     if t.closed.get() || t.pty().is_none_or(|p| p.locked.get()) { return Err(5); }
+    if flags & 0o400 == 0 && flags & 3 != 1 { task::take_terminal(&task::cur().proc, &t); }
     Ok(Open::new(What::Tty(t), format!("/dev/pts/{n}"), 0, flags & !0o1700))
 }
 /// The controlling end is gone. This may run while a program ends: there is no current task to ask, and tables of files may be in use.
@@ -474,6 +475,7 @@ fn end_pty(t: &Rc<Tty>) {
     let Some(p) = t.pty() else { return };
     if let Some(d) = PTS.get() { d.take(&format!("{}", p.number)); }
     t.close();
+    task::hang_up(t);
 }
 pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null".into(), 0, 2) }
 pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
@@ -603,7 +605,8 @@ impl Open {
                 for o in out.as_chunks_mut::<128>().0 {
                     let Some(sig) = task::cur().take(s.get()) else { break };
                     o.fill(0);
-                    o[..4].copy_from_slice(&sig.to_le_bytes());
+                    let (pid, how, status) = if sig == 17 { task::cur().proc.ended.take() } else { (0, 0, 0) };
+                    for (at, v) in [(0, sig as i32), (8, how), (12, pid), (40, status)] { o[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
                     n += 128;
                 }
                 n

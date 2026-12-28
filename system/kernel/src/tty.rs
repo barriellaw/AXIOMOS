@@ -18,14 +18,14 @@ const LINE_MAX: usize = 4096;
 pub struct Pty {
     queue: RefCell<VecDeque<u8>>,
     /// Its name in `/dev/pts`, which goes with the controlling end.
-    pub node: NodeRef, pub number: u32, pub locked: Cell<bool>,
+    pub node: NodeRef, pub number: u32, pub locked: Cell<bool>, /** What the size says besides rows and columns. */ pub pixels: Cell<(u16, u16)>,
     /// How many terminal ends are open, and whether the last one was closed since one was opened.
     pub ends: Cell<u32>, pub hung: Cell<bool>,
     /// These go up with everything that may let the controlling end read, the terminal end write and the controlling end write; see `Open::arrivals`.
     pub wrote: Cell<u64>, pub room: Cell<u64>, pub taken: Cell<u64>,
 }
 impl Pty {
-    pub fn new(node: NodeRef, number: u32) -> Pty { Pty { queue: RefCell::default(), node, number, locked: Cell::new(true), ends: Cell::new(0), hung: Cell::new(false), wrote: Cell::new(0), room: Cell::new(0), taken: Cell::new(0) } }
+    pub fn new(node: NodeRef, number: u32) -> Pty { Pty { queue: RefCell::default(), node, number, locked: Cell::new(true), pixels: Cell::new((0, 0)), ends: Cell::new(0), hung: Cell::new(false), wrote: Cell::new(0), room: Cell::new(0), taken: Cell::new(0) } }
     /// What has no room is dropped. Whoever can wait asks `room` first.
     fn print(&self, b: &[u8]) { let n = b.len().min(self.room()); self.queue.borrow_mut().extend(&b[..n]); up(&self.wrote); }
     pub fn room(&self) -> usize { PTY_MAX.saturating_sub(self.queue.borrow().len()) }

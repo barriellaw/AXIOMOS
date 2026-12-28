@@ -214,7 +214,7 @@ fn owning() {
             println!("  {}: {}", tell(s, SET_GROUP, call!(39) as u32), { keys(m, "\x03"); signals() });
         }));
         println!("the first group heard nothing: {:?}", signals());
-        println!("groups that can't be in front: {} {} {}", tell(s, SET_GROUP, 1), tell(s, SET_GROUP, 0x7FFF_FFF0), tell(s, SET_GROUP, -5i32 as u32));
+        println!("groups that can't be in front: {} {} {}", { let parent = call!(110); tell(s, SET_GROUP, call!(121, parent) as u32) }, tell(s, SET_GROUP, 0x7FFF_FFF0), tell(s, SET_GROUP, -5i32 as u32));
         println!("back {}: give up {}, {}, {}", tell(s, SET_GROUP, me as u32), call!(16, s, GIVE_UP, 0), signals(), mine());
         println!("asking then: {} {}, twice {}", ask(s, GROUP).0, tell(s, SET_GROUP, me as u32), call!(16, s, GIVE_UP, 0));
         println!("open takes it: {}, {}", open(&p.1, RW) > 0, mine());

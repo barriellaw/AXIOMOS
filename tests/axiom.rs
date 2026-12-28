@@ -72,6 +72,8 @@ fn terminals(name: &str, parts: &str, known: &str) {
 }
 #[test]
 fn one_program_is_the_terminal_of_another() { terminals("terms", "opening talking closing waiting filling", "the first end waited from before it was open: \"x\" error 5\n"); }
+#[test]
+fn whose_terminal_it_is() { terminals("terms-whose", "sizes owning leaving ended", "in front, when the leader has ended: \"1+18\"\n"); }
 
 /// Unmodified programs from this computer have to print exactly what they print here.
 #[test]
@@ -96,6 +98,13 @@ fn everyday_linux_programs_agree_with_this_computer() {
         script += "busybox sh -c 'echo ready lines: $(dmesg | grep -c \"kernel ready\")'\n";
         wanted.push(b"ready lines: 1\n".to_vec());
     } else { skip("BusyBox isn't on this computer"); }
+    // It starts a shell in a terminal of its own, and ends when a signal, read as a file, says that the shell has.
+    if Path::new("/usr/bin/script").exists() {
+        script += "/programs/script -qec 'echo inside; exit 3' /dev/null\necho script gave $?\n";
+        extra.push(("/programs/script", Path::new("/usr/bin/script")));
+        wanted.push(b"inside\n".to_vec());
+        wanted.push(b"script gave 3\n".to_vec());
+    } else { skip("script"); }
     let t = inside("agree", &script, &extra);
     for w in wanted { let w = String::from_utf8(w).unwrap(); assert!(!w.is_empty()); has(&t, &[&w]); }
 }
@@ -441,8 +450,12 @@ fn attack() {
     if p == 0 {
         let pipe = { let mut p = [0i32; 2]; call!(293, p.as_mut_ptr(), 0); p[0] };
         let mut wrong = call!(112) != call!(39) || terminal() >= 0 || call!(16, pipe, 0x540E, 0) >= 0 || call!(16, KERNEL, 0x540E, 0) >= 0 || terminal() >= 0;
-        // Now it takes the one it still has open, and can open it by name again.
-        wrong |= call!(16, own, 0x540E, 0) != 0 || terminal() < 0 || call!(16, own, 0x540E, 0) != 0;
+        // The one it still has open belongs to the session that it left. One that is nobody's it can take, and open by name.
+        wrong |= call!(16, own, 0x540E, 0) >= 0 || call!(16, own, 0x540E, 1) >= 0 || terminal() >= 0;
+        let (m, zero) = (call!(2, c"/dev/ptmx".as_ptr(), 0o402), 0u32);
+        wrong |= call!(16, m, 0x40045431, &raw const zero) != 0;
+        let s = call!(16, m, 0x5441, 0o402);
+        wrong |= terminal() >= 0 || call!(16, s, 0x540E, 0) != 0 || terminal() < 0 || call!(16, s, 0x540E, 0) != 0;
         call!(231, wrong);
     }
     call!(61, p, &raw mut status, 0, 0);
@@ -463,10 +476,13 @@ fn attack() {
     let (m, s, n) = pair();
     call!(1, m, c"some\n".as_ptr(), 5);
     for at in [KERNEL, NOWHERE, 8] {
-        for req in [0x80045430u32, 0x40045431, 0x541B, 0x5401, 0x5402, 0x5404, 0x5413] { assert_eq!(failed(call!(16, m, req, at)), -14, "{req:#x} {at:#x}"); }
-        for req in [0x541B, 0x5401, 0x5402, 0x5404, 0x5413] { assert_eq!(failed(call!(16, s, req, at)), -14, "{req:#x} {at:#x}"); }
+        for req in [0x80045430u32, 0x40045431, 0x541B, 0x5401, 0x5402, 0x5404, 0x5413, 0x5414, 0x540F] { assert_eq!(failed(call!(16, m, req, at)), -14, "{req:#x} {at:#x}"); }
+        for req in [0x541B, 0x5401, 0x5402, 0x5404, 0x5413, 0x5414] { assert_eq!(failed(call!(16, s, req, at)), -14, "{req:#x} {at:#x}"); }
         for fd in [m, s] { assert_eq!((failed(call!(0, fd, at, 100)), failed(call!(1, fd, at, 100))), (-14, -14), "{at:#x}"); }
     }
+    let null = call!(2, c"/dev/null".as_ptr(), 2);
+    for req in [0x5414u32, 0x5413, 0x5441, 0x80045430, 0x40045431, 0x540E, 0x5422] { assert_eq!(failed(call!(16, null, req, [0u16; 4].as_mut_ptr())), -25, "{req:#x}"); }
+    call!(3, null);
     // More than there is room for, in every way: printed, typed in one line, in many, and letter by letter, each with the echo of it.
     let free = || fs::read_to_string("/proc/meminfo").unwrap().lines().find(|l| l.starts_with("MemFree")).unwrap().split_whitespace().nth(1).unwrap().parse::<i64>().unwrap();
     let before = free();
@@ -512,6 +528,16 @@ fn attack() {
     let (m, s2, n3) = pair();
     assert!(n3 != n2);
     for fd in [m, s, s2] { assert_eq!(call!(3, fd), 0); }
+    // A program that has ended and that nobody has asked about yet holds no number either.
+    let (m, s, n4) = pair();
+    let p = call!(57);
+    if p == 0 { call!(112); call!(60, call!(16, s, 0x540E, 0)); }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!((call!(3, m), call!(3, s)), (0, 0));
+    let (m, s, n5) = pair();
+    assert_eq!((n4, call!(3, m), call!(3, s)), (n5, 0, 0));
+    let mut status = 0i32;
+    assert_eq!((call!(61, p, &raw mut status, 0, 0), status), (p, 0));
     // As many as there may be, and all of them again. The last copy of some lies in a socket that nobody reads.
     for round in 0..3 {
         let mut all = vec![];

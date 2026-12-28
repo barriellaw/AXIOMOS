@@ -400,27 +400,36 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
             _ => {}
         }
     }
+    let p = &cur().proc;
+    let own = p.has(t);
     match req {
         0x5401 => { put(a, t.flags.get())?; user_mut(a + 16, 1)?[0] = 0; user_mut(a + 17, 19)?.copy_from_slice(&t.cc.get()); }
         0x5402..=0x5404 => { t.set_modes(get(a)?, get(a + 17)?); if req == 0x5404 { t.flush(); } }
         0x5441 => return Err(5),
-        0x5413 => { let (r, c) = t.size.get(); put(a, [r, c, c * 9, r * 18])?; }
-        0x5414 => {}
-        0x540F => put(a, t.pgrp.get())?,
-        0x5410 => t.pgrp.set(get(a)?),
-        0x5429 => put(a, cur().proc.sid.get())?,
-        0x541B => put(a, t.pending() as u32)?,
-        // Whoever leads a session and has no terminal gets this one.
-        0x540E => {
-            let p = cur().proc.clone();
-            let (leads, has) = (p.sid.get() == p.pid, p.tty.borrow().clone());
-            match has {
-                Some(h) if leads && Rc::ptr_eq(&h, t) => {}
-                None if leads => { *p.tty.borrow_mut() = Some(t.clone()); t.pgrp.set(p.pgid.get()); }
-                _ => return Err(1),
-            }
+        0x5413 => { let (r, c) = t.size.get(); let (x, y) = t.pty().map_or((c * 9, r * 18), |p| p.pixels.get()); put(a, [r, c, x, y])?; }
+        // The size of a window is the person's.
+        0x5414 => if let Some(q) = t.pty() {
+            let [r, c, x, y]: [u16; 4] = get(a)?;
+            if (t.size.replace((r, c)), q.pixels.replace((x, y))) != ((r, c), (x, y)) { task::signal_group(t.pgrp.get(), 28); }
+        },
+        0x540F if controls.is_some() || own => put(a, t.pgrp.get())?,
+        0x5429 if controls.is_some() || own => put(a, task::holder(t).ok_or(25)?.pid)?,
+        0x5410 if own => {
+            let g: i32 = get(a)?;
+            if g < 0 { return Err(22); }
+            let mut there = task::procs().into_iter().filter(|q| q.pgid.get() == g).peekable();
+            if there.peek().is_none() { return Err(3); }
+            if !there.any(|q| q.sid.get() == p.sid.get()) { return Err(1); }
+            t.pgrp.set(g);
         }
-        0x5422 | 0x540B | 0x5409 | 0x540A => {}
+        0x541B => put(a, t.pending() as u32)?,
+        // Whoever leads a session and has no terminal gets this one, if it is nobody's.
+        0x540E => if !(own && p.sid.get() == p.pid || task::take_terminal(p, t)) { return Err(1); },
+        0x5422 if own => if p.sid.get() != p.pid { drop(p.tty.take()); } else {
+            if t.pty().is_some() { for s in [1, 18] { task::signal_group(t.pgrp.get(), s); } }
+            task::lose_terminal(p.pid, t);
+        },
+        0x540B | 0x5409 | 0x540A => {}
         _ => return Err(25),
     }
     Ok(0)

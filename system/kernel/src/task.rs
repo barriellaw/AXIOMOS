@@ -26,6 +26,10 @@ pub struct Proc {
     pub service: Cell<bool>,
     /// Why it ended, in plain words, when it didn't end by itself.
     pub story: RefCell<String>,
+    /// What the signal 17 that waits is about: the program that ended, 1 when it did so by itself or 2 by a signal, and its status or that signal.
+    pub ended: Cell<(i32, i32, i32)>,
+    /// The group that was in front of its terminal when that was closed. It hears of it when this program, the leader of the session, ends.
+    left: Cell<i32>,
 }
 impl Proc {
     pub fn name(&self) -> String {
@@ -38,6 +42,7 @@ impl Proc {
     }
     /// The name for the log. A program chooses its own, so it could be long or look like more lines.
     pub fn plain_name(&self) -> String { self.name().chars().filter(|c| !c.is_control()).take(64).collect() }
+    pub fn has(&self, t: &Rc<Tty>) -> bool { self.tty.borrow().as_ref().is_some_and(|h| Rc::ptr_eq(h, t)) }
     pub fn rss(&self) -> u64 { self.space.borrow().as_ref().map(|s| s.borrow().resident()).unwrap_or(0) }
     pub fn maps(&self) -> String {
         let mut o = String::new();
@@ -143,7 +148,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
-        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()),
+        space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), ended: Cell::default(), left: Cell::new(0),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -239,6 +244,36 @@ pub fn signal_group(pgid: i32, sig: i32) -> bool {
     any
 }
 
+/// The program whose session this terminal belongs to: it leads the session, is alive and has the terminal. Nothing else says whose it is.
+pub fn holder(t: &Rc<Tty>) -> Option<Rc<Proc>> { PROCS.get().values().find(|p| p.sid.get() == p.pid && p.exited.get().is_none() && p.has(t)).cloned() }
+/// Gives a terminal that is nobody's to a program that leads its session and has none.
+pub fn take_terminal(p: &Proc, t: &Rc<Tty>) -> bool {
+    if p.sid.get() != p.pid || p.tty.borrow().is_some() || holder(t).is_some() { return false; }
+    *p.tty.borrow_mut() = Some(t.clone());
+    t.pgrp.set(p.pgid.get());
+    true
+}
+/// Takes the terminal from a whole session.
+pub fn lose_terminal(sid: i32, t: &Rc<Tty>) {
+    for p in PROCS.get().values().filter(|p| p.sid.get() == sid && p.has(t)) { drop(p.tty.take()); }
+    if t.pty().is_some() { t.pgrp.set(0); }
+}
+/// The controlling end of a pseudo-terminal was closed. May run while a program ends; see `end_pty` in `fs.rs`.
+pub fn hang_up(t: &Rc<Tty>) {
+    let Some(p) = holder(t) else { return };
+    p.left.set(t.pgrp.get());
+    for s in [1, 18] { signal_proc(&p, s); }
+    lose_terminal(p.pid, t);
+}
+/// A program ends. When it leads a session, that session's pseudo-terminal is nobody's from now on. Windows of the desktop go on: what was
+/// started there with `&` may still print.
+fn leave_terminal(p: &Proc) {
+    let t = p.tty.take();
+    if p.sid.get() != p.pid { return; }
+    if let Some(t) = t.filter(|t| t.pty().is_some()) { signal_group(t.pgrp.get(), 1); lose_terminal(p.pid, &t); }
+    for s in [1, 18] { signal_group(p.left.get(), s); }
+}
+
 /// Rings every alarm whose time has come. However many rings were missed, a program gets one.
 pub fn alarms() {
     let now = arch::now_ns();
@@ -273,10 +308,12 @@ fn finish(status: i32) {
     let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false })), Files::default()));
     arch::load_cr3(mem::kernel_cr3());
     *t.space.borrow_mut() = empty.0.clone();
-    *t.files.borrow_mut() = empty.1.clone();
+    // Files are let go only when no table of them is in use: the last end of a pseudo-terminal reaches other programs.
+    drop(t.files.replace(empty.1.clone()));
     if p.threads.get() == 0 {
         *p.space.borrow_mut() = None;
-        *p.files.borrow_mut() = None;
+        drop(p.files.take());
+        leave_terminal(&p);
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
         crate::desktop::program_gone(p.pid);
         p.exited.set(Some(status));
@@ -286,6 +323,7 @@ fn finish(status: i32) {
             Some(pp) if pp.exited.get().is_none() => {
                 let a = pp.actions.borrow()[17];
                 if a.handler == 1 || a.flags & 2 != 0 { PROCS.get().remove(&p.pid); }
+                if pp.pending.get() & 1 << 16 == 0 { pp.ended.set(if status & 127 == 0 { (p.pid, 1, status >> 8 & 255) } else { (p.pid, 2, status & 127) }); }
                 signal_proc(&pp, 17);
             }
             _ => { PROCS.get().remove(&p.pid); }

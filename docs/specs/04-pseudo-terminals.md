@@ -103,7 +103,7 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
 | `0x5401` to `0x5404` | modes | already there; make them work on the controlling end too |
 | `0x541B` | how much is waiting | each end what it could read itself |
 | `0x5413` | get size | already there; make it work on the controlling end too. All four numbers as they were set |
-| `0x5414` | set size | reads `[u16; 4]`; sends signal 28 to the group in front if rows or columns changed |
+| `0x5414` | set size | reads `[u16; 4]`; sends signal 28 to the group in front if any of them changed |
 | `0x540F`, `0x5429` | the group in front, the session | 25 at a terminal that isn't the caller's own. The controlling end always says the group (0: none), and the session if there is one |
 | `0x5410` | put a group in front | 25 unless it is the caller's own; 22 below 0; 3 when there is no such group; 1 when it is in another session |
 | `0x540E` | take | below |

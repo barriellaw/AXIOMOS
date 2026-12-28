@@ -5,8 +5,12 @@ use std::{fs, path::{Path, PathBuf}, process::Command};
 #[path = "../system/zone.rs"]
 #[allow(dead_code)]
 mod zone;
+#[path = "../system/userland/src/bin/services/read.rs"]
+#[allow(dead_code)]
+mod read;
 mod common;
 use common::skip;
+use read::*;
 
 struct Dice(u64);
 impl Dice {
@@ -201,4 +205,480 @@ fn a_damaged_zone_file_does_no_harm() {
         if d.below(8) == 0 { b.truncate(d.below(b.len())); }
         ask(&b);
     }
+}
+
+// ---- One file ----
+
+fn file<'a>(whose: Whose, name: &'a str, text: &'a [u8]) -> File<'a> { File { whose, folder: "/etc/axiom/services", name, text } }
+/// What every file needs, one line each.
+const NEEDED: [(&str, &str); 4] = [("name", "\"backup\""), ("says", "\"Copies your files\""), ("if-off", "\"No copies are made.\""), ("run", "\"/axiom/backup\"")];
+/// Reads what every file needs, with these lines after it or in place of one with the same name.
+fn with(whose: Whose, lines: &[&str]) -> Result<Service, String> {
+    let named = |l: &str, n: &str| l.split('=').next().unwrap().trim() == n;
+    let mut all: Vec<String> = NEEDED.iter().filter(|(n, _)| !lines.iter().any(|l| named(l, n))).map(|(n, v)| format!("{n} = {v}")).collect();
+    all.extend(lines.iter().map(|l| l.to_string()));
+    read(&file(whose, "backup.service", all.join("\n").as_bytes()))
+}
+fn plain(whose: Whose) -> Service { with(whose, &[]).unwrap() }
+
+#[test]
+fn the_example_in_the_spec_is_read() {
+    let spec = fs::read_to_string("docs/specs/63-services.md").unwrap();
+    let text = spec.split("### The file\n\n```\n").nth(1).unwrap().split("```").next().unwrap();
+    let want = Service {
+        name: "backup".into(), whose: Whose::Axiom, folder: "/etc/axiom/services".into(), says: "Copies your files to your backup disk".into(), if_off: Some("Your files are safe, but no new copies are being made.".into()), stays_on: None,
+        run: vec!["/axiom/backup".into(), "--service".into()], user: "backup".into(), socket: Some(Socket::Path("/run/axiom/backup".into())), mode: 0o600, after: vec!["keys".into()],
+        again: Again::OnFailure, says_so: false, when: When::Always, missed: true, on: true, memory: 200 << 20, files: 256,
+    };
+    assert_eq!(read(&file(Whose::Axiom, "backup.service", text.as_bytes())), Ok(want));
+}
+
+#[test]
+fn what_a_file_leaves_out_has_a_usual_value() {
+    let want = Service {
+        name: "backup".into(), whose: Whose::Admin, folder: "/etc/axiom/services".into(), says: "Copies your files".into(), if_off: None, stays_on: None, run: vec!["/axiom/backup".into()], user: "nobody".into(), socket: None, mode: 0o600, after: vec![],
+        again: Again::OnFailure, says_so: false, when: When::Always, missed: true, on: true, memory: 512 << 20, files: 1024,
+    };
+    let text = "\u{feff}# Mine\r\n\r\nname=\"backup\"\r\n  says  =  \"Copies your files\"  \r\n  # more\r\nrun = \"/axiom/backup\"";
+    assert_eq!(read(&file(Whose::Admin, "backup.service", text.as_bytes())), Ok(want));
+    assert_eq!(plain(Whose::App).user, "nobody");
+    assert_eq!(plain(Whose::Person).user, "person");
+}
+
+#[test]
+fn every_line_right() {
+    use Whose::*;
+    type Change = fn(&mut Service);
+    let right: &[(Whose, &[&str], Change)] = &[
+        (Admin, &[r#"says = "Says \"hi\" and \\ in żółw""#], |s| s.says = r#"Says "hi" and \ in żółw"#.into()),
+        (Admin, &[r#"run = "/bin/date  -u   +%s""#], |s| s.run = vec!["/bin/date".into(), "-u".into(), "+%s".into()]),
+        (Admin, &[r#"run = ["/bin/sh", "-c", "echo \"a  b\"", ""]"#], |s| s.run = vec!["/bin/sh".into(), "-c".into(), "echo \"a  b\"".into(), "".into()]),
+        (Admin, &[r#"as = "www-data""#], |s| s.user = "www-data".into()),
+        (App, &[r#"as = "person""#], |s| s.user = "person".into()),
+        (Person, &[r#"as = "person""#], |_| {}),
+        (Admin, &[r#"socket = "/run/mine/a.sock""#, r#"socket-mode = "660""#], |s| { s.socket = Some(Socket::Path("/run/mine/a.sock".into())); s.mode = 0o660; }),
+        (Person, &[r#"socket = "$RUN/keys""#], |s| s.socket = Some(Socket::Path("$RUN/keys".into()))),
+        (Axiom, &[r#"socket = "127.0.0.1:48129""#], |s| s.socket = Some(Socket::Port(48129))),
+        (Axiom, &[r#"stays-on = "Without it nothing can be saved.""#], |s| s.stays_on = Some("Without it nothing can be saved.".into())),
+        (Admin, &[r#"if-off = "Nothing.""#], |s| s.if_off = Some("Nothing.".into())),
+        (Admin, &["after = []"], |_| {}),
+        (Admin, &[r#"after = ["keys","network" , "a-1"]"#], |s| s.after = vec!["keys".into(), "network".into(), "a-1".into()]),
+        (Admin, &[r#"again = "always""#], |s| s.again = Again::Always),
+        (Admin, &[r#"again = "on-failure""#], |_| {}),
+        (Admin, &[r#"again = "never""#], |s| s.again = Again::Never),
+        (Admin, &[r#"ready = "says-so""#], |s| s.says_so = true),
+        (Admin, &[r#"ready = "started""#], |_| {}),
+        (Admin, &[r#"every = "1m""#], |s| s.when = When::Every(60)),
+        (Admin, &[r#"every = "6h""#], |s| s.when = When::Every(6 * 3600)),
+        (Admin, &[r#"every = "366d""#, r#"missed = "skip""#], |s| { s.when = When::Every(366 * DAY); s.missed = false; }),
+        (Admin, &[r#"at = "00:00""#, r#"missed = "run""#], |s| s.when = When::Day(0)),
+        (Admin, &[r#"at = "23:59""#], |s| s.when = When::Day(23 * 60 + 59)),
+        (Admin, &[r#"at = "sun 03:30""#], |s| s.when = When::Week(0, 210)),
+        (Admin, &[r#"at = "sat 03:30""#], |s| s.when = When::Week(6, 210)),
+        (Admin, &[r#"at = "start""#], |s| s.when = When::Start),
+        (Admin, &[r#"at = "sign-in""#, r#"as = "person""#], |s| { s.when = When::SignIn; s.user = "person".into(); }),
+        (Admin, &[r#"at = "start""#, r#"again = "always""#], |s| { s.when = When::Start; s.again = Again::Always; }),
+        (Admin, &[r#"on = "no""#], |s| s.on = false),
+        (Admin, &[r#"on = "yes""#], |_| {}),
+        (Admin, &[r#"memory = "1 MB""#, "files = 16"], |s| { s.memory = 1 << 20; s.files = 16; }),
+        (Admin, &[r#"memory = "1024 GB""#, "files = 65536"], |s| { s.memory = 1 << 40; s.files = 65536; }),
+    ];
+    for (whose, lines, change) in right {
+        let mut want = plain(*whose);
+        // `with` gives AXIOM's needed sentence to all; a line of the same name replaces it.
+        change(&mut want);
+        assert_eq!(with(*whose, lines), Ok(want), "{lines:?}");
+    }
+    let longest = format!("name = \"{}\"\nsays = \"{}\"\nrun = \"/a\"", "a".repeat(32), "ż".repeat(80));
+    assert!(read(&file(Admin, &format!("{}.service", "a".repeat(32)), longest.as_bytes())).is_ok());
+}
+
+#[test]
+fn every_line_wrong() {
+    use Whose::*;
+    let long = |n: usize| "x".repeat(n);
+    // The name, wrong values, and what is said after the value.
+    let wrong: &[(Whose, &str, &[&str], &str)] = &[
+        (Admin, "name", &["\"\"", "\"Backup\"", "\"a b\"", "\"../../etc/passwd\"", "7", "[\"backup\"]"], "It takes 1 to 32 of a to z, 0 to 9 and -."),
+        (Admin, "says", &["\"\"", "\"  \"", &format!("\"{}\"", long(81)), "\"a\tb\"", "\"\u{1b}[31mred\"", "\"\u{202e}abc\"", "5"], "It takes 1 to 80 letters."),
+        (Axiom, "if-off", &["\"\"", &format!("\"{}\"", long(201)), "[]"], "It takes 1 to 200 letters."),
+        (Axiom, "stays-on", &["\"\"", "1"], "It takes 1 to 200 letters."),
+        (Admin, "run", &["\"\"", "\"date\"", "\"./date\"", "\"/bin/../date\"", "\"/bin//date\"", "\"/bin/\"", "\"/\"", "[]", "[\"date\"]", "[1]", r#""/bin/sh -c \"echo a b\"""#, "\"/bin/a\tb\""], "It takes a full path and its arguments, like \"/bin/date -u\" or [\"/bin/sh\", \"-c\", \"echo a b\"]."),
+        (Admin, "as", &["\"\"", "\"Root\"", "\"a:b\"", "\"-a\"", &format!("\"{}\"", long(33)), "0"], "It takes a user's name, or \"person\"."),
+        (Admin, "socket", &["\"\"", "\"/tmp/a\"", "\"/run\"", "\"/run/\"", "\"/run/a/../b\"", "\"run/a\"", "\"/running/a\"", &format!("\"/run/{}\"", long(103)), "\"0.0.0.0:80\"", "\"$RUN\"", "\"$RUN/../a\"", "80"], "It takes a path under /run, like \"/run/backup\"."),
+        (Axiom, "socket", &["\"127.0.0.1:0\"", "\"127.0.0.1:65536\"", "\"127.0.0.1:+80\"", "\"127.0.0.1:080\"", "\"127.0.0.1:\""], "It takes a path under /run, like \"/run/backup\"."),
+        (Admin, "socket-mode", &["\"\"", "\"0600\"", "\"680\"", "\"rw-\"", "600"], "It takes three digits from 0 to 7, like \"600\"."),
+        (Admin, "after", &["\"keys\"", "[\"Keys\"]", "[1]", &format!("[{}\"a\"]", "\"a\", ".repeat(32))], "It takes a list of up to 32 services, like [\"keys\"]."),
+        (Admin, "again", &["\"no\"", "\"\"", "1"], "It takes \"always\", \"on-failure\" or \"never\"."),
+        (Admin, "ready", &["\"yes\"", "1"], "It takes \"started\" or \"says-so\"."),
+        (Admin, "every", &["\"0m\"", "\"6\"", "\"h\"", "\"6 h\"", "\"6s\"", "\"-6h\"", "\"+6h\"", "\"1.5h\"", "\"367d\"", "\"99999999999999999999d\"", "\"6ż\"", "6"], "It takes a time from \"1m\" to \"366d\", like \"6h\"."),
+        (Admin, "at", &["\"3:30\"", "\"24:00\"", "\"03:60\"", "\"03:30:00\"", "\"Sun 03:30\"", "\"sunday 03:30\"", "\"sun  03:30\"", "\"sun\"", "\"+3:30\"", "\"* * * * *\"", "\"ż3:30\"", "330"], "It takes \"03:30\", \"sun 03:30\", \"start\" or \"sign-in\"."),
+        (Admin, "missed", &["\"yes\"", "1"], "It takes \"run\" or \"skip\"."),
+        (Admin, "on", &["\"true\"", "1", "\"\""], "It takes \"yes\" or \"no\"."),
+        (Admin, "memory", &["\"200\"", "\"200MB\"", "\"0 MB\"", "\"1025 GB\"", "\"99999999999999999999 GB\"", "\"200 mb\"", "\"-1 MB\"", "200"], "It takes a size from \"1 MB\" to \"1024 GB\"."),
+        (Admin, "files", &["15", "65537", "\"256\"", "99999999999999999999999"], "It takes a number from 16 to 65536, without quotes."),
+    ];
+    for (whose, name, values, takes) in wrong { for v in *values {
+        let got = with(*whose, &[&format!("{name} = {v}")]).expect_err(&format!("{name} = {v}"));
+        assert!(got.starts_with("backup.service line ") && got.contains(&format!(": \"{name}\" can't be ")) && got.ends_with(&format!(". {takes}")), "{name} = {v}: {got}");
+    } }
+}
+
+#[test]
+fn mistakes_are_explained() {
+    use Whose::*;
+    let start = "name = \"backup\"\nsays = \"a\"\nrun = \"/a\"\n";
+    let whole = |whose, text: &str| read(&file(whose, "backup.service", text.as_bytes())).unwrap_err();
+    for (whose, line, why) in [
+        (Admin, "restart = \"always\"", "backup.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?"),
+        (Admin, "Restart=always", "backup.service line 4: AXIOM doesn't know \"Restart\". Did you mean \"again\"?"),
+        (Admin, "ExecStart=/bin/a", "backup.service line 4: AXIOM doesn't know \"ExecStart\". Did you mean \"run\"?"),
+        (Admin, "User=me", "backup.service line 4: AXIOM doesn't know \"User\". Did you mean \"as\"?"),
+        (Admin, "OnCalendar=daily", "backup.service line 4: AXIOM doesn't know \"OnCalendar\". Did you mean \"at\"?"),
+        (Admin, "evrey = \"6h\"", "backup.service line 4: AXIOM doesn't know \"evrey\". Did you mean \"every\"?"),
+        (Admin, "Memory = \"1 MB\"", "backup.service line 4: AXIOM doesn't know \"Memory\". Did you mean \"memory\"?"),
+        (Admin, "colour = \"red\"", "backup.service line 4: AXIOM doesn't know \"colour\"."),
+        (Admin, "xy = 1", "backup.service line 4: AXIOM doesn't know \"xy\"."),
+        (Admin, "[Service]", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on =", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on = yes", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on = \"yes", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on = \"yes\" # now", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on = \"yes\\n\"", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "on = \"yes\\\"", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "after = [\"a\" \"b\"]", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "after = [\"a\",]", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "after = [\"a\"", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "files = -1", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "run = \"/b\"", "backup.service line 4: \"run\" is there twice."),
+        (Admin, "every = \"0m\"", "backup.service line 4: \"every\" can't be \"0m\". It takes a time from \"1m\" to \"366d\", like \"6h\"."),
+        (Admin, "at = \"03:30\"\nevery = \"6h\"", "backup.service line 5: \"at\" and \"every\" can't be used together."),
+        (Admin, "every = \"6h\"\n\nat = \"start\"", "backup.service line 6: \"at\" and \"every\" can't be used together."),
+        (Admin, "stays-on = \"I want it.\"", "backup.service line 4: only AXIOM's own services may use \"stays-on\"."),
+        (Admin, "only = [\"charger\"]", "backup.service line 4: \"only\" can't be used yet: AXIOM doesn't know about batteries and paid networks."),
+        (Admin, "missed = \"skip\"", "backup.service line 4: \"missed\" needs \"every\" or a time in \"at\"."),
+        (Admin, "missed = \"skip\"\nat = \"start\"", "backup.service line 4: \"missed\" needs \"every\" or a time in \"at\"."),
+        (Admin, "again = \"always\"\nevery = \"6h\"", "backup.service line 4: \"again\" can't be \"always\" with \"every\" or a time in \"at\"."),
+        (Admin, "at = \"sun 03:30\"\nagain = \"always\"", "backup.service line 5: \"again\" can't be \"always\" with \"every\" or a time in \"at\"."),
+        (Admin, "at = \"sign-in\"", "backup.service line 4: \"sign-in\" needs as = \"person\"."),
+        (Admin, "socket-mode = \"600\"", "backup.service line 4: \"socket-mode\" needs \"socket\"."),
+        (Admin, "socket = \"$RUN/a\"", "backup.service line 4: \"$RUN\" needs as = \"person\"."),
+        (Admin, "socket = \"/run/axiom/keys\"", "backup.service line 4: only AXIOM's own services may use \"/run/axiom\"."),
+        (Admin, "socket = \"/run/user/1001/keys\"", "backup.service line 4: \"/run/user\" can't be written out. Use \"$RUN\"."),
+        (Axiom, "socket = \"/run/user\"", "backup.service line 4: \"/run/user\" can't be written out. Use \"$RUN\"."),
+        (App, "socket = \"/run/axiom\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (Person, "socket = \"/run/cups/cups.sock\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (App, "socket = \"127.0.0.1:80\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (App, "as = \"root\"", "backup.service line 4: an app's service runs as \"person\" or \"nobody\"."),
+        (App, "as = \"backup\"", "backup.service line 4: an app's service runs as \"person\" or \"nobody\"."),
+        (Admin, "socket = \"127.0.0.1:80\"", "backup.service line 4: only AXIOM's own services may use a port."),
+        (Person, "as = \"root\"", "backup.service line 4: a person's own service always runs as \"person\"."),
+        (Axiom, "on = \"no\"", "backup.service: the line \"if-off\" is missing."),
+    ] { assert_eq!(whole(whose, &format!("{start}{line}")), why); }
+    assert_eq!(whole(Admin, ""), "backup.service: the line \"name\" is missing.");
+    assert_eq!(whole(Admin, "name = \"backup\"\nrun = \"/a\""), "backup.service: the line \"says\" is missing.");
+    assert_eq!(whole(Admin, "name = \"backup\"\nsays = \"a\""), "backup.service: the line \"run\" is missing.");
+    assert_eq!(whole(Admin, "name = \"other\""), "backup.service line 1: the name has to be the same as the file's, \"backup\".");
+    assert_eq!(read(&file(Admin, "backup.service", b"\xff\xfe")).unwrap_err(), "backup.service isn't text.");
+    assert_eq!(read(&file(Admin, "backup.service", &[b'#'; 65537])).unwrap_err(), "backup.service is longer than 64 KB.");
+    // What a message repeats is short and can be shown.
+    let e = whole(Admin, &format!("{start}{} = 1", "k".repeat(5000)));
+    assert_eq!(e, format!("backup.service line 4: AXIOM doesn't know \"{}...\".", "k".repeat(40)));
+    let e = whole(Admin, &format!("{start}again = \"\u{1b}]0;x\u{7}\u{202e}{}\"", "ż".repeat(5000)));
+    assert_eq!(e, format!("backup.service line 4: \"again\" can't be \"]0;x{}.... It takes \"always\", \"on-failure\" or \"never\".", "ż".repeat(35)));
+}
+
+#[test]
+fn a_strange_file_does_no_harm() {
+    let good = r#"# all of them
+name = "backup"
+says = "Copies \"your\" files"
+if-off = "No copies."
+run = ["/bin/sh", "-c", "echo a b"]
+as = "person"
+socket = "$RUN/keys"
+socket-mode = "660"
+after = ["keys", "network"]
+again = "never"
+ready = "says-so"
+at = "sun 03:30"
+missed = "skip"
+on = "no"
+memory = "200 MB"
+files = 256
+"#;
+    for whose in [Whose::Axiom, Whose::Admin, Whose::App, Whose::Person] { read(&file(whose, "backup.service", good.as_bytes())).unwrap(); }
+    let pieces = ["\"", "\\", "[", "]", ",", "=", "\n", "\r", "#", "$RUN", "..", "/", "ż", "\u{1b}[2J", "\u{202e}", "\0", "99999999999999999999", "every = \"1d\"\n", " "];
+    let (mut d, mut read_well) = (Dice(5), 0);
+    for _ in 0..100_000 {
+        let mut b = good.as_bytes().to_vec();
+        for _ in 0..1 + d.below(3) {
+            let i = d.below(b.len());
+            match d.below(4) { 0 => b[i] = d.next() as u8, 1 => { b.remove(i); } 2 => { b.splice(i..i, pieces[d.below(pieces.len())].bytes()); } _ => { let to = (i + d.below(30)).min(b.len()); b.drain(i..to); } }
+        }
+        match read(&file(Whose::Admin, "backup.service", &b)) {
+            Ok(s) => { read_well += 1; assert!(s.name == "backup" && s.run[0].starts_with('/') && (16..=65536).contains(&s.files)); }
+            Err(e) => assert!(e.starts_with("backup.service") && e.chars().count() < 250 && !e.chars().any(|c| c.is_control() || c == '\u{202e}'), "{e:?}"),
+        }
+    }
+    assert!((1000..90_000).contains(&read_well), "{read_well}");
+}
+
+// ---- All files together ----
+
+fn text_of(name: &str, more: &str) -> String { format!("name = \"{name}\"\nsays = \"a\"\nrun = \"/a\"\n{more}") }
+/// Services with these names, each after the ones listed with it.
+fn services(all: &[(&str, &[&str])]) -> Vec<Service> {
+    all.iter().map(|(name, after)| { let mut s = plain(Whose::Admin); s.name = name.to_string(); s.after = after.iter().map(|a| a.to_string()).collect(); s }).collect()
+}
+
+#[test]
+fn the_first_of_two_names_wins() {
+    let in_folder = |whose, folder, name, text| File { whose, folder, name, text };
+    let (a, b, own) = (text_of("a", "socket = \"/run/one\""), text_of("b", "socket = \"/run/one\""), text_of("a", "if-off = \"Nothing.\""));
+    let (c, bad) = (text_of("c", ""), text_of("c", "colour = 1"));
+    let (all, refused) = gather(&[
+        in_folder(Whose::Axiom, "/axiom/services.d", "a.service", own.as_bytes()), in_folder(Whose::Admin, "/etc/axiom/services", "a.service", a.as_bytes()),
+        in_folder(Whose::Admin, "/etc/axiom/services", "c.service", bad.as_bytes()), in_folder(Whose::Admin, "/etc/axiom/services", "b.service~", b"left by an editor"),
+        in_folder(Whose::Person, "/home/.config/axiom/services", "c.service", c.as_bytes()),
+    ]);
+    assert_eq!(all.iter().map(|s| (&s.name[..], s.whose)).collect::<Vec<_>>(), [("a", Whose::Axiom)]);
+    // A file that is refused keeps its name: a mistake in it must not let somebody else's take its place.
+    assert_eq!(refused, [
+        "a.service in /etc/axiom/services isn't used: there is already a service called \"a\".", "c.service line 4: AXIOM doesn't know \"colour\".",
+        "c.service in /home/.config/axiom/services isn't used: there is already a service called \"c\".",
+    ]);
+    let (all, refused) = gather(&[in_folder(Whose::Admin, "/etc/axiom/services", "a.service", a.as_bytes()), in_folder(Whose::Admin, "/etc/axiom/services", "b.service", b.as_bytes())]);
+    assert_eq!((all.len(), refused), (1, vec!["b.service in /etc/axiom/services isn't used: \"a\" already has the socket /run/one.".to_string()]));
+    let port = |n| text_of(n, "if-off = \"a\"\nsocket = \"127.0.0.1:80\"");
+    let (a, b) = (port("a"), port("b"));
+    assert_eq!(gather(&[file(Whose::Axiom, "a.service", a.as_bytes()), file(Whose::Axiom, "b.service", b.as_bytes())]).1, ["b.service in /etc/axiom/services isn't used: \"a\" already has the socket 127.0.0.1:80."]);
+}
+
+#[test]
+fn order_and_circles() {
+    let ask = |all: &[(&str, &[&str])]| { let t = turns(&services(all)); (t.order.iter().map(|i| all[*i].0).collect::<Vec<_>>().join(" "), t.refused, t.notes) };
+    let quiet = |order: &str| (order.to_string(), vec![], vec![]);
+    assert_eq!(ask(&[]), quiet(""));
+    // Without a reason not to, they start in the order of the list.
+    assert_eq!(ask(&[("c", &[]), ("a", &[]), ("b", &[])]), quiet("c a b"));
+    assert_eq!(ask(&[("c", &["b"]), ("b", &["a", "a"]), ("a", &[])]), quiet("a b c"));
+    assert_eq!(ask(&[("d", &["b", "c"]), ("c", &["a"]), ("b", &["a"]), ("a", &[])]), quiet("a c b d"));
+    let circle = "These services wait for each other, so none of them can start: a, b, c.".to_string();
+    assert_eq!(ask(&[("a", &["b"]), ("b", &["c"]), ("x", &["a"]), ("c", &["a", "y"]), ("y", &[])]), ("x y".into(), vec![circle], vec![(2, "It doesn't wait for \"a\", which can't start.".to_string())]));
+    assert_eq!(ask(&[("a", &["a"]), ("b", &["nobody"])]), ("b".into(), vec!["a waits for itself, so it can't start.".into()], vec![(1, "It doesn't wait for \"nobody\": there is no such service in its own folder or an earlier one.".to_string())]));
+    // One that lies between two circles is in neither.
+    let t = turns(&services(&[("a", &["b"]), ("b", &["a"]), ("m", &["a"]), ("c", &["d", "m"]), ("d", &["c"])]));
+    assert_eq!((t.order, t.refused.len()), (vec![2], 2));
+    // Long ones, in both directions, need no deep stack, and their message stays short.
+    let names: Vec<String> = (0..10_000).map(|n| format!("s{n}")).collect();
+    let chain = |next: &dyn Fn(usize) -> Option<usize>| { let mut v = services(&[]); for (i, n) in names.iter().enumerate() { let mut s = plain(Whose::Admin); s.name = n.clone(); s.after = next(i).map(|n| names[n].clone()).into_iter().collect(); v.push(s); } turns(&v) };
+    assert!(chain(&|i| (i + 1 < 10_000).then_some(i + 1)).order.into_iter().eq((0..10_000).rev()));
+    assert!(chain(&|i| i.checked_sub(1)).order.into_iter().eq(0..10_000));
+    let t = chain(&|i| Some((i + 1) % 10_000));
+    assert_eq!((t.order.len(), &t.refused[..]), (0, &["These services wait for each other, so none of them can start: s0, s1, s2, s3, s4, s5, s6, s7, s8, s9 and 9990 more.".to_string()][..]));
+}
+
+#[test]
+fn nobody_can_stop_what_comes_before_them() {
+    let place = |s: &mut Service, whose, folder: &str| { s.whose = whose; s.folder = folder.into(); };
+    // AXIOM's backup wants the keeper of keys, which isn't there yet. A person's service takes that name and waits for the backup.
+    let mut all = services(&[("backup", &["keys"]), ("keys", &["backup"])]);
+    place(&mut all[0], Whose::Axiom, "/axiom/services.d");
+    for (whose, folder) in [(Whose::Person, "/home/.config/axiom/services"), (Whose::App, "/apps/a/1/services"), (Whose::Admin, "/etc/axiom/services")] {
+        place(&mut all[1], whose, folder);
+        let t = turns(&all);
+        assert_eq!((t.order, t.refused, t.notes), (vec![0, 1], vec![], vec![(0, "It doesn't wait for \"keys\": there is no such service in its own folder or an earlier one.".to_string())]));
+    }
+    // One app can't hold up another either, but the services of one app may wait for each other.
+    let mut all = services(&[("a", &["b"]), ("b", &["a"])]);
+    place(&mut all[0], Whose::App, "/apps/a/1/services");
+    place(&mut all[1], Whose::App, "/apps/b/1/services");
+    let t = turns(&all);
+    assert_eq!((t.order, t.refused.len(), t.notes.len()), (vec![0, 1], 0, 2));
+    place(&mut all[1], Whose::App, "/apps/a/1/services");
+    assert_eq!(turns(&all).refused.len(), 1);
+}
+
+#[test]
+fn nobody_waits_for_what_may_never_come() {
+    let ask = |change: fn(&mut Service)| { let mut all = services(&[("a", &["b"]), ("b", &["a"])]); change(&mut all[1]); let t = turns(&all); (t.order, t.refused.len(), t.notes) };
+    let note = |why: &str| (vec![0, 1], 0, vec![(0, format!("It doesn't wait for \"b\", {why}."))]);
+    assert_eq!(ask(|s| s.on = false), note("which is off"));
+    for when in [When::Every(60), When::Day(1), When::Week(1, 1)] { let mut all = services(&[("a", &["b"]), ("b", &[])]); all[1].when = when; assert_eq!(turns(&all).notes, note("which runs only at its times").2); }
+    assert_eq!(ask(|s| s.when = When::Day(210)), note("which runs only at its times"));
+    assert_eq!(ask(|s| s.user = "person".into()), note("which starts only when somebody signs in"));
+    // Both start with the person, so one can wait for the other. What runs once at start is waited for too.
+    let mut all = services(&[("a", &["b"]), ("b", &[])]);
+    for s in &mut all { s.user = "person".into(); }
+    assert_eq!(turns(&all).order, [1, 0]);
+    let mut all = services(&[("a", &["b"]), ("b", &[])]);
+    all[1].when = When::Start;
+    assert_eq!(turns(&all).order, [1, 0]);
+}
+
+#[test]
+fn any_order_keeps_its_promises() {
+    let names = ["a", "b", "c", "d", "e", "f", "g"];
+    let (mut d, mut circles) = (Dice(9), 0);
+    for round in 0..20_000 {
+        let after: Vec<Vec<&str>> = names.iter().map(|_| (0..d.below(4)).map(|_| names[d.below(7)]).collect()).collect();
+        let all = services(&names.iter().zip(&after).map(|(n, a)| (*n, &a[..])).collect::<Vec<_>>());
+        // Who waits for whom, through others too.
+        let mut waits = [[false; 7]; 7];
+        for i in 0..7 { for a in &after[i] { waits[i][names.iter().position(|n| n == a).unwrap()] = true; } }
+        for k in 0..7 { for i in 0..7 { for j in 0..7 { waits[i][j] |= waits[i][k] && waits[k][j]; } } }
+        let t = turns(&all);
+        let mut order = t.order.clone();
+        order.sort();
+        assert_eq!(order, (0..7).filter(|i| !waits[*i][*i]).collect::<Vec<_>>(), "round {round}: {after:?}");
+        let place = |i: usize| t.order.iter().position(|o| *o == i);
+        // Only direct waiting counts: whoever waits for one that can't start doesn't wait for what that one wanted.
+        for i in &t.order { for a in &after[*i] { if let Some(p) = place(names.iter().position(|n| n == a).unwrap()) { assert!(p < place(*i).unwrap(), "round {round}: {after:?}"); } } }
+        circles += t.refused.len();
+    }
+    assert!(circles > 1000);
+}
+
+// ---- When a job is due ----
+
+/// A service with this line for its time, and maybe `missed`.
+fn job(lines: &[&str]) -> Service { with(Whose::Admin, lines).unwrap() }
+fn never(since: i64) -> Past { Past { since, start: None, end: None } }
+fn ran(start: i64) -> Past { Past { since: at("2026-01-02 00:00"), start: Some(start), end: None } }
+
+#[test]
+fn a_job_is_due_when_clocks_show_its_time() {
+    for (rule, time, from, want) in [
+        // The hour that is left out, and the one that comes twice.
+        (LISBON, "01:30", "2026-03-28 12:00", "2026-03-29 01:00"), (LISBON, "01:30", "2026-10-24 12:00", "2026-10-25 00:30"),
+        (SYDNEY, "02:30", "2026-10-03 00:00", "2026-10-03 16:00"), (SYDNEY, "02:30", "2026-04-04 00:00", "2026-04-04 15:30"),
+        // The hour that is left out ends at midnight, so Saturday's job runs as Sunday begins.
+        (NUUK, "sat 23:30", "2026-03-27 00:00", "2026-03-29 01:00"), (CAIRO, "fri 00:30", "2026-04-22 00:00", "2026-04-23 22:00"),
+        ("UTC0", "03:30", "2028-02-28 04:00", "2028-02-29 03:30"), (KOLKATA, "sun 03:30", "2026-12-28 00:00", "2027-01-02 22:00"),
+    ] {
+        let from = at(from);
+        assert_eq!(next(&job(&[&format!("at = \"{time}\"")]), never(from), from, &made(rule)), Some(at(want)), "{rule}: {time}");
+    }
+    assert_eq!(next(&job(&["at = \"03:30\""]), never(at("2028-02-28 04:00")), at("2028-02-28 04:00"), &[]), Some(at("2028-02-29 03:30")));
+    // Once, though clocks show 1:30 again an hour later.
+    for now in ["2026-10-25 00:30", "2026-10-25 01:15", "2026-10-25 01:30"] { assert_eq!(next(&job(&["at = \"01:30\""]), ran(at("2026-10-25 00:30")), at(now), &made(LISBON)), Some(at("2026-10-26 01:30"))); }
+    // Exactly at its time it is due, and a watcher that asks a moment later still hears so.
+    for late in [0, 1, 59] { assert_eq!(next(&job(&["at = \"03:30\""]), ran(at("2026-05-01 03:30")), at("2026-05-02 03:30") + late, &[]), Some(at("2026-05-02 03:30") + late)); }
+    for none in [&["on = \"yes\""][..], &["at = \"start\""], &["at = \"sign-in\"", "as = \"person\""]] { assert_eq!(next(&job(none), never(0), at("2026-05-01 00:00"), &[]), None); }
+}
+
+#[test]
+fn a_missed_job_runs_once() {
+    let (night, skip) = (job(&["at = \"03:30\""]), job(&["at = \"03:30\"", "missed = \"skip\""]));
+    // Off for five nights: once, and then the next night.
+    let noon = at("2026-05-06 12:00");
+    assert_eq!(next(&night, ran(at("2026-05-01 03:30")), noon, &[]), Some(noon));
+    assert_eq!(next(&night, ran(noon), noon + 5, &[]), Some(at("2026-05-07 03:30")));
+    // Added in the evening, off that night, on at noon.
+    assert_eq!(next(&night, never(at("2026-05-05 20:00")), noon, &[]), Some(noon));
+    assert_eq!(next(&night, never(noon - 60), noon, &[]), Some(at("2026-05-07 03:30")));
+    // What was turned off on purpose missed nothing.
+    assert_eq!(next(&night, Past { since: noon - 60, start: Some(at("2026-04-01 03:30")), end: None }, noon, &[]), Some(at("2026-05-07 03:30")));
+    // A minute late isn't missed.
+    let time = at("2026-05-06 03:30");
+    for (late, want) in [(30, time + 30), (60, time + 60), (61, time + DAY), (300, time + DAY)] { assert_eq!(next(&skip, ran(time - DAY), time + late, &[]), Some(want), "{late} seconds late"); }
+    let (often, skip) = (job(&["every = \"6h\""]), job(&["every = \"6h\"", "missed = \"skip\""]));
+    for s in [&often, &skip] {
+        assert_eq!(next(s, never(noon), noon, &[]), Some(noon));
+        assert_eq!(next(s, ran(noon), noon + 60, &[]), Some(noon + 6 * 3600));
+        assert_eq!(next(s, ran(noon), noon + 6 * 3600 + 20, &[]), Some(noon + 6 * 3600 + 20));
+    }
+    assert_eq!(next(&often, ran(noon), noon + 5 * DAY + 100, &[]), Some(noon + 5 * DAY + 100));
+    assert_eq!(next(&skip, ran(noon), noon + 5 * DAY + 100, &[]), Some(noon + 5 * DAY + 6 * 3600));
+}
+
+#[test]
+fn a_time_that_comes_while_it_runs_is_left_out() {
+    let noon = at("2026-05-06 12:00");
+    let took = |start: i64, long: i64| Past { end: Some(start + long), ..ran(start) };
+    // Twenty minutes every fifteen: not again the moment it ends.
+    for missed in ["run", "skip"] {
+        let often = job(&["every = \"15m\"", &format!("missed = \"{missed}\"")]);
+        assert_eq!(next(&often, took(noon, 1200), noon + 1200, &[]), Some(noon + 1800));
+        assert_eq!(next(&often, took(noon, 60), noon + 60, &[]), Some(noon + 900));
+        let night = job(&["at = \"03:30\"", &format!("missed = \"{missed}\"")]);
+        assert_eq!(next(&night, took(at("2026-05-05 03:30"), DAY + 600), at("2026-05-06 03:40"), &[]), Some(at("2026-05-07 03:30")));
+    }
+    // What came after it ended was missed as ever.
+    assert_eq!(next(&job(&["every = \"15m\""]), took(noon, 1200), noon + 1900, &[]), Some(noon + 1900));
+    // An end from before the last start is that of an earlier run: this one was cut off with the power.
+    let cut = Past { end: Some(noon - DAY), ..ran(noon) };
+    assert_eq!(next(&job(&["every = \"15m\""]), cut, noon + 5000, &[]), Some(noon + 5000));
+    for missed in ["run", "skip"] { assert_eq!(next(&job(&["every = \"15m\"", &format!("missed = \"{missed}\"")]), cut, noon + 10, &[]), Some(noon + 900)); }
+    // An end that a wrong clock left puts nothing off.
+    let wrong = Past { end: Some(at("2040-01-01 00:00")), ..ran(noon) };
+    assert_eq!(next(&job(&["every = \"15m\""]), wrong, noon + 5000, &[]), Some(noon + 5000));
+    assert_eq!(next(&job(&["at = \"03:30\""]), wrong, noon + DAY, &[]), Some(noon + DAY));
+}
+
+#[test]
+fn a_wrong_clock_silences_nothing() {
+    let (night, often) = (job(&["at = \"03:30\""]), job(&["every = \"6h\""]));
+    let (now, time) = (at("2026-05-06 12:00"), at("2026-05-07 03:30"));
+    let wrong = at("2040-01-01 00:00");
+    for past in [ran(wrong), Past { since: wrong, start: Some(wrong), end: None }, never(wrong), never(0), Past { since: 0, start: Some(5000), end: None }] {
+        assert_eq!(next(&often, past, now, &[]), Some(now));
+        // It comes, and asking again and again doesn't push it away.
+        assert_eq!(next(&night, past, time, &[]), Some(time));
+        assert_eq!(next(&night, past, time + 20, &[]), Some(time + 20));
+    }
+    // Setting a wrong clock right doesn't start every nightly job at once.
+    for past in [never(wrong), never(0), Past { since: 0, start: Some(5000), end: None }, Past { since: wrong, start: Some(wrong), end: None }] { assert_eq!(next(&night, past, now, &[]), Some(time)); }
+    // The watcher puts a wrong `since` right once. After that a night with the computer off counts as missed.
+    for since in [0, at("2026-01-01 00:00") - 1, now + 3601, wrong, i64::MIN, i64::MAX] { assert_eq!(settled(since, now), now); }
+    for since in [at("2026-01-01 00:00"), now - DAY, now, now + 3600] { assert_eq!(settled(since, now), since); }
+    assert_eq!((settled(0, 5000), settled(wrong, 5000)), (0, wrong));
+    assert_eq!(next(&night, never(settled(0, now)), now + DAY, &[]), Some(now + DAY));
+    // The wrong one of the two doesn't hide the right one.
+    assert_eq!(next(&night, Past { since: 0, start: Some(at("2026-05-01 03:30")), end: None }, now, &[]), Some(now));
+    // Before 2026 no clock is right, so there are no nights yet.
+    assert_eq!(next(&night, never(0), 5000, &[]), None);
+    assert_eq!(next(&night, never(0), at("2026-01-01 00:00") - 1, &[]), None);
+    assert_eq!(next(&night, never(0), at("2026-01-01 00:00"), &[]), Some(at("2026-01-01 03:30")));
+    assert_eq!(next(&often, Past { since: 0, start: Some(5000), end: None }, 6000, &[]), Some(5000 + 6 * 3600));
+    // Set back by a minute, or by the hour that somebody forgot, it doesn't run twice.
+    for back in [60, 3600] { assert_eq!(next(&night, ran(time), time - back, &[]), Some(time + DAY)); assert_eq!(next(&often, ran(time), time - back, &[]), Some(time + 6 * 3600)); }
+    for now in [i64::MIN, -1, i64::MAX] { for past in [ran(i64::MIN), ran(i64::MAX), never(i64::MIN), never(i64::MAX)] { for s in [&night, &often, &job(&["every = \"366d\"", "missed = \"skip\""])] { next(s, past, now, &made(LISBON)); } } }
+}
+
+#[test]
+fn next_agrees_with_trying_every_minute() {
+    let start = at("2026-01-10 00:00");
+    let try_all = |rule: &str, seed: u64| {
+        let z = made(rule);
+        // Clocks change at half hours only, in these zones.
+        let offsets: Vec<i64> = (0..2 * 366 * 48).map(|n| zone::offset(&z, start + n * 1800) as i64).collect();
+        let local = |t: i64| t + offsets[((t - start) / 1800) as usize];
+        let mut d = Dice(seed);
+        for round in 0..400 {
+            let (day, minute) = (d.below(10) as i64, d.below(1440) as i64);
+            let time = format!("at = \"{}{:02}:{:02}\"", ["sun ", "mon ", "tue ", "wed ", "thu ", "fri ", "sat ", "", "", ""][day as usize], minute / 60, minute % 60);
+            let runs = d.below(2) == 0;
+            let last = start + 3 * DAY + d.below(690 * 86400) as i64;
+            let off = if d.below(2) == 0 { 12 * 86400 } else { 7200 };
+            let now = last + d.below(off) as i64;
+            let after = if runs { last } else { last.max(now - 61) };
+            // The first minute at which clocks show the time or have jumped over it, while they had never shown so late a time before.
+            let mut t = (after - 2 * DAY).div_euclid(60) * 60;
+            let mut most = local(t);
+            let want = loop {
+                t += 60;
+                let l = local(t);
+                let d = l.div_euclid(DAY);
+                let due = (d - 1..=d).any(|d| { let w = d * DAY + minute * 60; (day > 6 || zone::weekday(d) == day) && w > most && w <= l });
+                most = most.max(l);
+                if due && t > after { break t.max(now); }
+            };
+            let s = job(&[&time, if runs { "missed = \"run\"" } else { "missed = \"skip\"" }]);
+            assert_eq!(next(&s, ran(last), now, &z), Some(want), "round {round}: {rule}, {time}, last {last}, now {now}, runs {runs}");
+        }
+    };
+    std::thread::scope(|s| for (n, rule) in RULES.into_iter().enumerate() { s.spawn(move || try_all(rule, 21 + n as u64)); });
 }

@@ -9,13 +9,13 @@ pub fn when(words: &str) -> Result<String, String> {
     let words = words.to_lowercase();
     let all: Vec<&str> = words.split_whitespace().collect();
     if all.len() == 5 && all.iter().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || "*/,-".contains(c))) {
-        return Err(match cron(&all) { Some(same) => format!("AXIOM doesn't take cron's fields. Write \"{same}\" instead."), None => format!("AXIOM doesn't take cron's fields. {TAKES}") });
+        return Err(match cron(&all) { Some(same) if same.starts_with("every") => format!("AXIOM doesn't take cron's fields. The nearest is \"{same}\", counted from each start."), Some(same) => format!("AXIOM doesn't take cron's fields. Write \"{same}\" instead."), None => format!("AXIOM doesn't take cron's fields. {TAKES}") });
     }
     let line = match all[..] { ["every", n] => format!("every = \"{n}\""), ["at", ref t @ ..] if !t.is_empty() => format!("at = \"{}\"", t.join(" ")), _ => String::new() };
     if !line.is_empty() && !line.contains('\\') && read_it("x", &format!("name = \"x\"\nsays = \"x\"\nrun = \"/x\"\n{line}\n")).is_ok() { return Ok(line); }
     Err(format!("\"{}\" can't be used. {TAKES}", read::short(&words)))
 }
-/// What does the same as these fields, if anything does.
+/// What does the same as these fields, or nearly, if anything does.
 fn cron(f: &[&str]) -> Option<String> {
     let number = |s: &str, most: u32| s.parse::<u32>().ok().filter(|n| *n <= most);
     // A step that doesn't fit into the hour, or the day, begins anew there.
@@ -47,7 +47,9 @@ pub fn text(name: &str, when: &str, run: &[String]) -> Result<String, String> {
     if run.iter().any(|w| !w.chars().all(read::shows)) { return Err("The command has a line end or a letter in it that can't be shown, so it can't be used.".into()); }
     let quoted = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     let says: String = run.join(" ").chars().take(80).collect();
-    let text = format!("name = {}\nsays = {}\n{when}\nrun = [{}]\n", quoted(name), quoted(&says), run.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(", "));
+    // As cron does: a script often ends with something else than 0 and means nothing by it.
+    let once = if when.ends_with("\"sign-in\"") { "" } else { "again = \"never\"\n" };
+    let text = format!("name = {}\nsays = {}\n{when}\n{once}run = [{}]\n", quoted(name), quoted(&says), run.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(", "));
     let s = read_it(name, &text)?;
     if s.run == run { Ok(text) } else { Err("The command can't be written down as it is.".into()) }
 }

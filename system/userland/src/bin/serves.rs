@@ -17,6 +17,8 @@ fn main() {
         ["fails", n, file] => { let k = before(file); if k < n.parse().unwrap() { println!("try {k}"); exit(1); } println!("it stays now"); stay() }
         ["ends", n] => exit(n.parse().unwrap()),
         ["stays"] => stay(),
+        // A system call that there isn't: the kernel's log says so, which can be seen from outside.
+        ["calls", n] => { call(n.parse().unwrap(), &[]); stay() }
         // Signal 15 does nothing to it.
         ["deaf"] => { let ignore = [1u64, 0, 0, 0]; call(13, &[15, ignore.as_ptr() as u64, 0, 8]); println!("deaf"); stay() }
         // The first time it leaves a child behind, which goes on.

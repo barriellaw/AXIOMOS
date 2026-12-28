@@ -1205,7 +1205,8 @@ fn what_add_understands() {
     assert_eq!(add::when("at 25:00").unwrap_err(), format!("\"at 25:00\" can't be used. {takes}"));
     // What cron takes, where there is something that does the same.
     for (fields, same) in [("*/15 * * * *", "every 15m"), ("* * * * *", "every 1m"), ("0 * * * *", "every 1h"), ("0 */6 * * *", "every 6h"), ("30 3 * * *", "at 03:30"), ("5 23 * * *", "at 23:05"), ("30 3 * * 0", "at sun 03:30"), ("30 3 * * 7", "at sun 03:30"), ("0 12 * * Fri", "at fri 12:00")] {
-        assert_eq!(add::when(fields), Err(format!("AXIOM doesn't take cron's fields. Write \"{same}\" instead.")));
+        let near = if same.starts_with("every") { format!("The nearest is \"{same}\", counted from each start.") } else { format!("Write \"{same}\" instead.") };
+        assert_eq!(add::when(fields), Err(format!("AXIOM doesn't take cron's fields. {near}")));
         assert!(add::when(same).is_ok_and(|l| with(Whose::Person, &[&l]).is_ok()), "{same}");
     }
     for fields in ["*/7 * * * *", "0 */5 * * *", "30 3 1 * *", "30 3 * 1 *", "30 3 * * 1-5", "1,2 3 * * *", "61 3 * * *", "30 24 * * *", "30 3 * * 8", "5 * * * *", "*/0 * * * *", "0 */0 * * *", "99999999999999999999 3 * * *"] { assert_eq!(add::when(fields), Err(format!("AXIOM doesn't take cron's fields. {takes}")), "{fields}"); }
@@ -1226,7 +1227,8 @@ fn what_add_writes_can_be_read() {
             Ok(t) => {
                 assert!(!odd, "{run:?}");
                 let s = read::read(&File { whose: Whose::Person, folder: "/f", name: "x.service", text: t.as_bytes() }).unwrap();
-                assert_eq!((&s.run, s.when, s.user), (&run, When::Every(3600), "person".into()));
+                // Once, as cron would: what a script ends with often means nothing.
+                assert_eq!((&s.run, s.when, s.user, s.again), (&run, When::Every(3600), "person".into(), Again::Never));
                 assert!(s.says.chars().count() <= 80 && s.says.starts_with("/bin/x"));
                 good += 1;
             }
@@ -1319,14 +1321,20 @@ fn a_job_that_fails() {
         assert_eq!((o.starts("backup").len(), o.state("backup"), o.next("backup")), (6, State::GivenUp, Some("2026-12-30 03:30".into())), "{takes}");
         // What counts is when the run began, not its tries.
         let t = at("2026-12-29 03:30");
-        assert!(o.w.state(false).starts_with(&format!("backup - {} {t} ", at(MONDAY))) && o.w.state(false).ends_with(" 1 03:30\n"), "{}", o.w.state(false));
+        assert!(o.w.state(false).starts_with(&format!("backup - {} {t} ", at(MONDAY))) && o.w.state(false).ends_with(" given-up 03:30\n"), "{}", o.w.state(false));
         // One window, however many nights it fails; and one again after it had worked.
         assert_eq!(o.took(&["notice"]), ["notice Backup failed: Backup failed 6 times in a row. AXIOM tries again at its next time. No copies are made."]);
         o.until("2026-12-31 12:00", takes, End::Code(1));
         assert_eq!((o.starts("backup").len(), o.took(&["notice"]).len()), (12, 0));
-        o.until("2027-01-01 12:00", takes, End::Code(0));
+        // Also when AXIOM was off in between.
+        let mut o = o.later("2027-01-01 03:00");
+        assert_eq!(o.state("backup"), State::GivenUp);
+        o.until("2027-01-01 04:50", takes, End::Code(1));
+        assert_eq!((o.starts("backup").len(), o.took(&["notice"]).len()), (6, 0));
+        o.until("2027-01-02 02:00", takes, End::Code(0));
+        o.until("2027-01-02 12:00", takes, End::Code(0));
         assert_eq!((o.starts("backup").len(), o.state("backup")), (1, State::Waiting));
-        o.until("2027-01-02 12:00", takes, End::Code(1));
+        o.until("2027-01-03 12:00", takes, End::Code(1));
         assert_eq!(o.took(&["notice"]).len(), 1);
     }
     // A person's own has none until 57.
@@ -1342,7 +1350,7 @@ fn a_job_that_fails() {
     assert_eq!((o.when("cannot a"), o.state("a")), (vec![0, 1000, 3000, 7000, 15_000, 31_000], State::GivenUp));
     o.wait(3_600_000);
     assert_eq!(o.when("cannot a").len(), 12);
-    assert!(o.w.state(false).contains(" cannot every-3600\n"), "{}", o.w.state(false));
+    assert!(o.w.state(false).contains(" given-up every-3600\n"), "{}", o.w.state(false));
     // `never`: one try is all.
     let mut o = World::new(vec![own("a", &["every = \"1h\"", "again = \"never\""])]);
     o.until("2026-12-28 10:59", 1000, End::Code(1));
@@ -1365,7 +1373,7 @@ fn a_time_during_a_run() {
     // The next run says it again.
     o.wait(20 * 60_000);
     assert_eq!(o.took(&["log a: Its"]), [LEFT_OUT]);
-    // A time that comes between two tries begins a new run, with six tries of its own.
+    // A time that comes between two tries begins a new run, but they are counted on. Otherwise a short job that always fails would never be given up.
     let mut o = World::new(vec![own("a", &["every = \"1m\""])]);
     o.wait(0);
     for _ in 0..5 { while o.main.is_empty() { o.wait(500); } o.wait(6000); o.ends("a", End::Code(1), false); }
@@ -1376,8 +1384,60 @@ fn a_time_during_a_run() {
     o.wait(15_000);
     assert_eq!(o.when("start a"), [60_000]);
     o.ends("a", End::Code(1), false);
-    o.wait(1000);
-    assert_eq!(o.when("start a"), [60_000, 61_000]);
+    assert_eq!(o.state("a"), State::GivenUp);
+    o.wait(60_000);
+    assert_eq!(o.when("start a"), [60_000, 120_000]);
+    let mut o = World::new(vec![axioms("a", &["every = \"1m\""])]);
+    o.until("2026-12-28 10:20", 20_000, End::Code(1));
+    assert!(o.when("log a: given up until its next time: it failed 6 times in a row").len() > 3 && o.took(&["notice"]).len() == 1);
+}
+
+/// Whoever deletes a job's file, or changes what it does, needn't tell anybody: the folders are read before it begins.
+#[test]
+fn a_job_begins_with_what_its_file_says() {
+    let mut o = World::new(vec![own("wipe", &["at = \"03:30\""]), own("copy", &["at = \"03:30\""]), own("moved", &["at = \"03:30\""]), own("off", &["at = \"03:30\""])]);
+    o.files.0 = vec![own("copy", &["at = \"03:30\"", "after = [\"nobody\"]"]), own("moved", &["at = \"05:00\""]), own("off", &["at = \"03:30\"", "on = \"no\""])];
+    o.until("2026-12-29 04:00", 1000, End::Code(0));
+    assert_eq!(o.took(&["start"]), ["start copy"]);
+    assert_eq!(o.w.service(o.i("copy")).after, ["nobody"]);
+    o.until("2026-12-29 06:00", 1000, End::Code(0));
+    assert_eq!(o.starts("moved"), ["2026-12-29 05:00"]);
+}
+
+/// What was off on purpose has missed nothing, whichever way it was turned off.
+#[test]
+fn turned_on_in_its_file() {
+    let job = |on: &str| vec![own("n", &["at = \"03:30\"", on])];
+    for how in ["file", "gone", "restart"] {
+        let mut o = World::new(if how == "gone" { job("on = \"yes\"") } else { job("on = \"no\"") });
+        if how == "gone" { o.files.0.clear(); o.ask(1, "again n"); }
+        o.until("2026-12-31 10:00", 1000, End::Code(0));
+        o.files.0 = job("on = \"yes\"");
+        let mut o = if how == "restart" { o.later("2026-12-31 10:00") } else { o };
+        o.ask(1, "again n");
+        assert_eq!(o.took(&["answer 1 ok"]), ["answer 1 ok n runs next at 2027-01-01 03:30 UTC."], "{how}");
+        o.until("2027-01-01 03:00", 1000, End::Code(0));
+        assert!(o.starts("n").is_empty(), "{how}");
+    }
+}
+
+/// The administrator puts in a service whose name a person has already. Nothing of the old one's belongs to the new one.
+#[test]
+fn a_name_changes_hands() {
+    let mut o = World::new(vec![theirs("tidy", &["at = \"03:30\""]), theirs("run", &[])]);
+    o.ask(1, "off tidy");
+    o.files = (vec![own("tidy", &["at = \"05:00\""]), own("run", &[])], ["tidy", "run"].map(|n| Refused { name: n.into(), whose: Whose::Person, folder: "/f".into(), why: "there is already one".into() }).into());
+    o.did.clear();
+    o.ask(1, "again tidy");
+    assert_eq!(o.took(&["answer", "signal", "start"]), ["signal 15 run", "start run", "answer 1 ok tidy runs next at 2026-12-29 05:00 UTC."]);
+    assert!(o.w.state(true).contains("tidy off ") && o.w.state(false).contains("tidy - ") && o.w.state(false).contains("run - "), "{}", o.w.state(false));
+    // `stop` reaches the one that has the name now.
+    let new = o.w.rows().iter().filter(|r| r.name == "run").map(|r| (r.i, r.whose)).collect::<Vec<_>>();
+    assert_eq!(new.iter().map(|n| n.1).collect::<Vec<_>>(), [Whose::Person, Whose::Admin]);
+    o.ask(1, "stop run");
+    assert_eq!(o.w.rows().iter().find(|r| r.i == new[1].0).unwrap().state, State::On);
+    assert_eq!(o.w.service(new[1].0).whose, Whose::Admin);
+    assert!(o.did.last().unwrap().1.starts_with("signal 15"));
 }
 
 #[test]
@@ -1497,8 +1557,8 @@ fn a_new_time_counts_at_once() {
     }
     // Its file is gone: it ends, and has no next time.
     let mut o = World::new(vec![own("n", &["every = \"1h\""]), own("b", &[])]);
-    o.files.0.remove(0);
     o.wait(0);
+    o.files.0.remove(0);
     o.ends("n", End::Code(0), false);
     o.ask(1, "again b");
     o.did.clear();

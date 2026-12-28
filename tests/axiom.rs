@@ -2689,7 +2689,10 @@ fn a_command_becomes_a_job() {
     script += &say("alone", "services add 'every 1h' busybox echo it ran");
     script += "/axiom/services watch &\nbusybox sleep 1\n";
     script += &say("log", "services log busybox");
-    script += &say("add", "services add 'at 03:30' busybox cat list.txt 'a \"b\\' /home/list.txt");
+    script += &say("add", "services add 'at 03:30' busybox cat 'a \"b\\' /home/list.txt");
+    // It would run in another folder, where the same words mean something else.
+    script += &say("here", "services add 'every 7d' busybox rm -r list.txt");
+    script += &say("dot", "services add 'every 7d' busybox cp -r . /tmp/x");
     script += &say("file", &format!("cat {MINE}/busybox-2.service\nbusybox stat -c %a {MINE}/busybox-2.service"));
     script += &say("list", "services");
     // A name that something is remembered of isn't given again: this one would begin turned off.
@@ -2707,13 +2710,15 @@ fn a_command_becomes_a_job() {
     let c = close(&t);
     let part = |n: &str| { let from = c.find(&format!("[{n}\n")).unwrap_or_else(|| panic!("{n} isn't there\n{t}")); let c = &c[from + n.len() + 2..]; c[..c.find(&format!("{n} gave ")).unwrap_or_else(|| panic!("{n} never ended\n{t}")) + n.len() + 7].to_string() };
     let is = |n: &str, want: &str| assert_eq!(part(n), want, "{t}");
-    is("alone", &format!("busybox is in {MINE}/busybox.service.\nServices aren't running. It counts from their next start.\nTo turn it off, type \"services off busybox\".\nalone gave 0"));
+    is("alone", &format!("busybox is in {MINE}/busybox.service.\nServices aren't running. It counts from their next start.\nTo turn it off, type \"services off busybox\". To remove it, delete that file.\nalone gave 0"));
     has(&part("log"), &["started\n", "it ran\n", "ended with 0\n"]);
     let add = part("add");
-    assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30 UTC.\n\"list.txt\" will be looked for in /. Write its whole path.\nTo turn it off, type \"services off busybox-2\".\nadd gave 0"), "{t}");
-    is("file", "name = \"busybox-2\"\nsays = \"/bin/busybox cat list.txt a \\\"b\\\\ /home/list.txt\"\nat = \"03:30\"\nrun = [\"/bin/busybox\", \"cat\", \"list.txt\", \"a \\\"b\\\\\", \"/home/list.txt\"]\n600\nfile gave 0");
+    assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30 UTC.\nTo turn it off, type \"services off busybox-2\". To remove it, delete that file.\nadd gave 0"), "{t}");
+    is("here", "\"list.txt\" would be looked for in /, not in this folder. Write its whole path: /home/list.txt\nhere gave 1");
+    is("dot", "\".\" would be looked for in /, not in this folder. Write its whole path: /home\ndot gave 1");
+    is("file", "name = \"busybox-2\"\nsays = \"/bin/busybox cat a \\\"b\\\\ /home/list.txt\"\nat = \"03:30\"\nagain = \"never\"\nrun = [\"/bin/busybox\", \"cat\", \"a \\\"b\\\\\", \"/home/list.txt\"]\n600\nfile gave 0");
     let list = part("list");
-    for (n, end) in [("busybox", "yours /bin/busybox echo it ran"), ("busybox-2", " 03:30 UTC yours /bin/busybox cat list.txt a \"b\\ /home/list.txt")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} waiting 20")) && l.contains(" UTC - 20") && l.ends_with(end)), "{n}\n{t}"); }
+    for (n, end) in [("busybox", "yours /bin/busybox echo it ran"), ("busybox-2", " 03:30 UTC yours /bin/busybox cat a \"b\\ /home/list.txt")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} waiting 20")) && l.contains(" UTC - 20") && l.ends_with(end)), "{n}\n{t}"); }
     let next = part("next");
     assert!(next.contains(&format!("busybox-3 is in {MINE}/busybox-3.service.\nbusybox-3 runs next at 20")) && next.ends_with("next gave 0"), "{t}");
     assert!(part("check").starts_with("busybox-3.service is right.\nIt runs next at 20"), "{t}");
@@ -2721,7 +2726,7 @@ fn a_command_becomes_a_job() {
     is("no path", "/home/nobody-here can't be started: There is no file with that name.\nno path gave 1");
     assert!(part("no program").starts_with("/home/list.txt can't be started: ") && part("no program").ends_with(" gave 1"), "{t}");
     is("quotes", "There is no program called \"busybox date\". Put quotes only around the time, not around the command.\nquotes gave 1");
-    is("cron", "AXIOM doesn't take cron's fields. Write \"every 15m\" instead.\ncron gave 1");
+    is("cron", "AXIOM doesn't take cron's fields. The nearest is \"every 15m\", counted from each start.\ncron gave 1");
     assert!(part("words").starts_with("\"at\" can't be used. It takes \"at 03:30\"") && part("nothing").starts_with("Use:\n"), "{t}");
     is("left", "busybox-3.service busybox.service\nleft gave 0");
 }
@@ -2789,6 +2794,24 @@ fn the_watcher_comes_back() {
     let (one, once) = t.split_once("one:\n").unwrap().1.split_once("once:\n").unwrap();
     // What the first watcher had collected in its last seconds went with it.
     assert!(one.trim_end().ends_with("ended by signal 15") && one.contains("started") && once.matches("started").count() == 1, "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// The power goes while a job runs, which may be the job's own doing. It had its turn: that is on the disk before it begins.
+#[test]
+fn a_job_that_takes_axiom_along_runs_once() {
+    if !ready() { return; }
+    let data = save_disk("along", 1024);
+    let job = [placed("bad", "calls 999", "every = \"1h\"\n")];
+    let calls = "[axiom] serves asked for unknown system call 999";
+    let mut d = desk_serving("along", &data, &job);
+    d.said(calls, 1);
+    drop(d);
+    let mut d = desk_serving("along", &data, &job);
+    d.appears(1);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!d.log().contains(calls), "{}", d.log());
+    drop(d);
     let _ = fs::remove_file(data);
 }
 
@@ -2867,13 +2890,13 @@ fn a_safe_start_has_only_axioms_own_services() {
     let data = save_disk("own", 1024);
     let serves = fs::read(axiom_host::SERVES).unwrap();
     let (own, mine) = (b"name = \"own\"\nsays = \"a\"\nrun = \"/t/serves stays\"\nif-off = \"a\"\n", placed("mine", "stays", ""));
-    let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\npoweroff\n")], &["-no-reboot", "-rtc", "base=2020-01-01T00:00:00"]);
+    let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\nservices add 'at 03:30' busybox date >> /home/out\npoweroff\n")], &["-no-reboot", "-rtc", "base=2020-01-01T00:00:00"]);
     d.hold_shift();
     d.appears(1);
     d.terminal(RUN_S);
     d.off("poweroff in Terminal");
     let t = close(&inside_with("own2", "cat /home/out\n", &[], Some(&data)));
-    assert!(t.contains("\nown on 20") && t.contains(" AXIOM's a\n") && t.contains("\nThis is a safe start: only AXIOM's own services run.\n") && t.contains("\nThe clock isn't set, so nothing runs at a time of the day yet.\n") && !t.contains("mine"), "{t}");
+    assert!(t.contains("\nown on 20") && t.contains(" AXIOM's a\n") && t.contains("\nThis is a safe start: only AXIOM's own services run.\n") && t.contains("\nThe clock isn't set, so nothing runs at a time of the day yet.\n") && t.contains("busybox.service.\nThis is a safe start. It counts from the next ordinary start.\n") && !t.contains("mine"), "{t}");
     let _ = fs::remove_file(data);
 }
 

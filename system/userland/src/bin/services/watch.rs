@@ -49,6 +49,9 @@ struct Run {
 impl Run {
     /// What its file says now.
     fn file(&self) -> &Service { self.new.as_ref().unwrap_or(&self.s) }
+    /// What is remembered of when it runs: `off` says that no time counts.
+    fn seen(&self) -> String { if self.file().timed() && !self.on() { "off".into() } else { word(self.file().when) } }
+    fn is_due(&self, now: Now) -> bool { matches!(self.phase, Phase::Idle | Phase::Pause(_)) && self.due.is_some_and(|t| t <= now.clock) }
     fn on(&self) -> bool { let s = self.file(); self.choice.filter(|_| s.stays_on.is_none()).unwrap_or(s.on) }
     fn state(&self) -> State {
         match &self.phase {
@@ -66,7 +69,7 @@ impl Run {
 enum Want { Runs, Gone }
 struct Line { choice: Option<bool>, past: Past, result: String, when: String }
 #[derive(Default)]
-pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
+pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** A job's time has come, and the folders are being read before it begins. */ due: bool, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
 
 impl Watch {
     /// `state` is what `state` gave the last time, for a person's as the second. `ran` names those that ran since AXIOM started, when only the watcher starts again.
@@ -84,33 +87,38 @@ impl Watch {
     /// The folders were read. What runs is left alone, unless its file is gone.
     pub fn read_again(&mut self, all: Vec<Service>, refused: Vec<Refused>, now: Now) -> Vec<Do> {
         let (mut d, mut turned) = (vec![], false);
-        let known: BTreeMap<String, usize> = self.all.iter().enumerate().map(|(i, r)| (r.s.name.clone(), i)).collect();
-        let (there, broken): (BTreeSet<String>, BTreeSet<&str>) = (all.iter().map(|s| s.name.clone()).collect(), refused.iter().map(|r| &r.name[..]).collect());
+        // A person's isn't the administrator's of the same name: neither its `off` nor its last start goes with the name.
+        let key = |s: &Service| (s.whose == Whose::Person, s.name.clone());
+        let known: BTreeMap<(bool, String), usize> = self.all.iter().enumerate().map(|(i, r)| (key(&r.s), i)).collect();
+        let (there, names): (BTreeSet<(bool, String)>, BTreeSet<String>) = (all.iter().map(key).collect(), all.iter().map(|s| s.name.clone()).collect());
+        let broken: BTreeSet<&str> = refused.iter().map(|r| &r.name[..]).filter(|n| !names.contains(*n)).collect();
         let mut fresh = vec![];
         for s in all {
-            let Some(&i) = known.get(&s.name) else {
-                let old = self.strangers.remove(&(s.whose == Whose::Person, s.name.clone())).unwrap_or(Line { choice: None, past: Past { since: now.clock, start: None, end: None }, result: "-".into(), when: String::new() });
-                let mut past = read::settled(old.past, now.clock);
-                // Another time than the one that was last seen: that one wasn't missed.
-                if s.timed() && old.when != word(s.when) { past.since = now.clock; }
+            let Some(&i) = known.get(&key(&s)) else {
+                let old = self.strangers.remove(&key(&s)).unwrap_or(Line { choice: None, past: Past { since: now.clock, start: None, end: None }, result: "-".into(), when: String::new() });
+                let (past, lost) = (read::settled(old.past, now.clock), s.timed() && old.result == LOST);
                 fresh.push(self.all.len());
-                self.all.push(Run { s, new: None, here: true, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: false, open: false, notes: vec![], due: None, late: false, lost: false });
+                let mut r = Run { s, new: None, here: true, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: lost, open: false, notes: vec![], due: None, late: false, lost };
+                // Another time than the one that was last seen, or it was off then: that one wasn't missed.
+                if r.s.timed() && old.when != r.seen() { r.past.since = now.clock; }
+                self.all.push(r);
                 continue;
             };
             let r = &mut self.all[i];
-            if !std::mem::replace(&mut r.here, true) { fresh.push(i); }
-            let (was, old) = (r.file().timed(), r.file().when);
-            if s.timed() && s.when != old { r.past.since = now.clock; turned = true; }
+            let back = !std::mem::replace(&mut r.here, true);
+            if back { fresh.push(i); }
+            let (was, old) = (r.file().timed(), if back { String::new() } else { r.seen() });
             // From now on it runs all the time, and nothing else would ever start it.
             if was && !s.timed() && r.phase == Phase::Idle { fresh.push(i); }
             let waits = !was && s.timed() && matches!(r.phase, Phase::Held | Phase::Pause(_));
             r.new = (s != r.s).then_some(s);
+            if r.file().timed() && r.seen() != old { r.past.since = now.clock; turned = true; }
             if waits { self.idle(i, now, &mut d); }
             if self.all[i].phase == Phase::Idle { self.take_new(i, &mut d); }
         }
         for i in 0..self.all.len() {
             let r = &mut self.all[i];
-            if there.contains(&r.s.name) || !r.here { continue; }
+            if there.contains(&key(&r.s)) || !r.here { continue; }
             // One with a mistake in its file goes on, but isn't started again.
             r.here = false;
             if !broken.contains(&r.s.name[..]) { self.stop(i, Then::Nothing, now, &mut d); } else if matches!(r.phase, Phase::Held | Phase::Pause(_)) { self.idle(i, now, &mut d); }
@@ -126,6 +134,15 @@ impl Watch {
             for i in 0..self.all.len() { let r = &self.all[i]; if r.here && r.stuck.is_none() && (begins.contains(&i) || matches!(r.s.socket, Some(Socket::Port(_)))) { self.open(i, &mut d); } }
             for i in begins { self.wish(i, now); }
             for i in 0..self.all.len() { self.plan(i, now, &mut d); }
+            if std::mem::take(&mut self.due) {
+                for i in 0..self.all.len() {
+                    if !self.all[i].is_due(now) { continue; }
+                    // What comes between two tries counts them on, or a short job that always fails would never be given up.
+                    if let Phase::Pause(_) = self.all[i].phase { self.all[i].phase = Phase::Idle; } else { self.all[i].tries = 0; }
+                    self.wish(i, now);
+                    self.plan(i, now, &mut d);
+                }
+            }
             self.pump(now, &mut d);
         }
         if !fresh.is_empty() || turned { d.push(Do::Remember); }
@@ -199,6 +216,7 @@ impl Watch {
                 r.tries = if long && (r.s.when == When::Always || r.s.again == Again::Always) { 0 } else { r.tries + 1 };
                 if r.tries >= TRIES {
                     r.given_up = true;
+                    if job { r.result = LOST.into(); }
                     let told = std::mem::replace(&mut r.lost, true) && job;
                     let mut name = r.s.name.clone();
                     if let Some(c) = name.get_mut(..1) { c.make_ascii_uppercase(); }
@@ -233,12 +251,9 @@ impl Watch {
             }
         }
         for i in 0..self.all.len() {
-            if self.all[i].due.is_some_and(|t| t <= now.clock) {
-                // Between two tries it begins anew.
-                if let Phase::Pause(_) = self.all[i].phase { self.all[i].phase = Phase::Idle; }
-                if self.all[i].phase == Phase::Idle { self.all[i].tries = 0; self.wish(i, now); }
-                self.plan(i, now, &mut d);
-            }
+            // Somebody may have deleted its file, or changed what it does, without a word. `read_again` begins it.
+            if self.all[i].is_due(now) { if !std::mem::replace(&mut self.due, true) { d.push(Do::Read); } continue; }
+            if self.all[i].due.is_some_and(|t| t <= now.clock) { self.plan(i, now, &mut d); }
             match &mut self.all[i].phase {
                 Phase::Pause(t) if *t <= now.ms => self.start(i, now, &mut d),
                 Phase::Runs { until: Some(t), .. } if *t <= now.ms => {
@@ -298,7 +313,7 @@ impl Watch {
     pub fn state(&self, person: bool) -> String {
         let time = |t: Option<i64>| t.map_or("-".to_string(), |t| t.to_string());
         let one = |name: &str, choice: Option<bool>, p: &Past, result: &str, when: &str| format!("{name} {} {} {} {} {result} {when}\n", match choice { None => "-", Some(true) => "on", Some(false) => "off" }, p.since, time(p.start), time(p.end));
-        let mut all: Vec<String> = self.all.iter().filter(|r| (r.s.whose == Whose::Person) == person).map(|r| one(&r.s.name, r.choice, &r.past, &r.result, &word(r.file().when)))
+        let mut all: Vec<String> = self.all.iter().filter(|r| (r.s.whose == Whose::Person) == person).map(|r| one(&r.s.name, r.choice, &r.past, &r.result, &r.seen()))
             .chain(self.strangers.iter().filter(|(k, _)| k.0 == person).map(|(k, l)| one(&k.1, l.choice, &l.past, &l.result, &l.when))).collect();
         all.sort();
         all.concat()
@@ -309,7 +324,7 @@ impl Watch {
         let mut say = |ok: bool, s: String| d.push(Do::Answer(who, ok, vec![s]));
         let away = matches!(what, "stop" | "off");
         // What runs can be stopped, also when there is something wrong with its file by now.
-        let found = self.all.iter().position(|r| r.s.name == name && (r.here || away && r.phase != Phase::Idle));
+        let found = self.all.iter().position(|r| r.s.name == name && r.here).or(self.all.iter().position(|r| r.s.name == name && away && r.phase != Phase::Idle));
         let Some(i) = found else { return say(false, self.refused.iter().find(|r| r.name == name).map_or_else(|| format!("There is no service called \"{name}\"."), |r| r.why.clone())) };
         let r = &mut self.all[i];
         if away && let Some(why) = &r.new.as_ref().unwrap_or(&r.s).stays_on { return say(false, why.clone()); }
@@ -443,6 +458,8 @@ impl Watch {
     fn over(&mut self, d: &mut Vec<Do>) { if self.leaving && !self.gone && self.all.iter().all(|r| r.phase == Phase::Idle) { self.gone = true; d.push(Do::Gone); } }
 }
 const OFF: &str = "AXIOM is turning off.";
+/// The result of a job that failed six times, so that nobody is told every morning.
+const LOST: &str = "given-up";
 
 /// When it runs, in one word, for the list of what is remembered.
 fn word(w: When) -> String {

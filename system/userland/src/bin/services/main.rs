@@ -29,6 +29,7 @@ const PERSON: &str = "/run/user/0";
 /// The watcher's own files lie from here on, so that a service's can be put at 0 to 4.
 const HIGH: u64 = 10;
 const MOST: usize = 256;
+const SAFE: &str = "This is a safe start: only AXIOM's own services run.";
 const CLIENTS: usize = 16;
 const PATIENCE: u64 = 10_000;
 /// Each write puts off saving everybody's files, so what services print is collected.
@@ -153,6 +154,11 @@ fn add_one(when: &str, program: &str, more: &[&str]) -> Result<(), String> {
     let at = folder.join(at.file_name().ok_or("That is a folder, not a program.")?).to_string_lossy().into_owned();
     if let Some(why) = userland::explain(&at) { return Err(format!("{} can't be started: {why}", read::short(&at))); }
     let run: Vec<String> = [&at[..]].into_iter().chain(more.iter().copied()).map(String::from).collect();
+    // The same words mean something else there: `rm -r tmp` would take AXIOM's own `/tmp`.
+    if let Some(a) = more.iter().find(|a| here != Path::new("/") && !a.is_empty() && !a.starts_with(['/', '-']) && fs::symlink_metadata(here.join(a)).is_ok()) {
+        let whole = here.join(a);
+        return Err(format!("\"{}\" would be looked for in /, not in this folder. Write its whole path: {}", read::short(a), fs::canonicalize(&whole).unwrap_or(whole).display()));
+    }
     // Also names that something is remembered of, or a new job could begin with the "off" of an old one.
     let mut taken: HashSet<String> = [STATE.to_string(), format!("{KEPT}/state")].iter().flat_map(|f| text(f).lines().filter_map(|l| Some(l.split(' ').next()?.to_string())).collect::<Vec<_>>()).collect();
     taken.extend([OWN, ADMIN, MINE, LOGS, KEPT].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| { let n = e.file_name().into_string().ok()?; [".service", ".log", ".log.1"].iter().find_map(|x| n.strip_suffix(x)).map(String::from) }));
@@ -165,12 +171,12 @@ fn add_one(when: &str, program: &str, more: &[&str]) -> Result<(), String> {
     if let Err(e) = done { let _ = fs::remove_file(&file); return Err(failed(e)); }
     let next = match ask(&format!("again {name}")) {
         Some((true, l)) => l.join("\n"),
-        Some((false, l)) => { let _ = fs::remove_file(&file); return Err(format!("{}\nNothing was added.", l.join("\n"))); }
+        Some(_) if ask("list").is_some_and(|(_, l)| l.iter().any(|l| l.ends_with(SAFE))) => "This is a safe start. It counts from the next ordinary start.".into(),
+        Some((false, l)) => { let _ = fs::remove_file(&file); return Err(format!("{}\nNothing was added. Type \"services\" to see which files aren't used.", l.join("\n"))); }
         None => "Services aren't running. It counts from their next start.".into(),
     };
     println!("{name} is in {file}.\n{next}");
-    for a in more { if here != Path::new("/") && !a.is_empty() && !a.starts_with(['/', '-']) && fs::symlink_metadata(here.join(a)).is_ok() { println!("\"{a}\" will be looked for in /. Write its whole path."); } }
-    println!("To turn it off, type \"services off {name}\".");
+    println!("To turn it off, type \"services off {name}\". To remove it, delete that file.");
     Ok(())
 }
 
@@ -275,6 +281,8 @@ impl Watcher {
                 Do::Open(i) => if let Err(why) = self.open(i) { self.log(i, &why); },
                 Do::Shut(i) => { let l = self.live(i); l.socket = None; if let Some((p, n)) = l.path.take() && number(&p) == Some(n) { let _ = fs::remove_file(p); } }
                 Do::Start(i) => {
+                    // That a job had its turn is on the disk before it begins: it may be what takes AXIOM along, and would do so at each start.
+                    if self.w.service(i).timed() && std::mem::take(&mut self.dirty) { self.remember(); call(162, []); }
                     let r = self.start(i);
                     let now = self.now();
                     match r {
@@ -449,7 +457,7 @@ impl Watcher {
     fn table(&self) -> Vec<String> {
         let memory = |i: usize| self.live.get(i).filter(|l| l.pid > 0).and_then(|l| fs::read_to_string(format!("/proc/{}/status", l.pid)).ok()).and_then(|t| t.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok())).unwrap_or(0) * 1024;
         self.w.rows().iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", r.name, match r.state { State::On => "on", State::Waiting => "waiting", State::Off => "off", State::Ended => "ended", State::GivenUp => "given-up" }, r.since, memory(r.i), r.next.map_or("-".into(), |t| t.to_string()),
-            match r.whose { Whose::Axiom => "AXIOM's", Whose::Admin => "the administrator's", Whose::App => "an app's", Whose::Person => "yours" }, r.says)).chain(self.w.refused().iter().map(|r| format!("-\t{r}"))).chain(self.own.then(|| "-\tThis is a safe start: only AXIOM's own services run.".into())).collect()
+            match r.whose { Whose::Axiom => "AXIOM's", Whose::Admin => "the administrator's", Whose::App => "an app's", Whose::Person => "yours" }, r.says)).chain(self.w.refused().iter().map(|r| format!("-\t{r}"))).chain(self.own.then(|| format!("-\t{SAFE}"))).collect()
     }
 
     // ---- Starting ----

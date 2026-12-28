@@ -283,7 +283,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | # | Start with | Shared files | Note |
 |---|---|---|---|
 | 02 | Stage 4, watching folders | `fs.rs`, `sys.rs`, `task.rs` | 47 and 71 need it |
-| 04 | All stages | `fs.rs`, `sys.rs` |  |
+| 04 | All stages | `fs.rs`, `sys.rs`, `task.rs` |  |
 | 05 | Stage 4, reading files when opened | `desktop.rs`, `fs.rs`, `sys.rs` | Read 40 first: it replaces the save disk on real PCs |
 | 07 | Stage 3, the clipboard, together with 13 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The rest is built. Take 13 first |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |

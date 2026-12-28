@@ -156,7 +156,8 @@ files = 256
   the job runs, and that of a service with `at = "start"` or `"sign-in"` isn't made again when only the watcher restarted.
 - **No terminal:** a session that `setsid` (112) makes has none, so `/dev/tty` gives error 6, and a program that leads its group
   gets error 1 from it and keeps its terminal. Call 16 with `0x540E` gives the leader of a session without a terminal the one
-  it names, and makes its group the one that Ctrl+C reaches. All of this is as on Linux; before stage 2 `setsid` kept the terminal.
+  it names, and makes its group the one that Ctrl+C reaches. All of this is as on Linux; before stage 2 `setsid` kept the terminal. From 04 on it answers 1 while
+  another session still has that terminal.
 - **Folders of sockets:** the kernel makes `/run`; the watcher makes `/run/axiom` and whatever else a socket's path needs, mode 755. If something that isn't a socket
   has the name, or a folder can't be made, the service can't start, and its log says why.
 - **Starting:** file 0 is `/dev/null`, 1 and 2 a pipe to the watcher, which puts the time in front

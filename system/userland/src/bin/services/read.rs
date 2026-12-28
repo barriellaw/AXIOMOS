@@ -93,9 +93,9 @@ pub fn read(f: &File) -> Result<Service, String> {
             }
             ("socket", Value::Text(v)) => {
                 if v == "/run/axiom" || v.starts_with("/run/axiom/") { own("\"/run/axiom\"")?; }
-                // Else a program would talk to whoever took the name of the one it means.
-                if f.whose == Whose::App && !v.strip_prefix("$RUN/").and_then(|v| v.strip_prefix(&app[..])).is_some_and(|v| v.starts_with('/')) {
-                    return wrong(format!("an app's socket lies in its own folder, like \"$RUN/{app}/backup\"."));
+                // Else a program would talk to whoever took the name of the one it means: an app may be called `pulse` or `keys`.
+                if f.whose == Whose::App && !v.strip_prefix("$RUN/app/").and_then(|v| v.strip_prefix(app)).is_some_and(|v| v.starts_with('/')) {
+                    return wrong(format!("an app's socket lies in its own folder, like \"$RUN/app/{app}/socket\"."));
                 }
                 if let Some(p) = v.strip_prefix("127.0.0.1:") {
                     own("a port")?;
@@ -138,15 +138,15 @@ pub fn read(f: &File) -> Result<Service, String> {
     Ok(s)
 }
 
-/// The app whose folder it is, in small letters: `/apps/<name>/<version>/services`.
-fn app(f: &File) -> String { if f.whose == Whose::App { f.folder.rsplit('/').nth(2).unwrap_or("").to_ascii_lowercase() } else { String::new() } }
+/// The app whose folder it is: `/apps/<name>/<version>/services`.
+fn app<'a>(f: &File<'a>) -> &'a str { if f.whose == Whose::App { f.folder.rsplit('/').nth(2).unwrap_or("") } else { "" } }
 /// Whether a file may be called so. An app's services have its name in front, or they could switch off what a person made.
 fn right_name(f: &File) -> Result<(), String> {
     let (file, name, app) = (short(f.name), f.name.strip_suffix(".service").unwrap_or(""), app(f));
     if !named(name) { return Err(format!("{file} has to be renamed: in front of \".service\" it takes 1 to 32 of a to z, 0 to 9 and -.")); }
     if f.whose != Whose::App { return Ok(()); }
-    if !named(&app) { return Err(format!("{file} isn't used: an app called \"{}\" can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.", short(&app))); }
-    if name.strip_prefix(&app[..]).is_some_and(|r| r.is_empty() || r.starts_with('-')) { return Ok(()); }
+    if !named(app) { return Err(format!("{file} isn't used: an app called \"{}\" can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.", short(app))); }
+    if name.strip_prefix(app).is_some_and(|r| r.is_empty() || r.starts_with('-')) { return Ok(()); }
     Err(format!("{file} has to be renamed: an app's services are called \"{app}\", or \"{app}-\" and more."))
 }
 /// Whether a letter shows as itself. Those that can't be seen, or turn the direction of a line round, could make a text say something else.
@@ -241,6 +241,7 @@ pub struct Refused { pub name: String, pub whose: Whose, pub folder: String, pub
 pub fn gather(files: &[File]) -> (Vec<Service>, Vec<Refused>) {
     let (mut all, mut refused): (Vec<Service>, Vec<Refused>) = (vec![], vec![]);
     let (mut names, mut sockets) = (BTreeSet::new(), BTreeMap::new());
+    let apps: BTreeSet<&str> = files.iter().map(app).filter(|a| named(a)).collect();
     for f in files {
         let Some(name) = f.name.strip_suffix(".service") else { continue };
         let folder: String = f.folder.chars().filter(|c| shows(*c)).collect();
@@ -248,6 +249,9 @@ pub fn gather(files: &[File]) -> (Vec<Service>, Vec<Refused>) {
         let not = |why: String| no(format!("{} in {folder} isn't used: {why}", short(f.name)));
         // One that can't be called so takes the name from nobody.
         if let Err(e) = right_name(f) { refused.push(no(e)); continue; }
+        // `sync-files` can be of the app `sync` or of the app `sync-files`. It belongs to the one with the longer name.
+        let better = (app(f).len() + 1..=name.len()).rev().filter(|n| *n == name.len() || name.as_bytes()[*n] == b'-').map(|n| &name[..n]).find(|a| f.whose == Whose::App && apps.contains(a));
+        if let Some(a) = better { refused.push(not(format!("that name belongs to the app \"{a}\"."))); continue; }
         if !names.insert(name) { refused.push(not(format!("there is already a service called \"{}\".", short(name)))); continue; }
         let s = match read(f) { Ok(s) => s, Err(e) => { refused.push(no(e)); continue; } };
         if let Some(socket) = &s.socket {

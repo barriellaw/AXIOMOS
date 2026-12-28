@@ -1,7 +1,7 @@
 # 63. Services and timed jobs
 
-**Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`): reading the files, their order,
-and when a job is due. Nothing starts by itself yet; stages 2 to 5 aren't built.
+**Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `@@`): reading the files,
+their order, and when a job is due. Nothing starts by itself yet; stages 2 to 5 aren't built.
 **Needs first:** nothing; 24, stage 3 (limits) for stage 3; 43, 44, 50 and 51 for stage 4.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.
 
@@ -77,11 +77,11 @@ files = 256
 
 | Line | Values | Default |
 |---|---|---|
-| `name` | `[a-z0-9-]{1,32}`, the same as the file's name before `.service`. An app's: the app's name in small letters, alone or with `-` and more behind it | needed |
+| `name` | `[a-z0-9-]{1,32}`, the same as the file's name before `.service`. An app's: the app's name, alone or with `-` and more behind it. It belongs to the app with the longest name that fits, and an app whose name isn't of this form can't have services | needed |
 | `says` | 1 to 80 letters, for people | needed |
 | `run` | A full path and its arguments: a text without quotes of either kind, split at spaces, or a list taken word for word, `["/bin/sh", "-c", "echo a b"]` | needed |
 | `as` | A name from `/etc/passwd`, or `person`: once for each person signed in, from sign-in to sign-out. An app's service is `person` or `nobody`, a person's own always `person`; anything else is refused. Whether there is such a user is for the watcher to look up, from stage 4 | `nobody`; `person` for a person's own |
-| `socket`, `socket-mode` | A path under `/run`, or `127.0.0.1:PORT` for AXIOM's own (76), held also while the service is off; `$RUN/keys` means the person's folder there and needs `as = "person"`, which can have no other: it runs once for each person; three octal digits, `"600"`. `/run/axiom/` is for AXIOM's own only, `/run/user/` written out for nobody, and an app's lies in `$RUN/<app>/`, which the watcher makes: otherwise anyone's file could take the name of a socket that others trust | none; `600` |
+| `socket`, `socket-mode` | A path under `/run`, or `127.0.0.1:PORT` for AXIOM's own (76), held also while the service is off; `$RUN/keys` means the person's folder there and needs `as = "person"`, which can have no other: it runs once for each person; three octal digits, `"600"`. `/run/axiom/` is for AXIOM's own only, `/run/user/` written out for nobody, and an app's lies in `$RUN/app/<app>/`, which the watcher makes and nobody else uses (an app may be called `pulse` or `keys`): otherwise anyone's file could take the name of a socket that others trust | none; `600` |
 | `after` | Up to 32 names, of services in the same folder or an earlier one. A circle is refused, naming its members | empty |
 | `again` | `always`, `on-failure`, `never`. Not `always` with `every` or a time in `at`: that would never end | `on-failure` |
 | `ready` | `started`, or `says-so`: it writes `ready` and a new line to file 4 within 30 s | `started` |
@@ -124,6 +124,7 @@ files = 256
   backup.service isn't text.
   Backup.service has to be renamed: in front of ".service" it takes 1 to 32 of a to z, 0 to 9 and -.
   nightly.service has to be renamed: an app's services are called "sync", or "sync-" and more.
+  sync-files.service in /apps/sync/1/services isn't used: that name belongs to the app "sync-files".
   ```
   What the file says is cut to 40 letters, and what can't be shown is left out, before a message repeats it.
 - **Folders,** later ones never replacing earlier: `/axiom/services.d` (AXIOM's, read-only),
@@ -196,7 +197,8 @@ files = 256
   passed, and waits for its next time (`every`: the last start plus so many whole steps).
 - **A clock that was wrong:** a last start or a `since` more than an hour ahead of the clock doesn't count, or it
   would silence a job for years. For `at` one before 2026 doesn't either; setting such a clock right must not start
-  every job at once, nor leave one whose time always finds the computer off without a run. So as soon as the clock is
+  every job with `at` at once, nor leave one whose time always finds the computer off without a run. (One with `every`
+  runs once then, as after a long time off.) So as soon as the clock is
   right the watcher puts right what a wrong one left (`settled` in `read.rs`), and writes that down: a last start that
   doesn't count is forgotten and `since` becomes the present time; a `since` that doesn't count becomes the last
   start, or the present time. While the clock itself is before 2026, `at` waits.

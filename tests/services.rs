@@ -394,13 +394,17 @@ fn mistakes_are_explained() {
         (Axiom, "on = \"no\"", "backup.service: the line \"if-off\" is missing."),
     ] { assert_eq!(whole(whose, &format!("{start}{line}")), why); }
     // An app's names and sockets begin with its own name, or it could switch off what a person made, or take the socket of the keeper of keys.
-    let app = |folder, name, more: &str| read(&File { whose: App, folder, name: &format!("{name}.service"), text: text_of(name, more).as_bytes() });
-    for (name, more) in [("sync", ""), ("sync-files", ""), ("sync", "as = \"person\"\nsocket = \"$RUN/sync/page\"")] { assert!(app("/apps/Sync/1.2/services", name, more).is_ok()); }
-    for name in ["nightly", "syncer", "synchronise", "a-sync"] { assert_eq!(app("/apps/Sync/1.2/services", name, "").unwrap_err(), format!("{name}.service has to be renamed: an app's services are called \"sync\", or \"sync-\" and more.")); }
-    for socket in ["$RUN/keys", "$RUN/sync", "$RUN/syncer/a", "/run/sync/a", "127.0.0.1:80"] {
-        assert_eq!(app("/apps/Sync/1.2/services", "sync", &format!("as = \"person\"\nsocket = \"{socket}\"")).unwrap_err(), "sync.service line 5: an app's socket lies in its own folder, like \"$RUN/sync/backup\".");
+    let app = |folder: &str, name: &str, more: &str| read(&File { whose: App, folder, name: &format!("{name}.service"), text: text_of(name, more).as_bytes() });
+    for (name, more) in [("sync", ""), ("sync-files", ""), ("sync", "as = \"person\"\nsocket = \"$RUN/app/sync/page\"")] { assert!(app("/apps/sync/1.2/services", name, more).is_ok()); }
+    for name in ["nightly", "syncer", "synchronise", "a-sync"] { assert_eq!(app("/apps/sync/1.2/services", name, "").unwrap_err(), format!("{name}.service has to be renamed: an app's services are called \"sync\", or \"sync-\" and more.")); }
+    for socket in ["$RUN/keys", "$RUN/sync/page", "$RUN/app/sync", "$RUN/app/syncer/a", "$RUN/app/../keys", "$RUN/sync", "$RUN/syncer/a", "/run/sync/a", "127.0.0.1:80"] {
+        assert_eq!(app("/apps/sync/1.2/services", "sync", &format!("as = \"person\"\nsocket = \"{socket}\"")).unwrap_err(), "sync.service line 5: an app's socket lies in its own folder, like \"$RUN/app/sync/socket\".");
     }
-    for folder in ["services", "", "/apps/My App/1/services"] { assert!(app(folder, "sync", "").unwrap_err().ends_with("can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.")); }
+    // Not even an app called like a folder that others trust.
+    for (name, socket) in [("pulse", "$RUN/pulse/native"), ("keys", "$RUN/keys"), ("keys", "$RUN/keys/a")] {
+        assert!(app(&format!("/apps/{name}/1/services"), name, &format!("as = \"person\"\nsocket = \"{socket}\"")).unwrap_err().contains("an app's socket lies in its own folder"), "{socket}");
+    }
+    for folder in ["services", "", "/apps/My App/1/services", "/apps/Sync/1/services"] { assert!(app(folder, "sync", "").unwrap_err().ends_with("can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.")); }
     // A file whose own name can't be right is told so, and not that its text should follow it.
     for name in ["Backup.service", ".service", "a b.service"] { assert_eq!(read(&file(Admin, name, b"name = \"backup\"")).unwrap_err(), format!("{name} has to be renamed: in front of \".service\" it takes 1 to 32 of a to z, 0 to 9 and -.")); }
     assert_eq!(whole(Admin, ""), "backup.service: the line \"name\" is missing.");
@@ -445,7 +449,7 @@ on = "no"
 memory = "200 MB"
 files = 256
 "#;
-    for whose in [Whose::Axiom, Whose::Admin, Whose::App, Whose::Person] { read(&file(whose, "backup.service", good.replace("$RUN/", "$RUN/backup/").as_bytes())).unwrap(); }
+    for whose in [Whose::Axiom, Whose::Admin, Whose::App, Whose::Person] { read(&file(whose, "backup.service", good.replace("$RUN/", "$RUN/app/backup/").as_bytes())).unwrap(); }
     let pieces = ["\"", "\\", "[", "]", ",", "=", "\n", "\r", "#", "$RUN", "..", "/", "ż", "\u{1b}[2J", "\u{202e}", "\0", "99999999999999999999", "every = \"1d\"\n", " "];
     let (mut d, mut read_well) = (Dice(5), 0);
     for _ in 0..100_000 {
@@ -498,6 +502,26 @@ fn the_first_of_two_names_wins() {
     for theirs in [&mine[..], "colour = 1"] {
         let (all, refused) = gather(&[in_folder(Whose::App, "/apps/b/1/services", "nightly.service", theirs.as_bytes()), in_folder(Whose::Person, "/home/.config/axiom/services", "nightly.service", mine.as_bytes())]);
         assert_eq!((all.len(), all[0].whose, refused.len(), refused[0].whose), (1, Whose::Person, 1, Whose::App));
+    }
+    // A name belongs to the app that it fits best, whichever comes first and whether that app's own file is right or wrong.
+    let files = text_of("sync-files", "");
+    for theirs in [&files[..], "colour = 1"] {
+        let (sync, own) = (in_folder(Whose::App, "/apps/sync/1/services", "sync-files.service", files.as_bytes()), in_folder(Whose::App, "/apps/sync-files/1/services", "sync-files.service", theirs.as_bytes()));
+        for order in [[sync, own], [own, sync]] {
+            let (all, refused) = gather(&order);
+            assert!(all.iter().all(|s| s.folder == "/apps/sync-files/1/services") && all.len() == (theirs == files) as usize);
+            assert!(why(&refused).contains(&"sync-files.service in /apps/sync/1/services isn't used: that name belongs to the app \"sync-files\".".to_string()));
+        }
+    }
+    let (more, syn) = (text_of("sync-files-old", ""), text_of("syn", ""));
+    assert_eq!(gather(&[in_folder(Whose::App, "/apps/sync/1/services", "sync-files-old.service", more.as_bytes()), in_folder(Whose::App, "/apps/sync-files/1/services", "sync-files.service", files.as_bytes())]).0.len(), 1);
+    assert_eq!(gather(&[in_folder(Whose::App, "/apps/sync/1/services", "sync-files.service", files.as_bytes()), in_folder(Whose::App, "/apps/syn/1/services", "syn.service", syn.as_bytes())]).0.len(), 2);
+    // `sync-filesystem` isn't of the app `sync-files`, and an app takes no name from AXIOM's own, the administrator's or a person's.
+    let (system, own) = (text_of("sync-filesystem", ""), text_of("sync-files", "if-off = \"a\""));
+    assert_eq!(gather(&[in_folder(Whose::App, "/apps/sync/1/services", "sync-filesystem.service", system.as_bytes()), in_folder(Whose::App, "/apps/sync-files/1/services", "sync-files.service", files.as_bytes())]).0.len(), 2);
+    for whose in [Whose::Axiom, Whose::Admin, Whose::Person] {
+        let (all, _) = gather(&[in_folder(whose, "/any/services", "sync-files.service", own.as_bytes()), in_folder(Whose::App, "/apps/sync-files/1/services", "sync-files.service", files.as_bytes())]);
+        assert_eq!(all.iter().map(|s| s.whose).collect::<Vec<_>>(), [whose]);
     }
     // A person's sockets are compared as well.
     let (one, two) = (text_of("one", "socket = \"$RUN/x\""), text_of("two", "socket = \"$RUN/x\""));

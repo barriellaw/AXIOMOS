@@ -3,7 +3,7 @@
 **Status:** Stage 1 built 2026-12-28 (`d0023a3`, `06630e9`, `9c5daff`, `dbc2c0d`): sums, the generator, its sources, and who waits. Stage 2 built the same day
 (`651fad5`, `0eb3ed9`): sealing, signatures, passwords. Nothing calls them yet. Stages 3 to 6 aren't built.
 **Needs first:** nothing; 63 to run `/axiom/keys`.
-**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 82.
+**Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 81, 82.
 
 ## Why
 
@@ -46,7 +46,7 @@ libraries. Everything else calls its few functions, whose names say what they ar
 | Passwords | `argon2` 0.6.0 | **None found** |
 | Only so that the two above wipe what they leave behind; nothing here calls them | `poly1305` 0.9.1, `blake2` 0.11.0 | `poly1305` with `chacha20poly1305`; `blake2`: **none found** |
 | Wiping keys; comparing without giving away where two differ | `zeroize` 1.9.2; `subtle` 2.6.1 | `subtle`: with `curve25519-dalek`, 2019 |
-| Secure web connections | `rustls` with `ring`, `rustls-webpki` | `rustls`: Cure53, 2020. Userland only |
+| Secure web connections | `rustls` 0.23.49 with `ring` 0.17.14, `rustls-webpki` 0.103.17 | Cure53, June 2020, all three (`rustls` 0.16, and `webpki`, which `rustls-webpki` comes from): two small things. Userland only |
 
 "None found" means that we looked on 2026-12-26 and found none. **The reviews are of 2019 and 2020 and of
 older main versions:** nobody has reviewed the versions named here. On 2026-12-28 no flaw was known in
@@ -80,7 +80,8 @@ one, and never take one that isn't in the table.
 `system/crypto/vendor/`, no build from the network. Changing a version is its own commit, with the
 changes read. `build.rs` puts links to `vendor/` and to the toolchain's own `library/vendor` in one folder and
 names that to cargo: the kernel builds `core` too, and cargo looks for all parts in one place. All together,
-stages 1 and 2 keep 37 crates, 18 MB. **There is no `.cargo/config.toml` in the main folder:** every nested build
+stages 1, 2 and 4 keep 48 crates, 29 MB. `ring` names `windows-sys` for Windows on ARM, which nobody builds here; with its nine companions it would be
+over 50 MB more. So an empty crate of ours takes its place, `system/crypto/nothing/windows-sys`, named under `[patch.crates-io]` in `system/crypto` and `system/userland`. **There is no `.cargo/config.toml` in the main folder:** every nested build
 would follow it. So the workshop crate doesn't use `system/crypto`; its tests run the program `knows`.
 
 **In the kernel, careful with registers.** `task::Task` saves a program's SSE registers when tasks
@@ -95,6 +96,11 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
 
 **On another system** (82's program for whoever holds a key runs on Linux) `curve25519-dalek` may choose AVX-512, which has never run here: AXIOM doesn't
 offer it, and nor does the owner's computer. RUSTSEC-2026-0620 was about just that. Build such a program with `curve25519_dalek_backend="serial"`.
+
+**Secure connections are a part of the crate by themselves,** the feature `web`, which only programs turn on. Not `full`: 52 will switch that on in the
+kernel, and `ring` can't be there. `web` alone uses `std`, and alone lets a library ask the system for something: `ring` calls `getrandom` itself. The time, the
+trusted roots and the connection come from the caller. `rustls` calls its use of `ring` outdated since 0.23.48 (2026-12-03), because `ring` has no way of agreeing on keys that holds against
+quantum computers. No flaw is known in it; see open questions.
 
 ## Where it goes
 
@@ -112,7 +118,11 @@ offer it, and nor does the owner's computer. RUSTSEC-2026-0620 was about just th
 | `src/lib.rs` | The virtual computer gets `virtio-rng-pci`, and can be made with less for the tests |
 | `system/userland/src/bin/knows.rs` | **new**. Runs the known answers, here and inside AXIOM. Only tests use it |
 | `system/userland/src/bin/keys.rs` | **new**. `/axiom/keys`, the keeper of secrets |
-| `system/certs/` | **new**. The list of trusted roots, and where it came from |
+| `system/certs/` | **new**. The trusted roots, one file each, which of them AXIOM's own programs leave out, where they came from, and `renew.py`, which gets them anew |
+| `system/crypto/src/web.rs`, `system/crypto/nothing/` | **new**. A secure connection, behind the feature `web`; the empty crate |
+| `system/userland/src/bin/fetch/` | **new**. `/axiom/fetch`: `main.rs` alone makes system calls; `http.rs` reads what a server says, and may not panic, loop for ever or take memory because of it |
+| `build.rs`, `tests/network.rs`, `docs/ARCHITECTURE.md` | The roots come from `system/certs/`, not from the computer that builds |
+| `tests/fetch.rs` | **new**. Addresses, answers, texts, without QEMU |
 | `tests/crypto.rs` | **new**. Known answers, the generator, and whether the lock files agree, without QEMU |
 | `deny.toml` | **new**. For `cargo deny`: only the crates on the list, known warnings fail |
 
@@ -197,10 +207,32 @@ The libraries' licences (MIT, Apache 2.0, BSD, Unicode) ask for their text besid
 
 ### Certificates
 
-`/etc/ssl/certs/ca-certificates.crt` and the folder beside it, made from Mozilla's published list.
-`system/certs/README.md` says the date and sum. AXIOM's own programs check with `rustls-webpki`:
-TLS 1.2 and 1.3 only. Message: `AXIOM can't be sure that this is really <name>. The connection was
-not made.` No button to go on.
+- **The list** is what Mozilla trusts for websites, from its published report, in `system/certs/`. Its `README.md` says the date and sum. It is data under the
+  Mozilla Public License 2.0, kept unchanged; the licence's text goes to `/axiom/licences/`. Nothing is taken from the computer that builds, and an empty list stops the build.
+- **For Linux programs:** all of it, as `/etc/ssl/certs/ca-certificates.crt`, and beside it one file for each root, named `<hash of its name>.0`, because
+  OpenSSL looks in the folder that way. `/usr/lib/ssl/certs` leads there. Any program can change these, and the change is kept.
+- **For AXIOM's own programs:** `/axiom/roots.pem`, never `/etc/ssl`. What is in `/axiom` is new at every start. Four roots are left out, because Mozilla limits them in a way
+  that a plain list can't say: nothing issued after a date in 2026 (Firmaprofesional, emSign Root CA - G1, Izenpe.com), only names ending in `.tr` (TUBITAK). Any root with such a limit is left out,
+  also when its date hasn't come: the list may be old by then. Linux programs trust the four without the limit, as on Debian.
+- **The check:** `rustls-webpki`, TLS 1.2 and 1.3 only, a name and a root of the list. No option, environment variable or button to go on without it, or with other roots.
+  69 and 81 want a connection to one known key, and TLS 1.3 only; 76 a certain maker and a name. Each of them adds a function of its own in `system/crypto` and keeps the check of the
+  handshake's signature: without it, whoever copied the public certificate would be believed. What makes certificates (81) isn't chosen yet.
+- **Not noticed:** a certificate that was taken back. 76 has a rule of its own.
+- Message: `AXIOM can't be sure that this is really <name>. The connection was not made.` After it one of these:
+  `Nobody AXIOM trusts vouches for it.` / `What it showed belongs to another name.` / `What it showed isn't valid on <date>, today by this computer's clock. If that date is wrong, this may be
+  too.` / `What it showed is damaged or meant for something else.`
+
+### `/axiom/fetch`
+
+`fetch ADDRESS [FILE]` gets one file; `-` as the file prints it. Without a name it takes the one in the address. 47, 53 and 56 build on it.
+
+- Only `https`, HTTP/1.1. At most 5 redirects, each to `https`. 15 seconds to connect; 60 seconds without a byte end it.
+- What arrives goes to `<FILE>.part`, which gets its name when everything is there and otherwise goes away. Nothing that exists is overwritten, neither file nor `.part`. An
+  answer without a size counts as whole only if the server ended the connection properly. One without an end stops when there is no more room.
+- It ends with 0, with 1 when it didn't work, with 2 when it was typed wrong. No message holds anything a server sent.
+- Texts: `There is no address for <name>, or no network.` / `<name> doesn't answer.` / `<name> doesn't speak a secure connection that AXIOM accepts.` /
+  `<name> answered <status> instead of the file. Nothing was kept.` / `The connection to <name> ended before everything was there. Nothing was kept.` / `<file> is already there. Nothing was fetched.` /
+  `<file>.part is there from an earlier try. Delete it first.` / `fetch only takes addresses that begin with https://. At others nobody can say who answers.`
 
 ### `/axiom/keys`
 
@@ -216,7 +248,7 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
    A program checks its own registers while the kernel works.
 2. **The rest of `system/crypto/`:** sealing, signatures, passwords.
 3. **Registers in the kernel:** `with_registers`. Not before 40 or 52 needs the speed; see "careful with registers".
-4. **Certificates,** and `rustls` in one small program of AXIOM's.
+4. **Certificates,** and `rustls` in one small program of AXIOM's, `fetch`.
 5. **`/axiom/keys`.** With a fixed key until 50 is built, and saying so: `Passwords kept here
    aren't protected yet.`
 6. **Someone else looks:** before gate 2.
@@ -227,6 +259,7 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 - 1 GB from `/dev/urandom` passes `dieharder` or `PractRand`. That shows only that nothing is
   grossly wrong.
 - `cargo deny check` runs on GitHub and is green.
+- `fetch` gets a page from the real Internet, and refuses `expired`, `wrong.host`, `self-signed` and `untrusted-root` of badssl.com.
 
 ## Tests
 
@@ -240,12 +273,17 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 - `waits_for_numbers`: without the device and the processor's numbers. The setting `opt/axiom/moments` makes more moments
   count one bit, never fewer, so that the test is there before it is ready.
 - `registers_survive`: a program fills its registers, calls `getrandom` a million times, checks.
+- Stage 4, `tests/crypto.rs`: the list is the one its README names. `knows web` against servers of `openssl s_server`, with keys made in that run: TLS 1.2 and 1.3 with three kinds of key;
+  an unknown maker, another name, too late, too early, one changed byte, nonsense and silence are refused. Only `knows`, which isn't on the disk, can be told other roots or another time.
+  `fetch_knows_who_answers` does it inside AXIOM, also with a clock in 2040. No new system call, so nothing for `attack`.
 - `attack`: `getrandom` with kernel addresses, lengths that wrap and unknown flags, and memory that is taken away while it waits.
 
 ## Open questions
 
 - One vendor for TLS and the kernel (`ring` everywhere)? Default: no; `ring` contains assembly and
   C, which `build.rs` can't build for the kernel today.
+- `aws-lc-rs` instead of `ring` for connections, because it can agree on keys in a way that holds against quantum computers? Default: not now. It is 69 MB of source instead of 9 and
+  wants CMake, and what `fetch` gets is public. Look again before 69, or when `rustls` gives `ring` up. Only `system/crypto` would change.
 - Signatures that hold against quantum computers? Default: leave room (the mark `AXSIG1` can
   become 2) and decide when a reviewed `ml-dsa` library exists.
 

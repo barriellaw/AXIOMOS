@@ -41,7 +41,7 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
-| `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and two files without system calls, `read` (the files, their order, when a job is due) and `watch` (what to do when) |
+| `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
@@ -172,9 +172,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
-- In `services`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file, a service or
+- In `services`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file, a service or
   a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
   Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.
+- A job begins only in `read_again`, after its folder was read, and its last start is on the disk before it does. What sets a job's due time goes through `plan` in `watch.rs`.
+  A folder that can't be read never counts as empty there: every service in it would be stopped.
 - With no service files the watcher writes nothing, not even a folder: every start of the desktop has one, and save disks can be tiny.
 - Folders can be 2,000 deep and the kernel's stack is small. Walk the tree with a list. Letting go of a folder is safe
   anywhere, because `Drop` for `fs::Node` does that.
@@ -256,7 +258,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-28
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services`.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`).
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

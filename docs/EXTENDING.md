@@ -121,8 +121,12 @@ A program that runs without a window, from the start on. `docs/specs/63-services
    `ready = "says-so"` it writes `ready` and a new line to file 4.
 2. One of AXIOM's own: put `<name>.service` in `system/services/`. `build.rs` places it in `/axiom/services.d`. `if-off` is needed and says what a
    person misses without it. For your own computer: put it in `/etc/axiom/services` and type `services again <name>`.
-3. `services check FILE` says what is wrong with a file, `services log <name>` what the program said.
-4. The mouse tests start AXIOM's own services too. In a test with a script, start the watcher yourself: `/axiom/services watch FILE... &`.
+3. At a time: `at = "03:30"`, `at = "sun 03:30"` or `every = "6h"` in the file makes it a job, which ends when it is done. It has six tries each time, so one that ends
+   with something else than 0 without meaning it needs `again = "never"`. From Terminal, `services add "at 03:30" /home/backup.sh` writes such a file for the
+   person. A new rule about jobs goes in `watch.rs`, with a week of it in `tests/services.rs`.
+4. `services check FILE` says what is wrong with a file, `services log <name>` what the program said.
+5. The mouse tests start AXIOM's own services too. In a test with a script, start the watcher yourself: `/axiom/services watch FILE... &`. `desk_starting` with
+   `-rtc base=2026-12-28T22:00:00` sets the clock.
 
 ## A message for a file AXIOM can't run
 

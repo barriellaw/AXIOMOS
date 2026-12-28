@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 300 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
-hand), on a host with KVM. GitHub's runner passed the 276 there were before stage 2 of spec 63 on 2026-12-28 (`173beab`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 323 passed, 7 ignored (five run inside AXIOM: `attack`, `ask`, `traced`, `holds_on` and `falls`; the other two are run by
+hand), on a host with KVM. GitHub's runner passed the 300 there were before stage 3 of spec 63 on 2026-12-28 (`ddc6ab9`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -236,12 +236,16 @@ hand), on a host with KVM. GitHub's runner passed the 276 there were before stag
 - AXIOM starts from a CD in QEMU with OVMF, shows its desktop, runs the Linux, Windows and DOS samples
   and keeps files on a save disk. Never tried: a real computer, another virtual computer.
 
-**Services** (stage 2 of spec 63)
+**Services and timed jobs** (stages 2 and 3 of spec 63)
 
 - This computer's `dbus-daemon` 1.14.10, unchanged, from a file of four lines: AXIOM holds its socket, `dbus-send` asks and gets its
   answer, and again after `services again bus`. It says that `inotify` is missing and goes on.
 - With programs made for the tests: tries after 1, 2, 4, 8 and 16 seconds and then giving up, sockets, logs, every command of `services`, and turning
   off, which waits up to 15 seconds. The watcher, killed from Terminal, is back within 2 seconds with one copy of each service.
+- Jobs: `services add "at 03:30" ...` typed in Terminal at 22:00, AXIOM turned off, on again at 09:00: the job ran once, its log says 09:00, and at noon it didn't
+  run again. With AXIOM on, one ran at 03:30 by itself. QEMU's clock was set for this; no real night has passed. When the
+  power goes just after a job has begun, it doesn't run again at the next start.
+- A person's own services, from `/home/.config/axiom/services`, with their state and logs in `/home/.local/state/axiom/services`.
 
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
@@ -249,9 +253,9 @@ packages, Windows scripts.
 
 ## Known gaps
 
-- **Services: what is missing.** Nothing runs at a time yet: a file with `every` or a clock time is refused, and says so. `memory` and `files` in a
-  file aren't held to. Every service is the administrator. AXIOM has none of its own, so the list is empty until somebody puts a file in
-  `/etc/axiom/services`. Stages 3 and 4 of spec 63.
+- **Services: what is missing.** `memory` and `files` in a file aren't held to. Every service is the administrator, a person's too. AXIOM has none of its own, so the list
+  is empty until somebody adds one. Stage 4 of spec 63.
+- **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
   (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave (24).
 - What services print is written down after 30 seconds at most, or 64 KB, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
@@ -367,9 +371,9 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but jobs at a time, limits and users of their own is built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but limits and users of their own is built. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
-for each gate. None has passed.
+for each gate. None of the gates has passed. The check for a nightly job, in gate 1, passes in QEMU (`a_job_runs_after_a_night_off`).
 
 The owner's goal is every kind of program except, for now, macOS and Android. Most of that is
 still ahead.

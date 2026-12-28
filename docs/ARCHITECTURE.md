@@ -268,9 +268,11 @@ never goes back: `arch::set_rate` takes a new rate and starting point together.
 
 ## Services
 
-`/axiom/services watch` (`system/userland/src/bin/services/`) starts what the files in `/axiom/services.d` and `/etc/axiom/services` name.
+`/axiom/services watch` (`system/userland/src/bin/services/`) starts what the files in `/axiom/services.d`, `/etc/axiom/services` and a person's `/home/.config/axiom/services` name.
 `read.rs` reads them, `watch.rs` decides what to do when, and `main.rs` does it: it alone makes system calls. It makes every socket before it
 starts anything, keeps logs in `/var/log/services`, and listens on `/run/axiom/services` for the command `services`. Without a service it writes nothing.
+A job is a service with a time. Its last start is on the save disk before it begins, and its folder is read again first; with that, a night that AXIOM was off is made up
+for once. While a job is on, the watcher looks at the clock every minute. `add.rs` turns what is typed after `services add` into a file.
 `docs/specs/63-services.md` has the rules.
 
 The kernel starts it and marks it (`Proc::service`); whatever it starts inherits the mark, and nothing can take it off. When the watcher ends, the

@@ -221,8 +221,8 @@ error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever change
 
 Compiles `system/zone.rs`, the service file reader and `watch.rs`, which decides what the watcher does, directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
 message word for word; 100,000 spoiled files; 20,000 random orders; when a job is due, against a walk that tries every minute over two years in eight
-zones. The watcher's rules run against a made-up clock: tries, `ready`, `after`, stopping, requests, what is remembered, logs, and 100,000 random orders of
-events without ever two copies of one service. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
+zones. The watcher's rules run against a made-up clock: weeks of jobs, missed, failing, changed, with a clock that jumps; tries, `ready`, `after`, stopping, requests, what is remembered, logs, and 100,000 random orders of
+events without ever two copies of one service. What `services add` writes for 20,000 random commands is read back word for word. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
 
 ### `tests/xserver.rs`
 
@@ -286,13 +286,20 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `services_start_and_come_back` | A script with fourteen services: tries and giving up, `ready`, `after`, a socket asked before its service is there, a child left behind, no terminal, signals at their defaults, logs and their modes, every command, and clients that flood, stay or never read |
 | `a_socket_changes_hands` | Two services and one path: the later one gets it once the first has let go, and keeps it. A name somebody deleted is made again |
 | `a_pipe_doesnt_stop_the_watcher` | Named pipes in the place of the watcher's own files: it goes on and answers |
-| `logs_leave_room_for_files` | A service that never stops printing, on a small save disk: a file written afterwards is saved |
+| `logs_leave_room_for_files` | Two services that never stop printing, one a person's, on a small save disk: a file written afterwards is saved |
+| `a_person_has_services_too` | One service each in both folders, one name in both, a link and a pipe there, and where state and logs lie |
+| `all_folders_share_the_256` | 256 services for everybody together, the administrator's first. `add` refuses one more |
+| `a_folder_that_cannot_be_read_stops_nobody` | A folder of services that answers with an error: what runs goes on, and the list says why nothing new counts |
+| `a_command_becomes_a_job` | What `services add` writes, says and refuses |
+| `a_job_runs_after_a_night_off` | Gate 1: put in from Terminal in the evening, off at its time, on in the morning and at noon. It ran once, and its log says when |
+| `a_job_runs_while_axiom_is_on` | At half past three it runs, and not before. Without KVM this takes five minutes more |
+| `a_job_that_takes_axiom_along_runs_once` | The power goes as soon as the job has begun: at the next start it doesn't run again |
 | `without_services_nothing_is_written` | The watcher without a service leaves nothing in `/var` |
 | `the_watcher_comes_back` | Killed from Terminal, it is there again with one copy of each service, and what a person started goes on. One with `at = "start"` ran once |
 | `turning_off_waits_for_services` | A service that ignores signal 15 gets its 10 seconds, a window says so, and what is typed meanwhile does nothing |
 | `axiom_works_without_services` | A watcher that ends at once is given up, one that can't be started is tried again, and one that never ends holds AXIOM up for 15 seconds, no longer |
 | `one_given_up_is_told` | A window says which of AXIOM's own services stopped, and what is missing without it |
-| `a_safe_start_has_only_axioms_own_services` | With Shift held, a service from `/etc/axiom/services` doesn't start |
+| `a_safe_start_has_only_axioms_own_services` | With Shift held, a service from `/etc/axiom/services` or a person's folder doesn't start, and `services` and `services add` say why |
 | `the_last_save_is_not_lost_in_silence` | A service writes more on its way out than the save disk holds: AXIOM stays on, says so, and can be used |
 | `dbus_runs_as_a_service` | This computer's `dbus-daemon`, unchanged, answers `dbus-send` through a socket AXIOM holds |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |

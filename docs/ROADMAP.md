@@ -63,7 +63,7 @@ from one.
 | Any program can read every file, the screen's windows and other programs' sockets | No check exists anywhere. Spec 51 |
 | Saved files aren't encrypted; the system isn't checked at start | `README.md`; the loader starts whatever `/axiom/kernel.elf` is |
 | No installer, updates, backups, app store, search, help or notices | Nothing in `desktop.rs` or `system/userland/` |
-| Nothing runs at a time, and no service has a user or a limit of its own | Services start with AXIOM since stage 2 of 63; `watch.rs` refuses a file with a time. Specs 48, 49, 53, 54, 56 and 61 need more. Spec 63 |
+| No service has a user or a limit of its own | Services start with AXIOM and at their times since stage 3 of 63, all as the administrator; `prlimit` says yes and does nothing. Spec 63, stage 4 |
 | The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
 | Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
 | Two files become one when their names aren't text; a dead thread's lock is never given on | `sys::text`; arm 273 in `sys::call`. Spec 75 |
@@ -107,7 +107,7 @@ Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth
                       └─► 44 networks ◄── 06, 38, 49
          06, 07, 10, 19, 26, 27, 30 ──► 46 browser and office ──► 47 developers ◄── 04, 24, 40
          37, 40, 41 ──► 48 staying up                              49 cryptography   (alone)
-         63 services   (alone; before 44, 48, 49's keeper, 53, 54, 56, 61)
+         63 services, stage 4   (24, 43, 44, 50, 51; the rest is built, before 44, 48, 49's keeper, 53, 54, 56, 61)
          65 more PCs, stage 1   (alone)     14, 29 ──► 72 making it yours
          75 calls that say yes  (alone)
 
@@ -192,7 +192,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | 44, 50, 52, 53, 54 and 56 stand on it |
-| 63 | [Services and timed jobs](specs/63-services.md) | none; 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stage 2 on 2026-12-28: programs run by themselves. Jobs at a time are stage 3; its limits wait for 24 |
+| 63 | [Services and timed jobs](specs/63-services.md) | 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stages 2 and 3 on 2026-12-28: programs run by themselves, and at a time. Limits and users of their own are stage 4 |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 | 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Two files with odd names become one: a file is lost. SQLite with a write-ahead log fails in `/home` |
@@ -262,7 +262,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: the jobs in stage 3 of 63, which gate 1 checks, then 49, whose keeper of secrets can now run. Stages 1 and 2 of 63, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: 49, whose keeper of secrets can now run. Stages 1 to 3 of 63, 23, 27, stages 1 to 3
 of 37, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -314,7 +314,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stages 1 to 4 | `arch.rs`, `fs.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
-| 63 | Stage 3 without the limits: jobs at a time, `missed`, `services add` | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Mostly `watch.rs`. The limits wait for stage 3 of 24 |
 | 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
@@ -325,12 +324,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
-**Of 75 to 82,** none goes before the path to gate 1: 37, 63, 49, 30, 19. The one exception is stage 1 of
+**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 30, 19. The one exception is stage 1 of
 75: it is small, and a file is lost without it. In order of weight: 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 
-With several agents, a first round that meets rarely: 32, 63 (jobs), 49, 30, 18, 62 (stage 1)
+With several agents, a first round that meets rarely: 32, 49, 30, 18, 62 (stage 1)
 and 36. Then 07, 64 (stage 1), 19, 28 and 35.
 
 ## Decisions that shape several specs

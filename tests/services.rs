@@ -107,6 +107,17 @@ fn the_list_of_changes_comes_before_the_rule() {
     // The first version of these files had short numbers and no rule.
     let old = [block(0, &[(1000, 1), (2000, 2)], &[60, 120, 180]), body(false, &[(1000, 1), (2000, 2)], &[60, 120, 180])].concat();
     for (t, want) in [(999, 60), (1000, 120), (2000, 180), (1 << 40, 180)] { assert_eq!(zone::offset(&old, t), want, "at {t}"); }
+    // Leap seconds and the two kinds of flags are stepped over, in both blocks.
+    let more = |version, wide: bool| {
+        let mut b = block(version, &[(1000, 1)], &[60, 120]);
+        for (place, n) in [(20, 2u32), (24, 1), (28, 3)] { b[place..place + 4].copy_from_slice(&n.to_be_bytes()); }
+        [b, body(wide, &[(1000, 1)], &[60, 120]), vec![1; 3 * if wide { 12 } else { 8 } + 3]].concat()
+    };
+    let leaps = [more(b'2', false), more(b'2', true), format!("\n{KOLKATA}\n").into()].concat();
+    assert_eq!((zone::offset(&leaps, 999), zone::offset(&leaps, 1000)), (60, 19800));
+    // A rule longer than any there is isn't read: the kernel may ask, and has no time for one of megabytes.
+    let long = |n: usize| made(&format!("<{}>-5", "A".repeat(n - 4)));
+    assert_eq!((zone::offset(&long(255), 0), zone::offset(&long(256), 0), zone::offset(&long(257), 0), zone::offset(&long(1 << 20), 0)), (18000, 18000, 0, 0));
     assert_eq!((zone::offset(&[], 0), zone::offset(b"TZif", 0), zone::offset(b"hello", 0)), (0, 0, 0));
 }
 
@@ -209,7 +220,7 @@ fn a_damaged_zone_file_does_no_harm() {
 
 // ---- One file ----
 
-fn file<'a>(whose: Whose, name: &'a str, text: &'a [u8]) -> File<'a> { File { whose, folder: "/etc/axiom/services", name, text } }
+fn file<'a>(whose: Whose, name: &'a str, text: &'a [u8]) -> File<'a> { File { whose, folder: if whose == Whose::App { "/apps/backup/1/services" } else { "/etc/axiom/services" }, name, text } }
 /// What every file needs, one line each.
 const NEEDED: [(&str, &str); 4] = [("name", "\"backup\""), ("says", "\"Copies your files\""), ("if-off", "\"No copies are made.\""), ("run", "\"/axiom/backup\"")];
 /// Reads what every file needs, with these lines after it or in place of one with the same name.
@@ -289,6 +300,11 @@ fn every_line_right() {
         change(&mut want);
         assert_eq!(with(*whose, lines), Ok(want), "{lines:?}");
     }
+    // A path of 107 bytes, also once the person's folder is written out: /run/user/4294967295/.
+    assert!(with(Admin, &[&format!("socket = \"/run/{}\"", "x".repeat(102))]).is_ok());
+    assert!(with(Person, &[&format!("socket = \"$RUN/{}\"", "x".repeat(86))]).is_ok());
+    // An apostrophe is no quote in a list.
+    assert_eq!(with(Admin, &[r#"run = ["/bin/echo", "it's"]"#]).unwrap().run, ["/bin/echo", "it's"]);
     let longest = format!("name = \"{}\"\nsays = \"{}\"\nrun = \"/a\"", "a".repeat(32), "ż".repeat(80));
     assert!(read(&file(Admin, &format!("{}.service", "a".repeat(32)), longest.as_bytes())).is_ok());
 }
@@ -303,9 +319,9 @@ fn every_line_wrong() {
         (Admin, "says", &["\"\"", "\"  \"", &format!("\"{}\"", long(81)), "\"a\tb\"", "\"\u{1b}[31mred\"", "\"\u{202e}abc\"", "5"], "It takes 1 to 80 letters."),
         (Axiom, "if-off", &["\"\"", &format!("\"{}\"", long(201)), "[]"], "It takes 1 to 200 letters."),
         (Axiom, "stays-on", &["\"\"", "1"], "It takes 1 to 200 letters."),
-        (Admin, "run", &["\"\"", "\"date\"", "\"./date\"", "\"/bin/../date\"", "\"/bin//date\"", "\"/bin/\"", "\"/\"", "[]", "[\"date\"]", "[1]", r#""/bin/sh -c \"echo a b\"""#, "\"/bin/a\tb\""], "It takes a full path and its arguments, like \"/bin/date -u\" or [\"/bin/sh\", \"-c\", \"echo a b\"]."),
+        (Admin, "run", &["\"\"", "\"date\"", "\"./date\"", "\"/bin/../date\"", "\"/bin//date\"", "\"/bin/\"", "\"/\"", "[]", "[\"date\"]", "[1]", r#""/bin/sh -c \"echo a b\"""#, "\"/bin/a\tb\"", "\"/bin/sh -c 'echo a b'\"", "\"/usr/bin/find /tmp -name '*.tmp'\"", "\"/bin/./a\"", "[\"/bin/a\", \"b\u{7}\"]", "[\"/bin/a\", \"\u{200b}\"]"], "It takes a full path and its arguments, like \"/bin/date -u\" or [\"/bin/sh\", \"-c\", \"echo a b\"]."),
         (Admin, "as", &["\"\"", "\"Root\"", "\"a:b\"", "\"-a\"", &format!("\"{}\"", long(33)), "0"], "It takes a user's name, or \"person\"."),
-        (Admin, "socket", &["\"\"", "\"/tmp/a\"", "\"/run\"", "\"/run/\"", "\"/run/a/../b\"", "\"run/a\"", "\"/running/a\"", &format!("\"/run/{}\"", long(103)), "\"0.0.0.0:80\"", "\"$RUN\"", "\"$RUN/../a\"", "80"], "It takes a path under /run, like \"/run/backup\"."),
+        (Admin, "socket", &["\"\"", "\"/tmp/a\"", "\"/run\"", "\"/run/\"", "\"/run/a/../b\"", "\"/run/./axiom/keys\"", "\"run/a\"", "\"/running/a\"", &format!("\"/run/{}\"", long(103)), &format!("\"$RUN/{}\"", long(87)), "\"0.0.0.0:80\"", "\"$RUN\"", "\"$RUN/../a\"", "80"], "It takes a path under /run, like \"/run/backup\"."),
         (Axiom, "socket", &["\"127.0.0.1:0\"", "\"127.0.0.1:65536\"", "\"127.0.0.1:+80\"", "\"127.0.0.1:080\"", "\"127.0.0.1:\""], "It takes a path under /run, like \"/run/backup\"."),
         (Admin, "socket-mode", &["\"\"", "\"0600\"", "\"680\"", "\"rw-\"", "600"], "It takes three digits from 0 to 7, like \"600\"."),
         (Admin, "after", &["\"keys\"", "[\"Keys\"]", "[1]", &format!("[{}\"a\"]", "\"a\", ".repeat(32))], "It takes a list of up to 32 services, like [\"keys\"]."),
@@ -367,15 +383,26 @@ fn mistakes_are_explained() {
         (Admin, "socket = \"/run/axiom/keys\"", "backup.service line 4: only AXIOM's own services may use \"/run/axiom\"."),
         (Admin, "socket = \"/run/user/1001/keys\"", "backup.service line 4: \"/run/user\" can't be written out. Use \"$RUN\"."),
         (Axiom, "socket = \"/run/user\"", "backup.service line 4: \"/run/user\" can't be written out. Use \"$RUN\"."),
-        (App, "socket = \"/run/axiom\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
-        (Person, "socket = \"/run/cups/cups.sock\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
-        (App, "socket = \"127.0.0.1:80\"", "backup.service line 4: services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (App, "socket = \"/run/axiom\"", "backup.service line 4: only AXIOM's own services may use \"/run/axiom\"."),
+        (Person, "socket = \"/run/cups/cups.sock\"", "backup.service line 4: a service that runs as \"person\" needs a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (Admin, "as = \"person\"\nsocket = \"/run/mine\"", "backup.service line 5: a service that runs as \"person\" needs a socket in \"$RUN\", like \"$RUN/backup\"."),
+        (Person, "at = \"start\"", "backup.service line 4: \"start\" can't be used with as = \"person\". Use \"sign-in\"."),
         (App, "as = \"root\"", "backup.service line 4: an app's service runs as \"person\" or \"nobody\"."),
         (App, "as = \"backup\"", "backup.service line 4: an app's service runs as \"person\" or \"nobody\"."),
         (Admin, "socket = \"127.0.0.1:80\"", "backup.service line 4: only AXIOM's own services may use a port."),
         (Person, "as = \"root\"", "backup.service line 4: a person's own service always runs as \"person\"."),
         (Axiom, "on = \"no\"", "backup.service: the line \"if-off\" is missing."),
     ] { assert_eq!(whole(whose, &format!("{start}{line}")), why); }
+    // An app's names and sockets begin with its own name, or it could switch off what a person made, or take the socket of the keeper of keys.
+    let app = |folder, name, more: &str| read(&File { whose: App, folder, name: &format!("{name}.service"), text: text_of(name, more).as_bytes() });
+    for (name, more) in [("sync", ""), ("sync-files", ""), ("sync", "as = \"person\"\nsocket = \"$RUN/sync/page\"")] { assert!(app("/apps/Sync/1.2/services", name, more).is_ok()); }
+    for name in ["nightly", "syncer", "synchronise", "a-sync"] { assert_eq!(app("/apps/Sync/1.2/services", name, "").unwrap_err(), format!("{name}.service has to be renamed: an app's services are called \"sync\", or \"sync-\" and more.")); }
+    for socket in ["$RUN/keys", "$RUN/sync", "$RUN/syncer/a", "/run/sync/a", "127.0.0.1:80"] {
+        assert_eq!(app("/apps/Sync/1.2/services", "sync", &format!("as = \"person\"\nsocket = \"{socket}\"")).unwrap_err(), "sync.service line 5: an app's socket lies in its own folder, like \"$RUN/sync/backup\".");
+    }
+    for folder in ["services", "", "/apps/My App/1/services"] { assert!(app(folder, "sync", "").unwrap_err().ends_with("can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.")); }
+    // A file whose own name can't be right is told so, and not that its text should follow it.
+    for name in ["Backup.service", ".service", "a b.service"] { assert_eq!(read(&file(Admin, name, b"name = \"backup\"")).unwrap_err(), format!("{name} has to be renamed: in front of \".service\" it takes 1 to 32 of a to z, 0 to 9 and -.")); }
     assert_eq!(whole(Admin, ""), "backup.service: the line \"name\" is missing.");
     assert_eq!(whole(Admin, "name = \"backup\"\nrun = \"/a\""), "backup.service: the line \"says\" is missing.");
     assert_eq!(whole(Admin, "name = \"backup\"\nsays = \"a\""), "backup.service: the line \"run\" is missing.");
@@ -387,6 +414,16 @@ fn mistakes_are_explained() {
     assert_eq!(e, format!("backup.service line 4: AXIOM doesn't know \"{}...\".", "k".repeat(40)));
     let e = whole(Admin, &format!("{start}again = \"\u{1b}]0;x\u{7}\u{202e}{}\"", "ż".repeat(5000)));
     assert_eq!(e, format!("backup.service line 4: \"again\" can't be \"]0;x{}.... It takes \"always\", \"on-failure\" or \"never\".", "ż".repeat(35)));
+}
+
+#[test]
+fn what_cannot_be_seen_is_refused() {
+    for c in "\u{7f}\u{85}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{180b}\u{180e}\u{200b}\u{200e}\u{200f}\u{2028}\u{202a}\u{202d}\u{202e}\u{2060}\u{2066}\u{2069}\u{206f}\u{2800}\u{3164}\u{feff}\u{ffa0}\u{fff9}\u{e0041}".chars() {
+        let e = with(Whose::App, &[&format!("says = \"a{c}b\"")]).expect_err(&format!("{c:?}"));
+        assert!(!e.contains(c) && e.contains("\"ab\""), "{c:?}: {e:?}");
+    }
+    // Every alphabet, and pictures.
+    for s in ["Kopie zapasowe w żółwiu", "備份您的文件", "نسخ ملفاتك", "❤\u{fe0f} 💾"] { assert_eq!(with(Whose::App, &[&format!("says = \"{s}\"")]).unwrap().says, s); }
 }
 
 #[test]
@@ -408,7 +445,7 @@ on = "no"
 memory = "200 MB"
 files = 256
 "#;
-    for whose in [Whose::Axiom, Whose::Admin, Whose::App, Whose::Person] { read(&file(whose, "backup.service", good.as_bytes())).unwrap(); }
+    for whose in [Whose::Axiom, Whose::Admin, Whose::App, Whose::Person] { read(&file(whose, "backup.service", good.replace("$RUN/", "$RUN/backup/").as_bytes())).unwrap(); }
     let pieces = ["\"", "\\", "[", "]", ",", "=", "\n", "\r", "#", "$RUN", "..", "/", "ż", "\u{1b}[2J", "\u{202e}", "\0", "99999999999999999999", "every = \"1d\"\n", " "];
     let (mut d, mut read_well) = (Dice(5), 0);
     for _ in 0..100_000 {
@@ -445,15 +482,29 @@ fn the_first_of_two_names_wins() {
     ]);
     assert_eq!(all.iter().map(|s| (&s.name[..], s.whose)).collect::<Vec<_>>(), [("a", Whose::Axiom)]);
     // A file that is refused keeps its name: a mistake in it must not let somebody else's take its place.
-    assert_eq!(refused, [
+    let why = |r: &[Refused]| r.iter().map(|r| r.why.clone()).collect::<Vec<_>>();
+    assert_eq!(why(&refused), [
         "a.service in /etc/axiom/services isn't used: there is already a service called \"a\".", "c.service line 4: AXIOM doesn't know \"colour\".",
         "c.service in /home/.config/axiom/services isn't used: there is already a service called \"c\".",
     ]);
     let (all, refused) = gather(&[in_folder(Whose::Admin, "/etc/axiom/services", "a.service", a.as_bytes()), in_folder(Whose::Admin, "/etc/axiom/services", "b.service", b.as_bytes())]);
-    assert_eq!((all.len(), refused), (1, vec!["b.service in /etc/axiom/services isn't used: \"a\" already has the socket /run/one.".to_string()]));
+    assert_eq!((all.len(), why(&refused)), (1, vec!["b.service in /etc/axiom/services isn't used: \"a\" already has the socket /run/one.".to_string()]));
+    // Whose it was is told apart from why, and whatever is in a folder's name can be shown.
+    let (_, refused) = gather(&[in_folder(Whose::App, "/ap\u{202e}ps/b/1/services", "b-x.service", b"colour = 1"), in_folder(Whose::App, "/ap\u{1b}ps/b/2/services", "b-x.service", b"")]);
+    assert_eq!(refused[0], Refused { name: "b-x".into(), whose: Whose::App, folder: "/apps/b/1/services".into(), why: "b-x.service line 1: AXIOM doesn't know \"colour\".".into() });
+    assert_eq!(refused[1].why, "b-x.service in /apps/b/2/services isn't used: there is already a service called \"b-x\".");
+    // An app's file, right or wrong, doesn't switch off what a person made.
+    let mine = text_of("nightly", "");
+    for theirs in [&mine[..], "colour = 1"] {
+        let (all, refused) = gather(&[in_folder(Whose::App, "/apps/b/1/services", "nightly.service", theirs.as_bytes()), in_folder(Whose::Person, "/home/.config/axiom/services", "nightly.service", mine.as_bytes())]);
+        assert_eq!((all.len(), all[0].whose, refused.len(), refused[0].whose), (1, Whose::Person, 1, Whose::App));
+    }
+    // A person's sockets are compared as well.
+    let (one, two) = (text_of("one", "socket = \"$RUN/x\""), text_of("two", "socket = \"$RUN/x\""));
+    assert_eq!(why(&gather(&[file(Whose::Person, "one.service", one.as_bytes()), file(Whose::Person, "two.service", two.as_bytes())]).1), ["two.service in /etc/axiom/services isn't used: \"one\" already has the socket $RUN/x."]);
     let port = |n| text_of(n, "if-off = \"a\"\nsocket = \"127.0.0.1:80\"");
     let (a, b) = (port("a"), port("b"));
-    assert_eq!(gather(&[file(Whose::Axiom, "a.service", a.as_bytes()), file(Whose::Axiom, "b.service", b.as_bytes())]).1, ["b.service in /etc/axiom/services isn't used: \"a\" already has the socket 127.0.0.1:80."]);
+    assert_eq!(why(&gather(&[file(Whose::Axiom, "a.service", a.as_bytes()), file(Whose::Axiom, "b.service", b.as_bytes())]).1), ["b.service in /etc/axiom/services isn't used: \"a\" already has the socket 127.0.0.1:80."]);
 }
 
 #[test]
@@ -467,7 +518,7 @@ fn order_and_circles() {
     assert_eq!(ask(&[("d", &["b", "c"]), ("c", &["a"]), ("b", &["a"]), ("a", &[])]), quiet("a c b d"));
     let circle = "These services wait for each other, so none of them can start: a, b, c.".to_string();
     assert_eq!(ask(&[("a", &["b"]), ("b", &["c"]), ("x", &["a"]), ("c", &["a", "y"]), ("y", &[])]), ("x y".into(), vec![circle], vec![(2, "It doesn't wait for \"a\", which can't start.".to_string())]));
-    assert_eq!(ask(&[("a", &["a"]), ("b", &["nobody"])]), ("b".into(), vec!["a waits for itself, so it can't start.".into()], vec![(1, "It doesn't wait for \"nobody\": there is no such service in its own folder or an earlier one.".to_string())]));
+    assert_eq!(ask(&[("a", &["a"]), ("b", &["nobody"])]), ("b".into(), vec!["a waits for itself, so it can't start.".into()], vec![(1, "It doesn't wait for \"nobody\": no service in its own folder or an earlier one has that name, or its file was refused.".to_string())]));
     // One that lies between two circles is in neither.
     let t = turns(&services(&[("a", &["b"]), ("b", &["a"]), ("m", &["a"]), ("c", &["d", "m"]), ("d", &["c"])]));
     assert_eq!((t.order, t.refused.len()), (vec![2], 2));
@@ -489,7 +540,7 @@ fn nobody_can_stop_what_comes_before_them() {
     for (whose, folder) in [(Whose::Person, "/home/.config/axiom/services"), (Whose::App, "/apps/a/1/services"), (Whose::Admin, "/etc/axiom/services")] {
         place(&mut all[1], whose, folder);
         let t = turns(&all);
-        assert_eq!((t.order, t.refused, t.notes), (vec![0, 1], vec![], vec![(0, "It doesn't wait for \"keys\": there is no such service in its own folder or an earlier one.".to_string())]));
+        assert_eq!((t.order, t.refused, t.notes), (vec![0, 1], vec![], vec![(0, "It doesn't wait for \"keys\": no service in its own folder or an earlier one has that name, or its file was refused.".to_string())]));
     }
     // One app can't hold up another either, but the services of one app may wait for each other.
     let mut all = services(&[("a", &["b"]), ("b", &["a"])]);
@@ -631,11 +682,21 @@ fn a_wrong_clock_silences_nothing() {
     }
     // Setting a wrong clock right doesn't start every nightly job at once.
     for past in [never(wrong), never(0), Past { since: 0, start: Some(5000), end: None }, Past { since: wrong, start: Some(wrong), end: None }] { assert_eq!(next(&night, past, now, &[]), Some(time)); }
-    // The watcher puts a wrong `since` right once. After that a night with the computer off counts as missed.
-    for since in [0, at("2026-01-01 00:00") - 1, now + 3601, wrong, i64::MIN, i64::MAX] { assert_eq!(settled(since, now), now); }
-    for since in [at("2026-01-01 00:00"), now - DAY, now, now + 3600] { assert_eq!(settled(since, now), since); }
-    assert_eq!((settled(0, 5000), settled(wrong, 5000)), (0, wrong));
-    assert_eq!(next(&night, never(settled(0, now)), now + DAY, &[]), Some(now + DAY));
+    // The watcher puts right once what a wrong clock left. After that a night with the computer off counts as missed.
+    for since in [0, at("2026-01-01 00:00") - 1, now + 3601, wrong, i64::MIN, i64::MAX] { assert_eq!(settled(never(since), now), never(now)); }
+    for past in [never(at("2026-01-01 00:00")), never(now), never(now + 3600), ran(now - DAY), ran(now + 3600), Past { end: Some(now - 5), ..ran(now - 9) }] { assert_eq!(settled(past, now), past); }
+    // Before the clock is set nothing can be put right.
+    for past in [never(0), never(wrong), ran(5000)] { assert_eq!(settled(past, 5000), past); }
+    let (good, late) = (now - 90 * DAY, now + 5 * 3600);
+    for start in [wrong, late, 5000] {
+        let past = settled(Past { since: good, start: Some(start), end: Some(start + 5) }, now);
+        assert_eq!(past, never(now));
+        // Not at once, though it was put in months ago; at its time; and when it was off then, afterwards.
+        assert_eq!(next(&night, past, now, &[]), Some(time));
+        assert_eq!(next(&night, past, time + 20, &[]), Some(time + 20));
+        assert_eq!(next(&night, past, time + 9000, &[]), Some(time + 9000));
+    }
+    assert_eq!(settled(Past { since: 0, start: Some(good), end: Some(wrong) }, now), Past { since: good, start: Some(good), end: None });
     // The wrong one of the two doesn't hide the right one.
     assert_eq!(next(&night, Past { since: 0, start: Some(at("2026-05-01 03:30")), end: None }, now, &[]), Some(now));
     // Before 2026 no clock is right, so there are no nights yet.

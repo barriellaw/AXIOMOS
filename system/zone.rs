@@ -6,6 +6,8 @@
 const DAY: i64 = 86400;
 /// No place is further from UTC than this.
 const FAR: i64 = 26 * 3600;
+/// No rule is longer than this.
+const LONGEST: usize = 256;
 
 /// Days since 1970-01-01. Counts in years that begin in March, so that the odd day comes last.
 pub fn days(year: i64, month: i64, day: i64) -> i64 {
@@ -61,7 +63,8 @@ fn read(b: &[u8], t: i64) -> Option<i64> {
     // After the last change the rule holds: the last line of the file.
     if newer && low == which.len() {
         let line = rest.strip_prefix(b"\n")?;
-        let line = &line[..line.iter().position(|b| *b == b'\n')?];
+        // The kernel may ask, and has no time for a line of megabytes.
+        let line = &line[..line.iter().take(LONGEST + 1).position(|b| *b == b'\n')?];
         if !line.is_empty() { return rule(line, t); }
     }
     let kind = if low == 0 { 0 } else { which[low - 1] as usize };

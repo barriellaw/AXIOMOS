@@ -25,7 +25,7 @@ pub struct Service {
 
 impl Service {
     /// A job: it runs at its times and ends, where others run once or go on.
-    fn timed(&self) -> bool { matches!(self.when, When::Every(_) | When::Day(_) | When::Week(..)) }
+    pub fn timed(&self) -> bool { matches!(self.when, When::Every(_) | When::Day(_) | When::Week(..)) }
 }
 
 const LONGEST: usize = 64 << 10;
@@ -48,6 +48,8 @@ enum Value { Text(String), Number(u64), List(Vec<String>) }
 pub fn read(f: &File) -> Result<Service, String> {
     let file = short(f.name);
     if f.text.len() > LONGEST { return Err(format!("{file} is longer than 64 KB.")); }
+    right_name(f)?;
+    let app = app(f);
     let text = std::str::from_utf8(f.text).map_err(|_| format!("{file} isn't text."))?;
     let person = f.whose == Whose::Person;
     let mut s = Service {
@@ -80,7 +82,7 @@ pub fn read(f: &File) -> Result<Service, String> {
             ("if-off", Value::Text(v)) => sentence(&v, 200).then(|| s.if_off = Some(v)),
             ("stays-on", Value::Text(v)) => { own("\"stays-on\"")?; sentence(&v, 200).then(|| s.stays_on = Some(v)) }
             ("run", v) => match v {
-                Value::Text(v) if !v.contains('"') => Some(v.split(' ').filter(|w| !w.is_empty()).map(String::from).collect()),
+                Value::Text(v) if !v.contains(['"', '\'']) => Some(v.split(' ').filter(|w| !w.is_empty()).map(String::from).collect()),
                 Value::List(v) => Some(v),
                 _ => None,
             }.filter(|v: &Vec<String>| v.first().is_some_and(|p| path(p)) && v.iter().all(|w| w.chars().all(shows))).map(|v| s.run = v),
@@ -90,16 +92,19 @@ pub fn read(f: &File) -> Result<Service, String> {
                 user(&v).then(|| s.user = v)
             }
             ("socket", Value::Text(v)) => {
+                if v == "/run/axiom" || v.starts_with("/run/axiom/") { own("\"/run/axiom\"")?; }
                 // Else a program would talk to whoever took the name of the one it means.
-                if f.whose >= Whose::App && !v.starts_with("$RUN/") { return wrong("services of apps and people may only use a socket in \"$RUN\", like \"$RUN/backup\".".into()); }
+                if f.whose == Whose::App && !v.strip_prefix("$RUN/").and_then(|v| v.strip_prefix(&app[..])).is_some_and(|v| v.starts_with('/')) {
+                    return wrong(format!("an app's socket lies in its own folder, like \"$RUN/{app}/backup\"."));
+                }
                 if let Some(p) = v.strip_prefix("127.0.0.1:") {
                     own("a port")?;
                     p.parse().ok().filter(|n: &u16| *n > 0 && n.to_string() == p).map(|n| s.socket = Some(Socket::Port(n)))
                 } else {
-                    if v == "/run/axiom" || v.starts_with("/run/axiom/") { own("\"/run/axiom\"")?; }
                     if v == "/run/user" || v.starts_with("/run/user/") { return wrong("\"/run/user\" can't be written out. Use \"$RUN\".".into()); }
                     let under = v.strip_prefix("/run").or(v.strip_prefix("$RUN")).is_some_and(path);
-                    (under && v.len() <= 107).then(|| s.socket = Some(Socket::Path(v)))
+                    // Linux takes 107 bytes, and `$RUN` can become `/run/user/4294967295`.
+                    (under && v.len() + if v.starts_with('$') { 16 } else { 0 } <= 107).then(|| s.socket = Some(Socket::Path(v)))
                 }
             }
             ("socket-mode", Value::Text(v)) => (v.len() == 3 && v.bytes().all(|b| (b'0'..b'8').contains(&b))).then(|| s.mode = v.bytes().fold(0, |m, b| m * 8 + (b - b'0') as u32)),
@@ -121,15 +126,34 @@ pub fn read(f: &File) -> Result<Service, String> {
     for name in ["name", "says", "run", "if-off"] { if line(name) == 0 && (name != "if-off" || f.whose == Whose::Axiom) { return Err(format!("{file}: the line \"{name}\" is missing.")); } }
     let timed = s.timed();
     if s.again == Again::Always && timed { return Err(format!("{file} line {}: \"again\" can't be \"always\" with \"every\" or a time in \"at\".", line("again"))); }
+    let person = s.user == "person";
+    if s.when == When::Start && person { return Err(format!("{file} line {}: \"start\" can't be used with as = \"person\". Use \"sign-in\".", line("at"))); }
     if s.when == When::SignIn && s.user != "person" { return Err(format!("{file} line {}: \"sign-in\" needs as = \"person\".", line("at"))); }
     if line("missed") > 0 && !timed { return Err(format!("{file} line {}: \"missed\" needs \"every\" or a time in \"at\".", line("missed"))); }
     if line("socket-mode") > 0 && s.socket.is_none() { return Err(format!("{file} line {}: \"socket-mode\" needs \"socket\".", line("socket-mode"))); }
-    if s.user != "person" && matches!(&s.socket, Some(Socket::Path(p)) if p.starts_with('$')) { return Err(format!("{file} line {}: \"$RUN\" needs as = \"person\".", line("socket"))); }
+    // One for each person signed in, so none of them can have what there is only one of.
+    let theirs = matches!(&s.socket, Some(Socket::Path(p)) if p.starts_with('$'));
+    if person && s.socket.is_some() && !theirs { return Err(format!("{file} line {}: a service that runs as \"person\" needs a socket in \"$RUN\", like \"$RUN/backup\".", line("socket"))); }
+    if !person && theirs { return Err(format!("{file} line {}: \"$RUN\" needs as = \"person\".", line("socket"))); }
     Ok(s)
 }
 
-/// Whether a letter shows as itself. Those that turn the direction of a line round could make a text say something else.
-fn shows(c: char) -> bool { !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}') }
+/// The app whose folder it is, in small letters: `/apps/<name>/<version>/services`.
+fn app(f: &File) -> String { if f.whose == Whose::App { f.folder.rsplit('/').nth(2).unwrap_or("").to_ascii_lowercase() } else { String::new() } }
+/// Whether a file may be called so. An app's services have its name in front, or they could switch off what a person made.
+fn right_name(f: &File) -> Result<(), String> {
+    let (file, name, app) = (short(f.name), f.name.strip_suffix(".service").unwrap_or(""), app(f));
+    if !named(name) { return Err(format!("{file} has to be renamed: in front of \".service\" it takes 1 to 32 of a to z, 0 to 9 and -.")); }
+    if f.whose != Whose::App { return Ok(()); }
+    if !named(&app) { return Err(format!("{file} isn't used: an app called \"{}\" can't have services: its name takes 1 to 32 of a to z, 0 to 9 and -.", short(&app))); }
+    if name.strip_prefix(&app[..]).is_some_and(|r| r.is_empty() || r.starts_with('-')) { return Ok(()); }
+    Err(format!("{file} has to be renamed: an app's services are called \"{app}\", or \"{app}-\" and more."))
+}
+/// Whether a letter shows as itself. Those that can't be seen, or turn the direction of a line round, could make a text say something else.
+fn shows(c: char) -> bool {
+    !c.is_control() && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
 /// What a message repeats from a file.
 fn short(s: &str) -> String {
     let mut c = s.chars().filter(|c| shows(*c));
@@ -208,17 +232,24 @@ fn far(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// A file that isn't used, for the list, and what to tell whoever it belongs to. Nothing in it needs cleaning before it is shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refused { pub name: String, pub whose: Whose, pub folder: String, pub why: String }
 /// Reads files in the order in which their folders count, and says which aren't used. With those of one person at most: two people may each have a
 /// `nightly`. A file that is refused keeps its name, or a mistake in it
 /// would let somebody else's file take its place.
-pub fn gather(files: &[File]) -> (Vec<Service>, Vec<String>) {
-    let (mut all, mut refused): (Vec<Service>, Vec<String>) = (vec![], vec![]);
+pub fn gather(files: &[File]) -> (Vec<Service>, Vec<Refused>) {
+    let (mut all, mut refused): (Vec<Service>, Vec<Refused>) = (vec![], vec![]);
     let (mut names, mut sockets) = (BTreeSet::new(), BTreeMap::new());
     for f in files {
         let Some(name) = f.name.strip_suffix(".service") else { continue };
-        let not = |why: String| format!("{} in {} isn't used: {why}", short(f.name), f.folder.chars().filter(|c| shows(*c)).collect::<String>());
+        let folder: String = f.folder.chars().filter(|c| shows(*c)).collect();
+        let no = |why: String| Refused { name: short(name), whose: f.whose, folder: folder.clone(), why };
+        let not = |why: String| no(format!("{} in {folder} isn't used: {why}", short(f.name)));
+        // One that can't be called so takes the name from nobody.
+        if let Err(e) = right_name(f) { refused.push(no(e)); continue; }
         if !names.insert(name) { refused.push(not(format!("there is already a service called \"{}\".", short(name)))); continue; }
-        let s = match read(f) { Ok(s) => s, Err(e) => { refused.push(e); continue; } };
+        let s = match read(f) { Ok(s) => s, Err(e) => { refused.push(no(e)); continue; } };
         if let Some(socket) = &s.socket {
             let socket = match socket { Socket::Path(p) => p.clone(), Socket::Port(n) => format!("127.0.0.1:{n}") };
             if let Some(first) = sockets.get(&socket) { refused.push(not(format!("\"{first}\" already has the socket {socket}."))); continue; }
@@ -242,7 +273,7 @@ pub fn turns(all: &[Service]) -> Turns {
             // What comes later, or belongs to another app, is as if it weren't there. Else a person's file could hold up AXIOM's own services.
             let seen = places.get(&a[..]).map(|p| (*p, &all[*p])).filter(|(_, o)| o.whose < s.whose || o.folder == s.folder);
             let why = match seen {
-                None => ": there is no such service in its own folder or an earlier one",
+                None => ": no service in its own folder or an earlier one has that name, or its file was refused",
                 Some((_, o)) if !o.on => ", which is off",
                 Some((_, o)) if o.timed() => ", which runs only at its times",
                 Some((_, o)) if o.user == "person" && s.user != "person" => ", which starts only when somebody signs in",
@@ -306,13 +337,20 @@ const SET: i64 = 1_767_225_600;
 const LATE: i64 = 60;
 
 /// When a service was first seen, last turned on or given another time; when it last started, tries after a failure left out; when that ended.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Past { pub since: i64, pub start: Option<i64>, pub end: Option<i64> }
-/// `since` as it should be written down: one that a wrong clock left becomes the present time as soon as the clock is right. Else every start of the
-/// computer would count from anew, and a job whose time always finds it off would never be made up for.
-pub fn settled(since: i64, now: i64) -> i64 { if now >= SET && !(SET..=now.saturating_add(3600)).contains(&since) { now } else { since } }
+/// What a wrong clock left, put right as soon as the clock is. Whoever keeps `past` asks this first and writes the answer down. Without it a
+/// nightly job put in months ago would run at once when its last start is dropped, and one whose time always finds the computer off never.
+pub fn settled(past: Past, now: i64) -> Past {
+    if now < SET { return past; }
+    let right = |t: &i64| (SET..=now.saturating_add(3600)).contains(t);
+    match past.start {
+        Some(start) if !right(&start) => Past { since: now, start: None, end: None },
+        start => Past { since: if right(&past.since) { past.since } else { start.unwrap_or(now) }, start, end: past.end.filter(right) },
+    }
+}
 /// When it is due, never before `now`: a time that has passed means now, however many did. One that came while it ran is left out, or what takes
-/// longer than its step would never stop. Nothing for a service without a time, and for one with a time of the day while the clock isn't set.
+/// longer than its step would never stop. Nothing for a service without a time, and for one with a time of the day while the clock isn't set: ask again when it is.
 pub fn next(s: &Service, past: Past, now: i64, zone_file: &[u8]) -> Option<i64> {
     // A clock that was wrong left a time behind that says nothing. To take it for now instead would put the job off each time somebody asks.
     let believed = |t: &i64| *t <= now.saturating_add(3600);

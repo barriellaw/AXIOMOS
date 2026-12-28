@@ -43,7 +43,7 @@ open. AXIOM's page is the only door.
 | File | Change |
 |---|---|
 | `apps/syncthing/recipe.toml` | **new**. The maker's published program, sum, signature |
-| `apps/syncthing/services/same-files.service` | **new**. As the person, from sign-in (63) |
+| `apps/syncthing/services/syncthing.service` | **new**. As the person, from sign-in (63) |
 | `system/userland/src/bin/same-files.rs` | **new**. `/axiom/same-files`: pairing, folders, conflicts; talks to Syncthing through a local socket |
 | `system/userland/src/conflicts.rs` | **new**. Which files belong together; no system calls |
 | `system/kernel/src/desktop.rs` | In Files: a small mark on such folders, `Two versions` on a conflict |

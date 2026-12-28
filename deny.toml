@@ -9,7 +9,7 @@ yanked = "deny"
 [licenses]
 version = 2
 # Unicode-3.0 is for a table of letters in a library that only works while building.
-allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "Unicode-3.0"]
 
 # A new name here is a decision: docs/specs/49-cryptography.md, "A short list, and one crate that holds it".
 [bans]
@@ -18,13 +18,15 @@ wildcards = "deny"
 allow = [
     "crypto",
     # what the spec lists
-    "argon2", "blake2", "chacha20", "chacha20poly1305", "curve25519-dalek", "ed25519-dalek", "poly1305", "sha2", "subtle", "zeroize",
+    "argon2", "blake2", "chacha20", "chacha20poly1305", "curve25519-dalek", "ed25519-dalek", "poly1305", "ring", "rustls", "rustls-webpki", "sha2", "subtle", "zeroize",
     # what those need
     "aead", "base64ct", "block-buffer", "cfg-if", "cipher", "cmov", "cpufeatures", "crypto-common", "ctutils", "digest", "ed25519", "fiat-crypto",
-    "hybrid-array", "inout", "libc", "signature", "typenum", "universal-hash",
+    "getrandom", "hybrid-array", "inout", "libc", "once_cell", "rustls-pki-types", "signature", "typenum", "universal-hash", "untrusted",
+    # for systems that AXIOM isn't: the second is an empty crate of ours, system/crypto/nothing
+    "wasi", "windows-sys",
     # `password-hash` and `phc` are in vendor/ and the lock files too, because argon2 could use them. Nothing builds them.
     # only while building
-    "curve25519-dalek-derive", "proc-macro2", "quote", "rustc_version", "semver", "syn", "unicode-ident",
+    "cc", "curve25519-dalek-derive", "find-msvc-tools", "proc-macro2", "quote", "rustc_version", "semver", "shlex", "syn", "unicode-ident",
 ]
 
 [sources]

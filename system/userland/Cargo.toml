@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 [workspace]
 [dependencies]
-crypto = { path = "../crypto", features = ["full"] }
+crypto = { path = "../crypto", features = ["full", "web"] }
+[patch.crates-io]
+# See its Cargo.toml. A patch counts only in the main manifest, so system/crypto and system/userland both have it.
+windows-sys = { path = "../crypto/nothing/windows-sys" }
 [profile.release]
 panic = "abort"
 opt-level = 2

@@ -1,0 +1,11 @@
+[package]
+name = "windows-sys"
+version = "0.52.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Nothing. It takes the place of a library that `ring` uses on Windows on ARM only, which would bring 50 MB along."
+# Its own names, so that cargo finds what `ring` asks for.
+[features]
+Win32_Foundation = []
+Win32_System_Threading = []

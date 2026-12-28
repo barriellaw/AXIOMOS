@@ -75,19 +75,23 @@ fn locked(part: &str) -> BTreeMap<String, Option<String>> {
         (format!("{}-{}", field("name").unwrap(), field("version").unwrap()), field("checksum"))
     }).collect()
 }
+/// `ring` wants this one for Windows on ARM only. An empty crate of ours takes its place (`system/crypto/nothing`): the real one brings 50 MB along.
+const NOTHING: &str = "windows-sys-0.52.0";
 /// The kernel, the programs and the crate must all name the same libraries, and those are the ones that are kept here. Whether what is
 /// kept is what their makers published takes the network: GitHub compares it, in the job `libraries`.
 #[test]
 fn one_version_of_each() {
     let root = Path::new(axiom_host::ROOT).join("system");
     let all: BTreeMap<_, _> = locked("crypto").into_iter().filter(|(n, _)| n != "crypto-0.1.0").collect();
-    assert!(all.len() > 5 && all.values().all(Option::is_some), "{all:?}");
+    assert!(all.len() > 5 && all.iter().all(|(n, sum)| sum.is_none() == (n == NOTHING)) && all.contains_key(NOTHING), "{all:?}");
     for part in ["kernel", "userland"] {
         let theirs: BTreeMap<_, _> = locked(part).into_iter().filter(|(n, _)| ![format!("{part}-0.1.0"), "crypto-0.1.0".into()].contains(n)).collect();
         // The kernel has only what sums and random numbers need.
         let wanted = if part == "kernel" { all.clone().into_iter().filter(|(n, _)| theirs.contains_key(n)).collect() } else { all.clone() };
         assert_eq!(theirs, wanted, "system/{part}/Cargo.lock has other libraries than system/crypto/Cargo.lock");
         assert_eq!(theirs.keys().any(|n| ["argon2-", "ed25519-", "poly1305-"].iter().any(|l| n.starts_with(l))), part != "kernel", "{part}");
+        // These contain assembly and C, and ask the system for random numbers.
+        for l in ["ring-", "rustls-"] { assert_eq!(theirs.keys().any(|n| n.starts_with(l)), part != "kernel", "{part}: {l}"); }
         let toml = fs::read_to_string(root.join(part).join("Cargo.toml")).unwrap();
         let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty()).collect();
         assert!(direct.len() == 1 && direct[0].starts_with("crypto = { path = \"../crypto\""), "only system/crypto may name libraries: {direct:?}");
@@ -98,6 +102,7 @@ fn one_version_of_each() {
         let sum = t.split("\"package\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         kept.insert(e.file_name().into_string().unwrap(), Some(sum));
     }
+    let all: BTreeMap<_, _> = all.into_iter().filter(|(n, _)| n != NOTHING).collect();
     assert_eq!(kept, all, "system/crypto/vendor isn't what system/crypto/Cargo.lock names");
     let toml = fs::read_to_string(root.join("crypto/Cargo.toml")).unwrap();
     let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
@@ -107,6 +112,8 @@ fn one_version_of_each() {
 #[test]
 fn licences_are_on_the_disk() {
     let t = fs::read_to_string(Path::new(axiom_host::SYSTEM).join("axiom/licences/crypto.txt")).unwrap();
-    for n in locked("crypto").keys().filter(|n| *n != "crypto-0.1.0") { assert!(t.contains(n.as_str()), "{n}"); }
+    for n in locked("crypto").keys().filter(|n| !["crypto-0.1.0", NOTHING].contains(&n.as_str())) { assert!(t.contains(n.as_str()), "{n}"); }
+    // Parts that a library took from others, with licences of their own.
+    for n in ["ring-0.17.14/third_party/fiat", "ring-0.17.14/src/polyfill/once_cell"] { assert!(t.contains(n), "{n}"); }
     assert!(t.contains("Permission is hereby granted, free of charge") && t.contains("Apache License"));
 }

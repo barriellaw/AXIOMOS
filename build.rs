@@ -19,14 +19,23 @@ fn libraries(root: &Path, out: &Path) -> PathBuf {
     }
     all
 }
-/// The licences of the libraries for cryptography, each text once, with the names of those it is for.
+/// The licences of the libraries for cryptography, each text once, with the names of those it is for. Some took parts from others: their folder is named too.
 fn licences(vendor: &Path) -> String {
     let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for lib in fs::read_dir(vendor).unwrap().flatten() {
-        let name = lib.file_name().to_string_lossy().into_owned();
-        let found: Vec<_> = fs::read_dir(lib.path()).unwrap().flatten().filter(|f| { let n = f.file_name().to_string_lossy().to_uppercase(); n.starts_with("LICEN") || n.starts_with("COPYING") }).collect();
-        assert!(!found.is_empty(), "{name} has no licence text");
-        for f in found { texts.entry(fs::read_to_string(f.path()).unwrap().trim().into()).or_default().push(name.clone()); }
+        let (mut found, mut folders) = (false, vec![lib.path()]);
+        while let Some(d) = folders.pop() {
+            for f in fs::read_dir(&d).unwrap().flatten().map(|f| f.path()) {
+                let n = f.file_name().unwrap().to_string_lossy().to_uppercase();
+                if f.is_dir() { folders.push(f); } else if n.starts_with("LICEN") || n.starts_with("COPYING") {
+                    found |= d == lib.path();
+                    let names = texts.entry(fs::read_to_string(&f).unwrap().trim().into()).or_default();
+                    let name = d.strip_prefix(vendor).unwrap().to_string_lossy().into_owned();
+                    if !names.contains(&name) { names.push(name); }
+                }
+            }
+        }
+        assert!(found, "{} has no licence text", lib.path().display());
     }
     let mut all: Vec<_> = texts.into_iter().map(|(t, mut n)| { n.sort(); (n.join(", "), t) }).collect();
     all.sort();
@@ -56,7 +65,7 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let sys = root.join("system");
-    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
+    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/nothing", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
     let libraries = libraries(&root, &out);

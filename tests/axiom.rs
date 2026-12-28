@@ -2731,15 +2731,17 @@ fn axiom_works_without_services() {
         let mut other = serves[..4096].to_vec();
         other[18] = 0xB7;
         let mut d = desk_with(how, &data, &[("/axiom/services", if how == "can't" { &other } else { serves }), ("/t/watch", how.as_bytes())]);
-        if how == "ends" { d.said("[axiom] services: given up after six ends in a minute", 1); }
-        if how == "can't" { d.said("[axiom] services: can't be started", 2); }
+        if how != "deaf" { d.said("[axiom] services: given up after six ends in a minute", 1); }
+        if how == "can't" { d.said("[axiom] services: can't be started", 6); }
         d.terminal("e c h o spc a shift+dot slash h o m e slash a");
         std::thread::sleep(Duration::from_millis(1500));
         d.menu(0);
         let start = Instant::now();
         d.off("turning off");
         let took = start.elapsed().as_secs_f32();
-        assert!(if how != "deaf" { took < 5.0 } else { (14.0..20.0).contains(&took) } || took > limit().as_secs_f32() / 2.0, "{how}: {took}");
+        // 5 and 20 seconds with KVM.
+        let most = limit().as_secs_f32() * if how == "deaf" { 0.4 } else { 0.1 };
+        assert!(took < most && (how != "deaf" || took > 14.0), "{how}: {took}");
         has(&inside_with(&format!("{how}2"), "cat /home/a\n", &[], Some(&data)), &["\na\n"]);
         let _ = fs::remove_file(data);
     }); });
@@ -2793,7 +2795,7 @@ fn the_last_save_is_not_lost_in_silence() {
     let _ = fs::remove_file(data);
 }
 
-/// The first service nobody wrote for AXIOM: this computer's own message bus, unchanged. AXIOM holds its socket, so programs can ask before it runs.
+/// The first service nobody wrote for AXIOM: this computer's own message bus, unchanged. AXIOM holds its socket.
 #[test]
 fn dbus_runs_as_a_service() {
     if !ready() || !tools() { return; }

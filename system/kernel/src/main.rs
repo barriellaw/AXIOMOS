@@ -184,7 +184,7 @@ fn start_services() {
     match task::spawn("/axiom/services", &own, "/", None) {
         // Whatever it starts has the mark from it, and nobody can take it off.
         Ok(p) => { p.service.set(true); SERVICES.get().watcher = Some(p); }
-        Err(why) => { log!("[axiom] services: can't be started"); log_passing!("[axiom] services: {why}"); services_ended(); SERVICES.get().rest = arch::now_ns() + 10_000_000_000; }
+        Err(why) => { log!("[axiom] services: can't be started"); log_passing!("[axiom] services: {why}"); services_ended(); SERVICES.get().rest = arch::now_ns() + 5_000_000_000; }
     }
 }
 fn services_ended() { let ends = &mut SERVICES.get().ends; ends.push(arch::now_ns()); if ends.len() > 6 { ends.remove(0); } }

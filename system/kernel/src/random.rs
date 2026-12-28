@@ -4,7 +4,7 @@
 //! The log names sources and what they count, never a number: it ends up in a file that every program can read.
 use alloc::vec::Vec;
 use core::arch::{asm, x86_64::{__cpuid, __cpuid_count}};
-use crypto::random::{PROCESSOR_MOST, Random, Source};
+use crypto::{random::{Random, Source}, wipe};
 use crate::{arch, arch::Global, fs, log, mem, pci, save, virtio};
 
 static ALL: Global<Random> = Global::new(Random::new());
@@ -39,17 +39,19 @@ fn processor(seed: bool) -> Option<u64> {
     }
     None
 }
-/// Up to 64 bytes from the virtual computer's device for this, and how many. It may give fewer than it is asked for.
-fn device() -> Option<([u8; 64], usize)> {
-    let d = pci::all().iter().find(|d| d.vendor == 0x1AF4 && matches!(d.device, 0x1005 | 0x1044))?;
-    let dev = virtio::Device::open(d, 0)?;
+/// Fills `out` from the virtual computer's device for this, and says how much of it. It may give less than it is asked for.
+/// This listens to the keyboard, which calls `moment`: nobody may hold `ALL` meanwhile.
+fn device(out: &mut [u8; 64]) -> usize {
+    let Some(dev) = pci::all().iter().find(|d| d.vendor == 0x1AF4 && matches!(d.device, 0x1005 | 0x1044)).and_then(|d| virtio::Device::open(d, 0)) else { return 0 };
     let page = mem::alloc_frame();
-    let (Some(mut q), Some(page)) = (dev.queue(0), page) else { dev.stop(); log!("[axiom] the device for random numbers can't be used"); return None };
+    let (Some(mut q), Some(page)) = (dev.queue(0), page) else { dev.stop(); log!("[axiom] the device for random numbers can't be used"); return 0 };
     dev.start();
     let at = mem::p2v(page) as *mut [u8; 64];
-    let (mut out, mut got, end) = ([0; 64], 0, arch::now_ns() + 1_000_000_000);
+    let (mut got, end) = (0, arch::now_ns() + 1_000_000_000);
     'all: while got < out.len() {
         let left = out.len() - got;
+        // What it gave before must not count again, should it say it wrote more than it did.
+        unsafe { at.write_volatile([0; 64]); }
         let Some(token) = q.send(&[(page, left as u32, true)]) else { break };
         let came = loop {
             if let Some((t, len)) = q.done() && t == token { break (len as usize).min(left); }
@@ -65,29 +67,26 @@ fn device() -> Option<([u8; 64], usize)> {
     dev.stop();
     // The page stays the device's, but what was in it doesn't stay there.
     unsafe { at.write_volatile([0; 64]); }
-    if got == 0 { log!("[axiom] the device for random numbers doesn't answer"); return None; }
-    Some((out, got))
+    if got == 0 { log!("[axiom] the device for random numbers doesn't answer"); }
+    got
 }
 
 /// Asks everything there is once. `slower`: a test wants it to take longer.
 pub fn init(epoch: u64, slower: Option<u32>) {
+    if let Some(n) = slower { ALL.get().slower(n); }
+    // A new driver, so a safe start does without it.
+    let mut b = [0; 64];
+    let got = if crate::safe() { 0 } else { device(&mut b) };
     let all = ALL.get();
-    if let Some(n) = slower { all.slower(n); }
     all.mix(Source::Known, &epoch.to_le_bytes());
     all.mix(Source::Known, &arch::rdtsc().to_le_bytes());
     let (seeds, rands) = (__cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & 1 << 18 != 0, __cpuid(1).ecx & 1 << 30 != 0);
     let ask = || seeds.then(|| processor(true)).flatten().or_else(|| rands.then(|| processor(false)).flatten());
-    // Four for each heap, and never the same: whoever sees early numbers must learn nothing about what counts.
-    let mut bits = 0;
-    for _ in 0..4 {
-        if let Some(v) = ask() { bits += all.mix(Source::Processor, &v.to_le_bytes()); }
-        if let Some(v) = ask() { all.mix(Source::Early, &v.to_le_bytes()); }
-    }
-    // A new driver, so a safe start does without it.
-    let from = if crate::safe() { None } else { device() };
-    let sure = from.map_or(0, |(b, n)| all.mix(Source::Device, &b[..n]));
+    let bits = all.processor(ask);
+    let sure = all.mix(Source::Device, &b[..got]);
+    wipe(&mut b);
     SAID.get().0 = ready();
-    log!("[axiom] random numbers: device {}, processor {}, {}", sure, bits.min(PROCESSOR_MOST), if ready() { "ready at once" } else { "not ready yet" });
+    log!("[axiom] random numbers: device {}, processor {}, {}", sure, bits, if ready() { "ready at once" } else { "not ready yet" });
 }
 /// Called all the time from the main loop.
 pub fn tick() {
@@ -109,6 +108,7 @@ pub fn keep() {
     let mut b = [0; 32];
     let found = old.is_some_and(|n| n.read_at(0, &mut b) == Ok(32));
     if found { ALL.get().mix(Source::Known, &b); }
+    wipe(&mut b);
     log!("[axiom] random numbers: the last start left {}", if found { "a secret" } else { "no secret" });
     leave();
 }
@@ -118,5 +118,7 @@ fn leave() {
     if !save::working() || save::space(SECRET).is_none_or(|(free, _)| 2048 > free / 8) { return; }
     let mut b = [0; 32];
     fill(&mut b);
-    if fs::put(SECRET, Vec::from(b)) && let Ok(n) = fs::lookup(SECRET) { n.chmod(0o600); }
+    let left = fs::put(SECRET, Vec::from(b));
+    wipe(&mut b);
+    if left && let Ok(n) = fs::lookup(SECRET) { n.chmod(0o600); }
 }

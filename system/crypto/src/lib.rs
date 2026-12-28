@@ -8,6 +8,7 @@ pub mod known;
 pub mod random;
 use chacha20::{ChaCha20, cipher::{KeyIvInit, StreamCipher}};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 /// The SHA-256 of all parts, one after the other.
 pub fn sum(parts: &[&[u8]]) -> [u8; 32] { let mut s = Sum::new(); for p in parts { s.add(p); } s.end() }
@@ -19,6 +20,9 @@ impl Sum {
     pub fn end(self) -> [u8; 32] { self.0.finalize().into() }
 }
 impl Default for Sum { fn default() -> Sum { Sum::new() } }
+
+/// Overwrites what was secret, so that the compiler can't leave it out.
+pub fn wipe(b: &mut [u8]) { b.zeroize() }
 
 /// Fills `out` with what ChaCha20 makes from a key and a nonce, from its first block on.
 fn stream(key: &[u8; 32], nonce: &[u8; 12], out: &mut [u8]) {

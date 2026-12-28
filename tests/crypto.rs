@@ -27,6 +27,10 @@ fn nothing_counts_for_nothing() { knows("nothing_counts_for_nothing"); }
 fn time_parts_them() { knows("time_parts_them"); }
 #[test]
 fn any_length() { knows("any_length"); }
+#[test]
+fn late_secrets_count() { knows("late_secrets_count"); }
+#[test]
+fn the_heaps_share_nothing() { knows("the_heaps_share_nothing"); }
 
 /// What a lock file names: name and version, and the sum of the source it was made with. None: it lies in this repository.
 fn locked(part: &str) -> BTreeMap<String, Option<String>> {
@@ -36,7 +40,8 @@ fn locked(part: &str) -> BTreeMap<String, Option<String>> {
         (format!("{}-{}", field("name").unwrap(), field("version").unwrap()), field("checksum"))
     }).collect()
 }
-/// The kernel, the programs and the crate must all have the same source of every library, and it must be the one that is kept here.
+/// The kernel, the programs and the crate must all name the same libraries, and those are the ones that are kept here. Whether what is
+/// kept is what their makers published takes the network: GitHub compares it, in the job `libraries`.
 #[test]
 fn one_version_of_each() {
     let root = Path::new(axiom_host::ROOT).join("system");

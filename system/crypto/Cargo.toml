@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 chacha20 = { version = "=0.10.2", default-features = false, features = ["cipher", "zeroize"] }
 sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
+zeroize = { version = "=1.9.2", default-features = false }

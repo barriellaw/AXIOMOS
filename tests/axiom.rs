@@ -2297,6 +2297,16 @@ mod numbers {
         let b = unsafe { std::slice::from_raw_parts(m as *const u8, MOST + 4096) };
         assert!(b[..MOST].chunks(4096).all(|p| p.iter().any(|b| *b != 0)) && b[MOST..].iter().all(|b| *b == 0));
         assert_eq!(call!(318, m, 4 << 20, 0), 1 << 20);
+        // Many parts are one read: no more than one, and with as many turns.
+        for (parts, len) in [(1024u64, 1u64 << 20), (4, MOST as u64)] {
+            let v: Vec<[u64; 2]> = (0..parts).map(|_| [m as u64, len]).collect();
+            let before = turns.load(SeqCst);
+            assert_eq!(call!(19, f, v.as_ptr(), parts), MOST as i64, "{parts} parts");
+            let during = turns.load(SeqCst) - before;
+            assert!(during >= 16, "{during} turns with {parts} parts");
+        }
+        let small: Vec<[u64; 2]> = (0..3u64).map(|i| [m as u64 + i * 100, 10]).collect();
+        assert_eq!(call!(19, f, small.as_ptr(), 3), 30);
         // Into memory that another thread takes away between two pieces.
         let gone = memory(MOST as u64);
         let reader = spawn(move || call!(0, f, gone, MOST));
@@ -2577,6 +2587,7 @@ fn shift_gives_a_safe_start() {
     assert!(called_safe(&d.r.picture()), "the bar doesn't say that this is a safe start");
     keep_picture(&mut d, "safe-start");
     assert!(!d.log().contains("[axiom] network: ") && !d.log().contains("no network card"), "it looked for the network\n{}", d.log());
+    assert!(d.log().contains("[axiom] random numbers: device 0, "), "it asked the device for random numbers\n{}", d.log());
     d.menu(8);
     shows(&mut d, "Monitor", &["No network: this is a safe start"], &draw::UI);
     // Saved files are there, and what is made now is saved.

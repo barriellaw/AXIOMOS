@@ -806,9 +806,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let o = file(a[0])?;
             let (mut tot, v) = (0, iovec(a[1], a[2])?);
             if matches!(o.what, What::Sock(_)) { return Ok(sock::recv(&o, &v, 0, &|| Ok(()))?.n as u64); }
+            // Many parts are one read: they share what one may give, and the others have their turns here too.
+            let (random, mut turn) = (matches!(o.what, What::Dev(fs::Dev::Random)), 0);
             for (b, l) in v {
+                let l = if random { l.min(fs::RANDOM_MOST - tot as usize) } else { l };
                 if l == 0 { continue; }
                 if tot > 0 && !o.readable() { break; }
+                if random && tot - turn >= 1 << 20 { if task::give_way().is_err() { break; } turn = tot; }
                 let r = read(&o, None, b, l as u64)?;
                 tot += r;
                 if r < l as u64 { break; }

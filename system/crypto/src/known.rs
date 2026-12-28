@@ -5,7 +5,8 @@ use super::{Sum, random::{LASTS, MOMENTS, Random, Source}, stream, sum};
 
 type Check = fn() -> Result<(), &'static str>;
 pub const ALL: &[(&str, Check)] = &[("sums", sums), ("chacha20", chacha20), ("the_same_gives_the_same", the_same_gives_the_same), ("old_numbers_stay_secret", old_numbers_stay_secret),
-    ("early_numbers", early_numbers), ("not_before_256_bits", not_before_256_bits), ("nothing_counts_for_nothing", nothing_counts_for_nothing), ("time_parts_them", time_parts_them), ("any_length", any_length)];
+    ("early_numbers", early_numbers), ("not_before_256_bits", not_before_256_bits), ("nothing_counts_for_nothing", nothing_counts_for_nothing), ("time_parts_them", time_parts_them), ("any_length", any_length),
+    ("late_secrets_count", late_secrets_count), ("the_heaps_share_nothing", the_heaps_share_nothing)];
 
 /// Reads bytes written as two digits each.
 const fn hex<const N: usize>(s: &str) -> [u8; N] {
@@ -182,6 +183,35 @@ fn time_parts_them() -> Result<(), &'static str> {
         is(next(&mut one, 5) != next(&mut other, 6) && next(&mut one, 7) != next(&mut other, 7), "the time made no difference")?;
     }
     Ok(())
+}
+
+/// The secret from the last start comes after the first key. It has to reach the numbers at once: it is there for a device that gives
+/// the same at every start.
+fn late_secrets_count() -> Result<(), &'static str> {
+    let mut r = after(&ALL_KINDS);
+    is(r.look(0), "it isn't ready")?;
+    let with = |b: [u8; 32]| { let mut r = r.twin(); let n = r.mix(Source::Known, &b); (n, r.bits(), r.look(0), next(&mut r, 0)) };
+    let (one, other) = (with([5; 32]), with([6; 32]));
+    is(one.3 != other.3 && one.3 != next(&mut r.twin(), 0), "what came late made no difference")?;
+    is((one.0, one.1, one.2) == (0, 0, true), "it counted")
+}
+
+/// The processor is asked for both heaps, and no number of its goes on both: whoever sees early numbers must learn nothing about what counts.
+fn the_heaps_share_nothing() -> Result<(), &'static str> {
+    let asked = |changed: usize| { let (mut r, mut i) = (Random::new(), 0); let n = r.processor(|| { i += 1; Some(i as u64 * 0x1234_5678_9ABC + (i == changed) as u64) }); (r, n, i) };
+    let (plain, bits, times) = asked(0);
+    is(bits == 128 && plain.bits() == 128, "it counted something else")?;
+    let (mut early, mut counted) = (0, 0);
+    for i in 1..=times {
+        let other = asked(i).0;
+        let ready = |r: &Random| { let mut r = r.twin(); r.mix(Source::Device, &DEVICE); next(&mut r, 0) };
+        let seen = next(&mut other.twin(), 0) != next(&mut plain.twin(), 0);
+        is(ready(&other) != ready(&plain), "a number was thrown away")?;
+        if seen { early += 1 } else { counted += 1 }
+    }
+    is(early == 4 && counted == 4, "a number that counts can be seen early")?;
+    let mut r = Random::new();
+    is(r.processor(|| None) == 0 && r.bits() == 0, "a processor without numbers counted")
 }
 
 fn any_length() -> Result<(), &'static str> {

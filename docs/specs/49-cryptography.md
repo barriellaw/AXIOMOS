@@ -115,8 +115,8 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
 ### Random numbers
 
 - ChaCha20 as generator. The first 32 bytes it makes for a request are the next key and never leave, so old numbers can't
-  be worked out from new state. The time goes into each request's key. What is gathered goes through SHA-256, each piece with its source
-  and length, and makes a new key together with the old one: as soon as it counts 256 bits, and later whenever
+  be worked out from new state. The time goes into each request's key. What is gathered goes through SHA-256, each piece with its source,
+  and makes a new key together with the old one: as soon as it counts 256 bits, and later whenever
   60 seconds have passed and it counts 256 bits again.
 - **Everything is mixed in; this is what it counts for:**
 
@@ -128,7 +128,8 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
   | The clock, and a secret of 32 bytes kept with the files | Nothing: a copied disk has the same |
 
   So AXIOM is ready at once with the device, after about 2 seconds with the processor alone, about 4 with neither. A computer
-  whose ticks came like clockwork would never be; after 30 seconds the log says so once.
+  whose ticks were all exactly as far apart would never be; after 30 seconds the log says so once. That catches a clock that stands still or counts
+  in even steps, not one whose steps merely follow a pattern.
 - **Before it is ready** answers are made from another heap: the clock, the time counter at each request, the kept
   secret, and numbers from the processor that aren't used for anything else. Nothing that counts is in them. Otherwise a
   program that asks all the time could guess each new moment from the answers before and after it, and know everything
@@ -139,10 +140,10 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
   with 4, or the call goes on if the program asked for that; flag 1, or a file that is non-blocking, answers 11. Flag 2 changes nothing, flag 4 never waits, 2 with 4 and
   unknown flags answer 22. Flags are looked at first, the buffer only after the waiting, so asking for 0 bytes waits too.
   `poll` hears when either file is ready, `epoll` for `/dev/random`.
-- One read of the files gives 32 MB at most, as on Linux, made in pieces of 1 MB between which other programs have their turns;
+- One read of the files, in however many parts (`readv`), gives 32 MB at most, as on Linux, made in pieces of 1 MB between which other programs have their turns;
   `getrandom` gives 1 MB. After `fork` nothing is shared, because all of it is in the kernel.
 - **The kept secret** is `/var/lib/axiom/random`, mode 600. It is read once the save disk is back, if it is a file of exactly
-  32 bytes, mixed in, and replaced by new numbers, which reach the disk with the next save. If there weren't enough numbers
+  32 bytes, mixed in (into the key itself if there is one already: it is there for a device that gives the same at every start), and replaced by new numbers, which reach the disk with the next save. If there weren't enough numbers
   then, it is replaced again when there are. It isn't written without a save disk, when saving has stopped, or when 2 KB
   (it may bring two folders along) are more than an eighth of the free space. Until 50 every program can read it, which is another reason why it counts for nothing.
 - A virtual computer started twice from one picture must not repeat: that is what the clock and the device are for. One

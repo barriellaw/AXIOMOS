@@ -5,11 +5,12 @@ use std::{collections::BTreeMap, env, fs, path::{Path, PathBuf}, process::Comman
 #[path = "system/font/font.rs"]
 mod font;
 
-/// One folder with links to the source of every library, for cargo: ours, and those of Rust's own `core`, which the kernel builds
+/// One folder with links to the source of every library, for cargo: ours, and those of Rust's own `core`, which most parts build
 /// too. Cargo looks for all of them in one place. Nothing is taken from the network.
 fn libraries(root: &Path, out: &Path) -> PathBuf {
     let rustc = Command::new(env::var("RUSTC").unwrap()).args(["--print", "sysroot"]).output().unwrap();
     let own = Path::new(String::from_utf8_lossy(&rustc.stdout).trim()).join("lib/rustlib/src/rust/library/vendor");
+    if !own.is_dir() { eprintln!("AXIOM needs the source of Rust's own libraries, and it isn't in {}. This gets it: rustup component add rust-src", own.display()); std::process::exit(1); }
     let all = out.join("libraries");
     let _ = fs::remove_dir_all(&all);
     fs::create_dir_all(&all).unwrap();
@@ -33,12 +34,12 @@ fn licences(vendor: &Path) -> String {
     all.iter().fold("AXIOM's cryptography uses these libraries by others. This is what they ask to be kept with them.\n".into(), |s, (n, t)| format!("{s}\n{line}\n{n}\n{line}\n\n{t}\n"))
 }
 
-fn part(dir: &Path, out: &Path, fonts: &Path, target: &str, flags: &str, std_parts: &str, libraries: Option<&Path>) -> Result<PathBuf, String> {
+fn part(dir: &Path, out: &Path, fonts: &Path, target: &str, flags: &str, std_parts: &str, libraries: &Path) -> Result<PathBuf, String> {
     let name = dir.file_name().unwrap().to_string_lossy().into_owned();
     let target_dir = out.join(format!("target-{name}"));
     let mut c = Command::new(env::var("CARGO").unwrap());
     c.current_dir(dir).args(["build", "--release", "--target", target, "--target-dir"]).arg(&target_dir);
-    if let Some(l) = libraries { c.args(["--locked", "--offline", "--config", "source.crates-io.replace-with='axiom'", "--config"]).arg(format!("source.axiom.directory='{}'", l.display())); }
+    c.args(["--locked", "--offline", "--config", "source.crates-io.replace-with='axiom'", "--config"]).arg(format!("source.axiom.directory={:?}", libraries.display().to_string()));
     if !std_parts.is_empty() { c.arg(format!("-Zbuild-std={std_parts}")).arg("-Zbuild-std-features=compiler-builtins-mem"); }
     for v in ["CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET", "RUSTC_WORKSPACE_WRAPPER"] { c.env_remove(v); }
     // Programs carry the names of their source files. This keeps the builder's own folders out of
@@ -71,7 +72,7 @@ fn main() {
         ("dos", "x86_64-unknown-none", format!("-Crelocation-model=static -Clink-arg=-T{}", sys.join("dos/com.ld").display()), "core,compiler_builtins"),
     ];
     let built: Vec<Result<PathBuf, String>> = thread::scope(|s| {
-        let h: Vec<_> = jobs.iter().map(|(n, t, f, l)| { let (sys, out, fonts, libs) = (&sys, &out, &fonts, matches!(*n, "kernel" | "userland").then_some(&*libraries)); s.spawn(move || part(&sys.join(n), out, fonts, t, f, l, libs)) }).collect();
+        let h: Vec<_> = jobs.iter().map(|(n, t, f, l)| { let (sys, out, fonts, libs) = (&sys, &out, &fonts, &libraries); s.spawn(move || part(&sys.join(n), out, fonts, t, f, l, libs)) }).collect();
         h.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let mut dirs = Vec::new();

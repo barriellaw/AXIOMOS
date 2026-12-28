@@ -298,3 +298,19 @@ fn a_silent_network_does_not_stop_the_start() {
     for f in [disk, sc, out] { let _ = fs::remove_file(f); }
     has(&t, &["network: 10.0.2.15 (nobody gave an address, so this is a guess), gateway doesn't answer\n", "up\n", "script finished with 0"]);
 }
+
+/// Not a check by itself: writes 1 GB of AXIOM's random numbers to `target/random.bin`, for `dieharder` or `PractRand` to look at.
+#[test]
+#[ignore = "writes 1 GB for another program to look at"]
+fn a_gigabyte_of_random_numbers() {
+    if !ready() || !online() { return; }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let to = Path::new(axiom_host::ROOT).join("target/random.bin");
+    let at = to.clone();
+    let took = thread::spawn(move || std::io::copy(&mut l.accept().unwrap().0, &mut fs::File::create(at).unwrap()).unwrap());
+    let (t, done) = attempt_on(Net::Open, "gigabyte", &format!("busybox dd if=/dev/urandom bs=1M count=1024 | busybox nc 10.0.2.2 {port}\n"), &[], None, limit() * 4);
+    assert!(done, "{t}");
+    assert_eq!(took.join().unwrap(), 1 << 30, "{t}");
+    println!("1 GB is in {}", to.display());
+}

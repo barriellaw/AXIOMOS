@@ -195,7 +195,7 @@ mv -nT "$work/build" "$to/$build"
     echo
     echo "Start it with QEMU and its OVMF firmware:"
     echo
-    echo "    qemu-system-x86_64 -machine q35 -m 1024 -vga std -bios /usr/share/ovmf/OVMF.fd -nic user,model=virtio-net-pci -cdrom $iso"
+    echo "    qemu-system-x86_64 -machine q35 -m 1024 -vga std -bios /usr/share/ovmf/OVMF.fd -nic user,model=virtio-net-pci -device virtio-rng-pci -cdrom $iso"
     echo
     echo "Programs in AXIOM can then reach the Internet, your home network and services on this computer. With \`-nic none\` instead, they can't."
     echo

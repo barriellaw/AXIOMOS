@@ -21,8 +21,16 @@ hand), on a host with KVM. GitHub's runner passed the 392 there were on 2026-12-
   output as here.
 - Ran once by hand: `rclone cat`, `rcat`, `copy` and `check` (Go), and `node -e` with a timer and starting other programs
   (`execFileSync` and `spawn`).
-- Did not run: python3. The disk gets a program's shared libraries but not its other support
-  files, such as Python's standard library.
+- python3 doesn't run by itself: the disk gets a program's shared libraries but not its other support
+  files, such as Python's standard library. With those beside it (`PYTHONHOME`) it ran once by hand on 2026-12-28.
+
+**One program as the terminal of another**
+
+- `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, epoll, size, signals and whose terminal it is.
+- `script` (util-linux 2.39) runs a command in a terminal of its own on every test run and ends with its code. By hand on 2026-12-28: 200,000 lines through it, with the same sum as here.
+- Ran once by hand on 2026-12-28: `tmux` 3.4 (a session that nobody looks at, typing into it, reading its screen, a second pane, one shown in a terminal, ending it), an interactive `bash` with a
+  program in the background, and Python 3.12's `pty` module. `tmux` needs its description of the terminal: `TERMINFO` has to lead to a copy of `/usr/share/terminfo`. Python needs its library and `PYTHONHOME`.
+- Not tried: `ssh`, `sshd`, `expect`, an editor's own terminal, and `tmux` in a window of the desktop.
 
 **Waiting for many things**
 
@@ -36,9 +44,9 @@ hand), on a host with KVM. GitHub's runner passed the 392 there were on 2026-12-
 - epoll, timerfd, signalfd, `alarm` and `setitimer`. A test program, `waits`, prints the same on this
   computer's Linux and inside AXIOM, with and without KVM.
 - By outside programs: perl and `timeout` use `alarm`, `gh` and `node` use epoll, and `rclone` watches
-  pipes edge-triggered. `timerfd` and `signalfd` have only been used by `waits`.
+  pipes edge-triggered. `script` uses `signalfd`; `timerfd` has only been used by `waits`.
 - Limits: every waiting epoll asks all its files each turn, so thousands of files will be slow. A
-  signalfd doesn't say who sent the signal. An epoll can hold another, but only one level deep.
+  signalfd says which program ended and how, for signal 17, and of no other signal who sent it. An epoll can hold another, but only one level deep.
 
 **Programs talking to each other**
 
@@ -286,6 +294,9 @@ packages, Windows scripts.
 
 ## Known gaps
 
+- **Terminals of programs:** Control+Z does nothing, and a program behind may read and print as if it were in front (24). A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
+  Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
+- A program that stores up whatever it reads can use all the memory, and is then closed as if it had touched memory that isn't its own. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
   from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
@@ -428,10 +439,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
-off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
+off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

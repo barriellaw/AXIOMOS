@@ -1,6 +1,6 @@
 # 04. Pseudo-terminals
 
-**Status:** Not built.
+**Status:** Built 2026-12-28: opening, reading, writing and closing (`7834f2c`), size, signals and whose terminal it is (`03ba83e`).
 **Needs first:** nothing.
 
 ## Why

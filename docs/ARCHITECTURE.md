@@ -269,7 +269,9 @@ guess each new moment from the answers before and after it.
 - `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. ASCII is ready-made bitmaps, included at
   compile time from the folder named by `AXIOM_FONTS`. Any other letter is drawn from its strokes by `system/font/draw.rs` when it is first
   needed, and kept. Programs that draw their own windows do the same through `system/userland/src/text.rs`.
-- `tty.rs` is a console as programs see it. `term.rs` is the terminal screen (escape
+- `tty.rs` is a console as programs see it. Its screen is a window, the serial line, or a queue that another program reads (`Pty`): that
+  program holds the controlling end, `What::Master`, from `/dev/ptmx`, and types by writing to it. The other end is a console like any other. A terminal belongs to the session whose leader
+  is alive and has it (`task::holder`); nothing else keeps that. `term.rs` is the terminal screen (escape
   sequences, colours, scrollback) behind a console that has a window. A wide letter has two cells there, the second marked `half`.
 - `desktop.rs` owns the windows, the taskbar, the menu and the built-in apps. `Body` lists
   what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`,

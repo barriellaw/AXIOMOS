@@ -2627,3 +2627,131 @@ fn without_services_nothing_is_written() {
     has(&t, &["There are no services yet.", "then\n"]);
     for w in ["services.log", "ran"] { assert!(!t.lines().any(|l| l.trim() == w), "{w}\n{t}"); }
 }
+
+/// A service's file as the administrator puts it on the disk, for the tests with a desktop, where the kernel starts the watcher.
+fn placed(name: &str, does: &str, more: &str) -> (String, Vec<u8>) { let (_, b) = service(name, does, more); (format!("/etc/axiom/services/{name}.service"), b) }
+fn desk_serving(name: &str, data: &Path, more: &[(String, Vec<u8>)]) -> Desk {
+    let serves = fs::read(axiom_host::SERVES).unwrap();
+    let all: Vec<(&str, &[u8])> = more.iter().map(|(n, b)| (&n[..], &b[..])).chain([("/t/serves", &serves[..])]).collect();
+    desk_with(name, data, &all)
+}
+/// With AXIOM's own shell: BusyBox's doesn't know how to turn AXIOM off.
+const RUN_S: &str = "slash a x i o m slash s h e l l spc slash t slash s";
+
+/// Killed from Terminal, the watcher is there again, with one copy of each service. What a person started goes on.
+#[test]
+fn the_watcher_comes_back() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("back", 4096);
+    let look = "/t/serves counts 'serves stays'\n/t/serves counts 'services watch'\n/t/serves counts 'busybox sleep 99'\n";
+    let script = format!("busybox sleep 99 &\n(\necho before\n{look}/t/serves kills 'services watch'\nbusybox sleep 2\necho after\n{look}services\n) > /home/out\npoweroff\n").replace("(\n", "").replace(") > /home/out\n", "");
+    // AXIOM's shell has no groups, so each line writes for itself.
+    let script: String = script.lines().map(|l| if l.contains('&') || l == "poweroff" || l.starts_with("busybox sleep") { format!("{l}\n") } else { format!("{l} >> /home/out\n") }).collect();
+    let mut d = desk_serving("back", &data, &[("/t/s".into(), script.into_bytes()), placed("one", "stays", ""), placed("two", "stays", "socket = \"/run/t/two\"\n"), placed("once", "ends 0", "at = \"start\"\n")]);
+    d.terminal(RUN_S);
+    let log = d.log();
+    assert!(!log.contains("services: given up"), "{log}");
+    d.off("poweroff in Terminal");
+    let t = inside_with("back2", "cat /home/out\necho one:\ncat /var/log/services/one.log\necho once:\ncat /var/log/services/once.log\n", &[], Some(&data));
+    has(&t, &["before\n2\n1\n1\n", "after\n2\n1\n1\n"]);
+    let c = close(&t);
+    for l in ["one on 20", "two on 20", "once ended 20"] { assert!(c.contains(&format!("\n{l}")), "{l}\n{t}"); }
+    // Turning off reached it, and it had time to end. What runs once at the start ran once.
+    let (one, once) = t.split_once("one:\n").unwrap().1.split_once("once:\n").unwrap();
+    // What the first watcher had collected in its last seconds went with it.
+    assert!(one.trim_end().ends_with("ended by signal 15") && one.contains("started") && once.matches("started").count() == 1, "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// A service that doesn't listen gets 10 seconds, and what is typed meanwhile does nothing.
+#[test]
+fn turning_off_waits_for_services() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wait", 4096);
+    let mut d = desk_serving("wait", &data, &[placed("deaf", "deaf", ""), placed("polite", "stays", "")]);
+    d.terminal("e c h o spc a shift+dot slash h o m e slash a");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.menu(0);
+    let start = Instant::now();
+    d.keys("e c h o spc b shift+dot slash h o m e slash b ret");
+    shows(&mut d, "The desktop", &["AXIOM is turning off. It waits for its services to finish."], &draw::UI);
+    d.menu(12);
+    d.off("turning off with a service that doesn't end");
+    let took = start.elapsed();
+    assert!((9.5..15.0).contains(&took.as_secs_f32()) || took > limit() / 5, "{took:?}");
+    let t = inside_with("wait2", "ls /home\ncat /var/log/services/deaf.log\necho polite:\ncat /var/log/services/polite.log\n", &[], Some(&data));
+    let words: Vec<&str> = t.split_whitespace().collect();
+    assert!(words.contains(&"a") && !words.contains(&"b"), "{t}");
+    let (deaf, polite) = t.split_once("polite:\n").unwrap();
+    assert!(deaf.trim_end().ends_with("ended by signal 9") && polite.contains("ended by signal 15"), "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// A watcher that can't run, and one that never ends: neither takes the desktop along, nor keeps AXIOM on.
+#[test]
+fn axiom_works_without_services() {
+    if !ready() || !tools() { return; }
+    let serves = fs::read(axiom_host::SERVES).unwrap();
+    std::thread::scope(|s| for how in ["ends", "deaf"] { let serves = &serves; s.spawn(move || {
+        let data = save_disk(how, 1024);
+        let mut d = desk_with(how, &data, &[("/axiom/services", serves), ("/t/watch", how.as_bytes())]);
+        if how == "ends" { d.said("[axiom] services: given up after six ends in a minute", 1); }
+        d.terminal("e c h o spc a shift+dot slash h o m e slash a");
+        std::thread::sleep(Duration::from_millis(1500));
+        d.menu(0);
+        let start = Instant::now();
+        d.off("turning off");
+        let took = start.elapsed().as_secs_f32();
+        assert!(if how == "ends" { took < 5.0 } else { (14.0..20.0).contains(&took) } || took > limit().as_secs_f32() / 2.0, "{how}: {took}");
+        has(&inside_with(&format!("{how}2"), "cat /home/a\n", &[], Some(&data)), &["\na\n"]);
+        let _ = fs::remove_file(data);
+    }); });
+}
+
+#[test]
+fn one_given_up_is_told() {
+    if !ready() { return; }
+    let data = save_disk("told", 1024);
+    let mut d = desk_serving("told", &data, &[("/axiom/services.d/sample.service".into(), b"name = \"sample\"\nsays = \"a\"\nrun = \"/t/serves ends 1\"\nif-off = \"No samples are taken.\"\n".to_vec())]);
+    // It is tried for 31 seconds.
+    d.r.end += Duration::from_secs(60);
+    std::thread::sleep(Duration::from_secs(30));
+    shows(&mut d, "The desktop", &["Sample stopped working and couldn't be started again.", "No samples are taken."], &draw::UI);
+    shows(&mut d, "The desktop", &["Sample stopped working"], &draw::UI);
+    let _ = fs::remove_file(data);
+}
+
+#[test]
+fn a_safe_start_has_only_axioms_own_services() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("own", 1024);
+    let serves = fs::read(axiom_host::SERVES).unwrap();
+    let (own, mine) = (b"name = \"own\"\nsays = \"a\"\nrun = \"/t/serves stays\"\nif-off = \"a\"\n", placed("mine", "stays", ""));
+    let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\npoweroff\n")], &["-no-reboot"]);
+    d.hold_shift();
+    d.appears(1);
+    d.terminal(RUN_S);
+    d.off("poweroff in Terminal");
+    let t = close(&inside_with("own2", "cat /home/out\n", &[], Some(&data)));
+    assert!(t.contains("\nown on 20") && t.contains(" AXIOM's a\n") && !t.contains("mine"), "{t}");
+    let _ = fs::remove_file(data);
+}
+
+/// What a service writes on its way out may be too much for the save disk. AXIOM then stays on and says so, with its services, as it does before.
+#[test]
+fn the_last_save_is_not_lost_in_silence() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("last", 1024);
+    let mut d = desk_serving("last", &data, &[placed("writer", "lastword /home/large 3000", "")]);
+    std::thread::sleep(Duration::from_millis(1000));
+    d.menu(0);
+    d.said("the save disk is full", 1);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(d.c.try_wait().unwrap().is_none(), "it turned off without a word\n{}", d.log());
+    // It can be used again: Terminal opens and takes keys.
+    d.terminal("r m spc slash h o m e slash l a r g e");
+    std::thread::sleep(Duration::from_millis(500));
+    d.terminal("p o w e r o f f");
+    d.off("turning off the second time");
+    let _ = fs::remove_file(data);
+}

@@ -139,6 +139,9 @@ pub fn message(title: &str, text: &str) {
     if let (Some(y), Some(w)) = (y, d.wins.last_mut()) && y + h <= d.h - BAR - 4 { w.y = y; }
 }
 
+/// Closes a message that isn't true any more.
+pub fn take_back(title: &str) { let d = desk(); let ids: Vec<u64> = d.wins.iter().filter(|w| w.title == title && matches!(w.body, Body::Message { .. })).map(|w| w.id).collect(); for id in ids { d.close(id); } }
+
 /// Whether a file is text, without taking all of it into memory. `old`: also in other alphabets' old encodings, which have no zeros.
 fn is_text(n: &fs::Node, old: bool) -> Result<bool, i32> {
     let (mut b, mut at, mut kept, mut utf8, mut zero) = (alloc::vec![0; 1 << 16], 0, 0, true, false);
@@ -801,9 +804,17 @@ impl Desk {
 /// One round of desktop work: input, housekeeping, and a new picture when something changed.
 pub fn tick() {
     let d = desk();
-    for _ in 0..64 { match ps2::event() { Some(Event::Mouse { abs, x, y, buttons, wheel }) => d.mouse(abs, x, y, buttons, wheel), Some(Event::Key(k)) => d.key(k), None => break } }
+    // While AXIOM turns off only the pointer moves and what is held down can be let go.
+    let deaf = crate::leaving();
+    for _ in 0..64 {
+        match ps2::event() {
+            Some(Event::Mouse { abs, x, y, buttons, wheel }) => { let b = if deaf { d.buttons & buttons } else { buttons }; d.mouse(abs, x, y, b, if deaf { 0 } else { wheel }) }
+            Some(Event::Key(k)) => if !deaf || !k.down { d.key(k) },
+            None => break,
+        }
+    }
     for a in core::mem::take(&mut d.queue) { d.act(a); }
-    if let Some(restart) = d.stopping.take() { crate::power(restart) }
+    if let Some(restart) = d.stopping.take() { crate::leave(restart, true); }
     let now = arch::now_ns();
     if now < d.frame { return; }
     if fs::unix_ns() / 60_000_000_000 != d.minute { d.minute = fs::unix_ns() / 60_000_000_000; d.dirty = true; }

@@ -35,7 +35,7 @@ mod tty;
 mod virtio;
 mod sock;
 mod wait;
-use alloc::{format, string::ToString, vec, vec::Vec};
+use alloc::{format, rc::Rc, string::ToString, vec, vec::Vec};
 use arch::Global;
 use bootinfo::*;
 
@@ -138,12 +138,18 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         fs::put("/tmp/script", s);
         let t = tty::Tty::new(tty::Screen::Serial, 80, 25);
         match task::spawn("/axiom/shell", &vec!["/tmp/script".to_string()], "/home", Some(&t)) { Ok(p) => script = Some((p, t)), Err(e) => { log_passing!("[axiom] script: {e}"); power(false); } }
-    } else { desktop::welcome(); }
+    } else {
+        // First, so that its sockets are there for whatever the desktop starts.
+        SERVICES.get().wanted = true;
+        start_services();
+        desktop::welcome();
+    }
     let mut unexpected = script.is_none() && before.is_some_and(|(end, early, _)| end != kept::ON_PURPOSE || early > 1);
     let mut safely = script.is_none() && safe();
     let (mut settled, since) = (false, arch::now_ns());
     loop {
         desktop::tick();
+        services();
         if *ASKED.get() == Some(Crash::Later) { crash_on_purpose(); }
         save::tick();
         // Not before the first round, whose windows would cover it, and what `save` has to say.
@@ -163,6 +169,74 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         }
         if !busy { arch::idle(); }
     }
+}
+
+/// The program that starts services (63), and how AXIOM turns off: not before they had time to end.
+struct Services { /** Not when a script runs, nor after it was given up. */ wanted: bool, watcher: Option<Rc<task::Proc>>, /** When it ended, the last few times. */ ends: Vec<u64>, leaving: Option<Leaving> }
+/// `asks`: the person gets to hear when something can't be saved.
+#[derive(Clone, Copy)]
+struct Leaving { restart: bool, asks: bool, since: u64, told: bool }
+static SERVICES: Global<Services> = Global::new(Services { wanted: false, watcher: None, ends: Vec::new(), leaving: None });
+const LEAVING: &str = "AXIOM is turning off";
+
+fn start_services() {
+    let own = if safe() { vec!["watch".to_string(), "--own".to_string()] } else { vec!["watch".to_string()] };
+    match task::spawn("/axiom/services", &own, "/", None) {
+        // Whatever it starts has the mark from it, and nobody can take it off.
+        Ok(p) => { p.service.set(true); SERVICES.get().watcher = Some(p); }
+        Err(why) => { log!("[axiom] services: can't be started"); log_passing!("[axiom] services: {why}"); SERVICES.get().wanted = false; }
+    }
+}
+/// Whether AXIOM is turning off. What is typed or clicked now would be lost without a question.
+pub fn leaving() -> bool { SERVICES.get().leaving.is_some() }
+/// Turns AXIOM off, or restarts it, once its services have ended or had 15 seconds. A later call only changes which of the two it is.
+/// Without services it doesn't come back.
+pub fn leave(restart: bool, asks: bool) {
+    let s = SERVICES.get();
+    if let Some(l) = &mut s.leaving { l.restart = restart; return; }
+    if s.watcher.is_none() && !marked(0) { power(restart); }
+    s.leaving = Some(Leaving { restart, asks, since: arch::now_ns(), told: false });
+    if let Some(p) = &s.watcher { task::signal_proc(p, 15); }
+}
+/// Sends a signal to the watcher and everything it started, wherever it went. Says whether anybody is there; signal 0 only asks.
+fn marked(sig: i32) -> bool {
+    let all = task::procs().into_iter().filter(|p| p.service.get() && p.exited.get().is_none());
+    all.inspect(|p| task::signal_proc(p, sig)).count() > 0
+}
+/// Looks after the watcher in each round.
+fn services() {
+    let now = arch::now_ns();
+    let s = SERVICES.get();
+    if let Some(status) = s.watcher.as_ref().and_then(|p| p.exited.get()) {
+        s.watcher = None;
+        if s.leaving.is_none() {
+            log!("[axiom] services: ended with {} by signal {}", status >> 8, status & 127);
+            s.ends.push(now);
+            if s.ends.len() > 6 { s.ends.remove(0); }
+        }
+    }
+    let leaving = s.leaving;
+    if let Some(l) = leaving {
+        let late = now - l.since > 15_000_000_000;
+        if (s.watcher.is_none() && !marked(9)) || late {
+            // Services wrote until now. What can't be kept is said while there is still somebody to say it to.
+            if !l.asks || save::may_stop() { power(l.restart); }
+            SERVICES.get().leaving = None;
+            desktop::take_back(LEAVING);
+        } else if !l.told && now - l.since > 1_000_000_000 {
+            SERVICES.get().leaving = Some(Leaving { told: true, ..l });
+            desktop::message(LEAVING, "AXIOM is turning off. It waits for its services to finish.");
+        }
+        return;
+    }
+    // A new one couldn't wait for the old one's children, and would start a second copy of each.
+    if !s.wanted || s.watcher.is_some() || marked(9) { return; }
+    if s.ends.len() == 6 && now - s.ends[0] < 60_000_000_000 {
+        s.wanted = false;
+        log!("[axiom] services: given up after six ends in a minute");
+        return;
+    }
+    start_services();
 }
 
 /// Without its files AXIOM can't do anything.

@@ -50,6 +50,16 @@ fn main() {
             eprintln!("\x1b[31mred\x1b[0m");
             stay()
         }
+        // In the watcher's place: does what a file says instead.
+        ["watch", ..] => match fs::read_to_string("/t/watch").unwrap_or_default().trim() { "deaf" => { let ignore = [1u64, 0, 0, 0]; call(13, &[15, ignore.as_ptr() as u64, 0, 8]); stay() } _ => exit(3) },
+        // Writes a file when it is asked to end.
+        ["lastword", file, kb] => {
+            let (mask, mut b) = (1u64 << 14, [0u8; 128]);
+            call(14, &[0, &raw const mask as u64, 0, 8]);
+            let f = call(289, &[u64::MAX, &raw const mask as u64, 8, 0]);
+            call(0, &[f as u64, b.as_mut_ptr() as u64, 128]);
+            fs::write(file, vec![b'w'; kb.parse::<usize>().unwrap() << 10]).unwrap();
+        }
         ["fills", kb] => { for i in 0..kb.parse::<usize>().unwrap() { println!("{i:01023}"); } stay() }
         ["chatters"] => loop { println!("{}", "on and on ".repeat(100)); },
         ["asks", path, ref what @ ..] => {

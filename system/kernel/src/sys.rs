@@ -1156,7 +1156,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             user_mut(a[1], k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64
         }
-        0xA006 => crate::power(a[0] == 1),
+        // A service that asks is told to end like the others, and hears of it here.
+        0xA006 => { crate::leave(a[0] == 1, false); loop { task::doze(u64::MAX)?; } }
         0xA007 => { desktop::message(&text(a[0])?, &text(a[1])?); 0 }
         0xA008 => desktop::screen_size(),
         0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,

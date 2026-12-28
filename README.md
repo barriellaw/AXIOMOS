@@ -6,7 +6,7 @@ To try it without building anything, download the latest build from [getaxiomos.
 
 ## Start it
 
-You need Rust, QEMU for x86-64 and its OVMF firmware. Then:
+You need Rust, a C compiler, QEMU for x86-64 and its OVMF firmware. Then:
 
 ```
 cargo run

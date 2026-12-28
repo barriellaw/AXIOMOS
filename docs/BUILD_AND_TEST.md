@@ -209,6 +209,7 @@ How `fetch` reads addresses and what web servers say, without a network and with
 | `the_network_reaches_this_computer` | With an open network: 20 MB with the right checksum, and a UDP answer |
 | `names_are_found_and_tests_cannot_get_out` | Names from a server inside AXIOM, the list of certificates, and that nothing gets out |
 | `fetch_knows_who_answers` | With an open network: `fetch` against a server on this computer. Every refusal word for word, and what is on the disk afterwards |
+| `fetch_while_other_things_happen` | Somebody deletes, replaces or makes the files while `fetch` still waits; a silent server and an address where nobody is. Takes a minute and a half |
 | `fetch_goes_by_the_clock` | The same server when AXIOM's clock says 2040 |
 | `a_hostile_network_does_no_harm` | The test is the other end of the cable. Add a step here for anything new that is read from outside |
 | `a_silent_network_does_not_stop_the_start` | Nobody answers, and AXIOM starts all the same |

@@ -189,7 +189,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
 - In `fetch`, only `main.rs` makes system calls. Nothing in `http.rs` may panic, loop for ever or take memory because a server says so, and an answer that can be read in two ways is refused.
-  Whatever is newly believed from a server needs a lie about it in `tests/fetch.rs`. Nothing may change whom it trusts, not even for a test.
+  Whatever is newly believed from a server needs a lie about it in `tests/fetch.rs`. No option, variable or setting may change whom it trusts; tests put another list in the place of `/axiom/roots.pem`.
+  Only the very file that a run wrote gets its name or is deleted: `Part` looks at the file's number, because a person may have replaced it.
 - In `services`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file, a service or
   a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
   Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.

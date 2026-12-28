@@ -132,11 +132,38 @@ fn site(at: &str) -> (tls::Folder, String) {
     put("on", "HTTP/1.1 302 Found\r\nLocation: ../open", b"");
     put("away", "HTTP/1.1 302 Found\r\nLocation: http://right.test/open", b"");
     put("round", "HTTP/1.1 302 Found\r\nLocation: /round", b"");
+    // A chain: `hop5` gets there with five steps, `hop6` needs one more than allowed.
+    for n in 1..=6 { put(&format!("hop{n}"), &format!("HTTP/1.1 302 Found\r\nLocation: /{}", if n == 1 { "open".into() } else { format!("hop{}", n - 1) }), b""); }
+    // More than AXIOM has room for. It takes none here.
+    put("endless", "HTTP/1.1 200 OK", b"");
+    fs::File::options().write(true).open(d.at("endless")).unwrap().set_len(20 << 30).unwrap();
     put("odd", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6", b"which?");
     fs::write(d.at("answer"), b"for knows\n").unwrap();
     let mut sum = Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     sum.stdin.take().unwrap().write_all(&big).unwrap();
     (d, String::from_utf8(sum.wait_with_output().unwrap().stdout).unwrap()[..64].into())
+}
+#[derive(Clone, Copy)]
+enum Between { /** passes everything on, but only after this long */ Late(Duration), /** keeps back what says that this was all */ NoGoodbye }
+/// Stands between AXIOM and a server.
+fn between(to: u16, how: Between) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    thread::spawn(move || for a in l.incoming() { thread::spawn(move || {
+        let mut a = a.unwrap();
+        if let Between::Late(t) = how { thread::sleep(t); }
+        let mut b = std::net::TcpStream::connect(("127.0.0.1", to)).unwrap();
+        let (mut from, mut into) = (a.try_clone().unwrap(), b.try_clone().unwrap());
+        thread::spawn(move || { let _ = std::io::copy(&mut from, &mut into); let _ = into.shutdown(std::net::Shutdown::Write); });
+        // One record at a time. In TLS 1.3 only a goodbye or another short message like it is 19 bytes long.
+        let mut head = [0; 5];
+        while b.read_exact(&mut head).is_ok() {
+            let mut r = vec![0; u16::from_be_bytes([head[3], head[4]]) as usize];
+            if b.read_exact(&mut r).is_err() || matches!(how, Between::NoGoodbye) && head[0] == 23 && r.len() == 19 || a.write_all(&[&head[..], &r].concat()).is_err() { break; }
+        }
+        let _ = a.shutdown(std::net::Shutdown::Both);
+    }); });
+    port
 }
 const NAMED: &str = "echo 10.0.2.2 right.test other.test >> /etc/hosts\n";
 /// `fetch`, from a program's first step to a file on the disk: it takes a file only from whom it can be sure of, only whole, and never over another.
@@ -171,6 +198,16 @@ fn fetch_knows_who_answers() {
     step(&format!("fetch {at}/gone x"), "right.test answered 404 instead of the file. Nothing was kept.\n", 1);
     step(&format!("fetch {at}/away x"), "right.test answered 302 instead of the file. Nothing was kept.\n", 1);
     step(&format!("fetch {at}/round x"), "right.test answered 302 instead of the file. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/hop5 -"), "until the end\n", 0);
+    step(&format!("fetch {at}/hop6 x"), "right.test answered 302 instead of the file. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/short - > part"), "The connection to right.test ended before everything was there. What was shown isn't all of it.\n", 1);
+    step("cat part\nrm part", "not all of it\n", 0);
+    // Without a size, only the server can say that this was all.
+    step(&format!("fetch https://right.test:{}/open x", between(port, Between::NoGoodbye)), "The connection to right.test ended before everything was there. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/endless x"), "There is no more room. Nothing was kept.\n", 1);
+    step(&format!("fetch {at}/endless - > part"), "There is no more room. What was shown isn't all of it.\n", 1);
+    step("rm part", "", 0);
+    step(&format!("fetch {at}/open quiet > /dev/full\nrm quiet"), "", 0);
     step(&format!("fetch {at}/short x"), "The connection to right.test ended before everything was there. Nothing was kept.\n", 1);
     step(&format!("fetch {at}/odd x"), "What right.test answered makes no sense. Nothing was kept.\n", 1);
     step(&format!("fetch https://right.test:{plain}/ x"), "right.test doesn't speak a secure connection that AXIOM accepts.\n", 1);
@@ -179,7 +216,7 @@ fn fetch_knows_who_answers() {
     // Nothing of all that is left.
     step("busybox ls -1", "big\nonward\nopen\n", 0);
     step(&format!("echo mine > mine\nfetch {at}/open mine"), "mine is already there. Nothing was fetched.\n", 1);
-    step(&format!("echo half > half.part\nfetch {at}/open half"), "half.part is there from an earlier try. Delete it first.\n", 1);
+    step(&format!("echo half > half.part\nfetch {at}/open half"), "half.part is already there, from an earlier try or from a fetch that is still running. If none is, delete it first.\n", 1);
     step("cat mine half.part", "mine\nhalf\n", 0);
     step(&format!("fetch {at}/big - > /dev/full"), "There is no more room. Nothing was kept.\n", 1);
     step(&format!("fetch {at}/open nowhere/x"), "nowhere/x can't be written: there is no such folder.\n", 1);
@@ -191,6 +228,34 @@ fn fetch_knows_who_answers() {
     assert!(done, "{t}");
     has(&t, &wanted.iter().map(|w| &w[..]).collect::<Vec<_>>());
     drop(silent);
+}
+/// What a person, or another program, does with the files while one is still on its way. And servers that don't answer: those take a minute.
+#[test]
+fn fetch_while_other_things_happen() {
+    if !ready() || !online() || !tls::openssl() { return; }
+    if !tool("busybox") { return skip("BusyBox isn't on this computer"); }
+    let (d, _) = site("meanwhile");
+    let (s, silent) = (d.serve("leaf", &[]), TcpListener::bind("127.0.0.1:0").unwrap());
+    let (port, quiet, late) = (s.port, silent.local_addr().unwrap().port(), between(s.port, Between::Late(limit() / 12)));
+    // 10.0.2.99 is nobody: not even a refusal comes back.
+    fs::write(d.at("steps"), format!("begun() {{ while ! [ -e $1.part ]; do busybox sleep 0.05; done; }}
+fetch https://right.test:{late}/open new; echo new $?
+fetch https://right.test:{late}/open came & begun came; echo mine > came; wait $!; echo came $?
+fetch https://right.test:{late}/open swapped & begun swapped; rm swapped.part; echo half > swapped.part; wait $!; echo swapped $?
+fetch https://right.test:{late}/open gone & begun gone; rm gone.part; wait $!; echo gone $?
+busybox ls -1; cat came swapped.part
+cat /etc/hosts >> /tmp/hosts; cat /tmp/hosts > /etc/hosts; echo multi on > /etc/host.conf
+(fetch https://right.test:{port}/open two; echo two $?) & (fetch https://dead.test/x dead; echo dead $?) & (fetch https://right.test:{quiet}/x silent; echo silent $?) & wait
+cat two; busybox ls -1 | busybox wc -l
+")).unwrap();
+    let script = format!("{NAMED}echo 10.0.2.99 dead.test >> /etc/hosts\necho 10.0.2.99 right.test > /tmp/hosts\nmkdir /tmp/got\ncd /tmp/got\nbusybox sh /steps\n");
+    let start = Instant::now();
+    let (t, done) = attempt_on(Net::Open, "meanwhile", &script, &[("/axiom/roots.pem", &d.at("root.pem")), ("/steps", &d.at("steps"))], None, limit() + Duration::from_secs(90));
+    assert!(done, "{t}");
+    has(&t, &["Saved as new (14 bytes).\nnew 0\n", "came is already there. Nothing was kept.\ncame 1\n", "swapped.part was moved, deleted or replaced before everything was there. Nothing was kept.\nswapped 1\n",
+        "gone.part was moved, deleted or replaced before everything was there. Nothing was kept.\ngone 1\n", "came\nnew\nswapped.part\nmine\nhalf\n",
+        "Saved as two (14 bytes).\n", "two 0\n", "dead.test doesn't answer.\n", "dead 1\n", "right.test doesn't answer.\n", "silent 1\n", "until the end\n4\n"]);
+    assert!(start.elapsed() >= Duration::from_secs(60), "it gave up on a silent server too early");
 }
 /// A computer whose battery is empty shows a wrong date. Then nobody can be sure of anyone, and the message has to say where to look.
 #[test]

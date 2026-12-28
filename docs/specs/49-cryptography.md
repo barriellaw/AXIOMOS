@@ -227,15 +227,20 @@ The libraries' licences (MIT, Apache 2.0, BSD, Unicode) ask for their text besid
 
 `fetch ADDRESS [FILE]` gets one file; `-` as the file prints it. Without a name it takes the one in the address. 47, 53 and 56 build on it.
 
-- Only `https`, HTTP/1.1. An answer that can be read in two ways (two sizes, a size and pieces) is refused. At most 5 redirects, each to `https`. 15 seconds to connect; 60 seconds without a byte end it.
-- What arrives goes to `<FILE>.part`, which gets its name when everything is there and otherwise goes away. Nothing that exists is overwritten, neither file nor `.part`. An
+- Only `https`, HTTP/1.1. Several addresses for a name share the 15 seconds. An answer that can be read in two ways (two sizes, a size and pieces) is refused. At most 5 redirects, each to `https`. 15 seconds to connect; 60 seconds without a byte end it.
+- What arrives goes to `<FILE>.part`, which gets its name when everything is there and otherwise goes away. Nothing that exists is overwritten, neither file nor `.part`,
+  and only the very file that this run wrote gets the name or goes away. An
   answer without a size counts as whole only if the server ended the connection properly. One without an end stops when there is no more room.
 - It ends with 0, with 1 when it didn't work, with 2 when it was typed wrong. No message holds anything a server sent, except the name it
   sends us on to, which can only have letters, digits, `-`, `_` and `.`.
 - Texts: `There is no address for <name>, or no network.` / `<name> doesn't answer.` / `<name> doesn't speak a secure connection that AXIOM accepts.` /
   `<name> answered <status> instead of the file. Nothing was kept.` / `The connection to <name> ended before everything was there. Nothing was kept.` / `<file> is already there. Nothing was fetched.` /
-  `<file>.part is there from an earlier try. Delete it first.` /
-  `What <name> answered makes no sense. Nothing was kept.` / `There is no more room. Nothing was kept.` / `fetch only takes addresses that begin with https://. At others nobody can say who answers.`
+  `<file>.part is already there, from an earlier try or from a fetch that is still running. If none is, delete it first.` /
+  `<file>.part was moved, deleted or replaced before everything was there. Nothing was kept.` /
+  `What <name> answered makes no sense. Nothing was kept.` / `There is no more room. Nothing was kept.` / `fetch only takes addresses that begin with https://. At others nobody can say who answers.` /
+  `That address can't be right. It has to look like https://example.com/file.` / `That address doesn't end in a name for the file. Type one after it, or - to only look at it.` /
+  `<file> is already there. Nothing was kept.` (it came meanwhile) / `<file> can't be written: <why>.` / `AXIOM's list of whom to trust is missing or damaged. Nothing was fetched.` / `Saved as <file> (<n> bytes).`
+- With `-`, once something was shown, `What was shown isn't all of it.` stands in the place of `Nothing was kept.`
 
 ### `/axiom/keys`
 
@@ -278,7 +283,8 @@ Service" D-Bus interface, so that Brave keeps its passwords there.
 - `registers_survive`: a program fills its registers, calls `getrandom` a million times, checks.
 - Stage 4, `tests/crypto.rs`: the list is the one its README names. `knows web` against servers of `openssl s_server`, with keys made in that run: TLS 1.2 and 1.3 with three kinds of key;
   an unknown maker, another name, too late, too early, one changed byte, nonsense and silence are refused. Only `knows`, which isn't on the disk, can be told other roots or another time.
-  `fetch_knows_who_answers` does it inside AXIOM, also with a clock in 2040. No new system call, so nothing for `attack`.
+  `fetch_knows_who_answers` does it inside AXIOM, `fetch_goes_by_the_clock` with a clock in 2040, and `fetch_while_other_things_happen` with servers that are late or silent
+  and with somebody who touches the files meanwhile. No new system call, so nothing for `attack`.
 - `attack`: `getrandom` with kernel addresses, lengths that wrap and unknown flags, and memory that is taken away while it waits.
 
 ## Open questions

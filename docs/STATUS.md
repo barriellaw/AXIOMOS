@@ -5,7 +5,7 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 360 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 382 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed the 323 there were before spec 49 on 2026-12-28 (`48db957`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -280,10 +280,14 @@ packages, Windows scripts.
 ## Known gaps
 
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
+- `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
+  from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
+- **Any program in AXIOM can change whom AXIOM trusts** by writing `/axiom/roots.pem` or `/etc/ssl/certs`, as it can change every other file, until there are accounts (50) and permissions (51).
+  `/axiom` comes back with the next start; what is in `/etc` stays.
 - The list of whom to trust gets older until somebody runs `system/certs/renew.py`. Nothing reminds anyone, and a computer gets a new list only with a new build until 53 is built.
 - `fetch` refuses the websites that only the four limited roots vouch for: some in Turkey, Spain and India. It also refuses those that can only show DigiCert Trusted Root G4 (`system/certs/README.md`).
 - A secure connection of AXIOM's own programs can be recorded today and perhaps read by a quantum computer later (49, "Open questions"). It doesn't matter for `fetch`, whose files are public.
-- `fetch` shows no progress, doesn't go on with half a file, and stops only after 60 seconds without a byte: a server that sends one a minute can hold it for ever. Ctrl+C ends it and leaves the `.part` behind.
+- `fetch` shows no progress, doesn't go on with half a file, and stops only after 60 seconds without a byte: a server that sends one a minute can hold it for ever. Ending it before that leaves the `.part` behind.
 - **Cryptography: nobody has reviewed the versions used here,** and for sums and passwords no review of any version was found (49, "A short list").
 - A program that asks for a password's key at a cost above the free memory is closed, as with any memory. Whoever calls `password` has to look first.
 - **Random numbers: what isn't known.** That 16 moments are worth one bit is a guess. Nobody from outside has looked at any of it (49, stage 6). That `RDRAND` can

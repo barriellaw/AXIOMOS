@@ -178,7 +178,7 @@ Only for a stage of a spec that needs it, and only one on the list in `docs/spec
 ## A program of AXIOM's that uses the Internet
 
 Copy how `fetch` does it (`connect` in `system/userland/src/bin/fetch/main.rs`): `Trust::read` with `/axiom/roots.pem`, a limit on how long to wait, `crypto::web::web`, and `http::refusal` for what a person reads. No option,
-variable or file may change whom it trusts or skip the check, and there is no button to go on. What a server says is read in a file without system calls, tested with damaged answers.
+variable or setting may change whom it trusts or skip the check, and there is no button to go on. What a server says is read in a file without system calls, tested with damaged answers.
 
 ## Numbers for keys
 

@@ -80,6 +80,10 @@ hand), on a host with KVM. GitHub's runner passed the 323 there were before spec
 - Limits, Windows: work that goes on after the call (overlapped) gets error 10045. While one thread waits for a line
   from the keyboard with the C library, others can't print with it. No certificate store. Names in
   other alphabets aren't rewritten for the network.
+- AXIOM's own `fetch https://address [file]` gets one file, and only from a website it is sure of. On every test run: 5 MB with the right checksum from a server of OpenSSL on this
+  computer, and refusals of an unknown maker, another name, a wrong clock, a file that ends early, and a redirect to an address without `https`.
+  Ran once by hand on 2026-12-28, on the real Internet: a page of example.com and of getaxiomos.org, 189 KB from curl.se with the same checksum as here, 6 MB from GitHub.
+  It refused `expired`, `wrong.host`, `self-signed`, `untrusted-root` and `tls-v1-1` of badssl.com. It took `revoked`: see "Known gaps".
 - Only QEMU's virtio network card has been tried.
 
 **Linux, 64-bit, with windows (X11)**
@@ -268,8 +272,18 @@ packages, Windows scripts.
 - The memory in which a password was worked on is all zeros when it is given back. Copies of a key that the compiler leaves on the stack aren't wiped.
 - **Nothing in AXIOM uses them yet.** They wait for 50, 52, 53, 54 and 82. The kernel doesn't have them.
 
+**Certificates and secure connections** (49, stage 4)
+
+- 112 roots, the ones Mozilla's report of 2026-12-28 trusts for websites, are in `system/certs` and go to Linux programs. AXIOM's own programs do without four that Mozilla limits.
+- Against servers of OpenSSL, on every test run: TLS 1.2 and 1.3 with three kinds of key. One changed byte at 300 places and a line cut at 120 are never taken for the whole.
+
 ## Known gaps
 
+- **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
+- The list of whom to trust gets older until somebody runs `system/certs/renew.py`. Nothing reminds anyone, and a computer gets a new list only with a new build until 53 is built.
+- `fetch` refuses the websites that only the four limited roots vouch for: some in Turkey, Spain and India. It also refuses those that can only show DigiCert Trusted Root G4 (`system/certs/README.md`).
+- A secure connection of AXIOM's own programs can be recorded today and perhaps read by a quantum computer later (49, "Open questions"). It doesn't matter for `fetch`, whose files are public.
+- `fetch` shows no progress, doesn't go on with half a file, and stops only after 60 seconds without a byte: a server that sends one a minute can hold it for ever. Ctrl+C ends it and leaves the `.part` behind.
 - **Cryptography: nobody has reviewed the versions used here,** and for sums and passwords no review of any version was found (49, "A short list").
 - A program that asks for a password's key at a cost above the free memory is closed, as with any memory. Whoever calls `password` has to look first.
 - **Random numbers: what isn't known.** That 16 moments are worth one bit is a guess. Nobody from outside has looked at any of it (49, stage 6). That `RDRAND` can
@@ -396,7 +410,7 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) random numbers, sums, sealing, signatures and passwords. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

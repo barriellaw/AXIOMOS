@@ -13,9 +13,11 @@
   the basics.
 - Optional: `/usr/bin/bash` and `/usr/bin/perl`, used by one test, and `bc`, `jq`, `rg`, `gh` and `timeout` in
   `/usr/bin`, used by another.
+- A C compiler (`cc`). `ring`, a library for secure connections, has C and assembly in it.
+- `openssl` 3.0 or newer: the other side in the tests of secure connections, which are skipped without it.
 - Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
 
-No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
+No cross-compilers and no linker scripts beyond the two in the tree.
 
 ## How the build works
 
@@ -35,7 +37,8 @@ No cross-compilers, no linker scripts beyond the two in the tree, no assembler.
 
 3. Copies the results into `$OUT_DIR/system`, laid out as on the disk, and writes
    `axiom/links`.
-   It also gathers the licences of the libraries in `system/crypto/vendor` into `/axiom/licences/crypto.txt`.
+   It also gathers the licences of the libraries in `system/crypto/vendor` into `/axiom/licences/crypto.txt`, and lays out the list of whom to trust on the Internet from `system/certs`,
+   whose `README.md` says how to renew it.
 4. Exports that folder to the host crate as `AXIOM_SYSTEM` (`env!` in `src/lib.rs`).
 
 The disk image itself is made later, at run time, by `axiom_host::make_disk`.
@@ -45,6 +48,7 @@ The disk image itself is made later, at run time, by `axiom_host::make_disk`.
 - **`$OUT_DIR/libraries`** is a folder of links to the source of every library: ours in `system/crypto/vendor`, and those that Rust's own `core` needs,
   which come with `rust-src`. Cargo wants all of them in one place, and the kernel builds `core` itself. With that folder every part is
   built with `--locked --offline`: nothing comes from the network. There is no `.cargo/config.toml`, because every nested build would follow it.
+- **`system/crypto/nothing/windows-sys`** is an empty library. `ring` names one for Windows on ARM, which with its companions would put over 50 MB into git. Nothing here is ever built for that.
 - **Changing a library:** its version in `system/crypto/Cargo.toml`, then `cargo vendor --versioned-dirs vendor` in `system/crypto`, then `cargo generate-lockfile --offline` is not enough
   for the other two: give `system/kernel/Cargo.lock` and `system/userland/Cargo.lock` the same versions. `one_version_of_each` says when they differ. A new name also goes into `deny.toml`, after spec 49's list.
 - **`-Csymbol-mangling-version=legacy`** on the kernel. `src/symbol.rs` reads the older way of
@@ -151,6 +155,9 @@ Runs the program `knows`, which checks AXIOM's cryptography against published ex
 `system/crypto/src/known.rs` and `known_secrets.rs` (sealing, signatures, passwords), because they also run inside AXIOM and in the kernel (`known_answers_inside`; the setting `opt/axiom/knowntest`). The workshop itself doesn't use the crate. It also
 compares the three lock files with `system/crypto/vendor`. Whether a library has a known flaw is asked by `cargo deny`, and whether `vendor/` is what the makers published by `cargo vendor` and `diff`, both on GitHub, because that takes the network; `deny.toml` has the command.
 
+The tests of secure connections start servers with `openssl s_server`, through `tests/common/tls.rs`, which makes new keys on every run: no secret key may ever be in the repository. They ask
+with `knows web`, which can be told whom to trust and what time it is. `fetch` can't, and mustn't. The roots in `system/certs` are compared with what its README says of them.
+
 `axiom_host::with_less` takes sources of random numbers away from a virtual computer, and `opt/axiom/moments` makes more moments count one bit, never fewer. `a_gigabyte_of_random_numbers` in
 `tests/network.rs` is ignored: run by hand, it writes 1 GB to `target/random.bin` for `dieharder` or `PractRand`.
 
@@ -189,14 +196,20 @@ events and permissions are given out once; every file a spec wants to change exi
 spec; and "What can be started now" lists exactly what can. When it fails it names the line to change. After
 building a stage, change the spec's status and the roadmap's row together.
 
+### `tests/fetch.rs`
+
+How `fetch` reads addresses and what web servers say, without a network and without QEMU: `system/userland/src/bin/fetch/http.rs`. Add a lie here for whatever is newly believed from a server.
+
 ### `tests/network.rs`
 
 | Test | Checks |
 |---|---|
 | `internet_sockets_work_as_they_do_on_linux` | `nets` prints the same on this computer and inside AXIOM, through `127.0.0.1` |
 | `windows_sockets_work_as_microsoft_describes_them` | `sockets.exe`, which asks for half its functions by number |
-| `the_network_reaches_this_computer` | The only one with an open network: 20 MB with the right checksum, and a UDP answer |
+| `the_network_reaches_this_computer` | With an open network: 20 MB with the right checksum, and a UDP answer |
 | `names_are_found_and_tests_cannot_get_out` | Names from a server inside AXIOM, the list of certificates, and that nothing gets out |
+| `fetch_knows_who_answers` | With an open network: `fetch` against a server on this computer. Every refusal word for word, and what is on the disk afterwards |
+| `fetch_goes_by_the_clock` | The same server when AXIOM's clock says 2040 |
 | `a_hostile_network_does_no_harm` | The test is the other end of the cable. Add a step here for anything new that is read from outside |
 | `a_silent_network_does_not_stop_the_start` | Nobody answers, and AXIOM starts all the same |
 

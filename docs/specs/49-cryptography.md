@@ -1,7 +1,8 @@
 # 49. Cryptography, keys and certificates
 
 **Status:** Stage 1 built 2026-12-28 (`d0023a3`, `06630e9`, `9c5daff`, `dbc2c0d`): sums, the generator, its sources, and who waits. Stage 2 built the same day
-(`651fad5`, `0eb3ed9`): sealing, signatures, passwords. Nothing calls them yet. Stages 3 to 6 aren't built.
+(`651fad5`, `0eb3ed9`): sealing, signatures, passwords. Nothing calls them yet. Stage 4 built the same day (`e5ec91b`, `ec945f1`, `ad7eb98`, `8d654fd`): the list of whom to trust, secure
+connections, `fetch`. Stages 3, 5 and 6 aren't built.
 **Needs first:** nothing; 63 to run `/axiom/keys`.
 **Needed by:** 40, 44, 47, 50, 52, 53, 54, 56, 67, 69, 76, 81, 82.
 

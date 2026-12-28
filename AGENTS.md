@@ -33,16 +33,18 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services` uses it |
-| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
+| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `web`, secure connections, never in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
+| `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
 | `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
+| `system/userland/src/bin/fetch/` | Gets a file from a website it is sure of: `main` (the connection, the file) and `http` (addresses and answers), which makes no system calls |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
@@ -64,6 +66,7 @@ Deeper reference, read when the task needs it:
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
 | `tests/acpi_tables.rs` | Damaged ACPI tables at `acpi.rs`, without QEMU |
 | `tests/crypto.rs` | Published examples, the generator of random numbers, and the versions of the libraries, without QEMU |
+| `tests/fetch.rs` | Addresses, and damaged and lying answers of web servers, without QEMU |
 | `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
@@ -100,6 +103,7 @@ cargo test --test packets         # packets and TCP (no QEMU needed)
 cargo test --test network         # everything else about the network
 cargo test --test acpi_tables     # only reading ACPI tables (no QEMU needed)
 cargo test --test crypto          # only cryptography and random numbers (no QEMU needed)
+cargo test --test fetch           # only what fetch makes of addresses and answers (no QEMU needed)
 cargo test --test kept            # only the messages kept over a restart (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
@@ -114,7 +118,7 @@ cd site && bun run test           # only the website
 ```
 
 Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-system-x86_64`,
-OVMF firmware. BusyBox, bash, perl and `sfdisk` are used when this computer has them.
+OVMF firmware, a C compiler, `openssl` 3 for the tests of secure connections. BusyBox, bash, perl and `sfdisk` are used when this computer has them.
 
 The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
 machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail.
@@ -184,6 +188,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other two files may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
+- In `fetch`, only `main.rs` makes system calls. Nothing in `http.rs` may panic, loop for ever or take memory because a server says so, and an answer that can be read in two ways is refused.
+  Whatever is newly believed from a server needs a lie about it in `tests/fetch.rs`. Nothing may change whom it trusts, not even for a test.
 - In `services`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file, a service or
   a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
   Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.
@@ -271,7 +277,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-28
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`).
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

@@ -136,8 +136,9 @@ compile the same source file through `#[path]`. Change it in one place and both 
   makes the other side wait for a timer.
 - Nothing from outside is believed without a reason: a sender that claims to be AXIOM, an answer about a
   neighbour that nobody asked for, or word that something was lost which AXIOM never sent.
-- The disk gets Mozilla's public list of certificates from `/usr/share/ca-certificates/mozilla`, and never this
-  computer's own merged list, which could have private ones in it.
+- The disk gets Mozilla's public list of certificates from `system/certs`, and never this computer's own, which
+  could have private ones in it. Linux programs read all of it in `/etc/ssl/certs`; AXIOM's own read `/axiom/roots.pem`,
+  without those that Mozilla trusts only in part.
 - Windows programs reach all this through `winrun/net.rs`, which calls the Linux sockets and translates the numbers.
 
 ## Starting a program
@@ -244,6 +245,11 @@ Rules the drivers follow:
 
 `system/crypto` is the one place that names libraries for cryptography, and its few functions are all that anything else calls: `sum`, `seal` and `open`, `sign` and `verify`, `password`, `same`.
 None of them lets the caller pick a method. The kernel and the programs use the same source, but the kernel only has `sum` and the random numbers: the rest is behind the feature `full`. In the kernel the libraries are told to do without SSE, whose registers belong to the program that was running.
+
+`web.rs` in the crate makes a secure connection over any line: `web(name, trust, now, line)`. It is behind a feature of its own, `web`, which the kernel can never have: `ring`
+has C, assembly and SSE, and asks the system for random numbers itself. The caller brings the time and whom to trust, so that a test can lie about both; `fetch` always
+takes the clock and `/axiom/roots.pem`. There is no way to go on after a refusal, not in the crate and not in a program. The end of a file counts only if the other side said over the secure connection that
+it was the end, or if its size was known and reached.
 
 `random.rs` in the crate is the generator, and knows no clock and no device. `random.rs` in the kernel asks the sources: the virtio device, the
 processor, and moments, which `arch::trap`, `blk.rs` and `ps2.rs` hand over with `random::moment()`. There are two heaps. What **counts** goes on one, and nothing made from

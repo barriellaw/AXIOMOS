@@ -171,9 +171,16 @@ Only for a stage of a spec that needs it, and only one on the list in `docs/spec
 
 1. In `system/crypto/Cargo.toml`: its exact version (`"=1.2.3"`), without default features. Look the version up in rustsec.org's list first.
 2. `cargo vendor --versioned-dirs vendor` there, and the same versions in the lock files of `system/kernel` and `system/userland`.
-3. Behind the feature `full` unless the kernel needs it. A function in `system/crypto/src/secrets.rs`, or in `lib.rs` for the kernel, whose name says what it is for, never which method it uses, and doesn't panic because of what it is given.
+3. Behind the feature `full` unless the kernel needs it. A function in `system/crypto/src/secrets.rs`, or in `lib.rs` for the kernel, whose name says what it is for, never which method it uses, and doesn't panic because of what it is given. What a secure connection needs is behind `web`, which the kernel never gets.
 4. Published examples in `known_secrets.rs`, or `known.rs` for the kernel, each also with one bit changed. A new name there is run in all three places by itself; add it to `tests/crypto.rs`.
 5. The names in `deny.toml`. If the kernel uses it, look for SSE in the kernel's code (`objdump -d`, `xmm`): there must be none.
+
+## A program of AXIOM's that uses the Internet
+
+Copy how `fetch` does it (`connect` in `system/userland/src/bin/fetch/main.rs`): `Trust::read` with `/axiom/roots.pem`, a limit on how long to wait, `crypto::web::web`, and `http::refusal` for what a person reads. No option,
+variable or file may change whom it trusts or skip the check, and there is no button to go on. What a server says is read in a file without system calls, tested with damaged answers.
+
+## Numbers for keys
 
 Whatever makes a key, a salt or a nonce in the kernel takes it from `random::for_keys`, never from `random::fill`.
 

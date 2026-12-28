@@ -309,7 +309,7 @@ impl Watch {
     }
     fn start(&mut self, i: usize, now: Now, d: &mut Vec<Do>) {
         if let Some(s) = self.all[i].new.take() {
-            if self.all[i].open && s.socket != self.all[i].s.socket { self.all[i].open = false; d.push(Do::Shut(i)); }
+            if self.all[i].open && (&s.socket, s.mode) != (&self.all[i].s.socket, self.all[i].s.mode) { self.all[i].open = false; d.push(Do::Shut(i)); }
             self.all[i].s = s;
         }
         self.open(i, d);

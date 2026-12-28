@@ -1164,6 +1164,18 @@ fn the_folders_are_read_again() {
     assert_eq!(o.took(&["shut", "open", "start"]), ["shut a", "open a", "start a"]);
     assert_eq!(o.w.service(o.i("a")), &new);
     assert_eq!(o.state("a"), State::Waiting);
+    // Who may use the socket is part of it, even when it stays where it is.
+    let mut tight = new.clone();
+    tight.mode = 0o600;
+    let mut loose = new.clone();
+    loose.mode = 0o666;
+    for s in [loose, tight] {
+        o.files.0 = vec![s, own("c", &[]), own("d", &[])];
+        o.ask(1, "again a");
+        o.did.clear();
+        o.ends("a", End::Signal(15), false);
+        assert_eq!(o.took(&["shut", "open", "start"]), ["shut a", "open a", "start a"]);
+    }
     // A mistake in the file of one that runs: it goes on, and whoever asks hears about the mistake.
     let bad = |n: &str| Refused { name: n.into(), whose: Whose::Admin, folder: String::new(), why: format!("{n}.service isn't text.") };
     o.files = (vec![new, own("d", &[])], vec![bad("c")]);

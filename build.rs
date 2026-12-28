@@ -26,7 +26,7 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let sys = root.join("system");
-    for p in ["system/list.rs", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
+    for p in ["system/list.rs", "system/zone.rs", "system/services", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
     // Frame pointers let a kernel panic say who called whom, and the older way of writing names
@@ -51,7 +51,8 @@ fn main() {
     let put = |from: PathBuf, to: &str| { let to = disk.join(to); fs::create_dir_all(to.parent().unwrap()).unwrap(); fs::copy(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display())); };
     put(dirs[0].join("loader.efi"), "EFI/BOOT/BOOTX64.EFI");
     put(dirs[1].join("kernel"), "axiom/kernel.elf");
-    for p in ["shell", "winrun", "dosrun", "xserver", "unpack"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
+    for p in ["shell", "winrun", "dosrun", "xserver", "unpack", "services"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
+    for f in fs::read_dir(sys.join("services")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "service")) { let to = format!("axiom/services.d/{}", f.file_name().unwrap().to_string_lossy()); put(f, &to); }
     put(dirs[2].join("hello-linux"), "programs/hello-linux");
     for p in ["hello-windows", "clicker"] { put(dirs[3].join(format!("{p}.exe")), &format!("programs/{p}.exe")); }
     let mut links = String::new();
@@ -62,7 +63,7 @@ fn main() {
         put(b.to_path_buf(), "bin/busybox");
         if let Ok(o) = Command::new(b).arg("--list").output() { for a in String::from_utf8_lossy(&o.stdout).lines().filter(|a| *a != "busybox") { links += &format!("/bin/{a} /bin/busybox\n"); } }
     }
-    links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n";
+    links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n/bin/services /axiom/services\n";
     fs::write(disk.join("axiom/links"), links).unwrap();
     // Whom to trust on the Internet: the public list from Mozilla, one file each on Debian and Ubuntu. Not this
     // computer's own list in /etc/ssl, which may have private ones added, because AXIOM's disk gets shared.
@@ -80,6 +81,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_LOCALS={}", dirs[2].join("locals").display());
     println!("cargo:rustc-env=AXIOM_NETS={}", dirs[2].join("nets").display());
     println!("cargo:rustc-env=AXIOM_STUCK={}", dirs[2].join("stuck").display());
+    println!("cargo:rustc-env=AXIOM_SERVES={}", dirs[2].join("serves").display());
     println!("cargo:rustc-env=AXIOM_UNPACK={}", dirs[2].join("unpack").display());
     println!("cargo:rustc-env=AXIOM_HELLO_X={}", dirs[2].join("hello-x").display());
     println!("cargo:rustc-env=AXIOM_MONO={}", fonts.join("mono.bin").display());

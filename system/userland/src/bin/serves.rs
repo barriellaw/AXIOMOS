@@ -1,0 +1,67 @@
+//! A service for the tests, which does what its first word says, well or badly. Also the clients that ask services, politely or not.
+use std::{fs, io::{Read, Write}, net::Shutdown, os::{fd::FromRawFd, unix::net::{UnixListener, UnixStream}}, process::{Command, exit}, thread::sleep, time::Duration};
+use userland::syscall;
+
+fn call(n: u64, a: &[u64]) -> i64 { let mut all = [0; 6]; all[..a.len()].copy_from_slice(a); syscall(n, all) }
+fn stay() -> ! { loop { sleep(Duration::from_secs(1000)); } }
+/// How often this was asked for the same file before.
+fn before(file: &str) -> usize {
+    let n = fs::read(file).map_or(0, |b| b.len());
+    fs::OpenOptions::new().create(true).append(true).open(file).unwrap().write_all(b"x").unwrap();
+    n
+}
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(|a| &a[..]).collect();
+    match words[..] {
+        ["fails", n, file] => { let k = before(file); if k < n.parse().unwrap() { println!("try {k}"); exit(1); } println!("it stays now"); stay() }
+        ["ends", n] => exit(n.parse().unwrap()),
+        ["stays"] => stay(),
+        // Signal 15 does nothing to it.
+        ["deaf"] => { let ignore = [1u64, 0, 0, 0]; call(13, &[15, ignore.as_ptr() as u64, 0, 8]); println!("deaf"); stay() }
+        // The first time it leaves a child behind, which goes on.
+        ["child", file] => { if before(file) == 0 { Command::new(std::env::current_exe().unwrap()).args(["stays", "left-behind"]).spawn().unwrap(); exit(1); } stay() }
+        ["stays", _] => stay(),
+        // Programs whose command line has these words in it: how many there are, or an end to them by signal 9.
+        [what @ ("counts" | "kills"), words] => {
+            let own = std::process::id().to_string();
+            let found: Vec<u64> = fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| *n != own)
+                .filter(|n| fs::read(format!("/proc/{n}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).replace('\0', " ").contains(words))).filter_map(|n| n.parse().ok()).collect();
+            if what == "kills" { for p in &found { call(62, &[*p, 9]); } }
+            println!("{}", found.len());
+        }
+        ["slow", ms] => { sleep(Duration::from_millis(ms.parse().unwrap())); let mut f = unsafe { fs::File::from_raw_fd(4) }; f.write_all(b"ready\n").unwrap(); println!("ready now"); stay() }
+        ["answers"] => {
+            let l = unsafe { UnixListener::from_raw_fd(3) };
+            let own = std::env::var("LISTEN_PID") == Ok(std::process::id().to_string());
+            for c in l.incoming() { let _ = writeln!(c.unwrap(), "hello from {}, {} {own}", std::env::var("LISTEN_FDNAMES").unwrap(), std::env::var("LISTEN_FDS").unwrap()); }
+        }
+        ["looks"] => {
+            let mut mask = 9u64;
+            call(14, &[0, 0, &raw mut mask as u64, 8]);
+            let how = |n: u64| { let mut a = [9u64; 4]; call(13, &[n, 0, a.as_mut_ptr() as u64, 8]); a[0] };
+            // Rust ignores signal 13 before this runs, so what it was is asked in a program that doesn't.
+            println!("terminal {}, mask {mask:x}, signal 15: {}, files {} {}", call(2, &[c"/dev/tty".as_ptr() as u64, 2]), how(15), call(72, &[3, 1]), call(72, &[4, 1]));
+            println!("session {}, group {}", call(124, &[0]) == call(39, &[]), call(111, &[]) == call(39, &[]));
+            println!("in {}", std::env::current_dir().unwrap().display());
+            let mut env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
+            env.sort();
+            println!("knows {}", env.join(" "));
+            eprintln!("\x1b[31mred\x1b[0m");
+            stay()
+        }
+        ["fills", kb] => { for i in 0..kb.parse::<usize>().unwrap() { println!("{i:01023}"); } stay() }
+        ["chatters"] => loop { println!("{}", "on and on ".repeat(100)); },
+        ["asks", path, ref what @ ..] => {
+            let mut s = UnixStream::connect(path).unwrap();
+            for w in what.iter() { writeln!(s, "{w}").unwrap(); }
+            let mut t = String::new();
+            s.read_to_string(&mut t).unwrap();
+            print!("{t}");
+        }
+        ["floods", path] => { let mut s = UnixStream::connect(path).unwrap(); let r = (0..1000).try_for_each(|_| s.write_all(&[b'x'; 1000])); let mut t = String::new(); let _ = (s.shutdown(Shutdown::Write), s.read_to_string(&mut t)); println!("flood: {} {t:?}", r.is_ok()); }
+        // A hundred who say nothing, and one who asks and never reads. They stay.
+        ["crowds", path] => { let mut a = vec![]; for _ in 0..100 { if let Ok(s) = UnixStream::connect(path) { a.push(s); } } if let Ok(mut s) = UnixStream::connect(path) { let _ = s.write_all(b"list\n"); a.push(s); } println!("{} are there", a.len()); stay() }
+        _ => { eprintln!("serves: what?"); exit(2) }
+    }
+}

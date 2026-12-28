@@ -110,11 +110,11 @@ fn trouble_is_explained_and_stays_contained() {
     (bad[16], bad[18], bad[20], bad[24], bad[26], bad[32], bad[52], bad[54], bad[56]) = (2, 62, 1, 0x78, 0x40, 64, 64, 56, 1);
     (bad[64], bad[68], bad[82], bad[90], bad[96], bad[104], bad[113]) = (1, 5, 0x40, 0x40, 0x80, 0x80, 0x10);
     bad[0x78..0x7A].copy_from_slice(&[0x0F, 0x0B]);
-    let files = [write("arm", &arm), write("mac", &mac), write("old", &old), write("bad", &bad), write("div", &[0x31, 0xDB, 0xF7, 0xF3])];
-    let t = inside("trouble", "/programs/arm\n/programs/mac\n/programs/old.exe\n/programs/div.com\n/programs/nothing-here\n/programs/bad\necho bad gave $?\n/programs/hello-linux\n",
-        &[("/programs/arm", &files[0]), ("/programs/mac", &files[1]), ("/programs/old.exe", &files[2]), ("/programs/bad", &files[3]), ("/programs/div.com", &files[4])]);
+    let files = [write("arm", &arm), write("mac", &mac), write("old", &old), write("bad", &bad), write("div", &[0x31, 0xDB, 0xF7, 0xF3]), write("backup", b"name = \"backup\"\nsays = \"Copies\"\nrun = \"/bin/cp /home /backup\"\nrestart = \"always\"\n")];
+    let t = inside("trouble", "/programs/arm\n/programs/mac\n/programs/old.exe\n/programs/div.com\n/programs/nothing-here\n/programs/bad\necho bad gave $?\nservices\nservices check /etc/axiom/services/backup.service\n/programs/hello-linux\n",
+        &[("/etc/axiom/services/backup.service", &files[5]), ("/programs/arm", &files[0]), ("/programs/mac", &files[1]), ("/programs/old.exe", &files[2]), ("/programs/bad", &files[3]), ("/programs/div.com", &files[4])]);
     for f in files { let _ = fs::remove_file(f); }
-    has(&t, &["different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Hello from a Linux program!"]);
+    has(&t, &["different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Services aren't running, so there is nothing to list.", "backup.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?", "Hello from a Linux program!"]);
 }
 
 /// Whether AXIOM reads its start-up disk as it needs it. With `AXIOM_READ_ALL=1` it reads everything first, and the next tests have nothing to look at.
@@ -2506,4 +2506,124 @@ fn a_wrong_clock_is_put_right() {
         let again = khz(&t, "[axiom] clock: now ");
         assert!((again / measured - 1.0).abs() < 0.001, "{t}");
     }
+}
+
+// ---- Services ----
+
+/// A service's file for `serves`, which does what its first word says.
+fn service(name: &str, does: &str, more: &str) -> (String, Vec<u8>) { (format!("/t/{name}.service"), format!("name = \"{name}\"\nsays = \"Test {name}\"\nrun = \"/t/serves {does}\"\n{more}").into_bytes()) }
+/// Words with one space between them, whatever the columns are like.
+fn close(t: &str) -> String { t.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ") + "\n").collect() }
+fn with_services(name: &str, script: &str, services: &[(String, Vec<u8>)], data: Option<&Path>) -> String {
+    let serves = fs::read(axiom_host::SERVES).unwrap();
+    let files: Vec<(&str, &[u8])> = services.iter().map(|(n, b)| (&n[..], &b[..])).chain([("/t/serves", &serves[..])]).collect();
+    let here: Vec<_> = files.iter().enumerate().map(|(i, f)| { let p = temp(&format!("{name}-{i}")); fs::write(&p, f.1).unwrap(); p }).collect();
+    let extra: Vec<(&str, &Path)> = files.iter().zip(&here).map(|(f, p)| (f.0, p.as_path())).collect();
+    // The tries of one that is given up alone take 31 seconds.
+    let (t, done) = attempt(name, script, &extra, data, 2 * limit());
+    for p in here { let _ = fs::remove_file(p); }
+    assert!(done, "AXIOM didn't finish: {name}\n--- AXIOM printed ---\n{t}");
+    t
+}
+
+#[test]
+fn services_start_and_come_back() {
+    if !ready() || !tools() { return; }
+    let all = [
+        service("fails", "fails 5 /tmp/fails", ""), service("gone", "ends 1", ""), service("silent", "stays", "ready = \"says-so\"\nagain = \"never\"\n"), service("family", "child /tmp/family", ""),
+        service("slow", "slow 2500", "ready = \"says-so\"\n"), service("answers", "answers", "socket = \"/run/t/answers\"\nsocket-mode = \"640\"\nafter = [\"slow\"]\n"), service("looks", "looks", ""),
+        service("fills", "fills 1100", ""), service("nightly", "stays", "at = \"03:30\"\n"), service("spare", "stays", "on = \"no\"\n"), service("nothing", "stays", "").clone(),
+        ("/t/pipes.service".into(), b"name = \"pipes\"\nsays = \"Test pipes\"\nrun = [\"/bin/busybox\", \"sh\", \"-c\", \"(busybox yes; echo yes gave $? >&2) | busybox head -n 1\"]\nagain = \"never\"\n".to_vec()),
+        ("/t/missing.service".into(), b"name = \"missing\"\nsays = \"Test missing\"\nrun = \"/t/nobody\"\nagain = \"never\"\n".to_vec()),
+        ("/t/wrong.service".into(), b"name = \"wrong\"\nsays = \"a\"\nrun = \"/a\"\nrestart = \"always\"\n".to_vec()),
+    ];
+    let names = all.iter().map(|(n, _)| &n[..]).collect::<Vec<_>>().join(" ");
+    let say = |n: &str, c: &str| format!("echo [{n}\n{c}\necho {n} gave $?]\n");
+    let mut script = format!("services\necho before gave $?\nservices log looks\n/axiom/services watch {names} &\nbusybox sleep 1\n");
+    script += &say("asked early", "/t/serves asks /run/t/answers");
+    script += "busybox stat -c 'socket %a' /run/t/answers /run/axiom/services\n";
+    script += &say("second", "services watch");
+    script += &say("copies", "/t/serves counts 'serves child'\n/t/serves counts left-behind");
+    script += "busybox sleep 34\n";
+    script += &say("list", "services");
+    for (n, c) in [("stop", "services stop slow"), ("stop again", "services stop slow"), ("stopped", "/t/serves asks /run/axiom/services list | busybox grep slow | busybox cut -f 2"), ("start", "services start slow"), ("again", "services again looks"), ("off", "services off looks"), ("on", "services on spare"),
+        ("kept", "busybox cat /var/lib/axiom/services | busybox grep -E '^(looks|spare|gone) '"), ("nobody", "services start nobody"), ("bad name", "services log ../../etc/passwd"), ("timed", "services start nightly"), ("silly", "services dance"),
+        ("log", "services log fails"), ("log of looks", "services log looks"), ("log of pipes", "services log pipes"), ("log of silent", "services log silent"), ("log of missing", "services log missing"), ("log of gone", "services log gone"), ("log of family", "services log family"),
+        ("sizes", "busybox stat -c '%n %a' /var/log/services/fills.log /var/log/services/fills.log.1\nbusybox tail -c 3 /var/log/services/fills.log.1 | busybox wc -c"), ("check", "services check /t/looks.service"), ("check wrong", "services check /t/wrong.service"),
+        // One that isn't polite must not keep others from being heard.
+        ("flood", "/t/serves floods /run/axiom/services"), ("long", "/t/serves asks /run/axiom/services ''")] { script += &say(n, c); }
+    script += "/t/serves crowds /run/axiom/services &\nbusybox sleep 1\n";
+    script += &say("crowd", "services start slow");
+    // Killed, it leaves its socket behind and its services running: only the kernel, which has its own, clears up after that.
+    script += "/t/serves kills 'services watch'\nbusybox sleep 1\n";
+    script += &say("after", "services\nls /run/axiom");
+    let t = with_services("services", &script, &all, None);
+    let c = close(&t);
+    let part = |n: &str| { let from = c.find(&format!("[{n}\n")).unwrap_or_else(|| panic!("{n} isn't there\n{t}")); let c = &c[from + n.len() + 2..]; c[..c.find(&format!("{n} gave ")).unwrap_or_else(|| panic!("{n} never ended\n{t}")) + n.len() + 7].to_string() };
+    let is = |n: &str, want: &str| assert_eq!(part(n), want, "{t}");
+    has(&t, &["Services aren't running, so there is nothing to list.\nbefore gave 1", "looks has no log yet.", "socket 640\nsocket 600\n"]);
+    is("asked early", "hello from answers, 1 true\nasked early gave 0");
+    is("second", "Services are running already.\nsecond gave 1");
+    is("copies", "1\n0\ncopies gave 0");
+    let list = part("list");
+    assert!(list.starts_with("Everything here runs as the administrator until AXIOM has accounts.\nname state since memory whose what it does\n"), "{t}");
+    for (n, state) in [("fails", "on"), ("gone", "given up"), ("silent", "ended"), ("family", "on"), ("slow", "on"), ("answers", "on"), ("looks", "on"), ("spare", "off"), ("pipes", "ended"), ("missing", "ended")] {
+        let l = list.lines().find(|l| l.starts_with(&format!("{n} "))).unwrap_or_else(|| panic!("{n} isn't listed\n{t}"));
+        assert!(l.starts_with(&format!("{n} {state} 20")) && l.contains(" UTC ") && l.ends_with(&format!("the administrator's Test {n}")) && l.contains(" MB ") == (state == "on"), "{l}");
+    }
+    has(&list, &["nightly.service isn't used: AXIOM can't start jobs at a time yet.\n", "wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\n", "list gave 0"]);
+    is("stop", "slow has ended.\nstop gave 0");
+    is("stop again", "slow isn't running.\nstop again gave 0");
+    is("stopped", "ended\nstopped gave 0");
+    is("start", "slow runs.\nstart gave 0");
+    is("again", "looks runs.\nagain gave 0");
+    is("off", "looks has ended.\noff gave 0");
+    is("on", "spare runs.\non gave 0");
+    let kept: Vec<String> = part("kept").lines().map(|l| { let w: Vec<&str> = l.split(' ').collect(); if w.len() == 7 { format!("{} {} {} {}", w[0], w[1], w[5], w[6]) } else { l.into() } }).collect();
+    assert_eq!(kept, ["gone - 1 -", "looks off signal-15 -", "spare on - -", "kept gave 0"], "{t}");
+    is("nobody", "There is no service called \"nobody\".\nnobody gave 1");
+    is("bad name", "\"../../etc/passwd\" can't be a service's name.\nbad name gave 1");
+    is("timed", "nightly.service isn't used: AXIOM can't start jobs at a time yet.\ntimed gave 1");
+    assert!(part("silly").starts_with("Use:\n") && part("silly").ends_with("silly gave 1"), "{t}");
+    // A line without its time.
+    let log = |n: &str| part(n).lines().map(|l| if l.starts_with("20") && l.len() > 19 { l[20..].to_string() } else { l.into() }).collect::<Vec<_>>();
+    let said = log("log");
+    assert_eq!(said[..4], ["started", "try 0", "ended with 1", "starts again in 1 second"], "{t}");
+    assert_eq!(said.iter().filter(|l| *l == "started").count(), 6, "{t}");
+    assert!(said.contains(&"starts again in 16 seconds".to_string()) && said.contains(&"it stays now".to_string()), "{t}");
+    let looks = log("log of looks");
+    // "terminal -6": there is none to open. Files 3 and 4 aren't open.
+    assert_eq!(looks[..7], ["started", "terminal -6, mask 0, signal 15: 0, files -9 -9", "session true, group true", "in /", "knows AXIOM_SERVICE=looks HOME=/home PATH=/bin:/usr/bin:/usr/local/bin USER=root", "[31mred[0m", "ended by signal 15"], "{t}");
+    has(&log("log of pipes").join("\n"), &["yes gave 141", "ended with 0"]);
+    has(&log("log of silent").join("\n"), &["It didn't say within 30 seconds that it is ready.\nended by signal 15"]);
+    has(&log("log of missing").join("\n"), &["couldn't start: "]);
+    has(&log("log of gone").join("\n"), &["given up: it ended 6 times in a row within a minute"]);
+    is("sizes", "/var/log/services/fills.log 600\n/var/log/services/fills.log.1 600\n3\nsizes gave 0");
+    has(&part("check"), &["looks.service is right.\nIts program has to stay in the foreground", "check gave 0"]);
+    is("check wrong", "wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\ncheck wrong gave 1");
+    has(&part("flood"), &["That request is too long."]);
+    is("long", "no\n\"\" isn't something services can do.\n.\nlong gave 0");
+    is("crowd", "slow runs already.\ncrowd gave 0");
+    is("after", "Services aren't running, so there is nothing to list.\nservices\nafter gave 0");
+}
+
+/// A service that never stops printing must not take the room that a person's files need.
+#[test]
+fn logs_leave_room_for_files() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("logs", 2048);
+    let t = with_services("logs1", "/axiom/services watch /t/loud.service &\nbusybox sleep 5\nseq 1 20000 > /home/mine\nsync\necho synced $?\nbusybox du -k /var/log/services\n", &[service("loud", "chatters", "")], Some(&data));
+    has(&t, &["synced 0", "script finished with 0"]);
+    assert!(!t.contains("save disk is full"), "{t}");
+    let t = inside_with("logs2", "busybox tail -n 1 /home/mine\nls /var/log/services\n", &[], Some(&data));
+    has(&t, &["20000\n", "loud.log"]);
+    let _ = fs::remove_file(data);
+}
+/// Every start of the desktop has a watcher now. Without a service it must leave nothing behind.
+#[test]
+fn without_services_nothing_is_written() {
+    if !ready() || !tools() { return; }
+    let t = with_services("none", "mkdir /tmp/e\n/axiom/services watch --own &\nbusybox sleep 1\nservices\nls /var /var/lib /var/log\n/t/serves kills 'services watch'\nbusybox sleep 1\necho then\nls /var /run/axiom\n", &[], None);
+    has(&t, &["There are no services yet.", "then\n"]);
+    for w in ["services.log", "ran"] { assert!(!t.lines().any(|l| l.trim() == w), "{w}\n{t}"); }
 }

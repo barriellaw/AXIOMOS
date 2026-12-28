@@ -32,6 +32,38 @@ fn late_secrets_count() { knows("late_secrets_count"); }
 #[test]
 fn the_heaps_share_nothing() { knows("the_heaps_share_nothing"); }
 
+// Sealing, signatures and passwords: `system/crypto/src/known_secrets.rs`.
+#[test]
+fn sealing_as_published() { knows("sealing_as_published"); }
+#[test]
+fn signatures_as_published() { knows("signatures_as_published"); }
+#[test]
+fn passwords_as_published() { knows("passwords_as_published"); }
+#[test]
+fn seals_as_others_do() { knows("seals_as_others_do"); }
+#[test]
+fn signs_as_others_do() { knows("signs_as_others_do"); }
+#[test]
+fn passwords_as_others_do() { knows("passwords_as_others_do"); }
+#[test]
+fn sealed_twice_differs() { knows("sealed_twice_differs"); }
+#[test]
+fn what_it_is_about_counts() { knows("what_it_is_about_counts"); }
+#[test]
+fn a_signature_for_one_purpose_is_wrong_for_every_other() { knows("a_signature_for_one_purpose_is_wrong_for_every_other"); }
+#[test]
+fn weak_keys_are_refused() { knows("weak_keys_are_refused"); }
+#[test]
+fn damaged_never_opens() { knows("damaged_never_opens"); }
+#[test]
+fn nonsense_does_no_harm() { knows("nonsense_does_no_harm"); }
+#[test]
+fn without_random_numbers_nothing_is_made() { knows("without_random_numbers_nothing_is_made"); }
+#[test]
+fn impossible_costs() { knows("impossible_costs"); }
+#[test]
+fn same_is_the_same() { knows("same_is_the_same"); }
+
 /// What a lock file names: name and version, and the sum of the source it was made with. None: it lies in this repository.
 fn locked(part: &str) -> BTreeMap<String, Option<String>> {
     let t = fs::read_to_string(Path::new(axiom_host::ROOT).join("system").join(part).join("Cargo.lock")).unwrap();
@@ -49,7 +81,10 @@ fn one_version_of_each() {
     assert!(all.len() > 5 && all.values().all(Option::is_some), "{all:?}");
     for part in ["kernel", "userland"] {
         let theirs: BTreeMap<_, _> = locked(part).into_iter().filter(|(n, _)| ![format!("{part}-0.1.0"), "crypto-0.1.0".into()].contains(n)).collect();
-        assert_eq!(theirs, all, "system/{part}/Cargo.lock has other libraries than system/crypto/Cargo.lock");
+        // The kernel has only what sums and random numbers need.
+        let wanted = if part == "kernel" { all.clone().into_iter().filter(|(n, _)| theirs.contains_key(n)).collect() } else { all.clone() };
+        assert_eq!(theirs, wanted, "system/{part}/Cargo.lock has other libraries than system/crypto/Cargo.lock");
+        assert_eq!(theirs.keys().any(|n| ["argon2-", "ed25519-", "poly1305-"].iter().any(|l| n.starts_with(l))), part != "kernel", "{part}");
         let toml = fs::read_to_string(root.join(part).join("Cargo.toml")).unwrap();
         let direct: Vec<_> = toml.split("[dependencies]\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty()).collect();
         assert!(direct.len() == 1 && direct[0].starts_with("crypto = { path = \"../crypto\""), "only system/crypto may name libraries: {direct:?}");

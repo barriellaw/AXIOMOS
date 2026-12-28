@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 [workspace]
 [dependencies]
-crypto = { path = "../crypto" }
+crypto = { path = "../crypto", features = ["full"] }
 [profile.release]
 panic = "abort"
 opt-level = 2

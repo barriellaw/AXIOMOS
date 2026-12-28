@@ -3,20 +3,20 @@
 //! Then whether the generator of random numbers keeps its rules.
 use super::{Sum, random::{LASTS, MOMENTS, Random, Source}, stream, sum};
 
-type Check = fn() -> Result<(), &'static str>;
+pub type Check = fn() -> Result<(), &'static str>;
 pub const ALL: &[(&str, Check)] = &[("sums", sums), ("chacha20", chacha20), ("the_same_gives_the_same", the_same_gives_the_same), ("old_numbers_stay_secret", old_numbers_stay_secret),
     ("early_numbers", early_numbers), ("not_before_256_bits", not_before_256_bits), ("nothing_counts_for_nothing", nothing_counts_for_nothing), ("time_parts_them", time_parts_them), ("any_length", any_length),
     ("late_secrets_count", late_secrets_count), ("the_heaps_share_nothing", the_heaps_share_nothing)];
 
 /// Reads bytes written as two digits each.
-const fn hex<const N: usize>(s: &str) -> [u8; N] {
+pub(crate) const fn hex<const N: usize>(s: &str) -> [u8; N] {
     const fn digit(b: u8) -> u8 { match b { b'0'..=b'9' => b - b'0', b'a'..=b'f' => b - b'a' + 10, _ => panic!("not a digit") } }
     let (s, mut out, mut i) = (s.as_bytes(), [0; N], 0);
     assert!(s.len() == 2 * N);
     while i < N { out[i] = digit(s[2 * i]) << 4 | digit(s[2 * i + 1]); i += 1; }
     out
 }
-fn is(right: bool, what: &'static str) -> Result<(), &'static str> { if right { Ok(()) } else { Err(what) } }
+pub(crate) fn is(right: bool, what: &'static str) -> Result<(), &'static str> { if right { Ok(()) } else { Err(what) } }
 
 /// The examples NIST gives for FIPS 180-4.
 fn sums() -> Result<(), &'static str> {
@@ -33,11 +33,12 @@ fn sums() -> Result<(), &'static str> {
     is(s.end() == MILLION, "a million letters")
 }
 
+/// The text that the examples of RFC 8439 and of the draft for XChaCha hide.
+pub(crate) const TEXT: &[u8; 114] = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
 /// RFC 8439, 2.3.2 and 2.4.2. Both begin with the second block.
 fn chacha20() -> Result<(), &'static str> {
     const KEY: [u8; 32] = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     const BLOCK: [u8; 64] = hex("10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e");
-    const TEXT: &[u8; 114] = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
     const HIDDEN: [u8; 114] = hex("6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d");
     let mut b = [0; 128];
     stream(&KEY, &hex("000000090000004a00000000"), &mut b);

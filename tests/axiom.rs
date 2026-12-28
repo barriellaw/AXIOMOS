@@ -2138,7 +2138,9 @@ fn windows_programs_show_other_alphabets() {
 fn known_answers_inside() {
     if !ready() { return; }
     let t = inside("knows", "/programs/knows\necho all $?\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]);
-    has(&t, &["sums: right\n", "chacha20: right\n", "all 0\n"]);
+    has(&t, &["sums: right\n", "chacha20: right\n", "seals_as_others_do: right\n", "signs_as_others_do: right\n", "passwords_as_others_do: right\n", "damaged_never_opens: right\n", "all 0\n"]);
+    // More memory than there is: only the program that didn't look first is closed, and the memory comes back.
+    has(&inside("knows-memory", "/programs/knows memory\necho and $?\n/programs/knows passwords_as_others_do\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]), &["and 139\npasswords_as_others_do: right\n"]);
     let (disk, on, out) = (temp("known.img"), temp("known.on"), temp("known.txt"));
     axiom_host::make_disk(&disk, &[]).unwrap();
     fs::write(&on, "1").unwrap();

@@ -4,8 +4,16 @@
 //! Nothing here asks a clock or a device, makes a system call, or panics because of what it is given.
 #![no_std]
 #![forbid(unsafe_code)]
+#[cfg(feature = "full")]
+extern crate alloc;
 pub mod known;
+#[cfg(feature = "full")]
+pub mod known_secrets;
 pub mod random;
+#[cfg(feature = "full")]
+mod secrets;
+#[cfg(feature = "full")]
+pub use secrets::*;
 use chacha20::{ChaCha20, cipher::{KeyIvInit, StreamCipher}};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;

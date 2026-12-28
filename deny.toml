@@ -8,7 +8,8 @@ yanked = "deny"
 
 [licenses]
 version = 2
-allow = ["MIT", "Apache-2.0"]
+# Unicode-3.0 is for a table of letters in a library that only works while building.
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
 
 # A new name here is a decision: docs/specs/49-cryptography.md, "A short list, and one crate that holds it".
 [bans]
@@ -17,9 +18,12 @@ wildcards = "deny"
 allow = [
     "crypto",
     # what the spec lists
-    "chacha20", "sha2", "zeroize",
+    "argon2", "chacha20", "chacha20poly1305", "curve25519-dalek", "ed25519-dalek", "sha2", "subtle", "zeroize",
     # what those need
-    "block-buffer", "cfg-if", "cipher", "cpufeatures", "crypto-common", "digest", "hybrid-array", "inout", "libc", "typenum",
+    "aead", "base64ct", "blake2", "block-buffer", "cfg-if", "cipher", "cmov", "cpufeatures", "crypto-common", "ctutils", "digest", "ed25519", "fiat-crypto",
+    "hybrid-array", "inout", "libc", "poly1305", "signature", "typenum", "universal-hash",
+    # only while building
+    "curve25519-dalek-derive", "proc-macro2", "quote", "rustc_version", "semver", "syn", "unicode-ident",
 ]
 
 [sources]

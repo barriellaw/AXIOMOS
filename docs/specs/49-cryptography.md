@@ -178,8 +178,9 @@ Sealing, signatures and passwords are parts of the crate that the kernel leaves 
   text, `about`, that isn't kept but must be the same when opening: what the sealed thing is for.
 - `password`: Argon2id with one lane, 32 bytes. The caller says how much memory (64 KB to 4 GB) and how many rounds (1 to 64),
   because 50 and 52 want different ones, and keeps both beside the salt. Memory times rounds is 4 GB at most, because 52 reads these
-  figures from a disk that may be damaged or hostile, and asks where nothing else can run meanwhile. Anything else is refused, and so is a cost that there is no memory for: in
-  a program the library's own request may fail, in the kernel the caller asks `mem::tight` first, because the kernel stops when memory runs out.
+  figures from a disk that may be damaged or hostile, and asks where nothing else can run meanwhile. Anything else is refused. **Whether there
+  is so much memory is for the caller to look at first:** a program reads `/proc/meminfo`, because AXIOM, like Linux, hands memory out when it is used and closes
+  a program that uses more than there is; the kernel asks `mem::tight`, because it stops when memory runs out.
 - `same` compares two sums or keys and takes equally long whether they are alike or not.
 
 ### Licences

@@ -71,8 +71,8 @@ why, and starts again by itself.
 
 - A window that takes no event for 5 seconds is greyed: `<name> isn't answering.` `Wait`, `Close
   it`. Closing keeps what it had on the disk.
-- `/axiom/sound`, `network` and other services of AXIOM are started again by 63, at most 5 times in a
-  minute, then left off with a message.
+- `/axiom/sound`, `network` and other services of AXIOM are started again by 63. After six ends in a
+  row with less than a minute of running before each, one is left off with a message.
 - **Watchdog:** if the tick stops for 10 seconds, the processor's own counter interrupt writes the
   kept message (37) and restarts.
 - After a kernel crash: the message on the screen for 30 seconds or until a key (37), then a restart. Three starts in

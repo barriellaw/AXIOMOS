@@ -48,13 +48,15 @@ instead of failing. `after` exists for the few cases where that isn't enough.
 
 | File | Change |
 |---|---|
-| `system/userland/src/bin/services/main.rs` | **new**. `/axiom/services`: the watcher and the command |
+| `system/userland/src/bin/services/main.rs` | **new**. `/axiom/services`: the watcher and the command. Of this folder only this file makes system calls |
+| `system/userland/src/bin/services/watch.rs` | **new**. What to do when: tries, states, `ready`, requests, what is remembered. No system calls, for `tests/services.rs` too |
 | `system/userland/src/bin/services/read.rs` | **new**. The files, and working out the next time. No system calls, so `tests/services.rs` can include it by `#[path]` |
-| `system/services/` | **new**. One file for each of AXIOM's own, put at `/axiom/services.d/`. A `cargo:rerun-if-changed` line and `put` lines in `build.rs` |
+| `system/services/` | **new**. One file for each of AXIOM's own, put at `/axiom/services.d/`. `build.rs` copies every `.service` file there, so a spec only adds its file. A `README.md` says how |
 | `system/zone.rs` | There since stage 1. Time zones, as 14 describes them; that spec's `settings.rs` uses it too. **Stage 2 gives it a `cargo:rerun-if-changed` line in `build.rs`:** until then no program inside AXIOM uses it |
-| `system/kernel/src/task.rs` | `Proc::service`, inherited by children; `spawn` takes no terminal when given none; a session without one can't open `/dev/tty` |
+| `system/kernel/src/task.rs` | `Proc::service`, inherited by children; `spawn` takes no terminal when given none; `signal_group` says whether anyone is in the group |
 | `system/kernel/src/fs.rs`, `system/kernel/src/save/mod.rs` | `/run` is made at start and is never saved |
-| `system/kernel/src/sys.rs`, `system/kernel/src/desktop.rs` | Turning off goes through `main::leave` |
+| `system/kernel/src/sys.rs` | `0xA006` through `main::leave`; `setsid`, a signal to a group and `0x540E` as on Linux, below |
+| `system/kernel/src/desktop.rs` | Turning off goes through `main::leave`; no keys and clicks while that lasts |
 | `build.rs` | `/axiom/services.d`, and the link `/bin/services` |
 | `system/kernel/src/main.rs` | `leave`, below; `start`: `task::spawn("/axiom/services", ...)` before `desktop::welcome`; start it again if `exited` is set |
 | `tests/services.rs` | **new**. The files and the times, without QEMU |
@@ -138,7 +140,7 @@ files = 256
   person's.
 - **`after` waits only for what will come.** It is as if the other one had been given up, and the service starts with
   a line in its log, when nobody has that name in the same folder or an earlier one (a person's file could otherwise
-  hold up AXIOM's own), and when that one is off, has `every` or a time in `at`, can't start, or is `person` and this
+  hold up AXIOM's own), and when that one is off, was stopped, has ended for good, has `every` or a time in `at`, can't start, or is `person` and this
   one isn't. In a circle the members alone are refused:
   `These services wait for each other, so none of them can start: a, b, c.`
 - **The socket** arrives as file 3, already listening, with `LISTEN_FDS=1`, `LISTEN_FDNAMES=<name>`
@@ -149,9 +151,15 @@ files = 256
   so. Nothing within 30 seconds counts as an end: it is stopped and `again` decides. Services that
   name it in `after` start when it is ready, or when it is given up, with a line in their logs. The socket of one that is off
   or given up is closed and its name removed, or programs would wait at it for ever; only a port (76) is kept.
+- **No terminal:** a session that `setsid` (112) makes has none, so `/dev/tty` gives error 6, and a program that leads its group
+  gets error 1 from it and keeps its terminal. Call 16 with `0x540E` gives the leader of a session without a terminal the one
+  it names, and makes its group the one that Ctrl+C reaches. All of this is as on Linux; before stage 2 `setsid` kept the terminal.
+- **Folders of sockets:** the kernel makes `/run`; the watcher makes `/run/axiom` and whatever else a socket's path needs, mode 755. If something that isn't a socket
+  has the name, or a folder can't be made, the service can't start, and its log says why.
 - **Starting:** file 0 is `/dev/null`, 1 and 2 a pipe to the watcher, which puts the time in front
   of each line and writes the log. The folder is `/`; its own session; no terminal; signals at their
-  defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH`, `HOME`, `USER`, the lines of
+  defaults. In the environment: `AXIOM_SERVICE=<name>`, `PATH=/bin:/usr/bin:/usr/local/bin`,
+  `HOME=/home`, `USER=root` (from stage 4 what `/etc/passwd` says), the variables above, and nothing of the watcher's own; also the lines of
   `/run/axiom/proxy.env` if there is one (76), and for `person` also
   `XDG_RUNTIME_DIR=/run/user/<number>`. The watcher makes that folder (mode 700, that person's)
   before the first of them starts and empties it after sign-out. **49, 45 and 71 mean this folder.**
@@ -159,32 +167,61 @@ files = 256
   whatever `as` says. `services` then has a line on top:
   `Everything here runs as the administrator until AXIOM has accounts.` The person's folder is read
   from stage 3 on.
-- **Stopping:** signal 15 to the whole group, 10 seconds, then 9.
+- **Stopping:** signal 15 to the whole group, 10 seconds, then 9. A signal to a group nobody living is in gives error 3, as on Linux:
+  that is how the watcher knows that a group is gone, for it can't wait for its children's children.
+- **When the main program ends** and nobody asked for that, the rest of its group gets signal 9 before anything is started again, or
+  there would be two copies. So a service stays in the foreground: one that goes on by itself in the background is ended. **A gap:** a child
+  that makes a session of its own (`setsid`, as `daemon` does) is in another group. If it does so before that signal, neither this nor `stop`
+  reaches it; it ends with the watcher, because the kernel's mark goes with it. `check` and `docs/EXTENDING.md` say so. Closing the gap takes groups that can't be
+  left, which belong with the limits of 24.
 - **Turning off:** `0xA006` and the desktop's `Off` and `Restart` call `main::leave(restart)`. It
   notes the wish, sends signal 15 to the watcher and returns; a program that made the call waits in
   `task::doze`. The loop in `start` calls `power` as soon as the watcher has ended, or after 15
-  seconds. `power` saves, as today. With no watcher running, `leave` calls `power` at once.
+  seconds. `power` saves, as today. With no watcher running, `leave` calls `power` at once. While AXIOM turns off, a watcher that ended is never started again. A second call changes
+  whether it restarts, and never the 15 seconds. Whoever called gets signal 15 like everybody if it is a service, and error 4 then, so that it can end.
+  From the desktop the kernel asks `save::may_stop` a second time once the watcher has ended, because services write until then: if something
+  can't be saved, AXIOM stays on, says so, and starts the watcher again. Only the watcher that the kernel
+  started counts; the end of a script turns off at once. The watcher stops all services at the same time, not one after another.
+  Until AXIOM is off, keys and clicks do nothing: what is typed into Notes then would be lost without a question. After one
+  second a window says `AXIOM is turning off. It waits for its services to finish.`
 - **The watcher ends:** its children can't be waited for by a new one, and their sockets' names are still taken. So
   the kernel sends 9 to every program with `Proc::service` set, and starts the watcher again when they are gone; it
-  removes the sockets that service files name, and nothing else (76 and 80 keep files under `/run/axiom`), and starts
-  everything afresh. Programs a person started aren't marked and go on.
+  removes the sockets that service files name and its own dead one, and nothing else (76 and 80 keep files under `/run/axiom`), and starts
+  everything afresh, except what has `at = "start"` or `"sign-in"` and ran before: `/run/axiom/ran` has those names, and is gone when AXIOM
+  itself starts again. Programs a person started aren't marked and go on. Only sockets are removed, never a file that has such a
+  name. A watcher first connects to `/run/axiom/services`: if somebody answers, it says so and ends, or a second one, typed by
+  hand, would take the sockets away from the first.
 - **What it remembers:** `/var/lib/axiom/services`, and `~/.local/state/axiom/services/state` for a
   person's own: a line each, `name on|off|- since last-start last-end result when`, times in seconds since 1970.
-  Written beside and renamed. `-` means that nobody has chosen, and the file's `on` decides. `since` is when the
+  Written beside and renamed. For example:
+  ```
+  backup off 1798452000 1798452000 1798452005 signal-15 -
+  keys - 1798452000 1798452000 - - -
+  tidy on 1798452000 - - - start
+  ```
+  A `-` stands for what isn't known. The result is a code, `signal-` and its number, or `cannot` for one that couldn't be started. `when` has no
+  space: `start`, `sign-in`, and from stage 3 `every-21600`, `03:30`, `sun-03:30`. A line that makes no sense is left out and the others count. The line
+  of a service that isn't there now is kept, up to 1,000 of them; an `off` for one with `stays-on` doesn't count. `-` in the second place means that nobody has chosen, and the file's `on` decides. `since` is when the
   service was first seen, last turned on, or got another time: `when` is its `every` or `at` as last seen.
   Without it, a job put in while the computer goes off before its first time would never count as missed.
 - **Failing:** started again after 1, 2, 4, 8 and 16 seconds. The sixth end in a row with less than a minute of
-  running, once ready, before each gives it up, which is what 48 and 53 count. For a job that ends only this run: its next
+  running, once ready, before each gives it up. 48 and 53 mean this. For a job that ends only this run: its next
   time stands, and the tries in between don't change its last start. A person sees one notice (57), only for AXIOM's own and
   their own:
   `Backup stopped working and couldn't be started again. Your files are safe, but no new copies are being made.`
-  The second sentence comes from the file: `if-off = "..."`, needed for AXIOM's own.
+  The second sentence comes from the file: `if-off = "..."`, needed for AXIOM's own. Until 57 is built it is a window (`0xA007`)
+  with the title `Backup stopped working`, and only for AXIOM's own.
 - **Logs:** `/var/log/services/<name>.log`, each line with the time in front; at 1 MB renamed to
   `.1`, and one old one is kept. AXIOM's own write no names of files or pages into them
   (81). The watcher adds `started` and `ended` with the result, so that a job which prints nothing still says when it
-  ran. A person's own: `~/.local/state/axiom/services/`. Mode 600.
+  ran. A person's own: `~/.local/state/axiom/services/`. Mode 600. A line longer than 4,096 bytes becomes several, and control
+  characters are left out. **Logs never keep a person's files from being saved:** lines that would make all logs together, old ones
+  included, larger than an eighth of what is free on the save disk are dropped. Lines are collected and written every 30 seconds, when 64 KB
+  have come together, when the service ends, and when somebody asks for a log: each write puts off saving everybody's files, and saves the log whole. With no services the watcher writes nothing, not even a folder.
 - **In a person's folder** the watcher works with that person's rights, on ordinary files only and following no links:
-  otherwise a link would show them a file they may not read, or let them write one. At most 256 services in a folder.
+  otherwise a link would show them a file they may not read, or let them write one. At most 256 services in all.
+- **Whatever the folder,** the watcher opens a file without waiting, takes only ordinary ones, follows no link, and reads 64 KB and one byte at
+  most: a pipe called `x.service` would otherwise stop it for good. Those beyond 256 aren't used, and the list says so.
 - **Time jobs** use local time, from `system/zone.rs`. Until 14 is built the zone is UTC, and
   `services` says so beside each time. An hour that doesn't exist when clocks change runs at the
   next minute that does; one that comes twice runs once, the first time. So each day has one such time,
@@ -206,21 +243,38 @@ files = 256
   times out anew. Otherwise moving west would run a daily job at once a second time, and an earlier time would be
   slept through.
 - **AXIOM without the watcher still works:** if `/axiom/services` ends six times in a minute the
-  kernel logs it and goes on to the desktop. **Safe start** (37) runs AXIOM's own only.
-- **`/axiom/services watch [FILE...]`** is the watcher; with files, only those. Anything else is
+  kernel logs `[axiom] services: given up after six ends in a minute` and goes on without it. The kernel gives it `/dev/null` as files 0 to 2; what stopped it by a mistake of its own is in
+  `/var/log/services.log`. **Safe start** (37) runs AXIOM's own
+  only: the kernel then starts `/axiom/services watch --own`.
+- **`/axiom/services watch [FILE...]`** is the watcher; with files, only those, and they count as the administrator's. Anything else is
   the command. The kernel doesn't start it when it was given a script (`opt/axiom/script`), so a
   script that wants services runs `/axiom/services watch FILE &` first. Tests with a desktop do get
   it.
 
 ### The command
 
-`services` lists: name, `on`, `off`, `waiting` or `given up`, since when, memory, next time, whose
-it is, what it says. `services start|stop|again NAME`, `services on|off NAME` (remembered),
+`services` lists: name, state, since when, memory, next time (from stage 3), whose
+it is, what it says, and below that the files that aren't used and why. The watcher answers `list` with a line each: name, state, since when,
+bytes of memory, whose, what it says, with tabs between them, times in seconds since 1970, and the states `on`, `waiting`, `off`, `ended`, `given-up`;
+then for each file that isn't used a line of `-`, a tab and the reason. Settings and 53 read this. The states: `on`; `waiting`, for `after`, for `ready`, or between two
+tries; `off`; `ended`, by itself or with `stop`; `given up`. `services start|stop|again NAME`, `services on|off NAME` (remembered),
 `services log NAME`, `services check FILE`. It talks to the watcher over `/run/axiom/services`: one
-request on a line, an answer of lines ending with `.`. A person may do all of this with their own;
+request on a line of at most 1,024 bytes, an answer of lines that begins with `ok` or `no` and ends with `.`. The answer comes when the thing
+is done: `stop` when the group is gone, `start` when the service is ready. The command ends with 0 or 1. `log` and `check` read the file themselves; `log`
+first asks the watcher, if there is one, to write down what it has (`logs`). They do so once the name is one that a service can have. Without a watcher the list says
+`Services aren't running, so there is nothing to list.` The watcher hears 16 at once. Each has 10 seconds to send its request and 10 to
+read the answer; how long the thing takes in between doesn't count. When all places are taken, the one that has gone longest without a whole request has to
+go, or if there is none, the one that has waited longest; what it asked for is still done. `start` and `again` answer `no`, and why, as soon as the first try fails.
+
+`stop` and `start` hold until the watcher starts again, usually with AXIOM. `start` also works for one that is off or given up, and counts its
+tries from 0. `stays-on` refuses `stop` and `off` with its sentence. `check` goes by the administrator's rules unless the file is in AXIOM's or a person's folder. It also says that a service has to stay in the foreground, and until
+stage 3 that `memory` and `files` aren't held to yet.
+
+A person may do all of this with their own;
 the rest needs the administrator (50). `services add "at 03:30" COMMAND...` writes a file into the
 person's folder and prints its path. It makes the first word a full path, takes the name from it, with a number if that is
-taken, uses the command as `says`, and refuses a line end. The folders are read again after `add`, `on`, `off` and `again`.
+taken, uses the command as `says`, and refuses a line end. `add`, `on`, `off` and `again` read the folders first and then look for the name. What
+runs is left alone: a changed file counts from its next start, one whose file is gone is stopped, and a new one is started.
 
 Settings shows the same list under `What runs by itself`, in the words of `says`, with a switch for
 each. Those with `stays-on` show that sentence instead of a switch.
@@ -229,8 +283,10 @@ each. Those with `stays-on` show that sentence instead of a switch.
 
 1. **The file reader and the times,** in `tests/services.rs`.
 2. **The watcher and the command,** as user 0, with one service made for the test. The kernel
-   starts it.
-3. **Limits, jobs, `missed`, `services add`, logs that turn over.** Gate 1's check passes here.
+   starts it. Logs turn over at 1 MB. A file with `every` or a time in `at` keeps its name but isn't used:
+   `nightly.service isn't used: AXIOM can't start jobs at a time yet.` Not yet: the lines of `proxy.env` (76), `/apps` (56), a person's
+   folder, and `prlimit`, to which AXIOM says yes without doing anything.
+3. **Limits, jobs, `missed`, `services add`, a person's folder.** Gate 1's check passes here.
 4. **Own users, `as = "person"` for more than one, `only`, `start-up` and `background`** asked for
    as 51 says. On a station (81), which throws `/var` away, the state lies in `/var/lib/axiom/keep/`.
 5. **The specs that wait:** each adds its file to `system/services/` in its own change.
@@ -246,13 +302,16 @@ each. Those with `stays-on` show that sentence instead of a switch.
 
 - `tests/services.rs`: every line of the table right and wrong; circles; the next time across both
   clock changes in Lisbon and in Sydney, across a leap day, and for a zone without them.
-- `services_start_and_come_back`: started by a script; a sample that ends with 1 five times and
-  then stays; one that never says `ready`; one given up; the log's text; turning off with one that
-  ignores signal 15; the watcher killed, and one copy of each afterwards; `/dev/tty` can't be
-  opened.
+- `services_start_and_come_back`, a script that runs `watch FILE... &`: a sample that ends with 1 five times and
+  then stays; one that never says `ready`; one given up; one that leaves a child behind; the socket; the log's text and that it
+  turns over; `/dev/tty` can't be opened; the command.
+- With a desktop, because there the kernel starts the watcher: `the_watcher_comes_back`, one copy of each service afterwards;
+  `turning_off_waits_for_services`, with one that ignores signal 15; `axiom_works_without_services`; `one_given_up_is_told`; a
+  safe start.
+- `dbus_runs_as_a_service`: this computer's `dbus-daemon`, unchanged.
 - `trouble_is_explained_and_stays_contained`: a file with a misspelt line shows the message above.
-- `attack`: a million bytes without a new line to `/run/axiom/services`; a service name of
-  `../../etc/passwd`; from stage 4, an ordinary person stopping `keys`.
+- `attack`: a million bytes without a new line to `/run/axiom/services`; 100 clients that stay and say nothing; one that never
+  reads; a service name of `../../etc/passwd`; from stage 4, an ordinary person stopping `keys`.
 
 ## Open questions
 

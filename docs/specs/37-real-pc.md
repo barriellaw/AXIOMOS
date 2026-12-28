@@ -189,8 +189,8 @@ crashing was turned down: it could damage the files.
   - Whichever way a safe start was chosen, the loader then says `This is a safe start.`
 - **Safe start (3c):** bit 0 of `flags`, a `u64`; the other bits are 0 until 52. One processor, the screen mode left as the firmware has it
   (unless it is smaller than 640 by 480 or its pixel format is neither 0 nor 1, which AXIOM can't draw on: then as in an ordinary start), no
-  network, and of the programs that start by themselves only `xserver`, which is part of the desktop; from 63 on AXIOM's own services too,
-  without the network's. Saved files are put back. Today only the screen and the network need code: there is one processor, and nothing else
+  network, and of the programs that start by themselves only `xserver`, which is part of the desktop; from 63 on AXIOM's own services too;
+  the network's finds no card then. Saved files are put back. Today only the screen and the network need code: there is one processor, and nothing else
   starts by itself. Only `dev::network` is left out, so the network card isn't touched at all, and programs here still reach each other. The
   kernel logs `[axiom] safe start: no network`. The desktop says `Safe start` beside the clock, where the bar then keeps 250 dots free, by one
   function for drawing and for clicks, Monitor says `No network: this is a safe start`, and a message titled `Safe start` says `This is a safe

@@ -45,10 +45,12 @@ share a kept file for writing (error 19). Many programs keep their data that way
 stays only for calls another spec owns. `pretend` then has no caller without a spec's number beside
 it.
 
-**Names that aren't UTF-8 are refused, not changed.** Every name in the kernel is a `String`, and
-`sys::text` puts a sign for "unknown" in place of each wrong byte, so two names become one. Keeping
-names as bytes would be Linux's way and touches every user of `fs`, the save format and the desktop.
-Turned down for now: refusing is small, loses nothing, and says so. ZFS can be set to do the same.
+**Names that aren't UTF-8 are kept, and programs get the exact bytes back.** Every name in the kernel is a `String`, and
+`sys::text` puts one sign for "unknown" in place of each wrong byte, so two names become one. The kernel now keeps each wrong
+byte as a sign of its own, from 128 that no letter uses, and turns them back into bytes wherever a name leaves it. So the maps of `fs`,
+the save format and most of the desktop stay as they are. Refusing such names was the first plan, and the owner turned it down on 2026-12-28:
+BusyBox's `unzip` stops at the first refusal and leaves out the rest, 0 files of 3 when it was tried. Names as `Vec<u8>` everywhere would be Linux's way and touches
+every user of `fs`.
 
 **The time a file was read is kept as Linux does by default ("relatime"):** only if it is older than
 the last change, or than a day. Exact times would turn each read into a change to save.
@@ -62,14 +64,17 @@ save.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/sys.rs` | Arms 273, 274, 221, 203, 73, 26; `name`, beside `text`; `path_at`; `rename`; `mmap`; `put_stat` and arm 332 (`statx`) give three times; `robust_end` |
-| `system/kernel/src/sock.rs` | `full_path` refuses names that aren't text |
+| `system/kernel/src/name.rs` | **new**. `kept`, `raw`, `len`, `shown`, `folds_long`. Imports nothing from the kernel; `tests/names.rs` tests it without QEMU |
+| `system/kernel/src/sys.rs` | Arms 273, 274, 221, 203, 73, 26; `name`, beside `text`; `path_at`, `meta_at`, `set_times`, the text of links; `getdents`, `getcwd`, `readlink`, a link's length; `rename`, `unlink`; `mmap`; `put_stat` and arm 332 (`statx`) give three times; `robust_end` |
+| `system/kernel/src/sock.rs` | `full_path` keeps names as `name` does. What `give` hands out are bytes already |
 | `system/kernel/src/task.rs` | `Task::robust`; `finish` calls `sys::robust_end` **before** it lets go of the memory |
-| `system/kernel/src/exec.rs` | The same before the new program's memory takes over, beside `t.clear_tid.set(0)` |
-| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `place` and `resolve` answer 36; `Drop` for `Open` lets go of a pipe's lock |
+| `system/kernel/src/exec.rs` | The same before the new program's memory takes over, beside `t.clear_tid.set(0)`. A `#!` line and the name of an ELF interpreter are kept as `name` does; arguments made of paths are given as bytes |
+| `system/kernel/src/fs.rs` | `Node::atime`, `Node::born`; `insert` and `take` set the folder's own time; `create` and `resolve` answer 36; what `/proc` says about paths is bytes; `Drop` for `Open` lets go of a pipe's lock |
 | `system/kernel/src/mem.rs` | `Space::collect`, for a range of one program; `written`, for all programs; a helper that sets the mark on one page, for `sys::poke`, since `mem::entry` is private |
 | `system/kernel/src/save/mod.rs` | `tick` and `save` call `mem::written`; `init` sets the times last |
-| `system/userland/src/bin/winrun/base.rs`, `system/userland/src/bin/winrun/kernel.rs`, `system/userland/src/bin/winrun/crt.rs` | File names go through a `wstr` and an `astr` that refuse what isn't text |
+| `system/userland/src/bin/winrun/base.rs`, `system/userland/src/bin/winrun/kernel.rs`, `system/userland/src/bin/winrun/crt.rs` | File names go through a `wstr` and an `astr` that refuse what isn't text, also where a path is handed back |
+| `system/userland/src/bin/winrun/main.rs`, `system/userland/src/bin/dosrun/main.rs`, `system/userland/src/bin/shell.rs` | Arguments that aren't text no longer end them with a crash |
+| `system/userland/src/bin/unpack/boxes.rs` | `clean` refuses a part over 255 bytes |
 | `system/userland/src/bin/files.rs`, `system/userland/src/bin/waits.rs` | New parts, run on Linux too, so that both answers are compared |
 | `tests/axiom.rs` | `file_calls_do_what_they_say`, `waiting_works_as_it_does_on_linux`, `what_a_program_misses_is_written_down`, `attack` |
 | `docs/ARCHITECTURE.md`, `docs/STATUS.md` | The sentence that only files which aren't kept can be shared; the gaps that are gone |
@@ -99,25 +104,31 @@ save.
 
 ### Names
 
-- **A path is read by `sys::name`, not by `text`.** `text` also reads window titles, messages and arguments, and
-  goes on as it is. `name` is used for every path and for the text of a link. It answers 84 ("illegal byte
-  sequence") for what isn't UTF-8, and 36 for 4096 bytes or more, also above the megabyte where `mem::cstr`
-  itself gives up with 7.
-- A part longer than 255 bytes: 36, unless that very name is there. In three places: `path_at`, for a part that
-  `..` is about to fold away, since nobody sees it afterwards; `resolve`, which answers 2 today for any name that
-  isn't there; and `place`, for a new last name. `rename` uses `place` and never `create`, so a check in
-  `create` alone is not enough.
-- `sock::full_path` answers 84 as well. Hidden names (a first byte of 0) are bytes, not text, and stay allowed.
-- Noted once for each program in a third list beside `DECLINED` and printed with it when a script ends, never at
-  once: the line would land in the middle of what a program prints.
-  `[axiom] <program> used a file name that isn't text, which AXIOM can't keep yet`.
-- `winrun` turns 36 into 206. Windows names are pairs of bytes, and half a letter among them can't be written as
-  UTF-8; `wstr` puts one sign for all of them, so two names become one there too. `astr` does the same for the calls that end
-  in `A` and for the C functions. For file names all three answer 123 (`GetLastError`), and C functions `EILSEQ`
-  (42 there).
-- Nothing on a save disk can break this: names there were made by the kernel. One that is too long,
-  from an older AXIOM, is put back and can be opened, renamed and deleted: `resolve` and `place` look for
-  the name first.
+- **A wrong byte `b` (always 0x80 to 0xFF) is kept as the sign U+10FE00 + `b`:** U+10FE80 to U+10FEFF, which are nobody's letters.
+  **If a name has one of these signs itself, its four bytes are kept one by one like wrong ones.** Without that, a name with the sign and one with the
+  byte would be the same file. `raw(kept(x)) == x` for all bytes `x`.
+- **A path is read by `sys::name`, not by `text`.** `text` also reads window titles, messages and arguments, and goes on as it is. `name` is used
+  for every path and for the text of a link: in `at`, `meta_at`, `set_times`, arms 88 and 266, and by `kept` for sockets, `#!` lines and
+  ELF interpreters. It reads at most 4096 bytes itself, and not through `mem::cstr`, which would hold a megabyte: no end among them is 36. Memory that ends before that is 14.
+- **Every way out gives bytes:** `getdents64` (its record's length too), `getcwd`, `readlink`, a link's size, the arguments and `AT_EXECFN` that
+  `exec` makes from paths, the links in `/proc`, and `cmdline` there. The desktop and AXIOM's messages show U+FFFD for each such sign.
+- **Lengths count bytes as the program gave them,** never the kernel's signs, which are four bytes each.
+- A part longer than 255 bytes: 36, unless that very name is there. In `resolve`, exactly where it answers 2 today, so that `missing/<long>` is 2 and `file/<long>` 20 as on Linux;
+  in `create`, in `unlink`, and in `rename` for the new name, **after** both folders and the old file were found.
+- A long part that `..` folds away, in a program's own path or in a link's text: 36, since nobody sees it afterwards. The parts of the current folder don't count. Linux
+  answers 2 for `missing/<long>/../../f`; that difference is accepted.
+- On a save disk the kernel's own form is written, so `save/format.rs` doesn't change, and an older AXIOM reads it and shows strange signs. A record's path is brought into the one right form with `kept(raw(x))` when it is put back.
+  A path over 4096 bytes in that form isn't saved, as today.
+- A name that an older AXIOM made one out of two stays what it became, with U+FFFD in it. Its program no longer finds it under the old bytes; `ls` shows it. `docs/STATUS.md` says so.
+- A name that is too long, from an older AXIOM, is put back and can be opened, renamed and deleted.
+- `winrun` turns 36 into 206. Windows names are pairs of bytes, and half a letter among them can't be written as bytes that Linux programs would know;
+  `wstr` puts one sign for all of them, so two names become one there too. `astr` does the same for the calls that end in `A` and for the C functions. For file names all
+  refuse: 123 (`GetLastError`), and C functions `EILSEQ` (42 there). **The A forms check before they widen, and what hands a path back refuses too:** `GetFullPathName`,
+  `GetLongPathName`, `GetShortPathName`, `GetTempFileName`, `SearchPath`, `PathCombineW`, `_wsplitpath`, `_fullpath`. Rust's own library sends every name through `GetFullPathNameW` before it opens it, so
+  without these the check in `CreateFileW` sees nothing. The C functions that always answer 2 or 17 take the number from what failed.
+- A name on AXIOM's disk that isn't text is shown to Windows and DOS programs with U+FFFD, and they can't open it: not found, never another file.
+- For a person: 36 is `That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.` in `explain`, in `trouble` and in the shell. Notes passes it on
+  when a file can't be saved, and doesn't say that the folder is gone.
 
 ### Times
 
@@ -194,15 +205,21 @@ save.
 
 ## Done when
 
-- The four rows of the table above answer as Linux does, or refuse, inside AXIOM.
+- The four rows of the table above answer as Linux does inside AXIOM.
 - `target/axiom-missing.txt` after `cargo test` names no call as "told yes" that no spec owns.
 - SQLite with `journal_mode=wal` works on a database in `/home`, and after a power cut every
   transaction it reported is there.
 
 ## Tests
 
-- `file_calls_do_what_they_say`: `files` gets `names` and `more_times`. The two bad names give
-  `not text: 84 84, files: 0`; on Linux that line differs, so the test names it as a known difference.
+- `tests/names.rs`, new, without QEMU: `raw(kept(x)) == x` for every byte, every pair, the 128 signs themselves, cut-off letters and 100,000 random names; no two of them share a kept form; `folds_long`.
+- `file_calls_do_what_they_say`: `files` gets `odd_names` and, with stage 2, `more_times`. Same lines on Linux: two names that differ in one wrong byte are two files with their own contents, listed byte for
+  byte; the byte 0x80 and its sign are two files; one wrong byte through each way in (`open`, `stat`, `access`, `utimensat`, a link's text and its name, `rename` both ways, `link`, `mkdir`, `unlink`, `rmdir`, `chdir`, `getcwd`, `readlink`, `execve`,
+  `truncate`, `statfs`, `mknod`, `bind`, `connect`); 255 wrong bytes work and 256 are 36, the same with letters of two bytes; `<long>/../f`; the order of errors in `rename`; 4095 and 4096 bytes of `./`. It deletes its files before anything lists the folder.
+- `old_zip_comes_out_whole`, new: BusyBox's `unzip` in AXIOM brings out 3 files of 3.
+- `odd_names_survive_a_restart`, new: with a save disk; and one record with a name of 300 bytes, written with `save::Writer`, is opened, renamed and deleted.
+- `windows_names_that_are_not_text_are_refused`, new: `GetFullPathNameW` and then `CreateFileW` with two halves of letters: 123, and no file.
+- `a_harmful_package_does_nothing` gets a part of 256 bytes.
 - `waiting_works_as_it_does_on_linux`: `waits` gets `the owner died`: a thread ends with the lock; a
   program that is killed ends with one in shared memory; both must print 130, on Linux too.
 - `outside/linux/sqlite.expect`, new: a write-ahead log in `/home`, and one in `/tmp`.
@@ -214,14 +231,11 @@ save.
   step round: it can, and what was written is there afterwards.
 - `attack`: 273 with a kernel address, a list that leads to itself, one that leads into the kernel, a
   distance that wraps round, a lock on the last bytes before unmapped memory, a lock with another
-  thread's number (must stay as it is); 26 with a length that wraps; a path of 4096 bytes and one of a
-  million; a shared kept file made shorter while it is written. **Take the check out and see each step
+  thread's number (must stay as it is); 26 with a length that wraps; a path of 4096 bytes made of `./` and one of 3 MB, where stopping late takes the kernel's memory; a shared kept file made shorter while it is written. **Take the check out and see each step
   fail.**
 
 ## Open questions
 
-- Names as bytes, as Linux has them? Default: not here. 40 stores bytes on the disk, so it can be done
-  later without a new format. Until then `unpack` (19) refuses packages with such names.
 - Does a program exist that counts on `flock` between the two ends of a pipe? None is known. Default: it works
   all the same, because Linux does it.
 - Does a program notice that reading times are lost at a restart? Default: no; mail programs that use

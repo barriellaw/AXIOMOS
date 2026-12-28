@@ -1,7 +1,9 @@
 //! Checks AXIOM's cryptography against published examples, here and inside AXIOM. Only tests use it. `knows` checks everything,
 //! `knows NAME` one thing. `knows memory` asks for a password at the highest cost, 4 GB, without looking whether there is so much.
-use crypto::{Cost, known, known_secrets, password};
-use std::{alloc::{GlobalAlloc, Layout, System}, sync::atomic::{AtomicUsize, Ordering::SeqCst}};
+//! `knows roots FILE` counts the roots in a list. `knows web HOST:PORT NAME TRUST NOW SECONDS` gets `/answer` from there, if it is sure that it is NAME.
+//! `fetch` can't be told whom to trust or what time it is; this can, which is why it isn't on AXIOM's disk.
+use crypto::{Cost, Sum, known, known_secrets, password, web::{No, Trust, web}};
+use std::{alloc::{GlobalAlloc, Layout, System}, io::{ErrorKind, Read, Write}, net::TcpStream, sync::atomic::{AtomicUsize, Ordering::SeqCst}, time::Duration};
 
 /// Looks into every large piece of memory that is given back, and counts the bytes in it that aren't zero.
 struct Looks;
@@ -23,8 +25,28 @@ fn nothing_is_left_behind() -> Result<(), &'static str> {
     if LEFT.load(SeqCst) == 0 { Ok(()) } else { Err("the memory for a password wasn't wiped") }
 }
 
+/// What came of it, in a word or two, and whether all of the answer is there.
+fn asks(a: &[String]) -> Result<String, String> {
+    let line = |e: std::io::Error| if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) { "silent".to_string() } else { format!("line {:?}", e.kind()) };
+    let [at, name, trust, now, seconds] = a else { return Err("typed wrong".into()) };
+    let trust = Trust::read(&std::fs::read(trust).map_err(line)?).ok_or("roots none")?;
+    let s = TcpStream::connect(at).map_err(line)?;
+    s.set_read_timeout(Some(Duration::from_secs(seconds.parse().map_err(|_| "typed wrong")?))).map_err(line)?;
+    let mut w = web(name, &trust, now.parse().map_err(|_| "typed wrong")?, s).map_err(|no| match no { No::Unsure(why) => format!("unsure {why:?}"), No::Speech => "speech".into(), No::Line(e) => line(e) })?;
+    w.write_all(b"GET /answer HTTP/1.0\r\n\r\n").and_then(|_| w.flush()).map_err(line)?;
+    let (mut sum, mut size, mut b) = (Sum::new(), 0, vec![0; 16384]);
+    loop { match w.read(&mut b) { Ok(0) => break, Ok(n) => { sum.add(&b[..n]); size += n; } Err(e) => return Err(format!("cut after {size}: {}", line(e))) } }
+    Ok(format!("sure {size} {}", sum.end().iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
 fn main() {
-    let only = std::env::args().nth(1);
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.first().map(|a| &a[..]) {
+        Some("web") => { let r = asks(&a[1..]); println!("{}", r.as_ref().unwrap_or_else(|e| e)); std::process::exit(r.is_err() as i32); }
+        Some("roots") => { let n = a.get(1).and_then(|f| Trust::read(&std::fs::read(f).ok()?)).map(|t| t.count().to_string()); return println!("roots {}", n.as_deref().unwrap_or("none")); }
+        _ => {}
+    }
+    let only = a.into_iter().next();
     if only.as_deref() == Some("memory") { println!("4 GB for a password: {}", if password(b"a", &[0; 16], Cost { kb: 4 << 20, rounds: 1 }).is_some() { "made" } else { "refused" }); return; }
     let mut wrong = 0;
     for (name, check) in known::ALL.iter().chain(known_secrets::ALL).chain(&[("nothing_is_left_behind", nothing_is_left_behind as known::Check)]).filter(|(n, _)| only.as_ref().is_none_or(|o| o == n)) {

@@ -165,7 +165,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - The disk driver and the keyboard call `random::moment` too, so nothing in `random.rs` may hold `ALL` while it waits for a device.
 - `random::moment` is called by the tick: it asks for no memory and logs nothing. Never log a number, only where it came from.
 - `verify` is told by its caller what a signature must be for, never by the record. A new purpose gets the next number in 49's list, and none is used twice.
-- `system/crypto` has no `unsafe`, makes no system calls and doesn't panic because of its input. The kernel may not contain SSE instructions: the registers belong to the program that called it.
+- `system/crypto` has no `unsafe`, makes no system calls and doesn't panic because of its input. Only its part `web` (feature of the same name) lets a library, `ring`, ask the
+  system for random numbers: never turn it on in the kernel. `web` has no way round its check, and gets none: not for tests either, which use `knows web`.
+  The kernel may not contain SSE instructions: the registers belong to the program that called it.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.
 - Tests run on a network that leads nowhere. Only a test that needs this computer uses `Net::Open`.

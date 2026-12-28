@@ -1,7 +1,8 @@
 //! AXIOM's cryptography (spec 49): the only place that names the libraries for it. Everything else calls these few functions, whose
 //! names say what they are for, and never picks a method. For the kernel and for programs.
 //!
-//! Nothing here asks a clock or a device, makes a system call, or panics because of what it is given.
+//! Nothing here asks a clock or a device, makes a system call, or panics because of what it is given. One exception: under `web`, which
+//! the kernel never has, a library asks the system for random numbers.
 #![no_std]
 #![forbid(unsafe_code)]
 #[cfg(feature = "full")]
@@ -14,6 +15,8 @@ pub mod random;
 mod secrets;
 #[cfg(feature = "full")]
 pub use secrets::*;
+#[cfg(feature = "web")]
+pub mod web;
 use chacha20::{ChaCha20, cipher::{KeyIvInit, StreamCipher}};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;

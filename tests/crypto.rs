@@ -1,9 +1,9 @@
 //! AXIOM's cryptography without QEMU: published examples, and whether what is built is what was chosen. The crate isn't used by
 //! the workshop itself, so that only the nested builds need its libraries; the program `knows` runs the checks.
-use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{collections::BTreeMap, fs, io::{Read, Write}, net::{TcpListener, TcpStream}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicUsize, Ordering::SeqCst}, thread, time::{Duration, SystemTime}};
 
 mod common;
-use common::skip;
+use common::tls::*;
 
 /// Runs one check, or with an empty name all of them.
 fn knows(name: &str) -> String {
@@ -154,7 +154,7 @@ fn the_roots_are_the_ones_in_the_readme() {
 /// OpenSSL finds a root in the folder by the hash of its name, so a wrong file name means that it isn't there.
 #[test]
 fn each_root_has_its_name() {
-    if Command::new("openssl").arg("version").output().is_err() { return skip("OpenSSL isn't on this computer"); }
+    if !openssl() { return; }
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for f in roots() {
         let o = Command::new("openssl").args(["x509", "-noout", "-subject_hash", "-in"]).arg(&f).output().unwrap();
@@ -172,4 +172,200 @@ fn our_own_list_leaves_out_the_limited() {
     let (out, ours): (Vec<_>, Vec<_>) = roots().into_iter().partition(|f| limited.contains(&f.file_name().unwrap().to_str().unwrap()));
     assert!(!limited.is_empty() && out.len() == limited.len(), "{limited:?}");
     assert!(on_disk("axiom/roots.pem") == together(&ours));
+}
+
+// Secure connections: `system/crypto/src/web.rs`. The other side is OpenSSL.
+fn now() -> u64 { SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() }
+/// Gets `/answer` from this computer the way AXIOM's own programs do, and says what came of it.
+fn asks(port: u16, name: &str, trust: &Path, now: u64) -> String {
+    let o = Command::new(axiom_host::KNOWS).args(["web", &format!("127.0.0.1:{port}"), name]).arg(trust).args([&now.to_string(), "2"]).output().unwrap();
+    assert!(o.status.code().is_some_and(|c| c < 2) && o.stderr.is_empty(), "it broke: {:?} {}", o.status, String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap().trim().into()
+}
+/// Whoever connects, within ten seconds.
+fn caller(l: &TcpListener) -> TcpStream {
+    l.set_nonblocking(true).unwrap();
+    for _ in 0..1000 {
+        if let Ok((s, _)) = l.accept() { s.set_nonblocking(false).unwrap(); s.set_read_timeout(Some(Duration::from_secs(10))).unwrap(); return s; }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("nobody connected");
+}
+const NAME: &str = "right.test";
+/// `root` signs `middle`, which signs `leaf`. What is served is in `answer`; the second is what somebody who got all of it says.
+fn chain(at: &str, kind: &[&str], size: usize) -> (Folder, String) {
+    let d = Folder::new(at);
+    d.make("root", kind, None, MAY_SIGN);
+    d.make("middle", kind, Some("root"), MAY_SIGN);
+    d.make("leaf", kind, Some("middle"), &server(NAME));
+    let answer: Vec<u8> = (0..size as u32).flat_map(|i| i.wrapping_mul(2654435761).to_le_bytes()).take(size).collect();
+    fs::write(d.at("answer"), &answer).unwrap();
+    (d, format!("sure {size} {}", sha256(&answer)))
+}
+const MIDDLE: [&str; 2] = ["-cert_chain", "middle.pem"];
+
+#[test]
+fn the_shipped_roots_can_be_read() {
+    let count = |at: &Path| String::from_utf8(Command::new(axiom_host::KNOWS).arg("roots").arg(at).output().unwrap().stdout).unwrap();
+    let (shipped, limited) = (Path::new(axiom_host::SYSTEM).join("axiom/roots.pem"), fs::read_to_string(format!("{CERTS}/limited")).unwrap().lines().count());
+    assert_eq!(count(&shipped), format!("roots {}\n", roots().len() - limited));
+    // One that can't be read, or none, is no list at all.
+    let bad = common::temp("bad-roots");
+    let good = fs::read_to_string(&shipped).unwrap();
+    for b in ["", "nobody", &good.replacen("MII", "MIJ", 1), &good[..good.len() - 40]] { fs::write(&bad, b).unwrap(); assert_eq!(count(&bad), "roots none\n"); }
+    let _ = fs::remove_file(bad);
+}
+#[test]
+fn sure_of_the_right_one() {
+    if !openssl() { return; }
+    for (n, kind) in [P256, RSA, ED25519].into_iter().enumerate() {
+        let (d, sure) = chain(&format!("right-{n}"), kind, 100_000);
+        for version in ["-tls1_2", "-tls1_3"] {
+            let s = d.serve("leaf", &[&MIDDLE[..], &[version]].concat());
+            assert_eq!(asks(s.port, NAME, &d.at("root.pem"), now()), sure, "{kind:?} {version}");
+        }
+    }
+}
+#[test]
+fn unsure_of_others() {
+    if !openssl() { return; }
+    let (d, sure) = chain("others", P256, 100);
+    let (root, year) = (d.at("root.pem"), 365 * 24 * 3600);
+    let s = d.serve("leaf", &MIDDLE);
+    assert_eq!(asks(s.port, NAME, &root, now()), sure);
+    for (name, trust, at, why) in [
+        ("wrong.test", &root, now(), "Name"), ("sub.right.test", &root, now(), "Name"), ("right.tes", &root, now(), "Name"), ("127.0.0.1", &root, now(), "Name"),
+        (NAME, &root, now() + year, "Time"), (NAME, &root, now() - year, "Time"), (NAME, &root, 0, "Time"),
+        (NAME, &Path::new(axiom_host::SYSTEM).join("axiom/roots.pem"), now(), "Stranger"),
+    ] { assert_eq!(asks(s.port, name, trust, at), format!("unsure {why}"), "{name} at {at}"); }
+    // It doesn't show who vouches for whoever vouches for it.
+    assert_eq!(asks(d.serve("leaf", &[]).port, NAME, &root, now()), "unsure Stranger");
+    // The commonest ones: made by whoever runs the server. OpenSSL makes the first kind if it isn't told otherwise.
+    d.make("self", P256, None, &format!("basicConstraints=critical,CA:TRUE\nsubjectAltName=DNS:{NAME}\n"));
+    d.make("self-plain", P256, None, &server(NAME));
+    d.make("client", P256, Some("root"), &server(NAME).replace("serverAuth", "clientAuth"));
+    // Whoever has a certificate for one website can't make them for others.
+    d.make("by-leaf", P256, Some("leaf"), &server(NAME));
+    fs::write(d.at("both.pem"), [text(&d.at("leaf.pem")), text(&d.at("middle.pem"))].concat()).unwrap();
+    for (cert, more, why) in [("self", &[][..], "Stranger"), ("self-plain", &[], "Stranger"), ("client", &[], "Broken"), ("by-leaf", &["-cert_chain", "both.pem"], "Broken")] {
+        assert_eq!(asks(d.serve(cert, more).port, NAME, &root, now()), format!("unsure {why}"), "{cert}");
+    }
+    // Trusting that very certificate makes no difference to what it may be used for.
+    assert_ne!(asks(d.serve("client", &[]).port, NAME, &d.at("client.pem"), now()), sure);
+}
+/// What AXIOM's programs say first, taken apart: the versions they offer.
+#[test]
+fn only_1_2_and_1_3_are_offered() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let hears = thread::spawn(move || {
+        let (mut s, mut head) = (caller(&l), [0; 5]);
+        s.read_exact(&mut head).unwrap();
+        let mut b = vec![0; u16::from_be_bytes([head[3], head[4]]) as usize];
+        s.read_exact(&mut b).unwrap();
+        b
+    });
+    asks(port, NAME, &Path::new(axiom_host::SYSTEM).join("axiom/roots.pem"), now());
+    let b = hears.join().unwrap();
+    let two = |at: usize| u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+    assert_eq!((b[0], two(4)), (1, 0x0303));
+    let mut at = 4 + 2 + 32;
+    at += 1 + b[at] as usize; // the number of an earlier connection
+    at += 2 + two(at); // ways to encrypt
+    at += 1 + b[at] as usize; // ways to compress
+    at += 2;
+    let mut versions = None;
+    while at < b.len() { if two(at) == 43 { versions = Some(b[at + 5..at + 4 + two(at + 2)].to_vec()); } at += 4 + two(at + 2); }
+    let mut versions: Vec<_> = versions.unwrap().chunks(2).map(|v| [v[0], v[1]]).collect();
+    versions.sort();
+    assert_eq!(versions, [[3, 3], [3, 4]]);
+}
+#[derive(Clone, Copy)]
+enum Harm { None, /** changes this byte */ Change(usize), /** ends the connection after so many */ Cut(usize) }
+/// Passes on what two say to each other, and does harm to what the server says. How much that was comes back.
+fn between(to: u16, harm: Harm) -> (u16, thread::JoinHandle<usize>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (port, thread::spawn(move || {
+        let (mut a, mut b) = (caller(&l), TcpStream::connect(("127.0.0.1", to)).unwrap());
+        let (mut from, mut into) = (a.try_clone().unwrap(), b.try_clone().unwrap());
+        thread::spawn(move || { let _ = std::io::copy(&mut from, &mut into); let _ = into.shutdown(std::net::Shutdown::Both); });
+        let (mut seen, mut buf) = (0, [0; 4096]);
+        while let Ok(mut n) = b.read(&mut buf) {
+            if n == 0 { break; }
+            if let Harm::Change(at) = harm && (seen..seen + n).contains(&at) { buf[at - seen] ^= 1 << (at % 8); }
+            if let Harm::Cut(at) = harm { n = n.min(at - seen); }
+            seen += n;
+            if a.write_all(&buf[..n]).is_err() || matches!(harm, Harm::Cut(at) if at == seen) { break; }
+        }
+        let _ = a.shutdown(std::net::Shutdown::Both);
+        seen
+    }))
+}
+#[test]
+fn a_changed_byte_is_never_sure() {
+    if !openssl() { return; }
+    let (d, sure) = chain("changed", P256, 600);
+    for version in ["-tls1_2", "-tls1_3"] {
+        let (next, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let args = [&MIDDLE[..], &[version]].concat();
+        let s = d.serve("leaf", &args);
+        let (port, all) = between(s.port, Harm::None);
+        assert_eq!(asks(port, NAME, &d.at("root.pem"), now()), sure);
+        let all = all.join().unwrap();
+        drop(s);
+        // A changed length makes the other side wait, and a server serves one at a time: so eight of them.
+        thread::scope(|t| for _ in 0..8 { t.spawn(|| {
+            let s = d.serve("leaf", &args);
+            loop {
+                let n = next.fetch_add(1, SeqCst);
+                if n >= 150 { break; }
+                let at = n * all / 150;
+                let said = asks(between(s.port, Harm::Change(at)).0, NAME, &d.at("root.pem"), now());
+                if said != sure { assert!(!said.starts_with("sure"), "byte {at} of {all}: {said}"); refused.fetch_add(1, SeqCst); }
+            }
+        }); });
+        let refused = refused.into_inner();
+        assert!(refused >= 140, "{version}: only {refused} of 150 were noticed");
+    }
+}
+#[test]
+fn nonsense_instead_of_a_connection() {
+    let roots = Path::new(axiom_host::SYSTEM).join("axiom/roots.pem");
+    let answers = |b: Vec<u8>, stay: bool| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        thread::spawn(move || { let mut s = caller(&l); let _ = s.read(&mut [0; 4096]); let _ = s.write_all(&b); if stay { thread::sleep(Duration::from_secs(20)); } });
+        asks(port, NAME, &roots, now())
+    };
+    assert_eq!(answers(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".to_vec(), true), "speech");
+    assert_eq!(answers(vec![], false), "speech");
+    assert_eq!(answers(vec![], true), "silent");
+    let mut x = 88172645463325252u64;
+    for n in 0..200 {
+        let mut b: Vec<u8> = (0..n * 7 % 900).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
+        // Half of them look like the start of a real answer.
+        if n % 2 == 0 { b.splice(..0, [22, 3, 3, 0, 200, 2, 0, 0, 196, 3, 3]); }
+        assert_eq!(answers(b, false), "speech");
+    }
+}
+/// Whoever can cut the line can't pass off a part for the whole.
+#[test]
+fn a_cut_line_is_never_the_end() {
+    if !openssl() { return; }
+    let (d, sure) = chain("cut", P256, 600);
+    for version in ["-tls1_2", "-tls1_3"] {
+        let args = [&MIDDLE[..], &[version]].concat();
+        let s = d.serve("leaf", &args);
+        let (port, all) = between(s.port, Harm::None);
+        assert_eq!(asks(port, NAME, &d.at("root.pem"), now()), sure);
+        let all = all.join().unwrap();
+        for n in 0..60 {
+            let at = n * all / 60;
+            // A server doesn't always outlive that, so each time another one.
+            let s = d.serve("leaf", &args);
+            let said = asks(between(s.port, Harm::Cut(at)).0, NAME, &d.at("root.pem"), now());
+            assert!(said == "speech" || said.starts_with("cut after "), "{version}, after {at} of {all} bytes: {said}");
+        }
+    }
 }

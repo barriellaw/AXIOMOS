@@ -2,6 +2,7 @@
 #![allow(dead_code)] // each test file uses its own part of this
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
+pub mod tls;
 pub fn temp(name: &str) -> PathBuf { std::env::temp_dir().join(format!("axiom-test-{}-{name}", std::process::id())) }
 /// Something a test needs is missing. Fine at home; with AXIOM_NO_SKIP=1 nothing may go unchecked.
 pub fn skip(why: &str) {

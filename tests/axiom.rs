@@ -2755,3 +2755,19 @@ fn the_last_save_is_not_lost_in_silence() {
     d.off("turning off the second time");
     let _ = fs::remove_file(data);
 }
+
+/// The first service nobody wrote for AXIOM: this computer's own message bus, unchanged. AXIOM holds its socket, so programs can ask before it runs.
+#[test]
+fn dbus_runs_as_a_service() {
+    if !ready() || !tools() { return; }
+    let [bus, send, conf] = ["/usr/bin/dbus-daemon", "/usr/bin/dbus-send", "/usr/share/dbus-1/session.conf"].map(Path::new);
+    if ![bus, send, conf].iter().all(|p| p.exists()) { return skip("This computer has no dbus-daemon and dbus-send"); }
+    let file = temp("bus.service");
+    fs::write(&file, "name = \"bus\"\nsays = \"Lets programs talk to each other\"\nrun = [\"/usr/bin/dbus-daemon\", \"--session\", \"--address=systemd:\", \"--nofork\", \"--nopidfile\"]\nsocket = \"/run/t/bus\"\n").unwrap();
+    let ask = "dbus-send --bus=unix:path=/run/t/bus --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus";
+    let script = format!("/axiom/services watch /t/bus.service &\nbusybox sleep 1\n{ask}.ListNames\necho first gave $?\nservices again bus\n{ask}.GetConnectionUnixProcessID string:org.freedesktop.DBus\necho second gave $?\nservices\nservices stop bus\nservices log bus\n");
+    let t = inside("dbus", &script, &[("/usr/bin/dbus-daemon", bus), ("/usr/bin/dbus-send", send), ("/usr/share/dbus-1/session.conf", conf), ("/t/bus.service", &file)]);
+    let _ = fs::remove_file(file);
+    has(&t, &["string \"org.freedesktop.DBus\"", "string \":1.0\"", "first gave 0", "bus runs.", "uint32 ", "second gave 0", "bus has ended.", "ended with 0"]);
+    assert!(close(&t).contains("\nbus on 20") && !t.contains("starts again"), "{t}");
+}

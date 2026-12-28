@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 const RESTART: i32 = 512;
@@ -10,7 +10,7 @@ pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
     match n { 2 => "There is no file with that name.", 5 => "The file couldn't be read from the disk.", 7 => "Too many or too long arguments.", 8 => "This isn't a program AXIOM can run.", 12 => "There isn't enough free memory.",
-        13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 21 => "That's a folder, not a file.", 28 => "There isn't enough space left.", _ => "The program couldn't be started." }
+        13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 21 => "That's a folder, not a file.", 28 => "There isn't enough space left.", 36 => "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", _ => "The program couldn't be started." }
 }
 
 pub extern "C" fn syscall(f: &mut Frame) {
@@ -204,8 +204,21 @@ fn waits_for(pid: i32) -> Option<i32> {
     task::tasks().iter().filter(|t| t.proc.pid == pid).find_map(|t| match t.wants.borrow().as_ref().filter(|(_, r)| matches!(r.owner, Owner::Proc(_))).and_then(|(n, r)| n.locks(|l| l.blocker(r)))?.owner { Owner::Proc(p) => Some(p), Owner::Open(_) => None })
 }
 fn text(a: u64) -> Result<String, i32> { Ok(String::from_utf8_lossy(&mem::cstr(a)?).into_owned()) }
+/// A path, or where a link leads. Not for other texts: a name has to come back as it was, whatever its bytes are.
+fn path(mut a: u64) -> Result<String, i32> {
+    let mut v = Vec::new();
+    while v.len() < 4096 {
+        let n = ((mem::PAGE - a % mem::PAGE) as usize).min(4096 - v.len());
+        let s = user(a, n)?;
+        if let Some(i) = s.iter().position(|b| *b == 0) { v.extend_from_slice(&s[..i]); return Ok(name::kept(&v)); }
+        v.extend_from_slice(s);
+        a += n as u64;
+    }
+    Err(36)
+}
 pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.is_empty() { return Err(2); }
+    if name::folds_long(p) { return Err(36); }
     if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
     Ok(fs::normalize(&file(dir)?.path, p))
 }
@@ -238,7 +251,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: n.len(), mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
     match &o.what { What::Node(n) => meta(n), What::Tty(_) => special(0o020620, 0x8800), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
@@ -253,7 +266,7 @@ fn put_stat(a: u64, m: Meta) -> Res {
     Ok(0)
 }
 fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
-    let p = if p == 0 { String::new() } else { text(p)? };
+    let p = if p == 0 { String::new() } else { self::path(p)? };
     if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().proc.cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
     let p = path_at(dir, &p)?;
     // An open pipe or console seen through its number has no name to look up.
@@ -279,7 +292,7 @@ fn set_times(dir: u64, path: u64, times: u64, unit: i64, flags: u64) -> Res {
         changed
     };
     if flags & !0x1100 != 0 || path == 0 && dir as i32 != AT_CWD && flags != 0 { return Err(22); }
-    let p = if path == 0 && dir as i32 != AT_CWD { String::new() } else { text(path)? };
+    let p = if path == 0 && dir as i32 != AT_CWD { String::new() } else { self::path(path)? };
     let node = if p.is_empty() && (path == 0 || flags & 0x1000 != 0) && dir as i32 != AT_CWD {
         match &file(dir)?.what { What::Node(n) => n.clone(), _ => return Ok(0) }
     } else { fs::resolve(&path_at(dir, &p)?, flags & 0x100 == 0)?.0 };
@@ -306,6 +319,7 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
         i += 1;
         // Gone since the listing began. The rest is still to come, and an empty answer would mean that it isn't.
         let Some(e) = (if i <= 2 { Some(n.clone()) } else { n.get(name) }) else { continue };
+        let name = name::raw(name);
         let l = (19 + name.len() + 1 + 7) & !7;
         if p + l > len { if p == 0 { return Err(22); } i -= 1; break; }
         out[p..p + 8].copy_from_slice(&e.ino.to_le_bytes());
@@ -313,7 +327,7 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
         out[p + 16..p + 18].copy_from_slice(&(l as u16).to_le_bytes());
         out[p + 18] = (e.full_mode() >> 12) as u8;
         out[p + 19..p + l].fill(0);
-        out[p + 19..p + 19 + name.len()].copy_from_slice(name.as_bytes());
+        out[p + 19..p + 19 + name.len()].copy_from_slice(&name);
         p += l;
     }
     o.off.set(i);
@@ -647,8 +661,9 @@ fn rename(from: &str, to: &str, flags: u32) -> Res {
     // What is in /proc is made anew at every look, so anything moved there would be gone.
     for p in [&from, &to] { if p == "/proc" { return Err(16); } if p.starts_with("/proc/") { return Err(18); } }
     // No path is looked up after this: that would make everything in /proc anew.
-    let n = fd.get(&fnm).ok_or(2)?;
+    let n = fd.get(&fnm).ok_or_else(|| fs::absent(&fnm))?;
     let old = td.get(&tn);
+    if old.is_none() && fs::absent(&tn) == 36 { return Err(36); }
     if flags == 1 && old.is_some() { return Err(17); }
     if flags == 2 && old.is_none() { return Err(2); }
     if from == to || old.as_ref().is_some_and(|o| Rc::ptr_eq(o, &n)) { return Ok(0); }
@@ -668,7 +683,7 @@ fn rename(from: &str, to: &str, flags: u32) -> Res {
 }
 fn unlink(path: &str, dir: bool) -> Res {
     let (d, name, real) = fs::place(path)?;
-    let n = d.get(&name).ok_or(2)?;
+    let n = d.get(&name).ok_or_else(|| fs::absent(&name))?;
     if dir && real == "/proc" { return Err(16); }
     match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
     d.take(&name);
@@ -717,7 +732,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     let p = &t.proc;
     let cwd = AT_CWD as u64;
-    let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &text(x)?) };
+    let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &path(x)?) };
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
         1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &sock::Source::Program(&[(a[1], a[2] as usize)]), None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
@@ -967,7 +982,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
-        79 => { let c = p.cwd.borrow().clone(); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(c.as_bytes()); m[c.len()] = 0; c.len() as u64 + 1 }
+        79 => { let c = name::raw(&p.cwd.borrow()); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(&c); m[c.len()] = 0; c.len() as u64 + 1 }
         80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }
         81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *p.cwd.borrow_mut() = o.path.clone(); 0 }
         82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?, 0)?,
@@ -981,13 +996,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,
         86 | 265 => {
             let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
-            if fs::resolve(&y, false).is_ok() { return Err(17); }
             let nd = fs::resolve(&x, false)?.0;
+            if fs::resolve(&y, false).is_ok() { return Err(17); }
             if nd.is_dir() { return Err(1); }
             fs::create(&y, nd)?; 0
         }
         88 | 266 => {
-            let (to, l) = if n == 88 { (text(a[0])?, at(cwd, a[1])?) } else { (text(a[0])?, at(a[1], a[2])?) };
+            let (to, l) = if n == 88 { (path(a[0])?, at(cwd, a[1])?) } else { (path(a[0])?, at(a[1], a[2])?) };
             if fs::resolve(&l, false).is_ok() { return Err(17); }
             fs::create(&l, Node::new(Kind::Link(to), 0o777))?; 0
         }
@@ -995,8 +1010,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (pa, b, l) = if n == 89 { (at(cwd, a[0])?, a[1], a[2]) } else { (at(a[0], a[1])?, a[2], a[3]) };
             let nd = fs::resolve(&pa, false)?.0;
             let Kind::Link(s) = &*nd.kind.borrow() else { return Err(22) };
+            let s = name::raw(s);
             let k = s.len().min(l as usize);
-            user_mut(b, k)?.copy_from_slice(&s.as_bytes()[..k]);
+            user_mut(b, k)?.copy_from_slice(&s[..k]);
             k as u64
         }
         280 => set_times(a[0], a[1], a[2], 1_000_000_000, a[3])?,

@@ -224,7 +224,7 @@ fn give(s: &Sock, a: u64, room: usize, name: Option<&Name>) -> Result<u32, i32> 
     Ok(b.len() as u32)
 }
 fn give_address(s: &Sock, a: u64, lenp: u64, name: Option<&Name>) -> Result<(), i32> { address_room(a, lenp)?; let n = give(s, a, get::<u32>(lenp)? as usize, name)?; put(lenp, n) }
-fn full_path(n: &Name) -> Result<String, i32> { sys::path_at(sys::AT_CWD as u64, &String::from_utf8_lossy(n)) }
+fn full_path(n: &Name) -> Result<String, i32> { sys::path_at(sys::AT_CWD as u64, &crate::name::kept(n)) }
 fn find(n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
     let s = if n[0] == 0 { HIDDEN.get().get(n).and_then(|s| s.upgrade()) } else {
         match &*fs::lookup(&full_path(n)?)?.kind.borrow() { fs::Kind::Sock(s) => s.upgrade(), _ => None }

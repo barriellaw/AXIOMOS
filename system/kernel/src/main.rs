@@ -23,6 +23,7 @@ mod lazy;
 mod list;
 mod lock;
 mod mem;
+mod name;
 mod net;
 mod notes;
 mod pci;

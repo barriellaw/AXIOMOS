@@ -4,7 +4,7 @@
 //! translator (`/axiom/winrun`, `/axiom/dosrun`, `/axiom/unpack`), itself an ordinary program.
 use core::cell::Cell;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use crate::{arch::{Frame, UCS, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, task};
+use crate::{arch::{Frame, UCS, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, name, task};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document }
@@ -21,7 +21,7 @@ impl<'a> Peek<'a> {
     /// Up to 4096 bytes: nothing that is read this way may be longer, and a file can say it is.
     fn some(&self, at: u64, len: usize) -> Vec<u8> { let mut b = vec![0; len.min(4096)]; let n = self.read(at, &mut b); b.truncate(n); b }
     /// What follows the `#!` of a script.
-    fn first_line(&self) -> String { String::from_utf8_lossy(self.some(2, 4096).split(|c| *c == b'\n').next().unwrap_or(&[])).trim().to_string() }
+    fn first_line(&self) -> String { name::kept(self.some(2, 4096).split(|c| *c == b'\n').next().unwrap_or(&[])).trim().to_string() }
     /// Whether the first megabyte has these bytes in it.
     fn has(&self, needle: &[u8]) -> bool {
         let (mut b, mut at, end) = (vec![0; 16384], 0, self.len.min(1 << 20));
@@ -59,7 +59,7 @@ fn recognise(name: &str, b: &Peek) -> About {
         let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }
-            if fs::lookup(i).is_err() { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {i}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.")); }
+            if fs::lookup(i).is_err() { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.", name::shown(i))); }
         } else if elf.kind == 3 && elf.entry == 0 { return no(Family::Linux, "Linux library", "This is a library that other programs use, not a program."); }
         return ok(Family::Linux, "Linux program");
     }
@@ -96,7 +96,7 @@ fn recognise(name: &str, b: &Peek) -> About {
     if b.starts_with(b"#!") {
         let line = b.first_line();
         let interp = line.split_whitespace().next().unwrap_or("");
-        if fs::lookup(interp).is_err() { return no(Family::Script, "Script", &format!("It needs {interp}, which isn't on this AXIOM disk.")); }
+        if fs::lookup(interp).is_err() { return no(Family::Script, "Script", &format!("It needs {}, which isn't on this AXIOM disk.", name::shown(interp))); }
         return ok(Family::Script, "Script");
     }
     if ext == "com" && (1..=0xFE00).contains(&b.len) { return ok(Family::Dos, "DOS program"); }
@@ -124,7 +124,7 @@ impl Elf {
             if s.ty == 3 {
                 let raw = b.some(s.off, s.fsz as usize);
                 if raw.len() as u64 != s.fsz { return Err(8); }
-                e.interp = Some(String::from_utf8_lossy(&raw).trim_end_matches('\0').to_string());
+                e.interp = Some(name::kept(&raw).trim_end_matches('\0').to_string());
             }
             e.segs.push(s);
         }
@@ -173,16 +173,17 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
             Family::Windows | Family::Dos | Family::Package => {
                 let run = match about.family { Family::Dos => "/axiom/dosrun", Family::Package => "/axiom/unpack", _ => "/axiom/winrun" };
                 if argv.is_empty() { argv.push(Vec::new()); }
-                argv[0] = path.clone().into_bytes();
+                argv[0] = name::raw(&path);
                 argv.insert(0, run.as_bytes().to_vec());
                 path = run.into();
             }
             _ => {
                 let line = { let b = Peek::new(&node); if b.starts_with(b"#!") { b.first_line() } else { "/bin/sh".into() } };
                 let (interp, arg) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
-                let mut v = vec![interp.as_bytes().to_vec()];
-                if !arg.trim().is_empty() { v.push(arg.trim().as_bytes().to_vec()); }
-                v.push(path.into_bytes());
+                if name::folds_long(interp) { return Err(oops(36)); }
+                let mut v = vec![name::raw(interp)];
+                if !arg.trim().is_empty() { v.push(name::raw(arg.trim())); }
+                v.push(name::raw(&path));
                 v.extend(argv.into_iter().skip(1));
                 argv = v;
                 path = fs::normalize(&cwd, interp);
@@ -233,7 +234,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     let build = || -> Result<u64, i32> {
         let mut p = mem::USER_TOP - 16;
         let mut push = |b: &[u8]| { p -= b.len() as u64 + 1; let m = mem::user_mut(p, b.len() + 1)?; m[..b.len()].copy_from_slice(b); m[b.len()] = 0; Ok::<u64, i32>(p) };
-        let execfn = push(path.as_bytes())?;
+        let execfn = push(&name::raw(&path))?;
         let platform = push(b"x86_64")?;
         let mut seed = [0u8; 16];
         crate::random::fill(&mut seed);

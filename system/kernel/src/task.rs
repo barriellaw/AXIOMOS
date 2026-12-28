@@ -33,7 +33,7 @@ impl Proc {
         let exe = self.exe.borrow();
         let line = self.cmdline.borrow();
         let arg = |n: usize| line.split(|b| *b == 0).nth(n).map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default();
-        let p = if exe.starts_with("/axiom/") && exe.ends_with("run") { arg(1) } else if exe.ends_with("busybox") { arg(0) } else { exe.clone() };
+        let p = if exe.starts_with("/axiom/") && exe.ends_with("run") { arg(1) } else if exe.ends_with("busybox") { arg(0) } else { crate::name::shown(&exe) };
         p.rsplit('/').next().unwrap_or("").to_string()
     }
     /// The name for the log. A program chooses its own, so it could be long or look like more lines.
@@ -320,8 +320,8 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> R
     let f = tty.map_or_else(crate::fs::open_null, crate::fs::open_tty);
     let files: Files = Rc::new(RefCell::new((0..3).map(|_| Some(Fd { file: f.clone(), cloexec: false })).collect()));
     let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, Frame::default());
-    let mut argv = vec![path.as_bytes().to_vec()];
-    argv.extend(args.iter().map(|a| a.as_bytes().to_vec()));
+    let mut argv = vec![crate::name::raw(path)];
+    argv.extend(args.iter().map(|a| crate::name::raw(a)));
     // What programs only put aside to be faster next time isn't kept: there can be more of it than room on the save disk.
     // The last one is for GTK 3. Where XInput is there and XKEYBOARD isn't, it crashes at the first key unless it keeps to X11's own events.
     let env = ["PATH=/bin:/usr/bin:/programs:/usr/local/bin:/usr/games", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0", "XDG_CACHE_HOME=/var/tmp/cache", "GDK_CORE_DEVICE_EVENTS=1"].iter().copied()

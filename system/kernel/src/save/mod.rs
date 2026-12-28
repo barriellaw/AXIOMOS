@@ -82,12 +82,14 @@ fn sectors(old: &[&String], new: &[&(String, NodeRef)]) -> u64 { old.iter().map(
 
 fn put_back(e: Entry) {
     let Ok(path) = String::from_utf8(e.path) else { return };
-    let path = fs::normalize("/", &path);
+    // One form for each name, whoever wrote this disk.
+    let one = |s: &str| crate::name::kept(&crate::name::raw(s));
+    let path = fs::normalize("/", &one(&path));
     if path == "/" || unsaved(&path) { return; }
     let (up, name) = fs::split(&path);
     let kind = match e.kind {
         FILE => Kind::File(Data::Own(e.data)),
-        LINK => { let Ok(to) = String::from_utf8(e.data) else { return }; Kind::Link(to) }
+        LINK => { let Ok(to) = String::from_utf8(e.data) else { return }; Kind::Link(one(&to)) }
         FOLDER => Kind::Dir(BTreeMap::new()),
         _ => { if let Some(n) = fs::mkdirs(up).take(name) { drop(n); } return; }
     };

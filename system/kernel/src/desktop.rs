@@ -212,13 +212,13 @@ const SAFELY: &str = "Safe start";
 fn task_width(w: i32, windows: usize) -> i32 { ((w - 116 - if crate::safe() { 250 } else { 150 }) / windows.max(1) as i32).min(170) }
 /// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
 fn brief(n: &str) -> String {
-    let mut s: String = n.chars().filter(|c| !c.is_control()).take(41).collect();
+    let mut s: String = crate::name::shown(n).chars().filter(|c| !c.is_control()).take(41).collect();
     if s.chars().count() > 40 { s = s.chars().take(37).chain("...".chars()).collect(); }
     s
 }
 fn short(path: &str) -> String { brief(fs::split(path).1) }
 /// Why a text can't be opened or saved.
-fn trouble(e: i32) -> &'static str { if matches!(e, 5 | 12 | 20 | 21 | 28) { crate::sys::explain(e) } else { "The file can't be used." } }
+fn trouble(e: i32) -> &'static str { if matches!(e, 5 | 12 | 20 | 21 | 28 | 36) { crate::sys::explain(e) } else { "The file can't be used." } }
 const ICONS: [(&str, i32); 5] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4)];
 fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), _ => Do::Monitor } }
 
@@ -598,8 +598,9 @@ impl Desk {
             match file {
                 Ok(n) => n.replace(text.bytes()).map(|_| n).map_err(trouble),
                 // The file is gone, or there never was one. Its folder isn't made again: they may have deleted it on purpose.
-                Err(2) => match fs::parent(path) {
-                    Ok((d, last)) => { let n = fs::Node::new(fs::Kind::File(fs::Data::Own(text.bytes())), *mode); d.insert(&last, n.clone()); Ok(n) }
+                Err(2) => match fs::create(path, fs::Node::new(fs::Kind::File(fs::Data::Own(text.bytes())), *mode)) {
+                    Ok(n) => Ok(n),
+                    Err(36) => Err(trouble(36)),
                     Err(_) => Err("The folder it was in isn't there any more."),
                 },
                 Err(e) => Err(trouble(e)),

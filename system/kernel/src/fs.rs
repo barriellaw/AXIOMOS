@@ -2,7 +2,7 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, random, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::Tty, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty }
@@ -274,6 +274,8 @@ pub fn normalize(cwd: &str, path: &str) -> String {
 pub fn split(path: &str) -> (&str, &str) {
     match path.rfind('/') { Some(0) => ("/", &path[1..]), Some(i) => (&path[..i], &path[i + 1..]), None => ("/", path) }
 }
+/// Why there is nothing with this name: it isn't there, or it's too long to be. Longer ones from an older AXIOM can be there, so look first.
+pub fn absent(name: &str) -> i32 { if name::len(name) > name::LONGEST { 36 } else { 2 } }
 /// Follows links; returns the node and its real path.
 pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
     if path == "/proc" || path.starts_with("/proc/") { refresh_proc(); }
@@ -284,9 +286,10 @@ pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
         let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
         while let Some(p) = it.next() {
             if !n.is_dir() { return Err(20); }
-            let next = n.get(p).ok_or(2)?;
+            let next = n.get(p).ok_or_else(|| absent(p))?;
             let link = match &*next.kind.borrow() { Kind::Link(t) if follow || it.peek().is_some() => Some(t.clone()), _ => None };
             if let Some(t) = link {
+                if name::folds_long(&t) { return Err(36); }
                 let base = normalize(&done, &t);
                 let rest: Vec<&str> = it.collect();
                 path = format!("{base}/{}", rest.join("/"));
@@ -312,6 +315,7 @@ pub fn place(path: &str) -> Result<(NodeRef, String, String), i32> {
 }
 pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
     let (d, name) = parent(path)?;
+    if d.get(&name).is_none() && absent(&name) == 36 { return Err(36); }
     d.insert(&name, node.clone());
     Ok(node)
 }
@@ -385,7 +389,7 @@ fn refresh_proc() {
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
-            ("cmdline".into(), file(String::from_utf8_lossy(&pr.cmdline.borrow()).into_owned())),
+            ("cmdline".into(), Node::new(Kind::File(Data::Own(pr.cmdline.borrow().clone())), 0o444)),
             ("comm".into(), file(format!("{}\n", pr.name()))),
             ("stat".into(), file(format!("{} ({}) {} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
                 pr.pid, pr.name(), if pr.exited.get().is_some() { 'Z' } else { 'S' }, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.cpu_ns.get() / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096))),

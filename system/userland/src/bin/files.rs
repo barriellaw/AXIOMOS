@@ -455,6 +455,100 @@ fn copying() {
     call!(436, 3, 1000, 0);
 }
 
+// ---- names that aren't text, and long ones ----
+/// The calls below take a name's bytes as they are.
+fn name(b: &[u8]) -> CString { CString::new(b).unwrap() }
+/// What a new program made from this file ends with, or the error that kept it from starting.
+fn run(p: &CString) -> i64 { ended(child(|| { let argv = [p.as_ptr(), std::ptr::null()]; call!(59, p.as_ptr(), argv.as_ptr(), [std::ptr::null::<u8>()].as_ptr()) })) }
+fn odd_names() {
+    use std::os::unix::{ffi::{OsStrExt, OsStringExt}, fs::PermissionsExt, net::{UnixListener, UnixStream}};
+    let os = |b: &[u8]| std::ffi::OsStr::from_bytes(b).to_owned();
+    let here = || { let mut v: Vec<Vec<u8>> = fs::read_dir(".").unwrap().map(|e| e.unwrap().file_name().into_vec()).collect(); v.sort(); v };
+    let last = |b: Vec<u8>| b.rsplit(|c| *c == b'/').next().unwrap().to_vec();
+    fs::create_dir("odd").unwrap();
+    std::env::set_current_dir("odd").unwrap();
+    (fs::write(os(b"a\xff"), "one").unwrap(), fs::write(os(b"a\xfe"), "two").unwrap());
+    println!("two names: {:?} {:?}, {:x?}", fs::read_to_string(os(b"a\xff")), fs::read_to_string(os(b"a\xfe")), here());
+    (fs::write(os(b"\x80"), "a byte").unwrap(), fs::write("\u{10fe80}", "a sign").unwrap());
+    println!("a byte and its sign: {:?} {:?}, {:x?}", fs::read_to_string(os(b"\x80")), fs::read_to_string("\u{10fe80}"), here());
+    for n in here() { fs::remove_file(os(&n)).unwrap(); }
+
+    // One is there, the other isn't. Each call has to know which.
+    let (yes, no) = (name(b"b\xfe"), name(b"b\xff"));
+    fs::write(os(b"b\xfe"), "x").unwrap();
+    let mut s = [0u64; 64];
+    let mut both = |what: &str, f: &dyn Fn(&CString, *mut u64) -> i64| println!("{what}: {} {}", f(&yes, s.as_mut_ptr()), f(&no, s.as_mut_ptr()));
+    both("open", &|p, _| { let f = call!(2, p.as_ptr(), 0); if f >= 0 { call!(3, f) } else { f } });
+    both("stat", &|p, s| call!(4, p.as_ptr(), s));
+    both("lstat", &|p, s| call!(6, p.as_ptr(), s));
+    both("fstatat", &|p, s| call!(262, HERE, p.as_ptr(), s, 0));
+    both("statx", &|p, s| call!(332, HERE, p.as_ptr(), 0, 0x7ff, s));
+    both("access", &|p, _| call!(21, p.as_ptr(), 0));
+    both("faccessat", &|p, _| call!(269, HERE, p.as_ptr(), 0));
+    both("utimensat", &|p, _| call!(280, HERE, p.as_ptr(), 0, 0));
+    both("utimes", &|p, _| call!(235, p.as_ptr(), 0));
+    both("futimesat", &|p, _| call!(261, HERE, p.as_ptr(), 0));
+    both("truncate", &|p, _| call!(76, p.as_ptr(), 1));
+    both("chmod", &|p, _| call!(90, p.as_ptr(), 0o644));
+    both("statfs", &|p, s| call!(137, p.as_ptr(), s));
+    both("readlink", &|p, s| call!(89, p.as_ptr(), s, 64));
+    both("link", &|p, _| call!(86, p.as_ptr(), c"second".as_ptr()));
+    both("rename", &|p, _| call!(82, p.as_ptr(), p.as_ptr()));
+    println!("to another odd name: {} {}, {:x?}", call!(82, yes.as_ptr(), no.as_ptr()), call!(82, yes.as_ptr(), no.as_ptr()), here());
+    println!("unlink: {} {}", call!(87, yes.as_ptr(), 0), call!(87, no.as_ptr(), 0));
+    println!("mkdir: {} {}, rmdir: {} {}", call!(83, yes.as_ptr(), 0o755), call!(83, no.as_ptr(), 0o755), call!(84, no.as_ptr(), 0), call!(84, no.as_ptr(), 0));
+    println!("mknod: {} {}, {:x?}", call!(133, no.as_ptr(), 0o010644, 0), call!(133, no.as_ptr(), 0o010644, 0), here());
+
+    println!("chdir: {} {}", call!(80, name(b"b\xfd").as_ptr(), 0), call!(80, yes.as_ptr(), 0));
+    let mut b = [0u8; 4096];
+    let n = call!(79, b.as_mut_ptr(), 4096);
+    println!("getcwd: {:x?}", last(b[..n as usize - 1].to_vec()));
+    let f = fs::File::create(os(b"open\xe9")).unwrap();
+    let link = |p: String| last(fs::read_link(p).unwrap().into_os_string().into_vec());
+    println!("in /proc: {:x?} {:x?}", link("/proc/self/cwd".into()), link(format!("/proc/self/fd/{}", f.as_raw_fd())));
+    std::env::set_current_dir("..").unwrap();
+
+    println!("a link's text: {} {}", call!(88, c"to".as_ptr(), name(b"l\xff").as_ptr()), call!(88, name(b"t\xff").as_ptr(), c"l".as_ptr()));
+    fs::write(os(b"t\xfe"), "wrong").unwrap();
+    println!("{:x?}, {} bytes, leads to {:?}", fs::read_link("l").unwrap().into_os_string().into_vec(), fs::symlink_metadata("l").unwrap().len(), fs::read_to_string("l").map_err(|e| e.raw_os_error()));
+    fs::write(os(b"t\xff"), "right").unwrap();
+    println!("then to {:?}", fs::read_to_string("l").map_err(|e| e.raw_os_error()));
+    let l = UnixListener::bind(os(b"s\xff")).unwrap();
+    println!("a socket: {:x?}, {:?} {:?}", l.local_addr().unwrap().as_pathname().unwrap().as_os_str().as_bytes(), UnixStream::connect(os(b"s\xff")).map(|_| 0).map_err(|e| e.raw_os_error()), UnixStream::connect(os(b"s\xfe")).map(|_| 0).map_err(|e| e.raw_os_error()));
+    let by = |x: &[u8]| [b"#!", std::env::current_dir().unwrap().as_os_str().as_bytes(), x].concat();
+    for (p, text) in [(&b"x\xff"[..], &b"#!/bin/sh\nexit 7\n"[..]), (b"y", &by(b"/x\xff\n")), (b"z", &by(b"/x\xfe\n"))] { fs::write(os(p), text).unwrap(); fs::set_permissions(os(p), fs::Permissions::from_mode(0o755)).unwrap(); }
+    println!("run: {} {}, by what a script names: {} {}", run(&name(b"x\xff")), run(&name(b"x\xfe")), run(&name(b"y")), run(&name(b"z")) == 7);
+    std::env::set_current_dir("..").unwrap();
+    fs::remove_dir_all("odd").unwrap();
+}
+fn long_names() {
+    fs::create_dir("long").unwrap();
+    std::env::set_current_dir("long").unwrap();
+    let make = |b: &[u8]| { let f = call!(2, name(b).as_ptr(), 0o101, 0o644); if f >= 0 { call!(3, f) } else { f } };
+    for (what, fits, long) in [("plain", vec![b'x'; 255], vec![b'x'; 256]), ("two bytes each", ["é".repeat(127).as_bytes(), b"x"].concat(), "é".repeat(128).into_bytes()), ("not text", vec![0xff; 255], vec![0xff; 256])] {
+        println!("{what}: {} {}, listed {:?}", make(&fits), make(&long), fs::read_dir(".").unwrap().map(|e| e.unwrap().file_name().len()).collect::<Vec<_>>());
+        println!("gone: {}", call!(87, name(&fits).as_ptr(), 0));
+    }
+    make(b"f");
+    let (long, f, none) = (name(&[b'x'; 256]), name(b"f"), name(b"none"));
+    let mut s = [0u64; 64];
+    println!("look {}, folder {}, delete {} {}, pipe {}", call!(4, long.as_ptr(), s.as_mut_ptr()), call!(83, long.as_ptr(), 0o755), call!(87, long.as_ptr(), 0), call!(84, long.as_ptr(), 0), call!(133, long.as_ptr(), 0o010644, 0));
+    println!("link to it {}, as a link {}, a second name {}, of nothing {}", call!(88, long.as_ptr(), c"l".as_ptr()), call!(88, f.as_ptr(), long.as_ptr()), call!(86, f.as_ptr(), long.as_ptr()), call!(86, none.as_ptr(), long.as_ptr()));
+    let at = |a: &[u8], b: &[u8]| name(&[a, &[b'x'; 256], b].concat());
+    println!("rename to it {}, of nothing {}, into nothing {}, of it {}, swap {}", call!(82, f.as_ptr(), long.as_ptr()), call!(82, none.as_ptr(), long.as_ptr()), call!(82, long.as_ptr(), c"none/x".as_ptr()), call!(82, long.as_ptr(), c"new".as_ptr()), call!(316, HERE, f.as_ptr(), HERE, long.as_ptr(), 2));
+    println!("in nothing {}, in a file {}, in it {}", make(at(b"none/", b"").as_bytes()), make(at(b"f/", b"").as_bytes()), make(at(b"", b"/f").as_bytes()));
+    println!("folded away: {}, by a link: {} {}", make(at(b"", b"/../f").as_bytes()), call!(88, at(b"", b"/../f").as_ptr(), c"m".as_ptr()), call!(4, c"m".as_ptr(), s.as_mut_ptr()));
+    println!("whole paths: {} {} {}", make(&[&b"./".repeat(2047)[..], b"f"].concat()), make(&[&b"./".repeat(2047)[..], b"/f"].concat()), make(&vec![b'/'; 3 << 20]));
+    // The memory ends where the path does.
+    let p = call!(9, 0, 8192, 3, 0x22, -1i64, 0);
+    call!(11, p + 4096, 4096);
+    let page = unsafe { std::slice::from_raw_parts_mut(p as *mut u8, 4096) };
+    page.copy_from_slice(&b"./".repeat(2048));
+    println!("without an end: {} {}", call!(4, p, s.as_mut_ptr()), call!(4, p + 1, s.as_mut_ptr()));
+    std::env::set_current_dir("..").unwrap();
+    fs::remove_dir_all("long").unwrap();
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() == 4 && a[1] == "hold" { let n = |i: usize| a[i].parse().unwrap(); (tell([0, n(3)]), hear([n(2), 0])); return; }
@@ -472,4 +566,6 @@ fn main() {
     open_ranges();
     interrupted();
     copying();
+    odd_names();
+    long_names();
 }

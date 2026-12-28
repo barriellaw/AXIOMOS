@@ -33,7 +33,7 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. For the kernel and for programs; so far only `services` uses it |
-| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`, `random` the generator, `known` published examples). `vendor/` is other people's code: **never edit it** |
+| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
@@ -164,6 +164,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   go into early answers, and a new source needs a rule in `nothing_counts_for_nothing`.
 - The disk driver and the keyboard call `random::moment` too, so nothing in `random.rs` may hold `ALL` while it waits for a device.
 - `random::moment` is called by the tick: it asks for no memory and logs nothing. Never log a number, only where it came from.
+- `verify` is told by its caller what a signature must be for, never by the record. A new purpose gets the next number in 49's list, and none is used twice.
 - `system/crypto` has no `unsafe`, makes no system calls and doesn't panic because of its input. The kernel may not contain SSE instructions: the registers belong to the program that called it.
 - `net/wire.rs` and `net/tcp.rs` import nothing from the kernel. Whatever is newly believed from the network needs a
   lie about it in `a_hostile_network_does_no_harm`.

@@ -5,7 +5,7 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 344 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 360 passed, 11 ignored (eight run inside AXIOM: `attack`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed the 323 there were before spec 49 on 2026-12-28 (`48db957`). The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -259,8 +259,19 @@ packages, Windows scripts.
   gigabyte the weak one passed and another of the same test was weak, which is what chance does. That shows only that nothing is grossly wrong.
 - Measured that day with KVM: 100 MB from `/dev/urandom` take 0.18 seconds, before it was 4.6. The start takes as long as before.
 
+**Sealing, signatures and passwords** (49, stage 2)
+
+- The published examples for ChaCha20-Poly1305 (RFC 8439), Ed25519 (RFC 8032), Argon2id (RFC 9106) and XChaCha20-Poly1305 (the IETF draft) come out right on this
+  computer and in a program inside AXIOM, on every test run. Inside AXIOM they also passed without KVM, tried by hand on 2026-12-28. A signature and three passwords are
+  compared with what OpenSSL 4.1.1 made once.
+- Every bit of a sealed text and of a signature changed, one at a time: none is accepted. A signature for one purpose is wrong for the seven others.
+- The memory in which a password was worked on is all zeros when it is given back. Copies of a key that the compiler leaves on the stack aren't wiped.
+- **Nothing in AXIOM uses them yet.** They wait for 50, 52, 53, 54 and 82. The kernel doesn't have them.
+
 ## Known gaps
 
+- **Cryptography: nobody has reviewed the versions used here,** and for sums and passwords no review of any version was found (49, "A short list").
+- A program that asks for a password's key at a cost above the free memory is closed, as with any memory. Whoever calls `password` has to look first.
 - **Random numbers: what isn't known.** That 16 moments are worth one bit is a guess. Nobody from outside has looked at any of it (49, stage 6). That `RDRAND` can
   fail is looked at, but QEMU's never does, so no test has seen it. A device that gives fewer bytes than asked, or lies, was never tried against the driver, only
   against the rules for counting. That finished disk requests and keys hand over their moments isn't tested by itself: the tick alone is enough to be ready.
@@ -385,7 +396,7 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) random numbers and sums. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) random numbers, sums, sealing, signatures and passwords. The other 87 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

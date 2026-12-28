@@ -240,10 +240,10 @@ Rules the drivers follow:
 - A disk whose first sector ends `0x55 0xAA` is a start-up disk and is never written to, whatever
   its number. The order of the disks depends on where the virtual computer puts them.
 
-## Random numbers
+## Cryptography and random numbers
 
-`system/crypto` is the one place that names libraries for cryptography, and its few functions are all that anything else calls. The kernel and the programs
-use the same source. In the kernel the libraries are told to do without SSE, whose registers belong to the program that was running.
+`system/crypto` is the one place that names libraries for cryptography, and its few functions are all that anything else calls: `sum`, `seal` and `open`, `sign` and `verify`, `password`, `same`.
+None of them lets the caller pick a method. The kernel and the programs use the same source, but the kernel only has `sum` and the random numbers: the rest is behind the feature `full`. In the kernel the libraries are told to do without SSE, whose registers belong to the program that was running.
 
 `random.rs` in the crate is the generator, and knows no clock and no device. `random.rs` in the kernel asks the sources: the virtio device, the
 processor, and moments, which `arch::trap`, `blk.rs` and `ps2.rs` hand over with `random::moment()`. There are two heaps. What **counts** goes on one, and nothing made from

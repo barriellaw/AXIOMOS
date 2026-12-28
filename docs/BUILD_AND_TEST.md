@@ -148,7 +148,7 @@ reaches the real Internet; every test uses it unless it says otherwise. `Net::No
 ### `tests/crypto.rs`
 
 Runs the program `knows`, which checks AXIOM's cryptography against published examples and the generator of random numbers against its own rules. The checks are in
-`system/crypto/src/known.rs`, because they also run inside AXIOM and in the kernel (`known_answers_inside`; the setting `opt/axiom/knowntest`). The workshop itself doesn't use the crate. It also
+`system/crypto/src/known.rs` and `known_secrets.rs` (sealing, signatures, passwords), because they also run inside AXIOM and in the kernel (`known_answers_inside`; the setting `opt/axiom/knowntest`). The workshop itself doesn't use the crate. It also
 compares the three lock files with `system/crypto/vendor`. Whether a library has a known flaw is asked by `cargo deny`, and whether `vendor/` is what the makers published by `cargo vendor` and `diff`, both on GitHub, because that takes the network; `deny.toml` has the command.
 
 `axiom_host::with_less` takes sources of random numbers away from a virtual computer, and `opt/axiom/moments` makes more moments count one bit, never fewer. `a_gigabyte_of_random_numbers` in

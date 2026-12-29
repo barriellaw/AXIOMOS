@@ -30,6 +30,7 @@ mod pci;
 mod ps2;
 mod random;
 mod save;
+mod settings;
 mod signal;
 mod snd;
 mod sys;
@@ -39,6 +40,9 @@ mod tty;
 mod virtio;
 mod sock;
 mod wait;
+#[path = "../../zone.rs"]
+#[allow(dead_code)]
+mod zone;
 use alloc::{format, rc::Rc, string::ToString, vec, vec::Vec};
 use arch::Global;
 use bootinfo::*;
@@ -109,7 +113,9 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     dev::network();
     dev::sound();
     desktop::letter();
+    settings::given(setting("opt/axiom/zone"));
     save::init();
+    settings::init();
     random::keep();
     fs::name_computer();
     let before = tty::last_start();

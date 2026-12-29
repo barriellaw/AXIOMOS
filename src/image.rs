@@ -194,6 +194,34 @@ fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
     }
     Some((interp, names, paths))
 }
+const ZONES: &str = "/usr/share/zoneinfo";
+/// Brings along this computer's files of time zones, those that are links as links. **Never which zone this computer is in:** disks get shared. `localtime` is that in some
+/// systems and `posixrules` can be, so they stay here, and so does whatever leads out of the folder. `posix` and `right` repeat the rest.
+pub fn add_zones(files: &mut Files) -> io::Result<()> {
+    fn walk(files: &mut Files, links: &mut String, at: &str) -> io::Result<()> {
+        let Ok(list) = fs::read_dir(at) else { return Ok(()) };
+        let mut list: Vec<_> = list.map(|e| Ok(e?.path())).collect::<io::Result<_>>()?;
+        list.sort();
+        for p in list {
+            let Some(name) = p.to_str().filter(|p| !p.contains(char::is_whitespace)) else { continue };
+            let last = name.rsplit('/').next().unwrap();
+            if matches!(last, "localtime" | "posixrules") || at == ZONES && matches!(last, "posix" | "right") { continue; }
+            if let Ok(to) = fs::read_link(&p) {
+                let inside = to.is_relative() && p.canonicalize().is_ok_and(|p| p.starts_with(ZONES) && p.is_file() && fs::read(p).is_ok_and(|b| b.starts_with(b"TZif")));
+                if inside && let Some(to) = p.canonicalize()?.to_str() { links.push_str(&format!("{name} {to}\n")); }
+            } else if p.is_dir() { walk(files, links, name)?; }
+            else {
+                let b = fs::read(&p)?;
+                if b.starts_with(b"TZif") || at == ZONES && matches!(last, "zone1970.tab" | "iso3166.tab") { files.entry(name.into()).or_insert(b); }
+            }
+        }
+        Ok(())
+    }
+    let mut links = String::new();
+    walk(files, &mut links, ZONES)?;
+    files.entry("/axiom/links".into()).or_default().extend(links.into_bytes());
+    Ok(())
+}
 /// Brings along the system libraries the programs on the disk need, copied from this computer.
 pub fn add_libraries(files: &mut Files) {
     const PLACES: [&str; 4] = ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64"];
@@ -259,6 +287,22 @@ const FONTS: &str = r#"<?xml version="1.0"?>
 mod tests {
     use super::*;
     /// Programs for windows need files that no list in them names.
+    #[test]
+    fn zones_come_along_but_not_this_computers() {
+        let mut f = Files::from([("/axiom/links".into(), b"/bin/sh /axiom/shell\n".to_vec()), ("/usr/share/zoneinfo/Etc/UTC".into(), b"mine".to_vec())]);
+        add_zones(&mut f).unwrap();
+        let links = String::from_utf8(f.remove("/axiom/links").unwrap()).unwrap();
+        if !f.contains_key("/usr/share/zoneinfo/Europe/Lisbon") { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "there are no time zones"); return println!("SKIPPED: there are no time zones"); }
+        assert_eq!(f["/usr/share/zoneinfo/Etc/UTC"], b"mine");
+        assert!(links.starts_with("/bin/sh /axiom/shell\n"));
+        let zones = |n: &str| f.contains_key(n) || links.lines().any(|l| l.split_once(' ').unwrap().0 == n);
+        for n in ["UTC", "Asia/Kolkata", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "zone1970.tab", "iso3166.tab"] { assert!(zones(&format!("{ZONES}/{n}")), "{n}"); }
+        for n in ["localtime", "posixrules", "posix/UTC", "right/UTC", "tzdata.zi", "leapseconds"] { assert!(!zones(&format!("{ZONES}/{n}")), "{n}"); }
+        assert!(f.keys().all(|k| k.starts_with(&format!("{ZONES}/"))) && !links.contains("localtime"));
+        // No link leads to nowhere, and none to another one.
+        for l in links.lines().skip(1) { let (_, to) = l.split_once(' ').unwrap(); assert!(f.contains_key(to), "{l}"); }
+        println!("{} zones, {} links", f.len(), links.lines().count() - 1);
+    }
     #[test]
     fn qt_and_letters_come_along() {
         let with = |p: &str| {

@@ -125,6 +125,7 @@ fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Pa
     if !axiom_host::has_sound() { eprintln!("This computer's QEMU has no sound card AXIOM can use, so AXIOM will be silent."); }
     else if let Some(way) = axiom_host::speaker() { c.args(axiom_host::sound(way)); }
     else { eprintln!("QEMU found no way to play sound on this computer, so AXIOM will be silent."); c.args(axiom_host::sound("none")); }
+    if let Some(z) = axiom_host::zone() { c.args(["-fw_cfg", &format!("name=opt/axiom/zone,string={z}")]); }
     let last = Path::new(axiom_host::ROOT).join("target/axiom-last.log");
     let to = match log {
         Some(to) => to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f))),

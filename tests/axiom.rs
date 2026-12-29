@@ -1472,6 +1472,50 @@ fn attack() {
     for at in [KERNEL, NOWHERE, (1 << 47) - 8, edge] { assert_eq!((why(call!(0xA00B, at, 16)), why(call!(0xA00C, at, 16, 0)), why(call!(0xA00C, 0, 0, at + 4))), (-14, -14, -14), "{at:x}"); }
     assert_eq!((why(call!(0xA00B, text.as_ptr(), 1u64 << 40)), why(call!(0xA00B, text.as_ptr(), (1 << 20) + 1)), why(call!(0xA00B, b"\xFFx".as_ptr(), 2))), (-22, -22, -22));
     assert_eq!((call!(0xA00C, back.as_mut_ptr(), 1u64 << 40, &raw mut count), count as i64, &back), (16, first, text));
+    // Settings. Names of zones that lead elsewhere, files that aren't zones, and one that claims a billion changes.
+    let (zones, file, local) = (Path::new("/usr/share/zoneinfo"), Path::new("/etc/axiom/settings"), Path::new("/etc/localtime"));
+    assert_eq!([1, 2, u64::MAX].map(|a| why(call!(0xA00E, a))), [-22; 3]);
+    let applies = || why(call!(0xA00E, 0));
+    let choose = |t: &str| { fs::write(file, t).unwrap(); applies() };
+    let zone = || (fs::read_link(local).unwrap(), fs::read_to_string("/etc/timezone").unwrap());
+    let is = |z: &str| (zones.join(z), format!("{z}\n"));
+    assert_eq!((choose("zone Asia/Tokyo"), zone()), (0, is("Asia/Tokyo")));
+    let real = fs::read(zones.join("Asia/Kolkata")).unwrap();
+    fs::write("/tmp/zone", &real).unwrap();
+    std::os::unix::fs::symlink("/tmp/zone", zones.join("Out")).unwrap();
+    std::os::unix::fs::symlink("Round", zones.join("Round")).unwrap();
+    let huge = [&real[..], &vec![0; 10 << 20]].concat();
+    fs::write(zones.join("Huge"), &huge).unwrap();
+    fs::write(zones.join("Text"), "zone").unwrap();
+    assert_eq!(call!(133, c"/usr/share/zoneinfo/Pipe".as_ptr(), 0o10644, 0), 0);
+    for z in ["../../axiom/kernel.elf", "/etc/passwd", "", "Asia", "iso3166.tab", "Nowhere", "Out", "Round", "Huge", "Pipe", "Text"] { assert_eq!((choose(&format!("zone {z}")), zone()), (0, is("Asia/Tokyo")), "{z}"); }
+    fs::write(zones.join("Claims"), [&b"TZif2"[..], &[0; 15], &[0x3F; 24], &[0; 100]].concat()).unwrap();
+    assert_eq!((choose("zone Claims"), zone()), (0, is("Claims")));
+    assert_eq!((choose("zone Asia/Tokyo"), zone()), (0, is("Asia/Tokyo")));
+    // The settings file is too large, a pipe, a folder, and a link to itself.
+    assert_eq!((choose(&format!("zone Asia/Kolkata\n{}", " ".repeat(10 << 20))), zone()), (0, is("Asia/Tokyo")));
+    fs::remove_file(file).unwrap();
+    assert_eq!((call!(133, c"/etc/axiom/settings".as_ptr(), 0o10644, 0), applies(), zone()), (0, 0, is("Asia/Tokyo")));
+    fs::remove_file(file).unwrap();
+    fs::create_dir(file).unwrap();
+    assert_eq!((applies(), zone()), (0, is("Asia/Tokyo")));
+    fs::remove_dir(file).unwrap();
+    std::os::unix::fs::symlink("settings", file).unwrap();
+    assert_eq!((applies(), zone()), (0, is("Asia/Tokyo")));
+    fs::remove_file(file).unwrap();
+    // The link: a folder with a file in it and a pipe aren't replaced, an ordinary file is. Without a choice a large one isn't used.
+    fs::remove_file(local).unwrap();
+    fs::create_dir(local).unwrap();
+    fs::write(local.join("mine"), "mine").unwrap();
+    assert_eq!((choose("zone Asia/Kolkata"), fs::read_to_string(local.join("mine")).unwrap()), (0, "mine".into()));
+    fs::remove_dir_all(local).unwrap();
+    assert_eq!((call!(133, c"/etc/localtime".as_ptr(), 0o10644, 0), applies(), fs::read_link(local).is_err()), (0, 0, true));
+    fs::remove_file(local).unwrap();
+    fs::remove_file(file).unwrap();
+    fs::write(local, &huge).unwrap();
+    assert_eq!((applies(), fs::metadata(local).unwrap().len()), (0, huge.len() as u64));
+    assert_eq!((choose("zone Asia/Kolkata"), zone()), (0, is("Asia/Kolkata")));
+    for f in ["Out", "Round", "Huge", "Pipe", "Claims", "Text"] { fs::remove_file(zones.join(f)).unwrap(); }
     // A box for a file: every address in turn is the kernel's or nobody's, and all others are good. With good ones there is nobody here to ask.
     let mut answer = vec![0u8; 4096];
     let ask = [c"title".as_ptr() as u64, c"/home".as_ptr() as u64, c"name".as_ptr() as u64, c"txt".as_ptr() as u64, 1, 0];
@@ -1713,6 +1757,16 @@ fn attack_memory() {
         (at, near)
     };
     let empty = |(at, near): (u64, u64)| assert_eq!((ask!(11, at, total), ask!(11, near, 16 << 20)), (0, 0));
+
+    // Settings that there is no memory to read: nothing changes, and afterwards they are read.
+    fs::write("/etc/axiom/settings", format!("zone Asia/Tokyo\n#{}", "x".repeat(60 << 10))).unwrap();
+    let led = || fs::read_link("/etc/localtime").unwrap();
+    let was = led();
+    let full = fill();
+    assert_eq!((ask!(0xA00E, 0), led()), (-12, was));
+    empty(full);
+    assert_eq!((ask!(0xA00E, 0), led()), (0, "/usr/share/zoneinfo/Asia/Tokyo".into()));
+    fs::remove_file("/etc/axiom/settings").unwrap();
 
     // More than there is, in one piece, through every call that gives memory.
     let big = total + (1 << 30);
@@ -2111,6 +2165,7 @@ fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more:
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
+    axiom_host::image::add_zones(&mut files).unwrap();
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
     let c = axiom_host::computer_with(&disk, data).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
@@ -3163,7 +3218,11 @@ fn with_files(name: &str, script: &str, files: &[(&str, &[u8])], data: Option<&P
     t
 }
 /// What a script printed between two of its lines.
-fn part<'a>(t: &'a str, from: &str, to: &str) -> &'a str { t.split_once(&format!("\n{from}\n")).unwrap_or_else(|| panic!("no {from} in\n{t}")).1.split_once(&format!("{to}\n")).unwrap_or_else(|| panic!("no {to} in\n{t}")).0 }
+/// What lies between two whole lines. Many a file's name ends in "B".
+fn part<'a>(t: &'a str, from: &str, to: &str) -> &'a str {
+    let t = &t[t.find(&format!("\n{from}\n")).unwrap_or_else(|| panic!("no {from} in\n{t}")) + 1 + from.len()..];
+    &t[1..][..t.find(&format!("\n{to}\n")).unwrap_or_else(|| panic!("no {to} in\n{t}"))]
+}
 #[test]
 fn packages_are_opened_and_taken_out() {
     if !ready() || !tools() { return; }
@@ -3699,6 +3758,57 @@ fn shows(d: &mut Desk, what: &str, words: &[&str], f: &draw::Face) {
         if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("{what} doesn't show {gone:?}\n{}", d.log()); }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+/// This computer's zone, as a window is told it, and another time.
+fn place<'a>(zone: &'a str, clock: &'a str) -> [String; 4] { ["-fw_cfg".into(), format!("name=opt/axiom/zone,string={zone}"), "-rtc".into(), format!("base={clock}")] }
+#[test]
+fn the_clock_shows_local_time() {
+    if !ready() || !tools() { return; }
+    let desk = |name: &str, zone: &str, clock: &str, files: &[(&str, &[u8])]| { let p = place(zone, clock); let mut d = desk_starting(name, None, files, &p.each_ref().map(|s| s.as_str())[if zone.is_empty() { 2.. } else { 0.. }]); d.appears(1); d };
+    // Nobody said where this is, and a name that is none.
+    for (i, zone) in ["", "../UTC", "Nowhere/Here"].iter().enumerate() { shows(&mut desk(&format!("clock-none-{i}"), zone, "2026-12-28T17:05:05", &[]), "The clock", &["17:05 UTC"], &draw::UI); }
+    shows(&mut desk("clock-half", "America/New_York", "2026-12-28T17:05:05", &[("/etc/axiom/settings", b"clock 12\n")]), "The clock", &["12:05 PM"], &draw::UI);
+    // The settings file counts more than what the window was told. Then clocks go forward.
+    let mut d = desk("clock-spring", "Asia/Tokyo", "2026-03-29T00:59:30", &[("/etc/axiom/settings", b"zone Europe/Lisbon\n")]);
+    shows(&mut d, "The clock", &["00:59"], &draw::UI);
+    assert!(shown(&d.r.picture(), "UTC", &draw::UI).is_none());
+    while shown(&d.r.picture(), "02:00", &draw::UI).is_none() { d.r.wait("the clock to go forward"); }
+}
+#[test]
+fn linux_programs_see_local_time() {
+    if !ready() || !tools() { return; }
+    let p = place("Europe/Lisbon", "2026-03-29T00:59:35");
+    let (t, _) = attempt_with(axiom_host::Net::Closed, "local", "busybox date '+first %H:%M %z'\nbusybox date -d @1783209600 '+july %H:%M %Z'\nbusybox sleep 27\nbusybox date '+then %H:%M %z'\nbusybox env TZ=Asia/Tokyo busybox date '+there %H:%M'\n", &[], None, limit(), &p.each_ref().map(|s| s.as_str()));
+    // TZ with a name is looked up in the folder of zones too.
+    has(&t, &["first 00:59 +0000", "july 01:00 WEST", "then 02:00 +0100", "there 10:00"]);
+}
+/// A zone that somebody chose is there after a restart, and a start that chose nothing writes nothing.
+#[test]
+fn a_chosen_zone_stays() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("zone", 1024);
+    const LOOK: &str = "busybox date '+now %H:%M %z'\nbusybox readlink /etc/localtime\ncat /etc/timezone\n";
+    let start = |n: usize, zone: &str, script: &str| {
+        let p = place(zone, "2026-12-28T12:00:48");
+        attempt_with(axiom_host::Net::Closed, &format!("zone-{n}"), &format!("{LOOK}{script}"), &[], Some(&data), limit(), &p.each_ref().map(|s| s.as_str())).0
+    };
+    let is = |t: &str, clock: &str, zone: &str| has(t, &[&format!("now {clock}\n/usr/share/zoneinfo/{zone}\n{zone}\n")]);
+    // A name that is none isn't given to programs either.
+    is(&start(0, "Nowhere/Here", ""), "12:00 +0000", "UTC");
+    // This computer has moved, and nothing was chosen, so nothing about it may have been saved. The file is changed as Notes would, and nobody tells the kernel.
+    let t = start(1, "America/New_York", &format!("echo 'zone Asia/Kolkata' > /etc/axiom/settings\nbusybox sleep 13\n{LOOK}echo 'zone Nowhere/Secret' > /etc/axiom/settings\necho 'zone Asia/Kolkata' >> /etc/axiom/settings\n"));
+    is(&t, "07:00 -0500", "America/New_York");
+    is(&t, "17:31 +0530", "Asia/Kolkata");
+    is(&start(2, "America/New_York", ""), "17:30 +0530", "Asia/Kolkata");
+    // The way of other Linux systems, without the file, and the same with a value that isn't valid.
+    let t = start(3, "America/New_York", "rm /etc/axiom/settings\nbusybox ln -sf ../usr/share/zoneinfo/Atlantic/Cape_Verde /etc/localtime\n");
+    is(&t, "17:30 +0530", "Asia/Kolkata");
+    let t = start(4, "America/New_York", "echo 'zone Nowhere/Secret' > /etc/axiom/settings\n");
+    has(&t, &["now 11:00 -0100\n../usr/share/zoneinfo/Atlantic/Cape_Verde\nAtlantic/Cape_Verde\n"]);
+    let t = start(5, "America/New_York", "");
+    has(&t, &["now 11:00 -0100\n", "[axiom] settings: the zone isn't valid"]);
+    assert!(!t.contains("Secret"), "what a person wrote is in the log");
+    let _ = fs::remove_file(data);
 }
 #[test]
 fn letters_of_other_alphabets_are_shown() {

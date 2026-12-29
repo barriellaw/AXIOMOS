@@ -25,6 +25,8 @@ pub const SCREEN: u64 = 0xA008;
 pub const CLIP_SET: u64 = 0xA00B;
 pub const CLIP_GET: u64 = 0xA00C;
 pub const PICK_FILE: u64 = 0xA00D;
+/// 0: read the settings again, now.
+pub const SETTINGS: u64 = 0xA00E;
 /// Gives a file that can be read exactly when `WIN_EVENT` has something, to be waited for together with others.
 pub const WIN_WAIT: u64 = 0xA00F;
 

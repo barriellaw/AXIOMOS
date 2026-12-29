@@ -1115,8 +1115,7 @@ impl Desk {
             if on { g.round(x + 10, y + 36, tw - 26, 3, 1, TEAL, 255); }
             g.text_clip(&UI, x + 10, y + 13, tw - 26, &self.wins[*i].title, if self.wins[*i].hidden { MUTED } else { TEXT });
         }
-        let s = fs::unix_ns() / 1_000_000_000;
-        let clock = format!("{:02}:{:02} UTC", s / 3600 % 24, s / 60 % 60);
+        let clock = crate::settings::clock();
         g.text(&UI, self.w - 16 - UI.width(&clock), y + 13, &clock, TEXT);
         if crate::safe() { g.text(&UI, self.w - 40 - UI.width(&clock) - UI.width(SAFELY), y + 13, SAFELY, TEXT); }
         if self.menu.is_some() {
@@ -1146,6 +1145,8 @@ impl Desk {
 }
 
 /// One round of desktop work: input, housekeeping, and a new picture when something changed.
+/// Something that the bar shows has changed.
+pub fn redraw() { desk().dirty = true; }
 pub fn tick() {
     let d = desk();
     // While AXIOM turns off only the pointer moves and what is held down can be let go.
@@ -1161,7 +1162,10 @@ pub fn tick() {
     if let Some(restart) = d.stopping.take() { crate::leave(restart, true); }
     let now = arch::now_ns();
     if now < d.frame { return; }
-    if fs::unix_ns() / 60_000_000_000 != d.minute { d.minute = fs::unix_ns() / 60_000_000_000; d.dirty = true; }
+    let minute = fs::unix_ns() / 60_000_000_000;
+    if minute != d.minute { crate::settings::minute(); }
+    let d = desk();
+    if minute != d.minute { (d.minute, d.dirty) = (minute, true); }
     if now >= d.pull { d.pull = now + 50_000_000; d.pull(true); }
     let (mut again, mut full, mut late) = (false, false, None);
     for w in d.wins.iter_mut() {

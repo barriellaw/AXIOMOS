@@ -20,8 +20,8 @@ fn a_disc_starts_describes_itself_and_files_are_kept() {
     let (iso, data) = (temp("disc.iso"), temp("disc-data.img"));
     axiom_host::make_iso(&iso, &[], "This is the disc of the test.\n").unwrap();
     axiom_host::new_save(&data, 16 << 20).unwrap();
-    let t = from_disc(&iso, "cat /axiom/build.txt\n/programs/hello-linux\necho kept by the disc > /note\n", &data);
-    has(&t, &["This is the disc of the test.", "Hello from a Linux program!", "script finished with 0"]);
+    let t = from_disc(&iso, "cat /axiom/build.txt\ncat /etc/timezone\n/programs/hello-linux\necho kept by the disc > /note\n", &data);
+    has(&t, &["This is the disc of the test.\nUTC\n", "Hello from a Linux program!", "script finished with 0"]);
     let t = from_disc(&iso, "cat /note\n", &data);
     has(&t, &["kept by the disc", "script finished with 0"]);
     for f in [iso, data] { fs::remove_file(f).unwrap(); }

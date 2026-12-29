@@ -5,6 +5,8 @@ pub mod iso;
 /// How a save disk is laid out: the kernel's own file.
 #[path = "../system/kernel/src/save/format.rs"]
 pub mod save;
+#[path = "../system/kernel/src/settings/text.rs"]
+pub mod settings;
 pub mod symbol;
 use std::{io, path::{Path, PathBuf}, process::Command};
 
@@ -61,8 +63,15 @@ fn gather(extra: &[(&str, &Path)]) -> io::Result<image::Files> {
         if from.is_dir() { image::add_folder(&mut files, from, at)?; }
         else { files.insert(at.to_string(), std::fs::read(from).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))?); }
     }
+    image::add_zones(&mut files)?;
     image::add_libraries(&mut files);
     Ok(files)
+}
+
+/// The time zone this computer's clock follows. Only a window is told, never a disk.
+pub fn zone() -> Option<String> {
+    let linked = std::fs::read_link("/etc/localtime").ok().and_then(|p| Some(p.to_str()?.rsplit_once("zoneinfo/")?.1.to_string()));
+    linked.or_else(|| std::fs::read_to_string("/etc/timezone").ok().map(|t| t.trim().to_string())).filter(|z| settings::named(z))
 }
 
 fn firmware() -> io::Result<PathBuf> {

@@ -167,7 +167,8 @@ pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, endin
     if path != "/" { while !folder(&path) { path = fs::split(&path).0.into(); } if path == "/" { path = "/home".into(); } }
     let there = fs::lookup(&path).map_or(0, |n| n.list().len());
     if mem::tight((w * h * 4) as usize + there * 256) { return Err(12); }
-    let name = fs::split(name).1;
+    // No longer than one may be: it is drawn at every key.
+    let name = &fs::split(name).1.chars().take(crate::name::LONGEST).collect::<String>()[..];
     let items = list(&path, true);
     let sel = if save { 0 } else { items.iter().position(|i| i.name == name).unwrap_or(0) };
     let who = brief(&p.name());
@@ -374,10 +375,11 @@ impl Win {
                         g.text(&UI, 16, h - 111, "Name", MUTED);
                         g.round(72, h - 116, w - 92, 30, 6, RAISED, 255);
                         // The end of a long name is where the next letter goes.
-                        let mut name = crate::name::shown(&p.name);
-                        while UI.width(&name) > w - 116 { name.remove(0); }
-                        g.text(&UI, 82, h - 111, &name, TEXT);
-                        if !p.list { g.fill(83 + UI.width(&name), h - 110, 2, 18, ACCENT); }
+                        let (name, mut left) = (crate::name::shown(&p.name), w - 116);
+                        let from = name.char_indices().rev().take_while(|(_, c)| { left -= UI.advance(*c); left >= 0 }).last().map_or(name.len(), |(i, _)| i);
+                        let name = &name[from..];
+                        g.text(&UI, 82, h - 111, name, TEXT);
+                        if !p.list { g.fill(83 + UI.width(name), h - 110, 2, 18, ACCENT); }
                     }
                     g.text_clip(&UI, 16, h - 76, w - 32, &p.why, RED);
                     let labels = choices(p);
@@ -1028,7 +1030,7 @@ impl Desk {
                 if k.ch == 27 { return self.close(id); }
                 let to = step(*sel, items.len().saturating_sub(1), 10, 10);
                 if to != *sel { *sel = to; p.mean(&items[to]); }
-                match k.ch { 0x7F => { p.name.pop(); } c @ 32..=126 if !k.alt => p.name.push(c as char), _ => return }
+                match k.ch { 0x7F => { p.name.pop(); } c @ 32..=126 if !k.alt => if p.name.len() < 2 * crate::name::LONGEST { p.name.push(c as char) }, _ => return }
                 p.list = false;
                 p.why.clear();
             }
@@ -1165,7 +1167,7 @@ pub fn tick() {
         match &mut w.body {
             Body::Term { tty, proc, ended, paste, .. } => {
                 // What was typed before it can start another program, which may not know of marks. Then it is looked at again.
-                match paste { Some(p) if p.marked && p.at == 0 && tty.pending() > 0 => {} Some(p) if p.marked && p.at == 0 && !tty.marked() => { *paste = None; late = Some(w.id); } _ => full |= !feed(tty, paste) }
+                match paste { Some(p) if p.marked && p.at == 0 && tty.pending() > 0 => {} Some(p) if p.marked && p.at == 0 && !tty.marked() => { late = paste.take().map(|p| (w.id, p)); } _ => full |= !feed(tty, paste) }
                 if let Some(p) = proc && p.exited.get().is_some() {
                     *paste = None;
                     if p.exe.borrow().as_str() == "/axiom/shell" && p.exited.get() == Some(0) { *ended = true; again = true; }
@@ -1180,7 +1182,12 @@ pub fn tick() {
         }
         if w.stale && !w.hidden { d.dirty = true; }
     }
-    if let Some(id) = late { d.paste(id, None); }
+    if let Some((id, p)) = late {
+        d.paste(id, None);
+        // What was typed after it isn't lost with it.
+        let typed = &p.text[p.end..];
+        if let Some(w) = d.wins.iter_mut().find(|w| w.id == id) && let Body::Term { tty, paste, .. } = &mut w.body { match paste { Some(p) => p.text.extend_from_slice(typed), None => tty.input(typed) } }
+    }
     if full { log_passing!("[axiom] the rest of a paste was left out"); message("Not all of it was pasted", "The program takes no longer line than this. The rest of what you pasted was left out."); }
     if again { let gone: Vec<u64> = d.wins.iter().filter(|w| matches!(&w.body, Body::Term { proc: None, ended: true, .. }) && w.title == "Terminal").map(|w| w.id).collect(); for id in gone { d.close(id); } }
     // A program that doesn't even read that it should close is stuck. One that reads it later isn't, and then the question goes.

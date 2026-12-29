@@ -1450,15 +1450,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             mem::user_mut(a[2], desktop::LONGEST)?;
             let id = desktop::pick(a[0] == 1, flags == 1, &title, &start, &name, &ending)?;
             let got = loop {
-                if let Some(got) = desktop::picked(id) { break Ok(got); }
+                if let Some(got) = desktop::picked(id) { break mem::room(a[2], desktop::LONGEST as u64).map(|_| got); }
                 if let Err(e) = task::block() { break Err(e); }
             };
             // However it ended: the box, a question about it and the answer are gone before this returns.
             desktop::unpick(id);
             let Some(got) = got? else { return Ok(0) };
             let got = name::raw(&got);
-            // They had chosen, and only without memory is that lost: there was enough for the longest when the box came.
-            mem::room(a[2], got.len() as u64)?;
             mem::user_mut(a[2], got.len())?.copy_from_slice(&got);
             got.len() as u64
         }

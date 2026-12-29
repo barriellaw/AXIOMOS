@@ -2411,6 +2411,7 @@ fn a_shaky_hand_saves_what_is_there() {
     d.r.drag((x, y), (x + 3, y + 1), Duration::from_millis(100));
     std::thread::sleep(Duration::from_millis(300));
     d.keys("x ctrl+s");
+    std::thread::sleep(Duration::from_millis(300));
     d.menu(0);
     d.off("turning off after saving");
     has(&inside_with("shaky2", "cat /home/notes.txt\n", &[], Some(&data)), &["aaaa\nbbbb\nx\ndddd\n"]);
@@ -2568,9 +2569,10 @@ fn a_program_asks_for_a_file() {
 #[test]
 fn a_box_for_a_file_means_what_it_shows() {
     if !ready() || !tools() { return; }
+    on_time(|| {
     let data = save_disk("means", 1024);
     let pick = |what: &str| format!("/t/waits pick {what} >> /home/out\n");
-    let go = [PLACES.to_string(), pick("1 /home/d new 'x/../../fresh' 0 -"), "/t/swap &\n".into(), pick("1 /home/d letter.txt '' 0 -"), pick("0 /gone/more '' '' 0 -"), pick("0 /home/d '' '' 0 signals"), pick("0 /home/d '' '' 0 leave")].concat();
+    let go = [PLACES.to_string(), pick("1 /home/d new 'x/../../fresh' 0 -"), "/t/swap &\n".into(), pick("1 /home/d letter.txt '' 0 -"), pick("0 /gone/more '' '' 0 -"), pick(&format!("1 /home/d {} txt 0 -", "n".repeat(3000))), pick("0 /home/d '' '' 0 signals"), pick("0 /home/d '' '' 0 leave")].concat();
     let mut d = desk_with("means", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes()), ("/t/swap", b"#!/axiom/shell\nsleep 3\nmv /home/d/notes.txt /home/d/letter.txt\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     // An ending that leads to another folder counts for nothing.
@@ -2588,16 +2590,21 @@ fn a_box_for_a_file_means_what_it_shows() {
     box_opens(&mut d, 3);
     shows(&mut d, "The box", &["/home"], &draw::BOLD);
     d.keys("esc");
+    box_opens(&mut d, 4);
+    d.keys("ret");
+    shows(&mut d, "The box", &["This name is too long."], &draw::UI);
+    d.keys("esc");
     // Two signals, and then a program that ends while one of its threads waits. Nothing is left of the boxes.
-    d.said(" asks for a ", 6);
+    d.said(" asks for a ", 7);
     std::thread::sleep(Duration::from_millis(2500));
     d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
     std::thread::sleep(Duration::from_millis(300));
     d.menu(0);
     d.off("turning off after a box");
     let t = inside_with("means2", "cat /home/out\n", &[], Some(&data));
-    has(&t, &["picked /home/d/new\npicked /home/d/letter.txt\npicked nothing: 0\npicked nothing: -4\npicked nothing: -4\nok\n"]);
+    has(&t, &["picked /home/d/new\npicked /home/d/letter.txt\npicked nothing: 0\npicked nothing: 0\npicked nothing: -4\npicked nothing: -4\nok\n"]);
     let _ = fs::remove_file(data);
+    });
 }
 /// Nobody who sits there could know what a service wants, whoever started the program that asks.
 #[test]
@@ -2659,8 +2666,11 @@ fn a_windows_program_opens_and_saves() {
     // The second line of its text begins 16 dots from the window's left and 33 below its top; the title is 17 above that.
     let (x, y) = shown(&d.r.picture(), "and a line", &draw::UI).map(|(x, y)| ((x - width("and a line", &draw::UI) - 16) as u32, y as u32 - 33 - 17)).unwrap();
     d.r.drag((x + 100, y), (x - 100, 17), Duration::from_millis(50));
-    d.keys("ctrl+s");
+    // Control is still down when the box comes in front. The program has to hear that it was let go.
+    d.press("ctrl", true);
+    d.keys("s");
     box_opens(&mut d, 1);
+    d.press("ctrl", false);
     shows(&mut d, "The box", &["pad.exe asks for a place to save."], &draw::UI);
     keep_picture(&mut d, "box-save");
     // The program waits for its box. Closing it means the box, too: nothing is lost, and nobody says that it isn't answering.
@@ -2672,7 +2682,9 @@ fn a_windows_program_opens_and_saves() {
     std::thread::sleep(Duration::from_millis(6000));
     d.keys("ret");
     d.said("question: letter.txt is already here. Saving will replace it.", 1);
-    d.keys("left ret ctrl+o");
+    d.keys("left ret");
+    std::thread::sleep(Duration::from_millis(300));
+    d.keys("a q ctrl+o");
     // Its name isn't text, so a Windows program can't have it. A message says so, with the box behind it once more.
     box_opens(&mut d, 2);
     d.keys("p ret");
@@ -2693,7 +2705,7 @@ fn a_windows_program_opens_and_saves() {
     let said = d.off("turning off after a Windows program's box");
     assert!(!said.contains("isn't answering"), "{said}");
     let t = inside_with("wbox2", "cat /home/w\n", &[], Some(&data));
-    has(&t, &["save: C:\\home\\d\\letter.txt letter.txt at 10 17, 0\nopen: C:\\home\\d\\notes.txt notes.txt at 10 16, 0\nin bytes: C:\\home\\d\\sub\\new.c new.c at 14 18, 0\ntoo long: 0 error 3003 needs 21\ntoo long: 0 error 3003 needs 21\npattern: C:\\home\\d\\a.txt a.txt at 10 12, 0\nthe box: "]);
+    has(&t, &["save: C:\\home\\d\\letter.txt letter.txt at 10 17, 0\nopen: C:\\home\\d\\notes.txt notes.txt at 10 16, 0\nin bytes: C:\\home\\d\\sub\\new.c new.c at 14 18, 0\ntoo long: 0 error 3003 needs 21\ntoo long: 0 error 3003 needs 21\npattern: C:\\home\\d\\a.txt a.txt at 10 12, 0\nthe box: aqsome words"]);
     let _ = fs::remove_file(data);
 }
 #[test]

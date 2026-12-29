@@ -27,7 +27,7 @@ impl Font {
         let g = kept[i].insert(Box::new(g));
         f(g.advance, g.w, &g.dots)
     }
-    fn advance(&self, c: char) -> i32 { self.with(c, |a, _, _| a) }
+    pub fn advance(&self, c: char) -> i32 { self.with(c, |a, _, _| a) }
     pub fn width(&self, s: &str) -> i32 { s.chars().map(|c| self.advance(c)).sum() }
 }
 

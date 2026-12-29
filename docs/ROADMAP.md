@@ -46,7 +46,6 @@ from one.
 | Notes has no undo; Files can't rename, copy or delete | `desktop.rs`. Spec 28, stages 2 to 4 |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
 | AXIOM's shell has no loops, conditions, `name=value` or `$( )` | `split` and `builtin` in `shell.rs` |
-| `fork` copies all memory; running out of memory is blamed on the program | `Space::fork`, `Space::fault`, `task::fault` |
 | Started from a CD, the whole disc is read into memory | `files_for_later` in the loader: the kernel has no driver for CDs |
 | Files can only open things; program windows can't be resized; the menu leaves programs out | `Desk::key`, `Desk::click`, `Desk::menu_items` |
 | Windows programs get one text size | `CreateFontW` and `LINE` in `winrun/gui.rs` |
@@ -161,7 +160,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | **Built 2026-12-26** |
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none | medium | **Built 2026-12-28** |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
-| 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
+| 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | **Built 2026-12-29** |
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | **Built 2026-12-27** |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
@@ -262,8 +261,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 26, which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stages 1 and 2 of 64, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: 10 (sound), which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+of 37, stages 1 and 2 of 64, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -299,7 +298,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 25 | Stages 1 to 4 | none |  |
-| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4. Nor with 75, stage 6 |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 30 | Stages 3 and 4 | `gui.rs` | Sizes for Windows programs, then font files |
@@ -314,7 +312,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
-| 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
+| 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6: read 26 first |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 | 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
@@ -403,7 +401,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 
    And so are the bits of a page entry the processor leaves to the kernel: 9 "there is a page here"
    (built), 10 "never free this page here"
-   (built), 11 "copy before writing" (26).
+   (built), 11 "copy before writing" (26, built).
 7. **Third-party programs used by tests are never committed.** A test looks for them on this
    computer, prints `SKIPPED: <name>` when one is missing, and the spec says where to get it.
 8. **What the loader tells the kernel** grows only at the end of `BootInfo`, in this order:

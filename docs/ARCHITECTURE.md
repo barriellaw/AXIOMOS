@@ -80,11 +80,17 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - Shared memory: the pages belong to the file (`Data::Shared` in `fs.rs`), and a region points at it
   (`Back::Shared`). Bit 10 of a page entry, `NOT_OURS`, marks them, so that no program frees them. `fork`
   leaves them out, and the child brings them in itself. They go when nobody has the file any more.
+- Everything else is shared until somebody writes. `fork` gives both the same pages, and a page of a start-up file that is only read is the kernel's own (`Node::frame`): from
+  `lazy.rs`, or from the loader when it read all files, and those have bit 10 too. Bit 11, `COPY`, marks such a page. It can never be written, whatever its region allows;
+  `Space::fault` makes the copy, or gives the page itself to the last one who has it.
+- `mem::USERS` counts who has each page beyond the first, one number for each place in a page table. `lazy.rs` is one of them (`KEPT`). `free_frame` takes one away and frees the page
+  after the last; giving back a free page stops the kernel. What programs have of the kernel's pieces of files isn't free memory (`shown`).
 - A file becomes shared when a program maps it that way. Only memory files and files in places that
   aren't kept can be shared for writing: `save` can't see a change made through memory.
 - A futex in shared memory is known by its place in the computer's memory, any other by its address.
 - The kernel keeps the last 16 MB of free memory for itself (`alloc_user`). It can't recover from
-  running out, so whatever it keeps for a program asks `mem::tight` first.
+  running out, so whatever it keeps for a program asks `mem::tight` first. Only the watcher over services may use some of it (`needed`).
+- A program for which there is no memory (`Fault::NoMemory`) is closed with signal 9 and a message that says so. In a system call it is error 12.
 - `mem::init` cuts the 2 MB pieces of `PHYS` that hold the kernel's code and constants into pages and takes the right to write from them. `mem::entry` knows
   no large pieces: for an address in `PHYS` there are `piece` and `page_of`.
 - The kernel's heap hands out slots of 16 to 2,048 bytes and, above that, whole pages with an unmapped one behind them. The first two words of a free slot are the next

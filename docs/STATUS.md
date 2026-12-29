@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 416 passed, 13 ignored (ten run inside AXIOM: `attack`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 421 passed, 15 ignored (twelve run inside AXIOM: `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all of them at `3b1dee0` on 2026-12-29. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -308,6 +308,11 @@ packages, Windows scripts.
 - Timers and who sent a signal (spec 24, stage 4), 2026-12-28. The sample `rings` prints the same here and inside AXIOM: 222 to 226, 127 to 129, 297, what a handler and a signal file are told for 62, 200, 234,
   a timer, an alarm, a key, a child and fourteen kinds of fault, and a timer of the C library's that calls a function. coreutils `timeout` uses a timer now. 500 programs with 32 timers each, all ringing at every
   turn, cost another program nothing that could be measured (200 short sleeps: 367 ms, and 329 without the timers).
+- Memory shared until it is written (spec 26), 2026-12-29. The sample `pages` prints the same here and inside AXIOM: three generations that write, rights that change after the start, what the system writes, threads
+  that wait meanwhile, and pages of the program's own file. A program with 128 MB started another with 0.4 MB more, one with 88% of all memory could start another, the second to tenth waiting `bash` took
+  0.4 MB each, and 750 starts lost nothing. A program that takes all memory is told so and closed, and Go (`gh`) and Node 22.23.0 still start. Services outlast a program that takes all memory again and again,
+  and when there is too little to start one the kernel says so and goes on. A review found that this stopped the kernel; any program could cause it.
+  By hand with 3 and 5 GB of memory.
 - A kernel that limits its own mistakes (spec 64, stages 1 and 2), 2026-12-29. Asked to by a setting, the kernel wrote to its own code, its constants and its table of functions through `PHYS`: refused each
   time (trap 14, error 3). It damaged free pieces of its heap in six ways and gave back a piece of 16, of 64 and of 8,192 bytes twice: stopped each time with the message that says so. `sgdt`, `sidt`, `sldt` and
   `str` end a program where the processor has UMIP. It starts without it too (QEMU's `qemu64,+smep`). Counted in instructions, no kind of call became more than 1.4% dearer.
@@ -329,7 +334,7 @@ packages, Windows scripts.
 - `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.
-- A program that stores up whatever it reads can use all the memory, and is then closed as if it had touched memory that isn't its own. `script` does so with input that never ends, here and on Linux.
+- A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
   from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
@@ -429,8 +434,13 @@ packages, Windows scripts.
   explain it. That isn't proven. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
-- `fork` copies every page: 20 ms and 128 MB for a program holding 128 MB. A program that uses up all
-  memory is closed with a message that blames it for something else. Spec 26.
+- **When memory runs out, the program that asks next is closed,** and that may be one that did nothing wrong: one that only writes to memory it has had all along, because `fork` promised it twice, or the
+  server for Linux programs' windows. Closing the largest instead is spec 48. The watcher over services is spared.
+- After memory was short, a program's files can be in memory twice: once with those that had them, once for the next. A `fork` after which both write everything takes about twice as long as before spec 26.
+- With little memory left everything is slower: work that takes 4.7 s took 9.8 with 45 MB free and 17.9 with 30. Why isn't known; the likely reason is that files are read again and again.
+- While there is no room for the watcher over services, it is tried every 5 seconds, and its services don't run.
+- All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
+- `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
   (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14. Windows programs get one size of text. Spec 30,
   stages 3 and 4, and spec 59.
@@ -478,9 +488,9 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers) and 27 (the start-up disk read as needed) are built, and
+(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 85 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 84 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

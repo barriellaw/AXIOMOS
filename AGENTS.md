@@ -38,7 +38,7 @@ Deeper reference, read when the task needs it:
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -174,8 +174,15 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `mem::entry` is never asked about an address in the window at `PHYS`: the loader mapped it in pieces of 2 MB, and `entry` would take what lies there for a table. `piece` and `page_of` know them.
 - A new way through the kernel's heap checks a slot before it takes it and wipes both words, or a slot whose owner never wrote comes back as "freed twice". It needs a case in `mem::hurt`
   and in `the_kernel_limits_itself`. The heap's two numbers and what a slot holds are never logged.
-- A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
+- A page entry with `mem::NOT_OURS` belongs to a shared file, or to a start-up file that the loader read. Give pages back with `let_go`, never with
   `free_frame` directly.
+- A page that others may see has `mem::COPY` and never the right to write, whatever its region allows: `mprotect` can change that later. Whoever puts a page into a second place asks `share_frame`
+  first, and copies when that says no. `Space::fault` answers `Ready` for a write only when the page can be written: the kernel obeys such pages, and would stop.
+- `Node::frame` gives a page that is good until the next request for memory. Find its place in the page table first, then ask for it, then count it.
+- A `fork` by another thread makes a program's pages read-only while a call waits. A buffer that is written after a wait is checked again with `still(.., true)`, not `false`.
+- A call that uses something up, such as a child that ended or a waiting signal, asks `mem::room` for its answer's place first, after its last wait. So does one that sets something and gives back what was there before.
+- After `exec::exec` said yes, the program may already have been ended for lack of memory. Whoever isn't a program itself (`spawn`) looks at `killed`: a new task has nowhere to go on from then.
+- The watcher over services may use the kernel's reserve (`needed`). Whatever it keeps because of a file or a client needs a limit.
 - The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program. Bytes go into a pipe only with `Pipe::put`, after `Pipe::free` said how many: without memory a pipe stays small and its writer waits.
 - What `log!` says outlives a restart and ends up in a file that every program can read. A line with a file's or a program's name, an
   address on a network or a person's words uses `log_passing!`. A panic's text is kept too: never put such a thing in one.

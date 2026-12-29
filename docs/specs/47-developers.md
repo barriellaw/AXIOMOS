@@ -6,7 +6,7 @@
 ## Why
 
 Techies come first, and they will ask one question: can I do my work here? Today there is no
-compiler in AXIOM, no debugger's call (`ptrace` answers 38), `fork` is slow (26), and AXIOM itself
+compiler in AXIOM, no debugger's call (`ptrace` answers 38), and AXIOM itself
 can only be built on Linux.
 
 ## In scope

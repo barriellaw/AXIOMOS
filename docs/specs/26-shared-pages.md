@@ -1,6 +1,7 @@
 # 26. Memory that is shared until it is written
 
-**Status:** Not built.
+**Status:** Built 2026-12-29: the honest message and the size rule (`f9ce492`), `fork` that shares (`1b26d38`), pages of start-up files (`4e932d2`). What a review found: `b69d57e`.
+"Why" and the line numbers there say how it was before.
 **Needs first:** stage 3 of 03 (shared mappings), or agreement with whoever builds it: both change
 the same functions.
 
@@ -60,7 +61,7 @@ When a piece goes, the pages that programs map stay with them, and the rest are 
 asked for it): one page would hold 64 KB. **The price:** once a piece has gone, the next program reads it again, and the same code is in memory twice.
 
 **What gets worse, on purpose.**
-- A `fork` whose two sides then write everything is slower than copying at once: 128 MB took about 30 ms more to write.
+- A `fork` whose two sides then write everything is slower than copying at once. With 256 MB: 0.6 ms for the `fork` and 75 to write it all, where copying took 33.
 - `fork` promises memory that may not be there. Where it used to say 12, a program can now be closed later, for writing to memory it has had all along. Linux does the same.
 
 ## Where it goes
@@ -86,9 +87,11 @@ asked for it): one page would hold 64 KB. **The price:** once a piece has gone, 
   doesn't fit, the stack of a program that `exec` starts.
 - In a system call it is error 12, not 14.
 - **A call that uses something up makes room for its answer first:** `wait4` and `waitid` before the child is forgotten, `rt_sigtimedwait` before the signal is taken; after their last wait, so
-  that nothing runs in between. **Only for 12.** At an address that isn't the program's, Linux forgets the child and answers 14 (tried on 2026-12-29), and AXIOM does the same.
+  that nothing runs in between. The same for calls that set something and give back what was there before (timers, limits, blocked signals), and for a window's next event.
+  `readv` whose later part has no room answers with what the parts before it got. **Only for 12.** At an address that isn't the program's, Linux forgets the child and answers 14 (tried on 2026-12-29), and AXIOM does the same.
 - Private memory that can be written, asked for in one piece and longer than all the memory there is (`usage().1`), is refused with 12: in `more`, so that `mmap`, `brk`, `mremap` and `mprotect` all ask.
-  Shared memory without a file too. Not with `mmap`'s flag `0x4000`, nor with permission 0: large runtimes reserve that way. Several that fit one by one are allowed.
+  Shared memory without a file too. Not with `mmap`'s flag `0x4000`, nor with permission 0: large runtimes reserve that way. A region remembers that it was asked for (`Region::asked`): one reserved with `0x4000`, or writable
+  before, can be made writable whatever its length, as on Linux. Several that fit one by one are allowed.
 
 ### The table (stage 2)
 
@@ -110,7 +113,10 @@ For each page in a region:
 - `clone` no longer asks for room for the program's pages (`own`), or a program over half the memory still couldn't `fork`. This and the line above belong in one commit: each hides or
   undoes the other.
 - `clone` writes the new number into the program after the `fork`, which made that page read-only. It fits because `fork` stops at 24 MB (`tight`) and pages for programs at 16 (`alloc_user`).
-- **The watcher over services** forks for each of them, and turning off waits for it. Copies of its own pages may come from the kernel's reserve, as file numbers do (`scarce`).
+- **The watcher over services** forks for each of them, and turning off waits for it. Its pages may come from the kernel's reserve, as file numbers do (`scarce`). Without that a program that took all memory again and again had it closed six times
+  in a row, and AXIOM gave up on services. So nobody may make it keep much: all service files together count up to 1 MB (63).
+- **When the kernel itself starts a program** and there is no room for its first words, `exec` has come too far to say no, and `spawn` says it: the program never gets a turn. Until the
+  review of 2026-12-29 it got one, with nowhere to go on from, and the kernel stopped. When that is the watcher, it is tried every 5 seconds until there is memory.
 
 ### `Space::fault` (stages 2 and 3)
 
@@ -119,7 +125,7 @@ For each page in a region:
 - A missing page of a `Back::File` region, all 4096 bytes from the file: for a read, map the file's page with bit 11 and without bit 1. For a write, copy it at once.
   A partly filled last page is always copied, because the rest must read as zeros.
 - The order: the place in the page table, then the page from `Node::frame`, then the count. Nothing may ask for memory after the second.
-- Mapping a piece's page takes it from what counts as free, so it is only done above the 16 MB that `alloc_user` keeps.
+- Mapping a piece's page takes it from what counts as free. It needs no check of its own: when memory gets low, `give_back` has dropped every piece it could before the last 16 MB are touched.
 
 ### `Space::protect`
 
@@ -162,11 +168,23 @@ Kilobytes are asserted, never milliseconds: GitHub's computers may have no KVM.
 - `everyday_linux_programs_agree_with_this_computer` passed with every fault above in the kernel. It proves nothing here.
 - Each stage also with `AXIOM_READ_ALL=1`: nothing else runs `Data::Disk`.
 
+## Measured
+
+On the reference machine with KVM and 1024 MB, 2026-12-29, before and after.
+
+| What | Before | After |
+|---|---|---|
+| `fork` at 128 MB, memory | 131.8 MB | 0.4 MB |
+| `fork` at 256 MB, time | 29 to 38 ms | 0.5 to 0.8 ms |
+| The largest program that can `fork` | 480 MB | 88% of all memory in the tests, 960 MB by hand |
+| Second to tenth waiting `bash`, each | 1,612 to 1,756 KB | 400 to 416 KB |
+| A new page; `fork` and `exec` of a small program | 0.85 to 0.96 µs; 1 ms | the same |
+
 ## Open questions
 
-- **Do large Windows programs, Go and Node start with the size rule?** Not tried yet. Default: the rule stays, and stage 1 tries Go and Node.
+- **Do large Windows programs start with the size rule?** Go (`gh`) and Node do. No large Windows program was tried. Default: the rule stays.
 - **Does the X11 server outlive a program that takes all memory?** It can be closed like any other. Default: yes, until 48 chooses better.
-- **More than 1 GB of memory:** the table was tried with a fixed size only. Default: stage 2 also starts with 3 GB.
+- **More than 1 GB of memory:** 3 and 5 GB were tried by hand on 2026-12-29. No test does. Default: 40 (real PCs) brings one.
 
 ## Not together with
 

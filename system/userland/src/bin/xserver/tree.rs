@@ -2,7 +2,7 @@
 //! requests. It knows no sockets and no AXIOM: `Desktop` is all it asks for, so tests can run it anywhere. A program never
 //! gets at another's windows, pictures or keys.
 use std::{cell::Cell, collections::{BTreeMap, HashMap, HashSet, VecDeque}, rc::Rc};
-use crate::{draw::*, input::*, proto::*};
+use crate::{clip::Copied, draw::*, input::*, proto::*};
 
 /// What the desktop does for windows without a parent. `menu` is the window it belongs to and the place in it.
 pub trait Desktop {
@@ -11,6 +11,11 @@ pub trait Desktop {
     fn paint(&mut self, win: u64, px: &[u32]);
     fn title(&mut self, win: u64, t: &str);
     fn close(&mut self, win: u64);
+    /// AXIOM's clipboard: how often it has changed, and how long its text is.
+    fn copied(&mut self) -> (u64, usize);
+    fn text(&mut self) -> Option<String>;
+    /// Puts a text there and gives the new count. None: there is no room for it.
+    fn copy(&mut self, text: &str) -> Option<u64>;
 }
 
 // ---- limits, because programs are not trusted ----
@@ -37,7 +42,7 @@ const STEP: u64 = 16;
 pub const ON_STRUCTURE: u32 = 1 << 17;
 pub const ON_CHILDREN: u32 = 1 << 19;
 const ON_EXPOSE: u32 = 1 << 15;
-const ON_PROPERTY: u32 = 1 << 22;
+pub const ON_PROPERTY: u32 = 1 << 22;
 /// Marks the pixels of a window's border in the map of owners.
 const BORDER: u32 = 1 << 31;
 
@@ -62,18 +67,19 @@ pub struct Client {
     pub asked: Option<u32>, pub heard: bool, pub grab: Option<Grab>, pub keys: Option<Grab>, /** The keys it holds down, one bit each. */ pub down: [u8; 32], pub waits: Vec<Passive>,
     /// What it wants to hear through XInput: for a window of its own or the root, and a device, a bit for each kind of event.
     pub chosen: BTreeMap<(u32, u16), u32>,
+    /// Whether it was ever asked for what it copied, and then whether it wants to know when that has been read. And when it last closed a window.
+    pub copies: Option<bool>, pub closed: Option<u32>,
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
-    pictures: Meter, texts: Meter, pub now: u32, pub input: Input, work: u64, /** Windows looked at since the work was last counted. */ steps: Cell<u64>, placed: i32, dropped: Vec<u32>,
+    pictures: Meter, texts: Meter, pub now: u32, pub input: Input, pub clip: Copied, work: u64, /** Windows looked at since the work was last counted. */ steps: Cell<u64>, placed: i32, dropped: Vec<u32>,
     /// What to tell whoever runs the server, each once.
     pub log: Vec<String>, said: HashSet<String>,
 }
 /// The names that have numbers from the start, from 1.
 const KNOWN: &str = "PRIMARY SECONDARY ARC ATOM BITMAP CARDINAL COLORMAP CURSOR CUT_BUFFER0 CUT_BUFFER1 CUT_BUFFER2 CUT_BUFFER3 CUT_BUFFER4 CUT_BUFFER5 CUT_BUFFER6 CUT_BUFFER7 DRAWABLE FONT INTEGER PIXMAP POINT RECTANGLE RESOURCE_MANAGER RGB_COLOR_MAP RGB_BEST_MAP RGB_BLUE_MAP RGB_DEFAULT_MAP RGB_GRAY_MAP RGB_GREEN_MAP RGB_RED_MAP STRING VISUALID WINDOW WM_COMMAND WM_HINTS WM_CLIENT_MACHINE WM_ICON_NAME WM_ICON_SIZE WM_NAME WM_NORMAL_HINTS WM_SIZE_HINTS WM_ZOOM_HINTS MIN_SPACE NORM_SPACE MAX_SPACE END_SPACE SUPERSCRIPT_X SUPERSCRIPT_Y SUBSCRIPT_X SUBSCRIPT_Y UNDERLINE_POSITION UNDERLINE_THICKNESS STRIKEOUT_ASCENT STRIKEOUT_DESCENT ITALIC_ANGLE X_HEIGHT QUAD_WIDTH WEIGHT POINT_SIZE RESOLUTION COPYRIGHT NOTICE FONT_NAME FAMILY_NAME FULL_NAME CAP_HEIGHT WM_CLASS WM_TRANSIENT_FOR";
 /// More that the server itself uses.
-const OWN: &str = "_NET_SUPPORTED _NET_SUPPORTING_WM_CHECK _NET_WM_NAME _NET_WM_WINDOW_TYPE UTF8_STRING WM_STATE WM_PROTOCOLS WM_DELETE_WINDOW WM_TAKE_FOCUS MULTIPLE INCR";
-const ATOM_ATOM: u32 = 4;
+const OWN: &str = "_NET_SUPPORTED _NET_SUPPORTING_WM_CHECK _NET_WM_NAME _NET_WM_WINDOW_TYPE UTF8_STRING WM_STATE WM_PROTOCOLS WM_DELETE_WINDOW WM_TAKE_FOCUS MULTIPLE INCR CLIPBOARD TARGETS TIMESTAMP TEXT text/plain text/plain;charset=utf-8 x-kde-passwordManagerHint";
 const ATOM_WINDOW: u32 = 33;
 pub const WM_HINTS: u32 = 35;
 const WM_NAME: u32 = 39;
@@ -96,16 +102,18 @@ impl<D: Desktop> Server<D> {
         let none = Window { parent: 0, kids: vec![], x: 0, y: 0, w: screen.0 as i32, h: screen.1 as i32, border: 0, only_input: false, mapped: true, menu: false, back: Fill::None, edge: Fill::None, gravity: 1, bit_gravity: 0, mask: 0, stops: 0, props: BTreeMap::new(), top: None };
         let mut s = Server {
             desk, screen, font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], free: VecDeque::new(), numbers: HashMap::new(),
-            pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), work: 0, steps: Cell::new(0), placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
+            pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), clip: Copied::default(), work: 0, steps: Cell::new(0), placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
         };
         s.things.insert(ROOT, Thing { owner: !0, what: What::Window(Box::new(none)) });
         s.things.insert(COLOURS, Thing { owner: !0, what: What::Colours });
+        let copier = Window { parent: ROOT, kids: vec![], x: 0, y: 0, w: 1, h: 1, border: 0, only_input: true, mapped: false, menu: false, back: Fill::None, edge: Fill::None, gravity: 1, bit_gravity: 0, mask: 0, stops: 0, props: BTreeMap::new(), top: None };
+        s.things.insert(COPIER, Thing { owner: !0, what: What::Window(Box::new(copier)) });
         for n in KNOWN.split(' ').chain(OWN.split(' ')) { s.atom(n.as_bytes()); }
         s
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new() };
+        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new(), copies: None, closed: None };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
@@ -181,7 +189,8 @@ impl<D: Desktop> Server<D> {
         let things = &self.things;
         let left: HashSet<u32> = things.keys().copied().collect();
         if let Some(r) = self.window_mut(ROOT) { r.kids.retain(|k| left.contains(k)); }
-        self.input.forget(who, &left);
+        let had = self.input.forget(who, &left, self.now);
+        self.left(who, had, 2);
     }
     /// Programs the server itself ended, to be told by closing their connection.
     pub fn dropped(&mut self) -> Vec<u32> {
@@ -189,7 +198,7 @@ impl<D: Desktop> Server<D> {
         std::mem::take(&mut self.dropped)
     }
     /// The time in milliseconds, which is never 0: that means "now" to programs.
-    pub fn tick(&mut self, now: u32) { self.now = now.max(1); }
+    pub fn tick(&mut self, now: u32) { self.now = now.max(1); self.check(); }
     /// Hands each window that changed to the desktop, once.
     pub fn flush(&mut self) {
         let tops: Vec<u32> = self.window(ROOT).map(|r| r.kids.clone()).unwrap_or_default();
@@ -501,7 +510,11 @@ impl<D: Desktop> Server<D> {
         if let Some(w) = self.window_mut(id) { w.top = Some(Top { desk, of, face, owner, _cost: cost, dirty: true, stale: true }); }
         Ok(())
     }
-    fn shut(&mut self, id: u32) { if let Some(t) = self.window_mut(id).and_then(|w| w.top.take()) { self.desk.close(t.desk); } }
+    fn shut(&mut self, id: u32) {
+        let Some(t) = self.window_mut(id).and_then(|w| w.top.take()) else { return };
+        self.desk.close(t.desk);
+        if self.window(id).is_some_and(|w| !w.menu) { let who = self.owner(id); self.closed(who); }
+    }
     fn map(&mut self, who: u32, id: u32) -> Res {
         let w = self.own(who, id)?;
         if w.mapped { return Ok(()); }
@@ -667,7 +680,7 @@ impl<D: Desktop> Server<D> {
         }
     }
     /// `how`: 0 puts it in place of what is there, 1 before it, 2 after it.
-    fn change(&mut self, who: u32, id: u32, name: u32, kind: u32, format: u8, how: u8, data: &[u8]) -> Res {
+    pub fn change(&mut self, who: u32, id: u32, name: u32, kind: u32, format: u8, how: u8, data: &[u8]) -> Res {
         self.props(who, id, name)?;
         // It counts for whoever has the window.
         let owner = if id == ROOT { who } else { self.owner(id) };
@@ -710,6 +723,7 @@ impl<D: Desktop> Server<D> {
 
     // ---- the table ----
     fn request(&mut self, who: u32, op: u8, d: u8, mut r: R) -> Res {
+        if let Some(r) = self.for_others(who, op, d, R(r.0)) { return r; }
         let r = &mut r;
         match op {
             1 => {
@@ -796,7 +810,8 @@ impl<D: Desktop> Server<D> {
                 self.known(who, name)?;
                 self.known(who, kind)?;
                 let data = r.take(n.saturating_mul(format as usize / 8))?;
-                self.change(who, id, name, kind, format, d, data)
+                // One that was asked can't help it if the window it writes to has no room, or something else under that name.
+                match self.change(who, id, name, kind, format, d, data) { Err((ALLOC | MATCH, _)) if id != ROOT && self.owner(id) != who => Ok(()), r => r }
             }
             19 => { let (id, name) = (r.u32()?, r.u32()?); self.known(who, name)?; self.forget(who, id, name) }
             20 => {
@@ -897,13 +912,14 @@ impl<D: Desktop> Server<D> {
             98 => {
                 let (n, _) = (r.u16()?, r.u16()?);
                 let name = r.take(n as usize)?;
-                let there = match name { b"BIG-REQUESTS" => [1, BIG, 0, 0], b"XInputExtension" => [1, XI, 64, DEVICE], _ => [0; 4] };
+                let there = match name { b"BIG-REQUESTS" => [1, BIG, 0, 0], b"XInputExtension" => [1, XI, 64, DEVICE], b"XFIXES" => [1, FIXES, FIXED, REGION], _ => [0; 4] };
                 if there[0] == 0 { self.say(format!("a program would like the extension {}", String::from_utf8_lossy(&name[..name.len().min(60)]).escape_default())); }
                 self.answer(who, reply(0, W::default().b(&there)))
             }
-            99 => self.answer(who, reply(2, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS").u8(15).b(b"XInputExtension"))),
+            99 => self.answer(who, reply(3, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS").u8(15).b(b"XInputExtension").u8(6).b(b"XFIXES"))),
             BIG => { if let Some(c) = self.client(who) { c.big = true; } self.answer(who, reply(0, W::default().w((LONGEST / 4) as u32))) }
             XI => self.xinput(who, d, r),
+            FIXES => self.fixes(who, d, r),
             103 => self.answer(who, reply(1, W::default().w(0).b(&[0, 50]).h(400).h(100).h(0).b(&[255; 32]))),
             106 => self.answer(who, reply(0, W::default().h(2).h(1).h(4))),
             108 | 110 => self.answer(who, reply(0, W::default())),

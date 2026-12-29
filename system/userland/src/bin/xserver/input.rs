@@ -13,11 +13,17 @@ pub struct Grab { window: u32, wants: Wants, /** Its windows get what is theirs 
 /// A grab that begins with a button or a key. 0 stands for any, and `0x8000` for any shift keys.
 pub struct Passive { window: u32, keys: bool, detail: u8, mods: u16, wants: Wants, shared: bool }
 #[derive(Clone, Copy)]
-struct Selection { who: u32, window: u32, time: u32 }
+pub struct Selection { pub who: u32, pub window: u32, pub time: u32 }
 /// A window that another program may put a property on, because it asked for what that program has.
 /// `open` until it says that the copy is there, `watch` when it wants to know when that has been read. Of the names, those
-/// with `true` may still be written.
-struct Lent { by: u32, to: u32, window: u32, what: (u32, u32), names: Vec<(u32, bool)>, watch: bool, open: bool }
+/// with `true` may still be written. `old`: the window or its program has gone, or it has asked for much since. Whoever was asked doesn't know that, so for a
+/// minute (`since`) what it does there is no error and does nothing.
+struct Lent { by: u32, to: u32, window: u32, what: (u32, u32), names: Vec<(u32, bool)>, watch: bool, open: bool, old: bool, since: u32 }
+impl Lent { fn is(&self, to: u32, window: u32) -> bool { self.to == to && self.window == window && !self.old } }
+/// How many questions of one program may be open, and how many to one. And for how long, in milliseconds.
+const OPEN: usize = 64;
+const ASKED: usize = 256;
+const MINUTE: u32 = 60_000;
 #[derive(Default)]
 pub struct Input {
     /// The desktop's front window as far as is known, and the X11 window that gets the keys: 0 for none.
@@ -25,33 +31,51 @@ pub struct Input {
     /// The window without a parent the pointer was last in, the place on the screen, and the innermost window there.
     top: u32, at: (i32, i32), over: u32,
     buttons: u16, mods: u16, lock: bool,
-    selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
+    pub selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
 }
 impl Input {
     /// The window with a frame that is in front, or 0.
     pub fn front(&self) -> u32 { self.active }
-    pub fn lent(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window) }
-    pub fn lent_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.to == to && l.window == window && l.names.contains(&(name, true))) }
-    pub fn watch(&mut self, to: u32, window: u32, on: bool) { for l in &mut self.lent { if l.to == to && l.window == window { l.watch = on; } } }
+    pub fn lent(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.is(to, window)) }
+    pub fn lent_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.is(to, window) && l.names.contains(&(name, true))) }
+    pub fn old(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.old && l.to == to && l.window == window) }
+    pub fn old_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.old && l.to == to && l.window == window && l.names.iter().any(|n| n.0 == name)) }
+    /// A window has gone (`by` is `None`), or a program that asked.
+    fn ages(&mut self, by: Option<u32>, gone: impl Fn(u32) -> bool, now: u32) {
+        for l in &mut self.lent { if !l.old && (Some(l.by) == by || gone(l.window)) { (l.old, l.since) = (true, now); } }
+        self.tidy(now);
+    }
+    pub fn tidy(&mut self, now: u32) {
+        if self.lent.is_empty() { return; }
+        self.lent.retain(|l| !(l.old || l.open) || now.wrapping_sub(l.since) < MINUTE);
+        // Of those that were answered the last few are enough. They are in the order in which they were asked.
+        let mut many: HashMap<u32, usize> = HashMap::new();
+        for l in self.lent.iter().rev().filter(|l| l.old && !l.open) { *many.entry(l.to).or_default() += 1; }
+        self.lent.retain(|l| { if !l.old || l.open { return true; } let n = many.entry(l.to).or_default(); *n -= 1; *n < OPEN });
+    }
+    pub fn watch(&mut self, to: u32, window: u32, on: bool) { for l in &mut self.lent { if l.is(to, window) { l.watch = on; } } }
     /// Programs that want to know when a property they put on this window changes. Once it has been read, that is all.
     pub fn watchers(&mut self, window: u32, name: u32, deleted: bool) -> Vec<u32> {
         let mut to = vec![];
         for l in &mut self.lent {
-            if l.window != window || !l.names.iter().any(|n| n.0 == name) { continue; }
+            if l.old || l.window != window || !l.names.iter().any(|n| n.0 == name) { continue; }
             if l.watch && !to.contains(&l.to) { to.push(l.to); }
             if deleted { l.names.retain(|n| n.1 || n.0 != name); }
         }
         to
     }
     /// The last piece of a text has been written.
-    pub fn finished(&mut self, to: u32, window: u32, name: u32) { for l in &mut self.lent { if l.to == to && l.window == window && !l.open { for n in &mut l.names { if n.0 == name { n.1 = false; } } } } }
-    /// A program has ended. `left` are the things that are still there.
-    pub fn forget(&mut self, who: u32, left: &HashSet<u32>) {
+    pub fn finished(&mut self, to: u32, window: u32, name: u32) { for l in &mut self.lent { if l.is(to, window) && !l.open { for n in &mut l.names { if n.0 == name { n.1 = false; } } } } }
+    /// A program has ended. `left` are the things that are still there. Gives the selections it had.
+    pub fn forget(&mut self, who: u32, left: &HashSet<u32>, now: u32) -> Vec<u32> {
+        let had = self.selections.iter().filter(|(_, s)| s.who == who).map(|(n, _)| *n).collect();
         self.selections.retain(|_, s| s.who != who);
-        self.lent.retain(|l| l.to != who && l.by != who && left.contains(&l.window));
+        self.lent.retain(|l| l.to != who);
+        self.ages(Some(who), |w| !left.contains(&w), now);
         if !left.contains(&self.top) { (self.top, self.buttons) = (0, 0); }
         if !left.contains(&self.active) { self.mods = 0; }
         for w in [&mut self.active, &mut self.focus, &mut self.over] { if !left.contains(w) { *w = 0; } }
+        had
     }
 }
 pub const ANY_MODS: u16 = 0x8000;
@@ -59,7 +83,7 @@ const PRESS: u32 = 1 << 2;
 const FOCUS: u32 = 1 << 21;
 /// For how long a program that was asked to close may say nothing, in milliseconds.
 const PATIENCE: u32 = 5000;
-fn later(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
+pub fn later(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
 
 // ---- keys ----
 const PLAIN: &[u8; 58] = b"\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
@@ -349,8 +373,11 @@ impl<D: Desktop> Server<D> {
     /// A window is about to be gone for good.
     pub fn lost(&mut self, id: u32) {
         let who = self.owner(id);
+        let had: Vec<u32> = self.input.selections.iter().filter(|(_, s)| s.window == id).map(|(n, _)| *n).collect();
         self.input.selections.retain(|_, s| s.window != id);
-        self.input.lent.retain(|l| l.window != id);
+        self.input.ages(None, |w| w == id, self.now);
+        self.deaf(id);
+        self.left(who, had, 1);
         if let Some(c) = self.client(who) { c.waits.retain(|p| p.window != id); c.chosen.retain(|k, _| k.0 != id); }
     }
 
@@ -439,27 +466,34 @@ impl<D: Desktop> Server<D> {
                 // A few hundred kinds of thing to copy are more than anybody has.
                 if id != 0 && old.is_none_or(|s| s.who != who) && self.input.selections.values().filter(|s| s.who == who).count() >= 256 { return Err((ALLOC, name)); }
                 if id == 0 { self.input.selections.remove(&name); } else { self.input.selections.insert(name, Selection { who, window: id, time: t }); }
+                self.took(who, name, id);
                 Ok(())
             }
-            23 => { let name = r.u32()?; self.known(who, name)?; let w = self.input.selections.get(&name).map_or(0, |s| s.window); self.answer(who, reply(0, W::default().w(w))) }
+            23 => { let name = r.u32()?; self.known(who, name)?; let w = self.holder(name); self.answer(who, reply(0, W::default().w(w))) }
             24 => {
                 let (id, name, target, prop, t) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
                 if self.owner(id) != who { return Err((WINDOW, id)); }
                 self.known(who, name)?;
                 self.known(who, target)?;
                 if prop != 0 { self.known(who, prop)?; }
+                if self.serves(name) { self.serve(who, (id, name, target, prop, t)); return Ok(()); }
                 // One that doesn't read what it is told isn't told more.
                 let has = self.input.selections.get(&name).map(|s| (s.who, s.window)).filter(|s| self.client(s.0).is_some_and(|c| c.out.len() < 1 << 20));
+                // Nothing that is still to be answered is forgotten to make room: whoever answers would get an error.
+                let l = &self.input.lent;
+                let has = has.filter(|h| h.0 == who || l.iter().filter(|l| l.open && !l.old && l.by == who).count() < OPEN && l.iter().filter(|l| l.open && l.to == h.0).count() < ASKED);
                 let Some((to, window)) = has else { self.tell(who, event(31, 0, W::default().w(t).w(id).w(name).w(target).w(0))); return Ok(()) };
                 let mut names = vec![(if prop == 0 { target } else { prop }, true)];
                 // Several things at once: the property lists pairs of what and where. Only what the program itself wrote there counts.
                 if self.atom(b"MULTIPLE") == target && let Some(p) = self.props(who, id, prop)?.get(&prop).filter(|p| p.by == who) { names.extend(p.data.chunks_exact(8).take(64).map(|b| (u32::from_le_bytes([b[4], b[5], b[6], b[7]]), true)).filter(|n| n.0 != 0)); }
                 if to != who {
+                    // The names stay for whoever was asked, also when the one that asks ends.
+                    for n in names.iter().map(|n| n.0).chain([name, target]) { let _ = self.known(to, n); }
                     let l = &mut self.input.lent;
-                    // The last few are enough, however often a program asks. Those that are done go first.
-                    while l.iter().filter(|l| l.by == who).count() >= 64 { let i = l.iter().position(|l| l.by == who && !l.open).or_else(|| l.iter().position(|l| l.by == who)); match i { Some(i) => drop(l.remove(i)), None => break } }
+                    // Of those that are done the last few are enough, however often a program asks.
+                    if l.iter().filter(|l| l.by == who && !l.old && !l.open).count() >= OPEN && let Some(l) = l.iter_mut().find(|l| l.by == who && !l.old && !l.open) { (l.old, l.since) = (true, now); }
                     let watch = l.iter().any(|l| l.to == to && l.window == id && l.watch);
-                    l.push(Lent { by: who, to, window: id, what: (name, target), names, watch, open: true });
+                    l.push(Lent { by: who, to, window: id, what: (name, target), names, watch, open: true, old: false, since: now });
                 }
                 self.tell(to, event(30, 0, W::default().w(t).w(window).w(id).w(name).w(target).w(prop)));
                 Ok(())

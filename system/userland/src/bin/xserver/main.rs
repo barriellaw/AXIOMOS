@@ -1,5 +1,6 @@
 //! AXIOM's X11 display server: Linux programs with windows talk to it, and it opens AXIOM's own windows for them.
 //! Only this file knows sockets and AXIOM's calls. `tree.rs` says what the requests do.
+mod clip;
 mod draw;
 mod input;
 mod proto;
@@ -24,6 +25,9 @@ impl tree::Desktop for Screen {
     fn paint(&mut self, win: u64, px: &[u32]) { syscall(WIN_PAINT, [win, px.as_ptr() as u64, 0, 0, 0, 0]); }
     fn title(&mut self, win: u64, t: &str) { syscall(WIN_TITLE, [win, cstr(t).as_ptr() as u64, 0, 0, 0, 0]); }
     fn close(&mut self, win: u64) { syscall(WIN_CLOSE, [win, 0, 0, 0, 0, 0]); }
+    fn copied(&mut self) -> (u64, usize) { let mut count = 0u64; let n = syscall(CLIP_GET, [0, 0, &mut count as *mut u64 as u64, 0, 0, 0]); (count, n.max(0) as usize) }
+    fn text(&mut self) -> Option<String> { clip_get().ok().map(|c| c.0) }
+    fn copy(&mut self, text: &str) -> Option<u64> { clip_set(text).ok() }
 }
 
 const IN: u32 = 1;
@@ -69,7 +73,7 @@ fn main() {
     let mut bytes = vec![0u8; PIECE];
     loop {
         let more = (0..64).any(|who| server.busy(who).0);
-        let ready = poll.wait(if more { 0 } else { u64::MAX });
+        let ready = poll.wait(if more { 0 } else { server.next().unwrap_or(u64::MAX) });
         let now = || start.elapsed().as_millis() as u32;
         server.tick(now());
         let mut end = vec![];

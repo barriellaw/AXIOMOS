@@ -1,5 +1,8 @@
 //! Talks to the X11 display server's core the way programs do, byte by byte. No virtual computer is needed: the server
 //! and this test use the same files, and the desktop here only writes down what it is told.
+#[path = "../system/userland/src/bin/xserver/clip.rs"]
+#[allow(dead_code)]
+mod clip;
 #[path = "../system/userland/src/bin/xserver/draw.rs"]
 #[allow(dead_code)]
 mod draw;
@@ -23,7 +26,7 @@ use tree::{Desktop, Server};
 struct Win { title: String, w: u16, h: u16, menu: Option<(u64, i32, i32)>, px: Vec<u32>, paints: usize }
 impl Win { fn at(&self, x: usize, y: usize) -> u32 { self.px[y * self.w as usize + x] } }
 #[derive(Default)]
-struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool }
+struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool }
 impl Desktop for Desk {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64> {
         if self.full { return None; }
@@ -35,6 +38,9 @@ impl Desktop for Desk {
     fn paint(&mut self, win: u64, px: &[u32]) { let v = self.wins.get_mut(&win).unwrap(); assert_eq!(px.len(), v.w as usize * v.h as usize); v.px = px.to_vec(); v.paints += 1; }
     fn title(&mut self, win: u64, t: &str) { self.wins.get_mut(&win).unwrap().title = t.into(); }
     fn close(&mut self, win: u64) { self.wins.remove(&win).unwrap(); }
+    fn copied(&mut self) -> (u64, usize) { (self.clip.0, self.clip.1.len()) }
+    fn text(&mut self) -> Option<String> { Some(self.clip.1.clone()) }
+    fn copy(&mut self, text: &str) -> Option<u64> { if self.no_room && !text.is_empty() { return None; } assert!(text.len() <= 1 << 20); self.clip = (self.clip.0 + 1, text.into()); Some(self.clip.0) }
 }
 type S = Server<Desk>;
 fn font() -> &'static [u8] {
@@ -754,7 +760,7 @@ fn xinput_says_what_there_is() {
     let r = p.ask(&mut s, q(98, 0).h(15).h(0).b(b"XInputExtension"));
     assert_eq!(r[8..12], [1, XI, 64, 128]);
     let r = p.ask(&mut s, q(99, 0));
-    assert_eq!((r[1], &r[32..60]), (2, &b"\x0cBIG-REQUESTS\x0fXInputExtension"[..28]));
+    assert_eq!((r[1], &r[32..60]), (3, &b"\x0cBIG-REQUESTS\x0fXInputExtension"[..28]));
     // The older version's question comes first. Then the lower of what is asked for and what there is.
     let r = p.ask(&mut s, q(XI, 1).h(15).h(0).b(b"XInputExtension"));
     assert_eq!((r[1], u16at(&r, 8), r[12]), (1, 2, 1));
@@ -1591,6 +1597,448 @@ fn windows_two_thousand_deep() {
     p.fine(&mut s, q(4, 0).w(top));
     assert!(s.desk.wins.is_empty());
 }
+
+// ---- one clipboard with everybody else ----
+const COPIER: u32 = 0x14;
+const FIXES: u8 = 130;
+const FORMS: [&str; 4] = ["CLIPBOARD", "TARGETS", "UTF8_STRING", "INCR"];
+/// Somebody who isn't an X11 program copies. The server sees it the next time it wakes.
+fn elsewhere(s: &mut S, text: &str) { s.desk.clip = (s.desk.clip.0 + 1, text.into()); }
+fn wakes(s: &mut S, after: u32) { let now = s.now + after; s.tick(now); }
+/// A program that can copy: its window, and the numbers of the names above.
+struct Copies { p: P, w: u32, n: [u32; 4] }
+impl Copies {
+    fn new(s: &mut S) -> Copies { let mut p = P::new(s); let w = shown(s, &mut p, PROPERTY); let n = FORMS.map(|n| p.atom(s, n)); p.hear(s); Copies { p, w, n } }
+    fn takes(&self, s: &mut S) { self.p.say(s, q(22, 0).ws(&[self.w, self.n[0], 0])); }
+    /// The questions it got from the server: the form, where to put it, and the time.
+    fn asked(&self, s: &mut S) -> Vec<[u32; 3]> { self.p.hear(s).iter().filter(|e| e[0] == 30).map(|e| { assert_eq!([4, 8, 12, 16].map(|i| u32at(e, i))[1..], [self.w, COPIER, self.n[0]]); [20, 24, 4].map(|i| u32at(e, i)) }).collect() }
+    fn one(&self, s: &mut S, form: u32) -> [u32; 3] { let a = self.asked(s); assert_eq!((a.len(), a.first().map(|a| a[0])), (1, Some(form))); assert!(a[0][2] != 0); a[0] }
+    fn writes(&self, s: &mut S, a: [u32; 3], kind: u32, format: u8, v: &[u8]) { assert_eq!(self.p.error(s, q(18, 0).w(COPIER).w(a[1]).w(kind).b(&[format, 0, 0, 0]).w((v.len() / (format as usize / 8)) as u32).b(v)), 0); }
+    /// "It is there", or with nothing that it can't be had.
+    fn says(&self, s: &mut S, a: [u32; 3], there: bool) { let mut e = [0u8; 32]; e[0] = 31; for (i, v) in [a[2], COPIER, self.n[0], a[0], if there { a[1] } else { 0 }].iter().enumerate() { e[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes()); } self.p.say(s, q(25, 0).w(COPIER).w(0).b(&e)); }
+    fn lists(&self, s: &mut S, forms: &[&str]) { let a = self.one(s, self.n[1]); let l: Vec<u8> = forms.iter().flat_map(|f| self.p.atom(s, f).to_le_bytes()).collect(); self.writes(s, a, 4, 32, &l); self.says(s, a, true); }
+    fn copies(&self, s: &mut S, text: &str) { self.takes(s); self.lists(s, &["TARGETS", "UTF8_STRING"]); let a = self.one(s, self.n[2]); self.writes(s, a, self.n[2], 8, text.as_bytes()); self.says(s, a, true); assert_eq!(s.desk.clip.1, text); }
+    /// Asks for a form of what is copied. Its type, how wide its numbers are, and the bytes.
+    fn pastes(&self, s: &mut S, name: u32, form: &str) -> Option<(u32, u8, Vec<u8>)> {
+        let (f, to) = (self.p.atom(s, form), self.p.atom(s, "PASTED"));
+        self.p.hear(s);
+        self.p.say(s, q(24, 0).ws(&[self.w, name, f, to, 0]));
+        let e = self.p.hear(s);
+        let e = e.iter().find(|e| e[0] == 31).expect("no answer");
+        assert_eq!([8, 12, 16].map(|i| u32at(e, i)), [self.w, name, f]);
+        if u32at(e, 20) == 0 { return None; }
+        let r = self.p.ask(s, q(20, 1).w(self.w).ws(&[to, 0, 0, 1 << 20]));
+        Some((u32at(&r, 8), r[1], r[32..32 + u32at(&r, 16) as usize * (r[1] as usize / 8).max(1)].to_vec()))
+    }
+    fn holder(&self, s: &mut S, name: u32) -> u32 { u32at(&self.p.ask(s, q(23, 0).w(name)), 8) }
+}
+fn words(b: &[u8]) -> Vec<u32> { b.chunks(4).map(|b| u32at(b, 0)).collect() }
+#[test]
+fn what_an_x11_program_copies_is_everybodys() {
+    let mut s = server();
+    let a = Copies::new(&mut s);
+    a.copies(&mut s, "Grüße");
+    // It still has it for other X11 programs, and hears nothing of the server's own change.
+    wakes(&mut s, 1);
+    assert_eq!((a.holder(&mut s, a.n[0]), a.p.hear(&mut s).len()), (a.w, 0));
+    // Line ends as AXIOM has them, and no zeros at the end.
+    let gives = |s: &mut S, forms: &[&str], kind: &str, format: u8, v: &[u8]| { a.takes(s); a.lists(s, forms); let q = a.asked(s); if let Some(q) = q.first() { let k = a.p.atom(s, kind); a.writes(s, *q, k, format, v); a.says(s, *q, true); } (q.first().map(|q| q[0]), s.desk.clip.1.clone()) };
+    let [mime, html] = ["text/plain;charset=utf-8", "text/html"].map(|n| a.p.atom(&mut s, n));
+    let utf8 = a.n[2];
+    assert_eq!(gives(&mut s, &["STRING", "UTF8_STRING", "text/plain;charset=utf-8"], "UTF8_STRING", 8, b"a\r\nb\n\0\0"), (Some(utf8), "a\nb\n".into()));
+    assert_eq!(gives(&mut s, &["text/html", "text/plain;charset=utf-8", "STRING"], "text/plain;charset=utf-8", 8, "ä".as_bytes()), (Some(mime), "ä".into()));
+    // The type that comes decides, not the one that was asked for.
+    assert_eq!(gives(&mut s, &["STRING"], "STRING", 8, b"\xE4\xF6"), (Some(31), "äö".into()));
+    assert_eq!(gives(&mut s, &["UTF8_STRING"], "STRING", 8, b"\xE4"), (Some(utf8), "ä".into()));
+    // What isn't text empties the clipboard: what was there before isn't what was copied.
+    for (forms, kind, format, v) in [(&["UTF8_STRING"][..], "text/html", 8, &b"<b>"[..]), (&["UTF8_STRING"], "UTF8_STRING", 8, b"\xFF\xFE"), (&["UTF8_STRING"], "UTF8_STRING", 32, b"abcd"), (&["image/png"], "image/png", 8, b"PNG"), (&[], "STRING", 8, b"x")] {
+        a.copies(&mut s, "before");
+        assert_eq!(gives(&mut s, forms, kind, format, v).1, "", "{forms:?} {kind}");
+    }
+    assert_ne!(html, 0);
+    // One that has no list is asked for the two oldest forms.
+    a.takes(&mut s);
+    let q0 = a.one(&mut s, a.n[1]);
+    a.says(&mut s, q0, false);
+    let q1 = a.one(&mut s, utf8);
+    a.says(&mut s, q1, false);
+    let q2 = a.one(&mut s, 31);
+    a.writes(&mut s, q2, 31, 8, b"old");
+    a.says(&mut s, q2, true);
+    assert_eq!(s.desk.clip.1, "old");
+    a.takes(&mut s);
+    for form in [a.n[1], utf8, 31] { let q = a.one(&mut s, form); a.says(&mut s, q, false); }
+    assert_eq!((a.asked(&mut s).len(), s.desk.clip.1.as_str()), (0, ""));
+    // No memory for it: nothing is better than something else.
+    a.copies(&mut s, "before");
+    s.desk.no_room = true;
+    assert_eq!(gives(&mut s, &["UTF8_STRING"], "UTF8_STRING", 8, b"new").1, "");
+}
+#[test]
+fn a_long_copy_comes_in_pieces() {
+    let mut s = server();
+    let a = Copies::new(&mut s);
+    let long = |s: &mut S, text: &[u8], piece: usize| {
+        a.takes(s);
+        a.lists(s, &["UTF8_STRING"]);
+        let q0 = a.one(s, a.n[2]);
+        a.writes(s, q0, a.n[3], 32, &9u32.to_le_bytes());
+        // Only now does it look at the window, so nothing may have been taken before.
+        a.p.fine(s, q(2, 0).w(COPIER).w(EVENTS).w(PROPERTY));
+        assert!(a.p.hear(s).is_empty());
+        a.says(s, q0, true);
+        let read = |s: &mut S| { let e = a.p.hear(s); assert_eq!(e.iter().filter(|e| e[0] == 28 && e[16] == 1).map(|e| (u32at(e, 4), u32at(e, 8))).collect::<Vec<_>>(), [(COPIER, q0[1])]); };
+        read(s);
+        for piece in text.chunks(piece) { wakes(s, 1); a.p.say(s, q(18, 0).w(COPIER).ws(&[q0[1], a.n[2], 8, piece.len() as u32]).b(piece)); read(s); }
+        a.p.say(s, q(18, 0).w(COPIER).ws(&[q0[1], a.n[2], 8, 0]));
+        read(s);
+    };
+    // A letter may be cut in two.
+    long(&mut s, "äx".repeat(1000).as_bytes(), 5);
+    assert_eq!(s.desk.clip.1, "äx".repeat(1000));
+    // Exactly 1 MB is still shared. More is taken to its end and thrown away, and takes no memory.
+    long(&mut s, &vec![b'y'; 1 << 20], 1 << 16);
+    assert_eq!(s.desk.clip.1.len(), 1 << 20);
+    let much = vec![b'z'; 100 << 16];
+    let used = most(|| long(&mut s, &much, 1 << 16));
+    assert_eq!(s.desk.clip.1, "");
+    assert!(used < 8 << 20, "{used}");
+    a.copies(&mut s, "after");
+    // The same in one go.
+    big(&mut s, &a.p);
+    a.takes(&mut s);
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    assert!(self::long(&mut s, &a.p, q(18, 0).w(COPIER).ws(&[q0[1], a.n[2], 8, 5 << 20]).b(&vec![b'a'; 5 << 20])));
+    assert_eq!(a.p.hear(&mut s).len(), 0);
+    a.says(&mut s, q0, true);
+    assert_eq!(s.desk.clip.1, "");
+    // Only what the server says about its window counts for it.
+    assert!(s.used()[1].0 < 100 && s.window(COPIER).unwrap().props.is_empty());
+}
+#[test]
+fn a_program_that_says_nothing_is_not_waited_for() {
+    let mut s = server();
+    let a = Copies::new(&mut s);
+    a.copies(&mut s, "before");
+    assert_eq!(s.next(), None);
+    a.takes(&mut s);
+    // The server says when it has to wake although nothing happens.
+    let wait = s.next().unwrap() as u32;
+    assert!((4900..5100).contains(&wait), "{wait}");
+    wakes(&mut s, wait - 1);
+    assert_eq!(s.desk.clip.1, "before");
+    wakes(&mut s, 1);
+    assert_eq!((s.next(), s.desk.clip.1.as_str()), (None, ""));
+    // Late is better than never.
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    a.writes(&mut s, q0, a.n[2], 8, b"late");
+    a.says(&mut s, q0, true);
+    assert_eq!(s.desk.clip.1, "late");
+    // But not over something newer, and that is no error either.
+    a.takes(&mut s);
+    let q0 = a.one(&mut s, a.n[1]);
+    elsewhere(&mut s, "newer");
+    a.writes(&mut s, q0, 4, 32, &a.n[2].to_le_bytes());
+    a.says(&mut s, q0, true);
+    wakes(&mut s, 6000);
+    assert_eq!(s.desk.clip.1, "newer");
+    a.p.hear(&mut s);
+    // One word every four seconds doesn't hold up everybody for ever.
+    a.copies(&mut s, "before");
+    a.takes(&mut s);
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    a.writes(&mut s, q0, a.n[3], 32, &[0; 4]);
+    a.says(&mut s, q0, true);
+    for i in 0..9 { assert_eq!(s.desk.clip.1.is_empty(), i > 7, "{i}"); wakes(&mut s, 4000); a.writes(&mut s, q0, a.n[2], 8, b"."); }
+}
+#[test]
+fn two_that_copy_at_once() {
+    let mut s = server();
+    let (a, b) = (Copies::new(&mut s), Copies::new(&mut s));
+    // One question at a time, and the last word counts.
+    for _ in 0..50 { a.takes(&mut s); }
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    a.takes(&mut s);
+    a.writes(&mut s, q0, a.n[2], 8, b"first");
+    a.says(&mut s, q0, true);
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    // Another one copies, and what this one still says counts for nothing. It isn't its fault.
+    b.takes(&mut s);
+    a.writes(&mut s, q0, a.n[2], 8, b"late");
+    b.lists(&mut s, &["UTF8_STRING"]);
+    let q1 = b.one(&mut s, b.n[2]);
+    assert_ne!(q0[1], q1[1]);
+    b.writes(&mut s, q1, b.n[2], 8, b"second");
+    a.says(&mut s, q0, true);
+    assert_eq!(a.p.error(&mut s, q(19, 0).ws(&[COPIER, q0[1]])), 0);
+    b.says(&mut s, q1, true);
+    assert_eq!(s.desk.clip.1, "second");
+    // Nobody can read there, look at it unasked, or say anything else there.
+    assert_eq!([q(20, 0).w(COPIER).ws(&[q1[1], 0, 0, 9]), q(21, 0).w(COPIER)].map(|r| b.p.error(&mut s, r)), [3; 2]);
+    let c = Copies::new(&mut s);
+    assert_eq!([q(18, 0).w(COPIER).ws(&[39, 31, 8, 1]).b(b"x"), q(2, 0).w(COPIER).w(EVENTS).w(PROPERTY), q(25, 0).w(COPIER).w(0).b(&[31; 32]), q(3, 0).w(COPIER), q(15, 0).w(COPIER)].map(|r| c.p.error(&mut s, r)), [3; 5]);
+    assert_eq!(c.p.error(&mut s, q(14, 0).w(COPIER)), 9);
+    // GTK 3 says nothing if it can't look at the window that asks.
+    assert_eq!([3, 14, 15].map(|op| b.p.ask(&mut s, q(op, 0).w(COPIER))[0]), [1; 3]);
+    assert_eq!(b.p.error(&mut s, q(25, 0).w(COPIER).w(0).b(&{ let mut e = [0; 32]; e[0] = 2; e })), 3);
+}
+#[test]
+fn an_asked_program_may_look_at_the_window() {
+    let mut s = server();
+    let (a, b) = (Copies::new(&mut s), Copies::new(&mut s));
+    a.copies(&mut s, "x");
+    let here = b.p.atom(&mut s, "HERE");
+    assert_eq!([3, 14, 15].map(|op| a.p.error(&mut s, q(op, 0).w(b.w))), [3, 9, 3]);
+    b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], here, 0]));
+    a.p.hear(&mut s);
+    let tree = a.p.ask(&mut s, q(15, 0).w(b.w));
+    assert_eq!((tree[0], u32at(&tree, 8), u16at(&tree, 16)), (1, ROOT, 0));
+    assert_eq!([3, 14].map(|op| a.p.ask(&mut s, q(op, 0).w(b.w))[0]), [1; 2]);
+}
+/// What an asked program is told to do must not end it, whatever the one that asked does meanwhile.
+#[test]
+fn asking_does_not_end_a_program() {
+    let mut s = server();
+    let (a, mut b) = (Copies::new(&mut s), Copies::new(&mut s));
+    a.copies(&mut s, "x");
+    let answer = |s: &mut S, a: &Copies, w: u32, prop: u32| { let mut e = [0u8; 32]; e[0] = 31; for (i, v) in [0, w, a.n[0], a.n[2], prop].iter().enumerate() { e[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes()); } [a.p.error(s, q(18, 0).w(w).ws(&[prop, a.n[2], 8, 5]).b(b"hello")), a.p.error(s, q(25, 0).w(w).w(0).b(&e))] };
+    // More questions than are kept: the first is still answered.
+    let names: Vec<u32> = (0..80).map(|i| b.p.atom(&mut s, &format!("P{i}"))).collect();
+    for n in &names { b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], *n, 0])); }
+    assert_eq!(kinds(&b.p.hear(&mut s)), vec![31; 16]);
+    assert_eq!(a.p.hear(&mut s).len(), 64);
+    for n in &names[..64] { assert_eq!(answer(&mut s, &a, b.w, *n), [0; 2]); }
+    // The one that asks has no room.
+    big(&mut s, &b.p);
+    b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], names[70], 0]));
+    let full = b.p.atom(&mut s, "FULL");
+    assert!(long(&mut s, &b.p, q(18, 0).w(b.w).ws(&[full, 31, 8, (4 << 20) - 9000]).b(&vec![0; (4 << 20) - 9000])));
+    assert!(b.p.hear(&mut s).iter().all(|e| e[0] != 0));
+    assert_eq!(a.p.error(&mut s, q(18, 0).w(b.w).ws(&[names[70], a.n[2], 8, 9000]).b(&[1; 9000])), 0);
+    assert_eq!(answer(&mut s, &a, b.w, names[70])[1], 0);
+    // Its window goes, and then the program itself.
+    let w = shown(&mut s, &mut b.p, 0);
+    b.p.say(&mut s, q(24, 0).ws(&[w, b.n[0], b.n[2], names[0], 0]));
+    b.p.say(&mut s, q(4, 0).w(w));
+    assert_eq!(answer(&mut s, &a, w, names[0]), [0; 2]);
+    b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], names[0], 0]));
+    s.gone(b.p.who);
+    assert_eq!(answer(&mut s, &a, b.w, names[0]), [0; 2]);
+    // Later on it is an error again.
+    wakes(&mut s, 61_000);
+    assert_eq!(answer(&mut s, &a, b.w, names[0]), [3; 2]);
+}
+#[test]
+fn what_was_copied_outlives_its_program() {
+    let copied = |s: &mut S| { let a = Copies::new(s); a.copies(s, "kept"); a };
+    let gives_up = |s: &mut S, a: &Copies| a.p.say(s, q(22, 0).ws(&[0, a.n[0], 0]));
+    // It ends, or its window goes: the server has it.
+    let mut s = server();
+    let (a, b) = (copied(&mut s), Copies::new(&mut s));
+    s.gone(a.p.who);
+    assert_eq!((b.holder(&mut s, b.n[0]), b.pastes(&mut s, b.n[0], "UTF8_STRING")), (COPIER, Some((b.n[2], 8, b"kept".to_vec()))));
+    let a = copied(&mut s);
+    a.p.fine(&mut s, q(4, 0).w(a.w));
+    wakes(&mut s, 5000);
+    assert_eq!((b.holder(&mut s, b.n[0]), s.desk.clip.1.as_str()), (COPIER, "kept"));
+    // It says that it has nothing any more, and means it.
+    let a = copied(&mut s);
+    gives_up(&mut s, &a);
+    assert!((900..1100).contains(&s.next().unwrap()));
+    wakes(&mut s, 900);
+    assert_eq!(s.desk.clip.1, "kept");
+    wakes(&mut s, 200);
+    assert_eq!((b.holder(&mut s, b.n[0]), s.next(), s.desk.clip.1.as_str()), (0, None, ""));
+    // It says so because it ends, or because a window closes, before or after.
+    let a = copied(&mut s);
+    gives_up(&mut s, &a);
+    s.gone(a.p.who);
+    wakes(&mut s, 2000);
+    assert_eq!(s.desk.clip.1, "kept");
+    for first in [true, false] {
+        let mut a = copied(&mut s);
+        let w = shown(&mut s, &mut a.p, 0);
+        wakes(&mut s, 3000);
+        if first { gives_up(&mut s, &a); }
+        wakes(&mut s, 500);
+        a.p.fine(&mut s, q(4, 0).w(w));
+        if !first { wakes(&mut s, 400); gives_up(&mut s, &a); }
+        wakes(&mut s, 2000);
+        assert_eq!((b.holder(&mut s, b.n[0]), s.desk.clip.1.as_str()), (COPIER, "kept"), "{first}");
+    }
+    // Somebody else copies in that second.
+    let a = copied(&mut s);
+    gives_up(&mut s, &a);
+    elsewhere(&mut s, "newer");
+    wakes(&mut s, 2000);
+    assert_eq!(s.desk.clip.1, "newer");
+    // A password goes with its program, and at once.
+    for ends in [true, false] {
+        let a = Copies::new(&mut s);
+        a.takes(&mut s);
+        a.lists(&mut s, &["UTF8_STRING", "x-kde-passwordManagerHint"]);
+        let q0 = a.one(&mut s, a.n[2]);
+        a.writes(&mut s, q0, a.n[2], 8, b"hunter2");
+        a.says(&mut s, q0, true);
+        assert_eq!(s.desk.clip.1, "hunter2");
+        if ends { s.gone(a.p.who); } else { gives_up(&mut s, &a); }
+        assert_eq!(s.desk.clip.1, "", "{ends}");
+    }
+    // And nothing newer goes with it.
+    elsewhere(&mut s, "mine");
+    wakes(&mut s, 1);
+    // One that ends before it answered leaves nothing, not what was there before.
+    let a = Copies::new(&mut s);
+    a.takes(&mut s);
+    s.gone(a.p.who);
+    assert_eq!(s.desk.clip.1, "");
+    assert!(s.window(COPIER).unwrap().props.is_empty());
+}
+#[test]
+fn what_others_copy_reaches_x11_programs() {
+    let mut s = server();
+    let (a, b) = (Copies::new(&mut s), Copies::new(&mut s));
+    assert_eq!((a.holder(&mut s, a.n[0]), a.pastes(&mut s, a.n[0], "UTF8_STRING")), (0, None));
+    a.copies(&mut s, "old");
+    // Before it hears of the key that pastes, it hears that its text isn't the newest.
+    elsewhere(&mut s, "über €\n");
+    let now = s.now;
+    s.event([1, 1, 47, 118, 2, 0], now);
+    let e = a.p.hear(&mut s);
+    let (lost, key) = (e.iter().position(|e| e[0] == 29).unwrap(), e.iter().position(|e| e[0] == 2));
+    assert!(key.is_none_or(|k| lost < k));
+    assert_eq!([8, 12].map(|i| u32at(&e[lost], i)), [a.w, a.n[0]]);
+    assert_eq!(a.holder(&mut s, a.n[0]), COPIER);
+    let utf8 = "über €\n".as_bytes().to_vec();
+    let [mime, plain] = ["text/plain;charset=utf-8", "text/plain"].map(|n| a.p.atom(&mut s, n));
+    // PRIMARY gives the same for as long as nobody has selected something.
+    for name in [a.n[0], 1] {
+        for (form, kind) in [("UTF8_STRING", a.n[2]), ("TEXT", a.n[2]), ("text/plain;charset=utf-8", mime), ("text/plain", plain)] { assert_eq!(a.pastes(&mut s, name, form), Some((kind, 8, utf8.clone())), "{form}"); }
+        assert_eq!(a.pastes(&mut s, name, "STRING"), Some((31, 8, b"\xFCber ?\n".to_vec())));
+        assert_eq!(a.pastes(&mut s, name, "image/png"), None);
+    }
+    let (kind, format, l) = a.pastes(&mut s, a.n[0], "TARGETS").unwrap();
+    let all: Vec<u32> = ["TARGETS", "MULTIPLE", "TIMESTAMP", "UTF8_STRING", "STRING", "TEXT", "text/plain", "text/plain;charset=utf-8"].iter().map(|n| a.p.atom(&mut s, n)).collect();
+    assert_eq!((kind, format, l.len()), (4, 32, 32));
+    assert!(all.iter().all(|a| words(&l).contains(a)));
+    let (kind, format, t) = a.pastes(&mut s, a.n[0], "TIMESTAMP").unwrap();
+    assert!((kind, format) == (19, 32) && words(&t)[0] != 0);
+    b.p.fine(&mut s, q(22, 0).ws(&[b.w, 1, 0]));
+    assert_eq!((a.holder(&mut s, 1), a.holder(&mut s, a.n[0]), s.desk.clip.1.as_str()), (b.w, COPIER, "über €\n"));
+    assert!(b.asked(&mut s).is_empty());
+    // Without a place to put it, it goes where the form's name says.
+    a.p.say(&mut s, q(24, 0).ws(&[a.w, a.n[0], a.n[2], 0, 0]));
+    assert_eq!(&a.p.ask(&mut s, q(20, 0).w(a.w).ws(&[a.n[2], 0, 0, 100]))[32..34], "ü".as_bytes());
+    // Several at once. What can't be had loses its place in the list.
+    let names = ["M1", "M2", "M3", "M4", "LIST"].map(|n| a.p.atom(&mut s, n));
+    let [png, multiple] = ["image/png", "MULTIPLE"].map(|n| a.p.atom(&mut s, n));
+    let pairs: Vec<u8> = [a.n[2], names[0], png, names[1], 31, names[2], multiple, names[3], 31, 0, 31, 0xFFFFFF].iter().flat_map(|v| v.to_le_bytes()).collect();
+    a.p.set(&mut s, 0, a.w, names[4], 4, 32, &pairs);
+    a.p.hear(&mut s);
+    a.p.say(&mut s, q(24, 0).ws(&[a.w, a.n[0], multiple, names[4], 0]));
+    assert_eq!(a.p.hear(&mut s).last().map(|e| (e[0], u32at(e, 20))), Some((31, names[4])));
+    let mut get = |n: u32| a.p.ask(&mut s, q(20, 0).w(a.w).ws(&[n, 0, 0, 100]))[32..].to_vec();
+    assert_eq!(words(&get(names[4])), [a.n[2], names[0], png, 0, 31, names[2], multiple, 0, 31, 0, 31, 0]);
+    assert_eq!((get(names[0])[..2].to_vec(), get(names[1]).len(), get(names[2])[0]), ("ü".as_bytes().to_vec(), 0, 0xFC));
+    // 1 MB comes whole. Without room for it there is none, and no error.
+    elsewhere(&mut s, &"x".repeat(1 << 20));
+    wakes(&mut s, 1);
+    assert_eq!(a.pastes(&mut s, a.n[0], "UTF8_STRING").unwrap().2.len(), 1 << 20);
+    for i in 0..4 { let n = a.p.atom(&mut s, &format!("BIG{i}")); a.p.say(&mut s, q(24, 0).ws(&[a.w, a.n[0], a.n[2], n, 0])); let e = a.p.hear(&mut s); assert_eq!((e.last().map(|e| (e[0], u32at(e, 20))), e.iter().all(|e| e[0] != 0)), (Some((31, if i < 3 { n } else { 0 })), true)); }
+    // Nothing at all.
+    elsewhere(&mut s, "");
+    wakes(&mut s, 1);
+    assert_eq!((a.holder(&mut s, a.n[0]), a.pastes(&mut s, a.n[0], "TARGETS")), (0, None));
+    // Nothing of all this is in what the server says.
+    assert!(s.log.iter().all(|l| !l.contains("ber") && !l.contains("xx")), "{:?}", s.log);
+}
+/// Asking for a long text again and again is work, and others get their turn.
+#[test]
+fn pasting_waits_its_turn() {
+    let mut s = server();
+    let a = Copies::new(&mut s);
+    elsewhere(&mut s, &"x".repeat(1 << 20));
+    wakes(&mut s, 1);
+    let all: Vec<u8> = (0..5000).flat_map(|_| q(24, 0).ws(&[a.w, a.n[0], a.n[2], a.n[2], 0]).done()).collect();
+    let start = worked();
+    assert!(s.feed(a.p.who, &all));
+    assert!(s.busy(a.p.who).0, "it did all of them at once");
+    let took = worked() - start;
+    assert!(took < 400, "{took} ms");
+}
+#[test]
+fn xfixes_tells_who_has_what() {
+    let mut s = server();
+    let (a, b) = (Copies::new(&mut s), Copies::new(&mut s));
+    let r = b.p.ask(&mut s, q(98, 0).h(6).h(0).b(b"XFIXES"));
+    assert_eq!(r[8..12], [1, FIXES, 81, 133]);
+    let list = b.p.ask(&mut s, q(99, 0));
+    assert!(list[1] == 3 && list.windows(7).any(|w| w == b"\x06XFIXES"));
+    let mut version = |a, c| { let r = b.p.ask(&mut s, q(FIXES, 0).ws(&[a, c])); (u32at(&r, 8), u32at(&r, 12)) };
+    assert_eq!([version(6, 0), version(2, 0), version(1, 3), version(0, 0)], [(2, 0), (2, 0), (1, 3), (0, 0)]);
+    let listen = |w: u32, name: u32, mask: u32| q(FIXES, 2).ws(&[w, name, mask]);
+    b.p.fine(&mut s, listen(ROOT, b.n[0], 7));
+    b.p.fine(&mut s, listen(b.w, 1, 1));
+    assert_eq!([listen(a.w, 1, 1), listen(b.w, 0xFFFFFF, 1), listen(b.w, 1, 8), q(FIXES, 2)].map(|r| b.p.error(&mut s, r)), [3, 5, 2, 16]);
+    // Which kind of news, the window that listens, who has it now, and what.
+    let news = |s: &mut S| b.p.hear(s).iter().filter(|e| e[0] == 81).map(|e| (e[1], u32at(e, 4), u32at(e, 8), u32at(e, 12))).collect::<Vec<_>>();
+    let (clip, had) = (b.n[0], |s: &mut S| { let e = b.p.hear(s); e.iter().filter(|e| e[0] == 81 && u32at(e, 12) == b.n[0]).map(|e| u32at(e, 20)).last().unwrap() });
+    elsewhere(&mut s, "one");
+    wakes(&mut s, 1);
+    assert_eq!(news(&mut s), [(0, ROOT, COPIER, clip), (0, b.w, COPIER, 1)]);
+    a.takes(&mut s);
+    assert_eq!(news(&mut s), [(0, ROOT, a.w, clip)]);
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
+    a.writes(&mut s, q0, a.n[2], 8, b"two");
+    a.says(&mut s, q0, true);
+    assert_eq!(news(&mut s), [(0, b.w, COPIER, 1)]);
+    // Qt believes only what is later than what it knows.
+    a.takes(&mut s);
+    let first = had(&mut s);
+    elsewhere(&mut s, "three");
+    wakes(&mut s, 0);
+    assert!(had(&mut s) > first);
+    a.copies(&mut s, "four");
+    news(&mut s);
+    s.gone(a.p.who);
+    assert_eq!(news(&mut s), [(2, ROOT, COPIER, clip)]);
+    // The rest of version 2 is there, does nothing, and answers only where the protocol has an answer.
+    for op in [1u8, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 26, 27] { b.p.hear(&mut s); b.p.say(&mut s, q(FIXES, op).ws(&[b.w; 5])); assert!(b.p.hear(&mut s).is_empty(), "{op}"); }
+    for op in [4, 19, 24, 25] { let r = b.p.ask(&mut s, q(FIXES, op).ws(&[b.w; 2])); assert_eq!((r[0], r.len() >= 32), (1, true), "{op}"); }
+    assert_eq!(b.p.error(&mut s, q(FIXES, 28)), 1);
+    // Limits, and no more news after the window or the wish has gone.
+    b.p.fine(&mut s, listen(ROOT, clip, 0));
+    elsewhere(&mut s, "five");
+    wakes(&mut s, 1);
+    assert_eq!(news(&mut s), [(0, b.w, COPIER, 1)]);
+    let many: Vec<u8> = (0..40).map(|i| { let n = b.p.atom(&mut s, &format!("S{i}")); b.p.error(&mut s, listen(b.w, n, 1)) }).collect();
+    assert_eq!((many.iter().filter(|e| **e == 0).count(), many[39]), (31, 11));
+    b.p.fine(&mut s, q(4, 0).w(b.w));
+    elsewhere(&mut s, "six");
+    wakes(&mut s, 1);
+    assert!(news(&mut s).is_empty());
+}
+/// Somebody who copies without end doesn't fill up a program that listens and has no time just now. Afterwards it knows how things are.
+#[test]
+fn news_does_not_pile_up() {
+    let mut s = server();
+    let (a, b) = (Copies::new(&mut s), Copies::new(&mut s));
+    b.p.fine(&mut s, q(FIXES, 2).ws(&[b.w, b.n[0], 7]));
+    let two: Vec<u8> = (0..600).flat_map(|_| [q(22, 0).ws(&[a.w, a.n[0], 0]).done(), q(22, 0).ws(&[0, a.n[0], 0]).done()].concat()).collect();
+    for _ in 0..200 { let mut more: &[u8] = &two; while s.feed(a.p.who, more) && s.busy(a.p.who).0 { more = &[]; } s.output(a.p.who).clear(); wakes(&mut s, 0); }
+    assert!(s.output(b.p.who).len() < 2 << 20, "{}", s.output(b.p.who).len());
+    a.takes(&mut s);
+    b.p.hear(&mut s);
+    wakes(&mut s, 0);
+    let e = b.p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], u32at(e, 8))).collect::<Vec<_>>(), [(81, a.w)]);
+}
 #[test]
 fn a_hostile_program_does_no_harm() {
     let mut s = server();
@@ -1600,7 +2048,7 @@ fn a_hostile_program_does_no_harm() {
     let secret = good.atom(&mut s, "SECRET");
     good.set(&mut s, 0, w, secret, 31, 8, b"mine");
     let (mut d, mut times, start) = (Dice(0xDEAD_BEEF_0BAD_F00D), 0, std::time::Instant::now());
-    let odd = [0u32, 1, 2, 3, 7, 255, 0x7FFF, 0x8000, 0xFFFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF, 0x4000_4000, ROOT, 0x11, 0x12, 0x13];
+    let odd = [0u32, 1, 2, 3, 7, 255, 0x7FFF, 0x8000, 0xFFFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF, 0x4000_4000, ROOT, 0x11, 0x12, 0x13, COPIER];
     let mem = most(|| for round in 0..150 {
         let p = P::new(&mut s);
         if round % 2 == 0 { big(&mut s, &p); }
@@ -1608,7 +2056,7 @@ fn a_hostile_program_does_no_harm() {
         for r in [q(1, 0).w(p.base + 1).w(ROOT).hs(&[0, 0, 200, 100]).h(1).h(1).w(0).w(EVENTS).w(!0 & !(1 << 20 | 1 << 18)), q(1, 0).w(p.base + 2).w(p.base + 1).hs(&[5, 5, 50, 50]).h(1).h(1).w(0).w(0), q(53, 24).w(p.base + 3).w(ROOT).hs(&[30, 30]), q(53, 1).w(p.base + 4).w(ROOT).hs(&[8, 8]), q(55, 0).w(p.base + 5).w(p.base + 3).w(0), q(45, 0).w(p.base + 6).h(1).h(0).b(b"*"), q(8, 0).w(p.base + 1), q(8, 0).w(p.base + 2)] { p.say(&mut s, r); }
         for _ in 0..400 {
             let op = d.n(0, 256) as u8;
-            let op = if op > 200 { XI } else if op > 135 { d.n(1, 78) as u8 } else { op };
+            let op = if op > 240 { FIXES } else if op > 200 { XI } else if op > 135 { d.n(1, 78) as u8 } else { op };
             let mut r = q(op, if op == XI { d.n(38, 64) } else if d.n(0, 2) == 0 { d.n(0, 4) } else { d.n(0, 256) } as u8);
             for _ in 0..d.n(0, 14) { r = r.w(match d.n(0, 10) { 0..=4 => p.base + d.n(0, 9) as u32, 5 => good.base + d.n(0, 4) as u32, 6 | 7 => odd[d.n(0, odd.len() as i32) as usize], 8 => (d.n(0, 300) | d.n(0, 300) << 16) as u32, _ => d.n(0, i32::MAX) as u32 }); }
             let mut b = r.done();

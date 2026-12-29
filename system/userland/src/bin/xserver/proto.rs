@@ -7,12 +7,16 @@ pub const COLOURS: u32 = 0x11;
 pub const VISUAL: u32 = 0x12;
 /// The window that says a window manager is there.
 pub const MANAGER: u32 = 0x13;
+/// The window that asks programs what they copied, and answers for everybody else.
+pub const COPIER: u32 = 0x14;
 pub const RANGE: u32 = 0x20_0000;
 /// The longest request, in bytes.
 pub const LONGEST: usize = 16 << 20;
-/// The requests of the extensions BIG-REQUESTS and XInputExtension.
+/// The requests of the extensions BIG-REQUESTS, XInputExtension and XFIXES, and the first event of the last.
 pub const BIG: u8 = 128;
 pub const XI: u8 = 129;
+pub const FIXES: u8 = 130;
+pub const FIXED: u8 = 81;
 
 // Errors, by the protocol's numbers.
 pub const REQUEST: u8 = 1;
@@ -33,6 +37,14 @@ pub const LENGTH: u8 = 16;
 pub const MISSING: u8 = 17;
 /// XInput's own: there is no such device.
 pub const DEVICE: u8 = 128;
+/// XFIXES' own: there is no such region. Nothing here says so.
+pub const REGION: u8 = 133;
+
+// Names that have a number in the protocol itself.
+pub const PRIMARY: u32 = 1;
+pub const ATOM_ATOM: u32 = 4;
+pub const INTEGER: u32 = 19;
+pub const STRING: u32 = 31;
 
 /// What went wrong: the error's number and the value it is about.
 pub type No = (u8, u32);

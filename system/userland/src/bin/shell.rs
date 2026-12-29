@@ -94,6 +94,8 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mjobs\x1b[0m, \x1b[36mfg\x1b[0m, \x1b[36mbg\x1b[0m        list what is stopped or in the background, go on with it here or there
   \x1b[36mfetch\x1b[0m               get a file from a website: fetch https://example.com/file
   \x1b[36mbeep\x1b[0m                play a tone: beep 440 500 is 440 hertz for half a second
+  \x1b[36mclip\x1b[0m                copy what a program prints: ls | clip
+  \x1b[36mclip --paste\x1b[0m        print what was copied last
   \x1b[36mclear\x1b[0m, \x1b[36mexit\x1b[0m         tidy the screen, close the terminal
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
   Join programs with |, save output with > file. Up arrow repeats earlier commands.
@@ -122,6 +124,8 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
         }
         "poweroff" => { syscall(POWER, [0; 6]); Ok(0) }
         "restart" => { syscall(POWER, [1, 0, 0, 0, 0, 0]); Ok(0) }
+        // In DOS this copies files.
+        "copy" if !have("copy") => Err("To copy files, type cp. To copy text, send it to clip: echo hello | clip".into()),
         // The rest stand in for the usual tools when those aren't on the disk.
         "clear" if !have("clear") => { let _ = out.write_all(b"\x1b[H\x1b[2J\x1b[3J"); Ok(0) }
         "echo" if !have("echo") => { let _ = out.write_all(&name::raw(&(a[1..].join(" ") + "\n"))); Ok(0) }

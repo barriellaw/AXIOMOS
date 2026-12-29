@@ -1463,6 +1463,15 @@ fn attack() {
         assert_eq!((call!(62, next, 9), call!(61, next, 0, 0, 0), call!(62, first, 9), call!(61, first, 0, 0, 0)), (0, next, 0, first));
         assert_eq!((get(f, false), call!(3, f)), (0, 0));
     }
+    // The clipboard: places that aren't the program's, a text that runs past its memory, one that is too long and one that isn't text. What was there stays.
+    let (text, mut back, mut count) = (b"on the clipboard", [0u8; 16], 0u64);
+    let first = call!(0xA00B, text.as_ptr(), 16);
+    assert!(first > 0);
+    let edge = call!(9, 0, 8192, 3, 0x22, -1i64, 0) as u64 + 4088;
+    assert_eq!(call!(11, edge + 8, 4096), 0);
+    for at in [KERNEL, NOWHERE, (1 << 47) - 8, edge] { assert_eq!((why(call!(0xA00B, at, 16)), why(call!(0xA00C, at, 16, 0)), why(call!(0xA00C, 0, 0, at + 4))), (-14, -14, -14), "{at:x}"); }
+    assert_eq!((why(call!(0xA00B, text.as_ptr(), 1u64 << 40)), why(call!(0xA00B, text.as_ptr(), (1 << 20) + 1)), why(call!(0xA00B, b"\xFFx".as_ptr(), 2))), (-22, -22, -22));
+    assert_eq!((call!(0xA00C, back.as_mut_ptr(), 1u64 << 40, &raw mut count), count as i64, &back), (16, first, text));
     // What tells about window events takes nothing and gives nothing. Windows as large as they may be, until there is no memory
     // for another, and one that wants to grow by then.
     let f = call!(0xA00F);
@@ -4823,6 +4832,18 @@ fn only_a_way_that_works_is_used() {
     assert!(axiom_host::starts_with("none"));
     assert!(!axiom_host::starts_with("pa,server=/nowhere/at/all") && !axiom_host::starts_with("telegraph"));
 }
+/// What one program copies, another can paste, and what is refused leaves the clipboard as it was.
+#[test]
+fn one_clipboard_for_all_programs() {
+    if !ready() || !tools() { return; }
+    let much = |n: usize| format!("busybox head -c {n} /dev/zero | busybox tr '\\000' x | clip\n");
+    let t = inside("clip", &format!("clip --paste | busybox wc -c\necho grüße, 世界 | clip\necho a $?\nclip --paste\n{}echo b $?\nclip --paste | busybox wc -c\n{}echo c $?\nclip --paste | busybox wc -c\nbusybox printf 'ab\\377' | clip\necho d $?\nclip --paste | busybox md5sum\n\
+        busybox printf 'two\\nlines' | clip\nclip --paste\necho .\nbusybox printf '' | clip\necho e $?\nclip --paste | busybox wc -c\nclip what\necho f $?\ncopy a b\necho g $?\n", much(1 << 20), much((1 << 20) + 1)), &[]);
+    has(&t, &["0\na 0\ngrüße, 世界\nb 0\n1048576\nThis is too much to copy at once: the clipboard holds 1 MB of text.\nc 1\n1048576\nThis isn't text, so it can't be copied.\nd 1\n",
+        &format!("{}  -\n", XS), "two\nlines.\ne 0\n0\n", "\nf 2\n", "To copy files, type cp. To copy text, send it to clip: echo hello | clip\ng 1\n"]);
+}
+/// The MD5 sum of 1,048,576 times the letter x.
+const XS: &str = "b561f87202d04959e37588ee05cf5b10";
 /// What `sounds.exe` says with each of these letters, and what was heard of it all.
 /// The pause at the end is for QEMU: on a busy computer it is a little behind with the file when AXIOM turns off.
 fn sounds(name: &str, what: &str, more: &str, card: &[String]) -> String {

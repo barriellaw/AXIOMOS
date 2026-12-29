@@ -22,6 +22,8 @@ pub const EXPLAIN: u64 = 0xA005;
 pub const POWER: u64 = 0xA006;
 pub const MESSAGE: u64 = 0xA007;
 pub const SCREEN: u64 = 0xA008;
+pub const CLIP_SET: u64 = 0xA00B;
+pub const CLIP_GET: u64 = 0xA00C;
 /// Gives a file that can be read exactly when `WIN_EVENT` has something, to be waited for together with others.
 pub const WIN_WAIT: u64 = 0xA00F;
 
@@ -62,6 +64,22 @@ pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);
     let n = syscall(EXPLAIN, [p.as_ptr() as u64, b.as_mut_ptr() as u64, 600, 0, 0, 0]);
     (n > 0).then(|| String::from_utf8_lossy(&b[..n as usize]).into_owned())
+}
+/// Puts a text on the clipboard that all programs share, and says how often that changed by then. After an error the old one is still there.
+pub fn clip_set(text: &str) -> std::io::Result<u64> {
+    match syscall(CLIP_SET, [text.as_ptr() as u64, text.len() as u64, 0, 0, 0, 0]) { n if n < 0 => Err(std::io::Error::from_raw_os_error(-n as i32)), n => Ok(n as u64) }
+}
+/// What is on the clipboard, and the same count.
+pub fn clip_get() -> std::io::Result<(String, u64)> {
+    let (mut b, mut count) = (Vec::new(), 0u64);
+    // Another program may copy something longer in between.
+    loop {
+        let n = syscall(CLIP_GET, [b.as_mut_ptr() as u64, b.len() as u64, &mut count as *mut u64 as u64, 0, 0, 0]);
+        if n < 0 { return Err(std::io::Error::from_raw_os_error(-n as i32)); }
+        let whole = n as usize <= b.len();
+        b.resize(n as usize, 0);
+        if whole { return Ok((String::from_utf8_lossy(&b).into_owned(), count)); }
+    }
 }
 pub fn message(title: &str, text: &str) -> bool { syscall(MESSAGE, [cstr(title).as_ptr() as u64, cstr(text).as_ptr() as u64, 0, 0, 0, 0]) == 0 }
 

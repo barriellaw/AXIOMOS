@@ -1428,6 +1428,16 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,
         0xA001 => { let len = desktop::win_bytes(a[0])?; desktop::win_paint(a[0], user(a[1], len)?)?; 0 }
         0xA009 => { desktop::win_size(a[0], a[1] as i32, a[2] as i32)?; 0 }
+        // Longer than allowed is refused before anybody looks at so much memory.
+        0xA00B => if a[1] > desktop::CLIP_MAX as u64 { return Err(22) } else { desktop::clip_set(user(a[0], a[1] as usize)?)? },
+        0xA00C => {
+            let (text, count) = desktop::clip_get();
+            let k = text.len().min(a[1] as usize);
+            if a[2] != 0 { user_mut(a[2], 8)?; }
+            user_mut(a[0], k)?.copy_from_slice(&text[..k]);
+            if a[2] != 0 { put(a[2], *count)?; }
+            text.len() as u64
+        }
         // Next event of any of this program's windows, waiting up to a[1] milliseconds.
         0xA002 => {
             let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));

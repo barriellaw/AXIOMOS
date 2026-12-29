@@ -111,6 +111,18 @@ pub fn win_paint(id: u64, px: &[u8]) -> Result<(), i32> {
 }
 /// Everything a program's window is told goes through here. Programs that wait with epoll are woken by the count.
 fn tell(events: &mut VecDeque<[u32; 6]>, e: [u32; 6]) { events.push_back(e); *SEEN.get() += 1; }
+/// What was copied last, for all programs and windows, and a count that goes up with every change. It is always text. Never log it.
+static CLIP: Global<(Vec<u8>, u64)> = Global::new((Vec::new(), 1));
+pub const CLIP_MAX: usize = 1 << 20;
+/// After an error the old text is still there.
+pub fn clip_set(b: &[u8]) -> Result<u64, i32> {
+    if b.len() > CLIP_MAX || core::str::from_utf8(b).is_err() { return Err(22); }
+    if mem::tight(mem::heap_cost(b.len()) as usize) { return Err(12); }
+    let c = CLIP.get();
+    *c = (b.to_vec(), c.1 + 1);
+    Ok(c.1)
+}
+pub fn clip_get() -> &'static (Vec<u8>, u64) { CLIP.get() }
 static SEEN: Global<u64> = Global::new(0);
 pub fn events_seen() -> u64 { *SEEN.get() }
 pub fn has_event(pid: i32) -> bool { desk().wins.iter().any(|w| matches!(&w.body, Body::Program { pid: p, events, .. } if *p == pid && !events.is_empty())) }

@@ -1,6 +1,6 @@
 # 14. Settings: time zone and keyboard layout
 
-**Status:** Stages 1 and 2 built 2026-12-29 (`315990d`, `f1f9a7c`, and the commit after them), and stage 3, UK and German keyboards, the same day (`c6b32c4`, and the commits after it). Stage 4, the Settings window and the other layouts, is next.
+**Status:** Stages 1 and 2 built 2026-12-29 (`315990d`, `f1f9a7c`, and the commit after them), and stage 3, UK and German keyboards, the same day (`c6b32c4`, and the commits after it). Stage 4, seven more keyboards and the Settings window, also that day (`4d672e7`, `c5fe01b`, `07b7d52`; what a review found: the commit after it). "Why" says how it was before.
 **Needs first:** nothing to work for one session. 05 (files that last) for a choice to be
 remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 
@@ -277,20 +277,21 @@ A character with no glyph draws as an empty box.
 One `Body::Settings`, 480 by 370, so that it fits on the smallest screen of a safe start (640 by 480), and that can't be made larger. Opening it again brings the one there is to the front. Three rows, `Time zone`, `Clock` and `Keyboard`, each a label and the value **in use**, asked of the kernel each time and not of the file: a mistake in the file changes nothing, and the
 window may not say otherwise. Below them the local time in large letters, so the choice can be seen to have worked. It is drawn anew after every `apply` and when the minute changes. 63 and 72 add pages of their own later.
 
-- **A click on a row opens its list in the same window,** with a button `Back` above it. The value in use is marked when the list opens. One click chooses; the choice applies at once, is written to the file, and the three rows are there again.
-  The second click of a double one does nothing here, or whoever clicks twice on a row would choose the line that lies under the pointer.
+- **A click on a row opens its list in the same window,** with a button `Back` above it. The value in use is marked when the list opens, and a list begins at its top, or as far down as it takes to see that line: never where the one before was scrolled to. A thin bar at the right shows how much more there is. One click chooses; the choice applies at once, is written to the file, and the three rows are there again.
+  Clicks within 450 ms after the page has changed do nothing, or whoever clicks twice or three times on a row would choose the line that lies under the pointer.
 - **Keys:** up, down, Page Up and Page Down move the mark, Enter does what a click on it does, Escape and Backspace go one step back, and close nothing. A letter goes to the next line that begins with it, and from the last of them to the first: `America` has more than 140 places. The wheel moves the mark, as in Files.
 - **Time zone:** first the region, then the place. `UTC` is a line among the regions and is chosen at once. The list is `zone.tab`, with a country from `iso3166.tab` beside each place: `Oslo`, `Norway`. `zone1970.tab` won't do: it has one name for all places with the same time since 1970, so Oslo, Stockholm,
   Copenhagen and Amsterdam aren't in it. A place is shown with spaces for `_`, and written as it is called in the file. Both are sorted.
 - **Clock:** `24 hours, like 15:05` and `12 hours, like 3:05 PM`. **Keyboard:** `US`, `UK`, `German`, `French`, `Spanish`, `Portuguese`, `Italian`, `Swedish and Finnish`, `Danish`, `Norwegian`.
-- Somebody's own zone in `/etc/localtime`, which has no name, is shown as `your own file`. The first line is marked then. On a layout with dead keys a line below the time says what is missing: `Letters that take two keys, like ê, can't be typed yet.`
+- Somebody's own zone in `/etc/localtime`, which has no name, is shown as `your own file`. That, or a zone in use that isn't in `zone.tab`, such as `US/Eastern`, is the first line among the regions and is marked; choosing it goes back and changes nothing. Whoever picks another zone gives up a file of their own in `/etc/localtime`: a link takes its place. On a layout with dead keys a line below the time says what is missing: `Letters that take two keys, like ê, can't be typed yet.`
 
 **The tables may be anybody's.** `places` in `settings/text.rs` takes at most 1,000 lines that have a country's two letters and a name that `named` allows, with a region before the first `/`; it leaves the others out. A country without a name shows its two letters. The names are read when the list is opened, with the limits of "Reading" above,
 and let go when it closes. If there is none: `The list of places can't be read.`
 
 **Choosing** reads the settings file anew, changes the one line ("Rewriting it"), and then does the same as `SETTINGS 0`. A zone is looked up first, and one that isn't there writes nothing. It writes nothing either when the file says so already. A file is made only if there is none; `/etc/axiom` is made too if it is gone.
 A link is followed, as Notes does: what it leads to is changed, and it stays a link. Where the file can't be read or is a folder, a pipe or larger than 64 KB, or memory is short, nothing is written and nothing changes, and the reason stands in red under the time until the next key or click: `/etc/axiom/settings is no ordinary file, so nothing was changed.`,
-`The settings file is too large, so nothing was changed.`, otherwise what `explain` says.
+`The settings file is too large, so nothing was changed.`, otherwise what `explain` says. A link that leads nowhere counts as no ordinary file: a new one would take its place.
+If the line is written and then something can't be read that the settings need, the window says that: `This is in the settings file now, but not all of it could be read. AXIOM tries again every minute.`
 
 If `/etc/localtime` is a folder or a pipe, the clock follows the choice and programs can't: `Programs keep their old time: /etc/localtime is no file.`
 
@@ -352,6 +353,8 @@ It works in a safe start too: that needs no driver.
 - Every Windows program gets a letter's number in Unicode with `WM_CHAR`, also one that asked for the old kind (`RegisterClassA`), which expects code page 1252: right for `ö` and `£`, wrong for `€`.
 - A DOS program that reads a pipe gets the bytes of an arrow key (`ESC [ A`) as that key and 0x7F as Backspace when they are there early, and as they are when they come late or from a file.
 - `TZ` isn't heeded by Windows and DOS programs.
+- In the Settings window a list is scrolled with the wheel or keys only: its bar can't be dragged. A file of one's own in `/etc/localtime` isn't kept beside when another zone is chosen.
+- On `fr` and `it`, Caps Lock leaves `é`, `è`, `à`, `ç`, `ù` and `ò` small, as on Windows. X11 programs are given the key's four signs and may make capitals of them themselves, as on Linux. Not tried.
 - A running program follows another zone within a second, the taskbar and the page at `0x7FFE0000` when the minute changes.
 
 ## Open questions

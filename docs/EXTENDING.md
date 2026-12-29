@@ -155,7 +155,8 @@ In `system/kernel/src/desktop.rs`:
    opens it.
 2. Handle the new `Do` where the others are handled, draw the new `Body` in `Win`'s drawing
    code, and handle its keys and clicks beside the others.
-3. For a desktop icon, add to `ICONS` and `icon_do`.
+3. For a desktop icon, add to `ICONS` and `icon_do`, and its drawing to `icon`. A line in the menu goes into `menu_items`: the tests count lines from below, by the names at `TERMINAL` in `tests/axiom.rs`.
+4. What needs the desktop to be free, as `settings::choose` does, goes into the queue and is done in `tick`, not in a method of `Desk`.
 
 Apps here run inside the kernel. Prefer a userland program with a window (`WIN_CREATE` and
 friends) unless the app needs kernel data, as Monitor does.
@@ -202,11 +203,11 @@ Whatever makes a key, a salt or a nonce in the kernel takes it from `random::for
 
 ## A keyboard layout
 
-In `system/keys.rs`: its name at the end of `NAMES` (the place is its number, which programs see, so none is moved or used twice) and its table, taken from Microsoft's published chart. Then:
+In `system/keys.rs`, each at the end of its list (the place is its number, which programs see, so none is moved or used twice): its name in `NAMES`, what Settings calls it in `TITLES`, its two letters for the bar in `BAR`, and its chart, taken from Microsoft's published one: a key's number and up to four signs, a dot for none. Then:
 
 1. In `tests/keys.rs`, add it to the comparison with `ckbcomp`, with what differs on purpose. That test also wants a drawing for every sign: see the next part.
-2. Add what is on its keys for Windows to `windows`, and its two letters to the list beside `settings::layout()` in `desktop.rs`: the bar shows them, and a layout without them there stops the kernel.
-3. Its line in `docs/specs/14-settings.md`. A layout with dead keys waits for 59, or types their sign at once, as `de` does.
+2. Add what is on its keys for Windows to `windows`.
+3. Its line in `docs/specs/14-settings.md`. Until 59, a dead key gives nothing or its sign at once, as on `de`; a layout with such keys counts in `has_dead`, and Settings says what can't be typed.
 
 ## A font change
 

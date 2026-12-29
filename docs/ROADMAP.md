@@ -35,7 +35,7 @@ from one.
 | A program's support files do not reach the disk | `image::add_libraries` copies shared libraries only. python3 starts and fails |
 | A program can only be added before the disk is built | The message in `exec::identify` says so. No shared folder. `wget` can fetch one |
 | No AVX | `arch::init` turns XSAVE off on purpose. `task::Task` saves 512 bytes per thread |
-| Keyboards are US, UK or German, and nothing can be set but in a file | `NAMES` in `system/keys.rs`. `/etc/axiom/settings` |
+| Letters that take two keys can't be typed, and only time zone, clock and keyboard can be set in a window | `has_dead` in `system/keys.rs`. `Page` in `desktop.rs` |
 | Four named Windows programs fail | `docs/STATUS.md`: WordPad, Task Manager, Wine's `find`, signtool |
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
 | Windows scripts, WebAssembly, `.rpm` packages and AppImages are refused | `exec::identify` |
@@ -145,7 +145,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
 | 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | **Built 2026-12-29**: Terminal, Notes, Windows programs, `clip`, and the box for files. X11 programs came with 07 |
-| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | none; 05 to remember; 30 for stage 3 | medium | Stages 1 to 3, local time and UK and German keyboards, built 2026-12-29. Next: a window for settings, and French, Spanish, Portuguese, Italian and Nordic keyboards |
+| 14 | [Settings, time zone, keyboard](specs/14-settings.md) | none; 05 to remember; 30 for stage 3 | medium | **Built 2026-12-29**: local time, ten keyboards, and the Settings window |
 | 15 | [The Windows programs that failed](specs/15-windows-failures.md) | none; 09 for signtool | medium | Each is a named, repeatable failure |
 | 16 | [DOS completeness](specs/16-dos.md) | none; 10 for sound | medium, then large | No outside DOS program has been tried |
 | 17 | [Windows scripts](specs/17-windows-scripts.md) | none | small | Many Windows programs start from a `.bat` |
@@ -258,7 +258,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stage 4 of 14 (the Settings window, and the other keyboards), which other parts wait for. 46 (a browser) needs only the rest of 19 and 30. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: stage 3 of 30 (text at any size, for Windows programs), because 21 specs can't begin before 30 is done. 46 (a browser) then needs only its stage 4 and the rest of 19. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stages 1 and 2 of 64, stage 1 of 28, stages 1 and 2 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -284,7 +284,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 09 | Stages 1 to 4 | none |  |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
-| 14 | Stage 4 | `desktop.rs`, `fs.rs`, `gui.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 to 3 are built. What is left needs `desktop.rs` |
 | 15 | WordPad, Task Manager, `find` | `gui.rs` | signtool waits for 09 |
 | 16 | Stages 1 to 3 | none | Sound can come along: 10 is built |
 | 17 | All stages | `desktop.rs` | Little contact with others |

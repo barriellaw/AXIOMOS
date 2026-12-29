@@ -5,8 +5,8 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 536 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29; those of keyboards haven't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 547 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. At `d630f29` one of 193 end-to-end tests failed there: `limits_work_as_they_do_on_linux`, because two programs printed at the same moment, in one order here and in the other there. The test waits now; that, and the Settings window, haven't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -294,11 +294,18 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - A zone chosen in the file or by link is there after a restart, and a start in which nothing changed saves nothing. A job runs when clocks in the new zone show its time.
 - In the window, `cargo run` tells AXIOM this computer's zone. No disk or ISO made here has it on it.
 
-**Keyboards** (14, stage 3)
+**Keyboards** (14, stages 3 and 4)
 
 - On every test run, with a German keyboard: Terminal, the box for a file's name, Files and Notes; `zenity` (GTK 4), `yad` (GTK 3), `kdialog` (Qt 5), and in `kcalc` digits and the plus key; a Windows program and a DOS program of AXIOM's own. Letters with dots, `ß`, `€`, and with right Alt `@`, `|` and brackets.
-  With a UK one: Terminal, in a safe start. The two layouts are compared with this computer's own tables for them.
-- Never with a real German or UK keyboard: QEMU sends the keys' numbers, as such a keyboard does.
+  With a UK one: Terminal, in a safe start. With a Norwegian one: `æ`, `ø` and `å` in Terminal.
+- French, Spanish, Portuguese, Italian, Swedish and Finnish, and Danish have only been compared with this computer's own tables, as all ten have; nothing was typed with them in a program.
+- Never with a real keyboard of any of these: QEMU sends the keys' numbers, as such a keyboard does.
+
+**The Settings window** (14, stage 4)
+
+- On every test run, with the mouse and with keys alone: time zone, clock and keyboard are chosen, the bar and the window follow at once, and after a restart all three count. Remarks and other lines in the file stay as they were. A folder, a file of 100 KB, a link and a link to nowhere in the file's place stay too, and the window says why nothing changed.
+- In a safe start on 640 by 480 the whole menu, the window and what it says are in sight. Without a save disk, or with a full one, it says that the choices last until AXIOM is turned off.
+- Not tried: what it says when memory is short, or when the disk fails while the zone is read.
 
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
@@ -477,7 +484,7 @@ packages, Windows scripts.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
-  (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on a UK or German keyboard can be typed (spec 14, stage 4), and none that takes two keys, such as `é` on a German one (59). Windows programs get one size of text. Spec 30,
+  (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on the chosen keyboard can be typed (ten to choose from), and none that takes two keys, such as `é` on a German one or `ê` on a French one (59). Windows programs get one size of text. Spec 30,
   stages 3 and 4, and spec 59.
 - In a program that reads whole lines (`cat`), Backspace clears one cell too many right after a letter has filled the last column. The line itself stays
   right. In AXIOM's shell the cursor can stand a row too high when the next thing at a row's edge is a mark that AXIOM leaves out. Seen on 2026-12-27.
@@ -518,7 +525,7 @@ packages, Windows scripts.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
-- **Local time: what is missing.** A zone can only be chosen by writing `zone Europe/Lisbon` into `/etc/axiom/settings` or with `ln -sf` on `/etc/localtime`: the window for it is stage 4 of spec 14. From an ISO the clock shows UTC until then.
+- **Local time: what is missing.** From an ISO the clock shows UTC until somebody chooses a zone in Settings; nothing asks at the first start. Choosing one there replaces a file of one's own in `/etc/localtime` for good.
   The zone files are those of the computer that made the disk. Windows and DOS programs don't heed `TZ`. A Windows program that works out summer time by itself is wrong for Gaza, Hebron and Morocco, whose changes follow no yearly rule.
 - The time in `last-start.txt` and in the logs of services is UTC. The loader ignores the time zone the firmware gives, so on a PC whose clock runs on local time everything would be hours off.
 - After a stack overflow in the kernel the reason is shown and kept, but not which functions led there.
@@ -541,8 +548,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 81 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+(files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built. Of 19 (packages) `.deb` is built.
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 80 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

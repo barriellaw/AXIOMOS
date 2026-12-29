@@ -2,7 +2,7 @@
 
 **Status:** Stages 1 and 2 built 2026-12-27 (`b81df2f`, `cf1d936`, `d151df3`). Stages 3 and 4 aren't.
 **Needs first:** nothing.
-**Needed by:** stage 3 of 14 (letters on other keyboards), which can start now. 07, 33 and 35 look better with it.
+**Needed by:** 46, 58, 59 and what follows from them. 33 and 35 look better with it.
 
 This spec owns AXIOM's lettering and its file format. Spec 14 only lists which letters its
 keyboards type.

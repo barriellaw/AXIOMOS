@@ -61,7 +61,7 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
-| `tests/settings.rs` | The settings file's text, names of zones, and what the clock says, without QEMU |
+| `tests/settings.rs` | The settings file's text and changing it, names of zones, the list of places, and what the clock says, without QEMU |
 | `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
 | `tests/services.rs` | Service files, their order, what the watcher does when, time zones and when a job is due, without QEMU |
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
@@ -221,6 +221,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `settings/text.rs` imports nothing from the kernel. Whatever is newly believed from the settings file or a zone needs a lie about it in `attack`. A value that isn't valid is logged by its key alone, never its text.
   What a zone's name leads to is looked at after all links were followed. A read that failed changes nothing, and `apply` writes only what says something else: otherwise every start saves.
   Without a valid choice the kernel's clock goes by what programs find at `/etc/localtime`, whatever that is. What the watcher over services remembers of a time of day has a sum of the zone's rule with it (`mark`).
+- The Settings window shows what is in use, never what the file says. A choice is carried out by `tick` alone (`Do::Choose`): `settings::choose` asks for the desktop itself. It changes one line and nothing else, and nothing at all where the file isn't an ordinary one.
 - The builder's own zone never gets on a disk, an ISO or into a script: only a window is told it. Whatever copies zone files leaves out `localtime`.
 - The kernel's time, the logs and `last-start.txt` are UTC. Local time is made only where a person or a program sees it: "now" with today's offset, any other time with the offset it had then.
 - What a key gives is asked of `system/keys.rs`, nowhere else, with the layout that came with the event (its sixth value, only in kinds 1 and 6), never with one that was asked for earlier. It imports nothing, takes no memory and never panics.
@@ -342,7 +343,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; there is no window for settings yet. Keyboards: US, UK and German, chosen in that file.
+Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order

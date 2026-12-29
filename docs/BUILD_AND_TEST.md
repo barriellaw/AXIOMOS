@@ -259,7 +259,7 @@ error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever change
 
 ### `tests/settings.rs`
 
-Compiles `settings/text.rs` directly: the settings file with everything odd in it, names of zones good and harmful, and what the clock says with 24 and 12 hours.
+Compiles `settings/text.rs` directly: the settings file with everything odd in it, names of zones good and harmful, what the clock says with 24 and 12 hours, a line changed while every other byte stays, and the list of places, this computer's and damaged ones.
 
 ### `tests/keys.rs`
 
@@ -415,6 +415,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_german_keyboard_types_what_is_printed_on_it` | In Terminal, a box for a name, Files and Notes, with keys let go of in every order, and `DE` on the bar |
 | `a_uk_keyboard_works_in_a_safe_start` | Somebody may have to type a repair. The bar has room for `UK` beside "Safe start" |
 | `a_keyboard_that_isnt_valid_changes_nothing` | The one in use stays, the log says so once and not what was written, and a choice is there after a restart |
+| `settings_are_chosen_in_a_window` | All three choices with the mouse and with keys, what they do at once and after a restart, and that looking saves nothing |
+| `a_choice_destroys_no_file` | A folder, a large file, a link and a link to nowhere in the place of `/etc/axiom/settings`, and a folder in that of `/etc/localtime` |
+| `a_zone_of_ones_own_stays_until_another_is_chosen`, `the_list_of_places_may_be_missing` | A zone without a name, a full save disk, and no `zone.tab` |
+| `settings_fit_on_a_small_screen` | A safe start on 640 by 480: the whole menu, a second column of icons, and a zone that isn't in the list |
 | `a_gtk_program_knows_a_german_keyboard`, `an_older_gtk_program_knows_it_too`, `a_qt_program_knows_a_german_keyboard`, `a_qt_programs_shortcuts_know_it_too` | `zenity`, `yad`, `kdialog` and `kcalc` |
 | `a_windows_program_knows_a_german_keyboard` | `pad.exe k` lists every key it hears of: right Alt as Control and Alt, no shortcut set off by an `@`, and nothing that stays down, also when a menu was open meanwhile |
 | `dos_programs_know_a_german_keyboard` | `keys.com` (`system/dos`), in a window and in a terminal: letters in code page 437, and no key for a sign that isn't in it |

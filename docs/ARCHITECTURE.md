@@ -290,7 +290,7 @@ guess each new moment from the answers before and after it.
 - `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered. The tick does that while a program runs or nothing
   does, and `blk.rs` once a millisecond while it waits for a disk: the keyboard itself keeps only a few keys. Half the room for what was heard is for
   keys, and a mouse's message is kept whole or not at all.
-- What a key gives is said by `system/keys.rs` alone, for each layout: the sign with Shift and on the third level (right Alt on a UK or German keyboard), and the key's number for Windows. The kernel asks it when a key comes and hands on a whole
+- What a key gives is said by `system/keys.rs` alone, for each layout: the sign with Shift and on the third level (right Alt on every keyboard but the US one), and the key's number for Windows. The kernel asks it when a key comes and hands on a whole
   `char`. A window event has the key's own number third, the letter fourth, what was held fifth (1 Shift, 2 Control, 4 Alt, 8 third level, 16 Caps Lock is on) and the layout sixth. `xserver` and `winrun` compile the same file, because their programs
   want to know more about a key than its letter. A letter typed with the third level is text: Control and Alt count as up. Control goes by the letter on the key.
 - `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. ASCII is ready-made bitmaps, included at
@@ -301,7 +301,7 @@ guess each new moment from the answers before and after it.
   is alive and has it (`task::holder`); nothing else keeps that. `term.rs` is the terminal screen (escape
   sequences, colours, scrollback) behind a console that has a window. A wide letter has two cells there, the second marked `half`.
 - `desktop.rs` owns the windows, the taskbar, the menu and the built-in apps. `Body` lists
-  what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `About`, `Message`, `Program`,
+  what a window can hold: `Term`, `Files`, `Notes`, `Monitor`, `Settings`, `About`, `Message`, `Program`,
   `Ask`. An `Ask` is a question about another window, which gets no clicks until it is answered. `ask_close` is how a
   person closes a window: it may ask, or tell the program. `close` takes the window away.
 - `notes.rs` is the text in Notes: lines with their own ends, so that saving changes nothing else. It knows nothing of
@@ -319,6 +319,9 @@ never goes back: `arch::set_rate` takes a new rate and starting point together.
 ## Local time and settings
 
 The line `keys` chooses the keyboard's layout. One that isn't known changes nothing.
+
+The Settings window (`Body::Settings` in `desktop.rs`) shows what is in use (`settings::now`), not what the file says. A choice becomes a `Do::Choose`, which `tick` carries out when nobody has borrowed the desktop: `settings::choose` changes the one line
+(`text::change`, every other byte stays) and then does the same as `SETTINGS`. The places come from `zone.tab` and `iso3166.tab` (`text::places`), read when the list is opened.
 
 The kernel's time is UTC. `settings.rs` reads `/etc/axiom/settings` at the start, when a program calls `SETTINGS`, and when the minute changes and the file isn't the same any more; `settings/text.rs`, which imports nothing, says what
 the text means. The chosen zone's file stays in memory, its offset now is worked out each minute by `system/zone.rs` and kept in an atomic for the timer. `/etc/localtime` (a link) and `/etc/timezone` follow the choice. Without a line `zone` the

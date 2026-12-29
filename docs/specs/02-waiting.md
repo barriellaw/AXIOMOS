@@ -10,7 +10,7 @@ Measurements are at the end.
 Before this was built, `docs/STATUS.md` listed "No epoll". In `sys::call` (`system/kernel/src/sys.rs`):
 
 - 213, 232, 233, 281, 291 (epoll), 283 (timerfd), 282 and 289 (signalfd), 253, 254, 294
-  (inotify) and 222 (timers) sit in the "politely declined" arm and answer error 38.
+  (inotify) and 222 (timers, since built with 24) sit in the "politely declined" arm and answer error 38.
 - 36, 37, 38 (`getitimer`, `alarm`, `setitimer`), 286 and 287 (`timerfd_settime`,
   `timerfd_gettime`) and 441 (`epoll_pwait2`) are not known at all and log
   `asked for unknown system call`.
@@ -29,7 +29,7 @@ time limit use `alarm`. `poll` (7) and `select` (23) exist, so older programs wo
 ## Out of scope
 
 - inotify (watching folders). Stage 4 sketches it; build it when a program asks.
-- POSIX timers (222 to 226). Programs fall back to `alarm`. Leave declined.
+- POSIX timers (222 to 226). They came later, with stage 4 of 24.
 - Virtual and profiling timers (`setitimer` kinds 1 and 2). Answer error 22.
 
 ## Design

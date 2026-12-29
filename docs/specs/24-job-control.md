@@ -217,17 +217,45 @@ It stops mistakes, not attackers: what is made read-only after it was filled, sh
 
 ### Timers (222 to 226)
 
-Create, set, read, overruns, delete, on clocks 0, 1 and 2. At most 32 for a process (error
-11). `sigevent`, 64 bytes: value at 0, signal at 8, kind at 12 (0 signal, 1 nothing, 4 to one
-thread, whose number is at 16). Rung from `task::alarms`. Reuse the arithmetic of
-`wait::Timer`; don't write a third copy. `exec` deletes them; `fork` doesn't copy them.
+Rewritten on 2026-12-28 from what Linux 7.0 answered. Stars mark where AXIOM differs on purpose. At most 32 for a program* (11), and 11 also when memory is short. A number is the lowest free place*, only its low 32 bits count, and an unknown one is 22.
+
+- **222, make.** Clocks 0, 1, 2 and 7 (as 1). The C library asks for clock 2 as -6. 3 to 6, 11, and -2, a thread's own time, are 95*, 8 and 9 are 1, everything else 22. `sigevent` is 64 bytes: value at 0, signal at 8, kind at 12, thread at 16. Kinds 0 and 2 send to the program, 4 to one
+  thread of it, 1 to nobody; another kind, a signal outside 1 to 64 (not looked at for kind 1), or a thread that isn't the program's is 22. None at all means kind 0, signal 14, and the timer's number as the value. A bad address is 14, and then no timer is left over.
+- **223, set.** Flag 1 is a time on the timer's clock, other flags are ignored. No new time is 22; below 0, or 10⁹ nanoseconds and more, also for the gap, is 22. A time that has passed rings at once. Zero turns it off, and its gap is zero then.
+  The old time is written last: if that address is bad, 14, but the timer is set.
+- **224** gives the gap and how long until the next ring, 0 for one that rang and doesn't repeat. **225** gives the overruns of the signal that was *delivered* last. **226** deletes.
+- **A ring** makes the timer's signal wait, unless it still waits from the ring before. When it is delivered, all rings since then are used up at once, and the overruns are those but the first, at most `i32::MAX`. So each timer marks by itself that it rang: two
+  timers with one signal give two. A `kill` that waits already comes before them; a later one with a signal below 32 is lost, as any second one is. Setting a timer again and deleting it take back a ring that wasn't delivered. An ignored one is forgotten and the timer goes on. Signals 9 and 18 to 22 are sent like anybody's, without overruns*.
+- `fork` doesn't copy timers. `exec` and the end of the program delete them, with rings that wait. When the thread of kind 4 has ended, its timer is silent and 224 to 226 still work. It holds the thread weakly, or 40 KB would stay.
+- Clock 2 is `Proc::used()`: `wait::Timer` gets the time from outside. The arithmetic stays there, there is no third copy. A timerfd that is off keeps telling its gap, as on Linux; only 223 and 224 say 0.
+- `task::alarms` runs on every round. Each program keeps the earliest time at which it has something to do, for both clocks. Else 4,096 programs with 32 timers were 131,072 to look at.
 
 ### Who sent it
 
-`Proc::sent` keeps, for each signal number, the last sender and the code: 0 for `kill`, -6
-for 200 and 234, -2 for a timer, 1 for a child's 17. `deliver` writes code at 8, sender at 16,
-user at 20, and the timer's value at 24. A fault keeps what it has now, plus code 1 or 2 for
-signal 11 ("nothing there" or "not allowed").
+A signal waits in one of two places, the program's or a thread's. Beside each is a fixed record for every signal number: the code, the 8 bytes at 16 and the 8 at 24. The first sender stays, as on Linux. Delivering takes from one place only, the thread's first: before, a signal sent to both came once.
+What a fault sends goes before everything else that waits, or its handler would see the registers of another one.
+Whoever sends says who it is; `send` can't ask, because keys send while no program runs. A handler (13 with flag 4), `signalfd` and 128 read the same record, which takes the place of `Proc::ended`.
+
+| From | Code, at 8 | At 16 | At 20 | At 24 |
+|---|---|---|---|---|
+| 62 | 0 | sender | user | 0 |
+| 13 and 25 from the kernel | 0 | the program itself | user | 0 |
+| 200, 234 | -6 | sender | user | 0 |
+| 129, 297 | as given | as given | as given | as given |
+| 37, 38, a key, 28, a terminal that hangs up, 21 and 22 for one behind | 128 | 0 | 0 | 0 |
+| A timer | -2 | its number | overruns | value |
+| 17 | 1 ended, 2 by a signal, 5 stopped, 6 goes on | child | user | status or signal |
+| 11, for an address | 1 nothing there, 2 not allowed | address, 8 bytes | | 0 |
+| 7 | 2 | address, 8 bytes | | 0 |
+| 4; 8 | 2; 1 for whole numbers, 3 to 7 for others | instruction, 8 bytes | | 0 |
+| 11 for anything else, and `int3` | 128 | 0 | 0 | 0 |
+
+"Not allowed" means that a region is there; the processor's own bit says something else for a page that nobody touched yet. In `signalfd`'s 128 bytes: code 8, sender 12, user 16, timer 24, overruns 32, status 40, value 44 (4 bytes) and 48 (8), address 72.
+
+**128, wait for a signal.** Needed, not extra: glibc's timers that call a function have a helper that waits in 128, and with error 38 it tries again without end. It takes a waiting signal among those asked for, blocked or not, and answers with its number; 9 and 19 are left out. 11 when the time is over, 4 when another
+signal has to be dealt with, 22 for a mask that isn't 8 bytes. **127** tells the waiting ones that are blocked. **129 and 297** send with a record of the sender's own; code 0 and more, and -6, only to oneself (1).
+
+Not in this stage: signals 32 to 64 don't queue, one of each waits. 17 doesn't say how much time the child used.
 
 ## Stages
 
@@ -254,7 +282,8 @@ signal 11 ("nothing there" or "not allowed").
 - `attack`: a stopped program killed through 62 and through 234; the parent of a stopped `vfork` child killed; one thread stopping while another
   waits in a call; `waitid` with a kernel address (14) and with options 0 (22). A kernel address for 97, 160 and 302;
   threads until there are no more, once with memory nearly full, where the count hides nothing; `clone` with a bad address for the number, and no program left over; a limit below what is in use, then
-  `/dev/ptmx`; opening files when programs have all memory they can get; then folders with long paths, and epolls, until there is no more; `open` and `accept` after that, and nothing lost by it; one long text five thousand times in the list for `exec`; 302 on the watcher. Later 33 timers; a timer of `u64::MAX` seconds; a timer number of `u64::MAX`.
+  `/dev/ptmx`; opening files when programs have all memory they can get; then folders with long paths, and epolls, until there is no more; `open` and `accept` after that, and nothing lost by it; one long text five thousand times in the list for `exec`; 302 on the watcher. 33 timers, and none left over from bad addresses; timers of `i64::MAX` seconds and with a gap of 1 ns; a number of `u64::MAX`; 128, 129 and 297 with kernel addresses; a thread that ends while its timer rings.
+- `rings`, a sample as `jobs` is: every row of both sections above, here and inside AXIOM, also a glibc timer that calls a function. `timers_ring_as_they_do_on_linux`.
 - `limits`, a sample as `jobs` is: `limits_work_as_they_do_on_linux`. It sets its own limits before it says anything, because the start values differ from computer to computer. Limit 6 is tried only inside AXIOM: Linux counts all a user's programs.
   `programs_and_threads_have_a_limit` also puts `limits` in the place of the first shell, because only the kernel gives the mark. `a_program_that_starts_others_without_end` with a desktop.
 - Services: 19 to the watcher and to a service, then turning off, which must not take the 15 seconds.

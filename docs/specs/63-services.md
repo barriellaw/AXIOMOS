@@ -369,7 +369,7 @@ each. Those with `stays-on` show that sentence instead of a switch.
 - The limit on memory holds for each program of a service by itself, not for all of them together. What it writes to `/tmp`, shares, or makes read-only isn't counted. Until services have users of their own, one can also change its own file and ask for `again`.
 - 512 MB is half of what QEMU gives AXIOM. Threads that do nothing count with their whole stack: with 8 MB each, about 60 fit. `xz -9` doesn't, and needs a line `memory`.
 - A service that can't start because of its limit says so and names the line. One that fails later because of it only shows what its program printed: the watcher can't know the reason.
-- `read::next` takes a zone, and `plan` in `watch.rs` gives it none, which is UTC. 14 changes that one place, the words `UTC` in the answers, and `since` when the zone changes.
+- `read::next` takes a zone, and `plan` in `watch.rs` and `services check` in `main.rs` give it none, which is UTC. 14, stage 2, changes those two places, the words `UTC` in the answers, and `since` when the zone changes.
 - A window about a job is only for AXIOM's own. A person's own failing job is seen in `services` and its log until 57 is built.
 - A job of AXIOM's own that hangs for weeks is told to nobody: only its log says that its times are left out. The first one with a time should decide after how long that is worth a window.
 - A clock that shows a wrong day after 1 January 2026 is believed. When it is put right, jobs may run once too often, or wait for up to an hour more than they should.

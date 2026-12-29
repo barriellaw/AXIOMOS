@@ -6,9 +6,9 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 
 ## Why
 
-- **The clock is wrong for most people.** `desktop.rs` line 557 formats the taskbar clock as
+- **The clock is wrong for most people.** `desktop.rs` (line 1119) formats the taskbar clock as
   `"{:02}:{:02} UTC"`. `docs/STATUS.md`: "The clock shows UTC." `GetTimeZoneInformation` in
-  `winrun/kernel.rs` (line 826) fills its answer with zeros. Linux programs find no
+  `winrun/kernel.rs` (line 885) fills its answer with zeros. Linux programs find no
   `/etc/localtime`.
 - **Only a US keyboard works.** `ps2.rs` has one pair of tables, `PLAIN` and `SHIFT`, and
   `ps2::Key::ch` is a single byte, so no letter outside ASCII can be typed. The key beside
@@ -20,7 +20,7 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 ## In scope
 
 - A settings file, a call to apply it, and a Settings window.
-- Local time on the taskbar, for Linux programs, and for Windows programs.
+- Local time on the taskbar, for Linux, Windows and DOS programs, and for the times of services (63).
 - Keyboard layouts beyond US, with the third level reached by the right Alt key.
 - The list of extra letters those layouts type. Spec 30 draws them.
 
@@ -40,10 +40,14 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 **One small text file, `/etc/axiom/settings`, one `key value` per line.** It is readable and
 editable from the shell, is saved by spec 05 like any other file, and needs no format.
 
-**Time zones use the standard zone files.** Linux programs already know how to read
-`/etc/localtime`. Copy the zone files from this computer at disk-build time and let the
-kernel read the same file for its own clock. The default zone is this computer's, so AXIOM's
-clock matches the clock beside it without anyone choosing.
+**Time zones use the standard zone files.** Linux programs already know how to read `/etc/localtime`. `gather` copies the zone files from this computer when the disk is
+made, and the kernel reads the same file for its own clock.
+
+**The builder's own zone never goes on a disk or an ISO:** disks get shared, and the ISO is public. When a window is opened (`cargo run`), QEMU is told this computer's zone as
+`opt/axiom/zone`, so AXIOM's clock matches the clock beside it without anyone choosing. Where nobody says a zone, as from the ISO, in scripts and in tests, it is UTC until a person chooses.
+So tests give the same on every computer.
+
+**The settings file decides, and `/etc/localtime` follows it.** Without a `zone` line in it `/etc/localtime` itself decides, if it is a link to a zone: people used to Linux set it by hand, and the next start may not undo that.
 
 **Layouts are tables in the kernel**, like the two there now, one set per layout.
 
@@ -56,18 +60,22 @@ anyway.
 
 | File | Change |
 |---|---|
-| `system/zone.rs` | There since stage 1 of 63. The arithmetic of time zones, for the kernel and for programs. No memory, no imports |
-| `system/kernel/src/settings.rs` | **new**. Reading and writing the file; the current values in a `Global`; zone-file reading |
-| `system/kernel/src/ps2.rs` | `Key::ch` becomes `char`; layout tables; right Alt as the third level; scan code `0x56` |
-| `system/kernel/src/desktop.rs` | `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do`; the clock uses local time; every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now) |
+| `system/zone.rs` | The arithmetic of time zones, there since stage 1 of 63. New: `yearly`, the two changes of the rule and both names, for Windows programs. No memory, no imports |
+| `system/kernel/src/settings/text.rs` | **new**. The text of the file, the names of zones, and what the clock says. Imports nothing from the kernel; tested by `tests/settings.rs` |
+| `system/kernel/src/settings.rs` | **new**. Reading and applying the file; the current values and the zone's bytes in a `Global`; the offset in an atomic |
+| `system/kernel/src/main.rs` | `settings::init` after `save::init`, before the first program. Only then the chosen file is there |
+| `system/kernel/src/ps2.rs` | Stage 3. `Key::ch` becomes `char`; layout tables; right Alt as the third level; scan code `0x56` |
+| `system/kernel/src/desktop.rs` | The clock uses local time, and the minute looks whether the file changed. Stage 3: every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now). Stage 4: `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do` |
 | `system/kernel/src/mem.rs` | `Space::show_time` also writes the zone offset into the time page |
 | `system/kernel/src/sys.rs` | Arm `0xA00E` |
-| `system/kernel/src/fs.rs` | `fs::init` makes `/etc/axiom`, and `/etc/localtime` as a link once the zone is known |
+| `system/kernel/src/fs.rs` | `fs::init` makes `/etc/axiom`, `/etc/localtime` as a link, and `/etc/timezone`, for the zone that QEMU was told or UTC. So they belong to what every start has, and `save` doesn't write them each time |
 | `system/font/font.rs` | Nothing here: spec 30 makes the glyphs and the font format that can hold them |
-| `system/userland/src/lib.rs` | `SETTINGS` constant; `local_offset() -> i32` |
-| `system/userland/src/bin/winrun/kernel.rs` | `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation`, `FileTimeToLocalFileTime`, `GetLocalTime`, `SystemTimeToTzSpecificLocalTime` use the offset |
-| `system/userland/src/bin/winrun/crt.rs` | `localtime`, `_localtime64`, `_tzset`, `_get_timezone` and friends, where present, use it too |
-| `src/image.rs`, `src/lib.rs` | `make_disk` adds `/usr/share/zoneinfo` from this computer (skipping its `posix` and `right` folders) and writes `/etc/timezone` with this computer's zone name |
+| `system/userland/src/lib.rs` | `SETTINGS` constant; `zone`, and `place() -> Vec<u8>`: the bytes of `/etc/localtime`, for `winrun` and `dosrun` |
+| `system/userland/src/bin/winrun/kernel.rs`, `crt.rs`, `extra.rs` | "Windows programs" below |
+| `system/userland/src/bin/dosrun/main.rs` | `now` and the count of ticks since midnight at `40:6C`: DOS knows only local time |
+| `system/userland/src/bin/services/` | "Services" below |
+| `src/image.rs`, `src/lib.rs` | `gather` adds the zone files. `zone` finds this computer's, and `src/main.rs` tells it to QEMU for a window |
+| `save-build.sh` | Refuses a disc on which `/etc/timezone`, `/etc/localtime` or `zoneinfo/localtime` is |
 
 ## Contracts
 
@@ -81,28 +89,43 @@ clock 24
 
 | Key | Values | Default |
 |---|---|---|
-| `zone` | A path under `/usr/share/zoneinfo` | The text of `/etc/timezone`; `UTC` when that is missing |
+| `zone` | A path under `/usr/share/zoneinfo` | Where `/etc/localtime` leads; `UTC` when that is no zone |
 | `keys` | `us`, `uk`, `de`, `fr`, `es`, `pt`, `it`, `nordic` | `us` |
 | `clock` | `24` or `12` | `24` |
 
-Unknown keys are kept when the file is rewritten. A value that is not valid is ignored and
-the default used; the kernel logs which.
+One setting is one line: the first word is the key, the rest the value. Spaces around both, a CR at the end and empty lines don't count, and a line that begins with `#` is a remark. Of two lines with the same key the last
+counts. When the file is rewritten (stage 4), every line that isn't known stays as it is, in its place: 72 has keys of two words. No file is made until somebody chooses something.
 
-`make_disk` finds this computer's zone from `/etc/timezone`, or from where `/etc/localtime`
-links to under `zoneinfo/`. A zone name is accepted only if it matches
-`[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*`, so it can never point outside the zone folder.
+A value that isn't valid leaves what is in use as it is; at a start that is the default. The kernel logs `[axiom] settings: the zone isn't valid`, once for each change of the file, with the key and never the value: the log can be read by
+every program. `keys` is taken before stage 3 and does nothing.
+
+**A zone's name** has at most 64 bytes and matches `[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*`. That isn't enough: a program can put a link into the folder. So the name is looked up with `fs::resolve`, and what it leads to must still lie
+under `/usr/share/zoneinfo/`, be an ordinary file of at most 64 KB and begin with `TZif`.
+
+**Reading.** At most 64 KB of either file, with `read_at` into memory asked for first. A larger settings file isn't used. The zone's bytes stay in memory, so nothing waits for a disk later. A read that fails is never taken
+for an empty file: what was in use stays.
+
+**When.** At the start; with `SETTINGS`; and when the minute changes, if the settings file or `/etc/localtime` isn't the same as last time (its number and version). So a person can change the file with Notes, and the clock follows within a
+minute.
+
+**Applying** sets the layout, takes the zone, draws the taskbar anew, and points `/etc/localtime` at the zone file and writes the name into `/etc/timezone`, each only if it says something else. Only a link or an ordinary file is replaced there:
+a folder with something in it would be lost. Whatever else is there stays, and the log says so.
+
+`src/lib.rs` finds this computer's zone by where `/etc/localtime` leads under `zoneinfo/`, which is what its clock follows; then from `/etc/timezone`; otherwise none. A name that doesn't fit the pattern counts as none.
+Of the zone files only those are copied that begin with `TZif`, and `zone1970.tab` and `iso3166.tab` for stage 4. Not `posix/` and `right/`, which repeat the rest, and never `localtime`, which is the builder's own zone.
+
+**The clock** shows `15:05`, or with `clock 12` `3:05 PM`; after midnight that is `12:05 AM`. If the zone is `UTC`, ` UTC` stands behind it, so that nobody takes it for their own time. `last-start.txt` stays in UTC and says so.
 
 ### `SETTINGS` (`0xA00E`)
 
 | First argument | Does | Answer |
 |---|---|---|
-| 0 | Reads `/etc/axiom/settings` again and applies it | 0 |
-| 1 | Nothing | Seconds east of UTC right now, as a signed number |
+| 0 | Reads `/etc/axiom/settings` again and applies it | 0, also when a value isn't valid. 5 or 12 when a file can't be read: nothing has changed then |
+| Anything else | Nothing | Error 22 |
 
-Applying: set the layout; point `/etc/localtime` at the zone file; work out the offset.
-The Settings window writes the file and then does the same as argument 0. The shell gets no
-new command: `echo 'zone Asia/Tokyo' > /etc/axiom/settings` followed by any program calling
-`SETTINGS` 0 is enough, and the Settings window is the normal way.
+The Settings window writes the file and then does the same. The shell gets no new command.
+
+There is no call that gives the offset: one hour west would be -3600, which is how a call says that it failed. Programs read `/etc/localtime`.
 
 ### Reading a zone file
 
@@ -124,7 +147,9 @@ new command: `echo 'zone Asia/Tokyo' > /etc/axiom/settings` followed by any prog
    kernel asks with interrupts off, and the file may be anybody's.
 5. On any inconsistency, answer 0.
 
-Work the offset out at most once a minute (`Desk::minute` already ticks) and keep it.
+This is built. The kernel works the offset out when the minute changes, which is also when clocks change, and keeps it in an atomic: the timer's interrupt reads it for the time page, and may neither calculate nor wait.
+
+`pub fn yearly(zone_file: &[u8]) -> Option<Yearly>` gives the rule in the last line as it stands: both offsets, both changes (month, week, weekday, time) and both names. `None` when there is no such rule or it makes no sense.
 
 ### The time page
 
@@ -132,6 +157,25 @@ Work the offset out at most once a minute (`Desk::minute` already ticks) and kee
 Add the zone bias at `0x20`, in the same three-word form its `put` closure writes: the
 number of 100-nanosecond units to **add to local time to get UTC** (so one hour east is
 `-36_000_000_000`).
+
+### Windows programs
+
+`winrun` keeps what `place` gives and looks again when a second has passed and `/etc/localtime` has changed, so that a program that runs follows a new zone.
+
+- **The offset now** counts for `GetLocalTime` and `FileTimeToLocalFileTime`, as Microsoft describes it. **Everything that is given a time uses the offset at that time:** a file of July, looked at in
+  December, was written in summer time. That is `localtime` and its relatives, `ctime`, `mktime`, and `SystemTimeToTzSpecificLocalTime`, which goes by the zone it is given if there is one.
+- `gmtime` and its relatives call `localtime` today, and `SystemTimeToFileTime` calls `mktime`. Both must stay in UTC: they get a function of their own first.
+- `mktime` is `zone::moment`. With `tm_isdst` 0 it takes the second of an hour that comes twice. It fills in the day of the week and of the year, and `tm_isdst`; so does `localtime`.
+- `GetTimeZoneInformation` and `GetDynamicTimeZoneInformation`: UTC is local time plus `Bias`, in minutes. `Bias` belongs to the smaller of the two offsets, `StandardBias` is 0, `DaylightBias` is minus the difference. In Dublin the second offset is
+  the smaller one, so the two change places. The answer is 0 without summer time, 1 in standard time and 2 in summer time. `StandardDate` and `DaylightDate` are both there or neither: a program with a C runtime of its own works out summer time from
+  them. Such a date can't say a time beyond 23 hours, which Nuuk, Santiago, Gaza, Cairo and Jerusalem have: there it is this year's date, with `wYear` set. The names are the abbreviations.
+- `_tzset` does nothing, `_get_timezone`, `_get_daylight` and `_get_dstbias` answer from the same. The variable `TZ` isn't heeded.
+
+### Services
+
+What 63 waits for. The watcher reads `/etc/localtime` with its own `open`, 64 KB at most, whenever it works out when a job is due, and gives it to `read::next` in both places (`plan` in `watch.rs`, and `services check`). Other bytes than before mean that
+the zone has changed: `since` of every job with `at` becomes the present time, and all are planned anew. A file that can't be read keeps the last zone. `services` shows local time, without the word `UTC`. **The logs stay in UTC and say so:**
+an hour that comes twice would make their order unreadable.
 
 ### Keyboard
 
@@ -166,16 +210,16 @@ When spec 05 is not built or there is no save disk, show under the rows:
 
 ## Stages
 
-1. **The file, the call, the zone reader, the taskbar clock.**
-2. **Linux and Windows programs see local time.** `/etc/localtime`, the time page, the
-   `winrun` functions.
+1. **The file, the call, the zone files on the disk, the taskbar clock,** and `/etc/localtime`, which Linux programs read.
+2. **Windows and DOS programs and services use local time.** The time page, "Windows programs" and "Services" above.
 3. **Keyboard: `char` keys, `uk` and `de`** (the letters come from spec 30).
 4. **The Settings window, and the remaining layouts.**
 
 ## Done when
 
-- The taskbar shows this computer's local time with no setting made.
-- `date` (BusyBox) and a Windows program that prints local time agree with the taskbar.
+- In a window the taskbar shows this computer's local time with no setting made. From an ISO it shows UTC and says so.
+- `date` (BusyBox), a Windows and a DOS program that print local time agree with the taskbar, also after clocks change while they run.
+- A chosen zone is still there after a restart, and a start in which nothing was chosen writes nothing to the save disk.
 - With `keys de`, the keys for `z` and `y` are swapped, `ö` can be typed in Notes and in a
   terminal, and `cat` echoes it back correctly.
 - After changing the zone in Settings and restarting (with spec 05 built), the choice is
@@ -183,18 +227,16 @@ When spec 05 is not built or there is no save disk, show under the rows:
 
 ## Tests
 
-- A host-side unit test includes the zone reader by `#[path]` (keep it free of kernel
-  imports, as `dosrun/cpu.rs` is) and checks, against this computer's own zone files: a
-  northern zone in January and July, a southern zone, a zone with no daylight rule, an empty
-  file, and a file of random bytes behind a valid header.
-- `linux_windows_and_dos_programs_run`: build the disk with `/etc/timezone` forced to
-  `Asia/Kolkata` (offset 5:30, no daylight rule, so the answer never changes); run
-  `date +%z`; assert `+0530`.
-- `the_desktop_can_be_used_with_a_mouse`: open Settings from the menu and check one pixel of
-  its title.
-- `attack`: `SETTINGS` with arguments 2 and `u64::MAX` (error 22). A settings file of 10 MB
-  of one line; a `zone` of `../../axiom/kernel.elf`; a zone file that claims a billion
-  transitions. None may panic or read outside the zone folder.
+- `tests/services.rs` compares the zone reader with `zdump` for every zone of this computer, and throws nonsense at it. `yearly` joins it there: its two changes give what `offset` says, for every zone and year up to 2040.
+- `tests/settings.rs`, without QEMU: the file's text with everything odd in it, names of zones good and harmful, the clock with 24 and 12 hours at midnight, noon and before both.
+- Zone given to QEMU, the computer's clock at 2026-03-29 00:59:30 UTC, Europe/Lisbon: the taskbar goes from `00:59` to `02:00`; `date`, a Windows and a DOS program say the same.
+- A Windows sample prints `localtime`, `gmtime` and `mktime` back for a day in January and one in July, `GetTimeZoneInformation`, and a time through `SystemTimeToFileTime` unchanged. In Lisbon, Dublin, Kolkata, Santiago and Cape Verde.
+- With a save disk: the zone is chosen in the file, the clock follows; after a restart it is still there, and a third start saves nothing. The same with `ln -sf` on `/etc/localtime` and no file.
+- A job at 03:30 in a zone other than UTC runs then; the zone changes, and it is planned anew.
+- A disk made here has no zone of this computer on it. The start from an ISO, before and after: there are five times as many files.
+- `the_desktop_can_be_used_with_a_mouse` (stage 4): open Settings from the menu and check one pixel of its title.
+- `attack`: `SETTINGS` with arguments 1 and `u64::MAX` (error 22). The settings file as 10 MB of one line, as a pipe, as a folder and as a link to itself; a `zone` of `../../axiom/kernel.elf`, of a folder, and of a link inside `zoneinfo` that leads out;
+  a zone file that claims a billion changes; `/etc/localtime` as a folder with a file in it, which must still be there, as a pipe and as 10 MB.
 
 ## Open questions
 
@@ -203,8 +245,8 @@ When spec 05 is not built or there is no save disk, show under the rows:
   layout has them; add dead keys as a second pass.
 - **A program-visible list of zones for Windows** (the registry's zone names). Default: answer
   the standard name as the zone's abbreviation and nothing more.
-- **The size of the zone files.** About 400 files. Default: copy them all; drop `posix/` and
-  `right/`, which repeat the rest.
+- **The zone files are this computer's,** so two builds can differ, and an old computer gives old rules. Default: accept it, as with the libraries; the log of a build says which version. Keeping them in the repository, as the certificates are, is
+  the way if that ever hurts.
 
 ## Documents to write from
 

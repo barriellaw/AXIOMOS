@@ -35,7 +35,7 @@ from one.
 | A program's support files do not reach the disk | `image::add_libraries` copies shared libraries only. python3 starts and fails |
 | A program can only be added before the disk is built | The message in `exec::identify` says so. No shared folder. `wget` can fetch one |
 | No AVX | `arch::init` turns XSAVE off on purpose. `task::Task` saves 512 bytes per thread |
-| The clock shows UTC; the keyboard is US only | `desktop.rs` line 557. `PLAIN` and `SHIFT` in `ps2.rs`. `ps2::Key::ch` is one byte |
+| The clock shows UTC; the keyboard is US only | `desktop.rs` line 1119. `PLAIN` and `SHIFT` in `ps2.rs`. `ps2::Key::ch` is one byte |
 | Four named Windows programs fail | `docs/STATUS.md`: WordPad, Task Manager, Wine's `find`, signtool |
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
 | Windows scripts, WebAssembly, `.rpm` packages and AppImages are refused | `exec::identify` |

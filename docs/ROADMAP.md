@@ -299,7 +299,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 25 | Stages 1 to 4 | none |  |
-| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4. A mapped piece of `lazy.rs` must not be given back |
+| 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4. Nor with 75, stage 6 |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 30 | Stages 3 and 4 | `gui.rs` | Sizes for Windows programs, then font files |

@@ -64,7 +64,7 @@ why, and starts again by itself.
    `Memory is almost full. The biggest are <a>, <b> and <c>.` with a button to close each. 4. At
    nothing free: the program that uses most and isn't the desktop, the window server, the sound or
    the sign-in is stopped: `<name> was closed because the computer ran out of memory. It was using
-   <n> GB.` Never a message that blames it for something else (26). 5. The kernel stops only if
+   <n> GB.` Never a message that blames it for something else (26, which until then closes the program that asks). 5. The kernel stops only if
    its own reserve is gone.
 
 ### A program or part hangs

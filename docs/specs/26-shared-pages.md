@@ -17,6 +17,9 @@ the same functions.
   that kept taking memory was closed with: `eat touched memory that isn't its own and was
   closed.` That isn't what happened.
 
+Measured again on 2026-12-29, inside AXIOM with 1024 MB and KVM: a `fork` at 128 MB takes 16 to 22 ms and 131.8 MB. The largest program that can `fork` holds
+480 MB. Ten waiting copies of `bash` take 1,612 kB each.
+
 ## In scope
 
 - `fork` that shares pages until one side writes.
@@ -25,124 +28,151 @@ the same functions.
 
 ## Out of scope
 
-- Swap (`docs/ROADMAP.md`, "Deferred").
-- Choosing another program to close when memory runs out.
-- 2 MB pages.
+- Swap (`docs/ROADMAP.md`, "Deferred"). 2 MB pages.
+- Choosing which program to close when memory runs out: 48. Until then it is the one that asks.
 - Keeping written files (`Data::Own`) in pages. Spec 03 does that for shared files only.
 
 ## Design
 
-**Count users of a page in a table beside the free list.** One `u16` for each page, made in
-`mem::init`, holding how many address spaces map it beyond the first. Keeping `Rc`s was turned
-down: page tables hold addresses, not Rust values. Finding other users by searching all
-address spaces was turned down as too slow on each write.
+**Count users of a page in a table beside the free list.** One `u16` for each page. Keeping `Rc`s was turned down: page tables hold addresses, not Rust
+values. Finding other users by searching all address spaces was turned down as too slow on each write. **Mappings are counted, not programs:** one program
+mapped one page 70,000 times.
 
-**Two marks in a page entry, each with one meaning.**
+**Marks in a page entry, each with one meaning.**
 
 | Bit | Mark | Meaning | Owner |
 |---|---|---|---|
-| 9 | kept | There is a page here though the program can't reach it | today |
-| 10 | not ours | Never free this page here | spec 03 |
-| 11 | copy first | The program may write, but must get its own copy first | this spec |
+| 9 | kept | There is a page here though the program can't reach it | since the beginning |
+| 10 | not ours | Never free or count this page here | spec 03 |
+| 11 | copy first | Others may see this page. Whoever may write gets a copy first | this spec |
 
-A page from the start-up disk carries 10, and 11 as well if its region may be written. A page
-shared by `fork` carries only 11 and is counted.
+**A page that others may see never has bit 1, and always has bit 11, whatever its region allows.** Rights change later: a page that could only be read, or not even
+that, at the `fork` is made writable by `mprotect`, and a mark that was left out then can't be made up for.
+
+**Pages of the start-up disk have two kinds of owner.**
+
+| File | Whose pages | In a program's table |
+|---|---|---|
+| `Data::Disk` (from a CD, or `AXIOM_READ_ALL`) | The loader's, there for good | 10 and 11, not counted |
+| `Data::Later` (`lazy.rs`) | Pieces of 64 KB that go when memory runs low | 11, counted. The table of pieces is one more user |
+
+When a piece goes, the pages that programs map stay with them, and the rest are free. Holding a piece for as long as one of its pages is mapped was turned down (27
+asked for it): one page would hold 64 KB. **The price:** once a piece has gone, the next program reads it again, and the same code is in memory twice.
+
+**What gets worse, on purpose.**
+- A `fork` whose two sides then write everything is slower than copying at once: 128 MB took about 30 ms more to write.
+- `fork` promises memory that may not be there. Where it used to say 12, a program can now be closed later, for writing to memory it has had all along. Linux does the same.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
-| `system/kernel/src/mem.rs` | The table; `share_frame`; `free_frame` counts down first; `Space::{fork, fault, protect, resident}`; `Drop for Space`; `Fault` |
-| `system/kernel/src/fs.rs` | `Node::frame(off) -> Option<u64>`: the page behind a page-aligned offset of a `Data::Disk` or `Data::Later` file |
-| `system/kernel/src/arch.rs` | Page faults act on the three answers of `fault` |
-| `system/kernel/src/sys.rs` | `mmap`, `clone` |
+| `system/kernel/src/mem.rs` | The table; `share_frame`, `free_frame`; `Space::{fork, fault, protect}`; `Fault`; `check` answers 12; `Space::own` goes |
+| `system/kernel/src/lazy.rs` | `frame`; `droppable`, `give_back` and `enter` know of pages that programs map |
+| `system/kernel/src/fs.rs` | `Node::frame(off)`: the page behind a page-aligned offset of a `Data::Disk` or `Data::Later` file, and whether it is counted |
+| `system/kernel/src/arch.rs` | `trap`: what happens at `NoMemory` |
+| `system/kernel/src/sys.rs` | `more`, `mmap`, `clone`, `leave`, `wait4`, `waitid`, `rt_sigtimedwait` |
 | `system/kernel/src/task.rs` | The new story |
+| `system/kernel/src/exec.rs` | The story when the new program's stack doesn't fit |
 
 ## Contracts
 
-### `Space::fork`
+### Out of memory (stage 1)
+
+- `Fault` gets a sixth answer, `NoMemory`. The five others stay: `Nothing`, `PastEnd` and `Unreadable` each lead to a signal or error of their own. It is given when there is no page, no
+  page table, or no page for a shared file.
+- In a program it means signal 9, which can't be caught, and the story
+  `<name> needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.` The same where a system call can't go back: a signal's frame that
+  doesn't fit, the stack of a program that `exec` starts.
+- In a system call it is error 12, not 14.
+- **A call that uses something up makes room for its answer first:** `wait4` and `waitid` before the child is forgotten, `rt_sigtimedwait` before the signal is taken; after their last wait, so
+  that nothing runs in between. **Only for 12.** At an address that isn't the program's, Linux forgets the child and answers 14 (tried on 2026-12-29), and AXIOM does the same.
+- Private memory that can be written, asked for in one piece and longer than all the memory there is (`usage().1`), is refused with 12: in `more`, so that `mmap`, `brk`, `mremap` and `mprotect` all ask.
+  Shared memory without a file too. Not with `mmap`'s flag `0x4000`, nor with permission 0: large runtimes reserve that way. Several that fit one by one are allowed.
+
+### The table (stage 2)
+
+- As long as the highest page of usable memory in `BootInfo::map` asks for (512 KB for 1024 MB), not `max_phys`, which is at least 4 GB. A page beyond it can't be shared and is copied.
+- 0 is one user. Bit 15 says that `lazy` has the page too. At 32,766 more users nothing is added: the page is copied, in `fork` and in `fault`.
+- A free page has a value of its own. Giving a free page back, or sharing one, panics with `a page was given back twice` or `a free page was shared`.
+
+### `Space::fork` (stage 2)
 
 For each page in a region:
 
-1. Marked "not ours": leave it out. The child brings it in itself (spec 03 says the same).
-2. The page at `mem::CLOCK`: copy it, as now. `show_time` writes to it from the kernel.
-3. Otherwise count one more user. If the region may be written, clear bit 1 and set bit 11 in
-   **both** spaces. Copy the entry.
+1. Of a `Back::Shared` region: leave it out, the child finds it by itself. **Only there:** a child that read a `Back::File` page again could get what the file has become since.
+2. At `mem::CLOCK`: copy it. `show_time` writes to it from the kernel.
+3. With bit 10: hand the entry on as it is.
+4. Otherwise count one more user, clear bit 1 and set bit 11 in both. If the count is at its limit, copy.
 
-Then load `cr3` again: the parent's old translations still allow writing. If a count is
-already at its limit, copy that page instead.
+- Then load `cr3` again, **also when it failed halfway:** the parent has lost the right to write by then.
+- Every page table and every copy is only taken while `!tight(0)`. Without that a program with 9,432 pages, each 2 MB from the next, used up the kernel's own memory and stopped it.
+- `clone` no longer asks for room for the program's pages (`own`), or a program over half the memory still couldn't `fork`. This and the line above belong in one commit: each hides or
+  undoes the other.
+- `clone` writes the new number into the program after the `fork`, which made that page read-only. It fits because `fork` stops at 24 MB (`tight`) and pages for programs at 16 (`alloc_user`).
+- **The watcher over services** forks for each of them, and turning off waits for it. Copies of its own pages may come from the kernel's reserve, as file numbers do (`scarce`).
 
-### `Space::fault`
+### `Space::fault` (stages 2 and 3)
 
-```rust
-pub enum Fault { Ready, Refused, NoMemory }
-```
-
-- An entry that is present, for a write, with bit 11 set and the region writable: if it is
-  ours and has no other user, clear 11 and set 1; else take a page, copy, count down (unless
-  "not ours"), and replace. `invlpg` either way.
-- A missing page of a `Back::File` region where all 4096 bytes come from the file and
-  `Node::frame` has it: map that page with bits 9 and 10, and 11 if the region is writable.
-  A region's last, partly filled page is always copied, because the rest must read as zeros.
-- `check` and `Space::poke` go through `fault` for a write whenever bit 1 is clear, so the
-  kernel's own writes also get a copy first. `mem::still` after a wait then covers a
-  `fork` by another thread; that is one more reason for the rule in `AGENTS.md`.
+- An entry that is present, a write, and bit 11: with one user and not bit 10, clear 11 and set 1. Else take a page, copy, count down unless bit 10, replace, and clear 10. `invlpg` either way. It isn't one more page.
+- **For a write `Ready` means that bit 1 is set.** The kernel obeys read-only pages, so `read` into a page that only looked ready would stop it, and `poke` goes past the entry.
+- A missing page of a `Back::File` region, all 4096 bytes from the file: for a read, map the file's page with bit 11 and without bit 1. For a write, copy it at once.
+  A partly filled last page is always copied, because the rest must read as zeros.
+- The order: the place in the page table, then the page from `Node::frame`, then the count. Nothing may ask for memory after the second.
+- Mapping a piece's page takes it from what counts as free, so it is only done above the 16 MB that `alloc_user` keeps.
 
 ### `Space::protect`
 
-Keeps bits 9 to 11. It must never set bit 1 on an entry with bit 11: a program that asks for
-write permission twice would otherwise write to a page it shares.
+Keeps bits 9 to 11, and never sets bit 1 on an entry with bit 11.
+
+### `lazy` (stage 3)
+
+- `droppable` leaves out pages that programs map. Otherwise `tight` and `alloc_user` promise memory that isn't there.
+- `give_back` takes pieces that nobody maps first. It ends at once when nothing can be given back: it is called at every request while memory is low.
+- The spare piece is never given out: the next read writes over it.
 
 ### `resident`
 
-Counts pages as now, shared ones included, as Linux's RSS does.
-
-### Out of memory
-
-- `Fault::NoMemory` in a program ends it with signal 9 and the story:
-  `<name> needed more memory than this computer has left and was closed. AXIOM and your other
-  programs are fine.`
-- `Fault::NoMemory` inside a system call answers 12, not 14.
-- `mmap` of writable memory longer than all the memory there is, without flag `0x4000`,
-  answers 12. Reserving with permission 0 is always allowed; large runtimes do that.
+Counts pages as now, shared ones included, as Linux's RSS does. Ten programs then add up to more than there is.
 
 ## Stages
 
-1. **The honest message.** Needs none of the rest.
+1. **The honest message,** and refusing what can never fit.
 2. **Counting, and `fork` that shares.**
 3. **File pages mapped directly.**
 
 ## Done when
 
-- The probe above takes under 3 ms and under 2 MB for its `fork`.
-- Free memory in `/proc/meminfo` is the same before and after 1000 `fork`s that write, `exec`
-  or just end.
-- Starting ten copies of a dynamically linked program takes memory for its data ten times and
-  for its code once.
+- A `fork` at 128 MB takes under 2 MB, and under 3 ms with KVM. A program that holds 900 of 1024 MB can `fork`.
+- After a first round, free memory is the same before and after 1000 `fork`s that write, `exec` or just end.
+- Of ten waiting copies of `bash`, the second and later ones take under 500 kB each.
 
 ## Tests
 
-- New sample `pages`: parent and child each write to pages the other reads, before and after
-  `mprotect` to read-only and back, with a third process from a `fork` of a `fork`; prints
-  `pages ok`. New test `memory_is_shared_until_written`, comparing with this computer.
-- `trouble_is_explained_and_stays_contained`: a program that takes memory without end; assert
-  the story, and that the next command runs.
-- `everyday_linux_programs_agree_with_this_computer` covers libraries mapped directly.
-- `attack`: `fork`, then `read` into the shared page from a file: the other side must not
-  change. A thread that forks while another waits in `read` with its buffer in a shared page.
-  70,000 mappings of one page can't be made, but 5000 `fork`s that stay alive must end in
-  error 11 or 12, not a wrapped count. `mprotect` to writable on a page of a file from the
-  start-up disk, write, then run that file again: it must be unchanged.
+Kilobytes are asserted, never milliseconds: GitHub's computers may have no KVM.
+
+- Stage 1. `trouble_is_explained_and_stays_contained`: a program that takes memory without end; the story, word for word, and the next command runs. In `attack`: 12 from a system call when memory is gone, `wait4`
+  then finds the child still there, and the size rule through all four calls.
+- Stage 2. New sample `pages`, which prints the same here and inside AXIOM: parent, child and grandchild each write to pages the others read; `mprotect` to writable from the other side of a `fork`, for pages that
+  could only be read and that couldn't be reached. New test `memory_is_shared_until_written`: that, and free memory falls by less than 2 MB. In `attack`: 9,000 pages 2 MB apart and little memory left;
+  a parent that writes after a `fork` that failed; `fork`, then `read` from a file into the shared page; a thread that forks while others wait in `read`, `poll`, at a terminal and at a socket.
+  A job of a service begins while a program holds all memory, and AXIOM still turns off. `the_kernel_limits_itself`: a page given back twice.
+- Stage 3. In `attack`: `read`, and `clone`'s number for the child, into a page of a file that wasn't touched yet; `mprotect` to writable on a start-up file, write, and the file is unchanged; one page mapped 70,000 times, then the
+  file and free memory looked at; a child that reads a page after the file was changed. A file stays right while memory fills up. Ten copies of a program, measured.
+- `everyday_linux_programs_agree_with_this_computer` passed with every fault above in the kernel. It proves nothing here.
+- Each stage also with `AXIOM_READ_ALL=1`: nothing else runs `Data::Disk`.
 
 ## Open questions
 
-- **Does the count table fit?** Two bytes for each 4 KB is 512 KB for 1024 MB. Size it from
-  the highest page in `BootInfo::map` that is usable memory, not from `max_phys`, which is
-  at least 4 GB. Default: that.
-- **Is the last page of a start-up file clean after its end?** The loader's `pages` zeroes
-  memory first, so yes; spec 27 must keep it so. Default: map only full pages anyway.
+- **Do large Windows programs, Go and Node start with the size rule?** Not tried yet. Default: the rule stays, and stage 1 tries Go and Node.
+- **Does the X11 server outlive a program that takes all memory?** It can be closed like any other. Default: yes, until 48 chooses better.
+- **More than 1 GB of memory:** the table was tried with a fixed size only. Default: stage 2 also starts with 3 GB.
+
+## Not together with
+
+20, stage 4, and 75, stage 6: the same functions.
 
 ## Documents to write from
 
 - AMD64 Architecture Programmer's Manual, volume 2, "Page Translation and Protection".
-- `docs/ARCHITECTURE.md`, "Memory". Spec 03, "Shared memory".
+- `docs/ARCHITECTURE.md`, "Memory". Spec 03, "Shared memory". Spec 27, "Contracts".

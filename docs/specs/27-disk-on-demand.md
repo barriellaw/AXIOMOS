@@ -153,7 +153,7 @@ When fewer than 8192 pages are free, pieces are dropped, longest unused first as
 - Pages that can be dropped count as free in `usage`, and so in `tight`, `/proc/meminfo`, `statfs` and the Monitor. Otherwise reading one large
   file would make AXIOM refuse to save.
 - Filling a piece: take the frames, read the disk, then enter it in the table. Nothing holds the table meanwhile.
-- When spec 26 maps a piece's pages, that piece can't be dropped and doesn't count as free.
+- When spec 26 maps a piece's pages, dropping the piece leaves those with the programs. They don't count as free. (Until 2026-12-29 this said that such a piece can't be dropped. Then one page would hold 64 KB.)
 
 ## Stages
 

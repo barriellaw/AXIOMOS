@@ -91,7 +91,7 @@ write the `attack` step first, watch it fail, then fix.
 | 3 | `fs::Node::write_at` and `truncate` | The limit is "no more than a third of free memory per call". Many files, or many calls, can still take all memory, including the 16 MB `mem::alloc_user` keeps back for the kernel, because file data comes from the kernel's heap and not through `alloc_user`. A kernel allocation that fails ends in a panic |
 | 4 | `task::add`, `sys::clone` | Each thread takes a 40 KB kernel stack (`STACK` in `task.rs`) and each process a `Proc` with a 65-entry action table. Nothing limits how many |
 | 5 | `mem::Space::add` | The region list grows by one for every mapping with different permissions. Nothing limits it (Linux stops at 65530) |
-| 6 | `fs::pipe`, `What::Event`, `memfd_create` (319) | Each is kernel memory per object, limited only by the 1024 file numbers per program, times the number of programs |
+| 6 | `fs::pipe`, `What::Event`, `memfd_create` (319) | Each is kernel memory per object, limited only by the 4096 file numbers per program, times the number of programs. Since stage 3 of 24 a number is refused with less than 12 MB free |
 | 7 | Arm 18 (`pwrite64`) | `user(a[1], a[2] as usize)` has no cap, where arms 0, 1 and 17 cap at `1 << 30`. The check walks page by page and stops at the first bad one, so it is bounded by what the program has mapped; confirm, then cap it like the others |
 | 8 | `exec::exec` | Addresses are not random: a position-independent program always loads at `0x5555_5555_4000`, the stack always ends at `USER_TOP`, `Space::gap` is deterministic. This does not break the standard above but makes any other mistake easier to use. Stage 5 |
 

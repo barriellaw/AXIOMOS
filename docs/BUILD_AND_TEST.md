@@ -300,7 +300,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_script_ends_where_it_says` | `exit` in a script isn't held back by a stopped program |
 | `control_z_stops_a_program_in_a_window` | The same with the keyboard, in Terminal on the desktop |
 | `control_z_ends_what_a_windows_program_reads` | In Windows that key ends what is typed. Afterwards it stops programs again, also when Control+C ended the program in the middle of a line |
-| `the_watcher_cannot_be_stopped` | Signals that stop don't reach the watcher over services, and a stopped service doesn't hold up turning off |
+| `limits_work_as_they_do_on_linux` | `limits` (what a program may have, and what it hears at the end of it) prints the same on this computer and inside AXIOM. `limits PART` runs one part of it, and has to print into a pipe: one part limits the length of files |
+| `programs_and_threads_have_a_limit` | The rest of `limits`, only inside AXIOM: threads and programs, what the shell says, and what is kept back for programs that the kernel started |
+| `a_program_that_starts_others_without_end` | On the desktop: the menu answers within a second, another terminal works, closing the window ends all of them, and AXIOM turns off |
+| `the_watcher_cannot_be_stopped` | Signals that stop don't reach the watcher over services, its limits can't be changed, and a stopped service doesn't hold up turning off |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |

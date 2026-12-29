@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 405 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 395 there were at `4589dac` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 408 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 405 there were at `374a8b6` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -299,6 +299,9 @@ packages, Windows scripts.
 
 - 112 roots, the ones Mozilla's report of 2026-12-28 trusts for websites, are in `system/certs` and go to Linux programs. AXIOM's own programs do without four that Mozilla limits.
 - Against servers of OpenSSL, on every test run: TLS 1.2 and 1.3 with three kinds of key. One changed byte at 300 places and a line cut at 120 are never taken for the whole.
+- Limits (spec 24, stage 3), 2026-12-28. The sample `limits` prints the same here and inside AXIOM: 97, 160 and 302, open files up to 4096, the length of a file with signal 25, memory. `ulimit` in bash and BusyBox gave the same answers
+  as here, but for the words "core dumped". 24,000 threads, or one long text 5,000 times in the list for `exec`, stopped the kernel before; both are refused now. With a script that starts others without end (`f() { f | f & }; f`) the
+  menu opened within 0.25 s, another terminal still started programs, and closing the first window ended all of them.
 
 ## Known gaps
 
@@ -383,7 +386,11 @@ packages, Windows scripts.
 - A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well. A file that was saved and is then moved that deep is gone
   after the next start, from its old place too. Tried on 2026-12-28.
 - A script whose first line names its interpreter by a path that doesn't begin with `/` doesn't start, and one that names a missing interpreter gives error 8, not 2 as on Linux.
-- Calls that say yes and do nothing: `setrlimit` (spec 24), and `flock` on what isn't a file or folder.
+- Calls that say yes and do nothing: `flock` on what isn't a file or folder. Of the limits a program can set, those on open files, threads and programs, the length of a file and memory hold; the others are only kept and told.
+- What limits don't cover: the limit on memory is for one program, not for its children together nor for files in `/tmp`. Nothing limits how many pieces a program's memory may be in, and the list of them is the kernel's memory (spec 20).
+  A program that takes all memory and then keeps files with very long paths open uses up the kernel's last megabytes too; until it ends, nobody can open a file (error 12).
+  A program that uses all numbers for programs is ended by closing its window; until then other programs can start little. There is no `/proc/self/limits`. `mremap` can't move memory that may not be read, or not be written; Linux can.
+- A path that is hundreds of folders deep is slow: 230,000 letters took about 10 ms for each look on 2026-12-28.
 - A folder's time doesn't change when something is put into it or taken out. Access and creation times are the time of the
   last change. Spec 75. Two names for one file become two files after turning off: spec 40.
 - `LockFile` in Windows programs still says yes and locks nothing. Spec 32.

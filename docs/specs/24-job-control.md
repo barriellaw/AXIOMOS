@@ -1,7 +1,7 @@
 # 24. Stopping and continuing programs, and what they used
 
 **Status:** Stage 1 built 2026-12-28 (`f72fae8`): stopping and going on, what a child used, and jobs in AXIOM's shell. Stage 2 built the same day (`51700eb`): Control+Z, the group in front, and
-`setpgid`. What a review found: `a7878b3`. Stages 3 and 4 not started.
+`setpgid`. What a review found: `a7878b3`. Stage 3 built 2026-12-28 (`cec3e06`, `5b2cf69`, `dd28698`, `078cc6e`): limits. Stage 4 not started.
 **Needs first:** nothing.
 **Needed by:** 47, 63.
 
@@ -189,22 +189,23 @@ upper one is 1, for everybody*: Linux lets user 0, and here everybody is that, s
 program but the watcher (1)*: whoever may end a program may also limit it. Everybody may read.
 
 **Threads and programs.** All threads in AXIOM are counted, and programs that ended and weren't waited for, against the limit of the one that calls. 4096 for everybody would be no protection: a small program takes about 0.5 MB, and memory would be
-gone first. When all of it is used, 64 more are there for whoever has to put things right*: the watcher, and programs that the kernel started itself, such as the shell of a new terminal, up to 8 living children each. The mark comes
+gone first. When all of it is used, 64 more are there for whoever has to put things right*: the watcher, and programs that the kernel started itself, such as the shell of a new terminal, up to 8 children each, also counting those that ended and that nobody asked about: otherwise one program that never asks uses up all 64. The mark comes
 from `task::spawn`, isn't inherited, and has nothing to do with the parent: orphans have parent 0 too.
 
 **`clone` asks for everything before it makes anything:** first the count (11), then `mem::tight` (12) for all it copies: the stack in the kernel, the command line, the table of files, the
-regions and, without flag `0x100`, the pages. Until 2026-12-28 it didn't ask, and 24,000 threads stopped the kernel. A bad address for the new thread's number is ignored, as on Linux; it left a program without threads that never ended.
+regions and, without flag `0x100`, the pages that are its own. Shared ones aren't copied and don't count. Until 2026-12-28 it didn't ask, and 24,000 threads stopped the kernel. A bad address for the new thread's number is ignored, as on Linux; it left a program without threads that never ended.
 
 **Open files.**
 - The question is always whether there is a free number below the limit, not how many are open. Numbers above a limit that was lowered go on working.
 - It is asked before anything happens. `open` with a full table neither makes a file nor empties one, `accept` answers at once and leaves the connection waiting, and `pipe` keeps no number when the second is missing.
 - 33 and 292 to a number at or above the limit: 9. 72 with a start at or above it: 22. `poll` with more entries than the limit: 22. `select` looks at no more numbers than the table has.
-- The table grows only after `mem::tight` was asked (12)*.
+- An open file is the kernel's memory: its number, and its whole path. `room_for` asks `mem::scarce` for that too (12)*, and makes the table long enough, before anything is made, emptied or taken. `scarce` says no at 12 MB.
+  Programs can take all but 16 MB, and one that does may not keep the others from opening files: at 20 MB, tried first, it did. What an epoll watches is asked about in the same way.
 
 **File size.** Only files count, also those without a name (319), not pipes, sockets and devices. A write that crosses the limit is short and says so. One that begins at or above it, and isn't empty, gets 25 and 27, also in the middle of
-a longer file. The signal belongs to the answer of the whole call: `writev` whose first part fits answers with that part, without a signal. Making a file shorter always works. The kernel's own error 27, for a file too long for AXIOM, comes without a signal.
+a longer file. The signal belongs to the answer of the whole call: `writev` whose first part fits answers with that part, without a signal. Making a file shorter always works. A length or a place below 0 (22), a folder (21) and a device (22) get their own errors, without a signal. The kernel's own error 27, for a file too long for AXIOM, comes without a signal.
 
-**Memory** is the sum of a program's regions, whatever they are for, but without the 8 MB of stack that `exec` sets aside*: Linux counts only what the stack has used. New memory over old counts once. `brk` answers with the old end.
+**Memory** is the sum of a program's regions, whatever they are for, but without the 8 MB of stack that `exec` sets aside*: Linux counts only what the stack has used. New memory over old counts once. What `mremap` makes larger has to be there and be one thing (14), or a program could name a longer piece than it has and pay only for the difference. `brk` answers with the old end.
 `exec` of something that doesn't fit fails with 12 and the old program goes on*. The limit holds for one program, not for its children together, and not for files in `/tmp`.
 
 ### Timers (222 to 226)
@@ -245,10 +246,10 @@ signal 11 ("nothing there" or "not allowed").
 - `tests/outside/linux/timeout.expect` must still pass once GNU `timeout` finds real timers.
 - `attack`: a stopped program killed through 62 and through 234; the parent of a stopped `vfork` child killed; one thread stopping while another
   waits in a call; `waitid` with a kernel address (14) and with options 0 (22). A kernel address for 97, 160 and 302;
-  threads until there are no more, once with memory nearly full, where the count hides nothing; `clone` with a bad address for the number, and no program left over; a limit below what is in use, then `accept` and
-  `/dev/ptmx`; 302 on the watcher. Later 33 timers; a timer of `u64::MAX` seconds; a timer number of `u64::MAX`.
+  threads until there are no more, once with memory nearly full, where the count hides nothing; `clone` with a bad address for the number, and no program left over; a limit below what is in use, then
+  `/dev/ptmx`; opening files when programs have all memory they can get; then folders with long paths, and epolls, until there is no more; `open` and `accept` after that, and nothing lost by it; one long text five thousand times in the list for `exec`; 302 on the watcher. Later 33 timers; a timer of `u64::MAX` seconds; a timer number of `u64::MAX`.
 - `limits`, a sample as `jobs` is: `limits_work_as_they_do_on_linux`. It sets its own limits before it says anything, because the start values differ from computer to computer. Limit 6 is tried only inside AXIOM: Linux counts all a user's programs.
-  `a_program_that_starts_others_without_end` with a desktop.
+  `programs_and_threads_have_a_limit` also puts `limits` in the place of the first shell, because only the kernel gives the mark. `a_program_that_starts_others_without_end` with a desktop.
 - Services: 19 to the watcher and to a service, then turning off, which must not take the 15 seconds.
 
 ## Open questions

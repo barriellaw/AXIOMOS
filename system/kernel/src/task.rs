@@ -605,6 +605,8 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> R
     *CUR.get() = before;
     arch::load_cr3(mem::kernel_cr3());
     match r {
+        // It got as far as being a program and found no room for its first words. It has no place to go on from, so it may never have a turn.
+        Ok(()) if t.killed.get().is_some() => { t.done.set(true); fail("There isn't enough free memory.".into()) }
         Ok(()) => { p.first.set(true); p.pgid.set(p.pid); p.sid.set(p.pid); if let Some(t) = tty { t.pgrp.set(p.pid); } Ok(p) }
         Err((_, why)) => { t.done.set(true); fail(why) }
     }

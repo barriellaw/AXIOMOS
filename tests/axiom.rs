@@ -1679,6 +1679,19 @@ fn attack_memory() {
     let kept = ask!(9, 0, big, 0, 0x22, -1i64, 0);
     let end = call!(12, 0);
     assert_eq!([ask!(9, 0, big, 3, 0x22, -1i64, 0), ask!(9, 0, big, 3, 0x21, -1i64, 0), ask!(10, kept, big, 3), ask!(25, small, PAGE, big, 1, 0), call!(12, end as u64 + big) - end], [-12, -12, -12, -12, 0]);
+    // Unless it was said once that not all of it will be used, or it could be written before: nothing new is asked for then.
+    let said = ask!(9, 0, big, 0, 0x4022, -1i64, 0);
+    let open = ask!(9, 0, big, 3, 0x4022, -1i64, 0);
+    assert_eq!([ask!(10, said, big, 3), ask!(10, open, big, 1), ask!(10, open, big, 3), ask!(10, open + 4096, big - 8192, 0), ask!(10, open, big, 3)], [0; 5]);
+    // What lies beside it keeps its own answer.
+    assert_eq!((ask!(11, open, big), ask!(9, open, big, 0, 0x32, -1i64, 0), ask!(10, open, big, 3), ask!(11, open, big), ask!(11, said, big)), (0, open, -12, 0, 0));
+    // Asked for in two pieces that fit, closed, and opened as one.
+    let mid = total / 4 * 3 & !(PAGE - 1);
+    let two = ask!(9, 0, 2 * mid, 0, 0x22, -1i64, 0);
+    assert_eq!([ask!(9, two, mid, 3, 0x32, -1i64, 0) - two, ask!(9, two as u64 + mid, mid, 3, 0x32, -1i64, 0) - two - mid as i64, ask!(10, two, 2 * mid, 1), ask!(10, two, 2 * mid, 3), ask!(11, two, 2 * mid)], [0; 5]);
+    // One page set aside says nothing about what is put after it.
+    let two = ask!(9, 0, big + PAGE, 0, 0x4022, -1i64, 0);
+    assert_eq!([ask!(9, two as u64 + PAGE, big, 0, 0x32, -1i64, 0) - two - PAGE as i64, ask!(10, two as u64 + PAGE, big, 3), ask!(11, two, big + PAGE)], [0, -12, 0]);
     // Only set aside, or in pieces that fit, it is allowed.
     let aside = ask!(9, 0, big, 3, 0x4022, -1i64, 0);
     let half = [0; 3].map(|_| ask!(9, 0, total / 2, 3, 0x22, -1i64, 0));
@@ -1694,6 +1707,25 @@ fn attack_memory() {
     empty(all);
     assert_eq!(said, [-12; 6]);
     assert_eq!((ask!(61, child, room, 0, 0), unsafe { *(room as *const i32) }, ask!(128, &raw const which, room, 0, 8), unsafe { *(room as *const i32) }), (child, 3 << 8, 12, 12));
+    // The same where there was room until this program started another: such a page has to be copied before it can be written.
+    let (q, mut hold, mut id, stop) = (new(8 * PAGE), [0i32; 4], 0i32, [0u64; 4]);
+    for n in 0..8 { call!(0, zero, q + n * PAGE, PAGE); }
+    assert_eq!((call!(293, hold.as_mut_ptr(), 0o4000), call!(22, &raw mut hold[2]), call!(1, hold[1], c"abcdefgh".as_ptr(), 8), call!(222, 1, [0u64, 1 << 32, 0, 0, 0, 0, 0, 0].as_ptr(), &raw mut id)), (0, 0, 8, 0));
+    let p = call!(57);
+    if p == 0 { call!(3, hold[3]); let mut b = 0u8; call!(0, hold[2], &raw mut b, 1); call!(231, 0); }
+    unsafe { ((q + 100) as *mut u8).write_volatile(1) };
+    let (parts, later, limit, bit) = ([q, 4, q + PAGE, 4], [0u64, 0, 1000, 0], [77u64, 77], 1u64 << 40);
+    let mut was = [[0u64; 4]; 4];
+    let all = fill();
+    let said = [ask!(19, hold[0], parts.as_ptr(), 2), ask!(223, id, 0, later.as_ptr(), q + 2 * PAGE), ask!(14, 0, &raw const bit, q + 3 * PAGE, 8), ask!(302, 0, 4, limit.as_ptr(), q + 4 * PAGE), ask!(38, 0, later.as_ptr(), q + 5 * PAGE)];
+    call!(224, id, was[0].as_mut_ptr()); call!(14, 0, 0, was[1].as_mut_ptr(), 8); call!(302, 0, 4, 0, was[2].as_mut_ptr()); call!(36, 0, was[3].as_mut_ptr());
+    empty(all);
+    call!(38, 0, stop.as_ptr(), 0);
+    assert_eq!((said, was[0], was[1][0] & bit, was[2][0] == 77, was[3]), ([4, -12, -12, -12, -12], [0; 4], 0, false, [0; 4]));
+    let mut rest = [0u8; 8];
+    assert_eq!((ask!(0, hold[0], rest.as_mut_ptr(), 8), &rest[..4]), (4, &b"efgh"[..]));
+    for f in hold { call!(3, f); }
+    assert_eq!((ask!(61, p, 0, 0, 0), call!(226, id), call!(14, 1, &raw const which, 0, 8)), (p, 0, 0));
     // At an address that isn't the program's the child is lost, as on Linux.
     let child = gone();
     assert_eq!((ask!(61, child, 8, 0, 0), ask!(61, child, 0, 0, 0)), (-14, -10));
@@ -4298,6 +4330,43 @@ fn services_outlast_a_program_that_takes_all_memory() {
     d.menu(0);
     let t = d.off("turning off while all memory is in use");
     assert!(!t.contains("services: ended") && !t.contains("services: can't"), "{t}");
+    let _ = fs::remove_file(data);
+}
+/// With 20 MB left the kernel can begin a program and not finish it. That is no program then, for whoever asked: neither the person at the menu nor the
+/// kernel itself, which tries to bring the watcher back until there is memory again.
+#[test]
+fn a_program_that_finds_no_room_never_starts() {
+    if !ready() { return; }
+    let data = save_disk("starves", 4096);
+    let mut d = desk_serving("starves", &data, &[("/t/s".into(), b"/t/serves starves 28\n".to_vec()), placed("one", "stays", "")]);
+    d.r.end += Duration::from_secs(60);
+    d.terminal(RUN_S);
+    d.said("[axiom] serves asked for unknown system call 997", 1);
+    d.menu(12);
+    shows(&mut d, "The desktop", &["There isn't enough free memory."], &draw::UI);
+    d.said("[axiom] serves asked for unknown system call 996", 1);
+    std::thread::sleep(Duration::from_secs(8));
+    d.menu(0);
+    let t = d.off("turning off after memory was short");
+    assert!(t.contains("services: can't be started") && !t.contains("given up"), "{t}");
+    let t = inside_with("starves2", "cat /var/log/services/one.log\n", &[], Some(&data));
+    assert!(t.contains(" started\n") && t.contains(" ended by signal 15\n"), "{t}");
+    let _ = fs::remove_file(data);
+}
+/// The watcher may use some of the kernel's own memory, so nobody may make it use much: here with as many files as count, each as long as one may be.
+#[test]
+fn the_watcher_stays_small() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("small", 4096);
+    let all: Vec<_> = (0..256).map(|n| { let (at, mut b) = placed(&format!("n{n:03}"), "stays", "on = \"no\"\n"); b.resize(65535, b'#'); b.push(b'\n'); (at, b) }).collect();
+    let script = "services again > /home/again\nservices > /home/out\nbusybox sh -c 'grep VmRSS /proc/$(pidof services)/status' >> /home/out\npoweroff\n";
+    let mut d = desk_serving("small", &data, &[all, vec![("/t/s".into(), script.into())]].concat());
+    d.terminal(RUN_S);
+    d.off("turning off with many services");
+    let t = inside_with("small2", "cat /home/out\n", &[], Some(&data));
+    has(&close(&t), &["\nn000 off 20", "n255.service in /etc/axiom/services isn't used: the files of all services may have 1 MB together, and this one doesn't fit."]);
+    let most: u64 = t.split("VmRSS:").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    assert!(most < 10 << 10, "{most} KB");
     let _ = fs::remove_file(data);
 }
 /// A watcher that can't run, and one that never ends: neither takes the desktop along, nor keeps AXIOM on.

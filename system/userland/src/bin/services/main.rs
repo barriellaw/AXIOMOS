@@ -8,7 +8,7 @@ mod watch;
 #[allow(dead_code)]
 mod zone;
 use read::{File, Refused, Service, Socket, When, Whose};
-use std::{collections::{HashMap, HashSet, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, time::{Instant, SystemTime}};
+use std::{collections::{HashMap, HashSet, VecDeque}, ffi::CString, fs, io::{self, Read, Write}, net::TcpListener, os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt}, net::{UnixListener, UnixStream}}}, path::Path, process::exit, rc::Rc, time::{Instant, SystemTime}};
 use watch::{Do, End, Lines, Now, Room, State, Watch, stamp};
 
 const RUN: &str = "/run/axiom";
@@ -134,7 +134,7 @@ fn check(file: &str) -> bool {
     let folder = at.parent().unwrap_or(Path::new("/")).to_string_lossy().into_owned();
     let whose = if folder == OWN { Whose::Axiom } else if folder.ends_with("/.config/axiom/services") { Whose::Person } else { Whose::Admin };
     let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let s = match contents(&at, true).and_then(|text| read::read(&File { whose, folder: &folder, name: &name, text: &text })) { Ok(s) => s, Err(why) => { eprintln!("{}", if why.contains(".service") { why } else { format!("{} can't be used: {why}", read::short(&name)) }); return false; } };
+    let s = match contents(&at, true, &mut (1 << 20)).and_then(|text| read::read(&File { whose, folder: &folder, name: &name, text: &text })) { Ok(s) => s, Err(why) => { eprintln!("{}", if why.contains(".service") { why } else { format!("{} can't be used: {why}", read::short(&name)) }); return false; } };
     if let Some(why) = userland::explain(&s.run[0]) { eprintln!("{} can't be started: {why}", s.run[0]); return false; }
     let now = clock();
     let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &[]) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
@@ -188,23 +188,26 @@ fn add_one(when: &str, program: &str, more: &[&str]) -> Result<(), String> {
 // ---- Files ----
 
 /// What is in an ordinary file. Opening never waits, or a pipe with such a name would stop the watcher for good.
-fn contents(p: &Path, follow: bool) -> Result<Vec<u8>, String> {
+fn contents(p: &Path, follow: bool, left: &mut usize) -> Result<Rc<Vec<u8>>, String> {
     let odd = || "it isn't an ordinary file.".to_string();
     let f = fs::OpenOptions::new().read(true).custom_flags(0o4000 | if follow { 0 } else { 0o400000 }).open(p).map_err(|e| match e.raw_os_error() { Some(40) => odd(), Some(2) => "there is no file with that name.".into(), _ => format!("it can't be read ({e}).") })?;
     if !f.metadata().is_ok_and(|m| m.is_file()) { return Err(odd()); }
     let mut b = vec![];
-    f.take((64 << 10) + 1).read_to_end(&mut b).map_err(|e| format!("it can't be read ({e})."))?;
-    Ok(b)
+    f.take(((64 << 10) + 1).min(*left as u64 + 1)).read_to_end(&mut b).map_err(|e| format!("it can't be read ({e})."))?;
+    *left = left.checked_sub(b.len()).ok_or("the files of all services may have 1 MB together, and this one doesn't fit.")?;
+    Ok(Rc::new(b))
 }
 #[derive(Clone)]
-struct Found { whose: Whose, folder: String, name: String, text: Result<Vec<u8>, String> }
+struct Found { whose: Whose, folder: String, name: String, text: Result<Rc<Vec<u8>>, String> }
 /// Reads every service there is: in the folders, or in the files that were named. A folder that can't be read isn't empty: what it had
 /// the last time, in `known`, goes on counting. The third says whether all could be read.
 fn gather(own: bool, files: &[String], known: &mut [Vec<Found>; 3]) -> (Vec<Service>, Vec<Refused>, bool) {
     let (mut all, mut more, mut whole): (Vec<Found>, Vec<Refused>, bool) = (vec![], vec![], true);
+    // The kernel lets this program have some of its own memory, so nobody may make it keep much. AXIOM's own files come first, a person's last.
+    let mut left = 1 << 20;
     for f in files {
         let p = Path::new(f);
-        all.push(Found { whose: Whose::Admin, folder: p.parent().unwrap_or(p).to_string_lossy().into_owned(), name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), text: contents(p, true) });
+        all.push(Found { whose: Whose::Admin, folder: p.parent().unwrap_or(p).to_string_lossy().into_owned(), name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), text: contents(p, true, &mut left) });
     }
     for ((whose, folder), known) in [(Whose::Axiom, OWN), (Whose::Admin, ADMIN), (Whose::Person, MINE)].into_iter().zip(known) {
         if !files.is_empty() || own && whose != Whose::Axiom { continue; }
@@ -216,17 +219,18 @@ fn gather(own: bool, files: &[String], known: &mut [Vec<Found>; 3]) -> (Vec<Serv
                 whole = false;
                 more.push(Refused { name: String::new(), whose, folder: folder.into(), why: format!("{folder} can't be read ({e}), so nothing new there counts yet.") });
                 all.extend(known.iter().take(room).cloned());
+                left = left.saturating_sub(known.iter().take(room).map(|f| f.text.as_ref().map_or(0, |t| t.len())).sum());
                 continue;
             }
         };
         let mut names: Vec<String> = there.iter().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".service")).collect();
         names.sort();
         if names.len() > room { more.push(Refused { name: String::new(), whose, folder: folder.into(), why: format!("{} files in {folder} aren't used: AXIOM takes {MOST} services at most.", names.len() - room) }); }
-        *known = names.into_iter().take(room).map(|name| Found { whose, folder: folder.into(), text: contents(&Path::new(folder).join(&name), false), name }).collect();
+        *known = names.into_iter().take(room).map(|name| Found { whose, folder: folder.into(), text: contents(&Path::new(folder).join(&name), false, &mut left), name }).collect();
         all.extend(known.iter().cloned());
     }
     // One that can't be read keeps its name as well, and gets its own reason: this isn't text.
-    let given: Vec<File> = all.iter().map(|f| File { whose: f.whose, folder: &f.folder, name: &f.name, text: f.text.as_deref().unwrap_or(b"\xFF") }).collect();
+    let given: Vec<File> = all.iter().map(|f| File { whose: f.whose, folder: &f.folder, name: &f.name, text: f.text.as_ref().map_or(b"\xFF", |t| &t[..]) }).collect();
     let (services, mut refused) = read::gather(&given);
     for f in &all {
         let Err(why) = &f.text else { continue };

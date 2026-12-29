@@ -580,6 +580,7 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
     if flags & 0x4000 == 0 { possible(if flags & 0x21 == 0x21 { len } else { written })?; }
     within(&s, len - s.within(at, at + len), written)?;
     s.add(at, at + len, prot as u8 & (R | W | X), back);
+    if flags & 0x4000 != 0 { s.set_aside(at, at + len); }
     Ok(at)
 }
 /// More than all the memory there is, in one piece, can never be written.
@@ -935,7 +936,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (sp, end, prot) = (t.space(), a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
             let mut s = sp.borrow_mut();
             // What was only reserved, or only read, counts from now on. The stack never does.
-            if prot & W != 0 { more(&s, 0, s.private(a[0], end.min(exec::STACK), false))?; }
+            if prot & W != 0 { let end = end.min(exec::STACK); possible(s.unasked(a[0], end))?; within(&s, 0, s.private(a[0], end, false))?; }
             s.protect(a[0], end, prot)?;
             0
         }
@@ -966,6 +967,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         14 => {
             let old = t.mask.get();
+            mem::room(a[2], 8)?;
             if a[1] != 0 { let s: u64 = get(a[1])?; t.mask.set(match a[0] { 0 => old | s, 1 => old & !s, 2 => s, _ => return Err(22) }); }
             if a[2] != 0 { put(a[2], old)?; }
             0
@@ -986,7 +988,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 if l == 0 { continue; }
                 if tot > 0 && !o.readable() { break; }
                 if random && tot - turn >= 1 << 20 { if task::give_way().is_err() { break; } turn = tot; }
-                let r = read(&o, None, b, l as u64)?;
+                // What the parts before it got is out of the pipe by now.
+                let r = match read(&o, None, b, l as u64) { Err(_) if tot > 0 => break, r => r? };
                 tot += r;
                 if r < l as u64 { break; }
             }
@@ -1141,6 +1144,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 223 => {
                     let [every, first] = new.unwrap();
                     let (every, first) = (span(every, 1_000_000_000)?, span(first, 1_000_000_000)?);
+                    mem::room(a[3], 32)?;
                     p.recall(r);
                     r.missed.set(0);
                     r.rests.set(false);
@@ -1261,6 +1265,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let q = if a[0] as i32 == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? };
             let which = a[1] as u32 as usize;
             let old = *q.limits.get().get(which).ok_or(22)?;
+            mem::room(a[3], 16)?;
             if let Some(new) = new { limit(&q, which, new)?; }
             if a[3] != 0 { put(a[3], old)?; }
             0
@@ -1413,6 +1418,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA002 => {
             let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));
             loop {
+                mem::room(a[0], 24)?;
                 if let Some(e) = desktop::win_event(p.pid) { put(a[0], e)?; return Ok(1); }
                 if arch::now_ns() >= until { return Ok(0); }
                 task::block()?;

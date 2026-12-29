@@ -359,7 +359,7 @@ const COPY: u64 = 1 << 11;
 pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** Something is there, but not for this. */ Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable, /** There is no memory for it. */ NoMemory }
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
-pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
+pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back, /** Making it writable asks for nothing new: it was so before, or the program said that it won't use all of it. */ pub asked: bool }
 pub struct Space { pub cr3: u64, pub regions: Vec<Region>, pub brk0: u64, pub brk: u64, pub clock: bool, /** Pages in use, and the most there ever were. */ pub pages: (u64, u64) }
 
 impl Space {
@@ -393,6 +393,8 @@ impl Space {
     pub fn within(&self, start: u64, end: u64) -> u64 { self.sum(start, end, |_| true) }
     /// The same for what is private and can be written, or with `false` for what could become that.
     pub fn private(&self, start: u64, end: u64, written: bool) -> u64 { self.sum(start, end, |r| !matches!(r.back, Back::Shared { .. }) && (r.prot & W != 0) == written) }
+    /// How much would be asked for anew if all of it became writable.
+    pub fn unasked(&self, start: u64, end: u64) -> u64 { self.sum(start, end, |r| !matches!(r.back, Back::Shared { .. }) && !r.asked) }
     fn sum(&self, start: u64, end: u64, which: impl Fn(&Region) -> bool) -> u64 { self.regions.iter().filter(|r| which(r)).map(|r| r.end.min(end).saturating_sub(r.start.max(start))).sum() }
     /// Highest gap of `len` bytes, leaving room for the stack at the very top.
     pub fn gap(&self, len: u64) -> Option<u64> {
@@ -412,9 +414,15 @@ impl Space {
         // Growing an existing plain run keeps the list short for programs that allocate a lot.
         if let (Back::Anon, true) = (&back, i > 0) {
             let p = &mut self.regions[i - 1];
-            if p.end == start && p.prot == prot && matches!(p.back, Back::Anon) { p.end = end; return; }
+            if p.end == start && p.prot == prot && p.asked == (prot & W != 0) && matches!(p.back, Back::Anon) { p.end = end; return; }
         }
-        self.regions.insert(i, Region { start, end, prot, back });
+        self.regions.insert(i, Region { start, end, prot, back, asked: prot & W != 0 });
+    }
+    /// Notes that making this part writable later needs no question.
+    pub fn set_aside(&mut self, start: u64, end: u64) {
+        self.split(start);
+        self.split(end);
+        for r in self.regions.iter_mut().filter(|r| r.start >= start && r.end <= end) { r.asked = true; }
     }
     fn split(&mut self, at: u64) {
         let i = self.regions.partition_point(|r| r.end <= at);
@@ -452,7 +460,7 @@ impl Space {
         }
         self.split(start);
         self.split(end);
-        for r in self.regions.iter_mut().filter(|r| r.start >= start && r.end <= end) { r.prot = prot; }
+        for r in self.regions.iter_mut().filter(|r| r.start >= start && r.end <= end) { r.prot = prot; r.asked |= prot & W != 0; }
         each_page(self.cr3, start, end, &mut |e, va| { *e = *e & (ADDR | NOT_OURS | COPY) | bits(prot); if *e & COPY != 0 { *e &= !2; } arch::invlpg(va); });
         Ok(())
     }

@@ -37,6 +37,25 @@ fn main() {
                 while start.elapsed() < Duration::from_millis(60) { call(62, &[u64::MAX, 19]); }
             }
         }
+        // Leaves 20 MB for some seconds: the kernel can still add a program to its list then, and finds no room for what is in it. The watcher is ended at
+        // the start of that. Nothing here asks for memory after it was filled.
+        ["starves", secs] => {
+            let free = || { let mut b = [0u64; 14]; call(99, &[b.as_mut_ptr() as u64]); (b[4], b[5]) };
+            let watcher = fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).find(|n| fs::read(format!("/proc/{n}/cmdline")).is_ok_and(|c| c.starts_with(b"/axiom/services\0watch"))).unwrap().parse::<u64>().unwrap();
+            let secs: u64 = secs.parse().unwrap();
+            let (total, near) = (free().0, 64 << 20);
+            let (all, close, zero) = (call(9, &[0, total, 3, 0x4022, u64::MAX, 0]) as u64, call(9, &[0, near, 3, 0x4022, u64::MAX, 0]) as u64, call(2, &[c"/dev/zero".as_ptr() as u64, 0]) as u64);
+            for a in (0..near).step_by(2 << 20) { call(0, &[zero, close + a, 1]); }
+            let (mut far, mut done) = (0, 0);
+            while free().1 > 27 << 20 && call(0, &[zero, all + far, 1 << 20]) > 0 { far += 1 << 20; }
+            let mut keep = || while free().1 > 20 << 20 && done < near { call(0, &[zero, close + done, 4096]); done += 4096; };
+            keep();
+            call(997, &[]);
+            call(62, &[watcher, 9]);
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(secs) { keep(); sleep(Duration::from_millis(2)); }
+            call(996, &[]);
+        }
         // Signal 15 does nothing to it.
         ["deaf"] => { let ignore = [1u64, 0, 0, 0]; call(13, &[15, ignore.as_ptr() as u64, 0, 8]); println!("deaf"); stay() }
         // The first time it leaves a child behind, which goes on.

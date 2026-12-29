@@ -162,7 +162,9 @@ fn files() {
     let g = map(3);
     let was = see(g + PAGE) == there[4096];
     put(g + PAGE, !there[4096]);
-    println!("read, then written {was} {}", see(g + PAGE) == !there[4096]);
+    see(g + 2 * PAGE);
+    let c = child(|| { put(g + 2 * PAGE, !there[8192]); (see(g + 2 * PAGE) == !there[8192]) as i32 });
+    println!("read, then written {was} {}, and by a child {}", see(g + PAGE) == !there[4096], end(c));
     println!("nobody changed it: {} {} {}", same(a), same(map(1)), fs::read(&own).unwrap() == there);
 }
 

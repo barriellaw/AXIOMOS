@@ -55,7 +55,8 @@ pub fn choose(key: &str, value: &str) -> Result<(), &'static str> {
     if file.is_none() || new != old {
         match file { Some(n) => n.replace(new), None => { fs::mkdirs("/etc/axiom"); fs::create(FILE, Node::new(Kind::File(Data::Own(new)), 0o644)).map(|_| ()) } }.map_err(why)?;
     }
-    apply().map_err(why)?;
+    // The line is written by now, and every minute tries again what couldn't be read.
+    apply().map_err(|_| "This is in the settings file now, but not all of it could be read. AXIOM tries again every minute.")?;
     if key == "zone" && linked().as_deref() != Some(value) { return Err("Programs keep their old time: /etc/localtime is no file."); }
     Ok(())
 }

@@ -24,7 +24,8 @@ enum Body {
     Notes { path: String, text: Text, seen: Option<(u64, u64)>, mode: u32, only: Option<&'static str>, top: usize, left: usize },
     Monitor { sel: i32, last: u64 },
     /// `sel` and `top` are lines of what `offers` gives for this page. `places` is empty unless they are in sight. `why`: what the last choice met.
-    Settings { page: Page, places: Vec<(String, String)>, sel: usize, top: usize, why: &'static str },
+    /// `since`: when this page came.
+    Settings { page: Page, places: Vec<(String, String)>, sel: usize, top: usize, why: &'static str, since: u64 },
     About,
     Message { lines: Vec<String> },
     /// `asked`: when it was told that the person wants it closed. 0: it wasn't, or it has read that.
@@ -45,12 +46,15 @@ fn offers(page: &Page, places: &[(String, String)]) -> Vec<Offer> {
     match page {
         // What is in use, not what the file says: a mistake in it changes nothing.
         Page::Rows => { let (zone, twelve) = settings::now(); vec![
-            one("Time zone", &if zone.is_empty() { "your own file".into() } else { zone.replace('_', " ") }, To::Page(Page::Regions)),
+            one("Time zone", &named(zone), To::Page(Page::Regions)),
             one("Clock", HOURS[twelve as usize].0, To::Page(Page::Clock)),
             one("Keyboard", keys::TITLES[settings::layout() as usize], To::Page(Page::Keys)),
         ] }
         Page::Regions => {
+            let zone = settings::now().0;
             let mut v = vec![one("UTC", "", To::Choose("zone", "UTC".into()))];
+            // Somebody's own file, or a name that isn't in the list, such as US/Eastern. Whoever only looks and presses Enter keeps it.
+            if zone != "UTC" && !places.iter().any(|p| p.0 == zone) { v.insert(0, one(&named(zone), "", To::Page(Page::Rows))); }
             let mut last = "";
             for r in places.iter().filter_map(|p| Some(p.0.split_once('/')?.0)) { if r != last { v.push(one(r, "", To::Page(Page::Places(r.into())))); last = r; } }
             v
@@ -60,12 +64,13 @@ fn offers(page: &Page, places: &[(String, String)]) -> Vec<Offer> {
         Page::Keys => keys::TITLES.iter().zip(keys::NAMES).map(|(l, v)| one(l, "", To::Choose("keys", v.into()))).collect(),
     }
 }
+fn named(zone: &str) -> String { if zone.is_empty() { "your own file".into() } else { zone.replace('_', " ") } }
 /// The line that is in use, or that leads there. The first, if none is.
 fn in_use(offers: &[Offer]) -> usize {
     let (zone, twelve) = settings::now();
     offers.iter().position(|o| match &o.to {
         To::Page(Page::Places(r)) => zone.split_once('/').is_some_and(|z| z.0 == r),
-        To::Page(_) => false,
+        To::Page(p) => *p == Page::Rows,
         To::Choose("zone", z) => z == zone,
         To::Choose("clock", c) => settings::text::twelve(c) == Some(twelve),
         To::Choose(_, k) => keys::number(k) == Some(settings::layout()),
@@ -97,7 +102,7 @@ enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
     wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64,
-    minute: u64, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
+    minute: u64, keeps: bool, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
     /// When a selection that is pulled over the edge of its window goes on.
@@ -130,7 +135,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0, picked: Vec::new() });
+        menu: None, dirty: true, frame: 0, minute: 0, keeps: false, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0, picked: Vec::new() });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -499,7 +504,7 @@ impl Win {
                 }
                 button(g, w - 144, h - 44, 124, "End program", false);
             }
-            Body::Settings { page, places, sel, top, why } => {
+            Body::Settings { page, places, sel, top, why, .. } => {
                 g.fill(0, 0, w, h, PANEL);
                 let all = offers(page, places);
                 *sel = (*sel).min(all.len().saturating_sub(1));
@@ -528,6 +533,12 @@ impl Win {
                         if i == *sel { g.round(6, y, w - 12, LIST.1 - 2, 8, ACCENT, 70); }
                         g.text_clip(&UI, 20, y + 4, w / 2 - 20, &o.label, TEXT);
                         g.text_clip(&UI, w / 2 + 10, y + 4, w / 2 - 26, &o.more, MUTED);
+                    }
+                    // How much more there is, and where this is in it.
+                    if all.len() > LIST.2 {
+                        let (high, n) = (LIST.1 * LIST.2 as i32 - 2, all.len() as i32);
+                        let part = (high * LIST.2 as i32 / n).max(16);
+                        g.round(w - 5, LIST.0 + (high - part) * *top as i32 / (n - LIST.2 as i32), 3, part, 1, MUTED, 255);
                     }
                 }
             }
@@ -726,7 +737,7 @@ impl Desk {
             Do::Settings => {
                 if let Some(id) = self.wins.iter().find(|w| matches!(w.body, Body::Settings { .. })).map(|w| w.id) { return self.raise(id); }
                 if mem::tight(480 * 370 * 4) { return message("Settings", trouble(12)); }
-                self.open("Settings", 480, 370, Body::Settings { page: Page::Rows, places: Vec::new(), sel: 0, top: 0, why: "" });
+                self.open("Settings", 480, 370, Body::Settings { page: Page::Rows, places: Vec::new(), sel: 0, top: 0, why: "", since: 0 });
             }
             // `tick` does this one: the desktop may not be borrowed then.
             Do::Choose(..) => {}
@@ -825,8 +836,8 @@ impl Desk {
                 if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9, Told::SYSTEM); } }
                 else if ly >= 116 { if let Some(p) = task::procs().get(((ly - 116) / 28) as usize) { *sel = p.pid; } }
             }
-            // Whoever clicks twice at a row didn't mean what lies there once the list is open.
-            Body::Settings { page, places, sel, top, why } => if !right && !double {
+            // Whoever clicks twice at a row, or three times, didn't mean what lies there once the list is open.
+            Body::Settings { page, places, sel, top, why, since } => if !right && arch::now_ns() > *since + 450_000_000 {
                 *why = "";
                 let (first, high, n) = if *page == Page::Rows { ROWS } else { LIST };
                 if *page != Page::Rows && ly < 38 { if lx > ww - 94 { self.back(id); } }
@@ -841,18 +852,19 @@ impl Desk {
     /// Does what the marked line of the Settings window says.
     fn take(&mut self, id: u64) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
-        let Body::Settings { page, places, sel, why, .. } = &mut w.body else { return };
+        let Body::Settings { page, places, sel, top, why, since } = &mut w.body else { return };
         w.stale = true;
         *why = "";
         match offers(page, places).into_iter().nth(*sel).map(|o| o.to) {
             Some(To::Page(p)) => {
                 if p == Page::Regions { *places = settings::places(); if places.is_empty() { *why = "The list of places can't be read."; return; } }
-                *page = p;
+                if p == Page::Rows { *places = Vec::new(); }
+                (*page, *top, *since) = (p, 0, arch::now_ns());
                 *sel = in_use(&offers(page, places));
             }
             Some(To::Choose(key, value)) => {
                 *sel = match page { Page::Clock => 1, Page::Keys => 2, _ => 0 };
-                (*page, *places) = (Page::Rows, Vec::new());
+                (*page, *places, *since) = (Page::Rows, Vec::new(), arch::now_ns());
                 self.queue.push(Do::Choose(key, value));
             }
             None => {}
@@ -861,8 +873,9 @@ impl Desk {
     /// One step back there. From the three rows there is none.
     fn back(&mut self, id: u64) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
-        let Body::Settings { page, places, sel, .. } = &mut w.body else { return };
+        let Body::Settings { page, places, sel, top, since, .. } = &mut w.body else { return };
         w.stale = true;
+        (*top, *since) = (0, arch::now_ns());
         match core::mem::replace(page, Page::Rows) {
             Page::Places(r) => { *page = Page::Regions; *sel = offers(page, places).iter().position(|o| matches!(&o.to, To::Page(Page::Places(p)) if *p == r)).unwrap_or(0); }
             Page::Rows => {}
@@ -1314,6 +1327,8 @@ pub fn tick() {
     if now < d.frame { return; }
     let minute = fs::unix_ns() / 60_000_000_000;
     if minute != d.minute { settings::minute(); redraw(); }
+    let keeps = crate::save::keeps();
+    if keeps != desk().keeps { desk().keeps = keeps; redraw(); }
     let d = desk();
     if minute != d.minute { (d.minute, d.dirty) = (minute, true); }
     if now >= d.pull { d.pull = now + 50_000_000; d.pull(true); }

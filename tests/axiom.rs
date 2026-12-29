@@ -4194,8 +4194,9 @@ fn at_word(d: &mut Desk, word: &str) {
     // Whoever clicks again at once clicks twice.
     std::thread::sleep(Duration::from_millis(600));
 }
-/// Waits for one of these: a minute may pass meanwhile.
-fn shows_time(d: &mut Desk, f: &draw::Face, times: &[&str]) { let end = Instant::now() + Duration::from_secs(15); loop { let p = d.r.picture(); if times.iter().any(|t| shown(&p, t, f).is_some()) { return; } if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("no {times:?}\n{}", d.log()); } std::thread::sleep(Duration::from_millis(100)); } }
+/// The time with this before the minutes and this after them, somewhere on the screen. Says which minute.
+fn minute(d: &mut Desk, f: &draw::Face, hour: &str, end: &str) -> Option<i32> { let p = d.r.picture(); (0..30).find(|m| shown(&p, &format!("{hour}:{m:02}{end}"), f).is_some()) }
+fn shows_time(d: &mut Desk, f: &draw::Face, hour: &str, end: &str) { while minute(d, f, hour, end).is_none() { d.r.wait(&format!("{hour} o'clock{end}\n{}", fs::read_to_string(&d.out).unwrap_or_default())); } }
 const DEAD: &str = "Letters that take two keys, like ê, can't be typed yet.";
 const LAST: &str = "These choices last until AXIOM is turned off.";
 /// All that a person does there: with the mouse, with keys alone, and what is still so after a restart.
@@ -4203,13 +4204,12 @@ const LAST: &str = "These choices last until AXIOM is turned off.";
 fn settings_are_chosen_in_a_window() {
     if !ready() || !tools() { return; }
     let data = save_disk("settings", 1024);
-    let p = place("", "2026-07-01T12:00:05");
-    let start = |n: usize, more: &[(&str, &[u8])]| { let mut d = desk_starting(&format!("settings-{n}"), Some(&data), more, &p.each_ref().map(|s| s.as_str())[2..]); d.appears(1); d };
-    let mut d = start(0, &[("/etc/axiom/settings", b"# mine\r\nkey Win+E  files\nclock 24\r\ngame.a.limit 60")]);
+    let start = |n: usize, seconds: &str, more: &[(&str, &[u8])]| { let p = place("", &format!("2026-07-01T12:00:{seconds}")); let mut d = desk_starting(&format!("settings-{n}"), Some(&data), more, &p.each_ref().map(|s| s.as_str())[2..]); d.appears(1); d };
+    let mut d = start(0, "05", &[("/etc/axiom/settings", b"# mine\r\nkey Win+E  files\nclock 24\r\ngame.a.limit 60")]);
     d.menu(SETTINGS);
     shows(&mut d, "Settings", &["Settings", "Time zone", "Clock", "Keyboard"], &draw::BOLD);
     shows(&mut d, "Settings", &["UTC", "24 hours, like 15:05", "US"], &draw::UI);
-    shows_time(&mut d, &draw::BIG, &["12:00 UTC", "12:01 UTC", "12:02 UTC"]);
+    shows_time(&mut d, &draw::BIG, "12", " UTC");
     let p = d.r.picture();
     assert!(shown(&p, LAST, &draw::UI).is_none() && shown(&p, DEAD, &draw::UI).is_none());
     keep_picture(&mut d, "settings");
@@ -4227,18 +4227,37 @@ fn settings_are_chosen_in_a_window() {
     keep_picture(&mut d, "settings-places");
     at_word(&mut d, "Oslo");
     shows(&mut d, "Settings", &["Europe/Oslo"], &draw::UI);
-    shows_time(&mut d, &draw::BIG, &["14:00", "14:01", "14:02", "14:03"]);
-    shows_time(&mut d, &draw::UI, &["14:00", "14:01", "14:02", "14:03"]);
-    // Someone who clicks twice opens the list, and doesn't choose what lies under the pointer then.
+    shows_time(&mut d, &draw::BIG, "14", "");
+    shows_time(&mut d, &draw::UI, "14", "");
+    // Someone who clicks twice, or once too often, opens the list, and doesn't choose what lies under the pointer then.
     let (right, y) = shown(&d.r.picture(), "24 hours, like 15:05", &draw::UI).unwrap();
-    d.r.click(right as u32 - 6, y as u32 + 10, 2);
+    d.r.click(right as u32 - 6, y as u32 + 10, 3);
     shows(&mut d, "The clock's list", &["24 hours, like 15:05", "12 hours, like 3:05 PM", "Back"], &draw::UI);
+    d.keys("esc");
+    shows_time(&mut d, &draw::BIG, "14", "");
+    d.keys("ret");
     std::thread::sleep(Duration::from_millis(600));
     at_word(&mut d, "12 hours, like 3:05 PM");
-    shows_time(&mut d, &draw::BIG, &["2:00 PM", "2:01 PM", "2:02 PM", "2:03 PM", "2:04 PM"]);
+    shows_time(&mut d, &draw::BIG, "2", " PM");
+    // Each list is seen from where its marked line is, not from where the one before was.
+    d.r.point(760, 540);
+    d.keys("up ret ret backspace");
+    shows(&mut d, "The regions, after the places", &["UTC", "Africa", "Europe", "Pacific", "Back"], &draw::UI);
+    d.keys("ret ret down ret");
+    shows(&mut d, "The clock's list, after the places", &["24 hours, like 15:05", "12 hours, like 3:05 PM"], &draw::UI);
+    d.keys("esc");
     // Keys alone: the third line, a letter, Escape and once more.
     d.keys("down ret d d esc ret d backspace");
     shows(&mut d, "Settings", &["Europe/Oslo", "US"], &draw::UI);
+    // The second line with an S, and then one further up with the wheel.
+    d.keys("ret s s ret");
+    shows(&mut d, "Settings", &["Swedish and Finnish", DEAD, "SE"], &draw::UI);
+    d.keys("ret");
+    shows(&mut d, "The keyboards", &["Swedish and Finnish", "Portuguese", "Back"], &draw::UI);
+    d.r.button("wheel-up", true);
+    d.r.button("wheel-up", false);
+    d.keys("ret");
+    shows(&mut d, "Settings", &["Italian"], &draw::UI);
     d.keys("ret n ret");
     shows(&mut d, "Settings", &["Norwegian", DEAD, "NO"], &draw::UI);
     keep_picture(&mut d, "settings-chosen");
@@ -4256,12 +4275,15 @@ fn settings_are_chosen_in_a_window() {
     has(&inside_with("settings-look", look, &[], Some(&data)), &["# mine^M\nkey Win+E  files\nclock 12^M\ngame.a.limit 60\nzone Europe/Oslo\nkeys no\n", "\nøæå\n", "july 02:00 CEST"]);
     let was = fs::read(&data).unwrap();
     let named = |b: &[u8]| b.windows(8).filter(|w| *w == b"settings").count();
-    let mut d = start(1, &[]);
+    let mut d = start(1, "35", &[]);
     d.menu(SETTINGS);
     shows(&mut d, "Settings after a restart", &["Europe/Oslo", "12 hours, like 3:05 PM", "Norwegian", "NO"], &draw::UI);
     // What is chosen already is marked, also far down in a list.
     d.keys("ret ret ret");
     shows(&mut d, "Settings", &["Europe/Oslo", "Norwegian"], &draw::UI);
+    // The time in the window goes on by itself.
+    let first = minute(&mut d, &draw::BIG, "2", " PM").expect("no time in the window");
+    while minute(&mut d, &draw::BIG, "2", " PM").is_none_or(|m| m == first) { d.r.wait("the next minute"); }
     d.menu(0);
     d.off("turning off after looking");
     assert_eq!(named(&fs::read(&data).unwrap()), named(&was), "looking at them saved them");
@@ -4271,27 +4293,32 @@ fn settings_are_chosen_in_a_window() {
 #[test]
 fn a_choice_destroys_no_file() {
     if !ready() || !tools() { return; }
-    let go = "f=/etc/axiom/settings\nmkdir $f; echo kept > $f/in\necho ready\nread x\ncat $f/in > /home/one\nrm -r $f; busybox head -c 100000 /dev/zero > $f\necho ready\nread x\nbusybox stat -c %s $f > /home/two\nrm $f; echo 'clock 24' > /home/mine; busybox ln -s /home/mine $f\necho ready\nread x\nbusybox readlink $f > /home/three; cat /home/mine >> /home/three; mv /home/mine /home/away\necho ready\nread x\nbusybox readlink $f > /home/lost; busybox ls /home/mine >> /home/lost 2>&1; mv /home/away /home/mine\nrm /etc/localtime; mkdir /etc/localtime; echo kept > /etc/localtime/in\necho ready\nread x\ncat /etc/localtime/in $f > /home/four\necho finished\n";
+    let go = "f=/etc/axiom/settings\nmkdir $f; echo kept > $f/in\necho stage1\nread x\ncat $f/in > /home/one\nrm -r $f; busybox head -c 100000 /dev/zero > $f\necho stage2\nread x\nbusybox stat -c %s $f > /home/two\nrm $f; echo 'clock 24' > /home/mine; busybox ln -s /home/mine $f\necho stage3\nread x\nbusybox readlink $f > /home/three; cat /home/mine >> /home/three; mv /home/mine /home/away\necho stage4\nread x\nbusybox readlink $f > /home/lost; busybox ls /home/mine >> /home/lost 2>&1; mv /home/away /home/mine\nrm /etc/localtime; mkdir /etc/localtime; echo kept > /etc/localtime/in\necho stage5\nread x\ncat /etc/localtime/in $f > /home/four\necho finished\n";
     let data = save_disk("destroys", 1024);
     let mut d = desk_with("destroys", &data, &[("/t/go", go.as_bytes())]);
     d.terminal("b u s y b o x spc s h spc slash t slash g o");
-    std::thread::sleep(Duration::from_millis(1500));
+    shows(&mut d, "The script", &["stage1"], &draw::MONO);
     d.menu(SETTINGS);
     // Each time: the clock's other hours, then on in the terminal behind.
-    let next = |d: &mut Desk| { d.r.click(370, 776, 1); d.keys("ret"); std::thread::sleep(Duration::from_millis(1500)); d.r.click(540, 776, 1); std::thread::sleep(Duration::from_millis(300)); };
+    let next = |d: &mut Desk, stage: &str| { d.r.click(370, 776, 1); d.keys("ret"); shows(d, "The script", &[stage], &draw::MONO); d.r.click(540, 776, 1); std::thread::sleep(Duration::from_millis(300)); };
     d.keys("down ret down ret");
     shows(&mut d, "Settings, about a folder", &["/etc/axiom/settings is no ordinary file, so", "24 hours, like 15:05"], &draw::UI);
     keep_picture(&mut d, "settings-no-file");
-    next(&mut d);
+    // It has been read when the next key comes.
+    d.keys("down");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(shown(&d.r.picture(), "/etc/axiom/settings is no ordinary file, so", &draw::UI).is_none(), "the reason is still there");
+    d.keys("up");
+    next(&mut d, "stage2");
     d.keys("ret down ret");
     shows(&mut d, "Settings, about a large file", &["The settings file is too large, so nothing was", "24 hours, like 15:05"], &draw::UI);
-    next(&mut d);
+    next(&mut d, "stage3");
     d.keys("ret down ret");
     shows(&mut d, "Settings, through a link", &["12 hours, like 3:05 PM"], &draw::UI);
-    next(&mut d);
+    next(&mut d, "stage4");
     d.keys("ret up ret");
     shows(&mut d, "Settings, about a link to nowhere", &["/etc/axiom/settings is no ordinary file, so"], &draw::UI);
-    next(&mut d);
+    next(&mut d, "stage5");
     // From the clock up to the zone, and there from UTC to Africa and its first place.
     d.keys("up ret down ret ret");
     shows(&mut d, "Settings, about programs", &["Africa/Abidjan", "Programs keep their old time: /etc/localtime"], &draw::UI);
@@ -4303,11 +4330,57 @@ fn a_choice_destroys_no_file() {
     has(&inside_with("destroys-look", "cd /home\nbusybox tail -n 9 one two three lost four\n", &[], Some(&data)), &["==> one <==\nkept\n", "==> two <==\n100000\n", "==> three <==\n/home/mine\nclock 12\n", "==> lost <==\n/home/mine\nls: /home/mine: No such file or directory\n", "==> four <==\nkept\nclock 12\nzone Africa/Abidjan\n"]);
     let _ = fs::remove_file(data);
 }
+/// A person's own file in the place of `/etc/localtime` has no name, and there is no way back to it in the window: only who picks another zone gives it up.
+#[test]
+fn a_zone_of_ones_own_stays_until_another_is_chosen() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("own-zone", 128);
+    inside_with("own-zone-before", "rm /etc/localtime\ncp /usr/share/zoneinfo/Asia/Tokyo /etc/localtime\n", &[], Some(&data));
+    let p = place("", "2026-07-01T12:00:05");
+    let mut d = desk_starting("own-zone", Some(&data), &[], &p.each_ref().map(|s| s.as_str())[2..]);
+    d.appears(1);
+    d.menu(SETTINGS);
+    shows(&mut d, "Settings", &["your own file"], &draw::UI);
+    d.keys("ret");
+    shows(&mut d, "The regions", &["your own file", "UTC", "Africa", "Back"], &draw::UI);
+    d.keys("ret");
+    shows(&mut d, "Settings", &["your own file", "24 hours, like 15:05"], &draw::UI);
+    shows_time(&mut d, &draw::BIG, "21", "");
+    // The last region is a page further down, and the first line a page up from there.
+    d.keys("ret pgdn ret");
+    shows(&mut d, "The last region", &["Apia", "Samoa"], &draw::UI);
+    d.keys("backspace pgup ret");
+    shows(&mut d, "Settings", &["your own file", "24 hours, like 15:05"], &draw::UI);
+    assert!(shown(&d.r.picture(), LAST, &draw::UI).is_none());
+    // Too much for the save disk.
+    d.terminal("c p spc slash b i n slash b u s y b o x spc b");
+    d.said("the save disk is full", 1);
+    shows(&mut d, "What AXIOM says", &["The save disk is full"], &draw::BOLD);
+    d.keys("ret");
+    d.r.click(370, 776, 1);
+    shows(&mut d, "Settings, with a full disk", &["your own file", LAST], &draw::UI);
+    d.keys("ret down ret");
+    shows_time(&mut d, &draw::BIG, "12", " UTC");
+    drop(d);
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn the_list_of_places_may_be_missing() {
+    if !ready() { return; }
+    let mut d = desk_starting("no-places", None, &[("/usr/share/zoneinfo/zone.tab", b"nonsense\n")], &[]);
+    d.appears(1);
+    shows(&mut d, "What a start without a save disk says", &["Files won't be kept"], &draw::BOLD);
+    d.keys("ret");
+    d.menu(SETTINGS);
+    shows(&mut d, "Settings", &[LAST], &draw::UI);
+    d.keys("ret");
+    shows(&mut d, "Settings", &["The list of places can't be read.", "24 hours, like 15:05"], &draw::UI);
+}
 /// Without a disk to keep it on, and on the smallest screen there is: every line of the menu, the window and its messages are in sight.
 #[test]
 fn settings_fit_on_a_small_screen() {
     if !ready() { return; }
-    let mut d = desk_starting("tiny", None, &[], &[&["-global", "VGA.xres=640", "-global", "VGA.yres=480"], &PATIENT[..]].concat());
+    let mut d = desk_starting("tiny", None, &[("/etc/axiom/settings", b"zone Europe/Kiev\n")], &[&["-global", "VGA.xres=640", "-global", "VGA.yres=480"], &PATIENT[..]].concat());
     d.hold_shift();
     d.said(" free, screen 640x480", 1);
     d.said("kernel ready", 1);
@@ -4328,7 +4401,13 @@ fn settings_fit_on_a_small_screen() {
     std::thread::sleep(Duration::from_millis(300));
     keep_picture(&mut d, "settings-tiny-desktop");
     click(&mut d, 24 + 96 + 24, 24 + 92 + 24, 2);
-    shows(&mut d, "Settings", &["24 hours, like 15:05", LAST], &draw::UI);
+    shows(&mut d, "Settings", &["Europe/Kiev", "24 hours, like 15:05", LAST], &draw::UI);
+    d.r.point(1200, 100);
+    // This zone isn't in the list of places. Its line comes first, and whoever goes in and presses Enter still has it.
+    d.keys("ret");
+    shows(&mut d, "The regions", &["Europe/Kiev", "UTC", "Africa"], &draw::UI);
+    d.keys("ret");
+    shows(&mut d, "Settings", &["Europe/Kiev", "24 hours, like 15:05"], &draw::UI);
     d.keys("down down ret f ret");
     shows(&mut d, "Settings", &["French", DEAD, LAST, "FR"], &draw::UI);
     keep_picture(&mut d, "settings-tiny");

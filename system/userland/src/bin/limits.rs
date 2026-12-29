@@ -126,6 +126,10 @@ fn size() {
     println!("written: {} {}, signal {}", call!(1, f, b.as_ptr(), 600), call!(1, f, b.as_ptr(), 600), signal());
     println!("no room: {}, signal {}; nothing {}, signal {}", call!(1, f, b.as_ptr(), 1), signal(), call!(1, f, b.as_ptr(), 0), signal());
     println!("at a place: {}, signal {}; {}, signal {}; nothing {}", at(f, 10, 995), signal(), at(f, 10, 1000), signal(), at(f, 0, 3000));
+    // Writing nothing makes no file longer, here or in one without a name.
+    let (was, m) = (len(f), call!(319, c"e".as_ptr(), 0));
+    println!("still as long: {} {} {}", at(f, 0, 900_000), len(f) == was, { call!(8, f, 5000, 0); call!(1, f, b.as_ptr(), 0); len(f) == was });
+    println!("nor without a name: {} {}", at(m, 0, 5000), len(m));
     println!("longer: {} {}, signal {}; by name {}, signal {}", call!(77, f, 1000), call!(77, f, 1001), signal(), call!(76, path.as_ptr(), 1001), signal());
     println!("room: {} {}, signal {}; without longer {}, signal {}", call!(285, f, 0, 0, 1000), call!(285, f, 0, 500, 1000), signal(), call!(285, f, 1, 500, 1000), signal());
     // The limit comes when the file is longer already.

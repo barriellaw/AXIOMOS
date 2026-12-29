@@ -176,6 +176,8 @@ impl Node {
     }
     pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_) | Data::Later(_))) }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
+        // Nothing at a place behind the end stays nothing. It would make the file longer, also longer than the program may.
+        if data.is_empty() && self.is_file() { return Ok(0); }
         let end = (off as usize).checked_add(data.len()).ok_or(27)?;
         self.change(|v| {
             if end > v.len() { grow(v, end)?; }

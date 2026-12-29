@@ -449,7 +449,7 @@ fn groups() {
     hear(l);
     println!("a child that leads a session: {}, its group for another child: {}, for me: {}", set(q, group()), set(p, q), set(0, q));
     end(q);
-    let q = start(|| { let c = idle(); call!(112); tell(l, set(c, c) as i32); end(c); });
+    let q = start(|| { let c = idle(); call!(112); let r = set(c, c); end(c); tell(l, r as i32); });
     println!("a child that stayed in the session I left: {:?}", hear(l));
     end(q);
     let q = start(|| { let args = [c"/proc/self/exe".as_ptr(), c"idle".as_ptr(), std::ptr::null()]; call!(59, args[0], args.as_ptr(), args.as_ptr().wrapping_add(2)); });

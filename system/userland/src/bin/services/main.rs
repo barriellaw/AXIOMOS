@@ -557,6 +557,8 @@ impl Watcher {
         let l = self.live(i);
         l.text.extend([&t, " ", line, "\n"]);
         if l.text.len() >= PLENTY { self.write(i); }
+        // Little from each of many is much, and this program may have some of the kernel's own memory.
+        else if self.live.iter().map(|l| l.text.len()).sum::<usize>() >= 1 << 20 { self.write_all(); }
     }
     fn write_all(&mut self) {
         self.write_at = None;

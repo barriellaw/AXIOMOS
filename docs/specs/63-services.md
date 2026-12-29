@@ -234,7 +234,7 @@ files = 256
   `~/.config`; that is why stage 4 may not switch on accounts before the watcher takes on the person's rights for both folders.
 - **Whatever the folder,** the watcher opens a file without waiting, takes only ordinary ones, follows no link, and reads 64 KB and one byte at
   most: a pipe called `x.service` would otherwise stop it for good. Those beyond 256 aren't used, and the list says so.
-  All files together count up to 1 MB, AXIOM's own first and a person's last: the watcher may use some of the kernel's own memory (26), so nobody may make it keep much.
+  All files together count up to 1 MB, AXIOM's own first and a person's last: the watcher may use some of the kernel's own memory (26), so nobody may make it keep much. What services printed is written down early for the same reason, when it is 1 MB together.
 - **Time jobs** use local time, from `system/zone.rs`. Until 14 is built the zone is UTC, and
   `services` says so beside each time. An hour that doesn't exist when clocks change runs at the
   next minute that does; one that comes twice runs once, the first time. So each day has one such time,

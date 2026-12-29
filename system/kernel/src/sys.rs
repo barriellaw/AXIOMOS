@@ -1418,7 +1418,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA002 => {
             let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));
             loop {
-                mem::room(a[0], 24)?;
+                if desktop::has_event(p.pid) { mem::room(a[0], 24)?; }
                 if let Some(e) = desktop::win_event(p.pid) { put(a[0], e)?; return Ok(1); }
                 if arch::now_ns() >= until { return Ok(0); }
                 task::block()?;

@@ -4369,6 +4369,20 @@ fn the_watcher_stays_small() {
     assert!(most < 10 << 10, "{most} KB");
     let _ = fs::remove_file(data);
 }
+/// What services print is collected for 30 seconds, or until one of them printed 64 KB. All together may have 1 MB: here none has enough by itself.
+#[test]
+fn much_from_many_services_is_written_down_early() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("many", 16384);
+    let all: Vec<_> = (0..30).map(|n| placed(&format!("n{n:02}"), "fills 40", "")).collect();
+    let script = "busybox sleep 6\nls /var/log/services > /home/out\npoweroff\n";
+    let mut d = desk_serving("many", &data, &[all, vec![("/t/s".into(), script.into())]].concat());
+    d.terminal(RUN_S);
+    d.off("turning off with much that was printed");
+    let t = inside_with("many2", "cat /home/out\n", &[], Some(&data));
+    assert!(t.matches(".log").count() >= 20, "{t}");
+    let _ = fs::remove_file(data);
+}
 /// A watcher that can't run, and one that never ends: neither takes the desktop along, nor keeps AXIOM on.
 #[test]
 fn axiom_works_without_services() {

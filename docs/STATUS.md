@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 421 passed, 15 ignored (twelve run inside AXIOM: `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 422 passed, 15 ignored (twelve run inside AXIOM: `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all of them at `3b1dee0` on 2026-12-29. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -359,7 +359,7 @@ packages, Windows scripts.
 - **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
   (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave, which no spec has yet.
-- What services print is written down after 30 seconds at most, or 64 KB, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
+- What services print is written down after 30 seconds at most, or 64 KB, or 1 MB from all of them, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
 - No `inotify`, so a program that waits for changes in a folder doesn't hear of them. Spec 02, stage 4.
 - The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware
   may. Check before spec 37's stage 4.
@@ -437,7 +437,8 @@ packages, Windows scripts.
 - **When memory runs out, the program that asks next is closed,** and that may be one that did nothing wrong: one that only writes to memory it has had all along, because `fork` promised it twice, or the
   server for Linux programs' windows. Closing the largest instead is spec 48. The watcher over services is spared.
 - After memory was short, a program's files can be in memory twice: once with those that had them, once for the next. A `fork` after which both write everything takes about twice as long as before spec 26.
-- With little memory left everything is slower: work that takes 4.7 s took 9.8 with 45 MB free and 17.9 with 30. Why isn't known; the likely reason is that files are read again and again.
+- With little memory left everything is slower: work that takes 4.7 s took 9.8 with 45 MB free and 17.9 with 30. It was so before spec 26 too, by the same amount: a program that maps a file of 40 MB
+  again and again takes 0.3 s with much memory free and 1 s with 45 MB. The likely reason is that files are read again and again.
 - While there is no room for the watcher over services, it is tried every 5 seconds, and its services don't run.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.

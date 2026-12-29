@@ -49,8 +49,8 @@ pub fn free_frame(p: u64) {
 }
 /// Whether the kernel should refuse to keep `n` more bytes for a program. A failed allocation of its own would stop everything.
 pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
-/// The same for what a file number needs. Files stop growing before this, so that somebody who filled all memory with them can still open a folder and tidy up.
-pub fn scarce(n: usize) -> bool { usage().0 < n as u64 + (20 << 20) }
+/// The same for what a file number needs. It comes out of the 16 MB below: a program that has taken all it can get may not keep the others from opening files.
+pub fn scarce(n: usize) -> bool { usage().0 < n as u64 + (12 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
 pub fn alloc_user() -> Option<u64> { if usage().0 < 4096 * PAGE { None } else { alloc_frame() } }
 

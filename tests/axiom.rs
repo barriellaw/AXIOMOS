@@ -1461,15 +1461,6 @@ fn attack() {
     let long = std::ffi::CString::new(vec![b'x'; 1 << 19]).unwrap();
     let list: Vec<*const i8> = std::iter::repeat_n(long.as_ptr(), 5000).chain([std::ptr::null()]).collect();
     for (args, vars) in [(list.as_ptr(), std::ptr::null()), (std::ptr::null(), list.as_ptr())] { assert_eq!(why(call!(59, c"/bin/hello-linux".as_ptr(), args, vars)), -7); }
-    // Every open file keeps its path, and this one has 75,000 letters.
-    ends(&|| {
-        let name = std::ffi::CString::new("deep".repeat(63)).unwrap();
-        call!(80, c"/tmp".as_ptr());
-        for _ in 0..300 { assert!(call!(83, name.as_ptr(), 0o700) == 0 && call!(80, name.as_ptr()) == 0); }
-        fill();
-        let no = (0..1000).map(|_| call!(2, c".".as_ptr(), 0)).find(|r| *r < 0);
-        assert_eq!(no.map(why), Some(-12));
-    });
     // What an epoll watches is the kernel's memory too.
     ends(&|| {
         assert_eq!(call!(160, 7, [4096u64, 4096].as_ptr()), 0);
@@ -1478,22 +1469,24 @@ fn attack() {
         let no = lists.iter().flat_map(|l| files.iter().map(move |f| call!(233, *l, 1, *f, [1u32, 0, 0].as_ptr()))).find(|r| *r < 0);
         assert_eq!(no.map(why), Some(-12));
     });
-    // With files in all memory they may have, a folder can still be opened. With less, whoever is told no has lost nothing by it.
+    // Programs can take all but 16 MB. Everybody can still open files then. The rest goes when files with long paths are kept open, each path here has 75,000
+    // letters, and whoever is told no has lost nothing by it.
     ends(&|| {
         let (kept, new) = (c"/tmp/attack-kept", c"/tmp/attack-new");
         fs::write("/tmp/attack-kept", "contents").unwrap();
         let at = *b"\x01\0\0attack-room";
         let (l, c) = (call!(41, 1, 1, 0), call!(41, 1, 1, 0));
         assert!(call!(49, l, at.as_ptr(), at.len()) == 0 && call!(50, l, 1) == 0 && call!(42, c, at.as_ptr(), at.len()) == 0);
-        let m = call!(9, 0, 6 << 20, 3, 0x22, -1i64, 0);
-        for at in (0..6 << 20).step_by(1 << 20) { unsafe { *(m as *mut u8).add(at) = 1 }; }
-        // Not `fill`: only a file without a name can take more than this.
-        let full = (0..).map(|n| format!("/tmp/attack-full-{n}")).take_while(|p| fs::write(p, vec![1u8; 1 << 20]).is_ok()).count();
-        let folder = call!(2, c"/tmp".as_ptr(), 0);
-        assert!(folder > 0 && call!(3, folder) == 0);
-        for at in (0..6 << 20).step_by(4096) { unsafe { *(m as *mut u8).add(at) = 1 }; }
+        let name = std::ffi::CString::new("deep".repeat(63)).unwrap();
+        call!(80, c"/tmp".as_ptr());
+        for _ in 0..300 { assert!(call!(83, name.as_ptr(), 0o700) == 0 && call!(80, name.as_ptr()) == 0); }
+        let f = fill();
+        for _ in 0..100 { let folder = call!(2, c"/tmp".as_ptr(), 0); assert!(folder > 0 && call!(3, folder) == 0, "{}", why(folder)); }
+        let first = call!(2, c".".as_ptr(), 0);
+        let no = (0..1000).map(|_| call!(2, c".".as_ptr(), 0)).find(|r| *r < 0);
+        assert_eq!(no.map(why), Some(-12));
         assert_eq!([why(call!(2, kept.as_ptr(), 0o1001, 0)), why(call!(2, new.as_ptr(), 0o101, 0o600)), why(call!(43, l, 0, 0))], [-12; 3]);
-        for n in 0..=full { let _ = fs::remove_file(format!("/tmp/attack-full-{n}")); }
+        assert!(first > f && call!(436, first, u32::MAX, 0) == 0 && call!(3, f) == 0);
         assert_eq!((fs::read("/tmp/attack-kept").unwrap(), call!(21, new.as_ptr(), 0) < 0, call!(43, l, 0, 0) > 0), (b"contents".to_vec(), true, true));
     });
     // How much is free: where to look and where to write it are both the program's.

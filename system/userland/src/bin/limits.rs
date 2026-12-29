@@ -142,6 +142,8 @@ fn size() {
     println!("40: {} {}, signal {}", call!(40, f, source, 0, 500), call!(40, f, source, 0, 500), signal());
     let mut to = 990u64;
     println!("326: {} {}, signal {}", call!(326, source, 0, f, &raw mut to, 100, 0), call!(326, source, 0, f, &raw mut to, 100, 0), signal());
+    let mut to = -5i64 as u64;
+    println!("326 to a place below 0: {}, signal {}", call!(326, source, 0, f, &raw mut to, 100, 0) < 0, signal());
     let m = call!(319, c"x".as_ptr(), 0);
     println!("without a name: {}, signal {}; {}", call!(77, m, 5000), signal(), call!(1, m, b.as_ptr(), 2000));
     let mut l = [0i32; 2];

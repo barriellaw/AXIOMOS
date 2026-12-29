@@ -165,9 +165,9 @@ fn ringing() {
     // Two with one signal, and somebody else before or after them.
     let other = make(1, &event(10, 0, 2));
     mask(0, bit(10));
-    set(id, MS, 0);
-    ms(5);
     set(other, MS, 0);
+    ms(5);
+    set(id, MS, 0);
     ms(5);
     mask(1, bit(10));
     println!("two: {:?}", told().iter().map(|t| (t.code, t.a as i64 == id, t.v)).collect::<Vec<_>>());
@@ -185,6 +185,28 @@ fn ringing() {
     call!(62, me, 10);
     mask(1, bit(10));
     println!("the timer, then somebody: {:?}", codes());
+    // From 32 on none gets lost behind another one. Which goes first isn't the same everywhere.
+    catch(40);
+    let high = make(1, &event(40, 0, 0));
+    for first in [true, false] {
+        mask(0, bit(40));
+        if first { call!(62, me, 40); }
+        set(high, MS, 0);
+        ms(5);
+        if !first { call!(62, me, 40); }
+        mask(1, bit(40));
+        let mut c = codes();
+        c.sort();
+        println!("signal 40, somebody first {first}: {c:?}");
+    }
+    mask(0, bit(10));
+    set(id, MS, MS);
+    ms(20);
+    mask(1, bit(10));
+    let missed = call!(225, id) > 5;
+    set(id, 0, 0);
+    println!("missed some {missed}, set again {}", call!(225, id));
+    told();
     // What waits is taken back.
     mask(0, bit(10));
     set(id, MS, 0);
@@ -345,8 +367,9 @@ fn waiting() {
         (r, if r > 0 { line(&Told { sig: info[0] as i32, code: info[1] as i32, a: info[2] as i32, b: (info[2] >> 32) as i32, v: info[3], tid: 0 }, me) } else { String::new() })
     };
     mask(0, both);
-    call!(62, me, 12);
-    call!(200, call!(186), 10);
+    // The thread's own goes first, whatever its number.
+    call!(62, me, 10);
+    call!(200, call!(186), 12);
     println!("both: {:?}", wait_for(both, Some([0, 0])));
     println!("the other: {:?}", wait_for(both, None));
     println!("none: {:?}", wait_for(both, Some([0, 0])));
@@ -419,9 +442,14 @@ fn waiting() {
 fn info_code(i: &[u64; 16]) -> i32 { i[1] as i32 }
 
 static AT: AtomicU64 = AtomicU64::new(0);
-extern "C" fn broke(sig: i32, info: *const u64, _: usize) {
+extern "C" fn quiet(_: i32) { for _ in 0..3 { call!(39); } }
+/// Goes wrong at a place it notes.
+extern "C" fn hurt(_: i32) { unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: ud2", a = out(reg) _, at = in(reg) AT.as_ptr()) } }
+extern "C" fn broke(sig: i32, info: *const u64, all: *const u64) {
     let (code, at, rest) = unsafe { (*info.add(1) as i32, *info.add(2), *info.add(3)) };
     println!("  signal {sig}, code {code}, there {}, zero {}, {rest}", at == AT.load(SeqCst), at == 0);
+    // The registers are those of the fault, too.
+    if sig == 4 { println!("  it was there {}", unsafe { *all.add(21) } == at); }
     unsafe { _exit(0) }
 }
 fn faults() {
@@ -440,6 +468,17 @@ fn faults() {
     one("an instruction only the system may use", &|| unsafe { asm!("hlt") });
     one("a stop for a debugger", &|| unsafe { asm!("int3") });
     one("no instruction", &|| unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: ud2", a = out(reg) _, at = in(reg) AT.as_ptr()) });
+    one("the same, with another signal waiting", &|| {
+        // Both numbers are lower than the fault's, and both are for this thread.
+        for (s, who) in [(1, hurt as *const () as usize), (2, quiet as *const () as usize)] { unsafe { sigaction(s, &Act { who, mask: [0; 16], flags: 0, own: 0 }, std::ptr::null_mut()); } }
+        mask(0, bit(1) | bit(2));
+        for s in [1, 2] { call!(200, call!(186), s); }
+        mask(1, bit(1) | bit(2));
+    });
+    one("divided by zero, with a point, the old way", &|| unsafe {
+        let how = 0x37Bu16;
+        asm!("fldcw [{h}]", "lea {a}, [rip + 2f]", "mov [{at}], {a}", "fld1", "fldz", "fdivp", "2: fwait", h = in(reg) &how, a = out(reg) _, at = in(reg) AT.as_ptr());
+    });
     one("divided by zero", &|| unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "xor ecx, ecx", "mov eax, 1", "xor edx, edx", "2: div ecx", a = out(reg) _, at = in(reg) AT.as_ptr(), out("ecx") _, out("eax") _, out("edx") _) });
     one("divided by zero, with a point", &|| unsafe {
         let (how, zero, one) = (0x1D80u32, 0f64, 1f64);

@@ -109,7 +109,11 @@ fn setting() {
     println!("before: {} {} {} {}", call!(223, id, 0, times(200_000 * MS, 0).as_ptr(), old.as_mut_ptr()), old[0], old[1], (90..=100).contains(&old[2]));
     println!("a bad address for that: {}, and set {}", call!(223, id, 0, times(300_000 * MS, 7).as_ptr(), NOWHERE), { let (g, l) = left(id); g == 7 && l > 250_000 * MS });
     println!("other flags: {}, and set {}", call!(223, id, 6, times(400_000 * MS, 0).as_ptr(), 0), left(id).1 > 350_000 * MS);
-    println!("off: {}, {:?}", set(id, 0, 5_000 * MS), left(id));
+    // What is left of this one is asked in `own`. One that sends a signal says it here.
+    println!("off: {}", set(id, 0, 5_000 * MS));
+    let loud = make(1, &event(10, 0, 0));
+    println!("one that sends a signal, off: {} {}, {:?}", set(loud, 100_000 * MS, 5_000 * MS), set(loud, 0, 5_000 * MS), left(loud));
+    call!(226, loud);
     set(id, MS, 0);
     ms(10);
     println!("rang once: {:?}, missed {}", left(id), call!(225, id));
@@ -602,6 +606,9 @@ fn chip() {
 fn own() {
     println!("clocks: {:?}, {:?}", [3, 4, 5, 6, 11, -2].map(|c| made(c, &event(10, 0, 0))), [8, 9].map(|c| made(c, &event(10, 0, 0))));
     let all: Vec<i64> = (0..33).map(|_| make(1, &event(10, 1, 0))).collect();
+    // Linux says so only since October 2026 (141a27750ec3). Before, it gave what was left when this one was turned off.
+    set(all[7], 100_000 * MS, 0);
+    println!("silent and off: {}, {:?}", set(all[7], 0, 0), left(all[7]));
     println!("the most: {:?} {:?} {}, one place free again: {} {}", all[0], all[31], all[32], call!(226, 5), make(1, &event(10, 1, 0)));
 }
 

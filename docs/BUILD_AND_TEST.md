@@ -302,7 +302,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `control_z_ends_what_a_windows_program_reads` | In Windows that key ends what is typed. Afterwards it stops programs again, also when Control+C ended the program in the middle of a line |
 | `limits_work_as_they_do_on_linux` | `limits` (what a program may have, and what it hears at the end of it) prints the same on this computer and inside AXIOM. `limits PART` runs one part of it, and has to print into a pipe: one part limits the length of files |
 | `timers_ring_as_they_do_on_linux`, `who_sent_a_signal` | `rings` (timers that send a signal; who sent one, to a handler, a signal file and call 128; faults) prints the same on this computer and inside AXIOM. Its part `chip` needs KVM: QEMU's own processor raises neither of the two faults in it as a real one does |
-| `some_timers_there_are_not` | Clocks AXIOM has no timers for, and the 33rd timer |
+| `some_timers_there_are_not` | Clocks AXIOM has no timers for, and the 33rd timer. Also a timer without a signal that is off, where Linux before October 2026 answers wrongly |
 | `programs_and_threads_have_a_limit` | The rest of `limits`, only inside AXIOM: threads and programs, what the shell says, and what is kept back for programs that the kernel started |
 | `a_program_larger_than_its_limit_doesnt_start` | `limits` with 100 MB more in its header starts without a limit and with 128 MB, and is refused with 64 MB |
 | `a_windows_program_hears_that_memory_is_short` | `memory.exe` sets memory aside and asks for it under a limit. What it gets can be written, and for the rest it hears error 8 |

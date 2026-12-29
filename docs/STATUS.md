@@ -6,7 +6,7 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 ## Verified on 2026-12-28
 
 `cargo test` with `AXIOM_NO_SKIP=1`: 414 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed those there were at `6b5d489` on 2026-12-29, and hasn't run the newer ones. The outside-program tests for `windows`,
+hand), on a host with KVM. GitHub's runner passed those there were at `6b5d489` on 2026-12-29. At `59df6ea` one failed there, because it asked an older Linux about its own mistake; the test is mended and hasn't run there since. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run

@@ -93,7 +93,7 @@ fn timers_ring_as_they_do_on_linux() { agrees("rings", axiom_host::RINGS, "makin
 fn some_timers_there_are_not() {
     if !ready() { return; }
     let t = inside("rings-own", "/programs/facts own\n", &[("/programs/facts", Path::new(axiom_host::RINGS))]);
-    has(&t, &["clocks: [-95, -95, -95, -95, -95, -95], [-1, -1]\nthe most: 0 31 -11, one place free again: 0 5\nended with 0\n"]);
+    has(&t, &["clocks: [-95, -95, -95, -95, -95, -95], [-1, -1]\nsilent and off: 0, (0, 0)\nthe most: 0 31 -11, one place free again: 0 5\nended with 0\n"]);
 }
 #[test]
 fn who_sent_a_signal() {

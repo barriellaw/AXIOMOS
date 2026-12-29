@@ -215,6 +215,55 @@ fn ringing() {
     println!("off {}, deleted {}", set(id, 0, 0), call!(226, other));
     mask(1, bit(10));
     println!("then came {}", told().len());
+    // A thread's ring taken back leaves the program's, and the other way round.
+    for thread in [true, false] {
+        let mut e = event(10, 4, 1);
+        e.to = call!(186) as u32 as usize;
+        let ids = [make(1, &e), make(1, &event(10, 0, 2))];
+        mask(0, bit(10));
+        for i in ids { set(i, MS, 0); }
+        ms(5);
+        call!(226, ids[!thread as usize]);
+        mask(1, bit(10));
+        println!("one of two taken back: {:?}", told().iter().map(|t| t.v).collect::<Vec<_>>());
+        call!(226, ids[thread as usize]);
+    }
+    // Those that stop a program or let it go on, when it catches them, are signals like others.
+    for sig in [18, 20, 21] {
+        catch(sig);
+        let ids = [1, 2].map(|v| make(1, &event(sig, 0, v)));
+        for i in ids { set(i, 2 * MS, 2 * MS); }
+        ms(60);
+        for i in ids { set(i, 0, 0); }
+        let t = told();
+        println!("two on {sig}: {:?}", [1, 2].map(|v| t.iter().filter(|t| t.v == v).count() > 3));
+        mask(0, bit(sig));
+        for i in ids { set(i, MS, 0); }
+        ms(5);
+        for i in ids { call!(226, i); }
+        mask(1, bit(sig));
+        println!("deleted: {} came", told().len());
+        act(sig, 0);
+    }
+    let p = start(|| { set(make(1, &event(18, 0, 0)), MS, MS); ms(5_000); });
+    ms(30);
+    call!(62, p, 19);
+    let (mut s, mut s2) = (0i32, 0i32);
+    call!(61, p, &raw mut s, 2, 0);
+    ms(30);
+    println!("18 from a timer, and nobody listens: {s:#x}, then {} {s2}", call!(61, p, &raw mut s2, 1 | 2 | 8, 0));
+    call!(62, p, 9);
+    wait(p);
+    // Whoever stops listening loses what waits, also when it is kept away.
+    for how in [0, 1] {
+        mask(0, bit(10) | bit(28));
+        if how == 0 { for s in [10, 28] { call!(62, me, s); } } else { set(id, MS, 0); ms(5); }
+        act(10, 1);
+        act(28, 0);
+        for s in [10, 28] { catch(s); }
+        mask(1, bit(10) | bit(28));
+        println!("nobody listened for a moment: {} came", told().len());
+    }
     // Nobody listens for a while. It goes on ringing.
     act(10, 1);
     set(id, 2 * MS, 2 * MS);
@@ -282,6 +331,19 @@ fn who() {
     println!("to oneself, lies: {} {} {}", call!(129, me, 10, record(0).as_ptr()), { say("lie", me); call!(129, me, 10, record(-6).as_ptr()) }, { say("lie", me); call!(129, me, 0, record(5).as_ptr()) });
     let p = start(|| ms(5_000));
     println!("to another: {:?}, {:?}", [0, 5, 128, -6, -1].map(|c| call!(129, p, 0, record(c).as_ptr())), [0, -6, -1].map(|c| call!(297, p, p, 0, record(c).as_ptr())));
+    // From another thread: it speaks for itself only, not for the program.
+    let main = call!(186);
+    thread::scope(|s| s.spawn(|| {
+        let own = call!(186);
+        println!("a thread: {:?}", [(297, own, 0), (297, own, -6), (297, main, 0), (297, main, -1), (129, me, 0), (129, me, -1)].map(|(n, to, code)| if n == 297 { call!(297, me, to, 0, record(code).as_ptr()) } else { call!(129, to, 0, record(code).as_ptr()) }));
+        call!(297, me, own, 10, record(-1).as_ptr());
+        let t = told();
+        println!("297 to itself: {} came, on it {}", t.len(), t[0].tid == own);
+        call!(297, me, main, 10, record(-1).as_ptr());
+        until(1);
+        let t = told();
+        println!("297 to the first: {} came, on it {}", t.len(), t[0].tid == main);
+    }).join().unwrap());
     println!("nobody: {}, no signal: {}, a bad address: {}", call!(129, 99_999_999, 10, record(-1).as_ptr()), call!(129, me, 65, record(-1).as_ptr()), call!(129, me, 10, NOWHERE));
     call!(62, p, 9);
     wait(p);
@@ -379,6 +441,15 @@ fn waiting() {
     println!("wrong: {} {} {}", call!(128, &raw const both, 0, 0, 4), call!(128, NOWHERE, 0, 0, 8), call!(128, &raw const both, 0, NOWHERE, 8));
     call!(62, me, 10);
     println!("a bad place for the record: {}, and it is used up {}", call!(128, &raw const both, NOWHERE, [0i64, 0].as_ptr(), 8), wait_for(both, Some([0, 0])).0);
+    // Ten at once, and in which order they are taken.
+    let ten = [1, 2, 3, 4, 5, 7, 8, 10, 11, 31];
+    let all = ten.iter().fold(0, |b, s| b | bit(*s));
+    mask(0, all);
+    for to in [62, 200] {
+        for s in ten { call!(to, me, s); }
+        println!("ten by {to}: {:?}", ten.map(|_| wait_for(all, Some([0, 0])).0));
+    }
+    mask(1, all & !both);
     // While it waits. Signals that aren't kept away are the answer too, and don't go to the handler.
     let later = |sig: i32| start(move || { ms(30); call!(62, me, sig); });
     let p = later(10);
@@ -415,10 +486,16 @@ fn waiting() {
     let (n, b) = read();
     println!("file, 62: {n}, {:?}, from me {}, user {}, rest {:?}", (b[0], b[2]), b[3] as i64 == me, b[4] as i64 == call!(102), &b[5..16]);
     let mut r = [0u32; 32];
-    (r[2], r[4], r[6], r[7]) = (-1i32 as u32, me as u32, 77, 1);
+    (r[1], r[2], r[4], r[6], r[7]) = (5, -1i32 as u32, me as u32, 77, 1);
     call!(129, me, 10, r.as_ptr());
     let (_, b) = read();
-    println!("file, 129: {:?}, from me {}, value {} {:?}", (b[0], b[2]), b[3] as i64 == me, b[11], &b[12..14]);
+    println!("file, 129: {:?}, error {}, from me {}, value {} {:?}", (b[0], b[2]), b[1], b[3] as i64 == me, b[11], &b[12..14]);
+    set(id, MS, MS);
+    ms(20);
+    let (_, b) = read();
+    set(id, 0, 0);
+    call!(128, &raw const both, 0, [0i64, 0].as_ptr(), 8);
+    println!("file, a timer that rang often: missed {}", b[8] > 5);
     set(id, MS, 0);
     let (_, b) = read();
     println!("file, a timer: {:?}, from {} {}, its number {}, missed {}, value {} {:?}", (b[0], b[2]), b[3], b[4], b[6] as i64 == id, b[8], b[11], &b[12..14]);
@@ -444,12 +521,12 @@ fn info_code(i: &[u64; 16]) -> i32 { i[1] as i32 }
 static AT: AtomicU64 = AtomicU64::new(0);
 extern "C" fn quiet(_: i32) { for _ in 0..3 { call!(39); } }
 /// Goes wrong at a place it notes.
-extern "C" fn hurt(_: i32) { unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: ud2", a = out(reg) _, at = in(reg) AT.as_ptr()) } }
+extern "C" fn hurt(_: i32) { unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "xor ecx, ecx", "mov eax, 1", "xor edx, edx", "2: div ecx", a = out(reg) _, at = in(reg) AT.as_ptr(), out("ecx") _, out("eax") _, out("edx") _) } }
 extern "C" fn broke(sig: i32, info: *const u64, all: *const u64) {
     let (code, at, rest) = unsafe { (*info.add(1) as i32, *info.add(2), *info.add(3)) };
     println!("  signal {sig}, code {code}, there {}, zero {}, {rest}", at == AT.load(SeqCst), at == 0);
     // The registers are those of the fault, too.
-    if sig == 4 { println!("  it was there {}", unsafe { *all.add(21) } == at); }
+    if matches!(sig, 4 | 8) { println!("  it was there {}", unsafe { *all.add(21) } == at); }
     unsafe { _exit(0) }
 }
 fn faults() {
@@ -468,12 +545,12 @@ fn faults() {
     one("an instruction only the system may use", &|| unsafe { asm!("hlt") });
     one("a stop for a debugger", &|| unsafe { asm!("int3") });
     one("no instruction", &|| unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: ud2", a = out(reg) _, at = in(reg) AT.as_ptr()) });
-    one("the same, with another signal waiting", &|| {
-        // Both numbers are lower than the fault's, and both are for this thread.
-        for (s, who) in [(1, hurt as *const () as usize), (2, quiet as *const () as usize)] { unsafe { sigaction(s, &Act { who, mask: [0; 16], flags: 0, own: 0 }, std::ptr::null_mut()); } }
-        mask(0, bit(1) | bit(2));
-        for s in [1, 2] { call!(200, call!(186), s); }
-        mask(1, bit(1) | bit(2));
+    one("divided by zero, with another signal waiting", &|| {
+        // Both numbers are lower than the fault's, both are of the kind that goes first, and both are for this thread.
+        for (s, who) in [(4, hurt as *const () as usize), (5, quiet as *const () as usize)] { unsafe { sigaction(s, &Act { who, mask: [0; 16], flags: 0, own: 0 }, std::ptr::null_mut()); } }
+        mask(0, bit(4) | bit(5));
+        for s in [4, 5] { call!(200, call!(186), s); }
+        mask(1, bit(4) | bit(5));
     });
     one("divided by zero, with a point, the old way", &|| unsafe {
         let how = 0x37Bu16;

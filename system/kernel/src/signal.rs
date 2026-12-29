@@ -4,21 +4,21 @@ use alloc::{boxed::Box, rc::Weak};
 use core::cell::Cell;
 use crate::{arch, task::Task, wait::Timer};
 
-/// What a program is told with a signal: the code, and what lies at 16 and at 24 in Linux's record.
+/// What a program is told with a signal: the code, and what lies at 16 and at 24 in Linux's record. `error` is only ever a program's own.
 #[derive(Clone, Copy, Default)]
-pub struct Told { pub code: i32, pub at: u64, pub more: u64 }
+pub struct Told { pub code: i32, pub error: i32, pub at: u64, pub more: u64 }
 impl Told {
     /// AXIOM itself: a key, an alarm, a terminal that is gone.
-    pub const SYSTEM: Told = Told { code: 128, at: 0, more: 0 };
+    pub const SYSTEM: Told = Told { code: 128, error: 0, at: 0, more: 0 };
     /// Everybody here is user 0, so the four bytes behind the sender's number stay 0.
-    pub fn by(code: i32, pid: i32) -> Told { Told { code, at: pid as u32 as u64, more: 0 } }
+    pub fn by(code: i32, pid: i32) -> Told { Told { code, error: 0, at: pid as u32 as u64, more: 0 } }
     /// Linux's record of 128 bytes, as words.
-    pub fn record(&self, sig: i32) -> [u64; 16] { let mut w = [0; 16]; (w[0], w[1], w[2], w[3]) = (sig as u32 as u64, self.code as u32 as u64, self.at, self.more); w }
+    pub fn record(&self, sig: i32) -> [u64; 16] { let mut w = [0; 16]; (w[0], w[1], w[2], w[3]) = (sig as u32 as u64 | (self.error as u32 as u64) << 32, self.code as u32 as u64, self.at, self.more); w }
     /// The same as a signal file says it. Which of these a record has goes by its code there too.
     pub fn file(&self, sig: i32) -> [u32; 32] {
         let mut w = [0; 32];
         let (low, high, more) = (self.at as u32, (self.at >> 32) as u32, self.more as u32);
-        (w[0], w[2]) = (sig as u32, self.code as u32);
+        (w[0], w[1], w[2]) = (sig as u32, self.error as u32, self.code as u32);
         match (sig, self.code) {
             (17, 1..=6) => (w[3], w[4], w[10]) = (low, high, more),
             (4 | 5 | 7 | 8 | 11, 1..=127) => (w[18], w[19]) = (low, high),
@@ -29,6 +29,8 @@ impl Told {
     }
 }
 
+/// The signals of faults: 4, 5, 7, 8, 11 and 31. They go before the others of the same place, whoever sent them.
+pub const FAULTS: u64 = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7 | 1 << 10 | 1 << 30;
 pub fn bit(sig: i32) -> u64 { 1 << (sig - 1) }
 
 /// A place where signals wait: a program's, or one thread's. One of each number, and the first sender stays. What a timer sent waits beside
@@ -36,7 +38,7 @@ pub fn bit(sig: i32) -> u64 { 1 << (sig - 1) }
 pub struct Waits { /** The thread's number, 0 for the program's place. */ pub of: i32, sent: Cell<u64>, pub rung: Cell<u64>, who: Box<[Cell<Told>; 64]> }
 impl Waits {
     pub const SIZE: usize = size_of::<[Cell<Told>; 64]>();
-    pub fn new(of: i32) -> Waits { Waits { of, sent: Cell::new(0), rung: Cell::new(0), who: Box::new([const { Cell::new(Told { code: 0, at: 0, more: 0 }) }; 64]) } }
+    pub fn new(of: i32) -> Waits { Waits { of, sent: Cell::new(0), rung: Cell::new(0), who: Box::new([const { Cell::new(Told { code: 0, error: 0, at: 0, more: 0 }) }; 64]) } }
     pub fn bits(&self) -> u64 { self.sent.get() | self.rung.get() }
     pub fn put(&self, sig: i32, told: Told) {
         // As on Linux, whose signals from 32 on don't get lost behind another one.
@@ -78,6 +80,6 @@ impl Ring {
     pub fn tell(&self, id: usize, used: u64) -> Told {
         self.rung.set(false);
         self.missed.set(self.timer.take(self.now(used)).saturating_sub(1).min(i32::MAX as u64) as i32);
-        Told { code: -2, at: id as u64 | (self.missed.get() as u64) << 32, more: self.value }
+        Told { code: -2, error: 0, at: id as u64 | (self.missed.get() as u64) << 32, more: self.value }
     }
 }

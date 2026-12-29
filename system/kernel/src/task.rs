@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, signal::{bit, Ring, To, Told, Waits}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -81,6 +81,10 @@ impl Proc {
         let place = thread.as_ref().map_or(&self.waits, |t| &t.waits);
         if !self.timers.borrow().iter().flatten().any(|r2| r2.waits(place, r.sig)) { place.rung.set(place.rung.get() & !bit(r.sig)); }
     }
+    /// Drops this signal wherever it waits, for the program or for one thread.
+    pub fn forget_all(&self, sig: i32) {
+        for from in TASKS.get().iter().filter(|t| core::ptr::eq(&*t.proc, self)).map(|t| &t.waits).chain([&self.waits]) { self.forget(from, bit(sig)); }
+    }
     /// Notes when the next timer rings. Whatever changes a timer or takes its ring calls this, or it stays silent.
     pub fn plan(&self) {
         let mut next = (u64::MAX, u64::MAX);
@@ -93,7 +97,7 @@ impl Proc {
     /// Rings the timers whose time has come.
     fn ring(&self) {
         let used = self.used();
-        for (id, r) in self.timers.borrow().iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref()?))) {
+        for r in self.timers.borrow().iter().flatten() {
             if r.rung.get() || r.timer.due(r.now(used)) == 0 { continue; }
             let thread = match &r.to {
                 To::Nobody => continue,
@@ -102,8 +106,10 @@ impl Proc {
                 To::Thread(_, t) => match t.upgrade().filter(|t| !t.done.get()) { None => { r.timer.take(r.now(used)); continue; } t => t },
             };
             let place = thread.as_ref().map_or(&self.waits, |t| &t.waits);
-            // These end or stop the program, or let it go on. There is nobody to count the rings for.
-            if matches!(r.sig, 9 | 18..=22) { let t = r.tell(id, used); send(self, place, r.sig, Some(Told { at: id as u64, ..t })); } else { r.rung.set(true); send(self, place, r.sig, None); }
+            // 18 that nobody catches would undo every stop, again and again. On Linux such a timer rests.
+            if r.sig == 18 && self.actions.borrow()[18].handler <= 1 { r.timer.take(r.now(used)); continue; }
+            r.rung.set(true);
+            send(self, place, r.sig, None);
         }
         self.plan();
     }
@@ -241,7 +247,7 @@ impl Task {
             let h = acts[s].handler;
             // Nobody would let the watcher over services go on, nor a group without a shell.
             let stays = || crate::is_watcher(&self.proc) || s != 19 && orphaned(self.proc.pgid.get());
-            if h == 1 || h == 0 && (matches!(s, 17 | 18 | 23 | 28) || matches!(s, 19..=22) && stays()) {
+            if unheard(s, h) || h == 0 && matches!(s, 19..=22) && stays() {
                 // Ignored: forget it, so it doesn't interrupt anything.
                 for from in [&self.waits, &self.proc.waits] { self.proc.forget(from, bit(s as i32)); }
             } else { out |= 1 << (s - 1); }
@@ -250,10 +256,10 @@ impl Task {
     }
     /// Waiting signals among `which`, blocked or not.
     pub fn waiting(&self, which: u64) -> u64 { (self.waits.bits() | self.proc.waits.bits()) & which }
-    /// The first of them: 9, a fault's, the lowest of the thread's own, the lowest of the program's.
+    /// The first of them: 9, that of a fault just now, the thread's own, the program's. In each place those of faults go first, then the lowest.
     pub fn first(&self, which: u64) -> Option<i32> {
         let own = self.waits.bits() & which;
-        let n = [self.waiting(which & bit(9)), own & self.broke.get(), own, self.waiting(which)].into_iter().find(|b| *b != 0)?;
+        let n = [self.waiting(which & bit(9)), own & self.broke.get(), own & FAULTS, own, self.waiting(which & FAULTS), self.waiting(which)].into_iter().find(|b| *b != 0)?;
         Some(n.trailing_zeros() as i32 + 1)
     }
     /// Takes that one, from one place only: the same signal may wait in the other as well.
@@ -276,6 +282,9 @@ impl Task {
     pub fn save_fx(&self) { unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) self.fx().as_mut_ptr()) } }
     pub fn set_bases(&self) { arch::wrmsr(0xC000_0100, self.fs.get()); arch::wrmsr(0xC000_0101, self.gs.get()); }
 }
+
+/// Whether nobody hears this signal with such a handler: it is ignored, or nothing comes of it by itself.
+pub fn unheard(sig: usize, handler: u64) -> bool { handler == 1 || handler == 0 && matches!(sig, 17 | 18 | 23 | 28) }
 
 /// What a program may have, by Linux's numbers: how much now, and up to where it may raise that itself.
 type Limits = [[u64; 2]; 16];
@@ -406,10 +415,12 @@ fn send(p: &Proc, to: &Waits, sig: i32, told: Option<Told>) {
     let threads = || TASKS.get().iter().filter(|t| core::ptr::eq(&*t.proc, p));
     // No thread may stop the program before another one finds its 9.
     let to = if sig == 9 { &p.waits } else { to };
+    // One that rang here before this one did all of what follows.
+    if told.is_none() && to.rung.replace(to.rung.get() | bit(sig)) & bit(sig) != 0 { return; }
     // Stopping and going on take each other's place, whoever they wait for.
     let not = match sig { 18 => STOPS, 19..=22 => bit(18), _ => 0 };
     if not != 0 { for from in threads().map(|t| &t.waits).chain([&p.waits]) { p.forget(from, not); } }
-    match told { Some(t) => to.put(sig, t), None => to.rung.set(to.rung.get() | bit(sig)) }
+    if let Some(t) = told { to.put(sig, t); }
     // A stopped program does nothing, not even end. Whoever wants it to go on does it for the program.
     if !matches!(sig, 9 | 18) || p.stopped.replace(0) == 0 { return; }
     threads().for_each(|t| t.wake_at.set(0));

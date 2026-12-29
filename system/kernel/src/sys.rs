@@ -950,6 +950,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 if a[0] == 9 || a[0] == 19 { return Err(22); }
                 let [handler, flags, restorer, mask]: [u64; 4] = get(a[1])?;
                 p.actions.borrow_mut()[a[0] as usize] = Action { handler, flags, restorer, mask };
+                // What waits goes too, also where it is blocked.
+                if task::unheard(a[0] as usize, handler) { p.forget_all(a[0] as i32); }
             }
             0
         }
@@ -1082,14 +1084,14 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if sig > 0 { q.raise(sig as i32, Told::by(-6, p.pid)); }
             0
         }
-        // The same with the sender's own words about it. Only to oneself may they say what AXIOM and `kill` say.
+        // The same with the sender's own words about it. Only to itself may a thread say what AXIOM and `kill` say.
         129 | 297 => {
             let (sig, from) = if n == 129 { (a[1] as i32, a[2]) } else { (a[2] as i32, a[3]) };
             let w: [u64; 16] = get(from)?;
-            let told = Told { code: w[1] as i32, at: w[2], more: w[3] };
+            let told = Told { code: w[1] as i32, error: (w[0] >> 32) as i32, at: w[2], more: w[3] };
             let to = if n == 129 { a[0] } else { a[1] } as i32;
             if n == 297 && (a[0] as i32 <= 0 || to <= 0) { return Err(22); }
-            if (told.code >= 0 || told.code == -6) && to != p.pid { return Err(1); }
+            if (told.code >= 0 || told.code == -6) && to != t.tid { return Err(1); }
             let q = task::proc(if n == 129 { to } else { a[0] as i32 }).ok_or(3)?;
             let one = if n == 297 { Some(task::thread(&q, to).ok_or(3)?) } else { None };
             if !(0..=64).contains(&sig) { return Err(22); }

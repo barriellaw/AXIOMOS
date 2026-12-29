@@ -225,7 +225,7 @@ Rewritten on 2026-12-28 from what Linux 7.0 answered. Stars mark where AXIOM dif
   The old time is written last: if that address is bad, 14, but the timer is set.
 - **224** gives the gap and how long until the next ring, 0 for one that rang and doesn't repeat. **225** gives the overruns of the signal that was *delivered* last. **226** deletes.
 - **A ring** makes the timer's signal wait, unless it still waits from the ring before. When it is delivered, all rings since then are used up at once, and the overruns are those but the first, at most `i32::MAX`. So each timer marks by itself that it rang: two
-  timers with one signal give two. A `kill` that waits already comes before them; a later one with a signal below 32 is lost, as any second one is. Setting a timer again and deleting it take back a ring that wasn't delivered. An ignored one is forgotten and the timer goes on. Signals 9 and 18 to 22 are sent like anybody's, without overruns*.
+  timers with one signal give two. A `kill` that waits already comes before them; a later one with a signal below 32 is lost, as any second one is. Setting a timer again and deleting it take back a ring that wasn't delivered. An ignored one is forgotten and the timer goes on. A ring of 18 that the program doesn't catch does nothing*, or `kill -19` wouldn't hold.
 - `fork` doesn't copy timers. `exec` and the end of the program delete them, with rings that wait. When the thread of kind 4 has ended, its timer is silent and 224 to 226 still work. It holds the thread weakly, or 40 KB would stay.
 - Clock 2 is `Proc::used()`: `wait::Timer` gets the time from outside. The arithmetic stays there, there is no third copy. A timerfd that is off keeps telling its gap, as on Linux; only 223 and 224 say 0.
 - `task::alarms` runs on every round. Each program keeps the earliest time at which it has something to do, for both clocks. Else 4,096 programs with 32 timers were 131,072 to look at.
@@ -233,7 +233,8 @@ Rewritten on 2026-12-28 from what Linux 7.0 answered. Stars mark where AXIOM dif
 ### Who sent it
 
 A signal waits in one of two places, the program's or a thread's. Beside each is a fixed record for every signal number: the code, the 8 bytes at 16 and the 8 at 24. The first sender stays, as on Linux. Delivering takes from one place only, the thread's first: before, a signal sent to both came once.
-What a fault sends goes before everything else that waits, or its handler would see the registers of another one.
+What a fault sends goes before everything else that waits, or its handler would see the registers of another one. Else 4, 5, 7, 8, 11 and 31 go first in each place, then the lowest number.
+When a program starts to ignore a signal, one that waits is dropped, also where it is blocked.
 Whoever sends says who it is; `send` can't ask, because keys send while no program runs. A handler (13 with flag 4), `signalfd` and 128 read the same record, which takes the place of `Proc::ended`.
 
 | From | Code, at 8 | At 16 | At 20 | At 24 |
@@ -253,9 +254,11 @@ Whoever sends says who it is; `send` can't ask, because keys send while no progr
 "Not allowed" means that a region is there; the processor's own bit says something else for a page that nobody touched yet. In `signalfd`'s 128 bytes: code 8, sender 12, user 16, timer 24, overruns 32, status 40, value 44 (4 bytes) and 48 (8), address 72.
 
 **128, wait for a signal.** Needed, not extra: glibc's timers that call a function have a helper that waits in 128, and with error 38 it tries again without end. It takes a waiting signal among those asked for, blocked or not, and answers with its number; 9 and 19 are left out. 11 when the time is over, 4 when another
-signal has to be dealt with, 22 for a mask that isn't 8 bytes. **127** tells the waiting ones that are blocked. **129 and 297** send with a record of the sender's own; code 0 and more, and -6, only to oneself (1).
+signal has to be dealt with, 22 for a mask that isn't 8 bytes. **127** tells the waiting ones that are blocked. **129 and 297** send with a record of the sender's own; code 0 and more, and -6, only when the number asked for is the calling thread's own (1). The error at 4 is passed on.
 
-Not in this stage: signals 32 to 64 don't queue, one of each waits. 17 doesn't say how much time the child used.
+A program that is stopped while it waits in 128 goes on waiting afterwards*, as in other calls; Linux answers 4.
+
+Not in this stage: signals 32 to 64 don't queue, one of each waits. Of a program's own record only the code, the error and the 16 bytes at 16 arrive. 17 doesn't say how much time the child used.
 
 ## Stages
 

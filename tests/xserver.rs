@@ -1738,10 +1738,12 @@ fn a_program_that_says_nothing_is_not_waited_for() {
     assert_eq!(s.desk.clip.1, "late");
     // But not over something newer, and that is no error either.
     a.takes(&mut s);
-    let q0 = a.one(&mut s, a.n[1]);
+    a.lists(&mut s, &["UTF8_STRING"]);
+    let q0 = a.one(&mut s, a.n[2]);
     elsewhere(&mut s, "newer");
-    a.writes(&mut s, q0, 4, 32, &a.n[2].to_le_bytes());
+    a.writes(&mut s, q0, a.n[2], 8, b"older");
     a.says(&mut s, q0, true);
+    assert_eq!(s.desk.clip.1, "newer");
     wakes(&mut s, 6000);
     assert_eq!(s.desk.clip.1, "newer");
     a.p.hear(&mut s);
@@ -1774,9 +1776,9 @@ fn two_that_copy_at_once() {
     let q1 = b.one(&mut s, b.n[2]);
     assert_ne!(q0[1], q1[1]);
     b.writes(&mut s, q1, b.n[2], 8, b"second");
-    a.says(&mut s, q0, true);
     assert_eq!(a.p.error(&mut s, q(19, 0).ws(&[COPIER, q0[1]])), 0);
     b.says(&mut s, q1, true);
+    a.says(&mut s, q0, true);
     assert_eq!(s.desk.clip.1, "second");
     // Nobody can read there, look at it unasked, or say anything else there.
     assert_eq!([q(20, 0).w(COPIER).ws(&[q1[1], 0, 0, 9]), q(21, 0).w(COPIER)].map(|r| b.p.error(&mut s, r)), [3; 2]);
@@ -1827,7 +1829,11 @@ fn asking_does_not_end_a_program() {
     b.p.say(&mut s, q(4, 0).w(w));
     assert_eq!(answer(&mut s, &a, w, names[0]), [0; 2]);
     b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], names[0], 0]));
+    let only_its = b.p.atom(&mut s, "ONLY ITS");
+    b.p.say(&mut s, q(24, 0).ws(&[b.w, b.n[0], b.n[2], only_its, 0]));
     s.gone(b.p.who);
+    // What a name means can still be asked, too.
+    assert_eq!(a.p.error(&mut s, q(17, 0).w(only_its)), 0);
     assert_eq!(answer(&mut s, &a, b.w, names[0]), [0; 2]);
     // Later on it is an error again.
     wakes(&mut s, 61_000);
@@ -1897,6 +1903,16 @@ fn what_was_copied_outlives_its_program() {
     a.takes(&mut s);
     s.gone(a.p.who);
     assert_eq!(s.desk.clip.1, "");
+    // The next one gets its number, and not its questions.
+    let next = Copies::new(&mut s);
+    assert_eq!(next.p.who, a.p.who);
+    next.copies(&mut s, "next");
+    // What is only selected is nobody else's, and nothing goes with it.
+    b.p.fine(&mut s, q(22, 0).ws(&[b.w, 1, 0]));
+    assert!(b.asked(&mut s).is_empty());
+    b.p.fine(&mut s, q(22, 0).ws(&[0, 1, 0]));
+    wakes(&mut s, 2000);
+    assert_eq!(s.desk.clip.1, "next");
     assert!(s.window(COPIER).unwrap().props.is_empty());
 }
 #[test]
@@ -1999,6 +2015,7 @@ fn xfixes_tells_who_has_what() {
     a.says(&mut s, q0, true);
     assert_eq!(news(&mut s), [(0, b.w, COPIER, 1)]);
     // Qt believes only what is later than what it knows.
+    wakes(&mut s, 10);
     a.takes(&mut s);
     let first = had(&mut s);
     elsewhere(&mut s, "three");

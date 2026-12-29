@@ -232,6 +232,7 @@ extern "C" fn trap(f: &mut Frame) {
     } else if user {
         let why = if f.vec == 14 { mem::user_fault(read_cr2(), f.err & 2 != 0, f.err & 16 != 0) } else { mem::Fault::Refused };
         if why == mem::Fault::Ready { return; }
+        if why == mem::Fault::NoMemory { task::no_memory(); return crate::sys::leave(f); }
         let (sig, what) = match f.vec {
             _ if why == mem::Fault::PastEnd => (7, "used memory past the end of the file it stands for"),
             _ if why == mem::Fault::Unreadable => (7, "needed a part of its file that couldn't be read from the disk"),

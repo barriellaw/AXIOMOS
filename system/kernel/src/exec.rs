@@ -255,6 +255,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     };
     match build() {
         Ok(sp) => *f = Frame { rip: entry, cs: UCS, rflags: 0x202, rsp: sp, ss: UDS, ..Default::default() },
+        Err(12) => task::no_memory(),
         Err(_) => task::exit_all(9),
     }
     Ok(())

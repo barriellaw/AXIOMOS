@@ -1610,6 +1610,87 @@ fn attack() {
     println!("every attack was refused");
 }
 
+/// Takes memory until there is none.
+#[test]
+#[ignore = "runs inside AXIOM"]
+fn eats() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    loop { let v = vec![1u8; 1 << 20]; std::hint::black_box(&v); std::mem::forget(v); }
+}
+
+/// Memory that is short, too much of it, or shared with others. The rest of `attack`, by itself because it fills all memory more than once.
+#[test]
+#[ignore = "runs inside AXIOM"]
+#[allow(unused_unsafe)]
+fn attack_memory() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n $(, $a as u64)*) } } }
+    // The answer, or the error below 0.
+    macro_rules! ask { ($($a:expr),*) => {{ let r = call!($($a),*); if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } }} }
+    const PAGE: u64 = 4096;
+    let read = |at: u64| unsafe { (at as *const u8).read_volatile() };
+    let memory = |what: &str| -> u64 { fs::read_to_string("/proc/meminfo").unwrap().lines().find_map(|l| l.strip_prefix(what)?.trim_end_matches("kB").trim().parse().ok()).unwrap() };
+    for line in fs::read_to_string("/proc/self/maps").unwrap().lines() {
+        let (range, rest) = line.split_once(' ').unwrap();
+        let [from, to] = [0, 1].map(|n| u64::from_str_radix(range.split('-').nth(n).unwrap(), 16).unwrap());
+        if rest.starts_with('r') && !line.ends_with("[stack]") { for at in (from..to).step_by(4096) { read(at); } }
+    }
+    let new = |len: u64| { let at = ask!(9, 0, len, 3, 0x22, -1i64, 0); assert!(at > 0, "{at}"); at as u64 };
+    let (total, zero) = (memory("MemTotal:") << 10, call!(2, c"/dev/zero".as_ptr(), 0));
+    // All the memory a program can get. Reading into it brings it in, or says that there is none. Writing to it would end this program.
+    // Page tables stop at 24 MB and pages at 16, so what lies between goes to places that have their tables already.
+    let fill = || {
+        let (at, near) = (ask!(9, 0, total, 3, 0x4022, -1i64, 0) as u64, new(16 << 20));
+        for a in (near..near + (16 << 20)).step_by(2 << 20) { assert_eq!(ask!(0, zero, a, 1), 1); }
+        for (at, len) in [(at, total), (near, 16 << 20)] {
+            let mut done = 0;
+            for size in [1 << 20, PAGE] { while done + size <= len && ask!(0, zero, at + done, size) == size as i64 { done += size; } }
+        }
+        (at, near)
+    };
+    let empty = |(at, near): (u64, u64)| assert_eq!((ask!(11, at, total), ask!(11, near, 16 << 20)), (0, 0));
+
+    // More than there is, in one piece, through every call that gives memory.
+    let big = total + (1 << 30);
+    let small = new(PAGE);
+    let kept = ask!(9, 0, big, 0, 0x22, -1i64, 0);
+    let end = call!(12, 0);
+    assert_eq!([ask!(9, 0, big, 3, 0x22, -1i64, 0), ask!(9, 0, big, 3, 0x21, -1i64, 0), ask!(10, kept, big, 3), ask!(25, small, PAGE, big, 1, 0), call!(12, end as u64 + big) - end], [-12, -12, -12, -12, 0]);
+    // Only set aside, or in pieces that fit, it is allowed.
+    let aside = ask!(9, 0, big, 3, 0x4022, -1i64, 0);
+    let half = [0; 3].map(|_| ask!(9, 0, total / 2, 3, 0x22, -1i64, 0));
+    assert!(kept > 0 && aside > 0 && half.iter().all(|h| *h > 0) && ask!(10, kept, PAGE, 3) == 0, "{kept} {aside} {half:?}");
+    for (at, len) in [(kept, big), (aside, big), (half[0], total / 2), (half[1], total / 2), (half[2], total / 2)] { assert_eq!(ask!(11, at, len), 0); }
+
+    // No room for an answer: said before anything is lost by it. 17 is the child's end, 12 a signal nobody takes.
+    let gone = || { let p = call!(57); if p == 0 { call!(231, 3); } std::thread::sleep(Duration::from_millis(100)); p };
+    let (child, room, which) = (gone(), new(PAGE), 1u64 << 11);
+    assert_eq!((call!(14, 0, &raw const which, 0, 8), call!(234, call!(39), call!(186), 12)), (0, 0));
+    let all = fill();
+    let said = [ask!(61, child, room, 0, 0), ask!(61, child, 0, 0, room), ask!(247, 1, child, room, 4, 0), ask!(247, 1, child, 0, 4, room), ask!(128, &raw const which, room, 0, 8), ask!(318, room, 8, 0)];
+    empty(all);
+    assert_eq!(said, [-12; 6]);
+    assert_eq!((ask!(61, child, room, 0, 0), unsafe { *(room as *const i32) }, ask!(128, &raw const which, room, 0, 8), unsafe { *(room as *const i32) }), (child, 3 << 8, 12, 12));
+    // At an address that isn't the program's the child is lost, as on Linux.
+    let child = gone();
+    assert_eq!((ask!(61, child, 8, 0, 0), ask!(61, child, 0, 0, 0)), (-14, -10));
+
+    // No room for what a signal's handler is told. There is no way back, so the program ends, and is told why.
+    let p = call!(57);
+    if p == 0 {
+        let stack = new(8 * PAGE);
+        call!(131, [stack, 0, 8 * PAGE].as_ptr(), 0);
+        call!(13, 10, [small, 0x0C00_0000, small, 0].as_ptr(), 0, 8);
+        fill();
+        call!(200, call!(186), 10);
+        call!(231, 5);
+    }
+    let mut status = 0i32;
+    assert_eq!((ask!(61, p, &raw mut status, 0, 0), status), (p, 9));
+    println!("memory held");
+}
+
 #[test]
 fn a_hostile_program_cannot_reach_the_kernel() {
     if !ready() { return; }
@@ -1631,10 +1712,18 @@ fn a_hostile_program_cannot_reach_the_kernel() {
     let (wide, lost) = (temp("wide"), temp("lost"));
     fs::write(&wide, program(3, 0x100, &[(0, 4096), (0x7000_0000_0000, 4096)])).unwrap();
     fs::write(&lost, program(2, 1 << 60, &[(0x40_0000, 4096)])).unwrap();
-    let t = inside("attack", "/programs/wide\necho wide gave $?\n/programs/lost\necho lost gave $?\n/programs/attack --ignored --exact attack --nocapture\n/programs/hello-linux\n",
+    let t = inside("attack", "/programs/wide\necho wide gave $?\n/programs/lost\necho lost gave $?\n/programs/attack --ignored --exact attack --nocapture\n/programs/attack --ignored --exact attack_memory --nocapture\n/programs/hello-linux\n",
         &[("/programs/wide", &wide), ("/programs/lost", &lost), ("/programs/attack", &std::env::current_exe().unwrap())]);
     for f in [wide, lost] { let _ = fs::remove_file(f); }
-    has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "Hello from a Linux program"]);
+    has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "attack needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.", "memory held", "Hello from a Linux program"]);
+}
+/// A program that takes all memory is closed, and told so. It didn't touch what isn't its own.
+#[test]
+fn a_program_without_end_is_closed_with_the_reason() {
+    if !ready() { return; }
+    let t = inside("eats", "/programs/eats --ignored --exact eats\necho eats gave $?\n/programs/hello-linux\n", &[("/programs/eats", &std::env::current_exe().unwrap())]);
+    has(&t, &["eats needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.", "eats gave 137", "Hello from a Linux program"]);
+    assert!(!t.contains("isn't its own"), "{t}");
 }
 
 /// The kernel does something wrong on purpose. A panic alone would prove nothing: most of these end in one anyway, later and elsewhere.
@@ -2916,8 +3005,8 @@ fn known_answers_inside() {
     if !ready() { return; }
     let t = inside("knows", "/programs/knows\necho all $?\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]);
     has(&t, &["sums: right\n", "chacha20: right\n", "seals_as_others_do: right\n", "signs_as_others_do: right\n", "passwords_as_others_do: right\n", "damaged_never_opens: right\n", "all 0\n"]);
-    // More memory than there is: only the program that didn't look first is closed, and the memory comes back.
-    has(&inside("knows-memory", "/programs/knows memory\necho and $?\n/programs/knows passwords_as_others_do\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]), &["and 139\npasswords_as_others_do: right\n"]);
+    // More memory than there is: the program hears so and goes on.
+    has(&inside("knows-memory", "/programs/knows memory\necho and $?\n/programs/knows passwords_as_others_do\n", &[("/programs/knows", Path::new(axiom_host::KNOWS))]), &["4 GB for a password: refused\nand 0\npasswords_as_others_do: right\n"]);
     let (disk, on, out) = (temp("known.img"), temp("known.on"), temp("known.txt"));
     axiom_host::make_disk(&disk, &[]).unwrap();
     fs::write(&on, "1").unwrap();
@@ -3005,7 +3094,7 @@ mod numbers {
     use std::{io::Error, sync::atomic::{AtomicU32, Ordering::SeqCst}, thread::{sleep, spawn}, time::Duration};
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn signal(n: i32, f: usize) -> usize; fn siginterrupt(n: i32, on: i32) -> i32; }
     macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { let r = syscall($n $(, $a as u64)*); if r < 0 { -(Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } } } }
-    fn memory(len: u64) -> i64 { let m = call!(9, 0, len, 3, 0x22, -1i64, 0); assert!(m > 0, "{m}"); m }
+    fn memory(len: u64) -> i64 { let m = call!(9, 0, len, 3, 0x4022, -1i64, 0); assert!(m > 0, "{m}"); m }
     fn inside() -> bool { std::path::Path::new("/axiom/winrun").exists() }
     static CAME: AtomicU32 = AtomicU32::new(0);
     extern "C" fn came(_: i32) { CAME.fetch_add(1, SeqCst); }

@@ -342,7 +342,7 @@ packages, Windows scripts.
 - A secure connection of AXIOM's own programs can be recorded today and perhaps read by a quantum computer later (49, "Open questions"). It doesn't matter for `fetch`, whose files are public.
 - `fetch` shows no progress, doesn't go on with half a file, and stops only after 60 seconds without a byte: a server that sends one a minute can hold it for ever. Ending it before that leaves the `.part` behind.
 - **Cryptography: nobody has reviewed the versions used here,** and for sums and passwords no review of any version was found (49, "A short list").
-- A program that asks for a password's key at a cost above the free memory is closed, as with any memory. Whoever calls `password` has to look first.
+- A program that asks for a password's key at a cost above the free memory is closed, as with any memory; above all the memory there is, it is refused. Whoever calls `password` has to look first.
 - **Random numbers: what isn't known.** That 16 moments are worth one bit is a guess. Nobody from outside has looked at any of it (49, stage 6). That `RDRAND` can
   fail is looked at, but QEMU's never does, so no test has seen it. A device that gives fewer bytes than asked, or lies, was never tried against the driver, only
   against the rules for counting. That finished disk requests and keys hand over their moments isn't tested by itself: the tick alone is enough to be ready.

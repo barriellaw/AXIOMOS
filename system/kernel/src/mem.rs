@@ -298,7 +298,7 @@ pub enum Back {
 /// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
 const NOT_OURS: u64 = 1 << 10;
 #[derive(PartialEq)]
-pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** Something is there, but not for this. */ Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable }
+pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** Something is there, but not for this. */ Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable, /** There is no memory for it. */ NoMemory }
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
@@ -406,13 +406,13 @@ impl Space {
         if r.prot == 0 || write && r.prot & W == 0 || exec && r.prot & X == 0 { return Refused; }
         let page = down(a);
         // Page tables come out of the same memory. Many spaces could share one page and still use up the kernel's part.
-        let Some(e) = entry(self.cr3, page, !tight(0)) else { return Refused };
+        let Some(e) = entry(self.cr3, page, !tight(0)) else { return NoMemory };
         // Already present with the right permission: a stale translation, just retry.
         if *e & 1 != 0 { arch::invlpg(page); return if !write || *e & 2 != 0 { Ready } else { Refused }; }
         if let Back::Shared { node, off, .. } = &r.back {
-            return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; self.one_more(); Ready } Some(None) => Refused, None => PastEnd };
+            return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; self.one_more(); Ready } Some(None) => NoMemory, None => PastEnd };
         }
-        let Some(p) = alloc_user() else { return Refused };
+        let Some(p) = alloc_user() else { return NoMemory };
         if let Back::File { node, off, len } = &r.back {
             let d = page - r.start;
             if d < *len && node.read_at(off + d, unsafe { core::slice::from_raw_parts_mut(p2v(p), (len - d).min(4096) as usize) }).is_err() {
@@ -513,11 +513,14 @@ fn check(a: u64, len: u64, write: bool) -> Result<(), i32> {
     let mut p = down(a);
     while p < end {
         let ok = entry(s.cr3, p, false).is_some_and(|e| *e & 5 == 5 && (!write || *e & 2 != 0));
-        if !ok { match s.fault(p, write, false) { Fault::Ready => {} Fault::Unreadable => return Err(5), _ => return Err(EFAULT) } }
+        if !ok { match s.fault(p, write, false) { Fault::Ready => {} Fault::Unreadable => return Err(5), Fault::NoMemory => return Err(12), _ => return Err(EFAULT) } }
         p += PAGE;
     }
     Ok(())
 }
+/// For a call that uses something up before it answers: error 12 while nothing is lost yet, if there is no memory for the answer. Ask after the last wait.
+/// An address that isn't the program's is no reason to stop here. Linux loses the answer then, too.
+pub fn room(a: u64, len: u64) -> Result<(), i32> { if a == 0 { return Ok(()); } check(a, len, true).or_else(|e| if e == 12 { Err(12) } else { Ok(()) }) }
 /// Checks a program's buffer again after waiting: another of its threads may have given the memory back.
 pub fn still(b: &[u8], write: bool) -> Result<(), i32> {
     let a = b.as_ptr() as u64;

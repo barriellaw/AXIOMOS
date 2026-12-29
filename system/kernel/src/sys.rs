@@ -83,8 +83,7 @@ pub fn leave(f: &mut Frame) {
         };
         let a = t.proc.actions.borrow()[sig as usize];
         if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig) } else { task::exit_all(sig) } continue; }
-        if deliver(f, sig, told, a).is_err() { task::exit_all(11); continue; }
-        return;
+        match deliver(f, sig, told, a) { Ok(()) => return, Err(12) => task::no_memory(), Err(_) => task::exit_all(11) }
     }
 }
 fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
@@ -577,12 +576,18 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         else { s.gap(len).ok_or(12)? };
     // What takes the place of something isn't new.
     let written = if !shared && prot as u8 & W != 0 { len - s.private(at, at + len, true) } else { 0 };
-    more(&s, len - s.within(at, at + len), written)?;
+    // Large runtimes set more aside than there is, and say so with 0x4000.
+    if flags & 0x4000 == 0 { possible(if flags & 0x21 == 0x21 { len } else { written })?; }
+    within(&s, len - s.within(at, at + len), written)?;
     s.add(at, at + len, prot as u8 & (R | W | X), back);
     Ok(at)
 }
-/// Whether the program may have this much more memory, and this much more that is private and can be written. The stack that `exec` set aside isn't counted.
-fn more(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> {
+/// More than all the memory there is, in one piece, can never be written.
+fn possible(written: u64) -> Result<(), i32> { if written > mem::usage().1 { Err(12) } else { Ok(()) } }
+/// Whether the program may have this much more memory, and this much more that is private and can be written.
+fn more(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> { possible(written)?; within(s, n, written) }
+/// The program's own limits. The stack that `exec` set aside isn't counted.
+fn within(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> {
     let over = |n: u64, which: usize, there: &dyn Fn() -> u64| { let most = cur().proc.limit(which); n > 0 && most != u64::MAX && there().saturating_add(n) > most };
     if over(n, 9, &|| s.within(0, exec::STACK)) || over(written, 2, &|| s.private(0, exec::STACK, true)) { Err(12) } else { Ok(()) }
 }
@@ -616,9 +621,10 @@ const EVERYONE: u64 = 1 << 63;
 /// What a futex is known by: its address in this program or, in shared memory, its place in the computer's.
 fn futex_key(a: u64) -> u64 {
     let sp = cur().space();
-    let mut s = sp.borrow_mut();
-    if !matches!(s.find(a), Some(mem::Region { back: Back::Shared { .. }, .. })) || s.fault(a, false, false) != mem::Fault::Ready { return a; }
-    s.lookup(a).map_or(a, |p| p | EVERYONE)
+    let s = sp.borrow();
+    // From the file, not from the program's table: that may lack the page, and there may be no memory to put it there.
+    let Some(mem::Region { start, back: Back::Shared { node, off, .. }, .. }) = s.find(a) else { return a };
+    node.page((off + a - start) / 4096).flatten().map_or(a, |p| p + a % 4096 | EVERYONE)
 }
 pub fn futex_wake(a: u64, n: u32) -> u64 {
     // Higher up, a number could be taken for the name of somebody else's futex.
@@ -706,8 +712,8 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     Ok(tid as u64)
 }
 /// A child with something to tell, and what: its status as `wait4` gives it. `pid` is -1 for any child, -group, or one child's number. In
-/// `opts`, 1 doesn't wait, 2, 4 and 8 ask for stops, ends and going on, and 0x0100_0000 leaves it to be told again.
-fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
+/// `opts`, 1 doesn't wait, 2, 4 and 8 ask for stops, ends and going on, and 0x0100_0000 leaves it to be told again. `room` is asked before anything is forgotten.
+fn child(pid: i32, opts: u64, room: impl Fn() -> Result<(), i32>) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
     let me = &cur().proc;
     // Looked once more after a signal: it may be the one that tells of a child, and then the child is the answer.
     let mut waited = Ok(());
@@ -717,6 +723,7 @@ fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
         for p in kids {
             if let Some(s) = p.exited.get() {
                 if opts & 4 == 0 { continue; }
+                room()?;
                 if !keep {
                     let ((t, m), (time, most)) = (me.kids.get(), p.whole());
                     me.kids.set((t + time, m.max(most)));
@@ -727,6 +734,7 @@ fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
             some = true;
             let r = p.report.get();
             if r != 0 && opts & (if r == task::GOES_ON { 8 } else { 2 }) != 0 {
+                room()?;
                 if !keep { p.report.set(0); }
                 return Ok(Some((p, r)));
             }
@@ -743,14 +751,14 @@ fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
 fn wait4(pid: i32, status: u64, opts: u64, used: u64) -> Res {
     if opts as u32 & !0xE000_000B != 0 { return Err(22); }
     if pid == i32::MIN { return Err(3); }
-    let Some((p, s)) = child(pid, opts & 11 | 4)? else { return Ok(0) };
+    let Some((p, s)) = child(pid, opts & 11 | 4, || { mem::room(status, 4)?; mem::room(used, 144) })? else { return Ok(0) };
     if status != 0 { put(status, s)?; }
     if used != 0 { put(used, usage(p.whole()))?; }
     Ok(p.pid as u64)
 }
 fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
     let which = || match kind as u32 { _ if opts as u32 & !0xE100_000F != 0 || opts & 14 == 0 => Err(22), 0 => Ok(-1), 1 if id > 0 => Ok(id), 2 if id == 0 => Ok(0), 2 if id > 1 => Ok(-id), _ => Err(22) };
-    let r = which().and_then(|pid| child(pid, opts));
+    let r = which().and_then(|pid| child(pid, opts, || { mem::room(info, 28)?; mem::room(used, 144) }));
     if let Ok(Some((p, _))) = &r && used != 0 { put(used, usage(p.whole()))?; }
     if info != 0 {
         let [sig, how, pid, status] = match &r {
@@ -1111,6 +1119,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             // Not `doze`: that one doesn't wake for a signal that is blocked. Looked once more after an interruption, which may be the answer.
             let mut waited = Ok(());
             loop {
+                if t.waiting(which) != 0 { mem::room(a[1], 128)?; }
                 if let Some((sig, told)) = t.take(which) { if a[1] != 0 { put(a[1], told.record(sig))?; } break sig as u64; }
                 waited?;
                 if until.is_some_and(|u| arch::now_ns() >= u) { return Err(11); }

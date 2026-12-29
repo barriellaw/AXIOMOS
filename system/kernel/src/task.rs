@@ -568,9 +568,18 @@ pub fn fault(f: &Frame, sig: i32, what: &str, told: Told) {
     if a.handler > 1 && t.mask.get() & 1 << (sig - 1) == 0 { t.waits.put_first(sig, told); t.broke.set(bit(sig)); return; }
     let addr = if f.vec == 14 { arch::read_cr2() } else { 0 };
     log_passing!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.plain_name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
-    let story = format!("{} {what} and was closed. AXIOM and your other programs are fine.", t.proc.name());
-    if let Some(tty) = &*t.proc.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
-    *t.proc.story.borrow_mut() = story;
+    close(sig, what);
+}
+/// For a program that can't go on because there is no memory, neither for it nor for telling it.
+pub fn no_memory() {
+    log_passing!("[axiom] {} (pid {}): no memory left", cur().proc.plain_name(), cur().proc.pid);
+    close(9, "needed more memory than this computer has left");
+}
+fn close(sig: i32, what: &str) {
+    let p = &cur().proc;
+    let story = format!("{} {what} and was closed. AXIOM and your other programs are fine.", p.name());
+    if let Some(tty) = &*p.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
+    *p.story.borrow_mut() = story;
     exit_all(sig);
 }
 

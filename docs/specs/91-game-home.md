@@ -72,7 +72,7 @@ Read again when the page opens and when a folder changes (02, stage 4). A name s
 ### Settings for a game
 
 `When pictures are shown` (87), `At most <n> pictures a second`, `Size` (enlarged by whole steps or smoothly), `Numbers on the screen` (92), `Mods` (93), `Speed` (43's plan while it
-plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They are lines in 14's settings file: `game.<id>.limit = 60`. `<id>` is `steam-<number>`, `app-<recipe>`,
+plays), `Which Proton` (opens Steam's own setting). Each has `As usual`. They are lines in 14's settings file: `game.<id>.limit 60`. `<id>` is `steam-<number>`, `app-<recipe>`,
 or `file-` and the first 16 digits of the path's SHA-256.
 
 ### With a controller

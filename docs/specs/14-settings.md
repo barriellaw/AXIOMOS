@@ -60,14 +60,15 @@ anyway.
 | File | Change |
 |---|---|
 | `system/zone.rs` | The arithmetic of time zones, there since stage 1 of 63. New: `yearly`, the two changes of the rule and both names, for Windows programs. No memory, no imports |
-| `system/kernel/src/settings/text.rs` | **new**. The text of the file, the names of zones, and what the clock says. Imports nothing from the kernel; tested by `tests/settings.rs` |
-| `system/kernel/src/settings.rs` | **new**. Reading and applying the file; the current values and the zone's bytes in a `Global`; the offset in an atomic |
+| `system/kernel/src/settings/text.rs` | **new**. The text of the file, the names of zones, and what the clock says. Stage 4: `change` and `places`. Imports nothing from the kernel; tested by `tests/settings.rs` |
+| `system/kernel/src/settings.rs` | **new**. Reading and applying the file; the current values and the zone's bytes in a `Global`; the offset in an atomic. Stage 4: `now`, `places` and `choose` for the window |
+| `system/kernel/src/save/mod.rs` | Stage 4. `keeps`: whether a change made now outlives turning off |
 | `system/kernel/src/main.rs` | `settings::init` after `save::init`, before the first program. Only then the chosen file is there |
-| `system/keys.rs` | **new**, stage 3. The layouts, what a key gives, and its number for Windows. No memory, no imports, never panics; tested by `tests/keys.rs`. A `rerun-if-changed` line in `build.rs`. USB keyboards (38) use it too |
+| `system/keys.rs` | **new**, stage 3. The layouts, what a key gives, and its number for Windows. No memory, no imports, never panics; tested by `tests/keys.rs`. A `rerun-if-changed` line in `build.rs`. USB keyboards (38) use it too. Stage 4: a fourth sign for each key, the other layouts, their names for a person and for the bar, and which have dead keys. These lists have the length of `NAMES`: one that is too short doesn't build |
 | `system/kernel/src/ps2.rs` | Stage 3. `Key::ch` becomes `char`, from `system/keys.rs`; both sides of Shift, Control and Alt |
 | `system/kernel/src/tty.rs` | Stage 3. `Tty::input` takes a letter whole or not at all |
 | `system/userland/src/bin/xserver/`, `winrun/gui.rs`, `res.rs`, `dosrun/main.rs` | Stage 3. "Keyboard" below |
-| `system/kernel/src/desktop.rs` | The clock uses local time, and the minute looks whether the file changed. Stage 3: every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now); the layout beside the clock. Stage 4: `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do` |
+| `system/kernel/src/desktop.rs` | The clock uses local time, and the minute looks whether the file changed. Stage 3: every user of `Key::ch` takes a `char` (Notes inserts it; the terminal sends its UTF-8 bytes to `Tty::input`; `Body::Program` puts the code point in the event's fourth value, where `k.ch as u32` goes now); the layout beside the clock. Stage 4: `Do::Settings`, `Body::Settings`; an entry in the menu and in `ICONS`/`icon_do`; the menu and the icons fit on small screens |
 | `system/kernel/src/mem.rs`, `task.rs` | `Space::show_time` also writes the zone offset into the time page, and `run_all` calls it before each turn of a program |
 | `system/kernel/src/sys.rs` | Arm `0xA00E` |
 | `system/kernel/src/fs.rs` | `fs::init` makes `/etc/axiom`, `/etc/localtime` as a link, and `/etc/timezone`, for the zone that QEMU was told or UTC. So they belong to what every start has, and `save` doesn't write them each time |
@@ -92,11 +93,14 @@ clock 24
 | Key | Values | Default |
 |---|---|---|
 | `zone` | A path under `/usr/share/zoneinfo` | Where `/etc/localtime` leads; `UTC` when that is no zone |
-| `keys` | `us`, `uk`, `de`; from stage 4 on also `fr`, `es`, `pt`, `it`, `nordic` | `us` |
+| `keys` | `us`, `uk`, `de`; from stage 4 on also `fr`, `es`, `pt`, `it`, `se` (Swedish and Finnish, which are the same), `dk`, `no` | `us` |
 | `clock` | `24` or `12` | `24` |
 
 One setting is one line: the first word is the key, the rest the value. Spaces around both, a CR at the end and empty lines don't count, and a line that begins with `#` is a remark. Of two lines with the same key the last
-counts. When the file is rewritten (stage 4), every line that isn't known stays as it is, in its place: 72 has keys of two words. No file is made until somebody chooses something.
+counts. No file is made until somebody chooses something.
+
+**Rewriting it** (stage 4) changes one value: the line that counts for that key, which is the last one, becomes `key value`. Every other byte stays, also earlier lines with the same key, remarks, line ends from Windows, lines that aren't text and
+what nobody knows: 72 has keys of two words. Without such a line one is added at the end, after a line end if the last line has none. What would become larger than 64 KB isn't written: the next start wouldn't read it.
 
 A value that isn't valid changes nothing; for a zone that means that `/etc/localtime` decides, which leads to the one in use. The kernel logs `[axiom] settings: the zone isn't valid`, once for each change of the file, with the key and never the value: the log can be read by
 every program. These lines aren't kept over a restart, or a program could push out what matters. `keys` that aren't valid leave the layout in use: `[axiom] settings: the keyboard isn't valid`. Without the line, or the file, it is `us`. The
@@ -115,7 +119,7 @@ minute.
 a folder with something in it would be lost. Whatever else is there stays, and the log says so.
 
 `src/lib.rs` finds this computer's zone by where `/etc/localtime` leads under `zoneinfo/`, which is what its clock follows; then from `/etc/timezone`; otherwise none. A name that doesn't fit the pattern counts as none.
-Of the zone files only those are copied that begin with `TZif`, and `zone1970.tab` and `iso3166.tab` for stage 4. Not `posix/`, `right/` and `posixrules`, which repeat the rest, and never `localtime`, which is the builder's own zone.
+Of the zone files only those are copied that begin with `TZif`, and `zone.tab`, `zone1970.tab` and `iso3166.tab`. Not `posix/`, `right/` and `posixrules`, which repeat the rest, and never `localtime`, which is the builder's own zone.
 
 **The clock** shows `15:05`, or with `clock 12` `3:05 PM`; after midnight that is `12:05 AM`. If the zone is `UTC`, ` UTC` stands behind it, so that nobody takes it for their own time. `last-start.txt` stays in UTC and says so.
 
@@ -198,8 +202,8 @@ type `z` in Terminal and `y` in `kcalc`.
 - **Shift with the third level** gives that letter's capital if it has one, otherwise the same character. `de` 0x0C is the exception: U+1E9E.
 - **Caps Lock** does what Shift does where that gives the letter's capital, on the third level too, and undoes Shift there. Digits stay digits, as in X11.
 - **Control goes by the letter on the key,** as on every other system: if the plain character is a letter from a to z, that letter's control character, with Shift or without. Otherwise, if the character for the present level is `@` to `_`, that one's.
-  Otherwise the same question about what the key is on `us`. Otherwise the character itself. So undo is on the key labelled Z on `de` too, and Control with `ü`, `#` and `+` gives 27, 28 and 29 there, as Windows does.
-- **Dead keys** type their sign at once until 59 builds them: on `de` `^`, `´` and the backtick.
+  Otherwise the same question about what the key is on `us`, unless that is a letter: on `fr` the comma is where `us` has M, and Control with it may not be Enter. Otherwise the character itself. So undo is on the key labelled Z on `de` too, and Control with `ü`, `#` and `+` gives 27, 28 and 29 there, as Windows does.
+- **Dead keys** type their sign at once until 59 builds them: `^`, `´`, `¨`, `~` and the backtick, wherever a chart has them as dead.
 
 `uk`, plain, Shift, third level:
 
@@ -224,7 +228,22 @@ type `z` in Terminal and `y` in `kcalc`.
 | 0x34 | `.` `:` | 0x35 | `-` `_` | 0x53 | `,` |
 | 0x56 | `<` `>` `\|` | | | | |
 
-**The event for a program's window** (kinds 1 and 6): third value the key's number, fourth the character's code point, fifth 1 Shift, 2 Control, 4 Alt, 8 right Alt as third level, 16 Caps Lock is on; sixth the layout's number: 0 `us`, 1 `uk`, 2 `de`.
+The layouts of stage 4, only where they differ from `us`: the key's number, then plain, Shift, third level, and that with Shift. A dot is nothing.
+
+```
+fr  02 &1  03 é2~~  04 "3##  05 '4{{  06 (5[[  07 -6||  08 è7``  09 _8\\  0a ç9^^  0b à0@@  0c )°]]  0d =+}}  10 aA  11 zZ  12 eE€€  1a ^¨  1b $£¤¤  1e qQ  27 mM  28 ù%  29 ².  2b *µ  2c wW  32 ,?  33 ;.  34 :/  35 !§
+es  02 1!||  03 2"@@  04 3·##  05 4$~~  06 5%€€  07 6&¬¬  08 7/  09 8(  0a 9)  0b 0=  0c '?  0d ¡¿  12 eE€€  1a `^[[  1b +*]]  27 ñÑ  28 ´¨{{  29 ºª\\  2b çÇ}}  33 ,;  34 .:  35 -_
+pt  03 2"@@  04 3#££  05 4$§§  06 5%€€  07 6&  08 7/{{  09 8([[  0a 9)]]  0b 0=}}  0c '?  0d «»  12 eE€€  1a +*¨¨  1b ´`]]  27 çÇ  28 ºª  29 \|  2b ~^  33 ,;  34 .:  35 -_
+it  03 2"  04 3£  06 5%€€  07 6&  08 7/  09 8(  0a 9)  0b 0=  0c '?``  0d ì^~~  12 eE€€  1a èé[{  1b +*]}  27 òç@@  28 à°##  29 \|  2b ù§  33 ,;  34 .:  35 -_
+se  03 2"@@  04 3#££  05 4¤$$  06 5%€€  07 6&  08 7/{{  09 8([[  0a 9)]]  0b 0=}}  0c +?\\  0d ´`  12 eE€€  1a åÅ  1b ¨^~~  27 öÖ  28 äÄ  29 §½  2b '*  32 mMµµ  33 ,;  34 .:  35 -_  53 ,,  56 <>||
+dk  03 2"@@  04 3#££  05 4¤$$  06 5%€€  07 6&  08 7/{{  09 8([[  0a 9)]]  0b 0=}}  0c +?  0d ´`||  12 eE€€  1a åÅ  1b ¨^~~  27 æÆ  28 øØ  29 ½§  2b '*  32 mMµµ  33 ,;  34 .:  35 -_  53 ,,  56 <>\\
+no  03 2"@@  04 3#££  05 4¤$$  06 5%€€  07 6&  08 7/{{  09 8([[  0a 9)]]  0b 0=}}  0c +?  0d \`´´  12 eE€€  1a åÅ  1b ¨^~~  27 øØ  28 æÆ  29 |§  2b '*  32 mMµµ  33 ,;  34 .:  35 -_  53 ,,
+```
+
+They are Microsoft's, read from the files at kbdlayout.info (KBDFR, SP, PO, IT, SW, DA, NO; KBDFI has the same as KBDSW). One thing isn't: Microsoft's `it` has neither `~` nor a backtick, which would break the rule about ASCII. They are where X11 has them,
+on the third level of 0x0D and 0x0C. `it` is also the only one with a fourth sign of its own, `{` and `}`. One `nordic` for all is impossible: the three have `ö`, `ø` and `æ` on the same key, and `\` and `|` elsewhere.
+
+**The event for a program's window** (kinds 1 and 6): third value the key's number, fourth the character's code point, fifth 1 Shift, 2 Control, 4 Alt, 8 right Alt as third level, 16 Caps Lock is on; sixth the layout's number: 0 `us`, 1 `uk`, 2 `de`, 3 `fr`, 4 `es`, 5 `pt`, 6 `it`, 7 `se`, 8 `dk`, 9 `no`.
 
 **A terminal** gets the character as UTF-8. `Tty::input` takes a letter whole or not at all when the line is full.
 
@@ -234,13 +253,14 @@ type `z` in Terminal and `y` in `kcalc`.
 
 **Windows**: `WM_CHAR` has the character. The numbers of keys (`VK_`) come from the key and the layout, never from the character, and what was sent when a key went down is sent when it comes up. Right Alt as third level is
 `VK_CONTROL` and `VK_MENU`, as Windows does it; programs know by both that `@` is no Control+Q. What is let go of while a menu is open is told when it closes, and a key that came up without a word, because the layout changed or there were too many events, is told before the next one. Numbers of the sign keys that differ from `us`:
-`uk` 0x28 C0, 0x29 DF, 0x2B DE, 0x56 DC; `de` 0x0C DB, 0x0D DD, 0x1A BA, 0x1B BB, 0x27 C0, 0x28 DE, 0x29 DC, 0x2B BF, 0x35 BD, 0x56 E2.
+`uk` 0x28 C0, 0x29 DF, 0x2B DE, 0x56 DC; `de` 0x0C DB, 0x0D DD, 0x1A BA, 0x1B BB, 0x27 C0, 0x28 DE, 0x29 DC, 0x2B BF, 0x35 BD, 0x56 E2; `es` and `it` the same as `de`; `pt` too, but 0x1A BB and 0x1B BA; `se`, `dk` and `no` too, but 0x0C BB, 0x0D DB, 0x1A DD and 0x1B BA;
+`fr` 0x0C DB, 0x1A DD, 0x1B BA, 0x28 C0, 0x29 DE, 0x32 BC, 0x33 BE, 0x34 BF, 0x35 DF, and M, which is on 0x27, has its letter's number like every other.
 
 **DOS** programs get the character in code page 437, in a window and in a terminal. One that isn't there, such as `€`, types nothing. That is for what is typed: input from a file or a pipe is bytes, and those from 0x80 up are handed on as they are, as on a PC. What a DOS program printed into a file is UTF-8, so it reads that back wrong.
 
 **Notes, Files and the box for a name** take every character that isn't a control character.
 
-**The taskbar** shows `UK` or `DE` beside the clock, and nothing on `us`. Nothing else tells a person that a program has changed it.
+**The taskbar** shows the layout's name in capitals beside the clock, `UK` or `DE`, and nothing on `us`. Nothing else tells a person that a program has changed it.
 
 After a crash and in the loader keys go by their number alone. The layout counts in a safe start too: it is only a table, and without it somebody couldn't type the repair.
 
@@ -254,13 +274,33 @@ A character with no glyph draws as an empty box.
 
 ### The Settings window
 
-Three rows, each a label and the current value; clicking a value opens a list to choose
-from. Time zone: first the region (`Europe`), then the place. Below the rows, the current
-local time, so the choice can be seen to have worked. Changes apply at once and are written
-to the file.
+One `Body::Settings`, 480 by 370, so that it fits on the smallest screen of a safe start (640 by 480), and that can't be made larger. Opening it again brings the one there is to the front. Three rows, `Time zone`, `Clock` and `Keyboard`, each a label and the value **in use**, asked of the kernel each time and not of the file: a mistake in the file changes nothing, and the
+window may not say otherwise. Below them the local time in large letters, so the choice can be seen to have worked. It is drawn anew after every `apply` and when the minute changes. 63 and 72 add pages of their own later.
 
-When spec 05 is not built or there is no save disk, show under the rows:
+- **A click on a row opens its list in the same window,** with a button `Back` above it. The value in use is marked when the list opens. One click chooses; the choice applies at once, is written to the file, and the three rows are there again.
+  The second click of a double one does nothing here, or whoever clicks twice on a row would choose the line that lies under the pointer.
+- **Keys:** up, down, Page Up and Page Down move the mark, Enter does what a click on it does, Escape and Backspace go one step back, and close nothing. A letter goes to the next line that begins with it, and from the last of them to the first: `America` has more than 140 places. The wheel moves the mark, as in Files.
+- **Time zone:** first the region, then the place. `UTC` is a line among the regions and is chosen at once. The list is `zone.tab`, with a country from `iso3166.tab` beside each place: `Oslo`, `Norway`. `zone1970.tab` won't do: it has one name for all places with the same time since 1970, so Oslo, Stockholm,
+  Copenhagen and Amsterdam aren't in it. A place is shown with spaces for `_`, and written as it is called in the file. Both are sorted.
+- **Clock:** `24 hours, like 15:05` and `12 hours, like 3:05 PM`. **Keyboard:** `US`, `UK`, `German`, `French`, `Spanish`, `Portuguese`, `Italian`, `Swedish and Finnish`, `Danish`, `Norwegian`.
+- Somebody's own zone in `/etc/localtime`, which has no name, is shown as `your own file`. The first line is marked then. On a layout with dead keys a line below the time says what is missing: `Letters that take two keys, like ê, can't be typed yet.`
+
+**The tables may be anybody's.** `places` in `settings/text.rs` takes at most 1,000 lines that have a country's two letters and a name that `named` allows, with a region before the first `/`; it leaves the others out. A country without a name shows its two letters. The names are read when the list is opened, with the limits of "Reading" above,
+and let go when it closes. If there is none: `The list of places can't be read.`
+
+**Choosing** reads the settings file anew, changes the one line ("Rewriting it"), and then does the same as `SETTINGS 0`. A zone is looked up first, and one that isn't there writes nothing. It writes nothing either when the file says so already. A file is made only if there is none; `/etc/axiom` is made too if it is gone.
+A link is followed, as Notes does: what it leads to is changed, and it stays a link. Where the file can't be read or is a folder, a pipe or larger than 64 KB, or memory is short, nothing is written and nothing changes, and the reason stands in red under the time until the next key or click: `/etc/axiom/settings is no ordinary file, so nothing was changed.`,
+`The settings file is too large, so nothing was changed.`, otherwise what `explain` says.
+
+If `/etc/localtime` is a folder or a pipe, the clock follows the choice and programs can't: `Programs keep their old time: /etc/localtime is no file.`
+
+The choice is carried out by `tick`, never while the desktop's windows are borrowed: `apply` asks for the desktop itself. Opening the window, the list of places and the new text of the file each ask `mem::tight` first.
+
+When there is no save disk, or it is full or can't be written any more (`save::keeps`), show at the bottom:
 `These choices last until AXIOM is turned off.`
+
+**The menu** has Settings between Monitor and About AXIOM. It lists programs only as far as the screen has room, 18 lines with everything at most: on 640 by 480, which a safe start may have, its first line lay above the screen. Settings is the sixth **icon**; icons that don't fit above the bar go into a second column.
+It works in a safe start too: that needs no driver.
 
 ## Stages
 
@@ -292,8 +332,11 @@ When spec 05 is not built or there is no save disk, show under the rows:
 - `tests/xserver.rs`: the table, the modifiers and the state for `us` and `de`; `MappingNotify` once, before the first key after a change; Caps Lock.
 - With `keys de` and QEMU's keys: `z`, `ö`, `@`, `|` in Terminal, in Notes with undo, in a file's name in the box; in `kcalc`, `yad` and a Windows text box, where right Alt and Q runs no command; in a DOS program. Control let go before the letter, right Alt
   before Q, one of two Alts, and a false Control: nothing stays down.
-- `the_desktop_can_be_used_with_a_mouse` (stage 4): open Settings from the menu and check one pixel of its title.
-- `attack`: `SETTINGS` with arguments 2 and `u64::MAX` (error 22). `keys` with 60 KB, with bytes that aren't text, `../de` and `fr`: the layout stays. The settings file as 10 MB of one line, as a pipe, as a folder and as a link to itself; a `zone` of `../../axiom/kernel.elf`, of a folder, and of a link inside `zoneinfo` that leads out;
+- `tests/settings.rs` (stage 4): rewriting, with everything odd in the file: all other bytes are the same, `read` finds the new value, and a second time changes nothing. `places`: this computer's tables give every line of theirs, sorted, with a country; nonsense, 100,000 lines and lines without tabs do no harm.
+- `tests/keys.rs` (stage 4): Control with a key gives Enter, Tab, Backspace or Escape only where the key has that letter or sign.
+- With the mouse and a save disk (stage 4): Settings from the menu, by the words in it (`shows`), not by a pixel; the zone, the clock and the keyboard are chosen, the bar and the time in the window follow, a remark and a key of two words are still in the file, and after a restart all three still count. Opening it and going back writes nothing. With keys alone the same. Without a save disk it says so. A folder in the
+  file's place is still there with what is in it, and so are 10 MB, and the window says why. A letter typed in Terminal afterwards comes from the chosen layout. A safe start at 640 by 480 shows the whole menu.
+- `attack`: `SETTINGS` with arguments 2 and `u64::MAX` (error 22). `keys` with 60 KB, with bytes that aren't text, `../de` and `nordic`: the layout stays. The settings file as 10 MB of one line, as a pipe, as a folder and as a link to itself; a `zone` of `../../axiom/kernel.elf`, of a folder, and of a link inside `zoneinfo` that leads out;
   a zone file that claims a billion changes; `/etc/localtime` as a folder with a file in it, which must still be there, as a pipe and as 10 MB; as a link to a link, to a file of somebody's own, to nowhere and to itself, and gone: the page at `0x7FFE0000` says what programs find. 200 calls with a mistake give one line in the log.
 
 ## Known gaps
@@ -302,7 +345,8 @@ When spec 05 is not built or there is no save disk, show under the rows:
 - Where a change comes outside the hours 0 to 23, the date in `GetTimeZoneInformation` is this year's. A program that keeps it over New Year is wrong until it asks again.
 - For years in which a place had other rules than now, Windows programs get the right date and time, but `tm_isdst` and `%z` go by today's rule: Lisbon from 1992 to 1996, for example. Before 1970 `localtime` answers, where Microsoft's is said to say no; not checked.
 - Any program can change the layout through the file, as with the zone, and so make a password come out wrong. 50 and 51 end that. The bar shows it.
-- On `de` no `é` until 59. Num Lock does nothing. Windows programs in a terminal that read single keys get letters outside ASCII as two (`ReadConsoleInputW`, `_getch`), and `MapVirtualKey`, `ToUnicode`, `VkKeyScan` and `GetKeyboardLayout` aren't there. `setxkbmap` and
+- Letters that need a dead key come with 59: on `de` no `é`, on `pt` no `ã`, on `fr` no `ê`. On `fr` Caps Lock doesn't give digits, as it does on Windows, and Control with the key 0x1A is 30, not 27. `ø`, `ã`, `õ` and `¤` aren't in code page 437, so DOS programs get nothing for them.
+- Num Lock does nothing. Windows programs in a terminal that read single keys get letters outside ASCII as two (`ReadConsoleInputW`, `_getch`), and `MapVirtualKey`, `ToUnicode`, `VkKeyScan` and `GetKeyboardLayout` aren't there. `setxkbmap` and
   `xmodmap` change nothing. DOS programs that read the keyboard's port themselves see a US one, as on a PC without `KEYB`.
 - A shortcut of a Qt program on a sign of the third level doesn't work: `²` or `[` in `kcalc`. Qt marks what comes with `Mode_switch` and doesn't find the shortcut then. As text those signs arrive in Qt, GTK 3 and GTK 4.
 - Every Windows program gets a letter's number in Unicode with `WM_CHAR`, also one that asked for the old kind (`RegisterClassA`), which expects code page 1252: right for `ö` and `£`, wrong for `€`.
@@ -321,5 +365,5 @@ When spec 05 is not built or there is no save disk, show under the rows:
 
 - RFC 8536 (the time zone file format).
 - The POSIX description of the `TZ` variable for the rule text.
-- Published keyboard layout charts for each layout: Microsoft's (KBDUK, KBDGR), which is what is printed on the keys. X11's `gb` and `de` have the same without and with Shift.
+- Published keyboard layout charts for each layout: Microsoft's (KBDUK, KBDGR, KBDFR, KBDSP, KBDPO, KBDIT, KBDSW, KBDDA, KBDNO), which is what is printed on the keys. X11's `gb` and `de` have the same without and with Shift.
 - Microsoft's description of `TIME_ZONE_INFORMATION`.

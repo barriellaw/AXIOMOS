@@ -584,12 +584,16 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         else if a != 0 && fits(mem::down(a)) && s.is_free(mem::down(a), mem::down(a) + len) { mem::down(a) }
         else { s.gap(len).ok_or(12)? };
     // What takes the place of something isn't new.
-    more(&s, len - s.within(at, at + len))?;
+    let written = if !shared && prot as u8 & W != 0 { len - s.private(at, at + len, true) } else { 0 };
+    more(&s, len - s.within(at, at + len), written)?;
     s.add(at, at + len, prot as u8 & (R | W | X), back);
     Ok(at)
 }
-/// Whether the program may have this much more memory. The stack that `exec` set aside isn't counted.
-fn more(s: &mem::Space, n: u64) -> Result<(), i32> { if n > 0 && s.within(0, exec::STACK).saturating_add(n) > cur().proc.limit(9) { Err(12) } else { Ok(()) } }
+/// Whether the program may have this much more memory, and this much more that is private and can be written. The stack that `exec` set aside isn't counted.
+fn more(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> {
+    let over = |n: u64, which: usize, there: &dyn Fn() -> u64| { let most = cur().proc.limit(which); n > 0 && most != u64::MAX && there().saturating_add(n) > most };
+    if over(n, 9, &|| s.within(0, exec::STACK)) || over(written, 2, &|| s.private(0, exec::STACK, true)) { Err(12) } else { Ok(()) }
+}
 fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     if olen > mem::USER_TOP || nlen > mem::USER_TOP || old >= mem::USER_TOP { return Err(22); }
     let (olen, nlen) = (mem::up(olen), mem::up(nlen));
@@ -602,7 +606,7 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     // What stands `skip` bytes after the old start.
     let back = |skip: u64| Ok(match &r.back { Back::Anon => Back::Anon, Back::Shared { node, off, ro } => Back::Shared { node: node.clone(), off: off + old - r.start + skip, ro: *ro }, Back::File { .. } => return Err(22) });
     let rest = back(olen)?;
-    more(&s, nlen - olen)?;
+    more(&s, nlen - olen, if r.prot & W != 0 && !matches!(r.back, Back::Shared { .. }) { nlen - olen } else { 0 })?;
     if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, rest); return Ok(old); }
     if flags & 1 == 0 { return Err(12); }
     let at = s.gap(nlen).ok_or(12)?;
@@ -910,8 +914,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         9 => mmap(a[0], a[1], a[2], a[3], a[4], a[5])?,
         10 => {
             if a[0] % 4096 != 0 { return Err(22); }
-            let sp = t.space();
-            sp.borrow_mut().protect(a[0], a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7)?;
+            let (sp, end, prot) = (t.space(), a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
+            let mut s = sp.borrow_mut();
+            // What was only reserved, or only read, counts from now on.
+            if prot & W != 0 { more(&s, 0, s.private(a[0], end, false))?; }
+            s.protect(a[0], end, prot)?;
             0
         }
         11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])).filter(|e| *e <= mem::USER_TOP).ok_or(22)?; t.space().borrow_mut().remove(a[0], e); 0 }
@@ -921,7 +928,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (cur, want) = (s.brk, a[0]);
             if want >= s.brk0 && want < s.brk0 + (16 << 30) && want <= exec::STACK {
                 let (o, n) = (mem::up(cur), mem::up(want));
-                if n > o { if !s.is_free(o, n) || more(&s, n - o).is_err() { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
+                if n > o { if !s.is_free(o, n) || more(&s, n - o, n - o).is_err() { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
                 s.brk = want;
             }
             s.brk
@@ -1368,7 +1375,7 @@ fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
     *l = new;
     p.limits.set(all);
     // Kept and told, but nothing is held to these.
-    if !matches!(which, 1 | 4 | 6 | 7 | 9) { pretend(&cur().proc, 160); }
+    if !matches!(which, 1 | 2 | 4 | 6 | 7 | 9) { pretend(&cur().proc, 160); }
     Ok(())
 }
 /// For every arm that answers yes without doing what was asked.

@@ -217,7 +217,10 @@ impl Space {
         true
     }
     /// How much of these addresses is in use, whether there are pages yet or not.
-    pub fn within(&self, start: u64, end: u64) -> u64 { self.regions.iter().map(|r| r.end.min(end).saturating_sub(r.start.max(start))).sum() }
+    pub fn within(&self, start: u64, end: u64) -> u64 { self.sum(start, end, |_| true) }
+    /// The same for what is private and can be written, or with `false` for what could become that.
+    pub fn private(&self, start: u64, end: u64, written: bool) -> u64 { self.sum(start, end, |r| !matches!(r.back, Back::Shared { .. }) && (r.prot & W != 0) == written) }
+    fn sum(&self, start: u64, end: u64, which: impl Fn(&Region) -> bool) -> u64 { self.regions.iter().filter(|r| which(r)).map(|r| r.end.min(end).saturating_sub(r.start.max(start))).sum() }
     /// Highest gap of `len` bytes, leaving room for the stack at the very top.
     pub fn gap(&self, len: u64) -> Option<u64> {
         let mut top = 0x7FFF_E000_0000;

@@ -36,7 +36,7 @@ fn numbers() {
     println!("both at once: {}, before {old:?}", call!(302, 0, 7, [60u64, 150].as_ptr(), old.as_mut_ptr()));
     println!("a bad address for what was: {}, and now {:?}", call!(302, 0, 7, [61u64, 150].as_ptr(), NOWHERE), get(7));
     // One that nothing holds anybody to is kept all the same.
-    println!("another: {} {:?}, {} {:?}", set(2, 5 << 20, 6 << 20), get(2), set(4, 0, 0), get(4));
+    println!("another: {} {:?}, {} {:?}", set(5, 5 << 20, 6 << 20), get(5), set(4, 0, 0), get(4));
     // A child has them, what it starts has them, and what it sets is its own.
     let p = start(|| { println!("a child has {:?}", get(7)); set(7, 10, 20); let me = fs::read_link("/proc/self/exe").unwrap(); let me = CString::new(me.to_str().unwrap()).unwrap(); call!(59, me.as_ptr(), [me.as_ptr(), c"told".as_ptr(), std::ptr::null()].as_ptr(), [std::ptr::null::<u8>()].as_ptr()); });
     println!("it {}, and here {:?}", wait(p), get(7));
@@ -193,6 +193,29 @@ fn memory() {
     set(9, MB, 128 * MB);
     println!("less than in use: {}, a child {}", ok(map(0, 4096, 3, 0x22)), wait(start(|| unsafe { _exit(if map(0, 4096, 3, 0x22) == -12 { 3 } else { 4 }) })));
 }
+/// Memory that is private and can be written. What is only reserved is no use to anybody, and doesn't count.
+fn written() {
+    const MB: u64 = 1 << 20;
+    const OWN: u64 = 0x22;
+    let map = |at: u64, n: u64, prot: u64, flags: u64| call!(9, at, n, prot, flags, -1i64, 0);
+    let ok = |r: i64| if r > 0 { 1 } else { r };
+    set(2, 64 * MB, 128 * MB);
+    println!("reserved {}, only read {}, shared {}", ok(map(0, 200 * MB, 0, OWN)), ok(map(0, 200 * MB, 1, OWN)), ok(map(0, 200 * MB, 3, 0x21)));
+    let a = map(0, 200 * MB, 0, OWN) as u64;
+    println!("made writable: {}, too much {}, the same again {}", call!(10, a, 40 * MB, 3), call!(10, a + 40 * MB, 40 * MB, 3), call!(10, a, 40 * MB, 3));
+    println!("with some that is already: {}", call!(10, a + 20 * MB, 30 * MB, 3));
+    println!("given back: {}, then another {}", call!(10, a, 50 * MB, 1), call!(10, a + 60 * MB, 40 * MB, 3));
+    println!("new: {} {}, without reading {}", ok(map(0, 40 * MB, 3, OWN)), ok(map(0, 10 * MB, 3, OWN)), ok(map(0, 40 * MB, 2, OWN)));
+    println!("over old: {}", ok(map(a + 60 * MB, 40 * MB, 3, OWN | 16)));
+    let f = call!(2, c"/proc/self/exe".as_ptr(), 0, 0);
+    println!("a file's: private {}, only read {}", ok(call!(9, 0, 40 * MB, 3, 2, f, 0)), ok(call!(9, 0, 40 * MB, 1, 2, f, 0)));
+    let s = map(0, 40 * MB, 3, 0x21);
+    println!("larger: {} {}, what is shared {}", ok(call!(25, a + 60 * MB, 40 * MB, 80 * MB, 1)), ok(call!(25, a + 60 * MB, 40 * MB, 45 * MB, 1)), ok(call!(25, s, 40 * MB, 100 * MB, 1)));
+    let b = call!(12, 0);
+    println!("12: {} {}", call!(12, b as u64 + 60 * MB) == b, call!(12, b as u64 + MB) == b + MB as i64);
+    // It starts all the same, and what it asks for then is refused.
+    println!("something new: {}", wait(start(|| { set(2, 3 * MB, 3 * MB); let me = fs::read_link("/proc/self/exe").unwrap().to_str().unwrap().to_string(); become_it(&[me, "bare".into()]); })));
+}
 /// Only inside AXIOM. The sleeping ones share nothing.
 fn others() {
     let idle = || start(|| loop { call!(34); });
@@ -213,6 +236,14 @@ fn others() {
     for at in (0..len).step_by(4096) { unsafe { *(m as *mut u8).add(at) = 1; } }
     println!("much of it shared: a child {}", wait(start(|| ())));
     call!(11, m, len);
+    // Linux doesn't ask when new memory takes the place of something that was only reserved.
+    println!("over what is reserved: {}", { let p = start(|| {
+        set(2, 64 << 20, NONE);
+        let a = call!(9, 0, 200 << 20, 0, 0x22, -1i64, 0);
+        let new = |at: u64, n: u64| call!(9, a as u64 + (at << 20), n << 20, 3, 0x32, -1i64, 0);
+        let r = (new(0, 40) == a, new(40, 40), new(20, 40) > 0, new(100, 40));
+        println!("{r:?}");
+    }); wait(p) });
     println!("the most is one for each MB: {}", { let kb: u64 = fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(1).unwrap().parse().unwrap(); get(6)[1] == (kb / 1024).clamp(256, 4096) });
 }
 fn become_it(line: &[String]) -> i64 {
@@ -222,6 +253,8 @@ fn become_it(line: &[String]) -> i64 {
 }
 fn wait_for_end(p: i32) { call!(62, p, 9); wait(p); }
 fn main() {
+    // Started with very little: nothing here may ask for much.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "bare") { let r = call!(9, 0, 4 << 20, 3, 0x22, -1i64, 0); unsafe { _exit(if r == -12 { 6 } else { 8 }) } }
     let mut parts: Vec<String> = std::env::args().skip(1).collect();
     if parts == ["/tmp/script"] { parts = fs::read_to_string(&parts[0]).unwrap().split_whitespace().map(String::from).collect(); }
     if parts == ["unheard"] {
@@ -237,7 +270,7 @@ fn main() {
     if parts.len() > 3 && parts[0] == "with" { let n = parts[2].parse().unwrap(); set(parts[1].parse().unwrap(), n, n); println!("{}", become_it(&parts[3..])); return; }
     for a in parts {
         println!("== {a}");
-        let p = start(|| { match a.as_str() { "numbers" => numbers(), "files" => files(), "size" => size(), "memory" => memory(), "others" => others(), _ => panic!("no such part") } unsafe { _exit(0) } });
+        let p = start(|| { match a.as_str() { "numbers" => numbers(), "files" => files(), "size" => size(), "memory" => memory(), "written" => written(), "others" => others(), _ => panic!("no such part") } unsafe { _exit(0) } });
         println!("{}", wait(p));
     }
 }

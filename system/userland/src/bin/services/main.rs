@@ -138,7 +138,7 @@ fn check(file: &str) -> bool {
     if let Some(why) = userland::explain(&s.run[0]) { eprintln!("{} can't be started: {why}", s.run[0]); return false; }
     let now = clock();
     let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &[]) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
-    println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nAXIOM doesn't hold services to \"memory\" and \"files\" yet.");
+    println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nEach of its programs may use {} of memory and have {} files open.", if s.memory % (1 << 30) == 0 { format!("{} GB", s.memory >> 30) } else { format!("{} MB", s.memory >> 20) }, s.files);
     true
 }
 
@@ -530,7 +530,7 @@ impl Watcher {
         let args: Vec<u64> = args.iter().map(|a| a.as_ptr() as u64).chain([0]).collect();
         let env: Vec<u64> = env.iter().map(|a| a.as_ptr() as u64).chain(socket.map(|_| own.as_mut_ptr() as u64)).chain([0]).collect();
         let pid = call(57, []);
-        if pid == 0 { child([null.as_raw_fd(), says.as_raw_fd(), says.as_raw_fd(), socket.unwrap_or(-1), ready_w.as_ref().map_or(-1, |f| f.as_raw_fd())], tells.as_raw_fd(), &args, &env, &mut own); }
+        if pid == 0 { child([null.as_raw_fd(), says.as_raw_fd(), says.as_raw_fd(), socket.unwrap_or(-1), ready_w.as_ref().map_or(-1, |f| f.as_raw_fd())], tells.as_raw_fd(), &args, &env, &mut own, [(2, s.memory), (7, s.files)]); }
         if pid < 0 { return Err(failed(io::Error::from_raw_os_error(-pid as i32))); }
         drop((tells, says, ready_w));
         // This ends at once: with the start of the program, which closes the other end, or with the reason why there is none.
@@ -586,7 +586,7 @@ impl Watcher {
 fn taken() -> HashMap<String, u64> { [LOGS, KEPT].into_iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| Some((e.path().to_str()?.into(), e.metadata().ok()?.len()))).collect() }
 
 /// What a new program does before it is the service. It is a copy of the watcher, so nothing here may ask for memory or stop with a panic.
-fn child(files: [i32; 5], tells: i32, args: &[u64], env: &[u64], own: &mut [u8; 23]) -> ! {
+fn child(files: [i32; 5], tells: i32, args: &[u64], env: &[u64], own: &mut [u8; 23], limits: [(u64, u64); 2]) -> ! {
     let (none, plain) = (0u64, [0u64; 4]);
     // Everything at its default before a signal can come: Rust ignores 13, and the watcher holds 15 back.
     for n in 1..=64u64 { call(13, [n, plain.as_ptr() as u64, 0, 8]); }
@@ -601,7 +601,10 @@ fn child(files: [i32; 5], tells: i32, args: &[u64], env: &[u64], own: &mut [u8; 
     let mut n = pid;
     while n > 9 { n /= 10; digits += 1; }
     for b in own.iter_mut().skip(11).take(digits).rev() { *b = b'0' + (pid % 10) as u8; pid /= 10; }
-    let e = -call(59, [args.first().copied().unwrap_or(0), args.as_ptr() as u64, env.as_ptr() as u64]) as i32;
+    // Last, because the watcher's files above have higher numbers than a service may use. The upper limit too, or the service could take it back.
+    let mut e = 0;
+    for (which, most) in limits { let l = [most; 2]; if e == 0 { e = -call(160, [which, l.as_ptr() as u64]) as i32; } }
+    if e == 0 { e = -call(59, [args.first().copied().unwrap_or(0), args.as_ptr() as u64, env.as_ptr() as u64]) as i32; }
     call(1, [tells as u64, &raw const e as u64, 4]);
     loop { call(231, [127]); }
 }

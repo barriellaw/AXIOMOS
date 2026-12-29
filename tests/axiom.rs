@@ -84,12 +84,12 @@ fn who_may_use_a_terminal() { agrees("behind", axiom_host::JOBS, "keys behind gr
 
 /// What a program may have, and what it hears when it has all of that.
 #[test]
-fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "numbers files size memory", "in parts: 100, signal 0; again -27, signal 25\n"); }
+fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "numbers files size memory written", "in parts: 100, signal 0; again -27, signal 25\n"); }
 #[test]
 fn programs_and_threads_have_a_limit() {
     if !ready() { return; }
     let t = inside("limits-own", "/programs/facts others\n/programs/facts with 6 1 /axiom/shell -c 'busybox echo oops'\n/programs/facts with 7 3 /axiom/shell -c 'echo oops > /home/x'\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
-    has(&t, &["none: -11 true\nthree more: true, and no fourth: -11\none that ended still counts: -11, closed by 9, and then not: true\nwhat is too large doesn't start, and this goes on: ended with 12\nmuch of it shared: a child ended with 7\nthe most is one for each MB: true\nended with 0\n",
+    has(&t, &["none: -11 true\nthree more: true, and no fourth: -11\none that ended still counts: -11, closed by 9, and then not: true\nwhat is too large doesn't start, and this goes on: ended with 12\nmuch of it shared: a child ended with 7\n(true, -12, true, -12)\nover what is reserved: ended with 7\nthe most is one for each MB: true\nended with 0\n",
         "too many programs are running already. Close one of them, or restart AXIOM.", "too many files are open already"]);
     assert!(!t.contains("oops"), "{t}");
     // The kernel started it, but it never hears of those that ended. What is kept back isn't for them.
@@ -3531,6 +3531,21 @@ fn a_socket_changes_hands() {
     assert_eq!(who, ["b", "a", "a"], "{t}");
 }
 /// A pipe in the place of one of the watcher's own files: opening one waits for somebody at the other end, and there is nobody.
+/// What a service may have. The watcher itself has more.
+#[test]
+fn a_service_is_held_to_its_limits() {
+    if !ready() || !tools() { return; }
+    let own = |name: &str, does: &str, more: &str| (format!("/t/{name}.service"), format!("name = \"{name}\"\nsays = \"Test {name}\"\nrun = [\"/bin/busybox\", \"sh\", \"-c\", \"{does}\"]\nagain = \"never\"\n{more}").into_bytes());
+    let tells = "echo $(ulimit -d) $(ulimit -Hd) $(ulimit -n) $(ulimit -Hn), of all $(ulimit -v)";
+    let all = [
+        own("plain", tells, ""), own("small", &format!("{tells}; ulimit -n 21; ulimit -d unlimited; busybox sh -c 'x=$(busybox cat /t/much)'; echo it gave $?"), "memory = \"20 MB\"\nfiles = 20\n"),
+        own("large", tells, "memory = \"2 GB\"\nfiles = 4096\n"), own("many", "echo runs", "files = 4097\n"), ("/t/much".into(), vec![b'x'; 60_000_000]),
+    ];
+    let t = with_services("service-limits", "/axiom/services watch /t/plain.service /t/small.service /t/large.service /t/many.service &\nbusybox sleep 3\nservices log plain\nservices log small\nservices log large\nservices\nservices check /t/small.service\nservices check /t/large.service\n", &all, None);
+    has(&t, &[" 524288 524288 1024 1024, of all unlimited\n", " 20480 20480 20 20, of all unlimited\n", " it gave 1\n", "out of memory", " 2097152 2097152 4096 4096, of all unlimited\n",
+        "many.service line 5: \"files\" can't be more than 4096 yet.\n", "\nEach of its programs may use 20 MB of memory and have 20 files open.\n", "\nEach of its programs may use 2 GB of memory and have 4096 files open.\n"]);
+    assert_eq!(t.matches("error setting limit").count(), 2, "{t}");
+}
 #[test]
 fn a_pipe_doesnt_stop_the_watcher() {
     if !ready() || !tools() { return; }

@@ -297,7 +297,7 @@ fn every_line_right() {
         (Admin, &[r#"on = "no""#], |s| s.on = false),
         (Admin, &[r#"on = "yes""#], |_| {}),
         (Admin, &[r#"memory = "1 MB""#, "files = 16"], |s| { s.memory = 1 << 20; s.files = 16; }),
-        (Admin, &[r#"memory = "1024 GB""#, "files = 65536"], |s| { s.memory = 1 << 40; s.files = 65536; }),
+        (Admin, &[r#"memory = "1024 GB""#, "files = 4096"], |s| { s.memory = 1 << 40; s.files = 4096; }),
     ];
     for (whose, lines, change) in right {
         let mut want = plain(*whose);
@@ -371,6 +371,8 @@ fn mistakes_are_explained() {
         (Admin, "after = [\"a\" \"b\"]", "backup.service line 4: this isn't a line like name = \"value\"."),
         (Admin, "after = [\"a\",]", "backup.service line 4: this isn't a line like name = \"value\"."),
         (Admin, "after = [\"a\"", "backup.service line 4: this isn't a line like name = \"value\"."),
+        (Admin, "files = 4097", "backup.service line 4: \"files\" can't be more than 4096 yet."),
+        (Admin, "files = 65536", "backup.service line 4: \"files\" can't be more than 4096 yet."),
         (Admin, "files = -1", "backup.service line 4: this isn't a line like name = \"value\"."),
         (Admin, "run = \"/b\"", "backup.service line 4: \"run\" is there twice."),
         (Admin, "every = \"0m\"", "backup.service line 4: \"every\" can't be \"0m\". It takes a time from \"1m\" to \"366d\", like \"6h\"."),
@@ -464,7 +466,7 @@ files = 256
             match d.below(4) { 0 => b[i] = d.next() as u8, 1 => { b.remove(i); } 2 => { b.splice(i..i, pieces[d.below(pieces.len())].bytes()); } _ => { let to = (i + d.below(30)).min(b.len()); b.drain(i..to); } }
         }
         match read(&file(Whose::Admin, "backup.service", &b)) {
-            Ok(s) => { read_well += 1; assert!(s.name == "backup" && s.run[0].starts_with('/') && (16..=65536).contains(&s.files)); }
+            Ok(s) => { read_well += 1; assert!(s.name == "backup" && s.run[0].starts_with('/') && (16..=4096).contains(&s.files)); }
             Err(e) => assert!(e.starts_with("backup.service") && e.chars().count() < 250 && !e.chars().any(|c| c.is_control() || c == '\u{202e}'), "{e:?}"),
         }
     }

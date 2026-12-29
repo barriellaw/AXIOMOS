@@ -117,6 +117,7 @@ pub fn read(f: &File) -> Result<Service, String> {
             ("every", Value::Text(v)) => every(&v).map(|w| s.when = w),
             ("at", Value::Text(v)) => time(&v).map(|w| s.when = w),
             ("memory", Value::Text(v)) => size(&v).map(|m| s.memory = m),
+            ("files", Value::Number(4097..=65536)) => return wrong("\"files\" can't be more than 4096 yet.".into()),
             ("files", Value::Number(v)) => (16..=65536).contains(&v).then(|| s.files = v),
             _ => None,
         };

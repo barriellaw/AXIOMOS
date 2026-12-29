@@ -16,7 +16,7 @@ DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kern
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
-The kernel adds fifteen calls of its own (`0xA000` to `0xA00D`, and `0xA00F`) so that translators can put
+The kernel adds sixteen calls of its own (`0xA000` to `0xA00F`) so that translators can put
 windows on the desktop, share the clipboard and let a person choose a file.
 
 ## From power-on to desktop
@@ -313,6 +313,15 @@ writes the processor's registers whole. `clock.rs` measures the processor's coun
 and, where the processor makes no promise, compares it again every second (`clock::check`, from the main loop). `now_ns`
 never goes back: `arch::set_rate` takes a new rate and starting point together.
 
+## Local time and settings
+
+The kernel's time is UTC. `settings.rs` reads `/etc/axiom/settings` at the start, when a program calls `SETTINGS`, and when the minute changes and the file isn't the same any more; `settings/text.rs`, which imports nothing, says what
+the text means. The chosen zone's file stays in memory, its offset now is worked out each minute by `system/zone.rs` and kept in an atomic for the timer. `/etc/localtime` (a link) and `/etc/timezone` follow the choice. Without a line `zone` the
+link itself decides, and it leads to the zone that QEMU was told (`opt/axiom/zone`, only for a window) or to UTC.
+
+Linux programs read `/etc/localtime` themselves. `winrun/time.rs`, `dosrun` and the watcher over services get its bytes from `userland::place` and calculate with the same `system/zone.rs`. The page Windows programs read has the offset at `0x20`; it is
+written by the timer and whenever a program gets its turn.
+
 ## Services
 
 `/axiom/services watch` (`system/userland/src/bin/services/`) starts what the files in `/axiom/services.d`, `/etc/axiom/services` and a person's `/home/.config/axiom/services` name.
@@ -359,6 +368,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA00B` | `CLIP_SET` | Puts a text on the clipboard, for all programs |
 | `0xA00C` | `CLIP_GET` | The text on the clipboard, and how often it has changed |
 | `0xA00D` | `PICK_FILE` | Waits until the person has chosen a file to open, or a place to save |
+| `0xA00E` | `SETTINGS` | Reads `/etc/axiom/settings` again and applies it |
 | `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
 
 ## The Windows translator

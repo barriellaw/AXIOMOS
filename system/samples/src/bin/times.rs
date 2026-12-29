@@ -113,6 +113,22 @@ extern "system" fn start() -> ! {
         let mut odd = [0, 0, 12, 32, 12, 125, 0, 0, -1];
         mktime(&mut odd);
         say!("twice {} {} odd {}", twice(-1), twice(0), Fields(odd));
+        // Noon in January and in July, by standard and by summer time.
+        let noon = |month: i32, summer: i32| mktime(&mut [0, 0, 12, 15, month, 126, 0, 0, summer]);
+        say!("by the other clock {} {} {} {}", noon(0, 0) - noon(0, -1), noon(0, 1) - noon(0, -1), noon(6, 0) - noon(6, -1), noon(6, 1) - noon(6, -1));
+        let mut empty = 7u64;
+        say!("empty {} {}", FileTimeToLocalFileTime(&0, &mut empty), empty as i64 / 10_000_000);
+        // Every sixth hour of the year in the zone as Windows describes it, and by its own rules.
+        let mut wrong = 0;
+        for n in 0..1460 {
+            let f = ((1_767_225_600 + n * 21_600 + BEFORE) * 10_000_000) as u64;
+            let (mut s, mut a, mut b) = ([0u16; 8], [0u16; 8], [0u16; 8]);
+            FileTimeToSystemTime(&f, &mut s);
+            SystemTimeToTzSpecificLocalTime(core::ptr::null(), &s, &mut a);
+            SystemTimeToTzSpecificLocalTime(&z, &s, &mut b);
+            wrong += (a != b) as i32;
+        }
+        say!("year {wrong}");
         let mut f = 7u64;
         say!("no day {} {}", SystemTimeToFileTime(&[2026, 2, 0, 30, 0, 0, 0, 0], &mut f), f);
         // A zone that a program made up, and one that makes no sense.

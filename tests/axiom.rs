@@ -1512,6 +1512,36 @@ fn attack() {
     assert_eq!((call!(133, c"/etc/localtime".as_ptr(), 0o10644, 0), applies(), fs::read_link(local).is_err()), (0, 0, true));
     fs::remove_file(local).unwrap();
     fs::remove_file(file).unwrap();
+    // Whatever stands there, the kernel's clock goes by what programs find. A link may lead there by another one, or to a file of somebody's own.
+    assert_eq!((call!(9, 0x7FFE_0000u64, 4096, 3, 0x32, -1i64, 0), call!(0xA00A)), (0x7FFE_0000, 0));
+    let ahead = || { let a = applies(); std::thread::sleep(Duration::from_millis(30)); (a, unsafe { (0x7FFE_0020 as *const i64).read_volatile() } / -10_000_000) };
+    let other = Path::new("/etc/other");
+    let link = |to: &str| { let _ = fs::remove_file(local); std::os::unix::fs::symlink(to, local).unwrap(); };
+    std::os::unix::fs::symlink(zones.join("Asia/Tokyo"), other).unwrap();
+    for settings in ["", "zone Nowhere/Here"] {
+        fs::write(file, settings).unwrap();
+        link("/usr/share/zoneinfo/Asia/Tokyo");
+        assert_eq!(ahead(), (0, 32400));
+        link("/tmp/zone");
+        assert_eq!(ahead(), (0, 19800), "a file of somebody's own");
+        link("/etc/other");
+        assert_eq!(ahead(), (0, 32400), "a link to a link");
+        for nowhere in ["/tmp/nowhere", "/etc/localtime", "/etc/passwd", "/tmp"] { link("/usr/share/zoneinfo/Asia/Tokyo"); assert_eq!(ahead().1, 32400); link(nowhere); assert_eq!(ahead(), (0, 0), "{nowhere}"); }
+        link("/usr/share/zoneinfo/Asia/Tokyo");
+        assert_eq!(ahead().1, 32400);
+        fs::remove_file(local).unwrap();
+        assert_eq!(ahead(), (0, 0), "nothing there");
+        fs::write(local, &real).unwrap();
+        assert_eq!(ahead(), (0, 19800), "the file itself");
+        fs::remove_file(local).unwrap();
+    }
+    fs::remove_file(other).unwrap();
+    // A mistake is told once, however often somebody asks.
+    fs::create_dir(local).unwrap();
+    assert_eq!(choose("zone Asia/Kolkata"), 0);
+    for _ in 0..200 { assert_eq!(applies(), 0); }
+    fs::remove_dir(local).unwrap();
+    fs::remove_file(file).unwrap();
     fs::write(local, &huge).unwrap();
     assert_eq!((applies(), fs::metadata(local).unwrap().len()), (0, huge.len() as u64));
     assert_eq!((choose("zone Asia/Kolkata"), zone()), (0, is("Asia/Kolkata")));
@@ -1998,6 +2028,7 @@ fn a_hostile_program_cannot_reach_the_kernel() {
         &files[..files.len() - as_needed() as usize]);
     for f in [wide, lost, zeros, large] { let _ = fs::remove_file(f); }
     has(&t, &["zeros gave 0", "wide gave 126", "lost gave 126", "every attack was refused", "attack needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.", "memory held", "Hello from a Linux program"]);
+    assert!((1..5).contains(&t.matches("/etc/localtime is no file").count()), "a program can fill the log\n{t}");
 }
 /// A program that takes all memory is closed, and told so. It didn't touch what isn't its own.
 #[test]
@@ -3771,9 +3802,10 @@ fn the_clock_shows_local_time() {
     for (i, zone) in ["", "../UTC", "Nowhere/Here"].iter().enumerate() { shows(&mut desk(&format!("clock-none-{i}"), zone, "2026-12-28T17:05:05", &[]), "The clock", &["17:05 UTC"], &draw::UI); }
     shows(&mut desk("clock-half", "America/New_York", "2026-12-28T17:05:05", &[("/etc/axiom/settings", b"clock 12\n")]), "The clock", &["12:05 PM"], &draw::UI);
     // The settings file counts more than what the window was told. Then clocks go forward.
-    let mut d = desk("clock-spring", "Asia/Tokyo", "2026-03-29T00:59:30", &[("/etc/axiom/settings", b"zone Europe/Lisbon\n")]);
-    shows(&mut d, "The clock", &["00:59"], &draw::UI);
+    let mut d = desk("clock-spring", "Asia/Tokyo", nearly().0, &[("/etc/axiom/settings", b"zone Europe/Lisbon\n")]);
+    shows(&mut d, "The clock", &["00:5"], &draw::UI);
     assert!(shown(&d.r.picture(), "UTC", &draw::UI).is_none());
+    if limit() > Duration::from_secs(120) { d.r.end += Duration::from_secs(330); }
     while shown(&d.r.picture(), "02:00", &draw::UI).is_none() { d.r.wait("the clock to go forward"); }
 }
 #[test]
@@ -3798,6 +3830,8 @@ fn windows_programs_see_local_time() {
         ("Asia/Kolkata", "0 -330 0 0 IST IST [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "-19800 0 0", ["0 +0530 IST", "0 +0530 IST"]),
         // Clocks change at 24:00 there, which Windows can only say as a day of one year.
         ("America/Santiago", "2 240 0 -60 -04 -03 [2026, 4, 0, 5, 0, 0, 0, 0] [2026, 9, 0, 6, 0, 0, 0, 0]", "14400 1 -3600", ["1 -0300 -03", "0 -0400 -04"]),
+        // Only one of the two changes is at 24:00: both are days of this year then.
+        ("Africa/Cairo", "1 -120 0 -60 EET EEST [2026, 10, 5, 30, 0, 0, 0, 0] [2026, 4, 5, 24, 0, 0, 0, 0]", "-7200 1 -3600", ["0 +0200 EET", "1 +0300 EEST"]),
         ("Atlantic/Cape_Verde", "0 60 0 0 -01 -01 [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "3600 0 0", ["0 -0100 -01", "0 -0100 -01"]),
         ("UTC", "0 0 0 0 UTC UTC [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "0 0 0", ["0 +0000 UTC", "0 +0000 UTC"]),
     ];
@@ -3819,8 +3853,10 @@ fn windows_programs_see_local_time() {
             want += &format!("{name} local {} {end}\n{name} utc {} 0\n{name} back 0 true\n{name} file 1 0\n{name} there 2 true true\n", date(&zone.replace("Test", "Europe"), at), date("UTC", at));
         }
         // 01:30 on 2026-10-25, and noon on the 32nd of January 2026.
-        let twice = match zone { "Europe/Lisbon" | "Europe/Dublin" | "Test/Dublin" => "1792888200 1792891800", "Asia/Kolkata" => "1792872000 1792872000", "America/Santiago" => "1792902600 1792902600", "UTC" => "1792891800 1792891800", _ => "1792895400 1792895400" };
-        want += &format!("twice {twice} odd 2026-02-01 12:00:00 0 032\nno day 0 7\nmade up 1 8\nnonsense 0 8\n");
+        let twice = match zone { "Europe/Lisbon" | "Europe/Dublin" | "Test/Dublin" => "1792888200 1792891800", "Asia/Kolkata" => "1792872000 1792872000", "America/Santiago" => "1792902600 1792906200", "Africa/Cairo" => "1792881000 1792884600", "UTC" => "1792891800 1792891800", _ => "1792895400 1792895400" };
+        let other = match zone { "Asia/Kolkata" | "Atlantic/Cape_Verde" | "UTC" => "0 0 0 0", "America/Santiago" => "3600 0 0 -3600", _ => "0 -3600 3600 0" };
+        let ahead = match zone { "Asia/Kolkata" => 19800, "America/Santiago" => -10800, "Atlantic/Cape_Verde" => -3600, "Africa/Cairo" => 7200, _ => 0 };
+        want += &format!("twice {twice} odd 2026-02-01 12:00:00 0 032\nby the other clock {other}\nempty 1 {ahead}\nyear 0\nno day 0 7\nmade up 1 8\nnonsense 0 8\n");
         assert_eq!(said, want, "{zone}\n{t}");
     }
 }
@@ -3840,26 +3876,33 @@ fn windows_and_dos_programs_follow_the_clock() {
 fn a_chosen_zone_stays() {
     if !ready() || !tools() { return; }
     let data = save_disk("zone", 1024);
-    const LOOK: &str = "busybox date '+now %H:%M %z'\nbusybox readlink /etc/localtime\ncat /etc/timezone\n";
+    const LOOK: &str = "busybox date '+now %H %z'\nbusybox readlink /etc/localtime\ncat /etc/timezone\n";
     let start = |n: usize, zone: &str, script: &str| {
-        let p = place(zone, "2026-12-28T12:00:48");
+        let p = place(zone, "2026-12-28T12:00:20");
         attempt_with(axiom_host::Net::Closed, &format!("zone-{n}"), &format!("{LOOK}{script}"), &[], Some(&data), limit(), &p.each_ref().map(|s| s.as_str())).0
     };
     let is = |t: &str, clock: &str, zone: &str| has(t, &[&format!("now {clock}\n/usr/share/zoneinfo/{zone}\n{zone}\n")]);
+    // How often a save names the two files that follow a choice.
+    let saved = || { let b = fs::read(&data).unwrap(); [&b"localtime"[..], b"timezone"].map(|n| b.windows(n.len()).filter(|w| *w == n).count()) };
     // A name that is none isn't given to programs either.
-    is(&start(0, "Nowhere/Here", ""), "12:00 +0000", "UTC");
+    is(&start(0, "Nowhere/Here", ""), "12 +0000", "UTC");
+    assert_eq!(saved(), [0, 0], "nobody chose that");
     // This computer has moved, and nothing was chosen, so nothing about it may have been saved. The file is changed as Notes would, and nobody tells the kernel.
-    let t = start(1, "America/New_York", &format!("echo 'zone Asia/Kolkata' > /etc/axiom/settings\nbusybox sleep 13\n{LOOK}echo 'zone Nowhere/Secret' > /etc/axiom/settings\necho 'zone Asia/Kolkata' >> /etc/axiom/settings\n"));
-    is(&t, "07:00 -0500", "America/New_York");
-    is(&t, "17:31 +0530", "Asia/Kolkata");
-    is(&start(2, "America/New_York", ""), "17:30 +0530", "Asia/Kolkata");
+    let t = start(1, "America/New_York", &format!("echo 'zone Asia/Kolkata' > /etc/axiom/settings\nbusybox sh -c 'until [ $(busybox date +%z) = +0530 ]; do busybox sleep 1; done'\n{LOOK}echo 'zone Nowhere/Secret' > /etc/axiom/settings\necho 'zone Asia/Kolkata' >> /etc/axiom/settings\n"));
+    is(&t, "07 -0500", "America/New_York");
+    is(&t, "17 +0530", "Asia/Kolkata");
+    let once = saved();
+    assert!(once.iter().all(|n| *n > 0), "{once:?}");
+    is(&start(2, "America/New_York", ""), "17 +0530", "Asia/Kolkata");
+    is(&start(6, "UTC", ""), "17 +0530", "Asia/Kolkata");
+    assert_eq!(saved(), once, "a start in which nothing changed was saved");
     // The way of other Linux systems, without the file, and the same with a value that isn't valid.
     let t = start(3, "America/New_York", "rm /etc/axiom/settings\nbusybox ln -sf ../usr/share/zoneinfo/Atlantic/Cape_Verde /etc/localtime\n");
-    is(&t, "17:30 +0530", "Asia/Kolkata");
+    is(&t, "17 +0530", "Asia/Kolkata");
     let t = start(4, "America/New_York", "echo 'zone Nowhere/Secret' > /etc/axiom/settings\n");
-    has(&t, &["now 11:00 -0100\n../usr/share/zoneinfo/Atlantic/Cape_Verde\nAtlantic/Cape_Verde\n"]);
+    has(&t, &["now 11 -0100\n../usr/share/zoneinfo/Atlantic/Cape_Verde\nAtlantic/Cape_Verde\n"]);
     let t = start(5, "America/New_York", "");
-    has(&t, &["now 11:00 -0100\n", "[axiom] settings: the zone isn't valid"]);
+    has(&t, &["now 11 -0100\n", "[axiom] settings: the zone isn't valid"]);
     assert!(!t.contains("Secret"), "what a person wrote is in the log");
     let _ = fs::remove_file(data);
 }

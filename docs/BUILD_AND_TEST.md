@@ -257,12 +257,16 @@ Compiles `unpack`'s decoders and archive readers directly. What this computer's 
 error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
 `cargo test --test squeeze ten_million -- --ignored`.
 
+### `tests/settings.rs`
+
+Compiles `settings/text.rs` directly: the settings file with everything odd in it, names of zones good and harmful, and what the clock says with 24 and 12 hours.
+
 ### `tests/services.rs`
 
 Compiles `system/zone.rs`, the service file reader and `watch.rs`, which decides what the watcher does, directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
 message word for word; 100,000 spoiled files; 20,000 random orders; when a job is due, against a walk that tries every minute over two years in eight
 zones. The watcher's rules run against a made-up clock: weeks of jobs, missed, failing, changed, with a clock that jumps; tries, `ready`, `after`, stopping, requests, what is remembered, logs, and 100,000 random orders of
-events without ever two copies of one service. What `services add` writes for 20,000 random commands is read back word for word. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
+events without ever two copies of one service. What `services add` writes for 20,000 random commands is read back word for word. Every time zone of this computer is compared with what `zdump` says from 1970 to 2060, and its yearly rule with that. Needs `tzdata` and `zdump` (in Debian's `libc-bin`).
 
 ### `tests/xserver.rs`
 
@@ -384,6 +388,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_command_becomes_a_job` | What `services add` writes, says and refuses |
 | `a_job_runs_after_a_night_off` | Gate 1: put in from Terminal in the evening, off at its time, on in the morning and at noon. It ran once, and its log says when |
 | `a_job_runs_while_axiom_is_on` | At half past three it runs, and not before. Without KVM this takes five minutes more |
+| `a_job_runs_by_the_clocks_here` | The zone changes from Athens to Kolkata while AXIOM is on: planned anew, run once when clocks there show its time, and its log in UTC |
+| `the_clock_shows_local_time`, `linux_programs_see_local_time` | Lisbon at the moment clocks go forward: the taskbar's pixels, `date`, and `/etc/timezone` |
+| `a_chosen_zone_stays` | By the file and by a link: the clock follows, it is still there at the next start, and a third start saves nothing |
+| `windows_programs_see_local_time`, `windows_and_dos_programs_follow_the_clock` | `times.exe` (`system/samples`) in seven zones, compared with this computer's `date`; and with `hours.com` (`system/dos`) while clocks go forward |
 | `a_job_that_takes_axiom_along_runs_once` | The power goes as soon as the job has begun: at the next start it doesn't run again |
 | `without_services_nothing_is_written` | The watcher without a service leaves nothing in `/var` |
 | `the_watcher_comes_back` | Killed from Terminal, it is there again with one copy of each service, and what a person started goes on. One with `at = "start"` ran once |

@@ -65,6 +65,10 @@ fn last_line(rest: &[u8]) -> Option<&[u8]> {
     // The kernel may ask, and has no time for a line of megabytes.
     Some(&line[..line.iter().take(LONGEST + 1).position(|b| *b == b'\n')?])
 }
+/// What a zone's clocks follow from now on: the rule in the last line, or the whole file if it has none. The same after the file was brought up to date.
+pub fn lasting(zone_file: &[u8]) -> &[u8] {
+    match newest(zone_file) { Some((8, (.., rest))) => last_line(rest).filter(|l| !l.is_empty()).unwrap_or(zone_file), _ => zone_file }
+}
 fn read(b: &[u8], t: i64) -> Option<i64> {
     let (wide, (moments, which, kinds, rest)) = newest(b)?;
     let (mut low, mut high) = (0, which.len());

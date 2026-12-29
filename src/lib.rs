@@ -65,6 +65,7 @@ fn gather(extra: &[(&str, &Path)]) -> io::Result<image::Files> {
     }
     image::add_zones(&mut files)?;
     image::add_libraries(&mut files);
+    image::tells_nothing(&files)?;
     Ok(files)
 }
 

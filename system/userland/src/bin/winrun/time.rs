@@ -52,10 +52,10 @@ fn stamp(t: &[u16; 8]) -> Option<u64> {
     Some(((days * DAY + n[4] * 3600 + n[5] * 60 + n[6] + BEFORE) * 10_000_000 + n[7] * 10_000) as u64)
 }
 /// How Windows writes down a change of every year: the day of the week and which of them in the month, with year 0. It has no way to say an hour before 0 or
-/// after 23, which some places have. There it is the day of this year.
-fn change(c: [i64; 4], year: i64) -> [u16; 8] {
+/// after 23, which some places have. There it is the day of `year`, for both changes: one with a year and one without don't go together.
+fn change(c: [i64; 4], year: Option<i64>) -> [u16; 8] {
     let [month, week, day, time] = c;
-    if !(0..DAY).contains(&time) { return date(((zone::moment_of(c, year) + BEFORE) * 10_000_000) as u64); }
+    if let Some(year) = year { return date(((zone::moment_of(c, year) + BEFORE) * 10_000_000) as u64); }
     [0, month as u16, day as u16, week as u16, (time / 3600) as u16, (time / 60 % 60) as u16, (time % 60) as u16, 0]
 }
 /// What `GetTimeZoneInformation` writes, 172 bytes, and what it answers.
@@ -72,7 +72,7 @@ fn information() -> ([u8; 172], u32) {
         for i in [4, 88] { at(i, &text(&called(false).0)); }
         return (b, 0);
     };
-    let year = zone::date((t + o).div_euclid(DAY)).0;
+    let year = w.begins.iter().any(|c| !(0..DAY).contains(&c[3])).then(|| zone::date((t + o).div_euclid(DAY)).0);
     at(0, &minutes(-w.small.0));
     for (i, name, c) in [(4, &w.small.1, w.begins[0]), (88, &w.large.1, w.begins[1])] {
         at(i, &text(name));
@@ -104,7 +104,8 @@ unsafe fn done(o: usize, t: Option<u64>) -> i32 { match t { Some(t) => { unsafe 
 
 api! {
     GetLocalTime(p: usize) { let t = now(); wr(p, date(later(t, ahead(unix(t))).unwrap_or(t))) }
-    FileTimeToLocalFileTime(a: *const u64, b: usize) -> i32 { done(b, later(a.read_unaligned(), ahead(unix(now())))) }
+    // Windows only adds, and never says no: programs do ask about a file without a time.
+    FileTimeToLocalFileTime(a: *const u64, b: usize) -> i32 { wr(b, a.read_unaligned().wrapping_add_signed(ahead(unix(now())) * 10_000_000)); 1 }
     SystemTimeToFileTime(p: usize, o: usize) -> i32 { done(o, stamp(&rd(p))) }
     SystemTimeToTzSpecificLocalTime(z: usize, a: usize, b: usize) -> i32 {
         let there = stamp(&rd(a)).and_then(|t| later(t, if z == 0 { ahead(unix(t)) } else { ahead_in(z, unix(t))? }));
@@ -125,8 +126,8 @@ api! {
         let (z, f) = (here(), p.read_unaligned());
         let want = seconds(&f);
         let mut t = zone::moment(&z, want);
-        // An hour that comes twice: who says that it isn't summer means the second.
-        if f[8] == 0 { t = (1..=6).map(|n| want - zone::offset(&z, t + n * 1800) as i64).find(|u| *u > t && *u + zone::offset(&z, *u) as i64 == want).unwrap_or(t); }
+        // Who says that it is standard or summer time means those clocks, also on a day when others hold.
+        if f[8] >= 0 && let Some(w) = turns(&z) && [w.small.0, w.large.0].contains(&(zone::offset(&z, t) as i64)) { t = want - if f[8] == 0 { w.small.0 } else { w.large.0 }; }
         p.write_unaligned(local(t));
         t
     }

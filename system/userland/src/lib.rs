@@ -13,7 +13,11 @@ const PLACE: &str = "/etc/localtime";
 pub fn place() -> std::io::Result<Vec<u8>> {
     use std::{io::Read, os::unix::fs::OpenOptionsExt};
     // Without waiting: somebody may have put a pipe there.
-    let f = match std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(PLACE) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), f => f? };
+    let f = match std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(PLACE) {
+        // Nothing there, or a link that leads nowhere: UTC, as for other programs.
+        Err(e) if matches!(e.raw_os_error(), Some(2 | 20 | 40)) => return Ok(vec![]),
+        f => f?,
+    };
     const MOST: u64 = 64 << 10;
     if !f.metadata()?.is_file() || f.metadata()?.len() > MOST { return Ok(vec![]); }
     let mut b = vec![];

@@ -151,11 +151,12 @@ mkdir "$work/build"
 size=$(stat -c %s "$work/build/$iso")
 [ "$size" -lt $((100 << 20)) ] || stop "the disc is $((size >> 20)) MB, and GitHub refuses files over 100 MB."
 for p in "$HOME" "$root"; do if [ ${#p} -gt 1 ] && grep -qaF "$p" "$work/build/$iso"; then stop "the disc has the folder name $p in it, which would be published."; fi; done
+# The disc has a list of its files. AXIOM itself replaces the other two that could tell, so only the disc can say; the workshop refuses all three.
+if grep -qaF /usr/share/zoneinfo/localtime "$work/build/$iso"; then stop "the disc has the time zone of this computer, which would be published."; fi
 
 say "Starting AXIOM from the disc"
 cat > "$work/check.sh" <<'END'
 cat /axiom/build.txt
-cat /etc/timezone
 /programs/hello-linux
 /programs/hello-windows.exe
 echo Ada | /programs/hello-dos.com
@@ -165,8 +166,6 @@ timeout 600 "$axiom" --cd "$work/build/$iso" --script "$work/check.sh" > "$work/
 for w in "- Commit: $commit" "Hello from a Linux program!" "Hello from a Windows program!" "Nice to meet you, Ada." ${busybox:+"BusyBox runs too"} "script finished with 0"; do
     grep -qF -- "$w" "$work/said" || { cat "$work/said" >&2; stop "AXIOM started from the disc but didn't print: $w"; }
 done
-# Everyone who starts the disc would see where it was made.
-tr -d '\r' < "$work/said" | grep -xF UTC > /dev/null || { cat "$work/said" >&2; stop "the disc names a time zone other than UTC."; }
 
 # ---- Saving it ----
 sum=$(sha256sum "$work/build/$iso" | cut -d' ' -f1)

@@ -52,7 +52,12 @@ impl Run {
     /// What its file says now.
     fn file(&self) -> &Service { self.new.as_ref().unwrap_or(&self.s) }
     /// What is remembered of when it runs: `off` says that no time counts.
-    fn seen(&self) -> String { if self.gone { "-".into() } else if self.file().timed() && !self.on() { "off".into() } else { word(self.file().when) } }
+    /// A time of the day goes with the clocks it was meant by, `mark`: where others hold, it was never missed.
+    fn seen(&self, mark: &str) -> String {
+        if self.gone { return "-".into(); }
+        if self.file().timed() && !self.on() { return "off".into(); }
+        word(self.file().when) + if matches!(self.file().when, When::Day(_) | When::Week(..)) { mark } else { "" }
+    }
     fn is_due(&self, now: Now) -> bool { matches!(self.phase, Phase::Idle | Phase::Pause(_)) && self.due.is_some_and(|t| t <= now.clock) }
     fn on(&self) -> bool { let s = self.file(); self.choice.filter(|_| s.stays_on.is_none()).unwrap_or(s.on) }
     fn state(&self) -> State {
@@ -92,6 +97,11 @@ impl Watch {
         for ((_, name), l) in &mut self.strangers { if l.when != "-" && !self.refused.iter().any(|r| r.name == *name) { l.when = "-".into(); d = vec![Do::Remember]; } }
         d
     }
+    /// Tells the rules that clocks here follow from others, in what is remembered.
+    fn mark(&self) -> String {
+        if self.zone.is_empty() { return String::new(); }
+        format!("-{:08x}", super::zone::lasting(&self.zone).iter().fold(0x811C_9DC5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193)))
+    }
     /// Clocks here follow other rules from now on. A time that has passed by the new ones wasn't missed, and none comes twice.
     pub fn moved(&mut self, zone: Vec<u8>, now: Now) -> Vec<Do> {
         let mut d = vec![];
@@ -107,7 +117,7 @@ impl Watch {
     }
     /// The folders were read. What runs is left alone, unless its file is gone.
     pub fn read_again(&mut self, all: Vec<Service>, refused: Vec<Refused>, now: Now) -> Vec<Do> {
-        let (mut d, mut turned) = (vec![], false);
+        let (mut d, mut turned, mark) = (vec![], false, self.mark());
         // A person's isn't the administrator's of the same name: neither its `off` nor its last start goes with the name.
         let key = |s: &Service| (s.whose == Whose::Person, s.name.clone());
         let known: BTreeMap<(bool, String), usize> = self.all.iter().enumerate().map(|(i, r)| (key(&r.s), i)).collect();
@@ -121,20 +131,20 @@ impl Watch {
                 fresh.push(self.all.len());
                 let mut r = Run { s, new: None, here: true, gone: false, stuck: None, choice: old.choice, past, result: old.result, since: now.clock, phase: Phase::Idle, tries: 0, given_up: lost, open: false, notes: vec![], due: None, late: false, lost };
                 // Another time than the one that was last seen, or it was off then: that one wasn't missed.
-                if r.s.timed() && old.when != r.seen() { r.past.since = now.clock; }
+                if r.s.timed() && old.when != r.seen(&mark) { r.past.since = now.clock; }
                 self.all.push(r);
                 continue;
             };
             let r = &mut self.all[i];
             let back = !std::mem::replace(&mut r.here, true);
             if back { fresh.push(i); }
-            let (was, old) = (r.file().timed(), r.seen());
+            let (was, old) = (r.file().timed(), r.seen(&mark));
             r.gone = false;
             // From now on it runs all the time, and nothing else would ever start it.
             if was && !s.timed() && r.phase == Phase::Idle { fresh.push(i); }
             let waits = !was && s.timed() && matches!(r.phase, Phase::Held | Phase::Pause(_));
             r.new = (s != r.s).then_some(s);
-            if r.file().timed() && r.seen() != old { r.past.since = now.clock; turned = true; }
+            if r.file().timed() && r.seen(&mark) != old { r.past.since = now.clock; turned = true; }
             if waits { self.idle(i, now, &mut d); }
             if self.all[i].phase == Phase::Idle { self.take_new(i, &mut d); }
         }
@@ -337,9 +347,10 @@ impl Watch {
     pub fn refused(&self) -> Vec<String> { self.refused.iter().map(|r| r.why.clone()).chain(self.circles.iter().cloned()).collect() }
     /// A line for each: `name on|off|- since last-start last-end result when`. A person's are apart: what is said there about AXIOM's own doesn't count.
     pub fn state(&self, person: bool) -> String {
+        let mark = self.mark();
         let time = |t: Option<i64>| t.map_or("-".to_string(), |t| t.to_string());
         let one = |name: &str, choice: Option<bool>, p: &Past, result: &str, when: &str| format!("{name} {} {} {} {} {result} {when}\n", match choice { None => "-", Some(true) => "on", Some(false) => "off" }, p.since, time(p.start), time(p.end));
-        let mut all: Vec<String> = self.all.iter().filter(|r| (r.s.whose == Whose::Person) == person).map(|r| one(&r.s.name, r.choice, &r.past, &r.result, &r.seen()))
+        let mut all: Vec<String> = self.all.iter().filter(|r| (r.s.whose == Whose::Person) == person).map(|r| one(&r.s.name, r.choice, &r.past, &r.result, &r.seen(&mark)))
             .chain(self.strangers.iter().filter(|(k, _)| k.0 == person).map(|(k, l)| one(&k.1, l.choice, &l.past, &l.result, &l.when))).collect();
         all.sort();
         all.concat()

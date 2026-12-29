@@ -235,10 +235,24 @@ fn a_time_of_the_day_is_found_the_first_time_clocks_show_it() {
     }
 }
 
+/// Bringing a file up to date changes what was, and seldom what is to come.
+#[test]
+fn what_lasts_is_the_rule() {
+    assert_eq!(zone::lasting(&made(LISBON)), LISBON.as_bytes());
+    assert_eq!(zone::lasting(&made_with(&[(1000, 1)], &[60, 120], LISBON)), LISBON.as_bytes());
+    for whole in [made(""), block(b'1', &[], &[60]), b"nonsense".to_vec(), vec![]] { assert_eq!(zone::lasting(&whole), whole); }
+}
 #[test]
 fn a_damaged_zone_file_does_no_harm() {
     let times = [i64::MIN, i64::MIN + 1, -1 << 40, -1, 0, at("2026-07-01 00:00"), 1 << 40, i64::MAX - 1, i64::MAX];
-    let ask = |b: &[u8]| for t in times { assert!(zone::offset(b, t).abs() <= 26 * 3600); zone::moment(b, t); };
+    let ask = |b: &[u8]| {
+        for t in times { assert!(zone::offset(b, t).abs() <= 26 * 3600); zone::moment(b, t); }
+        assert!(zone::lasting(b).len() <= b.len());
+        if let Some(y) = zone::yearly(b) {
+            assert!(y.usual.abs() <= 26 * 3600);
+            if let Some(o) = y.other { assert!(o.offset.abs() <= 26 * 3600); for c in [o.from, o.to] { for year in [1601, 2026, 30827] { zone::moment_of(c, year); } } }
+        }
+    };
     let mut whole: Vec<Vec<u8>> = RULES.iter().map(|r| made(r)).collect();
     whole.push(made_with(&[(-5_000_000_000, 1), (1000, 2), (i64::MAX, 0)], &[60, -120, 180], SYDNEY));
     for b in &whole { ask(b); for cut in 0..b.len() { ask(&b[..cut]); } }
@@ -819,8 +833,9 @@ const MONDAY: &str = "2026-12-28 10:00";
 impl World {
     fn new(all: Vec<Service>) -> World { World::with(all, vec![], "") }
     fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World { World::from(at(MONDAY), all, refused, [state, ""], "") }
-    fn from(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str) -> World {
-        let (mut w, mut first) = Watch::new(all.clone(), refused.clone(), state, ran, vec![], Now { ms: 0, clock });
+    fn from(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str) -> World { World::there(clock, all, refused, state, ran, vec![]) }
+    fn there(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str, zone: Vec<u8>) -> World {
+        let (mut w, mut first) = Watch::new(all.clone(), refused.clone(), state, ran, zone, Now { ms: 0, clock });
         first.extend(w.gone());
         let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, read: all.clone(), files: (all, refused), disk: (state.map(String::from), false) };
         o.act(first);
@@ -912,6 +927,7 @@ impl World {
     fn starts(&self, name: &str) -> Vec<String> { self.when(&format!("start {name}")).into_iter().map(|t| shown(self.clock + (t / 1000) as i64)).collect() }
     fn next(&self, name: &str) -> Option<String> { self.w.rows().iter().find(|r| r.name == name).unwrap().next.map(shown) }
     /// AXIOM goes off here and comes back then, with what was written down.
+    fn later_in(self, clock: &str, rule: &str) -> World { let [a, p] = &self.disk.0; World::there(at(clock), self.files.0.clone(), self.files.1.clone(), [a, p], "", made(rule)) }
     fn later(self, clock: &str) -> World { let [a, p] = &self.disk.0; World::from(at(clock), self.files.0.clone(), self.files.1.clone(), [a, p], "") }
 }
 fn named_so(name: &str, whose: Whose, lines: &[&str]) -> Service { let mut s = with(whose, lines).unwrap(); s.name = name.into(); s }
@@ -1894,6 +1910,22 @@ fn a_log_is_cut_into_lines() {
 }
 
 /// Clocks here follow other rules from one moment to the next.
+/// AXIOM was off when the zone changed. What had its time by the old clocks isn't due again by the new ones, and what was missed by clocks that stayed is.
+#[test]
+fn another_zone_at_the_next_start() {
+    let next = |o: &World| ["night", "week"].map(|n| o.w.rows().iter().find(|r| r.name == n).unwrap().next.map(shown));
+    for (rule, first) in [("XXX7:30", ["2026-12-29 11:00", "2027-01-04 11:00"]), (KOLKATA, ["2026-12-29 22:00", "2027-01-03 22:00"])] {
+        let first = first.map(|t| Some(t.to_string()));
+        let all = vec![own("night", &["at = \"03:30\""]), own("week", &["at = \"mon 03:30\""])];
+        let o = World::there(at("2026-12-28 02:00"), all, vec![], ["", ""], "", made("UTC0")).later_in("2026-12-28 23:00", rule);
+        assert_eq!(next(&o), first, "{rule}");
+        // It counts from this start, also when AXIOM is off again before then.
+        let o = o.later_in("2026-12-28 23:30", rule);
+        assert_eq!(next(&o), first);
+        let o = o.later_in("2027-01-05 00:00", rule);
+        assert_eq!(next(&o), [(); 2].map(|_| Some("2027-01-05 00:00".into())), "{rule}: what was missed is due at once");
+    }
+}
 #[test]
 fn another_zone_plans_all_anew() {
     let mut o = World::new(vec![own("night", &["at = \"03:30\""]), own("week", &["at = \"sun 03:30\""]), own("often", &["every = \"12h\""]), own("a", &[])]);

@@ -5,8 +5,8 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 493 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-12-29; the tests of X11 programs' clipboard came after that and haven't run there. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 510 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-12-29; on `81a9f7e` its test with `xclip` failed because the program was missing there, and the test files after it weren't reached. `xclip` is installed since `9b1eccc`; that, and the tests of local time, haven't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -287,6 +287,13 @@ hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-1
   power goes just after a job has begun, it doesn't run again at the next start.
 - A person's own services, from `/home/.config/axiom/services`, with their state and logs in `/home/.local/state/axiom/services`.
 
+**Local time** (14, stages 1 and 2)
+
+- On every test run, with a zone told to QEMU: the taskbar, `date`, a Windows and a DOS program say the same, before and after clocks go forward in Lisbon while they run. For seven zones a Windows program's answers about times in January and
+  July, its yearly rule and the way back are compared with this computer's `date`: Lisbon, Dublin (with both ways its file can say it), Kolkata, Santiago, Cairo, Cape Verde and UTC.
+- A zone chosen in the file or by link is there after a restart, and a start in which nothing changed saves nothing. A job runs when clocks in the new zone show its time.
+- In the window, `cargo run` tells AXIOM this computer's zone. No disk or ISO made here has it on it.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
 packages, Windows scripts.
@@ -376,7 +383,7 @@ packages, Windows scripts.
 - Every start writes one small save, the secret for the next one. Any program can read it, so it counts for nothing.
 - **Services: what is missing.** Every service is the administrator, a person's too. AXIOM has none of its own, so the list
   is empty until somebody adds one. Stage 4 of spec 63.
-- **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
+- A clock that is wrong but shows 2026 or later is believed, by jobs too.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
   (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave, which no spec has yet.
 - What services print is written down after 30 seconds at most, or 64 KB, or 1 MB from all of them, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
@@ -464,7 +471,7 @@ packages, Windows scripts.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
-  (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14. Windows programs get one size of text. Spec 30,
+  (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14, stage 3. Windows programs get one size of text. Spec 30,
   stages 3 and 4, and spec 59.
 - In a program that reads whole lines (`cat`), Backspace clears one cell too many right after a letter has filled the last column. The line itself stays
   right. In AXIOM's shell the cursor can stand a row too high when the next thing at a row's edge is a mark that AXIOM leaves out. Seen on 2026-12-27.
@@ -505,8 +512,9 @@ packages, Windows scripts.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
-- The clock shows UTC, and so does the time in `last-start.txt`. The loader ignores the time zone the firmware gives, so on a PC whose clock
-  runs on local time both would be hours off.
+- **Local time: what is missing.** A zone can only be chosen by writing `zone Europe/Lisbon` into `/etc/axiom/settings` or with `ln -sf` on `/etc/localtime`: the window for it is stage 4 of spec 14. From an ISO the clock shows UTC until then.
+  The zone files are those of the computer that made the disk. Windows and DOS programs don't heed `TZ`. A Windows program that works out summer time by itself is wrong for Gaza, Hebron and Morocco, whose changes follow no yearly rule.
+- The time in `last-start.txt` and in the logs of services is UTC. The loader ignores the time zone the firmware gives, so on a PC whose clock runs on local time everything would be hours off.
 - After a stack overflow in the kernel the reason is shown and kept, but not which functions led there.
 - Only QEMU has been tried. A real PC would need drivers for its disk and USB. None exists. The ISO has a partition table that a PC's
   firmware can find on a stick; no PC has tried it. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC

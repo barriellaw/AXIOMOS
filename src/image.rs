@@ -197,6 +197,14 @@ fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
 const ZONES: &str = "/usr/share/zoneinfo";
 /// Brings along this computer's files of time zones, those that are links as links. **Never which zone this computer is in:** disks get shared. `localtime` is that in some
 /// systems and `posixrules` can be, so they stay here, and so does whatever leads out of the folder. `posix` and `right` repeat the rest.
+/// Disks are shared and the ISO is public: none may have the time zone of whoever made it.
+pub fn tells_nothing(files: &Files) -> io::Result<()> {
+    let links = files.get("/axiom/links").map(|b| String::from_utf8_lossy(b)).unwrap_or_default();
+    for n in ["/etc/localtime", "/etc/timezone", "/usr/share/zoneinfo/localtime"] {
+        if files.contains_key(n) || links.lines().any(|l| l.split_once(' ').is_some_and(|l| l.0 == n)) { return Err(io::Error::other(format!("{n} would tell everyone where this disk was made"))); }
+    }
+    Ok(())
+}
 pub fn add_zones(files: &mut Files) -> io::Result<()> {
     fn walk(files: &mut Files, links: &mut String, at: &str) -> io::Result<()> {
         let Ok(list) = fs::read_dir(at) else { return Ok(()) };
@@ -211,7 +219,7 @@ pub fn add_zones(files: &mut Files) -> io::Result<()> {
                 if inside && let Some(to) = p.canonicalize()?.to_str() { links.push_str(&format!("{name} {to}\n")); }
             } else if p.is_dir() { walk(files, links, name)?; }
             else {
-                let b = fs::read(&p)?;
+                let Ok(b) = fs::read(&p) else { continue };
                 if b.starts_with(b"TZif") || at == ZONES && matches!(last, "zone1970.tab" | "iso3166.tab") { files.entry(name.into()).or_insert(b); }
             }
         }
@@ -302,6 +310,22 @@ mod tests {
         // No link leads to nowhere, and none to another one.
         for l in links.lines().skip(1) { let (_, to) = l.split_once(' ').unwrap(); assert!(f.contains_key(to), "{l}"); }
         println!("{} zones, {} links", f.len(), links.lines().count() - 1);
+    }
+    #[test]
+    fn nothing_may_tell_where_a_disk_was_made() {
+        for n in ["/etc/localtime", "/etc/timezone", "/usr/share/zoneinfo/localtime"] {
+            for f in [Files::from([(n.into(), b"x".to_vec())]), Files::from([("/axiom/links".into(), format!("/bin/sh /axiom/shell\n{n} /usr/share/zoneinfo/UTC\n").into_bytes())])] {
+                assert!(tells_nothing(&f).is_err_and(|e| e.to_string().contains(n)), "{n}");
+            }
+        }
+        assert!(tells_nothing(&Files::from([("/usr/share/zoneinfo/UTC".into(), vec![]), ("/axiom/links".into(), b"/bin/sh /axiom/shell\n".to_vec())])).is_ok());
+    }
+    /// The same, the way every disk and ISO is made.
+    #[test]
+    fn no_disc_is_made_that_tells_it() {
+        let (iso, zone) = (std::env::temp_dir().join(format!("axiom-tells-{}.iso", std::process::id())), Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")));
+        let e = crate::make_iso(&iso, &[("/etc/localtime", zone)], "").unwrap_err();
+        assert!(e.to_string().contains("/etc/localtime") && !iso.exists(), "{e}");
     }
     #[test]
     fn qt_and_letters_come_along() {

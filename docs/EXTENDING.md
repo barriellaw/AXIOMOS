@@ -29,8 +29,8 @@ that "almost runs" usually names what to add.
 
 ## One of AXIOM's own system calls
 
-1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00D` and `0xA00F` are the last in use, but the one
-   between and those after them are promised to specs. A call that no spec names gets a new row there first.
+1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00F` is the last in use, but those
+   after it are promised to specs. A call that no spec names gets a new row there first.
    `system/kernel/src/sys.rs`: add the arm.
 2. `system/userland/src/lib.rs`: add the constant with the same number.
 3. `docs/ARCHITECTURE.md`: add a row to the table.

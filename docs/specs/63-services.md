@@ -207,7 +207,7 @@ files = 256
   A `-` stands for what isn't known. The result is a code, `signal-` and its number, `cannot` for one that couldn't be started, or `given-up` for a job that failed six times, so that this is still known tomorrow. `when` has no
   space: `start`, `sign-in`, and from stage 3 `every-21600`, `03:30`, `sun-03:30`. A line that makes no sense is left out and the others count. The line
   of a service that isn't there now is kept, up to 1,000 of them; an `off` for one with `stays-on` doesn't count. `-` in the second place means that nobody has chosen, and the file's `on` decides. `since` is when the
-  service was first seen, last turned on (also in its file, or because its file is back), or got another time: `when` is its `every` or `at` as last seen, `off` for a job whose times didn't count, or `-` once its file is gone.
+  service was first seen, last turned on (also in its file, or because its file is back), or got another time: `when` is its `every` or `at` as last seen (a time of day with a sum of the zone's rule behind it, `03:30-1a2b3c4d`, because by other clocks it is another time: 14), `off` for a job whose times didn't count, or `-` once its file is gone.
   Without it, a job put in while the computer goes off before its first time would never count as missed.
   The last start is written when a run begins, before the program is there: otherwise a job whose program is missing would always be due. For a job it is also on the disk by then (call 162), or one that takes AXIOM along would do so again at
   every start. Its tries after that don't change it. A name that passes from a person to the administrator, or back, is a new service: the old one is as if its file were gone. The two files are kept apart: a line in a person's says nothing about a service of AXIOM's or the administrator's, or
@@ -235,8 +235,7 @@ files = 256
 - **Whatever the folder,** the watcher opens a file without waiting, takes only ordinary ones, follows no link, and reads 64 KB and one byte at
   most: a pipe called `x.service` would otherwise stop it for good. Those beyond 256 aren't used, and the list says so.
   All files together count up to 1 MB, AXIOM's own first and a person's last: the watcher may use some of the kernel's own memory (26), so nobody may make it keep much. What services printed is written down early for the same reason, when it is 1 MB together.
-- **Time jobs** use local time, from `system/zone.rs`. Until 14 is built the zone is UTC, and
-  `services` says so beside each time. An hour that doesn't exist when clocks change runs at the
+- **Time jobs** use local time, from `system/zone.rs`, and so do the times in `services`; logs are in UTC (14). An hour that doesn't exist when clocks change runs at the
   next minute that does; one that comes twice runs once, the first time. So each day has one such time,
   and it can lie after midnight: `sat 23:30` in Nuuk when clocks go forward at 23:00. A time that comes while the job still
   runs is left out, whatever `missed` says; the log says so once for each run: `Its time came while it was still running, so that one is left out.` One that
@@ -259,7 +258,7 @@ files = 256
 - **A folder that can't be read** (no memory, a disk that doesn't answer) isn't an empty one: what was known of it goes on counting, and the list says which one it is. The other folders count as always.
 - **Another time in the file** counts as soon as the folders are read, not from the next start as other changes do: otherwise the job would run once more at its old
   time. One that ran all the time and now has a time goes on until it ends, and then waits for it; the other way round it starts at once.
-- **When the time zone changes** (from 14 on), `since` of every job with `at` becomes the present time, and the watcher works all
+- **When the time zone changes** `since` of every job with `at` becomes the present time, and the watcher works all
   times out anew. Otherwise moving west would run a daily job at once a second time, and an earlier time would be
   slept through.
 - **AXIOM without the watcher still works:** if `/axiom/services` ends six times in a minute the
@@ -369,7 +368,6 @@ each. Those with `stays-on` show that sentence instead of a switch.
 - The limit on memory holds for each program of a service by itself, not for all of them together. What it writes to `/tmp`, shares, or makes read-only isn't counted. Until services have users of their own, one can also change its own file and ask for `again`.
 - 512 MB is half of what QEMU gives AXIOM. Threads that do nothing count with their whole stack: with 8 MB each, about 60 fit. `xz -9` doesn't, and needs a line `memory`.
 - A service that can't start because of its limit says so and names the line. One that fails later because of it only shows what its program printed: the watcher can't know the reason.
-- `read::next` takes a zone, and `plan` in `watch.rs` and `services check` in `main.rs` give it none, which is UTC. 14, stage 2, changes those two places, the words `UTC` in the answers, and `since` when the zone changes.
 - A window about a job is only for AXIOM's own. A person's own failing job is seen in `services` and its log until 57 is built.
 - A job of AXIOM's own that hangs for weeks is told to nobody: only its log says that its times are left out. The first one with a time should decide after how long that is worth a window.
 - A clock that shows a wrong day after 1 January 2026 is believed. When it is put right, jobs may run once too often, or wait for up to an hour more than they should.

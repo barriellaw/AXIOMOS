@@ -176,8 +176,9 @@ struct Kernel;
 pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + PAGE + n as u64 / 512 } }
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }
 // The rare parts are functions of their own: inside, they would make every small slot save registers that only they need, which costs
-// more than the checks.
+// more than the checks. These two are never copied into their callers: that made the kernel 100 KB larger.
 unsafe impl GlobalAlloc for Kernel {
+    #[inline(never)]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let c = class(&l);
         if c >= 8 { return more_large(l.size() as u64); }
@@ -190,6 +191,7 @@ unsafe impl GlobalAlloc for Kernel {
         h.small[c] = a ^ h.keys.0 ^ v.swap_bytes();
         v as *mut u8
     }
+    #[inline(never)]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         let c = class(&l);
         if c >= 8 { return free_large(p as u64, l.size() as u64); }

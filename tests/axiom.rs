@@ -1131,12 +1131,12 @@ fn attack() {
     assert_eq!(taken, 129);
     call!(3, l);
     // More bytes on their way than there is memory. Sending has to stop, and AXIOM has to go on. Then there may be no room for new
-    // sockets either, so those needed afterwards are made now.
-    let (go, wait, (x, _y)) = (pair(1), pair(1), pair(1));
-    let (mut full, mut refused) = (0, false);
+    // sockets either, nor for new programs, so those needed afterwards are made now. The programs begin when it's their turn.
+    let (go, wait, turn, (x, _y)) = (pair(1), pair(1), pair(1), pair(1));
     for _ in 0..16 {
         let p = call!(57);
         if p == 0 {
+            if call!(0, turn.0, [0u8].as_mut_ptr(), 1) != 1 { call!(60, 0); }
             let (m, mut short) = (vec![7u8; 60_000], 0u8);
             for _ in 0..480 {
                 let mut p = [0i32; 2];
@@ -1155,6 +1155,11 @@ fn attack() {
             call!(60, 0);
         }
         assert!(p > 0, "no room for another program: {}", std::io::Error::last_os_error());
+    }
+    let (mut full, mut refused) = (0, false);
+    for _ in 0..16 {
+        // The one before may have stopped just short of the end.
+        if call!(1, turn.1, [0u8].as_ptr(), 1) != 1 { refused = std::io::Error::last_os_error().raw_os_error() == Some(105); break; }
         let mut short = [0u8];
         let heard = call!(0, go.0, short.as_mut_ptr(), 1);
         full += 1;
@@ -1163,8 +1168,8 @@ fn attack() {
     }
     assert!(refused, "{full}");
     // Told to go on by shutting the way, which takes no memory. Bytes sent now can be refused, and the others would wait for ever.
-    assert_eq!(call!(48, wait.1, 1), 0);
-    for _ in 0..full { call!(61, -1i64, 0, 0, 0); }
+    assert_eq!((call!(48, turn.1, 1), call!(48, wait.1, 1)), (0, 0));
+    for _ in 0..16 { assert!(call!(61, -1i64, 0, 0, 0) > 0); }
     assert_eq!(call!(1, x, page(), 4096), 4096);
     // The Internet's sockets: places nobody has, more of them than there can be, and ports until none is left.
     let s = call!(41, 2, 0x801, 0);
@@ -3524,7 +3529,9 @@ fn a_computer_that_lacks_something_is_refused_with_the_reason() {
         assert!(!t.contains("kernel ready"), "{t}");
     }
     let (t, _) = power_run("enough", "poweroff\n", &[("1024", "950")], false, ("kernel ready", 1));
-    has(&t, &["kernel ready", "[axiom] processor: cr0 0x80010033 cr4 0x100660"]);
+    has(&t, &["kernel ready"]);
+    // Bit 11 is there where the processor has it.
+    assert!(["660", "e60"].iter().any(|low| t.contains(&format!("[axiom] processor: cr0 0x80010033 cr4 0x100{low}\n"))), "{t}");
 }
 /// The number before " kHz" after `before`.
 fn khz(t: &str, before: &str) -> f64 {

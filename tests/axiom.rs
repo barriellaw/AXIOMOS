@@ -3317,6 +3317,37 @@ fn dos_programs_know_a_german_keyboard() {
     has(&inside_with("dgerman2", "echo t; cat /home/t; echo; echo w; cat /home/w\n", &[], Some(&data)), &["t\n0094 00E1 0340 1E61 4800 003C ", "2794 0CE1 1040 1E61 4800 563C\n"]);
     let _ = fs::remove_file(data);
 }
+/// Some programs read the keyboard once, when they start.
+#[test]
+fn x11_programs_start_with_a_german_keyboard() {
+    if !ready() { return; }
+    let t = inside("xgerman", "echo keys de > /etc/axiom/settings\n/t/waits settings\n/axiom/xserver &\n/t/hello-x --key\n", &[("/t/hello-x", Path::new(axiom_host::HELLO_X)), ("/t/waits", Path::new(axiom_host::WAITS))]);
+    has(&t, &["read: 0, layout 2\n", "beside the L: f6\n"]);
+}
+/// Not a test of its own: the next test runs this inside AXIOM.
+#[test]
+#[ignore = "runs inside AXIOM, started by dos_programs_get_letters_whole"]
+fn halves() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    use std::{io::{Read, Write}, os::fd::AsRawFd};
+    unsafe extern "C" { fn ioctl(fd: i32, what: u64, at: *mut u32) -> i32; }
+    let open = |p: &str| fs::OpenOptions::new().read(true).write(true).open(p).unwrap();
+    let (mut keys, mut n) = (open("/dev/ptmx"), 0);
+    assert_eq!(unsafe { (ioctl(keys.as_raw_fd(), 0x4004_5431, &mut n), ioctl(keys.as_raw_fd(), 0x8004_5430, &mut n)) }, (0, 0));
+    let end = open(&format!("/dev/pts/{n}"));
+    let mut p = std::process::Command::new("/t/keys.com").stdin(end).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    for part in [&b""[..], b"\xC3", b"\xB6", b"\xE2\x82", b"\xACa\xC3", b"b\xFFc\x1B"] { std::thread::sleep(Duration::from_millis(700)); keys.write_all(part).unwrap(); }
+    let mut said = String::new();
+    p.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+    println!("keys: {said}");
+}
+/// One read may end in the middle of a letter. Half a letter that never gets its rest, and bytes that aren't text, are no key and take none away.
+#[test]
+fn dos_programs_get_letters_whole() {
+    if !ready() { return; }
+    let t = inside("dhalves", "/t/halves --ignored --exact halves --nocapture\n", &[("/t/halves", &std::env::current_exe().unwrap()), ("/t/keys.com", &Path::new(axiom_host::TONES).with_file_name("keys"))]);
+    has(&t, &["keys: 0094 1E61 3062 2E63 \n"]);
+}
 /// Its shortcuts are another matter than its text: plus is a key of its own on that keyboard.
 #[test]
 fn a_qt_programs_shortcuts_know_it_too() {

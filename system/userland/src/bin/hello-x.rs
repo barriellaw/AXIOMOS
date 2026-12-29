@@ -42,6 +42,13 @@ fn main() {
     if a == "--garbage" { return garbage(); }
     let (base, root) = greet(&mut s);
     if a == "--check" { s.write_all(&request(43, 0, &[], &[])).unwrap(); assert_eq!(heard(&mut s)[0], 1); println!("server alive"); return; }
+    if a == "--key" {
+        // The first sign on the key beside the L, before any key was typed.
+        s.write_all(&request(101, 0, &[47 | 1 << 8], &[])).unwrap();
+        let mut signs = vec![0; u32at(&heard(&mut s), 4) as usize * 4];
+        s.read_exact(&mut signs).unwrap();
+        return println!("beside the L: {:x}", u32at(&signs, 0));
+    }
     let (window, gc) = (base + 1, base + 2);
     if matches!(&a[..], "--copy" | "--forget" | "--silent") { return copy(&mut s, window, root, &a, &std::env::args().nth(2).unwrap_or_default()); }
     if a == "--paste" { return paste(&mut s, window, root); }

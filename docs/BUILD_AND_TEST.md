@@ -418,6 +418,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_gtk_program_knows_a_german_keyboard`, `an_older_gtk_program_knows_it_too`, `a_qt_program_knows_a_german_keyboard`, `a_qt_programs_shortcuts_know_it_too` | `zenity`, `yad`, `kdialog` and `kcalc` |
 | `a_windows_program_knows_a_german_keyboard` | `pad.exe k` lists every key it hears of: right Alt as Control and Alt, no shortcut set off by an `@`, and nothing that stays down |
 | `dos_programs_know_a_german_keyboard` | `keys.com` (`system/dos`), in a window and in a terminal: letters in code page 437, and no key for a sign that isn't in it |
+| `x11_programs_start_with_a_german_keyboard` | `hello-x --key` asks before any key was typed |
+| `dos_programs_get_letters_whole` | `keys.com` in a terminal of the test's own, which sends letters in two parts and bytes that aren't text |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |

@@ -150,7 +150,7 @@ today, since programs take that as "no such call" and go another way. One that o
   60 a second by the clock, and `QueryCapabilities` answers 0.
 - **GLX 1.4, direct drawing only:** the requests that ask for versions, names and configurations, contexts, windows and
   their attributes. `Render` and `RenderLarge`, which would make the server draw: `BadRequest`.
-- **Generic Event 1.0,** which carries Present's events, and **XFIXES 2,** regions only. RANDR and XKEYBOARD: "no", tried with each program.
+- **Generic Event 1.0,** which carries Present's events, and **XFIXES 2:** its regions, which 07 takes without doing anything (`clip.rs`). RANDR and XKEYBOARD: "no", tried with each program.
 - **MIT-SHM:** 16 million bytes at most for one picture. System V pieces can't change their size, so those are mapped.
 - **`shmget` and its kin:** at most 4,096 pieces, together a quarter of the memory. Mode bits as for files. `IPC_RMID` takes away the key only: the number works for `shmat` and `IPC_STAT` as long as somebody maps the piece, because Mesa
   removes it before the server has attached it (traced here). It goes with its last mapping. One whose maker has

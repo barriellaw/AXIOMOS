@@ -88,7 +88,9 @@ pub fn init(b: &BootInfo) -> *mut u32 {
 
 /// Where the kernel begins (`link.ld`). Its code and its constants, up to `RODATA_END`, can't be written there.
 const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
-unsafe extern "C" { static RODATA_END: u8; }
+unsafe extern "C" { static RODATA_END: u8; static CALLS: u8; }
+/// Only so that cargo links the kernel again when this file changes. It sees it nowhere else.
+const _: &str = include_str!("../link.ld");
 /// The entry for a place in the window at `PHYS`, in tables that `entry` doesn't understand: the loader mapped it in pieces of 2 MB.
 fn piece(root: u64, at: u64) -> &'static mut u64 {
     let t = [3, 2].iter().fold(root, |t, lvl| unsafe { *(p2v(t) as *const u64).add((at >> (12 + 9 * lvl) & 511) as usize) } & ADDR);
@@ -101,7 +103,7 @@ fn protect_kernel(root: u64) {
     let end = &raw const RODATA_END as u64;
     let pages = || (KERNEL..end).step_by(PAGE as usize).map(|va| {
         let e = entry(root, va, false).map_or(0, |e| *e);
-        assert!(e & 3 == 1, "the kernel's own code can be written");
+        assert!(e & 3 == 1, "a page of the kernel's own code isn't there, or can be written");
         PHYS + (e & ADDR)
     });
     for at in pages() {
@@ -157,7 +159,8 @@ fn entry(root: u64, va: u64, create: bool) -> Option<&'static mut u64> {
 /// it isn't present, so the processor doesn't look at the rest of it.
 ///
 /// `small` leads to the free slots of each size. The first word of one leads to the next, the second is a check of the first. Both
-/// depend on numbers nobody knows (`keys`) and on where the slot is, so nothing a program wrote passes for a free slot. Never log them.
+/// depend on two numbers (`keys`) and on where the slot is, so nothing a program wrote passes for a free slot. Never log them. A processor
+/// without RDSEED and RDRAND leaves them guessable: then this still finds accidents.
 struct Heap { small: [u64; 8], keys: (u64, u64), next: u64, spare: [u64; 32] }
 static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], keys: (0, 0), next: HEAP, spare: [0; 32] });
 impl Heap {
@@ -178,7 +181,8 @@ struct Kernel;
 pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + PAGE + n as u64 / 512 } }
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }
 // The rare parts are functions of their own: inside, they would make every small slot save registers that only they need, which costs
-// more than the checks. These two are never copied into their callers: that made the kernel 100 KB larger.
+// more than the checks. These two are never copied into their callers: that made the kernel 100 KB larger, and
+// the compiler could see there that `dealloc` reads words the owner may never have written.
 unsafe impl GlobalAlloc for Kernel {
     #[inline(never)]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
@@ -248,8 +252,8 @@ pub fn hurt(how: &[u8]) {
     let write = |own: u64| unsafe {
         let at = p2v((*entry(kernel_cr3(), own, false).unwrap() & ADDR) + own % PAGE);
         let b = at.read_volatile();
-        // Bits 3, 4 and 7 choose the kind of memory. The usual one has none of them.
-        log!("[axiom] hurt: writes to {:#x}, the same byte {}, the usual memory {}", at as u64, b == (own as *const u8).read_volatile(), *page_of(kernel_cr3(), at as u64) & 0x98 == 0);
+        // Bits 3, 4 and 7 choose the kind of memory. The usual one has none of them. Nothing there may run.
+        log!("[axiom] hurt: writes to {:#x}, the same byte {}, the usual memory and not to run {}", at as u64, b == (own as *const u8).read_volatile(), *page_of(kernel_cr3(), at as u64) & (NX | 0x98) == NX);
         at.write_volatile(b);
     };
     let twice = |n| unsafe { let p = ALLOC.alloc(l(n)); ALLOC.dealloc(p, l(n)); ALLOC.dealloc(p, l(n)); };
@@ -273,6 +277,8 @@ pub fn hurt(how: &[u8]) {
         b"copied" => two(|[a, b]| unsafe { b.copy_from(a, 2) }),
         b"forged" => two(|[a, b]| unsafe { let v = (b as u64).swap_bytes(); let first = a as u64 ^ v; b.write_volatile(first); b.add(1).write_volatile(first.rotate_left(23) ^ v); }),
         b"code" => write(hurt as *const () as u64), b"constants" => write(&raw const CONSTANT as u64),
+        // The addresses of functions that the kernel calls by way of a table, and the last byte that is protected.
+        b"calls" => write(&raw const CALLS as u64), b"last" => write(&raw const RODATA_END as u64 - 1),
         b"twice16" => twice(16), b"twice64" => twice(64), b"twice-large" => twice(8192),
         b"first" => change(0, 0x4141_4141_4141_4141), b"first-bit" => change(0, 64), b"second" => change(1, 0x4141_4141_4141_4141), b"second-bit" => change(1, 1 << 40),
         _ => log!("[axiom] hurt: no such thing"),

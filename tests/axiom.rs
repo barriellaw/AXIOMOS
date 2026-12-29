@@ -1631,13 +1631,13 @@ fn a_hostile_program_cannot_reach_the_kernel() {
 fn the_kernel_limits_itself() {
     if !ready() { return; }
     const DAMAGED: &str = "the heap's list of free pieces is damaged (size 64)";
-    let all = [("code", ""), ("constants", ""), ("twice16", "freed twice (size 16)"), ("twice64", "freed twice (size 64)"), ("twice-large", "freed twice (size 8192)"),
+    let all = [("code", ""), ("constants", ""), ("calls", ""), ("last", ""), ("twice16", "freed twice (size 16)"), ("twice64", "freed twice (size 64)"), ("twice-large", "freed twice (size 8192)"),
         ("first", DAMAGED), ("first-bit", DAMAGED), ("second", DAMAGED), ("second-bit", DAMAGED), ("copied", DAMAGED), ("forged", DAMAGED)];
     let one = |(how, wanted): (&str, &str)| {
         let (t, _) = changed_run(&format!("hurt-{how}"), "", &[], &[], &["-fw_cfg", &format!("name=opt/axiom/hurt,string={how}")], false, ("turning off: ACPI", 1));
         let right = if wanted.is_empty() {
             // Written there, and refused for that: 0x2 would mean that nothing is there.
-            let at = t.split_once("hurt: writes to ").and_then(|(_, r)| r.split_once(", the same byte true, the usual memory true\n")).map_or("nowhere", |(at, _)| at);
+            let at = t.split_once("hurt: writes to ").and_then(|(_, r)| r.split_once(", the same byte true, the usual memory and not to run true\n")).map_or("nowhere", |(at, _)| at);
             at.starts_with("0xffff8000") && t.lines().any(|l| l.starts_with("trap 14 err 0x3 at ") && l.contains(&format!(" addr {at} ")))
         } else { t.lines().zip(t.lines().skip(1)).any(|(a, b)| a.starts_with("[axiom] KERNEL PANIC: ") && b == wanted) };
         (!right || t.contains("nothing stopped it")).then(|| format!("{how}: {}", t.lines().skip_while(|l| !l.contains("kernel ready")).skip(1).take(5).collect::<Vec<_>>().join("\n    ")))

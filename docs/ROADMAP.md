@@ -84,7 +84,7 @@ from one.
 08 32-bit programs             (alone, large)
 09 Visual C++ runtime ──► 15 failed Windows programs
 12 AVX   17 Windows scripts   18 WebAssembly   19 packages   (each alone)
-20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 13 clipboard, 21 testing, 22 tracing, 23 file calls   (built)
+20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 07 Linux windows, 13 clipboard, 21 testing, 22 tracing, 23 file calls   (built)
 
 32 Windows sharing ◄── 03, 23
 24 job control ──► 25 shell scripts, stage 4
@@ -138,13 +138,13 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 04 | [Pseudo-terminals](specs/04-pseudo-terminals.md) | none | small | **Built 2026-12-28** |
 | 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
 | 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | **Built 2026-12-26** |
-| 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. Stages 1, 2 and 4 built 2026-12-26. Stage 3, the clipboard, can be built now |
+| 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. **Built 2026-12-29**: windows, keys and mouse, XInput 2, one clipboard with everybody else |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
 | 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6. **Built 2026-12-29** through QEMU's card: `/dev/dsp`, ALSA, Windows programs, the DOS speaker |
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
-| 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | **Built 2026-12-29**: Terminal, Notes, Windows programs, `clip`, and the box for files. X11 programs: stage 3 of 07 |
+| 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | **Built 2026-12-29**: Terminal, Notes, Windows programs, `clip`, and the box for files. X11 programs came with 07 |
 | 14 | [Settings, time zone, keyboard](specs/14-settings.md) | none; 05 to remember; 30 for stage 3 | medium | The clock is wrong for most people; non-US keyboards type the wrong letters |
 | 15 | [The Windows programs that failed](specs/15-windows-failures.md) | none; 09 for signtool | medium | Each is a named, repeatable failure |
 | 16 | [DOS completeness](specs/16-dos.md) | none; 10 for sound | medium, then large | No outside DOS program has been tried |
@@ -258,8 +258,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stage 3 of 07 (X11 programs share the clipboard), which is small and finishes 07. 46 (a browser) then needs only the rest of 19 and 30. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 10, 13, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stages 1 and 2 of 64, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: stages 1 and 2 of 14 (Settings): the clock is wrong for most people, and other parts wait for it. 46 (a browser) needs only the rest of 19 and 30. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+of 37, stages 1 and 2 of 64, stage 1 of 28, stages 1 and 2 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -280,7 +280,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 |---|---|---|---|
 | 02 | Stage 4, watching folders | `fs.rs`, `sys.rs`, `task.rs` | 47 and 71 need it |
 | 05 | Stage 4, reading files when opened | `desktop.rs`, `fs.rs`, `sys.rs` | Read 40 first: it replaces the save disk on real PCs |
-| 07 | Stage 3, the clipboard | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The rest is built, and so is 13. It needs only `xserver` |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
 | 09 | Stages 1 to 4 | none |  |
 | 11 | Part A, then B | `fs.rs` |  |

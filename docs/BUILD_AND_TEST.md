@@ -269,7 +269,7 @@ events without ever two copies of one service. What `services add` writes for 20
 Compiles the X11 server's core directly, without QEMU. Every kind of request, what is refused, limits on memory and work, and 150 programs that send
 nonsense. `core_drawing_agrees_with_xvfb` draws the same on Xvfb: pictures, rectangles and copies must be equal, and lines, shapes and arcs may
 differ along their edges. `real_programs_draw_their_windows` serves this computer's own programs. Both use a display number that is free, never
-the one in use here. `AXIOM_PICTURES=FOLDER` keeps the pictures.
+the one in use here. `AXIOM_PICTURES=FOLDER` keeps the pictures. For the clipboard `Desk` plays AXIOM's, and `Copies` a program that copies, answers late, wrongly or not at all.
 
 ### `tests/processor.rs`
 
@@ -400,6 +400,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `text_is_copied_out_of_the_terminal`, `notes_copies_cuts_and_pastes`, `a_shaky_hand_saves_what_is_there` | With the mouse and the keys: from Terminal into Notes, saved and compared, and one step back |
 | `a_paste_runs_nothing_unseen` | Several lines at AXIOM's prompt, also after Escape, and in programs that don't know of marks, whoever claims that they do |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
+| `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
+| `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |
 | `a_program_asks_for_a_file`, `a_box_for_a_file_means_what_it_shows`, `a_box_for_a_file_takes_nothing_by_surprise`, `a_service_asks_nobody_for_a_file` | `waits pick` asks. What is typed there, the question before a file is replaced, and everything that can end the wait |
 | `a_windows_program_opens_and_saves` | The two Windows functions in both kinds of text, a buffer that is too small, a name that isn't text |
 | `notes_keeps_what_was_typed` | Closing and turning off ask first. Tabs, `\r\n`, the missing last line end and mode 755 are still there afterwards |

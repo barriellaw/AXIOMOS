@@ -1,7 +1,7 @@
 # 07. Linux programs with windows
 
 **Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 4 built 2026-12-26
-(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3, the clipboard, built 2026-12-29 (`7fdd6b0`, `eb0819e` and what follows).
+(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3, the clipboard, built 2026-12-29 (`7fdd6b0`, `eb0819e`, `19b3fb9`, `c2c135e`, `abe388a`).
 **Needs first:** 02 (epoll), 03 (local sockets).
 **Needed by:** 46, 66.
 
@@ -227,9 +227,10 @@ QueryVersion gives the lower of what is asked for and 2.0. SelectSelectionInput 
 only the newest state, once it has read. Everything else version 2 has (regions, names of pointers) is taken and does nothing; FetchRegion, GetCursorName and the two for the pointer's picture get an empty
 answer. 84 adds real regions to this. It tells who has a selection, which GetSelectionOwner tells everybody anyway.
 
-**A program that is asked by another one** must not be ended by it either, as an error would. A question is never forgotten before it is answered, however long that takes: the program may be stopped. So one is refused while
-64 of that program from the last minute are open, or 256 to the same one. What doesn't fit into the asking window is thrown away. A window that went can still be written to until the answer, and for a minute after it, without
-effect. Whoever said that a long text comes may write its pieces, also when the one who asked has taken that word away before the notice.
+**A program that is asked by another one** must not be ended by it either, as an error would. A question isn't forgotten before it is answered, however long that takes, while the asking window is there: the program may be stopped. So one is
+refused while 64 of the asking program from the last minute are open, or 256 of it at all, or 256 to the same program from the last minute. Some programs never answer, GTK 3 for one when the window has gone. So
+of questions whose window went more than a minute ago only the last 256 to each program are kept, and they keep nobody from asking. What doesn't fit into the asking window is thrown away. A window that went can still be written to until the answer, and for a minute after
+it, without effect. Whoever said that a long text comes may write its pieces, also when the one who asked has taken that word away before the notice.
 
 Whatever is copied is never written to the server's log. Work for it counts like drawing, so that a program that asks for 1 MB again and again waits for its turn.
 

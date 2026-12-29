@@ -40,7 +40,7 @@ Deeper reference, read when the task needs it:
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random`, `snd` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
-| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
+| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
 | `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
@@ -142,6 +142,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
+  What one program is asked to do in another's window, or in the server's `COPIER`, is never an error for it, however late: most programs end at any error. AXIOM's clipboard is changed only through `share`
+  in `clip.rs`, which first looks whether somebody else has copied. What has to happen at some time without an event belongs into `next`, or it never does.
+  A question that one program has put to another (`Lent`) isn't dropped before it is answered while the asking window is there. Some are never answered: no limit may count those for ever against others who ask.
 - Graphics cards follow decision 15 in `docs/ROADMAP.md` instead of the next rule. No other device does.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why). A driver that waits for an answer while AXIOM is in
@@ -326,7 +329,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-One clipboard for text, used by Terminal, Notes, Windows programs and `clip`, not yet by X11 programs; a box to choose a file, which Windows programs use to open and save.
+One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

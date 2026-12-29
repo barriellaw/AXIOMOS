@@ -5,8 +5,8 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 474 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 453 of `2a86b76` on 2026-12-29; the clipboard's tests came after that and haven't run there. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 493 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-12-29; the tests of X11 programs' clipboard came after that and haven't run there. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -123,7 +123,7 @@ hand), on a host with KVM. GitHub's runner passed the 453 of `2a86b76` on 2026-1
   it lacks, such as Chinese. A GTK 3 program started with an emptied environment crashes at the first key (spec 07, stage 4).
 - A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
 - Limits: a person can't resize a window (spec 29). `xeyes` sees the mouse only over its own window. The mouse pointer never changes shape (spec 72).
-  Copying works between X11 programs only (stage 3 of 07). One font. A program started from Programs also gets a terminal. One program can take all 64
+  One font. A program started from Programs also gets a terminal. One program can take all 64
   connections: then no other X11 program starts until it ends, and it can hold up all X11 windows, too. If the desktop then says that a window isn't
   answering, closing it anyway ends the server and every X11 program. `/axiom/xserver &` in the terminal, or a restart, brings the server back. A menu that
   the desktop moves to keep it on the screen can take a press, drag and release for the wrong line. A button
@@ -147,7 +147,10 @@ hand), on a host with KVM. GitHub's runner passed the 453 of `2a86b76` on 2026-1
   text copied and pasted into `cat` in Terminal. Both files were right.
 - Also by hand: this computer's bash takes a marked paste of two lines and runs nothing until Enter, but only when the description of the terminal is on the disk (`terminfo`, `xterm-256color`).
   AXIOM's disk doesn't have it. Without it bash knows no marks, and AXIOM asks.
-- Not in the tests: no memory in the middle of a copy; another thread that starts a program while one waits for a file.
+- X11 programs share that clipboard, on every test run: `zenity` (GTK 4), `yad` (GTK 3), `kcalc` (Qt 5) and `xclip` each paste what was copied elsewhere in AXIOM and copy something that `clip --paste`
+  then prints, also after the program has ended. `hello-x` and a Windows program do the same with each other.
+- Not in the tests: no memory in the middle of a copy; another thread that starts a program while one waits for a file; a browser or an office program; a real password keeper (a program of the tests
+  plays one).
 
 **DOS**
 
@@ -488,7 +491,11 @@ packages, Windows scripts.
 - No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - **Every program can read and replace what is on the clipboard**, also one in the background, and nobody is told. Spec 51. Don't leave a password there: `clip < /dev/null` empties it.
-- The clipboard holds text only, up to 1 MB. X11 programs don't share it yet (07, stage 3). A Windows program keeps other formats to itself.
+- The clipboard holds text only, up to 1 MB. A Windows program keeps other formats to itself, and X11 programs give them only to each other.
+- X11 programs and the clipboard: what is only selected there (`PRIMARY`) stays among X11 programs, so `xclip` needs `-selection clipboard`, and nothing copied in `xedit` or other programs made with Xaw
+  reaches the rest of AXIOM. The middle mouse button never reaches a window, so what is selected can be pasted only with Shift+Insert. `xclip -loops 1` is used up by the server's own question. A program
+  that says nothing for 5 seconds has copied nothing. A button "Paste" may stay grey until something happens in an X11 window, because nothing wakes the server when somebody else copies.
+- A password keeper that empties the clipboard as it closes a window does so only if it marks its passwords, as KeePassXC is said to do. Otherwise the text stays.
 - In AXIOM's prompt a pasted text of several lines becomes one line. A program can print the sign for marked pastes at its own prompt, for example from a file that sets the prompt up, and then nobody
   asks before its lines run. A paste that comes between the moment the shell has read
   Enter and the one in which it says that it reads no more could still reach the next program without a question: found by reading, never seen.
@@ -520,9 +527,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 10 (sound), 13 (the clipboard, selecting, boxes for files), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
-of 07 (Linux programs with windows) all but the clipboard. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 82 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+(files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built. Of 19 (packages) `.deb` is built.
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 81 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

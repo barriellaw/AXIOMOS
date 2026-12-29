@@ -81,7 +81,7 @@ different behaviour would collide; none do so far.
 
 ## An X11 request or extension
 
-1. `system/userland/src/bin/xserver/tree.rs`, `run`: an arm with the request's number. Keyboard, mouse and selections are in `input.rs`, shapes in
+1. `system/userland/src/bin/xserver/tree.rs`, `run`: an arm with the request's number. Keyboard, mouse and selections are in `input.rs`, the clipboard in `clip.rs`, shapes in
    `draw.rs`. Read numbers with `R`, which fails instead of reading too far. Check whose a thing is with `mine`, `drawable` or `gc`.
 2. Memory a program can ask for goes through a `Meter`, and work that grows with its numbers through `costs`.
 3. An extension also needs its name and first number in requests 98 and 99. `xi.rs` shows one with events of its own. Before you announce one, run the

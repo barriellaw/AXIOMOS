@@ -463,6 +463,7 @@ packages, Windows scripts.
 - A Linux program from a package is heard with ALSA only when `libasound2-data` and `libasound2-plugins` are opened as well. Otherwise ALSA names the file it misses. Only ALSA's standard device plays: a program that is set to `hw:0`, `plughw:0` or `sysdefault`, or shows a list of sound cards, finds none.
 - **Nobody has listened to it from inside a program that wasn't written here.** The tests read the file that QEMU writes.
 - Sound comes about 60 ms late, a single `Beep` and the first note of the DOS speaker up to 120. `waveOutPause` can lose a few hundredths of a second when a program has very short parts (read, not measured). It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB). So it does when a program reads 100 MB or more at once.
+- Without a card, a program that has only very little sound ahead can take longer than its sound lasts. Windows programs with two or three parts of 23 ms take the right time; shorter parts (4 of 12 ms took 1.7 times as long before the last mends) and programs that write to `/dev/dsp` themselves weren't measured again.
 - `PlaySound` plays no WAV files with 24 or 32 bits, and no packed ones. The DOS speaker can stay up to 300 ms late after this computer was busy, until the tune pauses.
 - After Control+C a program is still heard for up to half a second, a Windows program for 200 ms.
 - Of Linux programs made with Qt or GTK, only `kcalc`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.

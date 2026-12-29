@@ -96,7 +96,10 @@ fn some_timers_there_are_not() {
     has(&t, &["clocks: [-95, -95, -95, -95, -95, -95], [-1, -1]\nthe most: 0 31 -11, one place free again: 0 5\nended with 0\n"]);
 }
 #[test]
-fn who_sent_a_signal() { agrees("rings-who", axiom_host::RINGS, "who waiting faults", "a function: (0, 0), three times true, deleted 0\n"); }
+fn who_sent_a_signal() {
+    let real = format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm");
+    agrees("rings-who", axiom_host::RINGS, if real { "who waiting faults chip" } else { "who waiting faults" }, "a function: (0, 0), three times true, deleted 0\n");
+}
 #[test]
 fn programs_and_threads_have_a_limit() {
     if !ready() { return; }

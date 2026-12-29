@@ -856,7 +856,7 @@ fn make_timer(clock: i32, how: u64, id_at: u64) -> Res {
     put(id_at, id as i32)?;
     let mut all = p.timers.borrow_mut();
     if id == all.len() { all.push(None); }
-    all[id] = Some(Ring { sig, value, to, used, timer: Timer::new(clock == 0), rung: Cell::new(false), missed: Cell::new(0) });
+    all[id] = Some(Ring { sig, value, to, used, timer: Timer::new(clock == 0), rung: Cell::new(false), rests: Cell::new(false), missed: Cell::new(0) });
     Ok(0)
 }
 fn sleep_until(until: u64, rem: u64) -> Res {
@@ -951,7 +951,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 let [handler, flags, restorer, mask]: [u64; 4] = get(a[1])?;
                 p.actions.borrow_mut()[a[0] as usize] = Action { handler, flags, restorer, mask };
                 // What waits goes too, also where it is blocked.
-                if task::unheard(a[0] as usize, handler) { p.forget_all(a[0] as i32); }
+                if task::unheard(a[0] as usize, handler) { p.forget_all(a[0] as i32); } else if a[0] == 18 { p.wake_timers(); }
             }
             0
         }
@@ -1133,6 +1133,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                     let (every, first) = (span(every, 1_000_000_000)?, span(first, 1_000_000_000)?);
                     p.recall(r);
                     r.missed.set(0);
+                    r.rests.set(false);
                     r.timer.set(first, every, a[1] & 1 != 0, now);
                     p.plan();
                     if a[3] != 0 { put(a[3], old)?; }

@@ -66,12 +66,16 @@ pub struct Ring {
     pub timer: Timer,
     /// It rang, and that waits to be delivered. Until then it doesn't ring again.
     pub rung: Cell<bool>,
+    /// It repeats and sends 18, and the last one wasn't heard. Every 18 lets a stopped program go on, so no stop would hold if it went on ringing.
+    pub rests: Cell<bool>,
     /// How many rings the last delivered one stood for, besides itself.
     pub missed: Cell<i32>,
 }
 /// More timers than this are no use to a program, and every one is the kernel's memory.
 pub const RINGS: usize = 32;
 impl Ring {
+    /// Whether it may ring at all now.
+    pub fn awake(&self) -> bool { self.timer.at() != 0 && !self.rung.get() && !self.rests.get() && !matches!(self.to, To::Nobody) }
     pub fn now(&self, used: u64) -> u64 { if self.used { used } else { arch::now_ns() } }
     /// Whether its ring waits, and in this place.
     pub fn waits(&self, place: &Waits, sig: i32) -> bool { self.rung.get() && self.sig == sig && self.of() == place.of }

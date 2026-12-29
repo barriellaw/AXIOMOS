@@ -27,14 +27,18 @@ const ALL: u64 = u64::MAX;
 struct Told { sig: i32, code: i32, a: i32, b: i32, v: u64, tid: i64 }
 static SAID: [[AtomicU64; 5]; 64] = [const { [const { AtomicU64::new(0) }; 5] }; 64];
 static COUNT: AtomicUsize = AtomicUsize::new(0);
+/// How many are written down whole. Another thread may look while a handler runs.
+static DONE: AtomicUsize = AtomicUsize::new(0);
 extern "C" fn came(sig: i32, info: *const u64, _: usize) {
     let i = COUNT.fetch_add(1, SeqCst);
     if i >= SAID.len() { return; }
     let w = |n: usize| unsafe { *info.add(n) };
     for (to, v) in SAID[i].iter().zip([sig as u64, w(1), w(2), w(3), call!(186) as u64]) { to.store(v, SeqCst); }
+    DONE.fetch_add(1, SeqCst);
 }
 fn told() -> Vec<Told> {
     let n = COUNT.swap(0, SeqCst).min(SAID.len());
+    DONE.store(0, SeqCst);
     SAID[..n].iter().map(|s| { let [sig, code, who, v, tid] = [0, 1, 2, 3, 4].map(|i| s[i].load(SeqCst)); Told { sig: sig as i32, code: code as i32, a: who as i32, b: (who >> 32) as i32, v, tid: tid as i64 } }).collect()
 }
 fn act(sig: i32, who: usize) { unsafe { sigaction(sig, &Act { who, mask: [ALL; 16], flags: 4, own: 0 }, std::ptr::null_mut()); } }
@@ -46,7 +50,7 @@ fn start(f: impl FnOnce()) -> i32 { let p = unsafe { fork() }; if p == 0 { f(); 
 fn wait(p: i32) -> String { let mut s = 0i32; loop { match call!(61, p, &raw mut s, 0, 0) { -4 => continue, n if n < 0 => return format!("error {}", -n), _ if s & 127 == 0 => return format!("ended with {}", s >> 8 & 255), _ => return format!("closed by {}", s & 127) } } }
 fn ms(n: u64) { let end = Instant::now() + Duration::from_millis(n); while let Some(d) = end.checked_duration_since(Instant::now()) { thread::sleep(d.max(Duration::from_micros(50))); } }
 /// Waits until so many signals came, for at most five seconds.
-fn until(n: usize) { let end = Instant::now() + Duration::from_secs(5); while COUNT.load(SeqCst) < n && Instant::now() < end { ms(1); } }
+fn until(n: usize) { let end = Instant::now() + Duration::from_secs(5); while DONE.load(SeqCst) < n && Instant::now() < end { ms(1); } }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -70,6 +74,8 @@ fn line(t: &Told, who: i64) -> String {
     }
 }
 fn say(what: &str, who: i64) { let t = told(); println!("{what}: {} came", t.len()); for t in t { println!("  {}", line(&t, who)); } }
+
+fn say_first(what: &str) { let t = told(); println!("{what}: {}, {:?}", t.len() >= 3, t.first().map(|t| (t.sig, t.code, t.v))); }
 
 fn making() {
     println!("clocks: {:?}", [0, 1, 2, 7, -6].map(|c| made(c, &event(10, 0, 0))));
@@ -253,6 +259,33 @@ fn ringing() {
     ms(30);
     println!("18 from a timer, and nobody listens: {s:#x}, then {} {s2}", call!(61, p, &raw mut s2, 1 | 2 | 8, 0));
     call!(62, p, 9);
+    wait(p);
+    // A stopped program goes on by a timer's 18, also when it doesn't listen. One that repeats rests afterwards, or no stop would hold.
+    for (how, gap) in [("at its default", 0), ("at its default", 20), ("ignored", 0), ("ignored", 20), ("set twice", 20), ("blocked", 0), ("blocked", 20)] {
+        let p = start(|| {
+            match how { "ignored" => act(18, 1), "blocked" => { mask(0, bit(18)); } _ => {} }
+            let id = make(1, &event(18, 0, 0));
+            // The first time nobody hears it, and it rests.
+            if how == "set twice" { set(id, MS, MS); ms(20); }
+            set(id, 80 * MS, gap * MS);
+            call!(200, call!(186), 19);
+            ms(5_000);
+        });
+        let (mut on, mut s) = (0, 0i32);
+        while on < 3 {
+            call!(61, p, &raw mut s, 2, 0);
+            let end = Instant::now() + Duration::from_millis(250);
+            while call!(61, p, &raw mut s, 1 | 8, 0) == 0 && Instant::now() < end { ms(1); }
+            if s != 0xFFFF { break; }
+            on += 1;
+            call!(62, p, 19);
+        }
+        println!("stopped, 18 {how}, again after {gap}: it went on {on} times");
+        call!(62, p, 9);
+        wait(p);
+    }
+    // It rings again as soon as somebody listens.
+    let p = start(|| { act(18, 1); set(make(1, &event(18, 0, 6)), MS, 2 * MS); ms(20); catch(18); until(3); say_first("heard later"); });
     wait(p);
     // Whoever stops listening loses what waits, also when it is kept away.
     for how in [0, 1] {
@@ -529,10 +562,10 @@ extern "C" fn broke(sig: i32, info: *const u64, all: *const u64) {
     if matches!(sig, 4 | 8) { println!("  it was there {}", unsafe { *all.add(21) } == at); }
     unsafe { _exit(0) }
 }
+fn one(what: &str, f: &dyn Fn()) { println!("{what}"); let p = start(|| { for s in [4, 5, 7, 8, 11] { act(s, broke as *const () as usize); } f(); }); let r = wait(p); if r != "ended with 0" { println!("  {r}"); } }
+fn read(at: u64) { AT.store(at, SeqCst); unsafe { (at as *const u8).read_volatile() }; }
 fn faults() {
-    let one = |what: &str, f: &dyn Fn()| { println!("{what}"); let p = start(|| { for s in [4, 5, 7, 8, 11] { act(s, broke as *const () as usize); } f(); }); let r = wait(p); if r != "ended with 0" { println!("  {r}"); } };
     let map = |prot: u64, flags: u64, f: i64| call!(9, 0, 4096, prot, flags, f, 0) as u64;
-    let read = |at: u64| { AT.store(at, SeqCst); unsafe { (at as *const u8).read_volatile() }; };
     let write = |at: u64| { AT.store(at, SeqCst); unsafe { (at as *mut u8).write_volatile(1) }; };
     one("nothing there", &|| read(0x123));
     one("nothing there, written", &|| write(0x123));
@@ -541,7 +574,6 @@ fn faults() {
     one("closed", &|| read(map(0, 0x22, -1) + 5));
     one("the kernel's", &|| read(0xFFFF_FFFF_8000_0000));
     one("past the end of a file", &|| { let f = call!(319, c"".as_ptr(), 0); read(map(3, 1, f) + 5) });
-    one("no address", &|| read(1 << 60));
     one("an instruction only the system may use", &|| unsafe { asm!("hlt") });
     one("a stop for a debugger", &|| unsafe { asm!("int3") });
     one("no instruction", &|| unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: ud2", a = out(reg) _, at = in(reg) AT.as_ptr()) });
@@ -557,6 +589,10 @@ fn faults() {
         asm!("fldcw [{h}]", "lea {a}, [rip + 2f]", "mov [{at}], {a}", "fld1", "fldz", "fdivp", "2: fwait", h = in(reg) &how, a = out(reg) _, at = in(reg) AT.as_ptr());
     });
     one("divided by zero", &|| unsafe { asm!("lea {a}, [rip + 2f]", "mov [{at}], {a}", "xor ecx, ecx", "mov eax, 1", "xor edx, edx", "2: div ecx", a = out(reg) _, at = in(reg) AT.as_ptr(), out("ecx") _, out("eax") _, out("edx") _) });
+}
+/// What only a real processor does. QEMU's own, without KVM, takes the first for a page that isn't there and lets the second pass.
+fn chip() {
+    one("no address", &|| read(1 << 60));
     one("divided by zero, with a point", &|| unsafe {
         let (how, zero, one) = (0x1D80u32, 0f64, 1f64);
         asm!("ldmxcsr [{h}]", "movsd xmm0, [{o}]", "lea {a}, [rip + 2f]", "mov [{at}], {a}", "2: divsd xmm0, [{z}]", h = in(reg) &how, o = in(reg) &one, z = in(reg) &zero, a = out(reg) _, at = in(reg) AT.as_ptr(), out("xmm0") _);
@@ -573,7 +609,7 @@ fn main() {
     for a in std::env::args().skip(1) {
         if a == "after" { return after(); }
         println!("== {a}");
-        let p = start(|| { match a.as_str() { "making" => making(), "setting" => setting(), "ringing" => ringing(), "who" => who(), "waiting" => waiting(), "faults" => faults(), "own" => own(), _ => panic!("no such part") } unsafe { _exit(0) } });
+        let p = start(|| { match a.as_str() { "making" => making(), "setting" => setting(), "ringing" => ringing(), "who" => who(), "waiting" => waiting(), "faults" => faults(), "chip" => chip(), "own" => own(), _ => panic!("no such part") } unsafe { _exit(0) } });
         println!("{}", wait(p));
     }
 }

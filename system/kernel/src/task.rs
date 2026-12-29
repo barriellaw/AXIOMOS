@@ -59,8 +59,8 @@ impl Proc {
     fn forget(&self, place: &Waits, bits: u64) {
         place.forget(bits);
         if place.rung.get() & bits == 0 { return; }
-        let used = self.used();
-        for r in self.timers.borrow().iter().flatten().filter(|r| bit(r.sig) & bits != 0 && r.waits(place, r.sig)) { r.rung.set(false); r.timer.take(r.now(used)); }
+        let (used, deaf) = (self.used(), unheard(18, self.actions.borrow()[18].handler));
+        for r in self.timers.borrow().iter().flatten().filter(|r| bit(r.sig) & bits != 0 && r.waits(place, r.sig)) { r.rung.set(false); r.rests.set(r.sig == 18 && deaf); r.timer.take(r.now(used)); }
         place.rung.set(place.rung.get() & !bits);
         self.plan();
     }
@@ -85,10 +85,12 @@ impl Proc {
     pub fn forget_all(&self, sig: i32) {
         for from in TASKS.get().iter().filter(|t| core::ptr::eq(&*t.proc, self)).map(|t| &t.waits).chain([&self.waits]) { self.forget(from, bit(sig)); }
     }
+    /// The program listens to 18 from now on.
+    pub fn wake_timers(&self) { self.timers.borrow().iter().flatten().for_each(|r| r.rests.set(false)); self.plan(); }
     /// Notes when the next timer rings. Whatever changes a timer or takes its ring calls this, or it stays silent.
     pub fn plan(&self) {
         let mut next = (u64::MAX, u64::MAX);
-        for r in self.timers.borrow().iter().flatten().filter(|r| r.timer.at() != 0 && !r.rung.get() && !matches!(r.to, To::Nobody)) {
+        for r in self.timers.borrow().iter().flatten().filter(|r| r.awake()) {
             let n = if r.used { &mut next.1 } else { &mut next.0 };
             *n = (*n).min(r.timer.at());
         }
@@ -98,7 +100,7 @@ impl Proc {
     fn ring(&self) {
         let used = self.used();
         for r in self.timers.borrow().iter().flatten() {
-            if r.rung.get() || r.timer.due(r.now(used)) == 0 { continue; }
+            if !r.awake() || r.timer.due(r.now(used)) == 0 { continue; }
             let thread = match &r.to {
                 To::Nobody => continue,
                 To::Program => None,
@@ -106,8 +108,6 @@ impl Proc {
                 To::Thread(_, t) => match t.upgrade().filter(|t| !t.done.get()) { None => { r.timer.take(r.now(used)); continue; } t => t },
             };
             let place = thread.as_ref().map_or(&self.waits, |t| &t.waits);
-            // 18 that nobody catches would undo every stop, again and again. On Linux such a timer rests.
-            if r.sig == 18 && self.actions.borrow()[18].handler <= 1 { r.timer.take(r.now(used)); continue; }
             r.rung.set(true);
             send(self, place, r.sig, None);
         }

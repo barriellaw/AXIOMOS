@@ -45,8 +45,7 @@ a program chose makes the mixer's work longer.
 piece back; without a card, with one that went silent, or in a safe start, the time does (`arch::now_ns`).
 Programs take equally long either way.
 
-**When nobody plays, nothing is sent.** The stream is started with the first sound and never stopped: QEMU's card goes on
-where it was when pieces come again (tried with 8.2.2). A stopped stream keeps its pieces until it is released, so
+**The stream is started with the first sound and never stopped.** From then on the card gets silence when nobody plays. A stopped stream keeps its pieces until it is released, so
 nothing may wait for them after a stop.
 
 **It stays the simple one.** Spec 45 puts a mixer into a program, `/axiom/sound`, that owns recording, real cards and what
@@ -75,6 +74,7 @@ today needs it.
 | `system/kernel/src/wait.rs` | `ready`, `waitable`, and `arrivals`: a count raised whenever a voice gets room, or edge-triggered epoll hangs |
 | `system/kernel/src/sys.rs` | `open` makes a voice, after `room_for(1)`; `ioctl` handles the requests below; `meta_open`: a character device, 14:3 |
 | `src/lib.rs` | `-audiodev <backend>,id=a0` and `-device virtio-sound-pci,audiodev=a0,streams=1`. **`streams=1`:** the default, 2, opens a recording voice on this computer, probably its microphone. Scripts and tests get no card unless they ask |
+| `src/image.rs`, `build.rs` | ALSA's settings and plugin, and libraries in folders of their own |
 | `src/main.rs` | For `cargo run`, the first of `pipewire`, `pa`, `alsa`, `sdl` with which QEMU really starts: `-audiodev help` lists what was compiled in, and one whose server isn't there ends QEMU. Tried with the device, no disk, and `quit` on its monitor. None: `none` |
 | `system/userland/src/bin/winrun/sound.rs` | **new**. `winmm` playing functions and `Beep`. Remove `MessageBeep` from `gui.rs` |
 | `system/userland/src/bin/dosrun/main.rs` | Ports `0x42`, `0x43`, `0x61` in `port_out` and `port_in`; a speaker voice |
@@ -138,7 +138,7 @@ A voice starts as 8000 Hz, one channel, unsigned 8-bit, the historical default.
 | `0x8010500C` | space | writes `{ blocks free i32, blocks i32, size of one i32, bytes free i32 }`, in the voice's own format |
 | `0x80045017` | delay | bytes, in the voice's own format, that were written and not heard yet, the card's pieces included |
 | `0x8004500B` | formats | writes `0x18`: 8 and 16 |
-| `0xC004500A` | fragments | read and ignored: the blocks stay as they are |
+| `0xC004500A` | fragments | see "Linux programs" |
 | `0x5008`, `0x500E` | post, don't wait | nothing; sets the non-blocking flag |
 
 Numbers from `/usr/include/linux/soundcard.h`. Anything else answers 22.
@@ -201,6 +201,27 @@ the others stay silent for as long as the sound would take.
 - The voice is opened when the speaker is first turned on. If that fails the program goes on in silence. At the end of the program the tone ends, and what was noted before is played first, 200 ms at most.
 - The clock at `0x46C` moves 18.2 times a second. (It moved once a second, by 18.)
 
+### Linux programs
+
+**Neither ALSA in the kernel nor a sound server.** ALSA's library plays through `/dev/dsp` with a plugin of its own project, `libasound_module_pcm_oss.so` (package `libasound2-plugins`), and SDL2, OpenAL and libao know `/dev/dsp` themselves.
+Tried on 2026-12-29 with a prototype: `aplay`, `speaker-test` and `ffplay` (as `dsp` and as `alsa`) played the right tones, as long as they should be. ALSA in the kernel would be forty calls for the same programs.
+45's `/axiom/sound` stays what it is for: programs that know only PulseAudio, recording, and real cards.
+
+- `/etc/asound.conf` is always on the disk and makes `/dev/dsp` ALSA's standard device, through ALSA's `plug`, which converts what a program has.
+- When something on the disk needs `libasound.so.2`, `add_libraries` brings `/usr/share/alsa/alsa.conf` and the plugin along from this computer, if it has them. Programs from packages need the packages `libasound2-data` and
+  `libasound2-plugins`; without the second ALSA says which file it misses.
+- `add_libraries` also looks where a library says that its own are (`RUNPATH`), within the usual places: `libpulse.so.0`, which `ffplay` can't start without, keeps one in a folder of its own.
+- More of `/dev/dsp`:
+
+| Request | Name | Argument |
+|---|---|---|
+| `0xC004500A` | fragments | how many blocks in the upper 16 bits, their size as a power of two (4 to 16) in the lower. At most so much waits in the voice; at least 20 ms and at most half a second do. `0x7FFF` blocks: as many as there is room for |
+| `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free |
+| `0x8004500F` | abilities | `0x1001`: version 1, knows the next two |
+| `0x40045010`, `0x80045010` | trigger | read and ignored; 2. A voice plays as soon as something is written |
+
+- A program that asks for few small blocks is heard sooner, and breaks off sooner beside busy ones: that is its choice.
+
 ## Stages
 
 1. **Card and one tone.** With the `fw_cfg` entry `opt/axiom/tone` present, the kernel plays 440 Hz for one second at the start, through the
@@ -208,9 +229,7 @@ the others stay silent for as long as the sound would take.
 2. **`/dev/dsp`, voices, mixing, the shell's `beep`.**
 3. **Windows.** `Beep`, `MessageBeep`, `PlaySound`, then `waveOut`.
 4. **DOS speaker.**
-5. **Linux programs.** The part of spec 45 that plays through QEMU's card, without USB or a real PC. Not planned yet: whether it is ALSA's device files in the kernel or
-   45's `/axiom/sound` over a local socket is decided in a commit of its own before it is built, with the programs that must then be heard named.
-   Until it is built, most Linux programs stay silent, and `docs/STATUS.md` says so.
+5. **Linux programs,** by "Linux programs" above: the calls that ALSA's own plugin needs, ALSA's settings, and what `add_libraries` leaves out. `aplay`, `speaker-test` and `ffplay` must be heard.
 
 ## Done when
 
@@ -233,6 +252,8 @@ sent before the first sound; after it, pauses are as long as they were. Every te
 - `tests/sound.rs`, without QEMU: rates 4000 and 192000, all formats, odd lengths, cut at every byte, a format changed with sound queued, 32 voices at their loudest.
 - `attack`: each request with its argument at a kernel address; `write` from one; `write` of `1 << 40` bytes; a 9th voice of one program and a 33rd of all; `fork` while
   writing; stopped and killed while waiting.
+- Stage 5: `aplay`, `speaker-test` and `ffplay` of this computer, each found in the file, once with small blocks and beside a second one; skipped with a line when they aren't here, and GitHub installs them. `tests/sound.rs`: the
+  blocks and the place with every rate, over more than one round.
 - Stages 3 and 4: a Windows and a DOS sample through the same file, and each once by the clock without a card. And, because these would pass although they are broken:
   the last header of a second is done after 0.9 to 1.3 s, and the position in the middle is between a third and two thirds; the function runs on another thread that has its own variables; reset, pause and close while
   something waits; two `Beep`s take as long as both; a pause between tones is measured by the clock, since the file doesn't show it; the DOS sample waits by int 15h/86h and by `0x46C`; divisor 0; a million writes to `0x42`;

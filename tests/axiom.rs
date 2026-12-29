@@ -78,19 +78,23 @@ fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owni
 /// A program and those it starts have one memory until somebody writes, and nobody can tell, except by how little it takes.
 #[test]
 fn memory_is_shared_until_written() {
-    agrees("pages", axiom_host::PAGES, "family rights system threads", "first [1, 2, 30, 4], its child [10, 2, 3, 4], and that one's [10, 20, 3, 4], ended 0\n");
+    agrees("pages", axiom_host::PAGES, "family rights system threads files", "first [1, 2, 30, 4], its child [10, 2, 3, 4], and that one's [10, 20, 3, 4], ended 0\n");
     if !ready() { return; }
     // QEMU's own processor keeps a page's old rights until it is told that they changed. KVM hid it when AXIOM forgot to say so.
-    let here = Command::new(axiom_host::PAGES).args(["family", "rights", "system"]).output().unwrap();
-    let (t, _) = changed_run("pages-tcg", "echo start\n/programs/pages family rights system\necho code $?\n", &[("/programs/pages", Path::new(axiom_host::PAGES))], &[("kvm", "tcg"), ("host", "max")], &[], false, ("script finished", 1));
+    let here = Command::new(axiom_host::PAGES).args(["family", "rights", "system", "files"]).output().unwrap();
+    let (t, _) = changed_run("pages-tcg", "echo start\n/programs/pages family rights system files\necho code $?\n", &[("/programs/pages", Path::new(axiom_host::PAGES))], &[("kvm", "tcg"), ("host", "max")], &[], false, ("script finished", 1));
     has(&t, &[&format!("start\n{}code 0\n", String::from_utf8(here.stdout).unwrap())]);
-    let t = inside("pages-cost", "/programs/pages cost\necho code $?\n", &[("/programs/pages", Path::new(axiom_host::PAGES))]);
+    let bash = Path::new("/usr/bin/bash");
+    let extra = [("/programs/pages", Path::new(axiom_host::PAGES)), ("/programs/bash", bash)];
+    let t = inside("pages-cost", "/programs/pages cost\necho code $?\n", &extra[..1 + bash.exists() as usize]);
     has(&t, &["large 1\ncode 0"]);
     let line = |first: &str| t.lines().find(|l| l.starts_with(first)).unwrap_or_else(|| panic!("no {first}\n{t}")).split(' ').filter_map(|w| w.parse().ok()).collect::<Vec<i64>>();
     let ([started, read, wrote, right, left], [a, b, c]) = (line("child ")[..].try_into().unwrap(), line("lost ")[..].try_into().unwrap());
     // In KB: 128 MB in use, of which the child wrote 4.
     assert!(started < 2048 && read < 2048 && (4096..6144).contains(&wrote) && right == 1 && left < 64, "{t}");
     assert!([a, b, c].iter().all(|l| l.abs() < 64), "{t}");
+    // The second and later copies of a program with libraries.
+    if bash.exists() { let each = line("each "); assert!(each.len() == 10 && each[1..].iter().all(|k| *k < 500), "{t}"); }
 }
 
 /// Stopping, going on, what a parent hears of it, and the time that was used.
@@ -1773,6 +1777,62 @@ fn attack_memory() {
     if p == 0 { let on = goes(); write(CLOCK + 2000, 2); call!(231, on as i32); }
     let on = goes();
     assert_eq!((on, end(p), read(CLOCK + 2000)), (true, 1 << 8, 1));
+
+    // A page of a file that everybody may have, taken more often than can be counted: by programs that start others, and by one alone.
+    let own = std::env::current_exe().unwrap();
+    let there = fs::read(&own).unwrap();
+    let f = ask!(2, std::ffi::CString::new(own.to_str().unwrap()).unwrap().as_ptr(), 0);
+    let before = memory("MemFree:");
+    let more = |n: u64| -> Vec<u64> { (0..n).map(|_| { let at = ask!(9, 0, PAGE, 1, 2, f, 0) as u64; assert_eq!(read(at), there[0]); at }).collect() };
+    let mut all = more(2000);
+    let mut hold = [0i32; 2];
+    assert_eq!(call!(22, hold.as_mut_ptr()), 0);
+    let kids: Vec<i64> = (0..18).map(|_| {
+        let p = call!(57);
+        if p == 0 { call!(3, hold[1]); let mut b = 0u8; call!(0, hold[0], &raw mut b, 1); call!(231, all.iter().any(|at| read(*at) != there[0]) as i32); }
+        p
+    }).collect();
+    all.extend(more(500));
+    call!(3, hold[1]);
+    for p in kids { assert_eq!(end(p), 0); }
+    for at in all { assert_eq!((read(at), ask!(11, at, PAGE)), (there[0], 0)); }
+    call!(3, hold[0]);
+    std::thread::sleep(Duration::from_millis(50));
+    let lost = before as i64 - memory("MemFree:") as i64;
+    assert!(lost < 1024, "{lost} KB lost");
+
+    // What is mapped stays what it is while memory fills up and the kernel lets go of its own copies, and so does the file.
+    let len = there.len() as u64;
+    let same = |at: u64| there.iter().enumerate().all(|(i, b)| read(at + i as u64) == *b);
+    let map = || ask!(9, 0, len, 1, 2, f, 0) as u64;
+    let (whole, half) = (map(), map());
+    assert!(same(whole));
+    for i in (0..len).step_by(8192) { assert_eq!(read(half + i), there[i as usize]); }
+    // What a program has of a file is in use, though the kernel has it too. More than the kernel's own part is counted wrongly otherwise. When the
+    // loader has read all files, they are no part of free memory.
+    const LARGE: u64 = 40 << 20;
+    let g = ask!(2, c"/programs/large".as_ptr(), 0);
+    let at = ask!(9, 0, LARGE, 1, 2, g, 0) as u64;
+    let (sum, before) = (|| (0..LARGE).step_by(4096).map(|i| read(at + i + 1) as u64).sum::<u64>(), memory("MemFree:"));
+    let was = sum();
+    let taken = before - memory("MemFree:");
+    assert!((LARGE >> 10..(LARGE >> 10) + 1024).contains(&taken) || taken < 1024 && fs::metadata("/programs/all-read").is_ok(), "{taken} KB");
+    let all = fill();
+    assert_eq!(sum(), was);
+    assert!(same(whole));
+    for i in (0..len).step_by(8192) { assert_eq!(read(half + i), there[i as usize]); }
+    empty(all);
+    assert!(same(half) && same(map()) && fs::read(&own).unwrap() == there);
+
+    // A page that both had before the file changed stays the same for both.
+    let name = "/programs/changes";
+    let g = ask!(2, c"/programs/changes".as_ptr(), 0);
+    let at = ask!(9, 0, 2 * PAGE, 1, 2, g, 0) as u64;
+    let was = read(at);
+    let p = call!(57);
+    if p == 0 { std::thread::sleep(Duration::from_millis(100)); call!(231, (read(at) != was) as i32); }
+    fs::write(name, [was ^ 1; 8192]).unwrap();
+    assert_eq!((read(at), end(p), fs::read(name).unwrap()[0]), (was, 0, was ^ 1));
     println!("memory held");
 }
 
@@ -1794,13 +1854,23 @@ fn a_hostile_program_cannot_reach_the_kernel() {
         }
         b
     };
-    let (wide, lost) = (temp("wide"), temp("lost"));
+    let (wide, lost, zeros, large) = (temp("wide"), temp("lost"), temp("zeros"), pattern("large", 40));
+    // Its first page ends in the middle of the file's. Behind that it has zeros, and it ends with the one it looks at: movzx edi, [0x400800]; exit_group.
+    let mut z = program(2, 0x40_0078, &[(0x40_0000, 4096)]);
+    z.truncate(0x78);
+    z.extend([0x0F, 0xB6, 0x3D, 0x81, 7, 0, 0, 0xB8, 0xE7, 0, 0, 0, 0x0F, 5]);
+    (z[68], z[96]) = (5, z.len() as u8);
+    z.resize(8192, 0x55);
+    fs::write(&zeros, z).unwrap();
     fs::write(&wide, program(3, 0x100, &[(0, 4096), (0x7000_0000_0000, 4096)])).unwrap();
     fs::write(&lost, program(2, 1 << 60, &[(0x40_0000, 4096)])).unwrap();
-    let t = inside("attack", "/programs/wide\necho wide gave $?\n/programs/lost\necho lost gave $?\n/programs/attack --ignored --exact attack --nocapture\n/programs/attack --ignored --exact attack_memory --nocapture\n/programs/hello-linux\n",
-        &[("/programs/wide", &wide), ("/programs/lost", &lost), ("/programs/attack", &std::env::current_exe().unwrap())]);
-    for f in [wide, lost] { let _ = fs::remove_file(f); }
-    has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "attack needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.", "memory held", "Hello from a Linux program"]);
+    // The last one says that the loader reads everything.
+    let (own, pages) = (std::env::current_exe().unwrap(), Path::new(axiom_host::PAGES));
+    let files: [(&str, &Path); 7] = [("/programs/zeros", &zeros), ("/programs/large", &large), ("/programs/wide", &wide), ("/programs/lost", &lost), ("/programs/changes", pages), ("/programs/attack", &own), ("/programs/all-read", pages)];
+    let t = inside("attack", "/programs/zeros\necho zeros gave $?\n/programs/wide\necho wide gave $?\n/programs/lost\necho lost gave $?\n/programs/attack --ignored --exact attack --nocapture\n/programs/attack --ignored --exact attack_memory --nocapture\n/programs/hello-linux\n",
+        &files[..files.len() - as_needed() as usize]);
+    for f in [wide, lost, zeros, large] { let _ = fs::remove_file(f); }
+    has(&t, &["zeros gave 0", "wide gave 126", "lost gave 126", "every attack was refused", "attack needed more memory than this computer has left and was closed. AXIOM and your other programs are fine.", "memory held", "Hello from a Linux program"]);
 }
 /// A program that takes all memory is closed, and told so. It didn't touch what isn't its own.
 #[test]

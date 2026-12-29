@@ -131,6 +131,41 @@ fn threads() {
     println!("the child saw none of it: {}", end(c));
 }
 
+/// A file that other programs run from: this one. Everybody may have the same pages of it, and nobody may change them.
+fn files() {
+    let own = std::env::current_exe().unwrap();
+    let there = fs::read(&own).unwrap();
+    let f = call!(2, std::ffi::CString::new(own.to_str().unwrap()).unwrap().as_ptr(), 0);
+    let len = there.len() as u64;
+    let map = |prot: u64| call!(9, 0, len, prot, 2, f, 0) as u64;
+    let same = |at: u64| there.iter().enumerate().all(|(i, b)| see(at + i as u64) == *b);
+    let a = map(1);
+    println!("the same {}, and zeros behind it {}", same(a), (len..len.next_multiple_of(PAGE)).all(|i| see(a + i) == 0));
+    // A page that wasn't there yet, first touched by the system: from a pipe, and with a number for a new program.
+    let (b, p, num) = (map(3), pipe(), |at: u64| unsafe { (at as *const i32).read_volatile() } as i64);
+    call!(1, p.1, [7u8; 100].as_ptr(), 100);
+    let got = call!(0, p.0, b + 2 * PAGE - 50, 100);
+    println!("read {got}: {:?}, around it the file {}", [see(b + 2 * PAGE - 50), see(b + 2 * PAGE + 49)], see(b + 2 * PAGE - 51) == there[2 * 4096 - 51] && see(b + 2 * PAGE + 50) == there[2 * 4096 + 50]);
+    let c = call!(56, 0x110_0000 | 17, 0, b + 4 * PAGE, b + 5 * PAGE, 0);
+    if c == 0 { let n = (num(b + 5 * PAGE) == call!(39)) as i32; call!(231, n + 2 * (see(b + 4 * PAGE) == there[4 * 4096]) as i32); }
+    println!("number here {}, the child knew its own: {}", num(b + 4 * PAGE) == c, end(c));
+    // Read first, made writable later, by the one and by the other.
+    let d = map(1);
+    see(d); see(d + PAGE);
+    let c = child(|| { let e = call!(10, d, 2 * PAGE, 3); put(d, !there[0]); (e == 0 && see(d) == !there[0] && see(d + PAGE) == there[4096]) as i32 });
+    let ended = end(c);
+    let e = call!(10, d, 2 * PAGE, 3);
+    let was = see(d) == there[0];
+    put(d, 1); put(d + PAGE, 1);
+    println!("made writable {e}, still the file's {was}, the child: {ended}");
+    // Writable from the start, but read first.
+    let g = map(3);
+    let was = see(g + PAGE) == there[4096];
+    put(g + PAGE, !there[4096]);
+    println!("read, then written {was} {}", see(g + PAGE) == !there[4096]);
+    println!("nobody changed it: {} {} {}", same(a), same(map(1)), fs::read(&own).unwrap() == there);
+}
+
 /// Free memory in KB. What was let go a moment ago is counted first.
 fn free() -> i64 { thread::sleep(Duration::from_millis(30)); word("MemFree:") }
 fn word(what: &str) -> i64 { fs::read_to_string("/proc/meminfo").unwrap().lines().find_map(|l| l.strip_prefix(what)?.trim_end_matches("kB").trim().parse().ok()).unwrap() }
@@ -165,6 +200,19 @@ fn cost() {
         was = now;
     }
     println!("lost {} {} {}", lost[1], lost[2], lost[3]);
+    // Ten that wait, of a program with libraries. The first brings the files in.
+    if fs::metadata("/programs/bash").is_ok() {
+        let (mut was, mut each, mut all) = (free(), vec![], vec![]);
+        for _ in 0..10 {
+            all.push(std::process::Command::new("/programs/bash").args(["-c", "read x"]).stdin(std::process::Stdio::piped()).spawn().unwrap());
+            thread::sleep(Duration::from_millis(200));
+            let now = free();
+            each.push(was - now);
+            was = now;
+        }
+        println!("each {}", each.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" "));
+        for mut c in all { drop(c.stdin.take()); c.wait().unwrap(); }
+    }
     // Nearly everything there is.
     let most = word("MemTotal:") as u64 / 4 * 88 / 100;
     let at = new(most, 3);
@@ -176,6 +224,6 @@ fn cost() {
 fn main() {
     for part in std::env::args().skip(1) {
         println!("-- {part}");
-        match &part[..] { "family" => family(), "rights" => rights(), "system" => system(), "threads" => threads(), "cost" => cost(), _ => println!("no such part") }
+        match &part[..] { "family" => family(), "rights" => rights(), "system" => system(), "threads" => threads(), "files" => files(), "cost" => cost(), _ => println!("no such part") }
     }
 }

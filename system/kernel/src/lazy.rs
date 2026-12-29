@@ -27,21 +27,24 @@ struct Slot { key: Key, frames: [u64; PAGES], used: u64, fresh: bool }
 struct Cache { slots: Vec<Slot>, full: u64, clock: u64, hand: usize, spare: [u64; PAGES], held: Option<Key> }
 static CACHE: Global<Option<Cache>> = Global::new(None);
 
-/// How many pages could be given back.
-pub fn droppable() -> u64 { CACHE.get().as_ref().map_or(0, |c| c.full * PAGES as u64) }
+/// How many pages could be given back. Those that programs have too stay with them.
+pub fn droppable() -> u64 { CACHE.get().as_ref().map_or(0, |c| c.full * PAGES as u64 - mem::shown()) }
 
-/// Gives pages back until enough are free. What was used since the last time gets a second chance.
+/// Gives pages back until enough are free. What was used since the last time gets a second chance. Pieces that programs have a part of go last:
+/// the next program would read them again, and then they are in memory twice.
 pub fn give_back() {
     let Some(c) = CACHE.get().as_mut() else { return };
-    for _ in 0..c.slots.len() * 2 {
-        if c.full == 0 || mem::free_pages() >= HIGH { return; }
+    for some in [false, true] { for _ in 0..c.slots.len() * 2 {
+        if mem::free_pages() >= HIGH || c.full * PAGES as u64 == mem::shown() { return; }
         c.hand = (c.hand + 1) % c.slots.len();
         let s = &mut c.slots[c.hand];
         if s.frames[0] == 0 { continue; }
+        let shown = s.frames.iter().filter(|p| mem::is_shown(**p)).count();
+        if shown == PAGES || shown > 0 && !some { continue; }
         if core::mem::take(&mut s.fresh) { continue; }
-        for p in core::mem::take(&mut s.frames) { mem::free_frame(p); }
+        for p in core::mem::take(&mut s.frames) { mem::unkeep(p); }
         c.full -= 1;
-    }
+    } }
 }
 
 fn set(c: &Cache, key: Key) -> core::ops::Range<usize> {
@@ -62,7 +65,8 @@ fn enter(key: Key, frames: [u64; PAGES]) {
     let Some(c) = CACHE.get().as_mut() else { return };
     let (at, now) = (set(c, key), c.clock);
     let Some(s) = c.slots[at].iter_mut().min_by_key(|s| if s.frames[0] == 0 { 0 } else { s.used }) else { return };
-    if s.frames[0] == 0 { c.full += 1; } else { for p in s.frames { mem::free_frame(p); } }
+    if s.frames[0] == 0 { c.full += 1; } else { for p in s.frames { mem::unkeep(p); } }
+    for p in frames { mem::keep(p); }
     *s = Slot { key, frames, used: now, fresh: true };
 }
 /// Pages for a piece that is kept, if there is memory for one.
@@ -92,6 +96,12 @@ fn piece(key: Key) -> Result<[u64; PAGES], i32> {
     Ok(to)
 }
 
+/// The page that has this page of a file. None: it can't be read, or there is no memory to keep its piece, and the next one takes its place.
+pub fn frame(f: Later, off: u64) -> Option<u64> {
+    let from = off / PIECE * PIECE;
+    let p = piece((f.disk, f.sector + from / blk::SECTOR as u64, (f.len - from).min(PIECE))).ok()?[((off - from) / 4096) as usize];
+    CACHE.get().as_ref().is_some_and(|c| !c.spare.contains(&p)).then_some(p)
+}
 /// Copies a part of a file. Less than asked for only where the file ends.
 pub fn read(f: Later, off: u64, out: &mut [u8]) -> Result<usize, i32> {
     let len = (out.len() as u64).min(f.len.saturating_sub(off)) as usize;

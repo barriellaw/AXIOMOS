@@ -174,6 +174,16 @@ impl Node {
     pub fn page(&self, n: u64) -> Option<Option<u64>> {
         match &mut *self.kind.borrow_mut() { Kind::File(Data::Shared(p)) if n < p.len.div_ceil(4096) => Some(p.page(n)), _ => None }
     }
+    /// The page of memory that has this page of a start-up file, and whether its users are counted. None: there is none, or it won't stay. It is only
+    /// good until the next request for memory.
+    pub fn frame(&self, off: u64) -> Option<(u64, bool)> {
+        if off % 4096 != 0 || off.checked_add(4096)? > self.len() { return None; }
+        match &*self.kind.borrow() {
+            Kind::File(Data::Disk(b)) => Some(b.as_ptr() as u64 - mem::p2v(0) as u64 + off).filter(|p| p % 4096 == 0).map(|p| (p, false)),
+            Kind::File(Data::Later(l)) => lazy::frame(*l, off).map(|p| (p, true)),
+            _ => None,
+        }
+    }
     pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_) | Data::Later(_))) }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
         // Nothing at a place behind the end stays nothing. It would make the file longer, also longer than the program may.

@@ -29,6 +29,20 @@ pub fn free_pages() -> u64 { FRAMES.get().free }
 /// the highest page of memory that is handed out asks for.
 static USERS: Global<&'static mut [u16]> = Global::new(&mut []);
 const FREE: u16 = 0x7FFF;
+/// The page also belongs to a piece that `lazy.rs` keeps, which is its first user.
+const KEPT: u16 = 1 << 15;
+/// How many of those programs have too. They aren't free when the piece goes.
+static SHOWN: Global<u64> = Global::new(0);
+pub fn shown() -> u64 { *SHOWN.get() }
+/// Whether a page that `lazy.rs` keeps is also in a program.
+pub fn is_shown(p: u64) -> bool { users(p).is_some_and(|u| *u > KEPT) }
+pub fn keep(p: u64) { if let Some(u) = users(p) { *u |= KEPT; } }
+/// `lazy.rs` doesn't keep it any more. Programs that have it still do.
+pub fn unkeep(p: u64) {
+    if is_shown(p) { *SHOWN.get() -= 1; }
+    if let Some(u) = users(p) { *u &= !KEPT; }
+    free_frame(p);
+}
 fn users(p: u64) -> Option<&'static mut u16> { USERS.get().get_mut((p / PAGE) as usize) }
 /// Whether nobody else has this page.
 fn alone(p: u64) -> bool { users(p).is_none_or(|u| *u == 0) }
@@ -36,7 +50,8 @@ fn alone(p: u64) -> bool { users(p).is_none_or(|u| *u == 0) }
 fn share_frame(p: u64) -> bool {
     let Some(u) = users(p) else { return false };
     if *u == FREE { lost("a free page was shared"); }
-    if *u == FREE - 1 { return false; }
+    if *u & !KEPT == FREE - 1 { return false; }
+    if *u == KEPT { *SHOWN.get() += 1; }
     *u += 1;
     true
 }
@@ -62,7 +77,7 @@ fn take_frame() -> Option<u64> {
 }
 /// One user fewer. The page is free when that was the last.
 pub fn free_frame(p: u64) {
-    match users(p) { Some(u) if *u == FREE => lost("a page was given back twice"), Some(u) if *u > 0 => { *u -= 1; return } Some(u) => *u = FREE, None => {} }
+    match users(p) { Some(u) if matches!(*u, FREE | KEPT) => lost("a page was given back twice"), Some(u) if *u > 0 => { *u -= 1; if *u == KEPT { *SHOWN.get() -= 1; } return } Some(u) => *u = FREE, None => {} }
     let f = FRAMES.get();
     unsafe { *(p2v(p) as *mut u64) = f.list };
     f.list = p;
@@ -335,7 +350,7 @@ pub enum Back {
     /// The file's own pages. `ro`: the program may never write to them, whatever it asks for later.
     Shared { node: NodeRef, off: u64, ro: bool },
 }
-/// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
+/// Marks a page that belongs to a shared file, or to a start-up file that the loader read, and not to the space it is in. Never free or count it there.
 const NOT_OURS: u64 = 1 << 10;
 /// Marks a page that others may see. It never has bit 1 (may be written), whatever its region allows, because that can change later: whoever may
 /// write gets a copy first, or the page itself when nobody else has it any more.
@@ -468,6 +483,14 @@ impl Space {
         }
         if let Back::Shared { node, off, .. } = &r.back {
             return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; self.one_more(); Ready } Some(None) => NoMemory, None => PastEnd };
+        }
+        // A whole page of a start-up file is there once for everybody. The rest of a last page has to read as zeros, so that one is copied. The place in
+        // the table was found before the page, and nothing asks for memory after it: that could take the page away.
+        if let Back::File { node, off, len } = &r.back && !write && page - r.start + PAGE <= *len
+            && let Some((p, counted)) = node.frame(off + page - r.start) && (!counted || share_frame(p)) {
+            *e = p | bits(r.prot) & !2 | COPY | if counted { 0 } else { NOT_OURS };
+            self.one_more();
+            return Ready;
         }
         let Some(p) = enough().then(alloc_frame).flatten() else { return NoMemory };
         if let Back::File { node, off, len } = &r.back {

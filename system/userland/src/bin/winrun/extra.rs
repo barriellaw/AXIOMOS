@@ -1,5 +1,5 @@
 //! Smaller Windows functions that real programs turned out to ask for.
-use crate::{api, base::*, crt, kernel::*};
+use crate::{api, base::*, crt, kernel::*, time::GetLocalTime};
 use userland::syscall;
 
 fn date_text(p: usize, f: &str) -> String {
@@ -70,13 +70,6 @@ api! {
     CreateWaitableTimerW(s: usize, m: i32, n: W) -> usize { CreateWaitableTimerExW(s, std::ptr::null(), 0, 0) }
     GetDiskFreeSpaceW(p: W, a: *mut u32, b: *mut u32, c: *mut u32, d: *mut u32) -> i32 { let mut s = [0u64; 14]; syscall(99, [s.as_mut_ptr() as u64, 0, 0, 0, 0, 0]); give(a, 8); give(b, 512); give(c, (s[5] / 4096) as u32); give(d, (s[4] / 4096) as u32); 1 }
     GetDiskFreeSpaceA(p: A, a: *mut u32, b: *mut u32, c: *mut u32, d: *mut u32) -> i32 { GetDiskFreeSpaceW(std::ptr::null(), a, b, c, d) }
-    SystemTimeToFileTime(p: usize, o: *mut u64) -> i32 {
-        let t: [u16; 8] = rd(p);
-        if !(1..=12).contains(&t[1]) || !(1..=31).contains(&t[3]) { set_error(87); return 0; }
-        let mut m = [t[6] as i32, t[5] as i32, t[4] as i32, t[3] as i32, t[1] as i32 - 1, t[0] as i32 - 1900, 0, 0, 0];
-        o.write_unaligned((crt::mktime(&mut m) + 11_644_473_600) as u64 * 10_000_000 + t[7] as u64 * 10_000);
-        1
-    }
     CompareFileTime(a: *const u64, b: *const u64) -> i32 { a.read_unaligned().cmp(&b.read_unaligned()) as i32 }
     GetDateFormatW(l: u32, f: u32, t: usize, p: W, b: *mut u16, n: i32) -> i32 { let p = if p.is_null() { if f & 2 != 0 { "dddd, MMMM d, yyyy".into() } else { "M/d/yyyy".to_string() } } else { wstr(p) }; sized(&date_text(t, &p), b, n) }
     GetTimeFormatW(l: u32, f: u32, t: usize, p: W, b: *mut u16, n: i32) -> i32 { let p = if p.is_null() { if f & 2 != 0 { "h:mm tt".into() } else { "h:mm:ss tt".to_string() } } else { wstr(p) }; sized(&date_text(t, &p), b, n) }

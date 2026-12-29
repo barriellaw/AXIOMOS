@@ -546,6 +546,8 @@ impl Space {
         let put = |at: u64, v: u64| unsafe { let q = p2v(p + at) as *mut u32; q.add(2).write_volatile((v >> 32) as u32); q.write_volatile(v as u32); q.add(1).write_volatile((v >> 32) as u32); };
         put(8, up / 100);
         put(0x14, crate::fs::unix_ns() / 100 + 116_444_736_000_000_000);
+        // What has to be added to local time to get UTC.
+        put(0x20, (-crate::settings::offset() * 10_000_000) as u64);
         unsafe { (p2v(p + 0x320) as *mut u64).write_volatile(up / 1_000_000 * 64 / 1000) };
     }
     pub fn resident(&self) -> u64 { self.pages.0 * PAGE }

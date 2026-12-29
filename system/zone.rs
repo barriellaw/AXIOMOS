@@ -54,39 +54,62 @@ fn block(b: &[u8], wide: usize) -> Option<(&[u8], &[u8], &[u8], &[u8])> {
     let (kinds, rest) = rest.split_at_checked(kinds.checked_mul(6)?)?;
     Some((moments, which, kinds, rest.get(names.checked_add(leaps.checked_mul(wide + 4)?)?.checked_add(flags)?..)?))
 }
+/// The block that counts, with how long a moment is in it. A newer file has a second one, with longer moments.
+fn newest(b: &[u8]) -> Option<(usize, (&[u8], &[u8], &[u8], &[u8]))> {
+    let old = block(b, 4)?;
+    if b[4] >= b'2' { Some((8, block(old.3, 8)?)) } else { Some((4, old)) }
+}
+/// The last line of a newer file, without its ends.
+fn last_line(rest: &[u8]) -> Option<&[u8]> {
+    let line = rest.strip_prefix(b"\n")?;
+    // The kernel may ask, and has no time for a line of megabytes.
+    Some(&line[..line.iter().take(LONGEST + 1).position(|b| *b == b'\n')?])
+}
 fn read(b: &[u8], t: i64) -> Option<i64> {
-    let (mut wide, (mut moments, mut which, mut kinds, mut rest)) = (4, block(b, 4)?);
-    let newer = b[4] >= b'2';
-    if newer { wide = 8; (moments, which, kinds, rest) = block(rest, 8)?; }
+    let (wide, (moments, which, kinds, rest)) = newest(b)?;
     let (mut low, mut high) = (0, which.len());
     while low < high { let i = (low + high) / 2; if number(&moments[i * wide..][..wide]) <= t { low = i + 1; } else { high = i; } }
-    // After the last change the rule holds: the last line of the file.
-    if newer && low == which.len() {
-        let line = rest.strip_prefix(b"\n")?;
-        // The kernel may ask, and has no time for a line of megabytes.
-        let line = &line[..line.iter().take(LONGEST + 1).position(|b| *b == b'\n')?];
-        if !line.is_empty() { return rule(line, t); }
+    // After the last change the rule holds.
+    if wide == 8 && low == which.len() {
+        let line = last_line(rest)?;
+        if !line.is_empty() { return Some(rule(line)?.at(t)); }
     }
     let kind = if low == 0 { 0 } else { which[low - 1] as usize };
     Some(number(kinds.get(kind * 6..)?.get(..4)?))
 }
 
-/// `WET0WEST,M3.5.0/1,M10.5.0`: the usual offset, the other one, when that begins and when it ends. Offsets are west of UTC.
-fn rule(mut s: &[u8], t: i64) -> Option<i64> {
+/// What holds every year after the last change that a zone file lists. Offsets are seconds ahead of UTC. In most places the other offset is that of
+/// summer and the larger one; in Dublin it is that of winter.
+pub struct Yearly<'a> { pub usual: i64, pub name: &'a [u8], pub other: Option<Other<'a>> }
+/// `from` is by the clocks before the change, and so is `to`. `moment_of` says what the numbers are.
+pub struct Other<'a> { pub offset: i64, pub name: &'a [u8], pub from: [i64; 4], pub to: [i64; 4] }
+pub fn yearly(zone_file: &[u8]) -> Option<Yearly<'_>> {
+    let (wide, (.., rest)) = newest(zone_file)?;
+    if wide != 8 { return None; }
+    rule(last_line(rest)?)
+}
+impl Yearly<'_> {
+    pub fn at(&self, t: i64) -> i64 {
+        let Some(o) = &self.other else { return self.usual };
+        // A change can lie up to a week from its day, so the years on both sides count too. The latest one that has been decides.
+        let year = date(t.div_euclid(DAY)).0;
+        let all = (year - 1..=year + 1).flat_map(|y| [(moment_of(o.from, y).saturating_sub(self.usual), o.offset), (moment_of(o.to, y).saturating_sub(o.offset), self.usual)]);
+        all.filter(|c| c.0 <= t).max_by_key(|c| c.0).map_or(self.usual, |c| c.1)
+    }
+}
+/// `WET0WEST,M3.5.0/1,M10.5.0`: the usual offset, the other one, when that begins and when it ends. Offsets are west of UTC there.
+fn rule(mut s: &[u8]) -> Option<Yearly<'_>> {
     let s = &mut s;
-    name(s)?;
+    let usual_name = name(s)?;
     let usual = -time(s, 24)?;
-    if s.is_empty() { return Some(usual); }
-    name(s)?;
-    let other = if s.first().is_none_or(|c| *c == b',') { usual + 3600 } else { -time(s, 24)? };
+    let only = Yearly { usual, name: usual_name, other: None };
+    if s.is_empty() { return Some(only); }
+    let name = name(s)?;
+    let offset = if s.first().is_none_or(|c| *c == b',') { usual + 3600 } else { -time(s, 24)? };
     // The two rarer ways to name a day aren't in use anywhere.
-    if s.is_empty() || matches!(s.get(1), Some(b'J' | b'0'..=b'9')) { return Some(usual); }
+    if s.is_empty() || matches!(s.get(1), Some(b'J' | b'0'..=b'9')) { return Some(only); }
     let (from, to) = (change(s)?, change(s)?);
-    if !s.is_empty() { return None; }
-    // A change can lie up to a week from its day, so the years on both sides count too. The latest one that has been decides.
-    let year = date(t.div_euclid(DAY)).0;
-    let all = (year - 1..=year + 1).flat_map(|y| [(moment_of(from, y).saturating_sub(usual), other), (moment_of(to, y).saturating_sub(other), usual)]);
-    all.filter(|c| c.0 <= t).max_by_key(|c| c.0).map(|c| c.1)
+    s.is_empty().then_some(Yearly { other: Some(Other { offset, name, from, to }), ..only })
 }
 fn eat(s: &mut &[u8], c: u8) -> Option<()> { *s = s.strip_prefix(&[c])?; Some(()) }
 fn digits(s: &mut &[u8], most: i64) -> Option<i64> {
@@ -96,10 +119,11 @@ fn digits(s: &mut &[u8], most: i64) -> Option<i64> {
     let v = d.iter().fold(0, |v, c| v * 10 + (c - b'0') as i64);
     (n > 0 && v <= most).then_some(v)
 }
-fn name(s: &mut &[u8]) -> Option<()> {
+fn name<'a>(s: &mut &'a [u8]) -> Option<&'a [u8]> {
     let n = if s.first() == Some(&b'<') { s.iter().position(|c| *c == b'>')? + 1 } else { s.iter().take_while(|c| c.is_ascii_alphabetic()).count() };
-    *s = &s[n..];
-    (n >= 3).then_some(())
+    let (name, rest) = s.split_at(n);
+    *s = rest;
+    (n >= 3).then(|| name.strip_prefix(b"<").map_or(name, |n| &n[..n.len() - 1]))
 }
 /// Hours, and minutes and seconds if they are there.
 fn time(s: &mut &[u8], most: i64) -> Option<i64> {
@@ -119,8 +143,8 @@ fn change(s: &mut &[u8]) -> Option<[i64; 4]> {
     eat(s, b'.')?;
     Some([month, week, digits(s, 6)?, if eat(s, b'/').is_some() { time(s, 167)? } else { 7200 }])
 }
-/// By the clocks there.
-fn moment_of([month, week, day, time]: [i64; 4], year: i64) -> i64 {
+/// When a change is in a year, by the clocks there before it: its month, week (5 is the last), day of the week, and seconds after midnight.
+pub fn moment_of([month, week, day, time]: [i64; 4], year: i64) -> i64 {
     let first = days(year, month, 1);
     let mut d = first + (day - weekday(first)).rem_euclid(7) + 7 * (week - 1);
     if d >= if month == 12 { days(year + 1, 1, 1) } else { days(year, month + 1, 1) } { d -= 7; }

@@ -113,8 +113,8 @@ fn list() -> bool {
     if clock() < read::SET { println!("The clock isn't set, so nothing runs at a time of the day yet."); }
     true
 }
-/// A time without its seconds.
-fn minute(t: i64) -> String { format!("{} UTC", &stamp(t)[..16]) }
+/// A time by the clocks here, without its seconds.
+fn minute(t: i64) -> String { watch::minute(t, &userland::place().unwrap_or_default()) }
 fn log(name: &str) -> bool {
     if !read::named(name) { eprintln!("\"{}\" can't be a service's name.", read::short(name)); return false; }
     // What the watcher hasn't written down yet. Without one, all there is lies in the file.
@@ -123,7 +123,12 @@ fn log(name: &str) -> bool {
     // A name can have moved from one to the other. The one that somebody wrote to last counts.
     let last = [LOGS, KEPT].map(|l| format!("{l}/{name}.log")).into_iter().max_by_key(|p| fs::symlink_metadata(p).and_then(|m| m.modified()).ok()).unwrap_or_default();
     match open(fs::OpenOptions::new().read(true), &last).and_then(|mut f| f.read_to_end(&mut b)) {
-        Ok(_) => { let _ = io::stdout().write_all(&b); true }
+        Ok(_) => {
+            let z = userland::place().unwrap_or_default();
+            if zone::offset(&z, clock()) != 0 || zone::yearly(&z).is_some_and(|y| y.usual != 0 || y.other.is_some()) { eprintln!("The times in this log are in UTC."); }
+            let _ = io::stdout().write_all(&b);
+            true
+        }
         Err(_) => { eprintln!("{name} has no log yet."); false }
     }
 }
@@ -137,7 +142,7 @@ fn check(file: &str) -> bool {
     let s = match contents(&at, true, &mut (1 << 20)).and_then(|text| read::read(&File { whose, folder: &folder, name: &name, text: &text })) { Ok(s) => s, Err(why) => { eprintln!("{}", if why.contains(".service") { why } else { format!("{} can't be used: {why}", read::short(&name)) }); return false; } };
     if let Some(why) = userland::explain(&s.run[0]) { eprintln!("{} can't be started: {why}", s.run[0]); return false; }
     let now = clock();
-    let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &[]) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
+    let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &userland::place().unwrap_or_default()) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
     println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nEach of its programs may use {} of memory and have {} files open.", read::told(s.memory), s.files);
     true
 }
@@ -245,7 +250,7 @@ fn gather(own: bool, files: &[String], known: &mut [Vec<Found>; 3]) -> (Vec<Serv
 #[derive(Default)]
 struct Live { /** The main program, until it was waited for. */ pid: i64, /** Until nobody is left in it. */ group: i64, out: Option<fs::File>, ready: Option<fs::File>, said: Vec<u8>, lines: Lines, /** To be written down. */ text: String, /** Lines that found no room. */ lost: usize, socket: Option<OwnedFd>, /** Its name, and the number of the file that got it. */ path: Option<(String, u64)> }
 struct Client { id: u64, s: UnixStream, got: Vec<u8>, asked: bool, say: Option<Vec<u8>>, until: u64 }
-struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, files: Vec<String>, /** What each folder had when it could be read the last time. */ known: [Vec<Found>; 3], began: Instant, write_at: Option<u64>, dirty: bool, /** What the two files of what is remembered say, a person's as the second. */ kept: [String; 2], gone: bool }
+struct Watcher { w: Watch, live: Vec<Live>, clients: Vec<Client>, last: u64, own: bool, /** Which file says what zone it is. */ place: Option<[i64; 4]>, files: Vec<String>, /** What each folder had when it could be read the last time. */ known: [Vec<Found>; 3], began: Instant, write_at: Option<u64>, dirty: bool, /** What the two files of what is remembered say, a person's as the second. */ kept: [String; 2], gone: bool }
 
 /// Moves a file up and out of the way. The copy closes when a program starts.
 fn lift(f: OwnedFd) -> io::Result<OwnedFd> { let n = call(72, [f.as_raw_fd() as u64, 1030, HIGH]); if n < 0 { Err(io::Error::from_raw_os_error(-n as i32)) } else { Ok(unsafe { OwnedFd::from_raw_fd(n as i32) }) } }
@@ -272,9 +277,10 @@ fn watcher(own: bool, files: &[&str]) -> bool {
     let began = Instant::now();
     // In a safe start nothing of a person's is even looked at.
     let kept = [text(STATE), if own { String::new() } else { text(&format!("{KEPT}/state")) }];
-    let (mut w, mut first) = Watch::new(all, refused, [&kept[0], &kept[1]], &text(RAN), Now { ms: 0, clock: clock() });
+    let (place, zone) = (userland::place_seen(), userland::place().unwrap_or_default());
+    let (mut w, mut first) = Watch::new(all, refused, [&kept[0], &kept[1]], &text(RAN), zone, Now { ms: 0, clock: clock() });
     if whole && !own && files.is_empty() { first.extend(w.gone()); }
-    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, known, began, write_at: None, dirty: false, kept, gone: false };
+    let mut me = Watcher { w, live: vec![], clients: vec![], last: 0, own, files, known, began, write_at: None, dirty: false, kept, gone: false, place };
     me.act(first);
     while !me.gone { me.round(&ear, &bell); }
     me.write_all();
@@ -366,6 +372,9 @@ impl Watcher {
         let wait = until.map_or(-1, |t| t.saturating_sub(ms).min(1 << 30) as i64);
         let n = call(7, [files.as_mut_ptr() as u64, files.len() as u64, wait as u64]);
         let there: Vec<Who> = if n > 0 { files.iter().zip(&who).filter(|(f, _)| f[1] >> 16 != 0).map(|(_, w)| *w).collect() } else { vec![] };
+        // At the latest a minute after it changed, as long as there are jobs.
+        let seen = userland::place_seen();
+        if seen != self.place && let Ok(z) = userland::place() { self.place = seen; let now = self.now(); let d = self.w.moved(z, now); self.act(d); }
         for w in there {
             match w {
                 Who::Bell => self.bell(bell),

@@ -5,6 +5,38 @@ use std::arch::asm;
 #[path = "../../font/draw.rs"]
 pub mod draw;
 pub mod text;
+#[path = "../../zone.rs"]
+pub mod zone;
+
+const PLACE: &str = "/etc/localtime";
+/// The rules that clocks here follow, to be given to `zone`. Empty, which is UTC, when there are none. An error: they can't be read just now.
+pub fn place() -> std::io::Result<Vec<u8>> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    // Without waiting: somebody may have put a pipe there.
+    let f = match std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(PLACE) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), f => f? };
+    const MOST: u64 = 64 << 10;
+    if !f.metadata()?.is_file() || f.metadata()?.len() > MOST { return Ok(vec![]); }
+    let mut b = vec![];
+    f.take(MOST).read_to_end(&mut b)?;
+    Ok(b)
+}
+/// Which file `place` would read. Another answer means that clocks may follow other rules now.
+pub fn place_seen() -> Option<[i64; 4]> { use std::os::unix::fs::MetadataExt; std::fs::metadata(PLACE).ok().map(|m| [m.ino() as i64, m.mtime(), m.mtime_nsec(), m.len() as i64]) }
+/// The same for a program that asks often: it looks again after a second.
+pub fn here() -> std::sync::Arc<Vec<u8>> {
+    use std::{sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
+    struct Here { asked: Option<Instant>, seen: Option<[i64; 4]>, rules: Arc<Vec<u8>> }
+    static HERE: LazyLock<Mutex<Here>> = LazyLock::new(|| Mutex::new(Here { asked: None, seen: None, rules: Arc::default() }));
+    let mut h = HERE.lock().unwrap();
+    if h.asked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+        let seen = place_seen();
+        if (h.asked.is_none() || seen != h.seen) && let Ok(b) = place() { (h.seen, h.rules) = (seen, b.into()); }
+        h.asked = Some(Instant::now());
+    }
+    h.rules.clone()
+}
+/// How many seconds clocks here are ahead of UTC at a moment.
+pub fn ahead(unix_seconds: i64) -> i64 { zone::offset(&here(), unix_seconds) as i64 }
 
 pub fn syscall(n: u64, a: [u64; 6]) -> i64 {
     let r;

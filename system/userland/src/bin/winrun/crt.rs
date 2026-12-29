@@ -205,22 +205,9 @@ unsafe fn sort(p: *mut u8, n: usize, w: usize, f: usize) {
     for (to, from) in order.into_iter().enumerate() { all[to * w..(to + 1) * w].copy_from_slice(&copy[from * w..(from + 1) * w]); }
 }
 static LCONV: LazyLock<usize> = LazyLock::new(|| unsafe { let p = alloc(160, true); let dot = c".".as_ptr() as usize; let none = c"".as_ptr() as usize; wr(p, dot); for i in 1..10 { wr(p + i * 8, none); } p });
-fn civil(t: i64) -> [i32; 9] {
-    let (days, s) = (t.div_euclid(86400), t.rem_euclid(86400) as i32);
-    let z = days + 719_468;
-    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let yday = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][m as usize - 1] + (doy - (153 * mp + 2) / 5) as i32 + (leap && m > 2) as i32;
-    [s % 60, s / 60 % 60, s / 3600, (doy - (153 * mp + 2) / 5 + 1) as i32, m as i32 - 1, y as i32 - 1900, (days + 4).rem_euclid(7) as i32, yday, 0]
-}
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-thread_local! { static SCRATCH: usize = unsafe { alloc(256, true) }; static TOKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! { pub static SCRATCH: usize = unsafe { alloc(256, true) }; static TOKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 api! {
     // Memory
@@ -536,14 +523,7 @@ api! {
     clock() -> i32 { static T0: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now); T0.elapsed().as_millis() as i32 }
     difftime(a: i64, b: i64) -> f64 { (a - b) as f64 }
     _difftime64(a: i64, b: i64) -> f64 { (a - b) as f64 }
-    localtime(t: *const i64) -> usize { SCRATCH.with(|p| { wr(*p, civil(*t)); *p }) }
-    gmtime(t: *const i64) -> usize { localtime(t) }
-    _localtime64(t: *const i64) -> usize { localtime(t) }
-    _gmtime64(t: *const i64) -> usize { localtime(t) }
-    _localtime64_s(o: usize, t: *const i64) -> i32 { wr(o, civil(*t)); 0 }
-    _gmtime64_s(o: usize, t: *const i64) -> i32 { wr(o, civil(*t)); 0 }
     asctime(p: *const [i32; 9]) -> usize { let t = *p; SCRATCH.with(|b| { let s = format!("{} {} {:2} {:02}:{:02}:{:02} {}\n", &DAYS[t[6] as usize % 7][..3], &MONTHS[t[4] as usize % 12][..3], t[3], t[2], t[1], t[0], t[5] + 1900); fit(&s, (*b + 64) as _, 64); *b + 64 }) }
-    ctime(t: *const i64) -> usize { asctime(localtime(t) as _) }
     strftime(b: *mut u8, n: usize, f: A, p: *const [i32; 9]) -> usize {
         let t = *p;
         let mut o = String::new();
@@ -555,12 +535,10 @@ api! {
             let sub = match k { 'D' => "%m/%d/%y", 'F' => "%Y-%m-%d", 'T' | 'X' => "%H:%M:%S", 'R' => "%H:%M", 'x' => "%m/%d/%y", 'c' => "%a %b %d %H:%M:%S %Y", _ => "" };
             for c in sub.chars().rev() { f.push_front(c); }
             let day = DAYS[t[6] as usize % 7]; let mon = MONTHS[t[4] as usize % 12];
-            o += &match k { 'Y' => (t[5] + 1900).to_string(), 'y' => format!("{:02}", t[5] % 100), 'm' => format!("{:02}", t[4] + 1), 'd' => format!("{:02}", t[3]), 'H' => format!("{:02}", t[2]), 'I' => format!("{:02}", (t[2] + 11) % 12 + 1), 'M' => format!("{:02}", t[1]), 'S' => format!("{:02}", t[0]), 'p' => if t[2] < 12 { "AM" } else { "PM" }.into(), 'A' => day.into(), 'a' => day[..3].into(), 'B' => mon.into(), 'b' => mon[..3].into(), 'j' => format!("{:03}", t[7] + 1), 'Z' | 'z' => "UTC".into(), '%' => "%".into(), _ => String::new() };
+            o += &match k { 'Y' => (t[5] + 1900).to_string(), 'y' => format!("{:02}", t[5] % 100), 'm' => format!("{:02}", t[4] + 1), 'd' => format!("{:02}", t[3]), 'H' => format!("{:02}", t[2]), 'I' => format!("{:02}", (t[2] + 11) % 12 + 1), 'M' => format!("{:02}", t[1]), 'S' => format!("{:02}", t[0]), 'p' => if t[2] < 12 { "AM" } else { "PM" }.into(), 'A' => day.into(), 'a' => day[..3].into(), 'B' => mon.into(), 'b' => mon[..3].into(), 'j' => format!("{:03}", t[7] + 1), 'Z' => crate::time::called(t[8] > 0).0, 'z' => { let o = crate::time::called(t[8] > 0).1 / 60; format!("{}{:02}{:02}", if o < 0 { '-' } else { '+' }, o.abs() / 60, o.abs() % 60) } '%' => "%".into(), _ => String::new() };
         }
         if o.len() >= n { 0 } else { fit(&o, b, n); o.len() }
     }
-    mktime(p: *mut [i32; 9]) -> i64 { let t = *p; let (y, m) = (t[5] as i64 + 1900 - (t[4] < 2) as i64, (t[4] as i64 + 10) % 12); (y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (m * 306 + 5) / 10 + t[3] as i64 - 1 - 719_468) * 86400 + t[2] as i64 * 3600 + t[1] as i64 * 60 + t[0] as i64 }
-    _mktime64(p: *mut [i32; 9]) -> i64 { mktime(p) }
     _splitpath(p: A, d: *mut u8, r: *mut u8, n: *mut u8, e: *mut u8) { let s = given(aname(p), String::new(), |p| p); let (dr, rest) = if s.as_bytes().get(1) == Some(&b':') { s.split_at(2) } else { ("", s.as_str()) }; let i = rest.rfind(['\\', '/']).map_or(0, |i| i + 1); let f = &rest[i..]; let j = f.rfind('.').unwrap_or(f.len()); for (o, t) in [(d, dr), (r, &rest[..i]), (n, &f[..j]), (e, &f[j..])] { if !o.is_null() { fit(t, o, usize::MAX); } } }
     _makepath(o: *mut u8, d: A, r: A, n: A, e: A) { let of = |p| aname(p); let (d, mut r, n, e) = given(of(d).and_then(|d| Ok((d, of(r)?, of(n)?, of(e)?))), Default::default(), |a| a); if !r.is_empty() && !r.ends_with(['\\', '/']) { r.push('\\'); } let d = if d.is_empty() || d.ends_with(':') { d } else { d + ":" }; let e = if e.is_empty() || e.starts_with('.') { e } else { format!(".{e}") }; fit(&format!("{d}{r}{n}{e}"), o, usize::MAX); }
 }

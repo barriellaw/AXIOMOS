@@ -358,6 +358,8 @@ pub fn run_all() -> bool {
         arch::set_kernel_stack((t.stack.as_ptr() as u64 + STACK as u64) & !15);
         let cr3 = t.space.borrow().borrow().cr3;
         arch::load_cr3(cr3);
+        // The timer keeps that page going only while a program calculates. One that slept would read when it fell asleep.
+        t.space.borrow().borrow().show_time();
         t.set_bases();
         t.load_fx();
         *TURN.get() = arch::now_ns();

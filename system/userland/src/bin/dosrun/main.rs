@@ -157,7 +157,8 @@ impl Pc {
     fn clock(&mut self) {
         // The PC's clock ticks 18.2 times a second.
         self.ticks = self.start.elapsed().as_nanos() as u64 * 182 / 10_000_000_000;
-        let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 86_400_000 * 182 / 10_000;
+        let (s, ms) = local();
+        let day = (s.rem_euclid(86400) * 1000 + ms as i64) * 182 / 10_000;
         self.c.mem[0x46C..0x470].copy_from_slice(&(day as u32).to_le_bytes());
         if Instant::now() >= self.next_draw { self.next_draw = Instant::now() + Duration::from_millis(30); self.draw(); }
     }
@@ -439,17 +440,17 @@ fn dos_match(p: &str, n: &str) -> bool {
     let (x, y) = n.split_once('.').unwrap_or((n, ""));
     part(a, x) && part(b, y)
 }
+/// Seconds since 1970 by the clocks here, which is all that DOS knows, and thousandths.
+fn local() -> (i64, u32) {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    (d.as_secs() as i64 + ahead(d.as_secs() as i64), d.subsec_millis())
+}
 /// Year, month, day, hour, minute, second, weekday, hundredths.
 fn now() -> [u32; 8] {
-    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-    let (s, days) = (d.as_secs() % 86400, (d.as_secs() / 86400) as i64);
-    let z = days + 719_468;
-    let (era, doe) = (z / 146_097, z % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    [(yoe + era * 400 + (m <= 2) as i64) as u32, m as u32, (doy - (153 * mp + 2) / 5 + 1) as u32, (s / 3600) as u32, (s / 60 % 60) as u32, (s % 60) as u32, ((days + 4) % 7) as u32, d.subsec_millis() / 10]
+    let (t, ms) = local();
+    let (days, s) = (t.div_euclid(86400), t.rem_euclid(86400));
+    let (y, m, d) = zone::date(days);
+    [y, m, d, s / 3600, s / 60 % 60, s % 60, zone::weekday(days), ms as i64 / 10].map(|n| n as u32)
 }
 fn palette() -> [u32; 256] {
     let mut p = [0u32; 256];

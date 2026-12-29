@@ -68,9 +68,9 @@ fn placed() -> Result<Option<(String, Vec<u8>)>, i32> {
     Ok(small(&n)?.filter(|b| b.starts_with(b"TZif")).map(|b| (String::new(), b)))
 }
 /// Puts something in a file's place, but never in that of a folder or a pipe.
-fn put(path: &str, new: NodeRef) {
-    let Ok((up, name)) = fs::parent(path) else { return log!("[axiom] settings: {path} has no place to be") };
-    if up.get(&name).is_some_and(|n| !matches!(&*n.kind.borrow(), Kind::File(_) | Kind::Link(_))) { return log!("[axiom] settings: {path} is no file, so it stays as it is"); }
+fn put(ours: &'static str, new: NodeRef) {
+    let Ok((up, name)) = fs::parent(ours) else { return log!("[axiom] settings: {ours} has no place to be") };
+    if up.get(&name).is_some_and(|n| !matches!(&*n.kind.borrow(), Kind::File(_) | Kind::Link(_))) { return log!("[axiom] settings: {ours} is no file, so it stays as it is"); }
     up.insert(&name, new);
 }
 /// Has all programs use a zone. Changes only what says something else, or every start would save it.

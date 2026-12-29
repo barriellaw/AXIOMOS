@@ -3761,6 +3761,8 @@ fn shows(d: &mut Desk, what: &str, words: &[&str], f: &draw::Face) {
 }
 /// This computer's zone, as a window is told it, and another time.
 fn place<'a>(zone: &'a str, clock: &'a str) -> [String; 4] { ["-fw_cfg".into(), format!("name=opt/axiom/zone,string={zone}"), "-rtc".into(), format!("base={clock}")] }
+/// Shortly before clocks go forward in Lisbon, with time enough to start also without KVM, and a line for a script that waits until they have.
+fn nearly() -> (&'static str, &'static str) { (if limit() > Duration::from_secs(120) { "2026-03-29T00:55:00" } else { "2026-03-29T00:59:35" }, "busybox sh -c 'until [ $(busybox date +%H) = 02 ]; do busybox sleep 1; done'\n") }
 #[test]
 fn the_clock_shows_local_time() {
     if !ready() || !tools() { return; }
@@ -3777,10 +3779,61 @@ fn the_clock_shows_local_time() {
 #[test]
 fn linux_programs_see_local_time() {
     if !ready() || !tools() { return; }
-    let p = place("Europe/Lisbon", "2026-03-29T00:59:35");
-    let (t, _) = attempt_with(axiom_host::Net::Closed, "local", "busybox date '+first %H:%M %z'\nbusybox date -d @1783209600 '+july %H:%M %Z'\nbusybox sleep 27\nbusybox date '+then %H:%M %z'\nbusybox env TZ=Asia/Tokyo busybox date '+there %H:%M'\n", &[], None, limit(), &p.each_ref().map(|s| s.as_str()));
+    let (now, wait) = nearly();
+    let p = place("Europe/Lisbon", now);
+    let (t, _) = attempt_with(axiom_host::Net::Closed, "local", &format!("busybox date '+first %H:%M %z'\nbusybox date -d @1783209600 '+july %H:%M %Z'\n{wait}busybox date '+then %H:%M %z'\nbusybox env TZ=Asia/Tokyo busybox date '+there %H:%M'\n"), &[], None, limit(), &p.each_ref().map(|s| s.as_str()));
     // TZ with a name is looked up in the folder of zones too.
-    has(&t, &["first 00:59 +0000", "july 01:00 WEST", "then 02:00 +0100", "there 10:00"]);
+    has(&t, &["first 00:5", "july 01:00 WEST", "then 02:00 +0100", "there 10:00"]);
+}
+/// This computer's `date` says what is right.
+#[test]
+fn windows_programs_see_local_time() {
+    if !ready() || !tools() { return; }
+    // Dublin once more, the way its own law has it: winter is what differs. Not every computer's file says it so.
+    let odd = [&b"TZif2"[..], &[0; 15], &[0; 16], &[0, 0, 0, 1, 0, 0, 0, 1], &[0; 7], b"TZif2", &[0; 15], &[0; 16], &[0, 0, 0, 1, 0, 0, 0, 1], &[0; 7], b"\nIST-1GMT0,M10.5.0,M3.5.0/1\n"].concat();
+    let all = [
+        ("Europe/Lisbon", "1 0 0 -60 WET WEST [0, 10, 0, 5, 2, 0, 0, 0] [0, 3, 0, 5, 1, 0, 0, 0]", "0 1 -3600", ["0 +0000 WET", "1 +0100 WEST"]),
+        ("Europe/Dublin", "1 0 0 -60 GMT IST [0, 10, 0, 5, 2, 0, 0, 0] [0, 3, 0, 5, 1, 0, 0, 0]", "0 1 -3600", ["0 +0000 GMT", "1 +0100 IST"]),
+        ("Test/Dublin", "1 0 0 -60 GMT IST [0, 10, 0, 5, 2, 0, 0, 0] [0, 3, 0, 5, 1, 0, 0, 0]", "0 1 -3600", ["0 +0000 GMT", "1 +0100 IST"]),
+        ("Asia/Kolkata", "0 -330 0 0 IST IST [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "-19800 0 0", ["0 +0530 IST", "0 +0530 IST"]),
+        // Clocks change at 24:00 there, which Windows can only say as a day of one year.
+        ("America/Santiago", "2 240 0 -60 -04 -03 [2026, 4, 0, 5, 0, 0, 0, 0] [2026, 9, 0, 6, 0, 0, 0, 0]", "14400 1 -3600", ["1 -0300 -03", "0 -0400 -04"]),
+        ("Atlantic/Cape_Verde", "0 60 0 0 -01 -01 [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "3600 0 0", ["0 -0100 -01", "0 -0100 -01"]),
+        ("UTC", "0 0 0 0 UTC UTC [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]", "0 0 0", ["0 +0000 UTC", "0 +0000 UTC"]),
+    ];
+    let mut script: String = all.iter().map(|a| format!("busybox ln -sf /usr/share/zoneinfo/{0} /etc/localtime\necho [{0}\n/t/times.exe\necho ]{0}\n", a.0)).collect();
+    // One that runs hears of another zone, and the kernel does when the minute changes.
+    script += "busybox sh -c '/t/times.exe + & busybox sleep 2; busybox ln -sf /usr/share/zoneinfo/Asia/Tokyo /etc/localtime; wait'\n";
+    let (dir, exe) = (temp("odd-zone"), Path::new(axiom_host::SOCKETS).with_file_name("times.exe"));
+    fs::write(&dir, odd).unwrap();
+    let p = place("", "2026-12-28T12:00:25");
+    let t = attempt_with(axiom_host::Net::Closed, "win-times", &script, &[("/t/times.exe", &exe), ("/usr/share/zoneinfo/Test/Dublin", &dir)], None, limit(), &p.each_ref().map(|s| s.as_str())[2..]).0;
+    let _ = fs::remove_file(dir);
+    let said = |when: &str| { let l = t.lines().find_map(|l| l.strip_prefix(&format!("windows {when} "))).unwrap_or_else(|| panic!("{t}")); let w: Vec<&str> = l.split(' ').collect(); assert!(w.len() == 4 && w.iter().all(|o| *o == w[0]), "{l}"); w[0][..2].to_string() };
+    assert_eq!([said("first"), said("then")], ["12", "21"], "{t}");
+    let date = |zone: &str, t: i64| { let o = Command::new("date").args(["-d", &format!("@{t}"), "+%Y-%m-%d %H:%M:%S %w %j"]).env("TZ", format!(":/usr/share/zoneinfo/{zone}")).output().unwrap(); String::from_utf8(o.stdout).unwrap().trim().to_string() };
+    for (zone, says, c, ends) in all {
+        let said = part(&t, &format!("[{zone}"), &format!("]{zone}"));
+        let mut want = format!("zone {says} same\nc {c}\n");
+        for ((name, at), end) in [("january", 1_768_480_496), ("july", 1_784_118_896)].into_iter().zip(ends) {
+            want += &format!("{name} local {} {end}\n{name} utc {} 0\n{name} back 0 true\n{name} file 1 0\n{name} there 2 true true\n", date(&zone.replace("Test", "Europe"), at), date("UTC", at));
+        }
+        // 01:30 on 2026-10-25, and noon on the 32nd of January 2026.
+        let twice = match zone { "Europe/Lisbon" | "Europe/Dublin" | "Test/Dublin" => "1792888200 1792891800", "Asia/Kolkata" => "1792872000 1792872000", "America/Santiago" => "1792902600 1792902600", "UTC" => "1792891800 1792891800", _ => "1792895400 1792895400" };
+        want += &format!("twice {twice} odd 2026-02-01 12:00:00 0 032\nno day 0 7\nmade up 1 8\nnonsense 0 8\n");
+        assert_eq!(said, want, "{zone}\n{t}");
+    }
+}
+/// Clocks go forward while they run.
+#[test]
+fn windows_and_dos_programs_follow_the_clock() {
+    if !ready() || !tools() { return; }
+    let (exe, dos) = (Path::new(axiom_host::SOCKETS).with_file_name("times.exe"), Path::new(axiom_host::TONES).with_file_name("hours"));
+    let (now, wait) = nearly();
+    let p = place("Europe/Lisbon", now);
+    let t = attempt_with(axiom_host::Net::Closed, "go-forward", &format!("/t/times.exe + &\n/t/hours.com\n{wait}busybox sleep 4\n"), &[("/t/times.exe", &exe), ("/t/hours.com", &dos)], None, limit(), &p.each_ref().map(|s| s.as_str())).0;
+    has(&t, &["windows first 00:5", "windows then 02:00 02:00 02:00 02:00\n", "dos 00:5"]);
+    assert!(t.contains("dos 02:00 01\n") || t.contains("dos 02:00 02\n"), "{t}");
 }
 /// A zone that somebody chose is there after a restart, and a start that chose nothing writes nothing.
 #[test]
@@ -4576,10 +4629,10 @@ fn services_start_and_come_back() {
     assert!(list.starts_with("Everything here runs as the administrator until AXIOM has accounts.\nname state since memory next whose what it does\n"), "{t}");
     for (n, state) in [("fails", "on"), ("gone", "given up"), ("silent", "ended"), ("family", "on"), ("slow", "on"), ("answers", "on"), ("looks", "on"), ("spare", "off"), ("pipes", "ended"), ("missing", "ended")] {
         let l = list.lines().find(|l| l.starts_with(&format!("{n} "))).unwrap_or_else(|| panic!("{n} isn't listed\n{t}"));
-        assert!(l.starts_with(&format!("{n} {state} 20")) && l.contains(" UTC ") && l.ends_with(&format!("the administrator's Test {n}")) && l.contains(" MB ") == (state == "on"), "{l}");
+        assert!(l.starts_with(&format!("{n} {state} 20")) && l.ends_with(&format!("the administrator's Test {n}")) && l.contains(" MB ") == (state == "on"), "{l}");
     }
     let nightly = list.lines().find(|l| l.starts_with("nightly waiting 20")).unwrap_or_else(|| panic!("{t}"));
-    assert!(nightly.contains(" UTC - 20") && nightly.ends_with(" 03:30 UTC the administrator's Test nightly"), "{nightly}");
+    assert!(nightly.contains(" - 20") && nightly.ends_with(" 03:30 the administrator's Test nightly"), "{nightly}");
     has(&list, &["wrong.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?\n", "list gave 0"]);
     is("stop", "slow has ended.\nstop gave 0");
     is("stop again", "slow isn't running.\nstop again gave 0");
@@ -4792,13 +4845,13 @@ fn a_command_becomes_a_job() {
     is("alone", &format!("busybox is in {MINE}/busybox.service.\nServices aren't running. It counts from their next start.\nTo turn it off, type \"services off busybox\". To remove it, delete that file.\nalone gave 0"));
     has(&part("log"), &["started\n", "it ran\n", "ended with 0\n"]);
     let add = part("add");
-    assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30 UTC.\nTo turn it off, type \"services off busybox-2\". To remove it, delete that file.\nadd gave 0"), "{t}");
+    assert!(add.starts_with(&format!("busybox-2 is in {MINE}/busybox-2.service.\nbusybox-2 runs next at 20")) && add.ends_with(" 03:30.\nTo turn it off, type \"services off busybox-2\". To remove it, delete that file.\nadd gave 0"), "{t}");
     is("here", "\"list.txt\" would be looked for in /, not in this folder. Write its whole path: /home/list.txt\nhere gave 1");
     is("letters", "The command has a letter in it that AXIOM can't read. Give the file another name first.\nletters gave 1");
     is("dot", "\".\" would be looked for in /, not in this folder. Write its whole path: /home\ndot gave 1");
     is("file", "name = \"busybox-2\"\nsays = \"/bin/busybox cat a \\\"b\\\\ /home/list.txt\"\nat = \"03:30\"\nagain = \"never\"\nrun = [\"/bin/busybox\", \"cat\", \"a \\\"b\\\\\", \"/home/list.txt\"]\n600\nfile gave 0");
     let list = part("list");
-    for (n, end) in [("busybox", "yours /bin/busybox echo it ran"), ("busybox-2", " 03:30 UTC yours /bin/busybox cat a \"b\\ /home/list.txt")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} waiting 20")) && l.contains(" UTC - 20") && l.ends_with(end)), "{n}\n{t}"); }
+    for (n, end) in [("busybox", "yours /bin/busybox echo it ran"), ("busybox-2", " 03:30 yours /bin/busybox cat a \"b\\ /home/list.txt")] { assert!(list.lines().any(|l| l.starts_with(&format!("{n} waiting 20")) && l.contains(" - 20") && l.ends_with(end)), "{n}\n{t}"); }
     let next = part("next");
     assert!(next.contains(&format!("busybox-3 is in {MINE}/busybox-3.service.\nbusybox-3 runs next at 20")) && next.ends_with("next gave 0"), "{t}");
     assert!(part("check").starts_with("busybox-3.service is right.\nIt runs next at 20"), "{t}");
@@ -4907,6 +4960,20 @@ fn a_job_runs_after_a_night_off() {
     let _ = fs::remove_file(data);
 }
 /// Nobody does anything: at half past three it runs.
+/// The zone changes while AXIOM is on: a job runs when clocks there show its time, once, and its log stays in UTC.
+#[test]
+fn a_job_runs_by_the_clocks_here() {
+    if !ready() || !tools() { return; }
+    let (serves, job, p) = (fs::read(axiom_host::SERVES).unwrap(), service("tick", "calls 998", "at = \"17:31\"\n"), place("Europe/Athens", "2026-12-28T12:00:35"));
+    let here: Vec<_> = [&serves, &job.1].iter().enumerate().map(|(i, b)| { let p = temp(&format!("here-{i}")); fs::write(&p, b).unwrap(); p }).collect();
+    let script = format!("/axiom/services watch {0} &\nbusybox sleep 1\nservices\nbusybox ln -sf /usr/share/zoneinfo/Asia/Kolkata /etc/localtime\nservices check {0}\nservices\necho waits\nbusybox sleep 24\nservices log tick\nservices\n", job.0);
+    let t = attempt_with(axiom_host::Net::Closed, "job-here", &script, &[("/t/serves", &here[0]), (&job.0, &here[1])], None, limit(), &p.each_ref().map(|s| s.as_str())).0;
+    for p in here { let _ = fs::remove_file(p); }
+    let (before, after) = t.split_once("\nwaits\n").unwrap();
+    has(&close(before), &["\ntick waiting 2026-12-28 14:00 - 2026-12-28 17:31 the administrator's", "It runs next at 2026-12-28 17:31.\n", "\ntick waiting 2026-12-28 17:30 - 2026-12-28 17:31 the administrator's"]);
+    has(&close(after), &["The times in this log are in UTC.\n2026-12-28 12:01:0", "\ntick waiting 2026-12-28 17:31 - 2026-12-29 17:31 the administrator's"]);
+    assert_eq!(t.matches("asked for unknown system call 998").count(), 1, "{t}");
+}
 #[test]
 fn a_job_runs_while_axiom_is_on() {
     if !ready() { return; }

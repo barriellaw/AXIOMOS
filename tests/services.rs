@@ -174,6 +174,39 @@ fn offsets_agree_with_this_computer() {
     assert!(zones.len() > 100, "only {} zones were compared", zones.len());
 }
 
+/// What Windows programs are told: the rule for every year, and what it says is what `offset` says.
+#[test]
+fn the_yearly_rule_is_what_offset_says() {
+    let is = |line: &str| { let b = made(line); zone::yearly(&b).map(|y| (y.usual, String::from_utf8_lossy(y.name).into_owned(), y.other.map(|o| (o.offset, String::from_utf8_lossy(o.name).into_owned(), o.from, o.to)))) };
+    assert_eq!(is(LISBON), Some((0, "WET".into(), Some((3600, "WEST".into(), [3, 5, 0, 3600], [10, 5, 0, 7200])))));
+    // In Dublin it is winter that differs.
+    assert_eq!(is("IST-1GMT0,M10.5.0,M3.5.0/1"), Some((3600, "IST".into(), Some((0, "GMT".into(), [10, 5, 0, 7200], [3, 5, 0, 3600])))));
+    assert_eq!(is("<+0545>-5:45"), Some((20700, "+0545".into(), None)));
+    assert_eq!(is("<-04>4<-03>,M9.1.6/24,M4.1.6/24").unwrap().2.unwrap().2, [9, 1, 6, 86400]);
+    // Ways to name a day that nobody uses, and what makes no sense.
+    assert_eq!(is("EST5EDT,J60,J300"), Some((-18000, "EST".into(), None)));
+    for line in ["", "E5", "EST5EDT,M3.2.0", "EST5EDT,M3.2.0,M11.1.0,", "<+05-5"] { assert_eq!(is(line), None, "{line}"); }
+    assert!(zone::yearly(&[]).is_none());
+    let (mut two, all) = (0, zones());
+    if all.is_empty() { return skip("This computer has no time zones"); }
+    for p in &all {
+        let b = fs::read(p).unwrap();
+        let Some(y) = zone::yearly(&b) else { panic!("{} has no rule", p.display()) };
+        let Some(o) = y.other else {
+            // Some list changes for decades and have no rule for them, such as Morocco's.
+            for year in [2090, 2095] { for month in [1, 7] { assert_eq!(zone::offset(&b, zone::days(year, month, 1) * DAY) as i64, y.usual, "{}", p.display()); } }
+            continue;
+        };
+        two += 1;
+        // Havana doesn't leave summer time at the end of 2026. Two places list more than two changes a year, for Ramadan, until 2086.
+        for year in if p.ends_with("Asia/Gaza") || p.ends_with("Asia/Hebron") { 2090..=2095 } else { 2028..=2040 } {
+            let (from, to) = (zone::moment_of(o.from, year) - y.usual, zone::moment_of(o.to, year) - o.offset);
+            assert_eq!([from - 1, from, to - 1, to].map(|t| zone::offset(&b, t) as i64), [y.usual, o.offset, o.offset, y.usual], "{} in {year}", p.display());
+        }
+    }
+    assert!(two > 50, "only {two} zones have two offsets");
+}
+
 /// The moments between two others at which clocks change. They do so at half hours only, in the zones above.
 fn changes(z: &[u8], from: i64, to: i64) -> Vec<i64> { (0..(to - from) / 1800).map(|n| from + n * 1800).filter(|t| zone::offset(z, *t) != zone::offset(z, t - 1800)).collect() }
 
@@ -787,7 +820,7 @@ impl World {
     fn new(all: Vec<Service>) -> World { World::with(all, vec![], "") }
     fn with(all: Vec<Service>, refused: Vec<Refused>, state: &str) -> World { World::from(at(MONDAY), all, refused, [state, ""], "") }
     fn from(clock: i64, all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str) -> World {
-        let (mut w, mut first) = Watch::new(all.clone(), refused.clone(), state, ran, Now { ms: 0, clock });
+        let (mut w, mut first) = Watch::new(all.clone(), refused.clone(), state, ran, vec![], Now { ms: 0, clock });
         first.extend(w.gone());
         let mut o = World { w, ms: 0, clock, did: vec![], main: BTreeSet::new(), group: BTreeSet::new(), open: BTreeSet::new(), names: vec![], bad: BTreeSet::new(), gone: false, read: all.clone(), files: (all, refused), disk: (state.map(String::from), false) };
         o.act(first);
@@ -1323,7 +1356,7 @@ fn a_missed_job_is_made_up_for() {
     let mut o = o.later("2027-01-05 09:00");
     o.did.clear();
     o.ask(1, "on run");
-    assert_eq!(o.took(&["answer", "start run"]), ["answer 1 ok run runs next at 2027-01-06 03:30 UTC."]);
+    assert_eq!(o.took(&["answer", "start run"]), ["answer 1 ok run runs next at 2027-01-06 03:30."]);
 }
 
 #[test]
@@ -1431,7 +1464,7 @@ fn turned_on_in_its_file() {
         o.files.0 = job("on = \"yes\"");
         let mut o = if how.ends_with("restart") { o.later("2026-12-31 10:00") } else { o };
         o.ask(1, "again n");
-        assert_eq!(o.took(&["answer 1 ok"]), ["answer 1 ok n runs next at 2027-01-01 03:30 UTC."], "{how}");
+        assert_eq!(o.took(&["answer 1 ok"]), ["answer 1 ok n runs next at 2027-01-01 03:30."], "{how}");
         o.until("2027-01-01 03:00", 1000, End::Code(0));
         assert!(o.starts("n").is_empty(), "{how}");
     }
@@ -1491,7 +1524,7 @@ fn a_name_changes_hands() {
     o.files = (vec![own("tidy", &["at = \"05:00\""]), own("run", &[])], ["tidy", "run"].map(|n| Refused { name: n.into(), whose: Whose::Person, folder: "/f".into(), why: "there is already one".into() }).into());
     o.did.clear();
     o.ask(1, "again tidy");
-    assert_eq!(o.took(&["answer", "signal", "start"]), ["signal 15 run", "start run", "answer 1 ok tidy runs next at 2026-12-29 05:00 UTC."]);
+    assert_eq!(o.took(&["answer", "signal", "start"]), ["signal 15 run", "start run", "answer 1 ok tidy runs next at 2026-12-29 05:00."]);
     assert!(o.w.state(true).contains("tidy off ") && o.w.state(false).contains("tidy - ") && o.w.state(false).contains("run - "), "{}", o.w.state(false));
     // `stop` reaches the one that has the name now.
     let new = o.w.rows().iter().filter(|r| r.name == "run").map(|r| (r.i, r.whose)).collect::<Vec<_>>();
@@ -1506,7 +1539,7 @@ fn a_name_changes_hands() {
 fn a_job_and_the_commands() {
     let one = |lines: &[&str]| { let mut o = World::new(vec![own("n", lines)]); o.did.clear(); o };
     let night = &["at = \"03:30\""][..];
-    let next = "answer 1 ok n runs next at 2026-12-29 03:30 UTC.";
+    let next = "answer 1 ok n runs next at 2026-12-29 03:30.";
     let all = ["answer", "start", "signal"];
     let mut o = one(night);
     // Not running: only `start` runs it.
@@ -1571,7 +1604,7 @@ fn a_new_time_counts_at_once() {
     o.files.0 = vec![own("n", &["at = \"09:00\""])];
     o.wait(1000);
     o.ask(1, "again n");
-    assert_eq!(o.took(&["answer", "start"]), ["answer 1 ok n runs next at 2026-12-29 09:00 UTC."]);
+    assert_eq!(o.took(&["answer", "start"]), ["answer 1 ok n runs next at 2026-12-29 09:00."]);
     o.until("2026-12-29 12:00", 1000, End::Code(0));
     assert_eq!(o.starts("n"), ["2026-12-29 09:00"]);
     // Something else changed: `since` stays, so what was missed stays missed.
@@ -1585,7 +1618,7 @@ fn a_new_time_counts_at_once() {
     o.ask(1, "start n");
     o.files.0 = vec![own("n", &["at = \"05:00\""])];
     o.ask(1, "on n");
-    assert_eq!(o.took(&["answer 1 ok n runs n", "signal"]), ["answer 1 ok n runs next at 2026-12-29 05:00 UTC."]);
+    assert_eq!(o.took(&["answer 1 ok n runs n", "signal"]), ["answer 1 ok n runs next at 2026-12-29 05:00."]);
     o.ends("n", End::Code(0), false);
     o.did.clear();
     o.until("2026-12-29 12:00", 1000, End::Code(0));
@@ -1702,7 +1735,7 @@ fn what_is_remembered() {
     assert_eq!(o.took(&["start"]), ["start keys"]);
     // Only the watcher started again, not AXIOM: what runs once at the start has had its turn, and what runs all the time hasn't.
     let now = Now { ms: 0, clock: t };
-    let (mut w, first) = Watch::new(vec![own("tidy", &["at = \"start\""]), own("late", &["at = \"start\""]), own("a", &[])], vec![], ["", ""], "tidy\na\n", now);
+    let (mut w, first) = Watch::new(vec![own("tidy", &["at = \"start\""]), own("late", &["at = \"start\""]), own("a", &[])], vec![], ["", ""], "tidy\na\n", vec![], now);
     assert_eq!(first.iter().filter(|d| matches!(d, Do::Start(_))).collect::<Vec<_>>(), [&Do::Start(1), &Do::Start(2)]);
     assert_eq!((w.rows()[0].state, w.asked(1, "start tidy", now)[0].clone()), (State::Ended, Do::Start(0)));
     // What a clock that was wrong left is put right.
@@ -1858,4 +1891,30 @@ fn a_log_is_cut_into_lines() {
     assert_eq!((room(0, 0, mb, 100, 8 * mb), room(0, 0, mb, 100, 9 * mb)), (Room::Drop, Room::Write));
     assert_eq!((room(mb, mb, 0, 100, 9 * mb), room(mb, mb, mb, 100, 9 * mb)), (Room::Turn, Room::Drop));
     assert_eq!(room(u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), Room::Drop);
+}
+
+/// Clocks here follow other rules from one moment to the next.
+#[test]
+fn another_zone_plans_all_anew() {
+    let mut o = World::new(vec![own("night", &["at = \"03:30\""]), own("week", &["at = \"sun 03:30\""]), own("often", &["every = \"12h\""]), own("a", &[])]);
+    let due = |o: &World| ["night", "week", "often"].map(|n| o.w.rows().iter().find(|r| r.name == n).unwrap().next.map(shown));
+    let often = due(&o)[2].clone();
+    assert_eq!(due(&o), [Some("2026-12-29 03:30".into()), Some("2027-01-03 03:30".into()), often.clone()]);
+    o.did.clear();
+    let move_to = |o: &mut World, rule: &str| { let now = o.now(); let d = o.w.moved(made(rule), now); o.act(d); };
+    // Half past three there is ten at night here, so it hasn't been yet.
+    move_to(&mut o, KOLKATA);
+    assert_eq!(due(&o), [Some("2026-12-28 22:00".into()), Some("2027-01-02 22:00".into()), often]);
+    assert!(!o.took(&["remember"]).is_empty(), "a new start of the watcher would count from the old time");
+    // Two hours later. Where half past three was an hour ago, that time wasn't missed.
+    o.until("2026-12-28 12:00", 1, End::Code(0));
+    move_to(&mut o, "XXX7:30");
+    assert_eq!(due(&o)[..2], [Some("2026-12-29 11:00".into()), Some("2027-01-03 11:00".into())]);
+    // The same again changes nothing.
+    o.did.clear();
+    move_to(&mut o, "XXX7:30");
+    assert!(o.did.is_empty(), "{:?}", o.did);
+    // What it answers is by the clocks there.
+    o.ask(1, "on night");
+    assert_eq!(o.took(&["answer"]), ["answer 1 ok night runs next at 2026-12-29 03:30."]);
 }

@@ -71,12 +71,12 @@ impl Run {
 enum Want { Runs, Gone }
 struct Line { choice: Option<bool>, past: Past, result: String, when: String }
 #[derive(Default)]
-pub struct Watch { all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** A job's time has come, and the folders are being read before it begins. */ due: bool, /** When to look whether what was wrong with a file has been put right. */ look: Option<u64>, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
+pub struct Watch { /** The rules that clocks here follow, as `zone.rs` reads them. */ zone: Vec<u8>, all: Vec<Run>, order: Vec<usize>, refused: Vec<Refused>, circles: Vec<String>, /** By whether they are a person's, and their names. */ strangers: BTreeMap<(bool, String), Line>, ran: BTreeSet<String>, asks: Vec<(u64, usize, Want)>, /** Asked, and to be done once the folders are read. */ first: Vec<(u64, String, String)>, leaving: bool, gone: bool, /** A job's time has come, and the folders are being read before it begins. */ due: bool, /** When to look whether what was wrong with a file has been put right. */ look: Option<u64>, /** The last time that clocks showed, and how far that is from the time since the start. */ clock: (i64, i64) }
 
 impl Watch {
     /// `state` is what `state` gave the last time, for a person's as the second. `ran` names those that ran since AXIOM started, when only the watcher starts again.
-    pub fn new(all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str, now: Now) -> (Watch, Vec<Do>) {
-        let mut w = Watch { clock: (now.clock, now.shift()), ..Watch::default() };
+    pub fn new(all: Vec<Service>, refused: Vec<Refused>, state: [&str; 2], ran: &str, zone: Vec<u8>, now: Now) -> (Watch, Vec<Do>) {
+        let mut w = Watch { zone, clock: (now.clock, now.shift()), ..Watch::default() };
         for (person, state) in [false, true].into_iter().zip(state) {
             let most = w.strangers.len() + STRANGERS;
             for l in state.lines() { if w.strangers.len() < most && let Some((name, l)) = line(l) { w.strangers.entry((person, name)).or_insert(l); } }
@@ -90,6 +90,19 @@ impl Watch {
     pub fn gone(&mut self) -> Vec<Do> {
         let mut d = vec![];
         for ((_, name), l) in &mut self.strangers { if l.when != "-" && !self.refused.iter().any(|r| r.name == *name) { l.when = "-".into(); d = vec![Do::Remember]; } }
+        d
+    }
+    /// Clocks here follow other rules from now on. A time that has passed by the new ones wasn't missed, and none comes twice.
+    pub fn moved(&mut self, zone: Vec<u8>, now: Now) -> Vec<Do> {
+        let mut d = vec![];
+        if zone == self.zone { return d; }
+        self.zone = zone;
+        for i in 0..self.all.len() {
+            if !matches!(self.all[i].file().when, read::When::Day(_) | read::When::Week(..)) { continue; }
+            self.all[i].past.since = now.clock;
+            self.plan(i, now, &mut d);
+            d.push(Do::Remember);
+        }
         d
     }
     /// The folders were read. What runs is left alone, unless its file is gone.
@@ -367,7 +380,7 @@ impl Watch {
         if job && (what == "on" || what == "again" && idle) {
             self.plan(i, now, d);
             let r = &self.all[i];
-            return d.push(Do::Answer(who, true, vec![match r.due { _ if !r.on() => format!("{name} is off."), Some(t) if t <= now.clock => format!("{name} runs now."), Some(t) => format!("{name} runs next at {} UTC.", &stamp(t)[..16]), None => format!("{name} waits until the clock is set.") }]));
+            return d.push(Do::Answer(who, true, vec![match r.due { _ if !r.on() => format!("{name} is off."), Some(t) if t <= now.clock => format!("{name} runs now."), Some(t) => format!("{name} runs next at {}.", minute(t, &self.zone)), None => format!("{name} waits until the clock is set.") }]));
         }
         r.tries = 0;
         match &mut r.phase {
@@ -398,7 +411,7 @@ impl Watch {
         if matches!(r.phase, Phase::Runs { .. } | Phase::Goes { .. }) && !r.late && r.due.is_some_and(|t| t <= now.clock) && r.past.start != Some(now.clock) { r.late = true; d.push(Do::Log(i, "Its time came while it was still running, so that one is left out.".into())); }
         // As if it ended now, or the time that has just come would come for ever.
         let past = if runs { Past { start: Some(r.past.start.map_or(now.clock, |t| t.min(now.clock))), end: Some(now.clock), ..r.past } } else { r.past };
-        r.due = if self.leaving || !r.here || r.stuck.is_some() || !r.on() { None } else { read::next(r.file(), past, now.clock, &[]) };
+        r.due = if self.leaving || !r.here || r.stuck.is_some() || !r.on() { None } else { read::next(r.file(), past, now.clock, &self.zone) };
     }
     /// Starts whoever has nobody left to wait for. Each start can only make others ready later, through `started`.
     fn pump(&mut self, now: Now, d: &mut Vec<Do>) {
@@ -520,7 +533,9 @@ impl Lines {
 }
 fn clean(b: &[u8]) -> String { String::from_utf8_lossy(b).chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| read::shows(*c)).collect() }
 
-/// Until 14 is built the only zone is UTC.
+/// A time by the clocks here, without its seconds.
+pub fn minute(t: i64, zone_file: &[u8]) -> String { stamp(t.saturating_add(super::zone::offset(zone_file, t) as i64))[..16].into() }
+/// In UTC, for logs: an hour that comes twice would make their order unreadable.
 pub fn stamp(t: i64) -> String { let (y, m, d) = super::zone::date(t.div_euclid(86400)); let s = t.rem_euclid(86400); format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 
 #[derive(Debug, PartialEq)]

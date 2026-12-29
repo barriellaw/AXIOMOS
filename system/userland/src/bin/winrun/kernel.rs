@@ -169,7 +169,7 @@ fn maps() -> Vec<(usize, usize, u32)> {
 
 // ---- files ----
 fn file_time(s: i64, ns: i64) -> u64 { ((s + 11_644_473_600) * 10_000_000 + ns / 100) as u64 }
-fn now() -> u64 { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(); file_time(t.as_secs() as i64, t.subsec_nanos() as i64) }
+pub fn now() -> u64 { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(); file_time(t.as_secs() as i64, t.subsec_nanos() as i64) }
 fn attributes(m: &fs::Metadata) -> u32 { if m.is_dir() { 0x10 } else if m.file_type().is_symlink() { 0x400 } else { 0x80 } }
 fn open(path: &str, access: u32, how: u32, flags: u32) -> H {
     let p = path_in(path);
@@ -425,7 +425,7 @@ unsafe fn known_function(m: H, n: A) -> usize {
     if a == 0 { if crate::traced() { eprintln!("[asked for {name}, not there]"); } set_error(127); }
     a
 }
-fn date(t: u64) -> [u16; 8] {
+pub fn date(t: u64) -> [u16; 8] {
     let ms = t / 10_000;
     let days = (ms / 86_400_000) as i64;
     let z = days + 584_694; // days since 0000-03-01
@@ -878,11 +878,7 @@ api! {
     GetSystemTimeAsFileTime(p: *mut u64) { p.write_unaligned(now()) }
     GetSystemTimePreciseAsFileTime(p: *mut u64) { p.write_unaligned(now()) }
     GetSystemTime(p: usize) { wr(p, date(now())) }
-    GetLocalTime(p: usize) { wr(p, date(now())) }
     FileTimeToSystemTime(f: *const u64, p: usize) -> i32 { wr(p, date(f.read_unaligned())); 1 }
-    SystemTimeToTzSpecificLocalTime(z: usize, a: usize, b: usize) -> i32 { wr(b, rd::<[u16; 8]>(a)); 1 }
-    FileTimeToLocalFileTime(a: *const u64, b: *mut u64) -> i32 { b.write_unaligned(a.read_unaligned()); 1 }
-    GetTimeZoneInformation(p: usize) -> u32 { std::ptr::write_bytes(p as *mut u8, 0, 172); 0 }
     GetProcessTimes(h: H, a: *mut u64, b: *mut u64, c: *mut u64, d: *mut u64) -> i32 { let mut t = [0u64; 2]; syscall(228, [2, t.as_mut_ptr() as u64, 0, 0, 0, 0]); give(a, now()); give(b, 0); give(c, 0); give(d, t[0] * 10_000_000 + t[1] / 100); 1 }
 
     // Text

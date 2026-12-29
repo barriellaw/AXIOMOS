@@ -1,6 +1,6 @@
 //! These programs talk to Windows directly, without its C library.
 fn main() {
-    for (bin, sub) in [("hello-windows", "console"), ("clicker", "windows"), ("sockets", "console"), ("letters", "windows"), ("random", "console"), ("names", "console"), ("copies", "console"), ("memory", "console"), ("sounds", "console"), ("pad", "console")] {
+    for (bin, sub) in [("hello-windows", "console"), ("clicker", "windows"), ("sockets", "console"), ("letters", "windows"), ("random", "console"), ("names", "console"), ("copies", "console"), ("memory", "console"), ("sounds", "console"), ("pad", "console"), ("times", "console")] {
         for a in ["/nodefaultlib", "/entry:start", &format!("/subsystem:{sub}")] { println!("cargo:rustc-link-arg-bin={bin}={a}"); }
     }
     let text = |t: &str| t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();

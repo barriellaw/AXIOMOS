@@ -96,7 +96,7 @@ fn programs_and_threads_have_a_limit() {
     if !tools() { return; }
     has(&inside("limits-small", "/programs/facts with 9 6291456 /bin/busybox echo it fits\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]), &["\nit fits\n"]);
     // Somebody has all of them. A program that the kernel started, like this shell, still gets a few: eight that live, and no ninth.
-    let t = inside("limits-all", &format!("/programs/facts fill &\nbusybox sleep 1\nbusybox echo first\n{}busybox echo second\nbusybox sleep 60 &\nbusybox echo oops\n", "busybox sleep 60 &\n".repeat(6)), &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
+    let t = inside("limits-all", &format!("/programs/facts fill &\nbusybox sleep 1\nbusybox echo first\n{}busybox echo second\nbusybox sh -c 'busybox echo oops; busybox echo oops'\nbusybox sleep 60 &\nbusybox echo oops\n", "busybox sleep 60 &\n".repeat(6)), &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
     has(&t, &["all are taken\nfirst\nsecond\n", "too many programs are running already."]);
     assert!(!t.contains("oops"), "{t}");
 }
@@ -1194,6 +1194,12 @@ fn attack() {
     call!(1, new, page(), 4096);
     let only = call!(9, 0, 4096, 1, 1, old, 0);
     assert!(call!(10, only, 4096, 3) < 0 && call!(17, f, only, 8, 0) < 0 && call!(25, only, 4096, 8192, 1) > 0);
+    // What can't be read can't be copied, and the new place for it may not stay behind: four of these are more than there is room for.
+    let hidden = call!(9, 0, 8192, 0, 0x22, -1i64, 0);
+    call!(10, hidden + 4096, 4096, 3);
+    for _ in 0..4 { call!(25, hidden, 4096, 40u64 << 40, 1); }
+    let room = call!(9, 0, 40u64 << 40, 0, 0x22, -1i64, 0);
+    assert!(room > 0 && call!(11, room, 40u64 << 40) == 0);
     // Files in /home are kept, and nobody would notice a change made this way.
     let kept = call!(2, c"/home/attack-shared".as_ptr(), 0o102, 0o600);
     call!(1, kept, page(), 4096);

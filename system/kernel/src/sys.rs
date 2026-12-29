@@ -588,6 +588,7 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     let mut s = sp.borrow_mut();
     let r = s.find(old).cloned().ok_or(14)?;
     if nlen <= olen { s.remove(old + nlen, old + olen); return Ok(old); }
+    if !s.is_one(old, old + olen) { return Err(14); }
     // What stands `skip` bytes after the old start.
     let back = |skip: u64| Ok(match &r.back { Back::Anon => Back::Anon, Back::Shared { node, off, ro } => Back::Shared { node: node.clone(), off: off + old - r.start + skip, ro: *ro }, Back::File { .. } => return Err(22) });
     let rest = back(olen)?;
@@ -598,9 +599,11 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     s.add(at, at + nlen, r.prot, back(0)?);
     if matches!(r.back, Back::Shared { .. }) { s.remove(old, old + olen); return Ok(at); }
     drop(s);
-    user_mut(at, olen as usize)?.copy_from_slice(user(old, olen as usize)?);
-    sp.borrow_mut().remove(old, old + olen);
-    Ok(at)
+    let copied = user(old, olen as usize).and_then(|from| { user_mut(at, olen as usize)?.copy_from_slice(from); Ok(()) });
+    // One of the two places goes: the old one, or the new one when nothing could be copied to it.
+    let gone = if copied.is_ok() { (old, old + olen) } else { (at, at + nlen) };
+    sp.borrow_mut().remove(gone.0, gone.1);
+    copied.map(|_| at)
 }
 
 const EVERYONE: u64 = 1 << 63;

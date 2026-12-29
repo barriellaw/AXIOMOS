@@ -199,6 +199,21 @@ impl Space {
         self.regions.get(i).filter(|r| r.start <= a)
     }
     pub fn is_free(&self, s: u64, e: u64) -> bool { !self.regions.iter().any(|r| r.start < e && r.end > s) }
+    /// Whether all of this is there and one thing. It may lie here in pieces that go on where the last one ended.
+    pub fn is_one(&self, start: u64, end: u64) -> bool {
+        let Some(mut last) = self.find(start) else { return false };
+        while last.end < end {
+            let Some(r) = self.find(last.end) else { return false };
+            let goes_on = match (&last.back, &r.back) {
+                (Back::Anon, Back::Anon) => true,
+                (Back::Shared { node: a, off, ro }, Back::Shared { node: b, off: next, ro: also }) => Rc::ptr_eq(a, b) && off + last.end - last.start == *next && ro == also,
+                _ => false,
+            };
+            if !goes_on || r.prot != last.prot { return false; }
+            last = r;
+        }
+        true
+    }
     /// How much of these addresses is in use, whether there are pages yet or not.
     pub fn within(&self, start: u64, end: u64) -> u64 { self.regions.iter().map(|r| r.end.min(end).saturating_sub(r.start.max(start))).sum() }
     /// Highest gap of `len` bytes, leaving room for the stack at the very top.

@@ -68,13 +68,13 @@ fn files() {
     println!("not there {}, and a bad address {}", call!(2, c"/nowhere/x".as_ptr(), 0, 0), call!(2, NOWHERE, 0, 0));
     call!(3, 9);
     println!("one left: pipe {}, then {}, and 9 is {}", call!(22, two.as_mut_ptr()), null(), call!(3, 9));
-    println!("a pipe to a bad address {}, and 9 is {}", { call!(3, 8); call!(22, NOWHERE) }, call!(3, 9));
+    println!("a pipe to a bad address {}, 8 and 9 are {} {}", { call!(3, 8); call!(22, NOWHERE) }, call!(3, 8), call!(3, 9));
     // Below what is in use. High numbers go on, and low ones that are free are still given.
     set(7, 5, 20);
     println!("in use above: {} {} {}", call!(0, 7, two.as_mut_ptr(), 1), call!(72, 7, 1, 0), call!(33, 7, 7));
     println!("new: {} {}, onto one below {} {}", call!(32, f), null(), call!(33, 7, 4), call!(33, 7, 6));
     call!(3, 4);
-    println!("one below is free: {} {}", call!(32, 7), call!(32, 7));
+    println!("one below is free: {} {}", null(), null());
     let many = [[7i32, 1]; 8];
     println!("poll: {} {} {}", call!(7, many.as_ptr(), 5, 0), call!(7, many.as_ptr(), 6, 0), call!(7, many.as_ptr(), u32::MAX, 0));
     let mut bits = [1u64 << 7, 0, 0, 0, 0, 0, 0, 0];
@@ -147,6 +147,20 @@ fn memory() {
     const MB: u64 = 1 << 20;
     let map = |at: u64, n: u64, prot: u64, flags: u64| call!(9, at, n, prot, flags, -1i64, 0);
     let ok = |r: i64| if r > 0 { 1 } else { r };
+    // What `mremap` is told to make larger has to be there, and be one thing. Otherwise only the difference would count, and all of it be new.
+    const P: u64 = 4096;
+    let a = map(0, 16 * P, 3, 0x22);
+    call!(11, a as u64 + P, 15 * P);
+    println!("larger than what is there: {} {}", call!(25, a, 8 * P, 16 * P, 1), call!(25, a, 8 * P, 8 * P, 1) == a);
+    let a = map(0, 16 * P, 3, 0x22);
+    call!(10, a as u64 + P, P, 1);
+    println!("two kinds: {}", call!(25, a, 2 * P, 32 * P, 1));
+    call!(10, a as u64 + P, P, 3);
+    println!("one again: {}", ok(call!(25, a, 16 * P, 32 * P, 1)));
+    let a = map(0, 32 * P, 0, 0x22);
+    call!(11, a, 32 * P);
+    map(a as u64, 4 * P, 3, 0x31);
+    println!("shared, in two steps: {} {}", call!(25, a, 4 * P, 8 * P, 0) == a, call!(25, a, 8 * P, 16 * P, 0) == a);
     set(9, 64 * MB, 128 * MB);
     let a = map(0, 20 * MB, 3, 0x22);
     println!("one {}, one that nobody may touch {}, one too many {}", ok(a), ok(map(0, 20 * MB, 0, 0x22)), ok(map(0, 30 * MB, 3, 0x22)));

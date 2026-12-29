@@ -444,7 +444,9 @@ impl Space {
     }
     /// Windows programs read the time from a fixed page instead of asking; keep it going.
     pub fn show_time(&self) {
-        let Some(p) = self.lookup(CLOCK).filter(|_| self.clock) else { return };
+        if !self.clock { return; }
+        // Only where the program could write itself. Something else may have taken the page's place, such as a file that may only be read.
+        let Some(p) = entry(self.cr3, CLOCK, false).filter(|e| **e & 3 == 3).map(|e| *e & ADDR) else { return };
         let up = crate::arch::now_ns();
         let put = |at: u64, v: u64| unsafe { let q = p2v(p + at) as *mut u32; q.add(2).write_volatile((v >> 32) as u32); q.write_volatile(v as u32); q.add(1).write_volatile((v >> 32) as u32); };
         put(8, up / 100);

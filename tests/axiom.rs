@@ -1596,6 +1596,17 @@ fn attack() {
         assert!(call!(137, c"/home".as_ptr(), at) < 0 && call!(138, 0, at) < 0);
     }
     assert!(call!(138, u64::MAX, free.as_mut_ptr()) < 0 && free == [0; 32]);
+    // The kernel writes the time into one page. A file that may only be read takes that page's place.
+    let (clock, before) = (0x7FFE_0000u64, vec![7u8; 4096]);
+    fs::write("/tmp/clock", &before).unwrap();
+    assert_eq!((call!(9, clock, 4096, 3, 0x32, -1i64, 0), call!(0xA00A)), (clock as i64, 0));
+    let f = call!(2, c"/tmp/clock".as_ptr(), 0);
+    assert_eq!(call!(9, clock, 4096, 1, 0x11, f, 0), clock as i64);
+    unsafe { std::ptr::read_volatile(clock as *const u8) };
+    // Written only while the program is at work, so sleeping would show nothing.
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_millis(50) {}
+    assert!(fs::read("/tmp/clock").unwrap() == before, "the time was written into a file that may only be read");
     println!("every attack was refused");
 }
 

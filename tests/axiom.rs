@@ -2325,7 +2325,8 @@ fn a_paste_runs_nothing_unseen() {
     if !ready() || !tools() { return; }
     let data = save_disk("pasted", 2048);
     let mut d = desk_with("pasted", &data, &[("/t/a", format!("busybox printf 'touch /home/ran\\necho b\\t\\033[201~c\\n' | clip\nbusybox printf '{MARK}\\n'\n").as_bytes()),
-        ("/t/on", b"\x1b[?2004hlooked at\n"), ("/t/b", format!("busybox yes | busybox tr -d '\\n' | busybox head -c 1048576 | clip\nbusybox printf '{MARK}\\n'\n").as_bytes())]);
+        ("/t/on", b"\x1b[?2004hlooked at\n"), ("/t/half", b"\x1b[?2004"), ("/t/soon", b"sleep 1.5\necho touch /home/ran > /tmp/2\necho touch /home/ran >> /tmp/2\n/axiom/clip < /tmp/2\n"),
+        ("/t/b", format!("busybox yes | busybox tr -d '\\n' | busybox head -c 1048576 | clip\nbusybox printf '{MARK}\\n'\n").as_bytes())]);
     d.terminal("c l e a r");
     painted(&mut d, "a");
     // At the prompt it is one line, which can be looked at. The end of it says whether all of it came.
@@ -2344,6 +2345,21 @@ fn a_paste_runs_nothing_unseen() {
     std::thread::sleep(Duration::from_millis(500));
     d.keys("ctrl+shift+v");
     d.said(asked, 3);
+    // Nor does it when something behind it says so, or when it only completes the sign that the file began.
+    d.keys("ret c a t spc slash t slash o n spc shift+7 ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+shift+v");
+    d.said(asked, 4);
+    d.keys("ret shift+p shift+s 1 equal h ret c a t spc slash t slash h a l f ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+shift+v");
+    d.said(asked, 5);
+    // Somebody copies something else while the question is there. It wasn't about that text, so it comes again.
+    d.keys("ret s h spc slash t slash s o o n spc shift+7 ret ctrl+shift+v");
+    d.said(asked, 6);
+    std::thread::sleep(Duration::from_millis(2000));
+    d.keys("left ret");
+    d.said(asked, 7);
     d.keys("ret e x i t ret");
     std::thread::sleep(Duration::from_millis(300));
     // Far more than a program takes that doesn't read.
@@ -2398,7 +2414,7 @@ fn windows_programs_share_the_clipboard() {
     if !ready() { return; }
     let t = inside_with("pad", "echo héllo | clip\n/t/pad.exe c\necho one | clip\n/t/pad.exe e\necho [\nclip --paste\necho ]\n", &[("/t/pad.exe", &pad())], None);
     has(&t, &["found: héllo<r><n>\nbytes: h<c3><a9>llo<r><n>\nthe same again: true\nthere: 1 1 1 0\na name has one number: true\nemptied: 0\nset: true\nown is number 4 of 4\nclosed twice: 0 1418\n",
-        "mine: o<r><n>世\u{fffd}\nown: 1\nown after another: 0\nanother's: from another\ntoo much: 0\nstill: from another\nin the end: nothing\nwithout opening: 0 1418\n"]);
+        "mine: o<r><n>世\u{fffd}\nown: 1\nown after another: 0\nstill readable: true\nanother's: from another\ntoo much: 0\nstill: from another\nin the end: nothing\nwithout opening: 0 1418\n"]);
     let s = "a\u{1F600}b<r><n>";
     has(&t, &[&format!("new: {s}second<r><n>third [0 0]\nall: {s}second<r><n>third [0 19]\nlines: 3 begin at 6 14 -1, and 0 1 2 are in\nbackwards: {s}second<r><n>third [6 12]\ncopied: second\n"),
         &format!("none: {s}second<r><n>third [6 6]\nafter none: second\nreplaced: {s}X<r><n>Y<r><n>third [10 10]\nand in bytes: {s}X<r><n>Yé!<r><n>third [12 12]\n"),
@@ -2433,6 +2449,11 @@ fn a_windows_text_box_copies_and_pastes() {
     shows(&mut d, "After Shift+Insert", &["wordsand a linee"], &draw::UI);
     d.keys("shift+left z end");
     shows(&mut d, "After typing over a letter", &["wordsand a linez"], &draw::UI);
+    // What is selected can be seen: a good part of two lines has the colour for it.
+    d.keys("ctrl+a");
+    let end = Instant::now() + Duration::from_secs(5);
+    while d.r.picture().chunks(3).filter(|c| *c == [0xB5, 0xCC, 0xFF]).count() < 2000 { assert!(Instant::now() < end, "nothing looks selected\n{}", d.log()); std::thread::sleep(Duration::from_millis(100)); }
+    d.keys("end");
     // The program is busy when these come, and Control is up again long before it looks.
     d.keys("ctrl+r ctrl+a x alt+f4");
     std::thread::sleep(Duration::from_millis(2500));

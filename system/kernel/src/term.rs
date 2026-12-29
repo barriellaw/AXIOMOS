@@ -113,6 +113,8 @@ impl Term {
         self.wrap = self.x + n == self.cols;
         self.x = (self.x + n).min(self.cols - 1);
     }
+    /// Whether what was written last stopped in the middle of a sign.
+    pub fn half(&self) -> bool { !matches!(self.st, St::Text) }
     pub fn write(&mut self, b: &[u8]) { for &c in b { self.byte(c); } }
     fn byte(&mut self, b: u8) {
         match self.st {

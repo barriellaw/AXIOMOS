@@ -106,7 +106,9 @@ fn clipboard() {
         say!("closed twice: {} {}", CloseClipboard(), GetLastError());
         shows("mine");
         say!("own: {}", IsClipboardFormatAvailable(own));
-        // Another program copies something.
+        // Another program copies something, while this one still reads what was there.
+        OpenClipboard(0);
+        let held = GlobalLock(GetClipboardData(1));
         let mut line = [0u8; 200];
         let mut p = GetCommandLineA();
         let mut i = 0;
@@ -117,6 +119,10 @@ fn clipboard() {
         CreateProcessA(0, line.as_mut_ptr(), 0, 0, 1, 0, 0, 0, &s, &mut made);
         WaitForSingleObject(made[0], 10000);
         say!("own after another: {}", IsClipboardFormatAvailable(own));
+        // Whatever was let go is given out again first.
+        for n in 1..200 { let p = GlobalLock(GlobalAlloc(2, n)); for i in 0..n { p.add(i).write(b'z'); } }
+        say!("still readable: {}", *held == b'o' && *held.add(1) == 13 && *held.add(2) == 10);
+        CloseClipboard();
         shows("another's");
         // Too much is refused, and what was there stays. So it does when the program empties it first.
         OpenClipboard(0);

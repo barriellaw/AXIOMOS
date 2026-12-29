@@ -137,8 +137,8 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 
 - `\r\n` and `\n` become `\r`. Every other control character is dropped: below 32 except tab, 127, and U+0080 to U+009F.
 - `term.rs` keeps mode 2004. When it is on, the text goes between `ESC [200~` and `ESC [201~`; no text can end that early, because ESC was dropped.
-  When it goes off in the middle, the rest is dropped: the shell would run it. It counts only while the job that was in front when it went on is still in front (`Tty::marked`):
-  otherwise a file that is shown could turn it on, and a shell that doesn't know it would run every line without a question.
+  When it goes off in the middle, the rest is dropped: the shell would run it. It counts only when a job in front turned it on, all of the sign itself, and only while that
+  job is still in front (`Tty::marked`): otherwise a file that is shown or a job in the background could turn it on, and a shell that doesn't know it would run every line without a question.
 - When it is off, one line end at the very end is dropped, and a text that still has line ends is asked about: `This text has <n> lines. The program may run each as a
   command.`, its first line through `brief`, buttons `Paste` and `Cancel`, `Cancel` marked for Enter.
 - AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends and tabs become spaces.
@@ -173,7 +173,7 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 - Formats 1 and 7 (text in the program's code page, which is UTF-8 in `winrun`) and 13 (UTF-16):
   setting any of them converts to UTF-8 and calls `CLIP_SET`. Getting any of them calls
   `CLIP_GET`, converts, and returns a movable memory handle the program must not free, as
-  Windows documents; the same one until the count changes. On the way in to a Windows program `\r\n` and lone `\n` both become `\r\n`; on the way out `\r\n` becomes `\n`.
+  Windows documents; the same one until the count changes, and good to read until the program opens the clipboard the next time. On the way in to a Windows program `\r\n` and lone `\n` both become `\r\n`; on the way out `\r\n` becomes `\n`.
   A text ends at its zero or at the end of its memory (`GlobalSize`). Half letters become U+FFFD. When a program gives several of them, 13 counts, or else the first.
 - `SetClipboardData(format, 0)` promises text for later: `winrun` sends `WM_RENDERFORMAT` (0x305) at `CloseClipboard` and takes it then.
 - `EmptyClipboard` empties the system's clipboard only when `CloseClipboard` comes without new text and no `SetClipboardData` was refused since. A refused one answers 0.

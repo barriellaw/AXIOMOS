@@ -54,8 +54,8 @@ pub struct Tty {
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
     /// Goes up whenever there may be something new to read; see `Open::arrivals`.
     pub arrived: Cell<u64>,
-    /// The job in front when a program last asked for marked pastes.
-    marks: Cell<i32>,
+    /// The job that last asked for marked pastes while it was in front, or 0, and the job that began what was printed last.
+    marks: Cell<i32>, began: Cell<i32>,
     line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
 }
 impl Tty {
@@ -63,7 +63,7 @@ impl Tty {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), began: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
     }
     /// Asks for all the memory a pseudo-terminal will ever need. False: there isn't enough.
     pub fn reserve(&self) -> bool {
@@ -73,24 +73,32 @@ impl Tty {
         !mem::tight([PTY_MAX, typed * 2, LINE_MAX].iter().map(|n| mem::heap_cost(*n)).sum::<u64>() as usize)
             && p.queue.borrow_mut().try_reserve_exact(PTY_MAX).is_ok() && self.ready.borrow_mut().try_reserve_exact(typed).is_ok() && self.line.borrow_mut().try_reserve_exact(LINE_MAX).is_ok()
     }
-    fn out(&self, b: &[u8]) {
+    fn out(&self, b: &[u8], who: i32) {
         self.dirty.set(true);
-        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => { let mut t = t.borrow_mut(); t.write(b); if core::mem::take(&mut t.told) { self.marks.set(self.pgrp.get()); } } Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
+        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => {
+            let mut t = t.borrow_mut();
+            // One that only completes what another left half said didn't say it.
+            if !t.half() { self.began.set(who); }
+            t.write(b);
+            if core::mem::take(&mut t.told) { self.marks.set(if who == self.pgrp.get() && who == self.began.get() { who } else { 0 }); }
+        } Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
     }
-    /// Whether the program in front wants to be told what is pasted. What another one printed, or a file that was only shown, doesn't count:
-    /// the shell behind it would take the marks for keys and run every line.
+    /// Whether the program in front wants to be told what is pasted. What another one said, or one in the background, or a file that was
+    /// only shown, doesn't count: the shell in front would take the marks for keys and run every line.
     pub fn marked(&self) -> bool { matches!(&self.screen, Screen::Window(t) if t.borrow().paste) && self.marks.get() == self.pgrp.get() }
     pub fn pty(&self) -> Option<&Pty> { match &self.screen { Screen::Pty(p) => Some(p), _ => None } }
     /// Whether more may be typed at a pseudo-terminal. The desktop can't wait, and what a person types has no limit.
     pub fn takes_keys(&self) -> bool { self.closed.get() || self.ready.borrow().len() < TYPED_MAX }
-    pub fn write(&self, b: &[u8]) {
+    pub fn write(&self, b: &[u8]) { self.print(b, 0) }
+    /// `who`: the job of the program that prints this; 0: the kernel does.
+    pub fn print(&self, b: &[u8], who: i32) {
         let f = self.flags.get()[1];
         if f & (OPOST | ONLCR) == OPOST | ONLCR {
-            for (i, l) in b.split(|c| *c == b'\n').enumerate() { if i > 0 { self.out(b"\r\n"); } if !l.is_empty() { self.out(l); } }
-        } else { self.out(b); }
+            for (i, l) in b.split(|c| *c == b'\n').enumerate() { if i > 0 { self.out(b"\r\n", who); } if !l.is_empty() { self.out(l, who); } }
+        } else { self.out(b, who); }
     }
     /// Clears the letter before the cursor, which takes this many cells.
-    fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b); } } }
+    fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b, 0); } } }
     pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.closed.get() }
     pub fn pending(&self) -> usize { self.ready.borrow().iter().filter(|c| **c != END).count() }
     /// No letter fits into the line that is being typed.
@@ -141,7 +149,7 @@ impl Tty {
             if l & ISIG != 0 && k != 0 && (k == cc[0] || k == cc[1] || k == cc[10]) {
                 // What was typed ahead was meant for the program that is being stopped.
                 if l & NOFLSH == 0 { self.flush(); self.unprint(); } else { self.line.borrow_mut().clear(); }
-                if l & ECHO != 0 { self.out(if k == cc[10] { b"^Z" } else if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }); }
+                if l & ECHO != 0 { self.out(if k == cc[10] { b"^Z" } else if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }, 0); }
                 task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else if k == cc[1] { 3 } else { 20 }, crate::signal::Told::SYSTEM);
                 continue;
             }

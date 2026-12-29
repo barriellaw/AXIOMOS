@@ -667,7 +667,7 @@ impl Open {
             What::Dev(_) => Ok(data.len()),
             What::Tty(t) => {
                 if t.flags.get()[3] & 0x100 != 0 { task::ask_front(t, 22)?; }
-                let Some(p) = t.pty() else { t.write(data); return Ok(data.len()) };
+                let Some(p) = t.pty() else { t.print(data, task::cur().proc.pgid.get()); return Ok(data.len()) };
                 let mut done = 0;
                 while done < data.len() {
                     if t.closed.get() { return if done > 0 { Ok(done) } else { Err(5) }; }

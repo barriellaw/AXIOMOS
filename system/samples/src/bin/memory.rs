@@ -27,6 +27,8 @@ extern "system" fn start() -> ! {
         tell("4 MB of it", VirtualAlloc(kept, 4 * MB, 0x1000, 4));
         tell("200 MB of it", VirtualAlloc(kept + 8 * MB, 200 * MB, 0x1000, 4));
         tell("200 MB at once", VirtualAlloc(0, 200 * MB, 0x3000, 4));
+        tell("more than there can be", VirtualAlloc(0, usize::MAX, 0x3000, 4));
+        tell("a little less", VirtualAlloc(0, usize::MAX - 4094, 0x3000, 4));
         let new = VirtualAlloc(0, 8 * MB, 0x3000, 4);
         tell("8 MB at once", new);
         say(if VirtualFree(new, 0, 0x8000) != 0 { "given back\n" } else { "not given back\n" });

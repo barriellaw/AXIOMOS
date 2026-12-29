@@ -211,6 +211,15 @@ fn written() {
     println!("a file's: private {}, only read {}", ok(call!(9, 0, 40 * MB, 3, 2, f, 0)), ok(call!(9, 0, 40 * MB, 1, 2, f, 0)));
     let s = map(0, 40 * MB, 3, 0x21);
     println!("larger: {} {}, what is shared {}", ok(call!(25, a + 60 * MB, 40 * MB, 80 * MB, 1)), ok(call!(25, a + 60 * MB, 40 * MB, 45 * MB, 1)), ok(call!(25, s, 40 * MB, 100 * MB, 1)));
+    // One that is only read may grow where it is, and the stack never counts, also when a page of it was closed for a while.
+    let r = map(0, 200 * MB, 1, OWN) as u64;
+    println!("only read, larger in its place: {} {}", call!(11, r + 100 * MB, 100 * MB), call!(25, r, 100 * MB, 200 * MB, 0) as u64 == r);
+    println!("the stack with nothing left: {}", wait(start(|| {
+        let room = [0u8; 4 * 4096];
+        let page = (std::hint::black_box(&room).as_ptr() as u64 + 8191) & !4095;
+        set(2, 0, 0);
+        if (call!(10, page, 4096, 1), call!(10, page, 4096, 3)) != (0, 0) { unsafe { _exit(8) } }
+    })));
     let b = call!(12, 0);
     println!("12: {} {}", call!(12, b as u64 + 60 * MB) == b, call!(12, b as u64 + MB) == b + MB as i64);
     // It starts all the same, and what it asks for then is refused.

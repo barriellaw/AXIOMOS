@@ -337,7 +337,7 @@ fn every_line_wrong() {
         (Admin, "missed", &["\"yes\"", "1"], "It takes \"run\" or \"skip\"."),
         (Admin, "on", &["\"true\"", "1", "\"\""], "It takes \"yes\" or \"no\"."),
         (Admin, "memory", &["\"200\"", "\"200MB\"", "\"0 MB\"", "\"1025 GB\"", "\"99999999999999999999 GB\"", "\"200 mb\"", "\"-1 MB\"", "200"], "It takes a size from \"1 MB\" to \"1024 GB\"."),
-        (Admin, "files", &["15", "65537", "\"256\"", "99999999999999999999999"], "It takes a number from 16 to 65536, without quotes."),
+        (Admin, "files", &["15", "65537", "\"256\"", "99999999999999999999999"], "It takes a number from 16 to 4096, without quotes."),
     ];
     for (whose, name, values, takes) in wrong { for v in *values {
         let got = with(*whose, &[&format!("{name} = {v}")]).expect_err(&format!("{name} = {v}"));

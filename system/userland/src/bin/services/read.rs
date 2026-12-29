@@ -35,7 +35,7 @@ const LINES: [(&str, &str); 18] = [
     ("as", "It takes a user's name, or \"person\"."), ("socket", "It takes a path under /run, like \"/run/backup\"."), ("socket-mode", "It takes three digits from 0 to 7, like \"600\"."),
     ("after", "It takes a list of up to 32 services, like [\"keys\"]."), ("again", "It takes \"always\", \"on-failure\" or \"never\"."), ("ready", "It takes \"started\" or \"says-so\"."),
     ("every", "It takes a time from \"1m\" to \"366d\", like \"6h\"."), ("at", "It takes \"03:30\", \"sun 03:30\", \"start\" or \"sign-in\"."), ("missed", "It takes \"run\" or \"skip\"."), ("on", "It takes \"yes\" or \"no\"."),
-    ("stays-on", "It takes 1 to 200 letters."), ("only", ""), ("if-off", "It takes 1 to 200 letters."), ("memory", "It takes a size from \"1 MB\" to \"1024 GB\"."), ("files", "It takes a number from 16 to 65536, without quotes."),
+    ("stays-on", "It takes 1 to 200 letters."), ("only", ""), ("if-off", "It takes 1 to 200 letters."), ("memory", "It takes a size from \"1 MB\" to \"1024 GB\"."), ("files", "It takes a number from 16 to 4096, without quotes."),
 ];
 /// What people who know systemd would write.
 const WORDS: [(&str, &str); 19] = [

@@ -565,6 +565,8 @@ api! {
     LocalFree(p: usize) -> usize { release(p); 0 }
     VirtualAlloc(a: usize, n: usize, t: u32, p: u32) -> usize {
         if n == 0 { set_error(87); return 0; }
+        // More than there are addresses. Rounded up, it would become nothing.
+        if n > 1 << 47 || a > 1 << 47 { set_error(if a > 1 << 47 { 487 } else { 8 }); return 0; }
         let prot = if t & 0x1000 != 0 { protection(p) } else { 0 };
         let (at, len) = (a & !4095, ((a & 4095) + n + 4095) & !4095);
         if a != 0 && REGIONS.lock().unwrap().iter().any(|r| at >= r.0 && at + len <= r.0 + r.1) { return if t & 0x1000 == 0 || mprotect(at, len, prot) { at } else { set_error(8); 0 }; }

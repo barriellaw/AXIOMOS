@@ -916,8 +916,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if a[0] % 4096 != 0 { return Err(22); }
             let (sp, end, prot) = (t.space(), a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
             let mut s = sp.borrow_mut();
-            // What was only reserved, or only read, counts from now on.
-            if prot & W != 0 { more(&s, 0, s.private(a[0], end, false))?; }
+            // What was only reserved, or only read, counts from now on. The stack never does.
+            if prot & W != 0 { more(&s, 0, s.private(a[0], end.min(exec::STACK), false))?; }
             s.protect(a[0], end, prot)?;
             0
         }

@@ -1203,12 +1203,12 @@ fn attack() {
     let room = call!(9, 0, 40u64 << 40, 0, 0x22, -1i64, 0);
     assert!(room > 0 && call!(11, room, 40u64 << 40) == 0);
     // Making memory writable is asked for first. What begins behind the end, wraps around or is far too much may neither pass nor stop AXIOM.
-    ends(&|| {
+    assert_eq!(ends(&|| {
         let (held, l) = (call!(9, 0, 1u64 << 40, 0, 0x22, -1i64, 0) as u64, [64u64 << 20; 2]);
         assert!(call!(160, 2, l.as_ptr()) == 0 && call!(10, held, 1u64 << 40, 3) == -1);
         for (a, n) in [(KERNEL, 4096), (1 << 47, 4096), (u64::MAX - 4095, 8192), (held, u64::MAX), (held, u64::MAX - held), (held + (1 << 40), 1 << 47)] { call!(10, a, n, 3); }
         assert_eq!(ends(&|| unsafe { *(held as *mut u8) = 1 }), 11);
-    });
+    }), 0);
     // Files in /home are kept, and nobody would notice a change made this way.
     let kept = call!(2, c"/home/attack-shared".as_ptr(), 0o102, 0o600);
     call!(1, kept, page(), 4096);
@@ -3566,7 +3566,7 @@ fn a_program_larger_than_its_limit_doesnt_start() {
 fn a_windows_program_hears_that_memory_is_short() {
     if !ready() { return; }
     let t = inside("win-memory", "/programs/facts with 2 67108864 /axiom/winrun /programs/memory.exe\necho code $?\n", &[("/programs/memory.exe", &Path::new(axiom_host::SOCKETS).with_file_name("memory.exe")), ("/programs/facts", Path::new(axiom_host::LIMITS))]);
-    has(&t, &["300 MB set aside: yes\n4 MB of it: yes, and it can be written\n200 MB of it: no, not enough memory\n200 MB at once: no, not enough memory\n8 MB at once: yes, and it can be written\ngiven back\ncode 0\n"]);
+    has(&t, &["300 MB set aside: yes\n4 MB of it: yes, and it can be written\n200 MB of it: no, not enough memory\n200 MB at once: no, not enough memory\nmore than there can be: no, not enough memory\na little less: no, not enough memory\n8 MB at once: yes, and it can be written\ngiven back\ncode 0\n"]);
 }
 /// What a service may have. The watcher itself has more.
 #[test]

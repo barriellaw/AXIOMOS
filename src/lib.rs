@@ -79,6 +79,14 @@ pub fn has_network() -> bool {
     *HAS.get_or_init(|| Command::new("qemu-system-x86_64").args(["-netdev", "help"]).output().is_ok_and(|o| [o.stdout, o.stderr].iter().any(|t| String::from_utf8_lossy(t).lines().any(|l| l.trim() == "user"))))
 }
 
+/// Whether QEMU has the sound card that AXIOM knows.
+pub fn has_sound() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| Command::new("qemu-system-x86_64").args(["-device", "help"]).output().is_ok_and(|o| [o.stdout, o.stderr].iter().any(|t| String::from_utf8_lossy(t).contains("\"virtio-sound-pci\""))))
+}
+/// What to tell QEMU for a sound card. `to` is one of its ways to be heard, with what that needs. Two streams, its own choice, would open this computer's microphone.
+pub fn sound(to: &str) -> [String; 4] { ["-audiodev".into(), format!("{to},id=a0"), "-device".into(), "virtio-sound-pci,audiodev=a0,streams=1".into()] }
+
 /// A virtual computer with AXIOM's disk in it, ready to start.
 pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) }
 /// The same with a second disk, which keeps what AXIOM writes to it. The start-up disk never does.

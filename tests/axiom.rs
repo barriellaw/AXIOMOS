@@ -4473,3 +4473,54 @@ fn dbus_runs_as_a_service() {
     has(&t, &["string \"org.freedesktop.DBus\"", "string \":1.0\"", "first gave 0", "bus runs.", "uint32 ", "second gave 0", "bus has ended.", "ended with 0"]);
     assert!(close(&t).contains("\nbus on 20") && !t.contains("starts again"), "{t}");
 }
+
+/// What was sent to the sound card, as QEMU wrote it down: frames of two, 48,000 in a second. Times when nothing was sent aren't in there.
+fn heard(wav: &Path) -> Vec<[i16; 2]> {
+    let b = fs::read(wav).unwrap();
+    let _ = fs::remove_file(wav);
+    assert!(b.len() >= 44 && &b[..4] == b"RIFF" && b[22] == 2 && b[24..28] == 48000u32.to_le_bytes() && b[34] == 16, "not the file QEMU was asked for: {} bytes", b.len());
+    b[44..].chunks_exact(4).map(|f| [i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]])]).collect()
+}
+fn wav(name: &str) -> (PathBuf, [String; 4]) { let p = temp(&format!("{name}.wav")); let to = axiom_host::sound(&format!("wav,path={},out.frequency=48000", axiom_host::plain(&p))); (p, to) }
+fn loud() -> bool { let ok = axiom_host::has_sound(); if !ok { skip("This QEMU has no sound card that AXIOM knows"); } ok }
+/// Without the silence before and after.
+fn sounding(s: &[[i16; 2]]) -> &[[i16; 2]] { let on = |f: &[i16; 2]| f[0].unsigned_abs() > 50; match (s.iter().position(on), s.iter().rposition(on)) { (Some(a), Some(b)) => &s[a..=b], _ => &[] } }
+/// How often it goes from below to above in a second.
+fn hertz(s: &[[i16; 2]]) -> f64 { s.windows(2).filter(|w| w[0][0] < 0 && w[1][0] >= 0).count() as f64 * 48000.0 / s.len().max(1) as f64 }
+
+/// The kernel by itself plays one tone, by the way that everything else takes later, on this card.
+fn tone(name: &str, card: &[String]) -> (String, u64) {
+    let (disk, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.txt")));
+    axiom_host::make_disk(&disk, &[]).unwrap();
+    let c = axiom_host::computer(&disk).unwrap().args(["-display", "none", "-monitor", "none", "-no-reboot", "-fw_cfg", "name=opt/axiom/tone,string=1"]).args(card)
+        .arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    finish(c, "a tone", limit(), &out);
+    let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+    for f in [disk, out] { let _ = fs::remove_file(f); }
+    let took = t.split("[axiom] tone: played in ").nth(1).and_then(|r| r.split(' ').next()?.parse().ok()).unwrap_or_else(|| panic!("{t}"));
+    (t, took)
+}
+#[test]
+fn a_tone_reaches_the_speaker() {
+    if !ready() || !loud() { return; }
+    let (file, card) = wav("tone");
+    let (t, took) = tone("tone", &card);
+    assert!((950..1300).contains(&took), "{t}");
+    let all = heard(&file);
+    let s = sounding(&all);
+    assert!((47000..=48100).contains(&s.len()), "{} frames of sound among {}\n{t}", s.len(), all.len());
+    assert!((hertz(s) - 440.0).abs() < 9.0, "{} Hz\n{t}", hertz(s));
+    assert!(s.iter().all(|f| f[0] == f[1]) && (7000..=9000).contains(&s.iter().map(|f| f[0]).max().unwrap()), "{t}");
+}
+/// No card, one that takes everything and never plays it, and one that plays: a program's sound takes a second with each.
+#[test]
+fn without_a_card_sound_takes_as_long() {
+    if !ready() || !loud() { return; }
+    let (none, took) = tone("mute", &[]);
+    has(&none, &["[axiom] no sound card\n", "[axiom] sound: 100 pieces"]);
+    assert!((900..1300).contains(&took), "{none}");
+    // It looks after its sound once in 30 seconds.
+    let (deaf, took) = tone("deaf", &axiom_host::sound("none,timer-period=30000000"));
+    has(&deaf, &["[axiom] the sound card can't be used any more: it stopped playing\n"]);
+    assert!((900..2000).contains(&took), "{deaf}");
+}

@@ -366,6 +366,7 @@ pub fn run_all() -> bool {
         let had = turn();
         for n in [&t.proc.cpu_ns, &t.cpu_ns] { n.set(n.get() + had); }
         *CUR.get() = None;
+        crate::snd::poll();
         busy |= !t.idle.get();
     }
     arch::load_cr3(mem::kernel_cr3());

@@ -31,6 +31,7 @@ mod ps2;
 mod random;
 mod save;
 mod signal;
+mod snd;
 mod sys;
 mod task;
 mod term;
@@ -106,6 +107,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
     if !started { cannot_start(); }
     ps2::init();
     dev::network();
+    dev::sound();
     desktop::letter();
     save::init();
     random::keep();
@@ -142,6 +144,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         log!("[axiom] hurt: nothing stopped it");
         power(false);
     }
+    if setting("opt/axiom/tone").is_some() { *SCRIPTED.get() = true; snd::tone(); power(false); }
     if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
     if setting("opt/axiom/knowntest").is_some() {
         *SCRIPTED.get() = true;
@@ -275,6 +278,7 @@ fn cannot_start() -> ! {
 /// Turns the computer off, or restarts it, through its firmware.
 pub fn power(restart: bool) -> ! {
     let _ = save::now();
+    snd::last_words();
     tty::state(kept::ON_PURPOSE);
     *tty::SENT.get() = 0; // each way tried has to be said
     if restart { restart_now(false) }

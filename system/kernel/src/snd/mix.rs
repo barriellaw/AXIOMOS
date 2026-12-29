@@ -18,35 +18,57 @@ pub struct Voice {
     /// The frame before the next one, and how far after it the card's next frame lies: 48000 is as far as the next one.
     last: Frame, at: u64,
     ring: Vec<Frame>, first: usize, len: usize,
+    /// How many blocks of what size the program wants to wait here at most. Without that, as many as there is room for.
+    shape: Option<(usize, usize)>,
+    /// The program's bytes since the start, and how many of them it was last told about.
+    came: u64, told: u64,
 }
 impl Voice {
     /// As such a device has always started: 8000 Hz, one channel, 8 bits.
-    pub fn new() -> Voice { Voice { rate: 8000, channels: 1, wide: false, part: [0; 4], parts: 0, last: [0; 2], at: RATE as u64, ring: vec![[0; 2]; MOST], first: 0, len: 0 } }
+    pub fn new() -> Voice { Voice { rate: 8000, channels: 1, wide: false, part: [0; 4], parts: 0, last: [0; 2], at: RATE as u64, ring: vec![[0; 2]; MOST], first: 0, len: 0, shape: None, came: 0, told: 0 } }
     /// These give back what it is from now on. What was written before stays as it was meant.
     pub fn set_rate(&mut self, r: u32) -> u32 { let r = r.clamp(4000, 192_000); if r != self.rate { (self.rate, self.parts) = (r, 0); } r }
     pub fn set_channels(&mut self, n: u8) -> u8 { let n = n.clamp(1, 2); if n != self.channels { (self.channels, self.parts) = (n, 0); } n }
     pub fn set_wide(&mut self, w: bool) { if w != self.wide { (self.wide, self.parts) = (w, 0); } }
     pub fn wide(&self) -> bool { self.wide }
     /// Forgets everything that wasn't played.
-    pub fn reset(&mut self) { (self.parts, self.last, self.at, self.first, self.len) = (0, [0; 2], RATE as u64, 0, 0); }
+    pub fn reset(&mut self) { (self.came, self.told) = (0, 0); (self.parts, self.last, self.at, self.first, self.len) = (0, [0; 2], RATE as u64, 0, 0); }
     /// Frames for the card that wait here.
     pub fn waiting(&self) -> usize { self.len }
 
     fn size(&self) -> usize { self.channels as usize * if self.wide { 2 } else { 1 } }
     /// The program's bytes that make this many frames for the card.
     pub fn bytes(&self, frames: usize) -> usize { (frames as u64 * self.rate as u64 / RATE as u64) as usize * self.size() }
+    /// `n` says how many blocks in its upper half and how large in its lower, as a power of two. A program that wants to be heard soon asks for few and small ones.
+    pub fn set_shape(&mut self, n: u32) { self.shape = Some((((n >> 16) as usize).max(2), 1 << (n & 0xFFFF).clamp(4, 16))); }
+    /// How many frames for the card may wait here. At least two pieces, or it would run dry between two looks.
+    fn most(&self) -> usize { self.shape.map_or(MOST, |(n, size)| ((n * size / self.size()) as u64 * RATE as u64).div_ceil(self.rate as u64).clamp(PIECE as u64 * 2, MOST as u64) as usize) }
+    fn left(&self) -> usize { self.most().saturating_sub(self.len) }
     /// How many bytes `write` takes now, exactly.
-    pub fn room(&self) -> usize { (((MOST - self.len) as u64 * self.rate as u64 + self.at) / RATE as u64) as usize * self.size() - if self.full() { 0 } else { self.parts } }
-    fn full(&self) -> bool { (MOST - self.len) as u64 * self.rate as u64 + self.at < RATE as u64 }
+    pub fn room(&self) -> usize { ((self.left() as u64 * self.rate as u64 + self.at) / RATE as u64) as usize * self.size() - if self.full() { 0 } else { self.parts } }
+    fn full(&self) -> bool { self.left() as u64 * self.rate as u64 + self.at < RATE as u64 }
     /// How many it takes when nothing waits.
-    pub fn whole(&self) -> usize { (MOST as u64 * self.rate as u64 / RATE as u64 + 1) as usize * self.size() }
+    pub fn whole(&self) -> usize { (self.most() as u64 * self.rate as u64 / RATE as u64 + 1) as usize * self.size() }
     /// How many a program should write at once: so that several of these fit.
-    pub fn block(&self) -> usize { (1 << (self.bytes(MOST) / 8).max(256).ilog2()) as usize }
+    pub fn block(&self) -> usize { let all = self.bytes(MOST); self.shape.map_or(1 << (all / 8).max(256).ilog2(), |(_, size)| size.min(1 << (all / 2).ilog2())) }
+    pub fn blocks(&self) -> usize { (self.whole() / self.block()).min(self.shape.map_or(MOST, |s| s.0)) }
+    /// How far the card has got: the bytes it took, the whole blocks of them since the last time this was asked, and where that is in the blocks, one behind the other and round again.
+    pub fn place(&mut self) -> [usize; 3] {
+        let size = self.block() as u64;
+        let round = self.shape.filter(|s| s.0 < 0x7FFF).map_or(size * self.blocks() as u64, |(n, size)| (n * size) as u64);
+        // What waits is rounded, so this could go back by a frame, and a block would count twice. And the card can take everything at once: exactly
+        // once round looks as if nothing had moved, and ALSA would wait for ever. So the last block is told the next time.
+        let before = self.told;
+        let took = (self.came - (self.delay() + self.parts).min(self.came as usize) as u64).clamp(before, before + round - size);
+        self.told = took;
+        [took as usize & 0x7FFF_FFFF, (took / size).saturating_sub(before / size) as usize, (took % round) as usize]
+    }
     pub fn delay(&self) -> usize { self.bytes(self.len) }
 
     /// Takes as much as there is room for, and says how much.
     pub fn write(&mut self, b: &[u8]) -> usize {
         let b = &b[..b.len().min(self.room())];
+        self.came += b.len() as u64;
         for &x in b {
             self.part[self.parts] = x;
             self.parts += 1;

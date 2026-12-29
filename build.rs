@@ -118,6 +118,8 @@ fn main() {
     let put_text = |to: &str, b: Vec<u8>| { let to = disk.join(to); fs::create_dir_all(to.parent().unwrap()).unwrap(); fs::write(to, b).unwrap(); };
     for (name, b) in &roots { put_text(&format!("etc/ssl/certs/{name}"), b.clone()); }
     put_text("etc/ssl/certs/ca-certificates.crt", roots.iter().flat_map(|(_, b)| b.clone()).collect());
+    // Most Linux programs ask ALSA for sound. Its standard device is /dev/dsp here, and `plug` converts what they have.
+    put_text("etc/asound.conf", b"pcm.!default { type plug slave.pcm \"axiom\" }\npcm.axiom { type oss device /dev/dsp }\n".to_vec());
     put_text("axiom/roots.pem", roots.iter().filter(|(n, _)| !limited.lines().any(|l| l.split(' ').next() == Some(n))).flat_map(|(_, b)| b.clone()).collect());
     put_text("axiom/licences/certificates.txt", ["The list of whom to trust on the Internet comes from the Common CA Database (CCADB), ccadb.org, under this licence.\n\n".into(), fs::read(certs.join("LICENSE")).unwrap()].concat());
     for p in ["hello-dos", "colours"] { put(dirs[4].join(p), &format!("programs/{p}.com")); }

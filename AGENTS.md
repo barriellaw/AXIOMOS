@@ -148,6 +148,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   use calls `ps2::listen` in that loop. Without it, what a person types meanwhile is lost.
 - `snd::poll` has to be called at least every 50 ms, or sound breaks off: work that takes longer, in which no program gets a turn, calls it. It asks for memory, so never while something is read from a disk.
   Once the card runs it is never left without a piece, not even when nobody plays (`QUIET`), or time runs wrong for whoever counts what was heard.
+  `Voice::place` never says that all blocks were taken at once: ALSA would wait for ever.
   `snd/mix.rs` imports nothing from the kernel. QEMU's sound card gets `streams=1`: with more it opens this computer's microphone.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
@@ -318,6 +319,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and those that write to `/dev/dsp`, not yet for most Linux programs. No 32-bit programs, or
+The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

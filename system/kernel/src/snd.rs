@@ -92,6 +92,8 @@ impl Card {
 }
 impl Sound {
     fn waiting(&self) -> bool { self.voices.iter().any(|v| v.waiting() > 0) }
+    /// Whether nobody has only a part of a piece.
+    fn whole(&self) -> bool { self.voices.iter().all(|v| { let n = v.waiting(); n == 0 || n >= PIECE }) }
     /// The next 10 ms of everyone, in `sum`.
     fn mix(&mut self) {
         self.sum = [[0; 2]; PIECE];
@@ -144,9 +146,13 @@ impl Voice {
             // 0 only asks.
             0xC0045005 => { if n != 0 { v.set_wide(n != 8); } one(if v.wide() { 16 } else { 8 }) }
             0xC0045004 => one(v.block()),
-            // How long the blocks are is the kernel's.
-            0xC004500A => [n, 0, 0, 0],
-            0x8010500C => { let (size, all) = (v.block(), v.whole() / v.block()); let free = v.room().min(size * all); [free / size, all, size, free].map(|n| n as i32) }
+            0xC004500A => { v.set_shape(n as u32); [n, 0, 0, 0] }
+            0x800C5012 => { let [all, blocks, at] = v.place(); [all, blocks, at, 0].map(|n| n as i32) }
+            // It plays as soon as something was written, and can't be held.
+            0x40045010 => one(0),
+            0x80045010 => one(2),
+            0x8004500F => one(0x1001),
+            0x8010500C => { let (size, all) = (v.block(), v.blocks()); let free = v.room().min(size * all); [free / size, all, size, free].map(|n| n as i32) }
             0x80045017 => one(v.delay() + v.bytes(self.last.get().saturating_sub(SOUND.get().heard()) as usize * PIECE)),
             0x8004500B => one(0x18),
             0x5008 | 0x500E => one(0),
@@ -170,7 +176,8 @@ pub fn poll() {
     if s.more && c.has() == 0 { s.dry += 1; if s.dry == 1 { log!("[axiom] sound: the card ran dry"); } }
     let mut why = (c.has() > 0 && now - c.heard > GONE).then_some("it stopped playing");
     // A card that got nothing for a while takes what comes next faster than it plays, to make up for it. So once it runs, it gets a little silence.
-    while !c.free.is_empty() && (s.waiting() || c.started && c.has() < QUIET) { s.mix(); c.give(&s.sum, now); }
+    // And a voice with less than a piece gets time for the rest while the card has enough, or its sound would have a hole there.
+    while !c.free.is_empty() && if c.has() < QUIET { s.waiting() || c.started } else { s.waiting() && s.whole() } { s.mix(); c.give(&s.sum, now); }
     s.more = s.waiting();
     if !c.started && c.has() > 0 {
         c.started = c.ask(&[0x104, c.stream], &mut [0; 4]);

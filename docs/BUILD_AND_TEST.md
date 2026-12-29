@@ -15,6 +15,7 @@
   `/usr/bin`, used by another.
 - A C compiler (`cc`). `ring`, a library for secure connections, has C and assembly in it.
 - `openssl` 3.0 or newer: the other side in the tests of secure connections, which are skipped without it.
+- Optional: `aplay` and `speaker-test` (package `alsa-utils`), `ffplay` (`ffmpeg`) and ALSA's plugin for `/dev/dsp` (`libasound2-plugins`), used by the tests for sound of Linux programs. With the plugin here, Linux programs in `/programs` are heard too.
 - Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
 
 No cross-compilers and no linker scripts beyond the two in the tree.
@@ -314,6 +315,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_beep_and_play_files`, `windows_programs_play_piece_by_piece`, `windows_programs_stop_and_go_on` | `sounds.exe` (`system/samples`): what each function answers, how long it takes, and what is in the file. With a card and without |
 | `a_window_hears_at_once_that_a_sound_ended` | On the desktop, because in a script nothing waits for windows |
 | `a_windows_program_is_heard_beside_busy_ones`, `a_dos_program_is_heard_beside_busy_ones` | Coming too late with the next piece leaves no hole in a file, it only takes longer |
+| `linux_programs_play_with_alsa`, `linux_programs_play_side_by_side_and_through_sdl` | `aplay`, `speaker-test` and `ffplay` of this computer: the tone, how long it is, and on which side |
 | `dos_programs_use_the_speaker`, `dos_programs_can_do_what_they_like_to_the_speaker` | `tones.com` (`system/dos`): a scale, the clock, the lowest tone, a short one right before the end, a million changes, the ports |
 | `without_a_card_sound_takes_as_long`, `only_a_way_that_works_is_used`, `beep_says_what_is_wrong` | No card, and a sound server that isn't there |
 | `a_program_that_finds_no_room_never_starts`, `the_watcher_stays_small` | With 20 MB left the menu says that there isn't enough memory, the kernel goes on, and the watcher comes back when there is. 256 service files of 64 KB cost it a few MB at most |

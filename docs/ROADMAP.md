@@ -144,7 +144,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. Stages 1, 2 and 4 built 2026-12-26. Stage 3 waits for 13 |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
-| 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6. Stages 1 to 4 built 2026-12-29: `/dev/dsp`, Windows programs, the DOS speaker |
+| 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6. **Built 2026-12-29** through QEMU's card: `/dev/dsp`, ALSA, Windows programs, the DOS speaker |
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
 | 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | Copying between two programs is basic desktop use |
@@ -261,7 +261,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 10 (sound), which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: 13 (the clipboard), the last thing that 07 waits for. 46 (a browser) then needs only the rest of 19 and 30. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 10, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stages 1 and 2 of 64, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -286,7 +286,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 07 | Stage 3, the clipboard, together with 13 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The rest is built. Take 13 first |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
 | 09 | Stages 1 to 4 | none |  |
-| 10 | Stage 5 | `fs.rs`, `gui.rs`, `sys.rs`, `task.rs` | For Linux programs. Needs its own plan first |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
 | 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |

@@ -208,13 +208,19 @@ pub fn add_libraries(files: &mut Files) {
             let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
             let beside = paths.iter().map(|p| p.replace("$ORIGIN", dir).replace("${ORIGIN}", dir)).any(|p| files.contains_key(&format!("{}/{name}", p.trim_end_matches('/'))));
             if beside { continue; }
-            let Some(found) = places.iter().find(|p| library(p)) else { continue };
+            // Some libraries have others in a folder of their own, and say where: PulseAudio's does.
+            let own = paths.iter().filter(|p| p.starts_with('/') && !p.contains("..")).map(|p| format!("{}/{name}", p.trim_end_matches('/'))).find(|p| library(Path::new(p)));
+            let Some(found) = own.as_ref().map(PathBuf::from).or_else(|| places.into_iter().find(|p| library(p))) else { continue };
             // The dynamic loader looks in /lib/x86_64-linux-gnu by default.
-            let to = if name.starts_with('/') { name.clone() } else { format!("/lib/x86_64-linux-gnu/{name}") };
+            let to = if name.starts_with('/') { name.clone() } else { own.unwrap_or_else(|| format!("/lib/x86_64-linux-gnu/{name}")) };
             if files.contains_key(&to) { continue; }
             if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
             // Qt opens windows through this one, looks for it here, and has it in no list. It needs libraries of its own.
             const WINDOWS: &str = "/usr/lib/x86_64-linux-gnu/qt5/plugins/platforms/libqxcb.so";
+            // ALSA, most programs' way to sound, plays through /dev/dsp with this one: /etc/asound.conf says so. It does nothing without its own settings.
+            if name == "libasound.so.2" { for at in ["/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so", "/usr/share/alsa/alsa.conf"] {
+                if !files.contains_key(at) && let Ok(b) = fs::read(at) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
+            } }
             if name == "libQt5Gui.so.5" && !files.contains_key(WINDOWS) && library(Path::new(WINDOWS)) && let Ok(b) = fs::read(WINDOWS) { files.insert(WINDOWS.into(), b.clone()); todo.push((WINDOWS.into(), b)); }
         }
     }
@@ -271,6 +277,12 @@ mod tests {
             assert!(f["/etc/fonts/fonts.conf"].windows(16).any(|w| w == b"/usr/share/fonts"));
             assert!(!f.keys().any(|k| k.contains("machine-id")));
         }
+        if let Some(f) = with("/usr/bin/aplay") {
+            assert!(f["/usr/share/alsa/alsa.conf"].starts_with(b"#"));
+            assert!(f.contains_key("/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so"));
+        }
+        // It needs a library that lies in a folder of PulseAudio's.
+        if let Some(f) = with("/usr/bin/ffplay") { assert!(f.keys().any(|k| k.contains("/pulseaudio/libpulsecommon-")), "{:?}", f.keys()); }
     }
     #[test]
     fn only_what_was_offered_goes_on_the_disk() {

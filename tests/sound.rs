@@ -79,6 +79,57 @@ fn it_takes_what_it_says_and_no_more() {
         assert!(v.delay().abs_diff(half - one) <= 16, "{rate} {channels} {wide}: {} are left", v.delay());
     } } }
 }
+/// A program that asks for few small blocks is heard sooner, because less waits before what it writes.
+#[test]
+fn no_more_waits_than_was_asked_for() {
+    for (rate, channels, wide, blocks, power) in [(48000, 2, true, 4, 10), (44100, 2, true, 8, 11), (44100, 1, true, 3, 9), (8000, 1, false, 2, 9), (22050, 2, false, 16, 10), (192000, 2, true, 4, 13)] {
+        let what = format!("{rate} {channels} {wide}, {blocks} blocks of {}", 1 << power);
+        let mut v = voice(rate, channels, wide);
+        v.set_shape(blocks << 16 | power);
+        let (all, frame) = ((blocks << power) as usize, channels as usize * if wide { 2 } else { 1 });
+        let least = rate as usize / 50 * frame;
+        assert!(v.room().abs_diff(all.max(least)) <= 2 * frame, "{what}: room for {}", v.room());
+        assert_eq!((v.block(), v.blocks()), (1 << power, blocks as usize), "{what}");
+        let room = v.room();
+        assert_eq!((v.write(&vec![7; 1 << 20]), v.room()), (room, 0), "{what}");
+    }
+    // Neither nothing nor for ever, whatever it asks for.
+    for n in [0, 1, 4, 16, 0xFFFF, 0xFFFF_0000, 0x7FFF_0004, 0x7FFF_0010, 0x7FFF_FFFF, u32::MAX, 0x0002_0010, 0x0001_0004] {
+        let mut v = voice(48000, 2, true);
+        v.set_shape(n);
+        assert!((PIECE * 2 * 4..=MOST * 4 + 8).contains(&v.room()) && v.block() >= 16 && v.blocks() >= 1 && v.block() * v.blocks() <= v.whole().max(v.block() * 2), "{n:x}: {} in {} of {}", v.room(), v.blocks(), v.block());
+    }
+}
+/// ALSA learns from these three numbers what it may write, and stops when they are wrong.
+#[test]
+fn it_says_how_far_the_card_has_got() {
+    for rate in [4000, 8000, 11025, 22050, 44100, 48000, 96000, 192000] { for (blocks, power) in [(4u32, 10u32), (2, 12), (30, 9), (0x7FFF, 11)] {
+        let mut v = voice(rate, 2, true);
+        v.set_shape(blocks << 16 | power);
+        let what = format!("{rate}, {blocks} of {}", 1 << power);
+        let round = if blocks == 0x7FFF { v.block() * v.blocks() } else { (blocks << power) as usize };
+        let (mut wrote, mut before, mut counted) = (0, 0, 0);
+        let mut d = Dice(rate as u64 + power as u64);
+        while before < round * 5 / 2 {
+            if d.below(2) == 0 { wrote += v.write(&vec![1; 1 + d.below(5000)]); } else { v.add(&mut [[0; 2]; PIECE]); }
+            // The card can take more at once than all blocks. Once round exactly would look as if nothing had moved, and ALSA would wait for ever.
+            loop {
+                let [took, whole, at] = v.place();
+                assert!(took >= before && took <= wrote && took - before < round, "{what}: {before}, then {took} of {wrote}");
+                counted += whole;
+                assert_eq!((counted, at), (took / v.block(), took % round), "{what}");
+                if took == before { break; }
+                before = took;
+            }
+            assert!(wrote - before <= v.whole() + 8, "{what}: {before} of {wrote}");
+        }
+        while v.waiting() > 0 { v.add(&mut [[0; 2]; PIECE]); }
+        let end = (0..200).map(|_| v.place()[0]).last().unwrap();
+        assert!(wrote - end < 4, "{what}: all {wrote} were taken, not {end}");
+        v.reset();
+        assert_eq!(v.place(), [0; 3], "{what}");
+    } }
+}
 #[test]
 fn a_new_format_counts_from_then_on() {
     let mut v = voice(48000, 2, true);
@@ -104,7 +155,9 @@ fn nothing_a_program_says_does_harm() {
     let mut d = Dice(4711);
     let mut v = Voice::new();
     for _ in 0..200_000 {
-        match d.below(9) {
+        match d.below(11) {
+            9 => v.set_shape([0, u32::MAX, 0x7FFF_000A, 0x0002_0004, 0x0004_000A, 0xFFFF_0010, d.below(1 << 32) as u32][d.below(7)]),
+            10 => { let [_, _, at] = v.place(); assert!(at <= i32::MAX as usize); assert!(v.block() >= 16 && v.blocks() >= 2); }
             0 => { let r = v.set_rate([0, 1, 3999, 4000, 8000, 11025, 44100, 192000, 192001, u32::MAX, 1 << 31][d.below(11)]); assert!((4000..=192000).contains(&r)); }
             1 => { let c = v.set_channels([0, 1, 2, 3, 255][d.below(5)]); assert!(c == 1 || c == 2); }
             2 => v.set_wide(d.below(2) == 0),

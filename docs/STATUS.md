@@ -29,6 +29,7 @@ hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 20
 - Sound (10): `beep` plays the tones it is told, one after the other and two at once, found again in the file that QEMU 8.2.2 writes. A test program goes through everything `/dev/dsp` can do, with a card, without
   one, and with one that stops at once: a sound takes equally long each time. Beside twenty programs that never rest, and while 200 MB are saved or the disk is slow, the card always had enough. The longest
   time between two looks was 5 ms beside programs and 37 at a save; without refilling in between it was 144. The window was not tried with sound.
+- Sound of Linux programs that weren't written for AXIOM: `aplay` (also with a buffer of 23 ms, and two at once), `speaker-test` and `ffplay`, the last through SDL2 with ALSA and with `/dev/dsp`. The right tones, each as long as it is.
 - Sound of Windows programs: a test program, `sounds.exe`, uses `Beep`, `MessageBeep`, `PlaySound` (files, memory, resources, damaged ones) and `waveOut` (told by a function, a window and an event; held, ended, repeated, louder on
   one side). Of DOS programs: `tones.com` plays with the PC's speaker, waiting by the BIOS and by the clock at `40:6C`, which used to move only once a second. Both beside busy programs, and without a card.
 - `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, what is typed, epoll, size, signals and whose terminal it is.
@@ -457,9 +458,9 @@ packages, Windows scripts.
   GNU `ls` get both right.
 - Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
-- Sound only through QEMU's card, and only from Windows and DOS programs and those that write to `/dev/dsp`, as AXIOM's `beep` does. **Most Linux programs are silent:** they want ALSA or PulseAudio (10, stage 5). So are Windows
-  programs that use DirectSound, XAudio2 or WASAPI, which means most games; music in MIDI; `mciSendString`; and DOS programs that move the speaker themselves or want a Sound Blaster. No recording. No volume to set, except on
-  this computer. A sound that Windows repeats over several pieces is played once.
+- Sound only through QEMU's card. **Linux programs that know only PulseAudio or PipeWire are silent** (45), and so are Windows programs that use DirectSound, XAudio2 or WASAPI, which means most games; music in MIDI;
+  `mciSendString`; and DOS programs that move the speaker themselves or want a Sound Blaster. No recording. No volume to set, except on this computer: ALSA's mixer finds nothing. A sound that Windows repeats over several pieces is played once.
+- A Linux program from a package is heard with ALSA only when `libasound2-data` and `libasound2-plugins` are opened as well. Otherwise ALSA names the file it misses.
 - **Nobody has listened to it from inside a program that wasn't written here.** The tests read the file that QEMU writes.
 - Sound comes about 60 ms late. It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB).
 - After Control+C a program is still heard for up to half a second, a Windows program for 200 ms.
@@ -493,15 +494,15 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 1. 32-bit programs. `docs/specs/08-32-bit.md`
 2. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
-3. Sound for Linux programs: stage 5 of `docs/specs/10-sound.md`
+3. Sound for Linux programs that know only PulseAudio, and in real PCs: `docs/specs/45-sound-camera-bluetooth.md`
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
+(files that last), 06 (networking), 10 (sound), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 84 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 83 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

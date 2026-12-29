@@ -410,12 +410,13 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if let (What::PipeR(p) | What::PipeRW(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
     if let (What::Sock(s), 0x541B) = (&o.what, req) { put(a, s.waiting() as u32)?; return Ok(0); }
     if let What::Voice(v) = &o.what {
-        // What it is set to is given back, so there has to be a place for that first.
-        let size = (req >> 16 & 0x3FFF) as usize;
-        if req >> 30 != 0 { user_mut(a, size)?; }
-        match (req, v.ask(req, if req >> 30 == 3 { get(a)? } else { 0 })?) {
+        // What it is set to is given back, so there has to be a place for that first. The upper bits say who reads and who writes: 1 only the kernel reads.
+        let (size, way) = ((req >> 16 & 0x3FFF) as usize, req >> 30);
+        if way > 1 { user_mut(a, size)?; }
+        match (req, v.ask(req, if way & 1 != 0 { get(a)? } else { 0 })?) {
             (0x500E, _) => o.flags.set(o.flags.get() | fs::NONBLOCK),
-            (_, [n, ..]) if size == 4 => put(a, n)?,
+            (_, [n, ..]) if size == 4 && way > 1 => put(a, n)?,
+            (_, [x, y, z, _]) if size == 12 => put(a, [x, y, z])?,
             (_, all) if size == 16 => put(a, all)?,
             _ => {}
         }

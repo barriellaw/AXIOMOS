@@ -4631,8 +4631,8 @@ fn the_sound_device() {
     // As it starts: 8000 bytes a second.
     assert_eq!(space(fd), [15, 15, 256, 3840]);
     assert_eq!((set(fd, 0xC0045004, 0), set(fd, 0x8004500B, 0), set(fd, 0x80045017, 7)), (256, 0x18, 0));
-    assert_eq!([(0xC0045002u64, 1), (0xC0045002, 1_000_000), (0xC0045002, 44100), (0xC0045005, 0), (0xC0045005, 99), (0xC0045005, 8), (0xC0045005, 16), (0xC0045006, 9), (0xC0045006, 1), (0xC0045003, 1), (0xC004500A, 0x40008)].map(|(r, v)| set(fd, r, v)),
-        [4000, 192_000, 44100, 8, 16, 8, 16, 2, 1, 1, 0x40008]);
+    assert_eq!([(0xC0045002u64, 1), (0xC0045002, 1_000_000), (0xC0045002, 44100), (0xC0045005, 0), (0xC0045005, 99), (0xC0045005, 8), (0xC0045005, 16), (0xC0045006, 9), (0xC0045006, 1), (0xC0045003, 1), (0xC004500A, 0x7FFF_0008)].map(|(r, v)| set(fd, r, v)),
+        [4000, 192_000, 44100, 8, 16, 8, 16, 2, 1, 1, 0x7FFF_0008]);
     let b = vec![0u8; 1 << 20];
     let whole = ask!(1, fd, b.as_ptr(), b.len());
     // Half a second, and what was played meanwhile.
@@ -4661,13 +4661,24 @@ fn the_sound_device() {
     let all = t.elapsed().as_millis();
     assert!((800..1400).contains(&written) && (1450..2000).contains(&all), "{written} ms, {all} ms");
     assert_eq!((set(fd, 0x80045017, 9), ask!(16, fd, 0x5001, 0), t.elapsed().as_millis() - all < 200), (0, 0, true));
+    // What ALSA asks: four blocks of 1024 bytes and no more, how far the card has got, and that it plays by itself.
+    let small = open(0o4001);
+    for (r, v) in [(0xC0045002u64, 48000), (0xC0045005, 16), (0xC0045006, 2), (0xC004500A, 4 << 16 | 10)] { assert_eq!(set(small, r, v), v as i64); }
+    let place = || { let mut v = [0i32, 0, 0, 77]; assert_eq!((ask!(16, small, 0x800C5012u64, v.as_mut_ptr()), v[3]), (0, 77)); [v[0], v[1], v[2]] };
+    assert_eq!((space(small), place()), ([4, 4, 1024, 4096], [0; 3]));
+    assert_eq!((ask!(1, small, b.as_ptr(), 4096), space(small)[0] < 4), (4096, true));
+    assert_eq!(ask!(16, small, 0x5001, 0), 0);
+    // Never all blocks at once: that would look as if nothing had moved.
+    assert_eq!((place(), place(), place(), space(small)), ([3072, 3, 3072], [4096, 1, 0], [4096, 0, 0], [4, 4, 1024, 4096]));
+    assert_eq!((ask!(1, small, b.as_ptr(), 1 << 20) <= 4100, ask!(16, small, 0x5000, 0), place()), (true, 0, [0; 3]));
+    assert_eq!((set(small, 0x40045010, 0), set(small, 0x80045010, 0), set(small, 0x8004500F, 0), ask!(3, small)), (0, 2, 0x1001, 0));
     // It can't be read, and has no recording.
     let mut one = [0u8; 4];
     assert_eq!((ask!(0, fd, one.as_mut_ptr(), 4), open(0)), (-9, -19));
     let both = open(2);
     assert_eq!((ask!(0, both, one.as_mut_ptr(), 4), ask!(3, both)), (-22, 0));
     // Nothing of the kernel's, and no more than there is.
-    for r in [0xC0045002u64, 0xC0045003, 0xC0045004, 0xC0045005, 0xC0045006, 0xC004500A, 0x8010500C, 0x80045017, 0x8004500B] { assert_eq!((ask!(16, fd, r, KERNEL), ask!(16, fd, r, 1u64 << 60)), (-14, -14), "{r:x}"); }
+    for r in [0xC0045002u64, 0xC0045003, 0xC0045004, 0xC0045005, 0xC0045006, 0xC004500A, 0x8010500C, 0x80045017, 0x8004500B, 0x800C5012, 0x80045010, 0x40045010, 0x8004500F] { assert_eq!((ask!(16, fd, r, KERNEL), ask!(16, fd, r, 1u64 << 60)), (-14, -14), "{r:x}"); }
     assert_eq!((ask!(1, fd, KERNEL, 4096), ask!(1, fd, b.as_ptr(), 1u64 << 40), ask!(16, fd, 0x5099, 0)), (-14, -14, -22));
     // What couldn't be answered didn't change anything, also where the question can be read.
     let only_read = ask!(9, 0, 4096, 1, 0x22, -1i64, 0);
@@ -4740,9 +4751,10 @@ fn only_a_way_that_works_is_used() {
     assert!(!axiom_host::starts_with("pa,server=/nowhere/at/all") && !axiom_host::starts_with("telegraph"));
 }
 /// What `sounds.exe` says with each of these letters, and what was heard of it all.
+/// The pause at the end is for QEMU: on a busy computer it is a little behind with the file when AXIOM turns off.
 fn sounds(name: &str, what: &str, more: &str, card: &[String]) -> String {
     let script: String = what.chars().map(|c| format!("/programs/sounds.exe {c}\necho {c} ended $?\n")).collect();
-    let t = with_card(name, &format!("{more}{script}"), card, &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
+    let t = with_card(name, &format!("{more}{script}busybox sleep 0.3\n"), card, &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
     for c in what.chars() { assert!(t.contains(&format!("\n{c} ended 0\n")), "{t}"); }
     t
 }
@@ -4932,4 +4944,63 @@ fn a_dos_program_is_heard_beside_busy_ones() {
     let (s, t, ms) = tones("dbusy", 'z', true, &"busybox sh -c 'while :; do :; done' &\n".repeat(6));
     let s = sounding(&s);
     assert!((22300..34000).contains(&s.len()), "{} heard, {ms} ms\n{t}", s.len());
+}
+
+/// Programs from this computer that play sound, as they are, each with what it needs to be there.
+fn players(names: &[&str]) -> bool {
+    names.iter().all(|n| { let ok = Path::new("/usr/bin").join(n).exists(); if !ok { skip(&format!("{n} isn't on this computer")); } ok })
+        && { let ok = Path::new("/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so").exists(); if !ok { skip("ALSA's plugin for /dev/dsp isn't on this computer (libasound2-plugins)"); } ok }
+}
+/// A file with one second of a tone for each channel; 0 is silence.
+fn song(name: &str, rate: u32, tones: &[f64]) -> PathBuf {
+    let sound: Vec<u8> = (0..rate).flat_map(|i| tones.iter().map(move |hz| ((i as f64 * hz * std::f64::consts::TAU / rate as f64).sin() * 8000.0) as i16)).flat_map(i16::to_le_bytes).collect();
+    let (n, frame) = (tones.len() as u16, tones.len() as u32 * 2);
+    let mut b = b"RIFF".to_vec();
+    b.extend((36 + sound.len() as u32).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(n.to_le_bytes());
+    b.extend(rate.to_le_bytes()); b.extend((rate * frame).to_le_bytes()); b.extend((frame as u16).to_le_bytes()); b.extend(16u16.to_le_bytes());
+    b.extend(b"data"); b.extend((sound.len() as u32).to_le_bytes()); b.extend(sound);
+    let p = temp(&format!("{name}.song.wav"));
+    fs::write(&p, b).unwrap();
+    p
+}
+#[test]
+fn linux_programs_play_with_alsa() {
+    if !ready() || !loud() || !players(&["aplay", "speaker-test"]) { return; }
+    let (file, card) = wav("alsa");
+    let (one, two) = (song("alsa-one", 48000, &[440.0, 440.0]), song("alsa-two", 44100, &[880.0]));
+    // The second one with four blocks of 256 frames, as a program does that wants to be heard at once.
+    let t = with_card("alsa", "/programs/aplay -q /programs/one.wav\necho one $?\n/programs/aplay -q --period-size=256 --buffer-size=1024 /programs/two.wav\necho two $?\n\
+        /programs/speaker-test -t sine -f 600 -c 2 -s 1 -b 200000 -p 50000\necho test $?\n", &card,
+        &[("/programs/aplay", Path::new("/usr/bin/aplay")), ("/programs/speaker-test", Path::new("/usr/bin/speaker-test")), ("/programs/one.wav", &one), ("/programs/two.wav", &two)]);
+    for f in [one, two] { let _ = fs::remove_file(f); }
+    has(&t, &["\none 0\n", "\ntwo 0\n", "\ntest 0\n"]);
+    let all = heard(&file);
+    let s = stretches(&all);
+    let is: Vec<(f64, usize)> = s.iter().map(|s| (hertz(s).round(), s.len())).collect();
+    println!("{is:?}");
+    assert_eq!(s.len(), 3, "{is:?}\n{t}");
+    for (i, hz) in [(0, 440.0), (1, 880.0)] { assert!((is[i].0 - hz).abs() < 4.0 && (47500..48600).contains(&is[i].1), "{is:?}\n{t}"); }
+    // Only the left loudspeaker.
+    assert!((is[2].0 - 600.0).abs() < 4.0 && is[2].1 > 24000 && s[2].iter().all(|f| f[1] == 0), "{is:?}\n{t}");
+}
+#[test]
+fn linux_programs_play_side_by_side_and_through_sdl() {
+    if !ready() || !loud() || !tools() || !players(&["aplay", "ffplay"]) { return; }
+    let (file, card) = wav("sdl");
+    let (left, right) = (song("sdl-left", 48000, &[440.0, 0.0]), song("sdl-right", 48000, &[0.0, 660.0]));
+    let play = "/programs/ffplay -nodisp -autoexit -loglevel error /programs/left.wav";
+    let t = with_card("sdl", &format!("/programs/aplay -q /programs/left.wav &\n/programs/aplay -q /programs/right.wav\necho both $?\nbusybox sleep 1\nexport SDL_AUDIODRIVER=alsa\n{play}\necho alsa $?\nexport SDL_AUDIODRIVER=dsp\n{play}\necho dsp $?\nbusybox sleep 1\n"),
+        &card, &[("/programs/aplay", Path::new("/usr/bin/aplay")), ("/programs/ffplay", Path::new("/usr/bin/ffplay")), ("/programs/left.wav", &left), ("/programs/right.wav", &right)]);
+    for f in [left, right] { let _ = fs::remove_file(f); }
+    has(&t, &["\nboth 0\n", "\nalsa 0\n", "\ndsp 0\n"]);
+    let all = heard(&file);
+    let other: Vec<[i16; 2]> = all.iter().map(|f| [f[1], f[0]]).collect();
+    let (l, r) = (stretches(&all), stretches(&other));
+    let is = |s: &[&[[i16; 2]]]| s.iter().map(|s| (hertz(s).round(), s.len())).collect::<Vec<_>>();
+    println!("left {:?}, right {:?}", is(&l), is(&r));
+    assert!(l.len() == 3 && r.len() == 1, "left {:?}, right {:?}\n{t}", is(&l), is(&r));
+    for (s, hz) in [(l[0], 440.0), (l[1], 440.0), (l[2], 440.0), (r[0], 660.0)] { assert!((hertz(s) - hz).abs() < 4.0 && (47500..48600).contains(&s.len()), "left {:?}, right {:?}\n{t}", is(&l), is(&r)); }
+    // At the same time, not one after the other.
+    let at = |all: &[[i16; 2]]| all.iter().position(|f| f[0] != 0).unwrap();
+    assert!(at(&all).abs_diff(at(&other)) < 24000, "{} and {}\n{t}", at(&all), at(&other));
 }

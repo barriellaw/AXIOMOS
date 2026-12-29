@@ -1,6 +1,6 @@
 # 10. Sound
 
-**Status:** Stages 1 to 4 built 2026-12-29: the card, `/dev/dsp` and `beep`, Windows programs, the DOS speaker. Stage 5, for most Linux programs, isn't.
+**Status:** Built 2026-12-29: the card, `/dev/dsp` and `beep`, Windows programs, the DOS speaker, and Linux programs that use ALSA or `/dev/dsp`. Those that know only PulseAudio wait for 45.
 **Needs first:** 01 (devices).
 **Needed by:** 16 (DOS sound).
 
@@ -216,11 +216,12 @@ Tried on 2026-12-29 with a prototype: `aplay`, `speaker-test` and `ffplay` (as `
 | Request | Name | Argument |
 |---|---|---|
 | `0xC004500A` | fragments | how many blocks in the upper 16 bits, their size as a power of two (4 to 16) in the lower. At most so much waits in the voice; at least 20 ms and at most half a second do. `0x7FFF` blocks: as many as there is room for |
-| `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free |
+| `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. Never all blocks at once, but the last one the next time: exactly once round looks as if nothing had moved, and `aplay` waited for ever. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free |
 | `0x8004500F` | abilities | `0x1001`: version 1, knows the next two |
 | `0x40045010`, `0x80045010` | trigger | read and ignored; 2. A voice plays as soon as something is written |
 
 - A program that asks for few small blocks is heard sooner, and breaks off sooner beside busy ones: that is its choice.
+- Less than a piece in a voice waits for the rest while the card has two pieces or more. Without that, every sound with small blocks had a hole after 23 ms.
 
 ## Stages
 

@@ -108,7 +108,7 @@ overlay, cloud saves and controllers. So the question that Steam gets says so.
 | Games of older make | 32-bit code inside a 64-bit program | 08, stage 6 here |
 | DXVK, VKD3D-Proton | Vulkan 1.3 with a list of extensions | 84 to 86. **Not confirmed** which; `vulkaninfo` against DXVK's `README` in stage 1 |
 | Some games' copy protection | System calls made by the game itself, sent back to it: `prctl` 59 (`SYSCALL_USER_DISPATCH`), below | Here, stage 5 |
-| All | Many open files and mappings | 65,536 open files for one program and 262,144 for all, which raises 24's and 47's numbers; 1,048,576 mappings for one program, asked through `mem::tight`. Limits in `sys.rs` told truthfully. **Not confirmed** that this is enough; Proton asks for more and goes on with less |
+| All | Many open files and mappings | 65,536 open files for one program and 262,144 for all, which raises 24's and 47's numbers, and what `files` in 63 may say; 1,048,576 mappings for one program, asked through `mem::tight`. Limits in `sys.rs` told truthfully. **Not confirmed** that this is enough; Proton asks for more and goes on with less |
 
 `prctl(59, on or off, start, length, address of one byte)`: for one thread. A system call from outside `start` to `start + length` while the byte is 1 isn't done; the thread gets signal 31 with code 2, the call's number and
 address. The byte is read by `mem::get` at each call: 0 lets it through, anything else but 1 or an address that is gone ends the program with 11. A range that wraps: 22. Off after `fork` and `exec`.

@@ -2,8 +2,8 @@
 
 **Status:** Stage 1 built 2026-12-27 (`64b3538`, `843e722`, `3c26aec`, `5c941f7`): reading the files,
 their order, and when a job is due. Stage 2 built 2026-12-28 (`989332f`, `a162138`, `dcda418`, `937dea1`, `ad08a4e`, `d975d62`, `d628e51`): the watcher, the
-command, and turning off. Stage 3 built 2026-12-28 (`d9a5366`, `7acf3f9`, `58fe520`, `5a7113e`, `affdec0`, `084617b`): jobs, `services add`, a person's folder. Stages 4 and 5 aren't built. What stage 4 finds is under "Notes for stage 4".
-**Needs first:** 24, 43, 44, 50 and 51, all for stage 4. Of 24 it is stage 3, the limits, which are built.
+command, and turning off. Stage 3 built 2026-12-28 (`d9a5366`, `7acf3f9`, `58fe520`, `5a7113e`, `affdec0`, `084617b`): jobs, `services add`, a person's folder. Of stage 4 the limits, built 2026-12-28 (`6ac285b`, `9d28dac`, `c7d01e2`, `8109004`). The rest of stage 4, and stage 5, aren't built. What stage 4 finds is under "Notes for stage 4".
+**Needs first:** 24, 43, 44, 50 and 51, all for stage 4. Of 24 it was stage 3, the limits: that part of stage 4 is built.
 **Needed by:** 44, 48, 49, 53, 54, 56, 61, 69, 71, 73, 74, 78, for the parts that run without a window.
 
 ## Why
@@ -96,7 +96,7 @@ files = 256
 | `stays-on` | One sentence saying why it can't be turned off. Only in AXIOM's own files | none |
 | `only` | Any of `charger`, `free-network` (one that doesn't cost money), `idle` | none |
 | `if-off` | One sentence for people: what is missing while it is off | needed for AXIOM's own |
-| `memory`, `files` | What each of its programs may have: `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB, of memory that can be written (limit 2 of 24, not 9: much is only reserved, and programs made with Go would not even start); and open files (limit 7), a number from 16 to 65536, of which more than 4096 is refused until 89 raises the most. Both are set as the lower and the upper limit, so the service can't raise them | 512 MB, 1024 |
+| `memory`, `files` | What each of its programs may have: `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB, of memory that can be written (limit 2 of 24, not 9: much is only reserved, and programs made with Go would not even start); and open files (limit 7), a number from 16 to 65536, of which more than 4096 is refused until 89 raises the most. Both are set as the lower and the upper limit, so its programs can't raise them while they run. They stop mistakes, not attackers (24) | 512 MB, 1024 |
 
 - **How it is written.** One `name = value` on a line; blank lines and lines that begin with `#` are skipped. A value is
   `"text"`, a number, or a list of texts in `[ ]`. In a text, `\"` and `\\` stand for `"` and `\`, and nothing else follows a
@@ -330,7 +330,7 @@ each. Those with `stays-on` show that sentence instead of a switch.
    `nightly.service isn't used: AXIOM can't start jobs at a time yet.` Not yet: the lines of `proxy.env` (76), `/apps` (56), a person's
    folder, and `prlimit`, to which AXIOM says yes without doing anything.
 3. **Jobs, `missed`, `services add`, a person's folder.** Gate 1's check passes here.
-4. **The limits,** which can go first: the kernel holds programs to them since stage 3 of 24. **Own users, `as = "person"` for more than one, `only`, `start-up` and `background`** asked for
+4. **The limits,** built. **Own users, `as = "person"` for more than one, `only`, `start-up` and `background`** asked for
    as 51 says. On a station (81), which throws `/var` away, the state lies in `/var/lib/axiom/keep/`.
 5. **The specs that wait:** each adds its file to `system/services/` in its own change.
 
@@ -365,7 +365,9 @@ each. Those with `stays-on` show that sentence instead of a switch.
 - **Before accounts are switched on,** the watcher has to take on the person's rights for everything in their two folders: reading files, the state, the logs. Today it is the
   administrator there, and a folder on the way may be a link. `gather`, `remember`, `write` and `add_one` in `main.rs` are the places.
 - The limits are set in `child` in `main.rs`, last before `execve`: the watcher's own files have higher numbers than a service may use. A limit that can't be set is told like a program that can't start.
-- The limit on memory holds for each program of a service by itself, not for all of them together, and what it writes to `/tmp` isn't counted.
+- The limit on memory holds for each program of a service by itself, not for all of them together. What it writes to `/tmp`, shares, or makes read-only isn't counted. Until services have users of their own, one can also change its own file and ask for `again`.
+- 512 MB is half of what QEMU gives AXIOM. Threads that do nothing count with their whole stack: with 8 MB each, about 60 fit. `xz -9` doesn't, and needs a line `memory`.
+- A service that can't start because of its limit says so and names the line. One that fails later because of it only shows what its program printed: the watcher can't know the reason.
 - `read::next` takes a zone, and `plan` in `watch.rs` gives it none, which is UTC. 14 changes that one place, the words `UTC` in the answers, and `since` when the zone changes.
 - A window about a job is only for AXIOM's own. A person's own failing job is seen in `services` and its log until 57 is built.
 - A job of AXIOM's own that hangs for weeks is told to nobody: only its log says that its times are left out. The first one with a time should decide after how long that is worth a window.

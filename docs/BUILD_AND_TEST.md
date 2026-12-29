@@ -302,6 +302,9 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `control_z_ends_what_a_windows_program_reads` | In Windows that key ends what is typed. Afterwards it stops programs again, also when Control+C ended the program in the middle of a line |
 | `limits_work_as_they_do_on_linux` | `limits` (what a program may have, and what it hears at the end of it) prints the same on this computer and inside AXIOM. `limits PART` runs one part of it, and has to print into a pipe: one part limits the length of files |
 | `programs_and_threads_have_a_limit` | The rest of `limits`, only inside AXIOM: threads and programs, what the shell says, and what is kept back for programs that the kernel started |
+| `a_program_larger_than_its_limit_doesnt_start` | `limits` with 100 MB more in its header starts without a limit and with 128 MB, and is refused with 64 MB |
+| `a_windows_program_hears_that_memory_is_short` | `memory.exe` sets memory aside and asks for it under a limit. What it gets can be written, and for the rest it hears error 8 |
+| `a_service_is_held_to_its_limits` | Services with and without `memory` and `files` in their files print what they may have, can't raise it, and one that is too large says which line it is |
 | `a_program_that_starts_others_without_end` | On the desktop: the menu answers within a second, another terminal works, closing the window ends all of them, and AXIOM turns off |
 | `the_watcher_cannot_be_stopped` | Signals that stop don't reach the watcher over services, its limits can't be changed, and a stopped service doesn't hold up turning off |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |

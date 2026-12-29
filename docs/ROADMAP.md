@@ -63,7 +63,7 @@ from one.
 | Any program can read every file, the screen's windows and other programs' sockets | No check exists anywhere. Spec 51 |
 | Saved files aren't encrypted; the system isn't checked at start | `README.md`; the loader starts whatever `/axiom/kernel.elf` is |
 | No installer, updates, backups, app store, search, help or notices | Nothing in `desktop.rs` or `system/userland/` |
-| No service has a user or a limit of its own | Services start with AXIOM and at their times since stage 3 of 63, all as the administrator; `prlimit` works since stage 3 of 24, and nobody uses it for them yet. Spec 63, stage 4 |
+| No service has a user of its own | Services start with AXIOM and at their times, and are held to limits since 2026-12-28, but all run as the administrator. Spec 63, stage 4 |
 | The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
 | Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
 | A dead thread's lock is never given on; folders' times don't change | Arm 273 in `sys::call`; `fs.rs`. Spec 75, stages 2 to 4 |
@@ -192,7 +192,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | Stages 1, 2 and 4 built 2026-12-28: random numbers, sums, sealing, signatures, passwords, certificates and `fetch`. The keeper of secrets (5) comes after 50: before there are accounts it would protect nothing |
-| 63 | [Services and timed jobs](specs/63-services.md) | 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stages 2 and 3 on 2026-12-28: programs run by themselves, and at a time. Limits and users of their own are stage 4 |
+| 63 | [Services and timed jobs](specs/63-services.md) | 24, 43, 44, 50, 51 for stage 4 | medium | Stage 1 built 2026-12-27, stages 2 and 3 and the limits of stage 4 on 2026-12-28: programs run by themselves, and at a time. Users of their own are the rest of stage 4 |
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 | 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Stage 1 (names) is built. SQLite with a write-ahead log fails in `/home` |
@@ -262,7 +262,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: the limits in stage 4 of 63, which can go first now that the kernel has them: `memory` and `files` in a service's file are read and not held to. Then stage 4 of 24, timers and who sent a signal. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, stages 1 to 3 of 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: stage 4 of 24, timers and who sent a signal. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, stages 1 to 3 of 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now

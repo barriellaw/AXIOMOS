@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 408 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 405 there were at `374a8b6` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 411 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 408 there were at `2d4159a` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -302,6 +302,9 @@ packages, Windows scripts.
 - Limits (spec 24, stage 3), 2026-12-28. The sample `limits` prints the same here and inside AXIOM: 97, 160 and 302, open files up to 4096, the length of a file with signal 25, memory. `ulimit` in bash and BusyBox gave the same answers
   as here, but for the words "core dumped". 24,000 threads, or one long text 5,000 times in the list for `exec`, stopped the kernel before; both are refused now. With a script that starts others without end (`f() { f | f & }; f`) the
   menu opened within 0.25 s, another terminal still started programs, and closing the first window ended all of them.
+- Limits of services (spec 63, part of stage 4), 2026-12-28. Each program of a service may have 512 MB of memory that can be written and 1024 open files, or what `memory` and `files` in its file say. The sample `limits` prints the same here and inside AXIOM for limit 2.
+  `gh` 2.108.0 (Go) and Node 22.23.0 started inside AXIOM with 512 MB and with 200 MB. With limit 9, all addresses, at 512 MB neither did.
+  A Windows program that asks `VirtualAlloc` for more than its limit hears that there is no memory (error 8).
 
 ## Known gaps
 
@@ -336,7 +339,7 @@ packages, Windows scripts.
   Nor is that the kernel mixes in the secret from the last start: the test sees that it is found and replaced, and the generator's own test that it would count at once. A virtual computer continued twice from one saved state is unlikely to repeat itself, but nothing notices it.
 - On a computer without the virtio device and without `RDRAND`, programs that ask for numbers (perl does at its start) wait about four seconds after AXIOM starts.
 - Every start writes one small save, the secret for the next one. Any program can read it, so it counts for nothing.
-- **Services: what is missing.** `memory` and `files` in a file aren't held to. Every service is the administrator, a person's too. AXIOM has none of its own, so the list
+- **Services: what is missing.** Every service is the administrator, a person's too. AXIOM has none of its own, so the list
   is empty until somebody adds one. Stage 4 of spec 63.
 - **Times of jobs are UTC** until spec 14 is built, and every answer says so. A clock that is wrong but shows 2026 or later is believed.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
@@ -386,8 +389,10 @@ packages, Windows scripts.
 - A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well. A file that was saved and is then moved that deep is gone
   after the next start, from its old place too. Tried on 2026-12-28.
 - A script whose first line names its interpreter by a path that doesn't begin with `/` doesn't start, and one that names a missing interpreter gives error 8, not 2 as on Linux.
-- Calls that say yes and do nothing: `flock` on what isn't a file or folder. Of the limits a program can set, those on open files, threads and programs, the length of a file and memory hold; the others are only kept and told.
-- What limits don't cover: the limit on memory is for one program, not for its children together nor for files in `/tmp`. Nothing limits how many pieces a program's memory may be in, and the list of them is the kernel's memory (spec 20).
+- Calls that say yes and do nothing: `flock` on what isn't a file or folder. Of the limits a program can set, those on open files, threads and programs, the length of a file, memory, and memory that can be written hold; the others are only kept and told.
+- What limits don't cover: the limits on memory are for one program, not for its children together nor for files in `/tmp`. The one that services have (2) doesn't count what is shared or was made read-only either: it stops mistakes, not attackers.
+  A service with more than about 60 threads, or one that runs `xz -9`, needs a line `memory` in its file. A file with `files` above 4096 was taken until 2026-12-28 and is refused now. When a running service fails because of a limit, only what its program prints says so.
+  Nothing limits how many pieces a program's memory may be in, and the list of them is the kernel's memory (spec 20).
   A program that takes all memory and then keeps files with very long paths open uses up the kernel's last megabytes too; until it ends, nobody can open a file (error 12).
   A program that uses all numbers for programs is ended by closing its window; until then other programs can start little. There is no `/proc/self/limits`. `mremap` can't move memory that may not be read, or not be written; Linux can.
 - A path that is hundreds of folders deep is slow: 230,000 letters took about 10 ms for each look on 2026-12-28.
@@ -465,7 +470,7 @@ being lost, are built.
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
 (files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but limits and users of their own is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

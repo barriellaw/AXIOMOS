@@ -176,7 +176,7 @@ There is no job 7. Type jobs for a list.
 | Number | Limit | Start value | Enforced in | When reached |
 |---|---|---|---|---|
 | 1 | File size | none | `Open::write`, 76, 77, 285 when it makes a file longer | signal 25, error 27 |
-| 2 | Memory that can be written | none | `mmap`, `mprotect`, `mremap`, `brk` | error 12 |
+| 2 | Memory that can be written | none | `mmap`, `mprotect`, `mremap`, `brk`, `exec` | error 12 |
 | 3 | Stack | 8 MB | reported only | |
 | 4 | What a crash leaves | 0 | AXIOM leaves nothing | |
 | 6 | Threads and programs | one for each MB of memory, 256 to 4096* | `clone` | error 11 |
@@ -210,8 +210,10 @@ a longer file. The signal belongs to the answer of the whole call: `writev` whos
 `exec` of something that doesn't fit fails with 12 and the old program goes on*. The limit holds for one program, not for its children together, and not for files in `/tmp`.
 
 **Memory that can be written** (2) is the part of it that is private and may be written to: not what is only reserved, only read, or shared, and not the stack from `exec`. It is asked in the same places, and in `mprotect` when something that couldn't
-be written becomes writable: all of that counts before any of it changes*, where Linux may have changed a part. `exec` doesn't ask, as on Linux. Added 2026-12-29 for 63: programs made with Go reserve over 500 MB of addresses before they start, and Node more, so with 9 at 512 MB
-neither runs, here or on Linux. With 2 at 200 MB both do.
+be written becomes writable, except in that stack: all of that counts before any of it changes*, where Linux may have changed a part. New memory in the place of something that was only reserved counts too*; Linux doesn't ask then, and a program gets past the limit that way.
+`exec` of a program that is larger fails with 12 and the old one goes on*; Linux ends it with signal 11.
+Added 2026-12-28 for 63: programs made with Go, and Node, reserve far more addresses than they use. With 9 at 512 MB `gh` and Node end at once, and with 2 at 200 MB both start. All four were tried inside AXIOM.
+It stops mistakes, not attackers: what is made read-only after it was filled, shared memory, files in `/tmp` and other programs started for it don't count.
 
 ### Timers (222 to 226)
 

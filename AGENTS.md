@@ -162,7 +162,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `clone` asks for everything before it makes anything: `may_add`, then memory. Whatever it copies from now on is added to `need` there.
 - Whatever gives a program a new file number asks `sys::room_for` before it makes, empties or takes anything. `add_fd` alone comes too late: the file would be empty, or the connection lost.
 - `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `syscall` makes 27 and signal 25 of it, because `writev` may still answer with a part.
-- Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new.
+- Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
+- `mprotect` can fail for lack of memory. In `winrun` its answer is looked at, or a Windows program gets an address it can't write to.
 - A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
 - A page that comes into a program's space or leaves it is counted in `Space::pages`, at the same place.
 - `Drop for Open` can close the last end of a pseudo-terminal, also while a program ends. Nothing in it may use `task::cur()`, look up a path or look at a table of files, and files are let go only

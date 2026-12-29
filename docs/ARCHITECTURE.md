@@ -115,7 +115,7 @@ compile the same source file through `#[path]`. Change it in one place and both 
   `tests/locks.rs` includes it. A lock on a whole file belongs to the open file and goes in `Drop for Open`. A range belongs
   to the program and goes when it closes any number for that file (`sys::shut`) or ends (`Proc::locked`).
 - `sys::leave` runs on every return to a program. It ends the program or delivers its signals.
-- What a program may have is in `Proc::limits`; children get a copy. Nothing is counted along the way: `task::may_add` counts threads and programs when `clone` asks, `room_for` looks for a free file number, `Space::within` adds up memory.
+- What a program may have is in `Proc::limits`; children get a copy. Nothing is counted along the way: `task::may_add` counts threads and programs when `clone` asks, `room_for` looks for a free file number, `Space::within` adds up memory and `Space::private` the part that can be written. The watcher over services sets limits 2 and 7 in `child`, last before `execve`.
   64 programs are kept back for the watcher and for what the kernel started (`Proc::first`), so that a person can still open a terminal and put things right.
 - Signals 19 to 22 stop a program: all its threads stay in `sys::leave`, or in the middle of the call they wait in, until 18 or 9. `task::send` is the only way a signal gets to a program,
   because 18 and the ones that stop take each other's place. `task::tell` lets the parent know, and `Proc::report` holds what `wait4` and `waitid` haven't told yet.

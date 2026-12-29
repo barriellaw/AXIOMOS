@@ -46,8 +46,10 @@ fn numbers() {
     call!(22, l.as_mut_ptr());
     let p = start(|| { call!(0, l[0], &raw mut old, 1); println!("somebody set mine: {:?}", get(7)); });
     println!("for another: {} {}", call!(302, p, 7, [30u64, 40].as_ptr(), 0), call!(302, p, 7, 0, old.as_mut_ptr()));
-    println!("{old:?} {}", call!(1, l[1], c"x".as_ptr(), 1));
-    println!("{}, and after its end {}", wait(p), call!(302, p, 7, 0, old.as_mut_ptr()));
+    // Both would print at once: this one waits until the other has.
+    let (went, ended) = (call!(1, l[1], c"x".as_ptr(), 1), wait(p));
+    println!("{old:?} {went}");
+    println!("{ended}, and after its end {}", call!(302, p, 7, 0, old.as_mut_ptr()));
 }
 /// Numbers as high as AXIOM has them.
 fn high() {

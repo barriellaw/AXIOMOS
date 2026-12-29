@@ -34,7 +34,7 @@ Copying a line from a terminal into a text editor is among the first things a pe
 - X11 programs. Spec 07, stage 3, has joined them to this clipboard.
 - "Save as" in Notes, and undoing more than one step: 28.
 - Choosing folders or several files: 33.
-- Font, colour and print boxes (`ChooseFontW` and the others in the list `more()` in `res.rs`).
+- Colour and print boxes (in the list `more()` in `res.rs`). The one for fonts came with stage 3 of 30.
 - Asking a person before a program reads the clipboard: 51. **Until then every program can read and
   replace it, also in the background.** `docs/STATUS.md` says so.
 

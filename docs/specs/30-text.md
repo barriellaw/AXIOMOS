@@ -59,9 +59,9 @@ its target would do it in slow software. So `font.rs` turns curves and arcs into
 computer that builds AXIOM, and drawing needs nothing harder than a whole-number square root.
 
 **ASCII at the four built-in sizes keeps its ready-made pictures**, so the terminal stays fast and
-nothing a person sees today moves. Everything else is drawn at first use and kept: one place for each letter
-and size, never thrown out. Letters AXIOM doesn't have share one box, so a program can't make the store
-grow past the number of letters in the file.
+nothing a person sees today moves. Everything else is drawn at first use and kept: in the kernel, which has four
+sizes, one place for each letter and size, never thrown out. Letters AXIOM doesn't have share one box, so a program
+can't make that store grow past the number of letters in the file. Programs can ask for any size, so what they keep has a limit ("Memory").
 
 **Letters with a mark are put together** by `font.rs`, not drawn one by one: `é` is `e` and a mark placed
 above. Only 1.3 units are free above a capital in the terminal, and a mark needs about 2.5, so the capital
@@ -110,14 +110,19 @@ cells(char) -> usize
   equally wide; lengths in 1/4096 pixel. The four built-in ones use the numbers `write_all` gives `render`.
 - ASCII still comes from `render` at the four built-in sizes; a test holds its bytes still. `draw` stays
   within 3 of 255 of it, with the same advance.
-- Stage 3 adds the slant (0.2 of the height), bold (`px * 0.045` more pen) and any size to `Face`. Pens are
-  never thinner than 0.9 pixels.
+- **Any size.** With `h` for the line's height, in 1/4096 pixel: ordinary letters have the unit `4669 * h / 20` and the pen `5530 * h / 20`, those of
+  equal width `4588 * h / 18`, `5530 * h / 18` and a cell of `(h + 1) / 2`. Bold adds `2662 * h / 20` to the pen, which is never thinner than 3686
+  (0.9 pixels). At 20 and 18 these are exactly `UI`, `BOLD` and `MONO`.
+- **Slanted**: across moves by 0.2 of the way up from the baseline, so the baseline stays where it is. Lines, blocks and the box for a missing letter don't slant.
+- A picture may begin before its letter (`Glyph::left`) and end after its advance, or slanted and bold letters would be cut. At a chosen size it is as wide as its
+  letter needs. No ink touches its sides: a test holds that for all sizes from 6 to 200.
 
 A letter that isn't there is an empty box, 6 units wide and 10 high; 12 wide if it takes two cells. Never `?`. Bytes that
 aren't UTF-8 show one box for each broken sequence. Joining marks show nothing, wherever text is drawn.
 
-**Memory.** What was drawn is kept once per font: 747 places, filled as they are needed. When `mem::tight`, a letter is drawn and
-not kept. The screen that says why AXIOM stopped draws ASCII only, because nothing may ask for memory there.
+**Memory.** In the kernel, what was drawn is kept once per font: 747 places, filled as they are needed. When `mem::tight`, a letter is drawn and
+not kept. One size of 200 would take 28 MB, and all sizes 1.5 GB, so in programs all that was drawn shares 8 MB: when they are full, the font that wasn't used for longest goes
+whole. Measuring a text draws nothing. The screen that says why AXIOM stopped draws ASCII only, because nothing may ask for memory there.
 
 ### Which letters
 
@@ -133,17 +138,32 @@ not kept. The screen that says why AXIOM stopped draws ASCII only, because nothi
 
 ### Windows
 
-- `CreateFontW`, `CreateFontIndirectW` and `ExW` keep height, width, weight, slant, underline,
-  strike-out, pitch and name. Height above 0 is the line's height, below 0 the letters'. 0 is
-  16. The letters' height is `0.8 *` the line's in AXIOM's own lettering.
-- `GetTextMetricsW/A`, `GetTextExtentPoint32W/A`, `GetTextExtentExPointW`, `GetCharWidth32W`,
-  `GetCharABCWidthsW`, `GetTextFaceW`, `EnumFontFamiliesExW`, `GetOutlineTextMetricsW` answer
-  from the font chosen.
-- The default font of a new drawing area stays 20 high, so that programs which ask for nothing
-  look as they do now.
-- `Courier New`, `Consolas`, `Lucida Console` and any name asked for with fixed pitch use the
-  fixed-width letters. Every other name uses the ordinary ones, unless a font file has it.
-- `AddFontResourceExW` and `AddFontMemResourceEx` load a TrueType file.
+Stage 3:
+
+- `CreateFontW/A`, `CreateFontIndirectW/A` and `ExW` keep all that was asked, and `GetObjectW/A` give it back: 92 bytes, or 60 with a name of single bytes. At most 32
+  letters of the name are read, whether it ends there or not.
+- **Height.** Above 0 it is the line's, below 0 that of the letters as Windows counts it (the line without `tmInternalLeading`, not that of a capital): then the line is
+  `(5 * height + 2) / 4`. 0 is 20, as for a program that asks for nothing. The line is held to 6 to 200.
+- **Width.** 0 is what goes with the height. Anything else scales across only, so that `x` is as wide; held to 1 to twice the line.
+- **Drawn besides:** underline `max(1, h / 16)` thick, `h / 12` below the baseline; strike-out as thick, `0.28 h` above it. Turned text is drawn straight: a known gap.
+- `Courier`, `Courier New`, `Consolas`, `Lucida Console`, `Fixedsys`, `Terminal` and any name asked for with fixed pitch use the letters of equal width. Every other name uses the ordinary ones,
+  until a font file has it (stage 4). Ready-made fonts 10, 11 and 16 are of equal width and 18 high, the others ordinary and 20.
+- **What a program hears.** `GetTextMetricsW/A`: ascent `3h / 4`, descent the rest, average the advance of `x`, maximum the widest advance, no overhang; pitch and family 0x23, or 0x32 with equal
+  widths (Windows' bit for "fixed" says the opposite), never TrueType. `GetTextExtentPoint32W/A`, `GetTextExtentPointW/A`, `GetTextExtentExPointW/A` (its places count UTF-16 units, or bytes),
+  `GetCharWidth32W/A`, `GetCharWidthW/A` and `GetTextFaceW/A` answer from the font chosen. `EnumFontFamiliesExW/A` and the two older ones list `AXIOM` and `AXIOM Mono`, the names of AXIOM's own lettering:
+  never a name such as Arial, which isn't there.
+- `GetCharABCWidthsW` and `GetOutlineTextMetricsW` are for TrueType only and answer 0 until stage 4.
+- A drawing area and a control keep the font itself, so deleting it changes nothing there. `SelectObject` with a handle that is nothing answers 0 and changes nothing. `SaveDC` and `RestoreDC`
+  work, at most 64 deep: a font chosen between them would otherwise stay.
+- Text can stand on the baseline or on the line's bottom (`SetTextAlign` with 24 and 8), for sizes that are mixed in one line.
+- **Controls** take a font with `WM_SETFONT` (0 is the default) and give its handle back with `WM_GETFONT`. In a text box rows, paging, the slide sideways, what is selected, the caret and the place under
+  the mouse go by it.
+- **`ChooseFontW/A`** is AXIOM's own box: size in points, bold, slanted, ordinary or of equal width, and a sample; underlined and crossed out when asked for (`CF_EFFECTS`). It goes by
+  `CF_INITTOLOGFONTSTRUCT`, `CF_LIMITSIZE` and `CF_FIXEDPITCHONLY`, fills in the `LOGFONT`, `iPointSize` and `nFontType`, and takes no notice of hooks and templates. 36 points are a height of -48, a line of 60.
+- The font that a dialog names in its template is still ignored: the box and all in it are measured for 8 by 20.
+- No lock is held while a program's own function is called, and what a program points at is read before one is taken.
+
+Stage 4: `AddFontResourceExW` and `AddFontMemResourceEx` load a TrueType file.
 
 ### Font files
 
@@ -176,7 +196,7 @@ compares it with this computer's `wcwidth`.
 ## Done when
 
 - `printf 'Żółć Ελλάδα Привет ┌─┐\n'` in the terminal shows every letter.
-- Wine's Notepad shows a chosen font size of 36, and the caret stands where the text ends.
+- Wine's Notepad shows a font size of 36 chosen in its menu, and the caret stands where the text ends. Wine's Clock, showing figures, fills its window with them.
 - A letter nobody drew shows a box in the terminal, in Notes and in a Windows program.
 
 ## Tests
@@ -189,6 +209,9 @@ compares it with this computer's `wcwidth`.
   `target/letters.ppm`. Say in the commit that you did.
 - `letters_of_other_alphabets_are_shown` in `tests/axiom.rs`: the same line in Terminal, Notes and Files,
   letter by letter against what `draw` makes on this computer. A Windows sample that only a test uses.
+- Stage 3, in `tests/font.rs`: the faces for 20, 20 bold and 18 of equal width are the ready ones; all sizes, bold, slanted and of equal width: no panic, no ink at the sides, no letter without an advance.
+- Stage 3, with a Windows sample that only tests use: what it hears about each font, letter by letter against `draw` on the screen; a text box in large letters, with its caret, a click and Page Down; a font
+  deleted while it is used; 2,000 fonts, each drawn with, in little memory; absurd numbers; a listing whose function draws; the box for fonts.
 - No new system calls, so no `attack` steps.
 
 ## Open questions

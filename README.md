@@ -25,7 +25,7 @@ A window opens with AXIOM's desktop. To add a program, copy it into `programs/` 
 | Made for | Runs now | Not yet |
 |---|---|---|
 | Linux (64-bit) | Terminal programs, including ones that use shared libraries, threads and the Internet; simple programs with windows (X11), and a few made with Qt and GTK, such as the calculator `kcalc` | Large apps with windows, most sound |
-| Windows (64-bit) | Many terminal programs; small programs with windows, menus and dialog boxes | Large apps, installers, .NET, 32-bit, sound, programs that need the Visual C++ add-on files |
+| Windows (64-bit) | Many terminal programs; small programs with windows, menus and dialog boxes | Large apps, installers, .NET, 32-bit, the sound of most games, programs that need the Visual C++ add-on files |
 | DOS | 16-bit .com and .exe programs, text and 320x200 pictures | Programs that need a 386 or more memory than the first PCs had |
 | macOS, Android | Nothing | Planned for later |
 

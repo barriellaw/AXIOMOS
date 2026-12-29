@@ -311,6 +311,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_tone_reaches_the_speaker`, `two_beeps_one_after_the_other`, `two_programs_are_heard_at_once` | The right tones, as long and as loud as they should be, in the file that QEMU writes |
 | `sound_goes_on_beside_busy_programs`, `sound_goes_on_while_saving` | The card is given more in time beside 20 programs that never rest, during a save of 200 MB, and with a disk that takes 5 MB in a second |
 | `programs_use_the_sound_device` | `the_sound_device`, inside AXIOM: every control call, waiting, epoll, how many there may be, bad addresses, memory that goes away meanwhile. With a card, without one, and with one that stops |
+| `windows_programs_beep_and_play_files`, `windows_programs_play_piece_by_piece`, `windows_programs_stop_and_go_on` | `sounds.exe` (`system/samples`): what each function answers, how long it takes, and what is in the file. With a card and without |
+| `a_window_hears_at_once_that_a_sound_ended` | On the desktop, because in a script nothing waits for windows |
+| `a_windows_program_is_heard_beside_busy_ones`, `a_dos_program_is_heard_beside_busy_ones` | Coming too late with the next piece leaves no hole in a file, it only takes longer |
+| `dos_programs_use_the_speaker`, `dos_programs_can_do_what_they_like_to_the_speaker` | `tones.com` (`system/dos`): a scale, the clock, the lowest tone, a short one right before the end, a million changes, the ports |
 | `without_a_card_sound_takes_as_long`, `only_a_way_that_works_is_used`, `beep_says_what_is_wrong` | No card, and a sound server that isn't there |
 | `a_program_that_finds_no_room_never_starts`, `the_watcher_stays_small` | With 20 MB left the menu says that there isn't enough memory, the kernel goes on, and the watcher comes back when there is. 256 service files of 64 KB cost it a few MB at most |
 | `much_from_many_services_is_written_down_early` | What services print is written down when all of it together is 1 MB, not only after 30 seconds |

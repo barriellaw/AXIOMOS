@@ -11,6 +11,8 @@ use mix::{PIECE, RATE};
 
 /// How many pieces the card has at most. Each is 10 ms that a sound comes later; too few, and it breaks off when something here takes long.
 const AHEAD: usize = 6;
+/// So many pieces of silence when nobody plays: what comes next has to wait for them.
+const QUIET: usize = 2;
 const BYTES: usize = PIECE * 4;
 const TEN_MS: u64 = 10_000_000;
 /// A card that plays gives a piece back every 10 ms. One that has given none for so long never will.
@@ -167,7 +169,8 @@ pub fn poll() {
     c.take_back(now);
     if s.more && c.has() == 0 { s.dry += 1; if s.dry == 1 { log!("[axiom] sound: the card ran dry"); } }
     let mut why = (c.has() > 0 && now - c.heard > GONE).then_some("it stopped playing");
-    while !c.free.is_empty() && s.waiting() { s.mix(); c.give(&s.sum, now); }
+    // A card that got nothing for a while takes what comes next faster than it plays, to make up for it. So once it runs, it gets a little silence.
+    while !c.free.is_empty() && (s.waiting() || c.started && c.has() < QUIET) { s.mix(); c.give(&s.sum, now); }
     s.more = s.waiting();
     if !c.started && c.has() > 0 {
         c.started = c.ask(&[0x104, c.stream], &mut [0; 4]);

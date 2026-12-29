@@ -39,9 +39,9 @@ Deeper reference, read when the task needs it:
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random`, `snd` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
-| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
-| `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
+| `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
 | `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
 | `system/userland/src/bin/fetch/` | Gets a file from a website it is sure of: `main` (the connection, the file) and `http` (addresses and answers), which makes no system calls |
@@ -147,6 +147,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why). A driver that waits for an answer while AXIOM is in
   use calls `ps2::listen` in that loop. Without it, what a person types meanwhile is lost.
 - `snd::poll` has to be called at least every 50 ms, or sound breaks off: work that takes longer, in which no program gets a turn, calls it. It asks for memory, so never while something is read from a disk.
+  Once the card runs it is never left without a piece, not even when nobody plays (`QUIET`), or time runs wrong for whoever counts what was heard.
   `snd/mix.rs` imports nothing from the kernel. QEMU's sound card gets `streams=1`: with more it opens this computer's microphone.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
@@ -169,6 +170,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whatever gives a program a new file number asks `sys::room_for` before it makes, empties or takes anything. `add_fd` alone comes too late: the file would be empty, or the connection lost.
 - `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `syscall` makes 27 and signal 25 of it, because `writev` may still answer with a part.
 - Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
+- In `winrun/sound.rs` no lock is held while the program is told something, and a header is touched only while it waits: afterwards the program frees it.
 - `mprotect` can fail for lack of memory. In `winrun` its answer is looked at, or a Windows program gets an address it can't write to.
 - A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
 - A page that comes into a program's space or leaves it is counted in `Space::pages`, at the same place.
@@ -316,6 +318,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound only for programs that write to `/dev/dsp`. No 32-bit programs, or
+The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and those that write to `/dev/dsp`, not yet for most Linux programs. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

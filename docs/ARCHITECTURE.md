@@ -255,7 +255,8 @@ then fail.
 
 - `snd.rs` plays. Every open of `/dev/dsp` is a voice. What is written to it is converted at once (`snd/mix.rs`, which knows nothing of the kernel) and waits there, half a second at most. `snd::poll` gives the
   card six pieces of 10 ms ahead, all voices added up. It is called between any two turns of programs (`task::run_all`), and while `blk.rs` waits for something to be written. Without a card, or when it gave nothing back for
-  half a second, the clock takes the pieces instead, so that programs take equally long.
+  half a second, the clock takes the pieces instead, so that programs take equally long. The translators are on top of `/dev/dsp`: `winrun/sound.rs` counts a piece as done when it was heard, and
+  `dosrun/speaker.rs` makes the tone in a thread, because a DOS program sleeps while it lasts.
 
 Rules the drivers follow:
 

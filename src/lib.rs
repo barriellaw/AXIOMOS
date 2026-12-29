@@ -39,6 +39,8 @@ pub const MONO: &str = env!("AXIOM_MONO");
 pub const SOCKETS: &str = env!("AXIOM_SOCKETS");
 /// The Windows program that writes in several alphabets, for the tests.
 pub const LETTERS: &str = env!("AXIOM_LETTERS");
+/// The DOS program that uses the speaker, for the tests.
+pub const TONES: &str = env!("AXIOM_TONES");
 pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.

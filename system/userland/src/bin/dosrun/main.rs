@@ -1,6 +1,7 @@
 //! Runs 16-bit DOS programs: the processor is modelled in `cpu`, and the DOS and BIOS
 //! services programs call are provided here on top of AXIOM's files, console and windows.
 mod cpu;
+mod speaker;
 use cpu::*;
 use std::{collections::VecDeque, fs::{self, File, OpenOptions}, io::{Read, Seek, SeekFrom, Write}, time::{Duration, Instant}};
 use userland::*;
@@ -15,7 +16,7 @@ struct Pc {
     c: Cpu, files: Vec<Option<File>>, dta: (u16, u16), blocks: Vec<(u16, u16)>, search: Vec<Vec<(String, u64, bool)>>,
     keys: VecDeque<u16>, raw: VecDeque<u8>, key_port: u8, mode: u8, old: Option<Termios>, high: Vec<char>,
     shadow: Vec<u8>, screen_used: bool, cursor: (u8, u8), start: Instant, ticks: u64, next_draw: Instant,
-    pal: [u32; 256], pal_at: usize, window: u64, retrace: bool, exit: Option<u8>, last: u8, pit: u16, line: VecDeque<u8>, waited: u32,
+    pal: [u32; 256], pal_at: usize, window: u64, retrace: bool, exit: Option<u8>, last: u8, pit: u16, line: VecDeque<u8>, waited: u32, speaker: speaker::Speaker,
 }
 fn unix(p: &str) -> String {
     let p = p.trim().replace('\\', "/");
@@ -98,6 +99,7 @@ impl Pc {
         }
     }
     fn finish(&mut self) {
+        self.speaker.end();
         if self.mode != 0x13 { self.draw(); }
         // Leave what the program had on its screen in the terminal, as DOS would.
         if self.screen_used {
@@ -155,7 +157,7 @@ impl Pc {
     fn clock(&mut self) {
         // The PC's clock ticks 18.2 times a second.
         self.ticks = self.start.elapsed().as_nanos() as u64 * 182 / 10_000_000_000;
-        let day = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() % 86400) * 182 / 10;
+        let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 86_400_000 * 182 / 10_000;
         self.c.mem[0x46C..0x470].copy_from_slice(&(day as u32).to_le_bytes());
         if Instant::now() >= self.next_draw { self.next_draw = Instant::now() + Duration::from_millis(30); self.draw(); }
     }
@@ -342,7 +344,7 @@ impl Pc {
     fn port_in(&mut self, p: u16) -> u16 {
         match p {
             0x60 => self.key_port as u16,
-            0x61 => 0x20,
+            0x61 => self.speaker.state() as u16,
             0x40 => { self.pit = self.pit.wrapping_sub(977); self.pit >> 4 & 255 }
             0x3C9 => { self.pal_at += 1; (self.pal[self.pal_at / 3 & 255] >> (16 - self.pal_at % 3 * 8) & 255) as u16 >> 2 }
             0x3DA => { self.retrace = !self.retrace; self.waited += 1; if self.waited > 4000 { self.waited = 0; self.clock(); std::thread::sleep(Duration::from_millis(2)); } if self.retrace { 9 } else { 0 } }
@@ -352,6 +354,9 @@ impl Pc {
     }
     fn port_out(&mut self, p: u16, v: u16) {
         match p {
+            0x42 => self.speaker.divisor(v as u8),
+            0x43 => self.speaker.control(v as u8),
+            0x61 => self.speaker.switch(v as u8),
             0x3C8 => self.pal_at = (v as usize & 255) * 3,
             0x3C9 => { let (i, k) = (self.pal_at / 3 & 255, 16 - self.pal_at % 3 * 8); let c = v as u32 & 63; self.pal[i] = self.pal[i] & !(255 << k) | (c << 2 | c >> 4) << k; self.pal_at += 1; }
             _ => {}
@@ -457,7 +462,7 @@ fn main() {
     let args = userland::words("DOS").unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(126) });
     let Some(path) = args.first() else { eprintln!("Which DOS program should run?"); std::process::exit(2) };
     let mut pc = Pc { c: Cpu::new(), files: (0..5).map(|_| None).collect(), dta: (PSP, 0x80), blocks: vec![], search: vec![], keys: VecDeque::new(), raw: VecDeque::new(), key_port: 0, mode: 3, old: raw_console(false), high: HIGH.chars().collect(),
-        shadow: vec![], screen_used: false, cursor: (0, 0), start: Instant::now(), ticks: 0, next_draw: Instant::now(), pal: palette(), pal_at: 0, window: 0, retrace: false, exit: None, last: 0, pit: 0, line: VecDeque::new(), waited: 0 };
+        shadow: vec![], screen_used: false, cursor: (0, 0), start: Instant::now(), ticks: 0, next_draw: Instant::now(), pal: palette(), pal_at: 0, window: 0, retrace: false, exit: None, last: 0, pit: 0, line: VecDeque::new(), waited: 0, speaker: speaker::Speaker::new() };
     if let Err(e) = pc.load(path, &args[1..]) { if let Some(o) = &pc.old { set_console(o); } eprintln!("{e}"); std::process::exit(1); }
     let code = pc.run();
     pc.finish();

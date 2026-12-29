@@ -1,6 +1,6 @@
 # 10. Sound
 
-**Status:** Stages 1 and 2 built 2026-12-29: the card, `/dev/dsp` and `beep`. Stages 3 to 5 aren't.
+**Status:** Stages 1 to 4 built 2026-12-29: the card, `/dev/dsp` and `beep`, Windows programs, the DOS speaker. Stage 5, for most Linux programs, isn't.
 **Needs first:** 01 (devices).
 **Needed by:** 16 (DOS sound).
 
@@ -114,6 +114,8 @@ two channels are missing, log `[axiom] no sound card`; `/dev/dsp` works by the c
   first two together, sometimes two at once.
 - **Six are queued,** which is 60 ms of delay. Four ran dry when refilled every 35 ms and not at 22. Measured between two calls of `snd::poll`: 5 ms beside ten programs that never rest, 31 while 120 MB
   are read and copied, 37 while they are saved (144 before `save` and `blk` called it).
+- **Once it runs, it never runs empty:** when nobody plays it gets two pieces of silence ahead. After a pause QEMU takes what comes next faster than it plays, to make up for the pause: tones got holes, and "heard" came
+  up to 220 ms early. Sound servers may do the same with a buffer's worth.
 - Control requests are only sent at the start and with the first sound, and wait 1 second at most, as `random.rs` does (`ps2::listen`). If the card has pieces and
   gives none back for 500 ms, it counts as gone: one line in the log, reset, and on by the clock. A bad status in an answer is ignored.
 - Running dry while a voice still has sound is counted, and said in the log once and when the computer turns off. **No file QEMU writes shows it:** a starved
@@ -193,9 +195,9 @@ the others stay silent for as long as the sound would take.
 - Port `0x43`: bits 7 and 6 must be 2 (channel 2), else nothing. Bits 5 and 4: 3 low then high, 1 only low, 2 only high, 0 changes nothing. Then `0x42` takes the divisor. 0 counts as 65536. The tone is
   `1193182 / divisor` Hz, silent above 20000, at a quarter of full volume.
 - Port `0x61`: bits 0 and 1 both set turn the speaker on. Reading gives them back as last written, bit 4 turned over at every reading (programs count it to wait), and bit 5 as channel 2's own state, from the clock
-  and the divisor, when bit 0 is set. (Before, it always gave `0x20`.) Bit 1 without bit 0 is a program that moves the speaker itself, to play samples: silent.
+  and the divisor, when bit 0 is set. (Before, it always gave `0x20`.) Bit 1 without bit 0, and the timer's other kinds of counting, are a program that moves the speaker itself, to play samples: silent.
 - **The tone doesn't come from `dosrun`'s loop,** which sleeps while a program waits for a key or by int 15h/86h, the usual way to time a beep. `port_out` notes when what changed; a thread makes samples of the
-  notes, 40 ms behind the clock, and keeps 100 ms or less unheard. Between two notes the wave goes on where it was. At most 4096 notes; then the newest takes the place of the last.
+  notes, whole pieces of 10 ms, each once its time is over. Before the first one, and whenever nothing is on its way any more, it writes 60 ms of silence: so late may it come. Between two notes the wave goes on where it was. At most 4096 notes; then the newest takes the place of the last.
 - The voice is opened when the speaker is first turned on. If that fails the program goes on in silence. At the end of the program the tone ends, and what was noted before is played first, 200 ms at most.
 - The clock at `0x46C` moves 18.2 times a second. (It moved once a second, by 18.)
 
@@ -221,7 +223,7 @@ the others stay silent for as long as the sound would take.
 ## Tests
 
 Sound is written with `-audiodev wav,id=a0,path=<temp>.wav,out.frequency=48000` (44100 is QEMU's own choice otherwise). The file has no silence for times when nothing was
-sent. Every test skips with a printed line when `qemu-system-x86_64 -device help` lacks `virtio-sound-pci`, and `AXIOM_NO_SKIP=1` makes that a failure.
+sent before the first sound; after it, pauses are as long as they were. Every test skips with a printed line when `qemu-system-x86_64 -device help` lacks `virtio-sound-pci`, and `AXIOM_NO_SKIP=1` makes that a failure.
 
 - `a_tone_reaches_the_speaker`: stage 1's tone. 440 upward crossings of zero in a second, within 1 in 50 (440 Hz crosses 880 times, up and down); a second long; its peak; both channels alike.
 - `beep 440 500; beep 880 500`: leading silence cut, then each half by itself.

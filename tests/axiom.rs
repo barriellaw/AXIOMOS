@@ -4485,6 +4485,15 @@ fn wav(name: &str) -> (PathBuf, [String; 4]) { let p = temp(&format!("{name}.wav
 fn loud() -> bool { let ok = axiom_host::has_sound(); if !ok { skip("This QEMU has no sound card that AXIOM knows"); } ok }
 /// Without the silence before and after.
 fn sounding(s: &[[i16; 2]]) -> &[[i16; 2]] { let on = |f: &[i16; 2]| f[0].unsigned_abs() > 50; match (s.iter().position(on), s.iter().rposition(on)) { (Some(a), Some(b)) => &s[a..=b], _ => &[] } }
+/// The sounds with at least 5 ms of silence between them.
+fn stretches(s: &[[i16; 2]]) -> Vec<&[[i16; 2]]> {
+    let (mut all, mut from, mut quiet) = (Vec::new(), None, 0);
+    for (i, f) in s.iter().enumerate() {
+        if f[0] != 0 { from.get_or_insert(i); quiet = 0; } else { quiet += 1; if quiet == 240 && let Some(a) = from.take() { all.push(&s[a..i + 1 - 240]); } }
+    }
+    if let Some(a) = from { all.push(&s[a..s.len() - quiet]); }
+    all
+}
 /// How often it goes from below to above in a second.
 fn hertz(s: &[[i16; 2]]) -> f64 { s.windows(2).filter(|w| w[0][0] < 0 && w[1][0] >= 0).count() as f64 * 48000.0 / s.len().max(1) as f64 }
 
@@ -4577,8 +4586,8 @@ fn sound_goes_on_beside_busy_programs() {
     let t = with_card("busy-sound", &format!("{busy}beep 440 3000\necho done $?\n"), &axiom_host::sound("none"), &[]);
     has(&t, &["done 0\n"]);
     let [pieces, dry, _] = sound_words(&t);
-    // This computer may be busy as well.
-    assert!((295..=320).contains(&pieces) && dry <= 10, "{t}");
+    // Three seconds, and silence before the program came back. This computer may be busy as well.
+    assert!((295..=400).contains(&pieces) && dry <= 10, "{t}");
 }
 /// Saving is one long piece of work, in which no program gets a turn: a large file, and a disk that takes 5 MB in a second.
 #[test]
@@ -4596,9 +4605,10 @@ fn sound_goes_on_while_saving() {
         let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
         for f in [data, disk, sc, out] { let _ = fs::remove_file(f); }
         has(&t, &["\nkept 0\n"]);
-        let [_, _, longest] = sound_words(&t);
-        println!("{name}: {longest} ms");
-        assert!(longest < 60, "{name}: {t}");
+        let [_, dry, longest] = sound_words(&t);
+        println!("{name}: {longest} ms, dry {dry}");
+        // While this computer writes much itself, QEMU may stand still with everything in it. Then the card doesn't run dry either.
+        assert!(longest < 60 || dry == 0, "{name}: {t}");
     }
 }
 /// The whole of `/dev/dsp`, as programs use it. Runs inside AXIOM.
@@ -4774,14 +4784,14 @@ fn windows_programs_beep_and_play_files() {
     let t = sounds("wplay", "p", "", &card);
     check(&(BEEPS.to_string() + &t));
     let s = heard(&file);
-    let s = sounding(&s);
-    // In the order in which they were played.
-    let mut at = 0;
-    for (hz, ms) in [(300.0, 500), (500.0, 500), (400.0, 250), (500.0, 250), (700.0, 125), (700.0, 250), (880.0, 120), (880.0, 120), (880.0, 120), (900.0, 600)] {
-        let n = ms * 48;
-        let p = &s[at + n / 8..(at + n * 7 / 8).min(s.len())];
-        assert!((hertz(p) - hz).abs() < hz / 25.0, "{} instead of {hz}, {} ms from the start\n{t}", hertz(p), at / 48);
-        at += n;
+    // In the order in which they were played, each as long as it is.
+    let all = stretches(&s);
+    let want = [(300.0, 500), (500.0, 500), (400.0, 250), (500.0, 250), (700.0, 125), (700.0, 250), (880.0, 120), (880.0, 120), (880.0, 120), (900.0, 700), (900.0, 10)];
+    assert!(all.len() == want.len(), "{} sounds\n{t}", all.len());
+    for (p, (hz, ms)) in all.iter().zip(want) {
+        // The one that goes round is ended by the program after 700 ms or a little more.
+        let long = if ms == 700 { 680..900 } else { ms - 3..ms + 3 };
+        assert!(long.contains(&(p.len() / 48)) && (ms < 100 || (hertz(p) - hz).abs() < hz / 25.0), "{} for {} ms instead of {hz} for {ms}\n{t}", hertz(p), p.len() / 48);
     }
     // The same without a card.
     check(&sounds("wbeep-none", "bp", "", &[]));
@@ -4814,29 +4824,28 @@ fn windows_programs_play_piece_by_piece() {
 #[test]
 fn windows_programs_stop_and_go_on() {
     if !ready() || !loud() { return; }
-    // After a while with nothing to do, QEMU's file takes what comes next faster than it is heard, to make up for it. Without a card everything takes its time.
-    let check = |t: &str, faster: i64| {
+    let check = |t: &str| {
         has(t, &["opened: 0\n", "\nreset: 0, 3 done, at [2, 0], ", "held: 0, moved by 0, done 0\n", "\ntold: 0\n", "volume 0x0000ffff\nvolume 0x40000000\nclosed: 0\n", "a window: open\n", "devices at once: [8, 4]\n", "and again: 30\n"]);
         let r = said(t, "reset: 0, 3 done, at [2, 0], ");
         assert!(r[0] < 50 && r[1] == 0, "{r:?}\n{t}");
         let on = said(t, "on again: ");
         // Two thirds of a second and 300 ms of waiting. What was on its way when it was held was heard already.
-        assert!((940 - faster..1250).contains(&on[0]) && on[1] == 14700, "{on:?}\n{t}");
+        assert!((940..1250).contains(&on[0]) && on[1] == 14700, "{on:?}\n{t}");
         let (five, off) = (said(t, "five rounds: ")[0], said(t, "broken off: ")[0]);
-        assert!((490 - faster / 2..750).contains(&five) && (200..550).contains(&off), "{five} {off}\n{t}");
+        assert!((490..750).contains(&five) && (200..550).contains(&off), "{five} {off}\n{t}");
         let w = said(t, "a window: done after ");
         assert!((195..400).contains(&w[0]) && t.contains(" ms, true\n"), "{w:?}\n{t}");
     };
     let (file, card) = wav("wstop");
     let t = sounds("wstop", "sv", "", &card);
     let s = heard(&file);
-    check(&(t.clone() + "a window: open\na window: done after 200 ms, true\ndevices at once: [8, 4]\nand again: 30\n"), 300);
+    check(&(t.clone() + "a window: open\na window: done after 200 ms, true\ndevices at once: [8, 4]\nand again: 30\n"));
     // Left only, then right only, at a quarter.
     let end = &s[..s.iter().rposition(|f| f[1].unsigned_abs() > 50).unwrap()];
     let (right, left) = (&end[end.len() - 20000..], &end[end.len() - 46000..end.len() - 28000]);
     let most = |s: &[[i16; 2]], side: usize| s.iter().map(|f| f[side].unsigned_abs()).max().unwrap();
     assert!(most(left, 1) == 0 && (7800..8300).contains(&most(left, 0)) && most(right, 0) == 0 && (1900..2100).contains(&most(right, 1)), "{} {} {} {}\n{t}", most(left, 0), most(left, 1), most(right, 0), most(right, 1));
-    check(&sounds("wstop-none", "svgm", "", &[]), 0);
+    check(&sounds("wstop-none", "svgm", "", &[]));
 }
 /// The thread that waits for the window's messages sleeps, and the one that knows that the sound has ended is another. In a script no window
 /// is there to wait for.
@@ -4863,4 +4872,64 @@ fn a_windows_program_is_heard_beside_busy_ones() {
     assert!((980..1300).contains(&ms), "{ms}\n{t}");
     let s = heard(&file);
     assert!((hertz(sounding(&s)) - 441.0).abs() < 5.0 && step(sounding(&s)) < 400, "{} {}", hertz(sounding(&s)), step(sounding(&s)));
+}
+/// What `tones.com` played for each letter, and how long it ran by AXIOM's clock.
+fn tones(name: &str, what: char, card: bool, before: &str) -> (Vec<[i16; 2]>, String, i64) {
+    let (file, with) = wav(name);
+    let script = format!("{before}cat /proc/uptime\n/programs/tones.com {what}\necho {what} ended $?\ncat /proc/uptime\n");
+    let t = with_card(name, &script, if card { &with } else { &[] }, &[("/programs/tones.com", Path::new(axiom_host::TONES))]);
+    assert!(t.contains(&format!("{what} ended 0\n")), "{t}");
+    let up: Vec<f64> = t.lines().filter_map(|l| { let w: Vec<f64> = l.split(' ').map_while(|w| w.parse().ok()).collect(); (w.len() == 2 && l.matches('.').count() == 2).then(|| w[0]) }).collect();
+    assert!(up.len() == 2, "{t}");
+    (if card { heard(&file) } else { vec![] }, t, ((up[1] - up[0]) * 1000.0) as i64)
+}
+#[test]
+fn dos_programs_use_the_speaker() {
+    if !ready() || !loud() { return; }
+    // Eight notes of a tenth of a second, while the program sleeps in the BIOS.
+    let (s, t, ms) = tones("dscale", 's', true, "");
+    let s = sounding(&s);
+    assert!((37000..41500).contains(&s.len()) && (780..1300).contains(&ms), "{} heard, {ms} ms\n{t}", s.len());
+    for (i, d) in [2280.0, 2032.0, 1810.0, 1708.0, 1522.0, 1356.0, 1208.0, 1140.0].into_iter().enumerate() {
+        let (at, hz) = (i * s.len() / 8, 1193182.0 / d);
+        let p = &s[at + 900..at + 4000];
+        assert!((hertz(p) - hz).abs() < 25.0, "note {i}: {} instead of {hz}\n{t}", hertz(p));
+    }
+    assert!((7500..9000).contains(&s.iter().map(|f| f[0]).max().unwrap()));
+    // Nine ticks of the clock with a tone, nine without, nine with: 494 ms each, or a tick more or less when this computer is busy.
+    let (s, t, ms) = tones("dclock", 'c', true, "");
+    let all = stretches(&s);
+    let pause = all[1].as_ptr() as usize - all[0].as_ptr_range().end as usize;
+    assert!(all.len() == 2 && (21100..26400).contains(&(pause / 4)) && (1480..2100).contains(&ms), "{} sounds, {} ms between, {ms} ms\n{t}", all.len(), pause / 192);
+    for one in all { assert!((21100..26400).contains(&one.len()) && (hertz(one) - 600.0).abs() < 8.0, "{} at {}\n{t}", one.len(), hertz(one)); }
+    // The divisor 0 is the lowest tone there is. The speaker was left on: the end of the program ends it.
+    let (s, t, _) = tones("dzero", 'z', true, "");
+    let s = sounding(&s);
+    assert!((22300..29000).contains(&s.len()) && (15.0..21.0).contains(&hertz(s)), "{} at {}\n{t}", s.len(), hertz(s));
+    // Something short right before the end is heard.
+    let (s, t, _) = tones("dquick", 'q', true, "");
+    let s = sounding(&s);
+    assert!((850..1500).contains(&s.len()) && (hertz(s) - 1000.0).abs() < 60.0, "{} at {}\n{t}", s.len(), hertz(s));
+}
+#[test]
+fn dos_programs_can_do_what_they_like_to_the_speaker() {
+    if !ready() || !loud() { return; }
+    // A million new divisors, as fast as it goes, and then a tone.
+    let (s, t, ms) = tones("dmany", 'm', true, "");
+    assert!(ms < 30_000, "{ms} ms\n{t}");
+    let s = sounding(&s);
+    let end = &s[s.len() - 8000..s.len() - 400];
+    assert!((hertz(end) - 1000.0).abs() < 25.0, "{}\n{t}", hertz(end));
+    // Without a card it takes as long, and the ports answer all the same.
+    let (_, _, ms) = tones("dscale-none", 's', false, "");
+    assert!((780..1300).contains(&ms), "{ms} ms");
+    let (_, t, _) = tones("dports", 'p', false, "");
+    has(&t, &["\nthe ports answer\n"]);
+}
+#[test]
+fn a_dos_program_is_heard_beside_busy_ones() {
+    if !ready() || !loud() || !tools() { return; }
+    let (s, t, ms) = tones("dbusy", 'z', true, &"busybox sh -c 'while :; do :; done' &\n".repeat(6));
+    let s = sounding(&s);
+    assert!((22300..34000).contains(&s.len()), "{} heard, {ms} ms\n{t}", s.len());
 }

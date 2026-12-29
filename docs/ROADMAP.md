@@ -286,7 +286,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 07 | Stage 3, the clipboard, together with 13 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The rest is built. Take 13 first |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
 | 09 | Stages 1 to 4 | none |  |
-| 10 | Stages 1 to 4 | `fs.rs`, `gui.rs`, `sys.rs` |  |
+| 10 | Stages 1 to 4 | `fs.rs`, `gui.rs`, `sys.rs`, `task.rs` | Stage 5, for Linux programs, needs its own plan first |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
 | 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |

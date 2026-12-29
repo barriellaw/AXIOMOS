@@ -1886,6 +1886,66 @@ fn an_answer_may_take_its_time() {
     }
     asks(&mut s, &c, c.w);
     assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&c.p.hear(&mut s))), (vec![30], vec![]));
+    // The same, but it never answers: some say nothing when they can't look at the window. A minute later others can ask, and so can the same one, also when its windows are still there.
+    assert_eq!(answer(&mut s, c.w, here, false), 0);
+    c.p.hear(&mut s);
+    for stays in [false, true] {
+        let mut e = Copies::new(&mut s);
+        for _ in 0..4 {
+            let w = shown(&mut s, &mut e.p, 0);
+            for _ in 0..64 { asks(&mut s, &e, w); }
+            if !stays { e.p.fine(&mut s, q(4, 0).w(w)); }
+            assert_eq!(kinds(&a.p.hear(&mut s)), [30; 64]);
+            if stays { wakes(&mut s, 61_000); }
+        }
+        if !stays {
+            asks(&mut s, &c, c.w);
+            assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&c.p.hear(&mut s))), (vec![], vec![31]));
+            wakes(&mut s, 61_000);
+            e.p.hear(&mut s);
+            asks(&mut s, &e, e.w);
+            assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&e.p.hear(&mut s))), (vec![30], vec![]));
+        }
+        asks(&mut s, &c, c.w);
+        assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&c.p.hear(&mut s))), (vec![30], vec![]), "{stays}");
+        // Who has that many without an answer has enough of them.
+        if stays { e.p.hear(&mut s); asks(&mut s, &e, e.w); assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&e.p.hear(&mut s))), (vec![], vec![31])); }
+        s.gone(e.p.who);
+        wakes(&mut s, 61_000);
+        asks(&mut s, &c, c.w);
+        assert_eq!((kinds(&a.p.hear(&mut s)), kinds(&c.p.hear(&mut s))), (vec![30], vec![]), "{stays}");
+        for _ in 0..2 { assert_eq!(answer(&mut s, c.w, here, false), 0); }
+        c.p.hear(&mut s);
+    }
+    // Two that have many without an answer, and whose windows are there or went just now: none is dropped.
+    let mut two = [Copies::new(&mut s), Copies::new(&mut s)];
+    let mut first = 0;
+    for _ in 0..4 {
+        for e in &mut two {
+            let w = shown(&mut s, &mut e.p, 0);
+            if first == 0 { first = w; }
+            for _ in 0..64 { asks(&mut s, e, w); }
+        }
+        wakes(&mut s, 61_000);
+    }
+    assert_eq!(kinds(&a.p.hear(&mut s)), [30; 512]);
+    assert_eq!(writes(&mut s, first, here, a.n[2], b"late"), 0);
+    for e in two { s.gone(e.p.who); }
+    wakes(&mut s, 59_000);
+    assert_eq!(writes(&mut s, first, here, a.n[2], b"late"), 0);
+    wakes(&mut s, 2_000);
+    assert_eq!(writes(&mut s, first, here, a.n[2], b"late"), 3);
+    // Only so many are kept of those that are never answered, the last ones.
+    let mut e = Copies::new(&mut s);
+    let old: Vec<u32> = (0..3 * 4).map(|i| {
+        let w = shown(&mut s, &mut e.p, 0);
+        for _ in 0..64 { asks(&mut s, &e, w); }
+        e.p.fine(&mut s, q(4, 0).w(w));
+        if i % 4 == 3 { wakes(&mut s, 61_000); }
+        w
+    }).collect();
+    assert_eq!(kinds(&a.p.hear(&mut s)), [30; 3 * 256]);
+    assert_eq!([old[0], old[7], old[8], old[11]].map(|w| writes(&mut s, w, here, a.n[2], b"late")), [3, 3, 0, 0]);
     // The first word about a long text is taken away before the notice comes.
     asks(&mut s, &b, b.w);
     assert_eq!(a.p.error(&mut s, q(18, 0).w(b.w).ws(&[here, a.n[3], 32, 1, 9])), 0);

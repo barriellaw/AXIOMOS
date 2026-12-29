@@ -20,7 +20,8 @@ pub struct Selection { pub who: u32, pub window: u32, pub time: u32 }
 /// has answered, and for a minute (`since`) after that, what it does there is no error and does nothing. `long`: names under which it said that a long text comes.
 struct Lent { by: u32, to: u32, window: u32, what: (u32, u32), names: Vec<(u32, bool)>, long: Vec<u32>, watch: bool, open: bool, old: bool, since: u32 }
 impl Lent { fn is(&self, to: u32, window: u32) -> bool { self.to == to && self.window == window && !self.old } }
-/// How many questions of one program from the last minute may be open, how many to one program may be at all, and the minute in milliseconds.
+/// How many questions of one program from the last minute may be open. How many to one program from the last minute, how many of one program whose windows are there, and how
+/// many to one program whose windows went longer ago: some programs never answer, and that may not keep others from asking for ever. The minute, in milliseconds.
 const OPEN: usize = 64;
 const ASKED: usize = 256;
 const MINUTE: u32 = 60_000;
@@ -49,10 +50,11 @@ impl Input {
     pub fn tidy(&mut self, now: u32) {
         if self.lent.is_empty() { return; }
         self.lent.retain(|l| !l.old || l.open || now.wrapping_sub(l.since) < MINUTE);
-        // Of those that were answered the last few are enough. They are in the order in which they were asked.
-        let mut many: HashMap<u32, usize> = HashMap::new();
-        for l in self.lent.iter().rev().filter(|l| l.old && !l.open) { *many.entry(l.to).or_default() += 1; }
-        self.lent.retain(|l| { if !l.old || l.open { return true; } let n = many.entry(l.to).or_default(); *n -= 1; *n < OPEN });
+        // Of those that were answered the last few are enough, and so are the last of those that never were. They are in the order in which they were asked.
+        let spare = |l: &Lent| l.old && (!l.open || now.wrapping_sub(l.since) >= MINUTE);
+        let mut many: HashMap<(u32, bool), usize> = HashMap::new();
+        for l in self.lent.iter().filter(|l| spare(l)) { *many.entry((l.to, l.open)).or_default() += 1; }
+        self.lent.retain(|l| { if !spare(l) { return true; } let n = many.entry((l.to, l.open)).or_default(); *n -= 1; *n < if l.open { ASKED } else { OPEN } });
     }
     pub fn watch(&mut self, to: u32, window: u32, on: bool) { for l in &mut self.lent { if l.is(to, window) { l.watch = on; } } }
     /// Programs that want to know when a property they put on this window changes. Once it has been read, that is all.
@@ -486,7 +488,8 @@ impl<D: Desktop> Server<D> {
                 let has = self.input.selections.get(&name).map(|s| (s.who, s.window)).filter(|s| self.client(s.0).is_some_and(|c| c.out.len() < 1 << 20));
                 // Nothing that is still to be answered is forgotten to make room: whoever answers would get an error.
                 let l = &self.input.lent;
-                let has = has.filter(|h| h.0 == who || l.iter().filter(|l| l.open && !l.old && l.by == who && now.wrapping_sub(l.since) < MINUTE).count() < OPEN && l.iter().filter(|l| l.open && l.to == h.0).count() < ASKED);
+                let has = has.filter(|h| h.0 == who || l.iter().filter(|l| l.open && !l.old && l.by == who && now.wrapping_sub(l.since) < MINUTE).count() < OPEN
+                    && l.iter().filter(|l| l.open && !l.old && l.by == who).count() < ASKED && l.iter().filter(|l| l.open && l.to == h.0 && now.wrapping_sub(l.since) < MINUTE).count() < ASKED);
                 let Some((to, window)) = has else { self.tell(who, event(31, 0, W::default().w(t).w(id).w(name).w(target).w(0))); return Ok(()) };
                 let mut names = vec![(if prop == 0 { target } else { prop }, true)];
                 // Several things at once: the property lists pairs of what and where. Only what the program itself wrote there counts.

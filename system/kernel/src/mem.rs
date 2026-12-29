@@ -89,21 +89,23 @@ pub fn init(b: &BootInfo) -> *mut u32 {
 /// Where the kernel begins (`link.ld`). Its code and its constants, up to `RODATA_END`, can't be written there.
 const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
 unsafe extern "C" { static RODATA_END: u8; }
+/// The entry for a place in the window at `PHYS`, in tables that `entry` doesn't understand: the loader mapped it in pieces of 2 MB.
+fn piece(root: u64, at: u64) -> &'static mut u64 {
+    let t = [3, 2].iter().fold(root, |t, lvl| unsafe { *(p2v(t) as *const u64).add((at >> (12 + 9 * lvl) & 511) as usize) } & ADDR);
+    unsafe { &mut *(p2v(t) as *mut u64).add((at >> 21 & 511) as usize) }
+}
+/// The same for one page, where a piece was cut up.
+fn page_of(root: u64, at: u64) -> &'static mut u64 { unsafe { &mut *(p2v(*piece(root, at) & ADDR) as *mut u64).add((at >> 12 & 511) as usize) } }
 /// Nor in the window at `PHYS`, which shows the same memory once more. That stops accidents, not someone who can write to these tables.
 fn protect_kernel(root: u64) {
     let end = &raw const RODATA_END as u64;
-    // The entry for a place in the window, in tables that `entry` doesn't understand: the loader mapped it in pieces of 2 MB.
-    let piece = |at: u64| {
-        let t = [3, 2].iter().fold(root, |t, lvl| unsafe { *(p2v(t) as *const u64).add((at >> (12 + 9 * lvl) & 511) as usize) } & ADDR);
-        unsafe { &mut *(p2v(t) as *mut u64).add((at >> 21 & 511) as usize) }
-    };
     let pages = || (KERNEL..end).step_by(PAGE as usize).map(|va| {
         let e = entry(root, va, false).map_or(0, |e| *e);
         assert!(e & 3 == 1, "the kernel's own code can be written");
         PHYS + (e & ADDR)
     });
     for at in pages() {
-        let e = piece(at);
+        let e = piece(root, at);
         if *e & 0x80 == 0 { continue; }
         // Bit 7 means "large" there. In a page it would choose another kind of memory.
         let (t, first) = (alloc_frame().expect("no memory"), *e & !0x80);
@@ -112,7 +114,7 @@ fn protect_kernel(root: u64) {
     }
     // Intel wants size and rights changed one after the other, with the old ones forgotten in between.
     arch::load_cr3(root);
-    for at in pages() { unsafe { *(p2v(*piece(at) & ADDR) as *mut u64).add((at >> 12 & 511) as usize) &= !2; } }
+    for at in pages() { *page_of(root, at) &= !2; }
     arch::load_cr3(root);
 }
 
@@ -246,7 +248,8 @@ pub fn hurt(how: &[u8]) {
     let write = |own: u64| unsafe {
         let at = p2v((*entry(kernel_cr3(), own, false).unwrap() & ADDR) + own % PAGE);
         let b = at.read_volatile();
-        log!("[axiom] hurt: writes to {:#x}, the same byte {}", at as u64, b == (own as *const u8).read_volatile());
+        // Bits 3, 4 and 7 choose the kind of memory. The usual one has none of them.
+        log!("[axiom] hurt: writes to {:#x}, the same byte {}, the usual memory {}", at as u64, b == (own as *const u8).read_volatile(), *page_of(kernel_cr3(), at as u64) & 0x98 == 0);
         at.write_volatile(b);
     };
     let twice = |n| unsafe { let p = ALLOC.alloc(l(n)); ALLOC.dealloc(p, l(n)); ALLOC.dealloc(p, l(n)); };
@@ -258,7 +261,17 @@ pub fn hurt(how: &[u8]) {
         w.write_volatile(w.read_volatile() ^ bits);
         for _ in 0..2 { core::hint::black_box(ALLOC.alloc(l(64))); }
     };
+    // Two free slots, the second one first in the list.
+    let two = |change: fn([*mut u64; 2])| unsafe {
+        let p = [0; 2].map(|_| ALLOC.alloc(l(64)));
+        for p in p { ALLOC.dealloc(p, l(64)); }
+        change(p.map(|p| p as *mut u64));
+        for _ in 0..2 { core::hint::black_box(ALLOC.alloc(l(64))); }
+    };
     match how {
+        // What another free slot holds, and what someone would write who knows everything here but the two numbers.
+        b"copied" => two(|[a, b]| unsafe { b.copy_from(a, 2) }),
+        b"forged" => two(|[a, b]| unsafe { let v = (b as u64).swap_bytes(); let first = a as u64 ^ v; b.write_volatile(first); b.add(1).write_volatile(first.rotate_left(23) ^ v); }),
         b"code" => write(hurt as *const () as u64), b"constants" => write(&raw const CONSTANT as u64),
         b"twice16" => twice(16), b"twice64" => twice(64), b"twice-large" => twice(8192),
         b"first" => change(0, 0x4141_4141_4141_4141), b"first-bit" => change(0, 64), b"second" => change(1, 0x4141_4141_4141_4141), b"second-bit" => change(1, 1 << 40),

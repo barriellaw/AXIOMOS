@@ -22,6 +22,7 @@ unsafe extern "system" {
     fn SendMessageW(h: usize, m: u32, w: usize, l: isize) -> isize;
     fn GetWindowTextW(h: usize, p: *mut u16, n: i32) -> i32;
     fn SetFocus(h: usize) -> usize;
+    fn GetFocus() -> usize;
     fn BeginPaint(h: usize, p: *mut Paint) -> usize;
     fn EndPaint(h: usize, p: *const Paint) -> i32;
     fn DialogBoxIndirectParamW(m: usize, d: *const u16, p: usize, f: extern "system" fn(usize, u32, usize, isize) -> isize, l: isize) -> isize;
@@ -235,6 +236,18 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
         }
     }
 }
+/// A window with a text box that has the focus.
+unsafe fn typing() -> usize {
+    unsafe {
+        let name = wide("plain").0;
+        RegisterClassW(&Class { style: 0, proc: quiet, extra: [0; 2], instance: 0, icon: 0, cursor: 0, brush: 6, menu: 0, name: name.as_ptr() });
+        let h = CreateWindowExW(0, name.as_ptr(), wide("Behind").0.as_ptr(), 0x10CF0000, 0, 0, 200, 100, 0, 0, 0, 0);
+        let e = CreateWindowExW(0, wide("EDIT").0.as_ptr(), wide("").0.as_ptr(), 0x50800000, 0, 0, 100, 30, h, 2, 0, 0);
+        SetFocus(e);
+        e
+    }
+}
+extern "system" fn quiet(h: usize, m: u32, w: usize, l: isize) -> isize { unsafe { DefWindowProcW(h, m, w, l) } }
 fn window() {
     unsafe {
         let name = wide("sizes").0;
@@ -254,6 +267,7 @@ fn window() {
 /// The box to choose a font, as Notepad opens it, and with every wish.
 fn asks() {
     unsafe {
+        let edit = typing();
         let mut a = Asked { n: [-14, 0, 0, 0, 700], b: [0; 8], name: wide("Tahoma").0[..32].try_into().unwrap() };
         for (what, flags, small, large) in [("first", 0x41, 0, 0), ("second", 0x2141, 10, 20), ("third", 0x4041, 0, 0), ("fourth", 0x41, 0, 0)] {
             let mut c = Choose { size: 104, owner: 0, dc: 0, font: &mut a, points: -1, flags, colour: 0, data: 0, hook: 0, template: 0, instance: 0, style: 0, kind: 0, none: 0, small, large };
@@ -265,6 +279,7 @@ fn asks() {
         let e = CommDlgExtendedError();
         c.size = 104;
         say!("wrong: {r} {e:x} {} {:x}", ChooseFontW(&mut c), CommDlgExtendedError());
+        say!("back {}", GetFocus() == edit);
     }
 }
 /// A dialog that a program ends itself: at once, or when Enter is pressed.
@@ -273,7 +288,8 @@ fn dialogs() {
     // Style, size and place, then no menu, no class, no title.
     #[repr(align(4))] struct Plan([u16; 12]);
     let p = Plan([0, 0x90C0, 0, 0, 0, 0, 0, 100, 50, 0, 0, 0]);
-    unsafe { say!("dialogs: {} {}", DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 7), DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 0)); }
+    let e = unsafe { typing() };
+    unsafe { say!("dialogs: {} {} and back {}", DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 7), DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 0), GetFocus() == e); }
 }
 #[unsafe(no_mangle)]
 extern "system" fn start() -> ! {

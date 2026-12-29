@@ -184,29 +184,33 @@ unsafe fn choose(p: usize, long: bool) -> i32 {
     let begin = ((first.letters * 3 + 2) / 4 * 10).clamp(small, large);
     let (only, effects) = (flags & 0x4000 != 0, flags & 0x100 != 0);
     st().classes.insert("#dialog".into(), Class { name: "#dialog".into(), proc: res::dialog_proc as *const () as usize, extra: 0, brush: 16, menu: 0 });
-    let h = create("#dialog", "Font", 0x90C0_0000, 0, 0, 440 + 16, 330 + 39, 0, 0, 0, true);
+    let mut h = 0;
+    let ended = res::held(|| {
+        h = create("#dialog", "Font", 0x90C0_0000, 0, 0, 440 + 16, 330 + 39, 0, 0, 0, true);
+        if h == 0 { return 0; }
+        { let mut s = st(); if let Some(w) = s.wins.get_mut(&h) { w.parent = owner; w.extra.insert(8, chooses as *const () as usize); } }
+        boxes().push((h, small, large, None));
+        // Everything a person can go to with Tab has 0x1_0000.
+        let put = |class: &str, text: &str, style: u32, x: i32, y: i32, w: i32, t: i32, id: i32| create(class, text, 0x5000_0000 | style, x, y, w, t, h, id as usize, 0, true);
+        let tick = |id: i32, on: bool| { send(child(h, id), 0xF1, on as usize, 0); };
+        put("static", "Size", 0, 20, 21, 50, 20, 30);
+        let field = put("edit", &written(begin), 0x1_0000, 76, 16, 70, 28, SIZE);
+        put("button", "Smaller", 0x1_0000, 156, 16, 90, 28, SMALLER);
+        put("button", "Larger", 0x1_0000, 254, 16, 90, 28, LARGER);
+        for (id, text, x, y, on) in [(BOLD, "Bold", 20, 60, first.look.bold), (SLANTED, "Slanted", 220, 60, first.look.slanted)] { put("button", text, 0x1_0003, x, y, 190, 24, id); tick(id, on); }
+        if effects { for (id, text, x, on) in [(UNDER, "Underlined", 20, first.under), (STRUCK, "Crossed out", 220, first.struck)] { put("button", text, 0x1_0003, x, 90, 190, 24, id); tick(id, on); } }
+        for (id, text, x, on) in [(ORDINARY, "Ordinary letters", 20, !first.look.fixed && !only), (SAME, "Equally wide letters", 220, first.look.fixed || only)] { put("button", text, 0x1_0009 | if id == ORDINARY && only { 0x0800_0000 } else { 0 }, x, 120, 200, 24, id); tick(id, on); }
+        put("static", "Example Äö 123", 0, 20, 156, 400, 110, SAMPLE);
+        put("button", "OK", 0x1_0001, 240, 284, 86, 30, 1);
+        put("button", "Cancel", 0x1_0000, 334, 284, 86, 30, 2);
+        { let mut s = st(); let n = s.wins.get(&field).map_or(0, |w| w.text.chars().count()); if let Some(w) = s.wins.get_mut(&field) { (w.mark, w.caret) = (0, n); } }
+        unsafe { SetFocus(field) };
+        show(h);
+        h
+    });
     if h == 0 { return why(0xFFFF); }
-    { let mut s = st(); if let Some(w) = s.wins.get_mut(&h) { w.parent = owner; w.extra.insert(8, chooses as *const () as usize); } }
-    boxes().push((h, small, large, None));
-    // Everything a person can go to with Tab has 0x1_0000.
-    let put = |class: &str, text: &str, style: u32, x: i32, y: i32, w: i32, t: i32, id: i32| create(class, text, 0x5000_0000 | style, x, y, w, t, h, id as usize, 0, true);
-    let tick = |id: i32, on: bool| { send(child(h, id), 0xF1, on as usize, 0); };
-    put("static", "Size", 0, 20, 21, 50, 20, 30);
-    let field = put("edit", &written(begin), 0x1_0000, 76, 16, 70, 28, SIZE);
-    put("button", "Smaller", 0x1_0000, 156, 16, 90, 28, SMALLER);
-    put("button", "Larger", 0x1_0000, 254, 16, 90, 28, LARGER);
-    for (id, text, x, y, on) in [(BOLD, "Bold", 20, 60, first.look.bold), (SLANTED, "Slanted", 220, 60, first.look.slanted)] { put("button", text, 0x1_0003, x, y, 190, 24, id); tick(id, on); }
-    if effects { for (id, text, x, on) in [(UNDER, "Underlined", 20, first.under), (STRUCK, "Crossed out", 220, first.struck)] { put("button", text, 0x1_0003, x, 90, 190, 24, id); tick(id, on); } }
-    for (id, text, x, on) in [(ORDINARY, "Ordinary letters", 20, !first.look.fixed && !only), (SAME, "Equally wide letters", 220, first.look.fixed || only)] { put("button", text, 0x1_0009 | if id == ORDINARY && only { 0x0800_0000 } else { 0 }, x, 120, 200, 24, id); tick(id, on); }
-    put("static", "Example Äö 123", 0, 20, 156, 400, 110, SAMPLE);
-    put("button", "OK", 0x1_0001, 240, 284, 86, 30, 1);
-    put("button", "Cancel", 0x1_0000, 334, 284, 86, 30, 2);
-    { let mut s = st(); let n = s.wins.get(&field).map_or(0, |w| w.text.chars().count()); if let Some(w) = s.wins.get_mut(&field) { (w.mark, w.caret) = (0, n); } }
-    unsafe { SetFocus(field) };
-    show(h);
-    let ok = res::modal(h) == 1;
     let chosen = { let mut b = boxes(); let i = b.iter().position(|b| b.0 == h); i.and_then(|i| b.remove(i).3) };
-    let (true, Some(c)) = (ok, chosen) else { return 0 };
+    let (1, Some(c)) = (ended, chosen) else { return 0 };
     let mut a = asked(c);
     if let Some(w) = &was && c.0 == begin && (w.letters * 3 + 2) / 4 * 10 == begin { a.n[0] = -w.letters; }
     unsafe {

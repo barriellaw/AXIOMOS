@@ -4609,7 +4609,7 @@ fn a_windows_dialog_closes_when_its_program_says_so() {
     std::thread::sleep(Duration::from_millis(500));
     d.menu(0);
     d.off("turning off after a dialog");
-    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41\n"]);
+    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\n"]);
     let _ = fs::remove_file(data);
 }
 /// The box to choose a font: Enter at once changes nothing, a size that isn't allowed is told, and what is chosen can be seen and arrives.
@@ -4664,7 +4664,7 @@ fn a_windows_program_asks_for_a_font() {
         "second: 1 error 0 points 180 kind 2200 [-24, 0, 0, 0, 400] [1, 1, 0, 1, 0, 0, 0, 34] AXIOM\n",
         "third: 1 error 0 points 200 kind 2200 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
         "fourth: 0 error 0 points -1 kind 0 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
-        "wrong: 0 1 0 2002\n"]);
+        "wrong: 0 1 0 2002\nback true\n"]);
     let _ = fs::remove_file(data);
 }
 

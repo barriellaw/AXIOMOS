@@ -206,11 +206,22 @@ unsafe fn dialog(p: usize, parent: H, proc: usize, param: isize) -> H {
         }
         st().wins.get_mut(&h).unwrap().extra.insert(8, proc);
         if send(h, 0x110, first, param) != 0 && first != 0 { SetFocus(first); }
+        // Keys never go to a window behind it.
+        let away = { let s = st(); s.wins.contains_key(&h) && top_of(&s, s.focus) != h };
+        if away { SetFocus(if first != 0 { first } else { h }); }
         invalidate(&mut st(), h, true);
         h
     }
 }
-pub fn modal(h: H) -> isize {
+/// Runs a dialog until it ends. What a person was typing into before gets the keys again, or they would go nowhere.
+pub fn held(make: impl FnOnce() -> H) -> isize {
+    let was = st().focus;
+    let r = modal(make());
+    let mut s = st();
+    if !s.wins.contains_key(&s.focus) && let Some(w) = s.wins.get_mut(&was) { w.dirty = true; s.focus = was; }
+    r
+}
+fn modal(h: H) -> isize {
     if h == 0 { return -1; }
     loop {
         // `destroy` takes the lock itself, so this has to let it go first.
@@ -352,10 +363,10 @@ api! {
     }
     TranslateAcceleratorA(h: H, t: usize, m: *const Msg) -> i32 { TranslateAcceleratorW(h, t, m) }
 
-    DialogBoxParamW(m: H, n: usize, p: H, f: usize, l: isize) -> isize { let Some((d, _)) = bytes(m, 5, n) else { set_error(1813); return -1 }; modal(dialog(d, p, f, l)) }
+    DialogBoxParamW(m: H, n: usize, p: H, f: usize, l: isize) -> isize { let Some((d, _)) = bytes(m, 5, n) else { set_error(1813); return -1 }; held(|| dialog(d, p, f, l)) }
     DialogBoxParamA(m: H, n: usize, p: H, f: usize, l: isize) -> isize { let (n, _a) = widened(n); DialogBoxParamW(m, n, p, f, l) }
-    DialogBoxIndirectParamW(m: H, d: usize, p: H, f: usize, l: isize) -> isize { modal(dialog(d, p, f, l)) }
-    DialogBoxIndirectParamA(m: H, d: usize, p: H, f: usize, l: isize) -> isize { modal(dialog(d, p, f, l)) }
+    DialogBoxIndirectParamW(m: H, d: usize, p: H, f: usize, l: isize) -> isize { held(|| dialog(d, p, f, l)) }
+    DialogBoxIndirectParamA(m: H, d: usize, p: H, f: usize, l: isize) -> isize { held(|| dialog(d, p, f, l)) }
     CreateDialogParamW(m: H, n: usize, p: H, f: usize, l: isize) -> H { let Some((d, _)) = bytes(m, 5, n) else { set_error(1813); return 0 }; dialog(d, p, f, l) }
     CreateDialogParamA(m: H, n: usize, p: H, f: usize, l: isize) -> H { let (n, _a) = widened(n); CreateDialogParamW(m, n, p, f, l) }
     CreateDialogIndirectParamW(m: H, d: usize, p: H, f: usize, l: isize) -> H { dialog(d, p, f, l) }

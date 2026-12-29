@@ -96,6 +96,24 @@ fn letters_of_every_size_are_whole() {
         });
     });
 }
+/// Sizes that programs ask for often, to look at.
+#[test]
+fn a_sheet_of_sizes() {
+    let looks: Vec<(i32, bool, bool, bool)> = [11, 13, 14, 15, 16, 18, 20, 25, 34, 60].iter().flat_map(|h| [(*h, false, false, false), (*h, true, false, false), (*h, false, true, false), (*h, false, false, true)]).collect();
+    let (w, h) = (1500, looks.iter().map(|l| l.0 + 4).sum::<i32>());
+    let (mut p, mut y) = (vec![255u8; (w * h * 3) as usize], 2);
+    for (line, bold, slanted, fixed) in looks {
+        let f = Face::of(line, 0, bold, slanted, fixed);
+        let mut x = 8;
+        for c in "Größe 0123 quick brown fox jumps, WAVE ЖукΩ ┌─┐ (ģŹ) {@#%&}".chars() {
+            let g = paint(STROKES, place(STROKES, c), &f);
+            for (i, d) in g.dots.iter().enumerate().filter(|d| *d.1 > 0) { let (px, py) = (x - g.left + i as i32 % g.w, y + i as i32 / g.w); if px < w { let o = ((py * w + px) * 3) as usize; for k in 0..3 { p[o + k] = p[o + k].saturating_sub(*d); } } }
+            x += g.advance;
+        }
+        y += line + 4;
+    }
+    std::fs::write("target/sizes.ppm", [format!("P6 {w} {h} 255\n").as_bytes(), &p].concat()).unwrap();
+}
 #[test]
 fn letters_are_as_they_were_asked_for() {
     let one = |c: char, f: &Face| paint(STROKES, place(STROKES, c), f);

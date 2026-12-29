@@ -144,7 +144,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. Stages 1, 2 and 4 built 2026-12-26. Stage 3 waits for 13 |
 | 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
-| 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6 |
+| 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6. Stages 1 and 2 built 2026-12-29: `/dev/dsp` and `beep` |
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
 | 12 | [AVX](specs/12-avx.md) | none | small | Programs built for newer processors stop with "used an instruction this computer doesn't have" |
 | 13 | [Clipboard, selection, file boxes](specs/13-clipboard.md) | none | medium | Copying between two programs is basic desktop use |
@@ -286,7 +286,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 07 | Stage 3, the clipboard, together with 13 | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | The rest is built. Take 13 first |
 | 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
 | 09 | Stages 1 to 4 | none |  |
-| 10 | Stages 1 to 4 | `fs.rs`, `gui.rs`, `sys.rs`, `task.rs` | Stage 5, for Linux programs, needs its own plan first |
+| 10 | Stages 3 and 4 | `fs.rs`, `gui.rs`, `sys.rs`, `task.rs` | Stage 5, for Linux programs, needs its own plan first |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
 | 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |

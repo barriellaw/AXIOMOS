@@ -170,6 +170,12 @@ use a virtual computer of the older kind (`-machine pc`) where needed, because o
 virtual processor and make the clock's figures wrong with `opt/axiom/tsc` and `opt/axiom/drift`. Tests that run AXIOM with
 less than 900 MB set `opt/axiom/anymemory`.
 
+### `tests/sound.rs`
+
+Includes `system/kernel/src/snd/mix.rs` directly: every rate and format keeps its tone, however the bytes are cut up, and nothing a program says does harm. What is played is tested in `tests/axiom.rs`, where
+QEMU writes it to a file (`wav`) or takes its time without being heard (`none`). A card that stops at once is `none,timer-period=30000000`. That file never shows that the card ran dry: it is only shorter. So the kernel counts
+that, and says it when AXIOM turns off. The setting `opt/axiom/tone` has the kernel play one tone by itself and turn off. Scripts and other tests have no sound card.
+
 ### `tests/kept.rs`
 
 Includes `system/kept.rs` directly and hands it memory as a restart may leave it: noise, every field wrong, and every 97th byte of the text.
@@ -302,6 +308,10 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `control_z_ends_what_a_windows_program_reads` | In Windows that key ends what is typed. Afterwards it stops programs again, also when Control+C ended the program in the middle of a line |
 | `limits_work_as_they_do_on_linux` | `limits` (what a program may have, and what it hears at the end of it) prints the same on this computer and inside AXIOM. `limits PART` runs one part of it, and has to print into a pipe: one part limits the length of files |
 | `memory_is_shared_until_written` | `pages` (memory together with a child until one writes, rights that change, what the system writes, threads that wait, a start-up file's pages) prints the same here and inside AXIOM, there also on QEMU's own processor, which keeps a page's old rights until told. Then kilobytes: starting a program from one with 128 MB, 750 starts, ten waiting `bash`, one that has 88% of memory |
+| `a_tone_reaches_the_speaker`, `two_beeps_one_after_the_other`, `two_programs_are_heard_at_once` | The right tones, as long and as loud as they should be, in the file that QEMU writes |
+| `sound_goes_on_beside_busy_programs`, `sound_goes_on_while_saving` | The card is given more in time beside 20 programs that never rest, during a save of 200 MB, and with a disk that takes 5 MB in a second |
+| `programs_use_the_sound_device` | `the_sound_device`, inside AXIOM: every control call, waiting, epoll, how many there may be, bad addresses, memory that goes away meanwhile. With a card, without one, and with one that stops |
+| `without_a_card_sound_takes_as_long`, `only_a_way_that_works_is_used`, `beep_says_what_is_wrong` | No card, and a sound server that isn't there |
 | `a_program_that_finds_no_room_never_starts`, `the_watcher_stays_small` | With 20 MB left the menu says that there isn't enough memory, the kernel goes on, and the watcher comes back when there is. 256 service files of 64 KB cost it a few MB at most |
 | `much_from_many_services_is_written_down_early` | What services print is written down when all of it together is 1 MB, not only after 30 seconds |
 | `a_program_without_end_is_closed_with_the_reason`, `services_outlast_a_program_that_takes_all_memory` | The message when memory runs out, and that services and turning off go on while a program takes all of it |

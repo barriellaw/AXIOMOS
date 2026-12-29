@@ -5,7 +5,7 @@ use core::cell::{Cell, RefCell};
 use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
+pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a voice. */ Dsp, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
 pub enum Data { Disk(&'static [u8]), /** Still on the start-up disk. */ Later(Later), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
 pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** When anything about it last changed, which programs can't choose. Not on the save disk. */ pub ctime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, /** Nothing for nearly every file. */ locks: RefCell<Option<Box<Locks>>>, pub kind: RefCell<Kind> }
@@ -356,7 +356,7 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Re
     for (path, data) in files {
         mkdirs(split(path).0).insert(split(path).1, Node::new(Kind::File(data), 0o755));
     }
-    for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty), ("ptmx", Dev::Ptmx)] {
+    for (n, d) in [("null", Dev::Null), ("zero", Dev::Zero), ("random", Dev::Random), ("urandom", Dev::Random), ("full", Dev::Full), ("tty", Dev::Tty), ("console", Dev::Tty), ("ptmx", Dev::Ptmx), ("dsp", Dev::Dsp)] {
         mkdirs("/dev").insert(n, Node::new(Kind::Dev(d), 0o666));
     }
     *PTS.get() = Some(mkdirs("/dev/pts"));
@@ -463,7 +463,7 @@ impl Pipe {
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What happens to the windows of the program with this number. */ Windows(i32) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What one program plays. */ Voice(Rc<crate::snd::Voice>), /** What happens to the windows of the program with this number. */ Windows(i32) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -472,7 +472,7 @@ pub const APPEND: u32 = 0o2000;
 impl Drop for Open {
     fn drop(&mut self) {
         match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()),
-            What::Tty(t) => if let Some(p) = t.pty() { p.leave() }, What::Master(t) => end_pty(t), _ => {} }
+            What::Tty(t) => if let Some(p) = t.pty() { p.leave() }, What::Master(t) => end_pty(t), What::Voice(v) => v.closed.set(true), _ => {} }
     }
 }
 /// The pseudo-terminals by number. A number is free again when nothing is left of its terminal: programs may have the other end open for
@@ -555,11 +555,11 @@ impl Open {
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::Master(t) => t.pty().is_some_and(|p| p.printed() > 0 || p.hung.get()), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due(arch::now_ns()) > 0,
-            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) | What::Voice(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
         match &self.what { What::PipeW(p) | What::PipeRW(p) => p.free() > 0 || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
-            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Node(_) | What::Dev(_) => true }
+            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Voice(v) => v.room() >= v.block(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), What::Master(t) => t.pty().is_some_and(|p| p.hung.get()), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
@@ -649,6 +649,7 @@ impl Open {
             // `sys` takes sockets to `sock` itself, which wants the program's addresses.
             What::Epoll(_) | What::Sock(_) | What::Windows(_) => return Err(22),
             What::PipeW(_) => return Err(9),
+            What::Voice(_) => return Err(22),
         })
     }
     pub fn write(&self, at: Option<u64>, data: &[u8]) -> Result<usize, i32> {
@@ -721,6 +722,16 @@ impl Open {
                 e.n.set(e.n.get() + v);
                 up(&e.wrote);
                 Ok(8)
+            }
+            What::Voice(v) => {
+                let mut done = 0;
+                while done < data.len() {
+                    let n = v.write(&data[done..]);
+                    done += n;
+                    if n > 0 { continue; }
+                    match self.wait(|| v.room() >= v.block().min(data.len() - done)).and_then(|_| mem::still(data, false)) { Err(_) if done > 0 => return Ok(done), r => r? }
+                }
+                Ok(done)
             }
             What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Sock(_) | What::Windows(_) => Err(22),
             What::PipeR(_) => Err(9),

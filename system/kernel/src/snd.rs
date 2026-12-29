@@ -3,8 +3,8 @@
 //! The card gives back a piece when it has played it, and gets the next one then. Without a card the clock says when a piece
 //! would have been played, so that programs take equally long.
 use alloc::{rc::Rc, vec, vec::Vec};
-use core::cell::RefCell;
-use crate::{arch::{self, Global}, log, mem, pci, ps2, virtio};
+use core::cell::{Cell, RefCell};
+use crate::{arch::{self, Global}, log, mem, pci, ps2, task, virtio};
 
 mod mix;
 use mix::{PIECE, RATE};
@@ -23,7 +23,12 @@ const ANSWER: usize = SAMPLES + BYTES;
 struct Card { dev: virtio::Device, asks: virtio::Queue, plays: virtio::Queue, page: u64, at: Vec<u64>, free: Vec<u64>, stream: u32, started: bool, /** When it gave something back, or got something after it had nothing. */ heard: u64 }
 struct Sound { card: Option<Card>, voices: Vec<Rc<Voice>>, sum: [[i32; 2]; PIECE], /** Without a card: until when everything is played. */ until: u64,
     /** Whether something still waited when the card was last given all it may have, */ more: bool, /** and how often it ran out all the same. */ dry: u64, looked: u64, longest: u64, pieces: u64 }
-pub struct Voice { v: RefCell<mix::Voice> }
+/// What one open file plays.
+pub struct Voice { v: RefCell<mix::Voice>, /** Who opened it. */ of: i32, /** Nobody can write to it any more. It goes when all of it was heard. */ pub closed: Cell<bool>,
+    /** The number of the last piece that had something of it. */ last: Cell<u64>, /** Counts how often there was new room, for `arrivals`. */ pub played: Cell<u64> }
+/// How many there can be, and how many of them one program can have: each takes 96 KB, and a few ms of the processor's time in a second.
+const VOICES: usize = 32;
+const EACH: usize = 8;
 static SOUND: Global<Sound> = Global::new(Sound { card: None, voices: Vec::new(), sum: [[0; 2]; PIECE], until: 0, more: false, dry: 0, looked: 0, longest: 0, pieces: 0 });
 
 pub fn init() {
@@ -84,15 +89,68 @@ impl Card {
     }
 }
 impl Sound {
-    fn waiting(&self) -> bool { self.voices.iter().any(|v| v.v.borrow().waiting() > 0) }
+    fn waiting(&self) -> bool { self.voices.iter().any(|v| v.waiting() > 0) }
     /// The next 10 ms of everyone, in `sum`.
     fn mix(&mut self) {
         self.sum = [[0; 2]; PIECE];
-        for v in &self.voices { v.v.borrow_mut().add(&mut self.sum); }
         self.pieces += 1;
+        for v in self.voices.iter().filter(|v| v.waiting() > 0) { v.v.borrow_mut().add(&mut self.sum); v.last.set(self.pieces); v.played.set(v.played.get() + 1); }
+        self.voices.retain(|v| !v.closed.get() || v.waiting() > 0);
     }
+    /// How many pieces have been heard.
+    fn heard(&self) -> u64 { self.pieces - self.card.as_ref().map_or_else(|| self.until.saturating_sub(arch::now_ns()).div_ceil(TEN_MS), |c| c.has() as u64) }
+}
+
+/// A new voice for the running program.
+pub fn open(flags: u32) -> Result<Rc<Voice>, i32> {
+    // There is nothing to record with.
+    if flags & 3 == 0 { return Err(19); }
+    let (s, of) = (SOUND.get(), task::cur().proc.pid);
+    s.voices.retain(|v| !v.closed.get() || v.waiting() > 0);
+    if s.voices.len() >= VOICES || s.voices.iter().filter(|v| v.of == of).count() >= EACH { return Err(16); }
+    if mem::tight(mix::MOST * 4) { return Err(12); }
+    let v = Rc::new(Voice::new(of));
+    s.voices.push(v.clone());
+    Ok(v)
+}
+impl Voice {
+    fn new(of: i32) -> Voice { Voice { v: RefCell::new(mix::Voice::new()), of, closed: Cell::new(false), last: Cell::new(0), played: Cell::new(0) } }
+    fn waiting(&self) -> usize { self.v.borrow().waiting() }
+    pub fn room(&self) -> usize { self.v.borrow().room() }
+    pub fn block(&self) -> usize { self.v.borrow().block() }
+    pub fn write(&self, b: &[u8]) -> usize { self.v.borrow_mut().write(b) }
     /// Whether everything that was written has been heard.
-    fn silent(&self, now: u64) -> bool { !self.waiting() && self.card.as_ref().map_or(now >= self.until, |c| c.has() == 0) }
+    fn silent(&self) -> bool { self.waiting() == 0 && SOUND.get().heard() >= self.last.get() }
+    /// The control calls of the Open Sound System. What it answers is one number, or four about the room.
+    pub fn ask(&self, req: u64, n: i32) -> Result<[i32; 4], i32> {
+        let mut v = self.v.borrow_mut();
+        let one = |n: usize| [n as i32, 0, 0, 0];
+        Ok(match req {
+            0x5000 => { v.reset(); one(0) }
+            0x5001 => {
+                drop(v);
+                if self.silent() { return Ok(one(0)); }
+                while !self.silent() { task::block()?; }
+                // What the card gave back may still be on its way to the ear.
+                let end = arch::now_ns() + 3 * TEN_MS;
+                while arch::now_ns() < end { task::block()?; }
+                one(0)
+            }
+            0xC0045002 => one(v.set_rate(n.max(0) as u32) as usize),
+            0xC0045003 => one(v.set_channels(if n != 0 { 2 } else { 1 }) as usize - 1),
+            0xC0045006 => one(v.set_channels(n.clamp(1, 2) as u8) as usize),
+            // 0 only asks.
+            0xC0045005 => { if n != 0 { v.set_wide(n != 8); } one(if v.wide() { 16 } else { 8 }) }
+            0xC0045004 => one(v.block()),
+            // How long the blocks are is the kernel's.
+            0xC004500A => [n, 0, 0, 0],
+            0x8010500C => { let (size, all) = (v.block(), v.whole() / v.block()); let free = v.room().min(size * all); [free / size, all, size, free].map(|n| n as i32) }
+            0x80045017 => one(v.delay() + v.bytes(self.last.get().saturating_sub(SOUND.get().heard()) as usize * PIECE)),
+            0x8004500B => one(0x18),
+            0x5008 | 0x500E => one(0),
+            _ => return Err(22),
+        })
+    }
 }
 
 /// Gives the card what it needs next. Called between any two turns of programs, and never while something waits for a device: it asks for memory.
@@ -124,7 +182,7 @@ pub fn last_words() { let s = SOUND.get(); if s.pieces > 0 { log!("[axiom] sound
 
 /// For tests: plays 440 Hz for a second, by the same way as everything else.
 pub fn tone() {
-    let voice = Rc::new(Voice { v: RefCell::new(mix::Voice::new()) });
+    let voice = Rc::new(Voice::new(0));
     { let mut v = voice.v.borrow_mut(); v.set_rate(RATE); v.set_wide(true); }
     SOUND.get().voices.push(voice.clone());
     // As straight lines, up and down: from -8000 to 8000 and back.
@@ -132,8 +190,8 @@ pub fn tone() {
     let bytes: Vec<u8> = (0..RATE).flat_map(|i| (sample(i) as i16).to_le_bytes()).collect();
     let (mut done, from) = (0, arch::now_ns());
     let end = from + 5_000_000_000;
-    while (done < bytes.len() || !SOUND.get().silent(arch::now_ns())) && arch::now_ns() < end {
-        done += voice.v.borrow_mut().write(&bytes[done..]);
+    while (done < bytes.len() || !voice.silent()) && arch::now_ns() < end {
+        done += voice.write(&bytes[done..]);
         poll();
         core::hint::spin_loop();
     }

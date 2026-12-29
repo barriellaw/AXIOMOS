@@ -85,6 +85,8 @@ impl Disk {
                 return Err(5);
             }
             ps2::listen();
+            // Sound can't wait for a long save. Only then: while something is read, `lazy` may hold on to memory that asking for some takes back.
+            if kind != 0 { crate::snd::poll(); }
             core::hint::spin_loop();
         }
         crate::random::moment();

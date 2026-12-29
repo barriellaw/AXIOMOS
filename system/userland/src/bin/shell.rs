@@ -93,6 +93,7 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mps\x1b[0m, \x1b[36mkill\x1b[0m            see and end running programs
   \x1b[36mjobs\x1b[0m, \x1b[36mfg\x1b[0m, \x1b[36mbg\x1b[0m        list what is stopped or in the background, go on with it here or there
   \x1b[36mfetch\x1b[0m               get a file from a website: fetch https://example.com/file
+  \x1b[36mbeep\x1b[0m                play a tone: beep 440 500 is 440 hertz for half a second
   \x1b[36mclear\x1b[0m, \x1b[36mexit\x1b[0m         tidy the screen, close the terminal
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
   Join programs with |, save output with > file. Up arrow repeats earlier commands.

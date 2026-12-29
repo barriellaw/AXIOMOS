@@ -122,6 +122,9 @@ fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
 fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
     let mut c: Command = axiom_host::computer_on(net, disk, data)?;
+    if !axiom_host::has_sound() { eprintln!("This computer's QEMU has no sound card AXIOM can use, so AXIOM will be silent."); }
+    else if let Some(way) = axiom_host::speaker() { c.args(axiom_host::sound(way)); }
+    else { eprintln!("QEMU found no way to play sound on this computer, so AXIOM will be silent."); c.args(axiom_host::sound("none")); }
     let last = Path::new(axiom_host::ROOT).join("target/axiom-last.log");
     let to = match log {
         Some(to) => to.as_ref().map_or("stdio".into(), |f| format!("file:{}", axiom_host::plain(f))),

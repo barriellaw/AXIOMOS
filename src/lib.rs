@@ -87,6 +87,24 @@ pub fn has_sound() -> bool {
 /// What to tell QEMU for a sound card. `to` is one of its ways to be heard, with what that needs. Two streams, its own choice, would open this computer's microphone.
 pub fn sound(to: &str) -> [String; 4] { ["-audiodev".into(), format!("{to},id=a0"), "-device".into(), "virtio-sound-pci,audiodev=a0,streams=1".into()] }
 
+/// How QEMU can be heard on this computer, for `sound`. It lists what it was built with, and ends at once when a sound server it was told to use isn't there: so each is tried.
+pub fn speaker() -> Option<&'static str> {
+    let o = Command::new("qemu-system-x86_64").args(["-audiodev", "help"]).output().ok()?;
+    let listed = [o.stdout, o.stderr].iter().map(|t| String::from_utf8_lossy(t).into_owned()).collect::<Vec<_>>().join("\n");
+    ["pipewire", "pa", "alsa", "sdl"].into_iter().filter(|w| listed.lines().any(|l| l.trim() == *w)).find(|w| starts_with(w))
+}
+/// Whether a virtual computer with such a sound card starts. It is turned off before it does anything.
+pub fn starts_with(way: &str) -> bool {
+    let Ok(mut c) = Command::new("qemu-system-x86_64").args(["-machine", "q35", "-m", "16", "-nodefaults", "-display", "none", "-S", "-monitor", "stdio"]).args(sound(way))
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
+    if let Some(mut i) = c.stdin.take() { let _ = io::Write::write_all(&mut i, b"quit\n"); }
+    // One that hangs would keep AXIOM from starting as well.
+    for _ in 0..150 { if let Ok(Some(s)) = c.try_wait() { return s.success(); } std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let _ = c.kill();
+    let _ = c.wait();
+    false
+}
+
 /// A virtual computer with AXIOM's disk in it, ready to start.
 pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) }
 /// The same with a second disk, which keeps what AXIOM writes to it. The start-up disk never does.

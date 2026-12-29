@@ -202,11 +202,13 @@ impl Save {
             for p in old { w.add(GONE, 0, 0, p.as_bytes(), &[])?; }
             for (p, n) in fresh {
                 let (mode, time, p) = (n.mode.get(), n.mtime.get() / 1_000_000_000, p.as_bytes());
+                // Adding up a large file takes long, too.
+                let heard = |_: &&[u8]| crate::snd::poll();
                 match &*n.kind.borrow() {
                     // A start-up file with a new name or mode is saved whole.
                     Kind::File(Data::Later(l)) => w.add_from(FILE, mode, time, p, l.len, |at, b| lazy::read(*l, at, b).map(|_| ()).inspect_err(|_| unread = Some((n.ino, n.ver.get()))))?,
-                    Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces())?,
-                    Kind::File(d) => w.add(FILE, mode, time, p, &d.bytes()?)?,
+                    Kind::File(Data::Shared(s)) => w.add_pieces(FILE, mode, time, p, s.len(), s.pieces().inspect(heard))?,
+                    Kind::File(d) => { let b = d.bytes()?; w.add_pieces(FILE, mode, time, p, b.len() as u64, b.chunks(1 << 20).inspect(heard))? }
                     Kind::Link(to) => w.add(LINK, mode, time, p, to.as_bytes())?,
                     _ => w.add(FOLDER, mode, time, p, &[])?,
                 }

@@ -1,6 +1,6 @@
 # 10. Sound
 
-**Status:** Not built.
+**Status:** Stages 1 and 2 built 2026-12-29: the card, `/dev/dsp` and `beep`. Stages 3 to 5 aren't.
 **Needs first:** 01 (devices).
 **Needed by:** 16 (DOS sound).
 
@@ -69,7 +69,8 @@ today needs it.
 | `system/kernel/src/snd.rs` | **new**. The card, `/dev/dsp`'s voices, the clock without a card |
 | `system/kernel/src/snd/mix.rs` | **new**. Converting and mixing. Imports nothing from the kernel; `tests/sound.rs` uses it without QEMU |
 | `system/kernel/src/dev.rs` | `snd::init()`, not in a safe start; `snd::poll()` in `dev::poll` |
-| `system/kernel/src/task.rs` | `run_all` calls `snd::poll()` between two turns too, after `CUR` is empty again. Never from `blk`'s waiting: `Queue::send` asks for memory |
+| `system/kernel/src/task.rs` | `run_all` calls `snd::poll()` between two turns too, after `CUR` is empty again |
+| `system/kernel/src/blk.rs`, `save/mod.rs` | `snd::poll()` while the disk writes or flushes, and while `save` adds up a large file. **Never while something is read:** `Queue::send` asks for memory, and `lazy` may hold on to what that takes back |
 | `system/kernel/src/fs.rs` | `Dev::Dsp`; `/dev/dsp` in `fs::init`; `What::Voice(Rc<snd::Voice>)` with arms in `writable`, `write`, `Drop for Open` (read answers 22) |
 | `system/kernel/src/wait.rs` | `ready`, `waitable`, and `arrivals`: a count raised whenever a voice gets room, or edge-triggered epoll hangs |
 | `system/kernel/src/sys.rs` | `open` makes a voice, after `room_for(1)`; `ioctl` handles the requests below; `meta_open`: a character device, 14:3 |
@@ -111,8 +112,8 @@ two channels are missing, log `[axiom] no sound card`; `/dev/dsp` works by the c
 
 - A piece is 10 ms, 1920 bytes. `period_bytes` 1920, `buffer_bytes` as many as are kept queued. QEMU gives one back about every 10 ms, the
   first two together, sometimes two at once.
-- **How many are queued** follows from the longest time between two calls of `snd::poll`, which stage 1 measures. Four ran dry when
-  refilled every 35 ms and not at 22. Each piece is 10 ms of delay. Start with six.
+- **Six are queued,** which is 60 ms of delay. Four ran dry when refilled every 35 ms and not at 22. Measured between two calls of `snd::poll`: 5 ms beside ten programs that never rest, 31 while 120 MB
+  are read and copied, 37 while they are saved (144 before `save` and `blk` called it).
 - Control requests are only sent at the start and with the first sound, and wait 1 second at most, as `random.rs` does (`ps2::listen`). If the card has pieces and
   gives none back for 500 ms, it counts as gone: one line in the log, reset, and on by the clock. A bad status in an answer is ignored.
 - Running dry while a voice still has sound is counted, and said in the log once and when the computer turns off. **No file QEMU writes shows it:** a starved
@@ -144,6 +145,7 @@ Numbers from `/usr/include/linux/soundcard.h`. Anything else answers 22.
 - `write` converts what fits, then waits (`Open::wait`) for room and goes on; with the non-blocking flag it answers how much it took, or 11. After a signal it answers what it
   took, or 4. After each wait the buffer is checked with `mem::still`. Bytes that aren't a whole frame yet stay in the voice for the next write. Nothing
   is ever copied before there is room for it.
+- Opened only for reading, it answers 19: there is nothing to record with.
 - `sync` waits until the voice is empty, the pieces at the card at that moment came back, and 30 ms more. A signal ends it (4). Without a card the clock ends it.
 - Closing waits for nothing: queued sound keeps playing to its end, then the voice goes. The same when a program is closed.
 - At most 32 voices, and 8 for one program; one more answers 16. One that was closed counts until it is silent.

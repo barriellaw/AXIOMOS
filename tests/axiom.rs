@@ -4524,3 +4524,208 @@ fn without_a_card_sound_takes_as_long() {
     has(&deaf, &["[axiom] the sound card can't be used any more: it stopped playing\n"]);
     assert!((900..2000).contains(&took), "{deaf}");
 }
+/// How much of one tone is in there: about its height when it is there alone.
+fn level(s: &[[i16; 2]], hz: f64) -> f64 {
+    let (mut a, mut b) = (0.0, 0.0);
+    for (i, f) in s.iter().enumerate() { let (y, x) = (i as f64 * hz * std::f64::consts::TAU / 48000.0).sin_cos(); a += f[0] as f64 * x; b += f[0] as f64 * y; }
+    (a * a + b * b).sqrt() * 2.0 / s.len().max(1) as f64
+}
+fn with_card(name: &str, script: &str, card: &[String], extra: &[(&str, &Path)]) -> String {
+    let more: Vec<&str> = card.iter().map(|s| &s[..]).collect();
+    let (t, done) = attempt_with(axiom_host::Net::Closed, name, script, extra, None, limit(), &more);
+    assert!(done, "AXIOM didn't finish: {name}\n{t}");
+    t
+}
+#[test]
+fn two_beeps_one_after_the_other() {
+    if !ready() || !loud() { return; }
+    let (file, card) = wav("beeps");
+    let t = with_card("beeps", "beep 440 500\necho first $?\nbeep 880 500\necho second $?\n", &card, &[]);
+    has(&t, &["first 0\n", "second 0\n"]);
+    let all = heard(&file);
+    let s = sounding(&all);
+    assert!((47000..=51000).contains(&s.len()), "{} frames\n{t}", s.len());
+    let (a, b) = (hertz(&s[2000..22000]), hertz(&s[s.len() - 22000..s.len() - 2000]));
+    assert!((a - 440.0).abs() < 9.0 && (b - 880.0).abs() < 18.0, "{a} Hz, then {b}\n{t}");
+    // Whole to the end, and without a crack at either end.
+    assert!(s.windows(2).all(|w| w[0][0].abs_diff(w[1][0]) < 1200), "{t}");
+}
+#[test]
+fn two_programs_are_heard_at_once() {
+    if !ready() || !loud() { return; }
+    let (file, card) = wav("both");
+    let t = with_card("both", "beep 1000 1500 &\nbeep 440 700\necho done $?\nbusybox sleep 1\n", &card, &[]);
+    has(&t, &["done 0\n"]);
+    let all = heard(&file);
+    let s = sounding(&all);
+    // 440 is there for less than half of it, somewhere in the first part.
+    let best = s.chunks_exact(9600).map(|c| (level(c, 440.0).min(level(c, 1000.0)), level(c, 700.0))).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    assert!(best.0 > 5000.0 && best.1 < best.0 / 20.0, "both at {}, 700 Hz at {}\n{t}", best.0, best.1);
+    assert!(level(&s[s.len() - 9600..], 440.0) < 100.0, "{t}");
+}
+/// The numbers in the kernel's last words about sound: pieces, how often it ran dry, and the longest time between two looks in ms.
+fn sound_words(t: &str) -> [u64; 3] {
+    let l = t.lines().find_map(|l| l.strip_prefix("[axiom] sound: ").filter(|l| l.contains(" pieces"))).unwrap_or_else(|| panic!("nothing about sound\n{t}"));
+    let n: Vec<u64> = l.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok()).collect();
+    n.try_into().unwrap()
+}
+/// Twenty programs that never rest: a round of them takes longer than what the card has.
+#[test]
+fn sound_goes_on_beside_busy_programs() {
+    if !ready() || !loud() { return; }
+    let busy = "busybox yes > /dev/null &\n".repeat(20);
+    let t = with_card("busy-sound", &format!("{busy}beep 440 3000\necho done $?\n"), &axiom_host::sound("none"), &[]);
+    has(&t, &["done 0\n"]);
+    let [pieces, dry, _] = sound_words(&t);
+    // This computer may be busy as well.
+    assert!((295..=320).contains(&pieces) && dry <= 10, "{t}");
+}
+/// Saving is one long piece of work, in which no program gets a turn: a large file, and a disk that takes 5 MB in a second.
+#[test]
+fn sound_goes_on_while_saving() {
+    if !ready() || !loud() { return; }
+    for (name, mb, slow) in [("large", 200, ""), ("slow", 8, ",throttling.bps-write=5000000")] {
+        let (data, disk, sc, out) = (save_disk(&format!("sound-{name}"), 600 << 10), temp(&format!("{name}.img")), temp(&format!("{name}.sh")), temp(&format!("{name}.txt")));
+        axiom_host::make_disk(&disk, &[]).unwrap();
+        // It grows where nothing is saved, before there is sound: that takes long by itself.
+        fs::write(&sc, format!("busybox dd if=/dev/zero of=/tmp/big bs=1M count={mb}\nbeep 440 4000 &\nbusybox sleep 0.3\nbusybox mv /tmp/big /home/big\nbusybox sync\necho kept $?\n")).unwrap();
+        let plain = axiom_host::scripted(&disk, &sc, Some(&data)).unwrap();
+        let args = plain.get_args().map(|a| { let a = a.to_str().unwrap(); if a.contains("werror=report") { format!("{a}{slow}") } else { a.into() } });
+        let c = Command::new(plain.get_program()).args(args).args(axiom_host::sound("none")).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+        finish(c, name, limit(), &out);
+        let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
+        for f in [data, disk, sc, out] { let _ = fs::remove_file(f); }
+        has(&t, &["\nkept 0\n"]);
+        let [_, _, longest] = sound_words(&t);
+        println!("{name}: {longest} ms");
+        assert!(longest < 60, "{name}: {t}");
+    }
+}
+/// The whole of `/dev/dsp`, as programs use it. Runs inside AXIOM.
+#[test]
+#[ignore = "runs inside AXIOM"]
+fn the_sound_device() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! ask { ($($a:expr),*) => {{ let r = unsafe { syscall($($a as u64 as i64),*) }; if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } }} }
+    const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+    let open = |flags: u64| ask!(2, c"/dev/dsp".as_ptr(), flags);
+    let set = |fd: i64, req: u64, v: i32| { let mut v = v; let r = ask!(16, fd, req, &mut v as *mut i32); if r < 0 { r } else { v as i64 } };
+    let space = |fd: i64| { let mut v = [0i32; 4]; assert_eq!(ask!(16, fd, 0x8010500Cu64, v.as_mut_ptr()), 0); v };
+    // Without waiting, so that it fills up.
+    let fd = open(0o4001);
+    assert!(fd >= 0, "{fd}");
+    let meta = fs::metadata("/dev/dsp").unwrap();
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!((meta.mode(), meta.rdev()), (0o020666, 0xE03));
+    // As it starts: 8000 bytes a second.
+    assert_eq!(space(fd), [15, 15, 256, 3840]);
+    assert_eq!((set(fd, 0xC0045004, 0), set(fd, 0x8004500B, 0), set(fd, 0x80045017, 7)), (256, 0x18, 0));
+    assert_eq!([(0xC0045002u64, 1), (0xC0045002, 1_000_000), (0xC0045002, 44100), (0xC0045005, 0), (0xC0045005, 99), (0xC0045005, 8), (0xC0045005, 16), (0xC0045006, 9), (0xC0045006, 1), (0xC0045003, 1), (0xC004500A, 0x40008)].map(|(r, v)| set(fd, r, v)),
+        [4000, 192_000, 44100, 8, 16, 8, 16, 2, 1, 1, 0x40008]);
+    let b = vec![0u8; 1 << 20];
+    let whole = ask!(1, fd, b.as_ptr(), b.len());
+    // Half a second, and what was played meanwhile.
+    assert!((88200..120_000).contains(&whole), "{whole}");
+    assert_eq!(ask!(1, fd, b.as_ptr(), 4096), -11);
+    let left = set(fd, 0x80045017, 0);
+    assert!((70_000..=100_000).contains(&left), "{left} not heard yet");
+    // poll: nothing now, and soon room.
+    let mut p = [fd as u64 & 0xFFFF_FFFF | 5 << 32];
+    assert_eq!((ask!(7, p.as_mut_ptr(), 1, 0), ask!(7, p.as_mut_ptr(), 1, 2000), p[0] >> 48), (0, 1, 4));
+    // epoll by edges: each time there is room again it says so once.
+    let (e, ev) = (ask!(291, 0), [0x8000_0004u32, 7, 0]);
+    assert_eq!(ask!(233, e, 1, fd, ev.as_ptr()), 0);
+    for _ in 0..3 {
+        while ask!(1, fd, b.as_ptr(), 65536) > 0 {}
+        let mut got = [0u32; 3];
+        assert_eq!((ask!(232, e, got.as_mut_ptr(), 1, 2000), got[0]), (1, 4));
+    }
+    assert_eq!((ask!(16, fd, 0x5000, 0), set(fd, 0x80045017, 0) < 15_000), (0, true));
+    // Waiting: a second and a half of sound takes its time to be taken, and `sync` the rest.
+    assert_eq!(ask!(72, fd, 4, 1), 0);
+    let t = Instant::now();
+    assert_eq!(ask!(1, fd, b.as_ptr(), 264_600), 264_600);
+    let written = t.elapsed().as_millis();
+    assert_eq!(ask!(16, fd, 0x5001, 0), 0);
+    let all = t.elapsed().as_millis();
+    assert!((800..1400).contains(&written) && (1450..2000).contains(&all), "{written} ms, {all} ms");
+    assert_eq!((set(fd, 0x80045017, 9), ask!(16, fd, 0x5001, 0), t.elapsed().as_millis() - all < 200), (0, 0, true));
+    // It can't be read, and has no recording.
+    let mut one = [0u8; 4];
+    assert_eq!((ask!(0, fd, one.as_mut_ptr(), 4), open(0)), (-9, -19));
+    let both = open(2);
+    assert_eq!((ask!(0, both, one.as_mut_ptr(), 4), ask!(3, both)), (-22, 0));
+    // Nothing of the kernel's, and no more than there is.
+    for r in [0xC0045002u64, 0xC0045003, 0xC0045004, 0xC0045005, 0xC0045006, 0xC004500A, 0x8010500C, 0x80045017, 0x8004500B] { assert_eq!((ask!(16, fd, r, KERNEL), ask!(16, fd, r, 1u64 << 60)), (-14, -14), "{r:x}"); }
+    assert_eq!((ask!(1, fd, KERNEL, 4096), ask!(1, fd, b.as_ptr(), 1u64 << 40), ask!(16, fd, 0x5099, 0)), (-14, -14, -22));
+    // What couldn't be answered didn't change anything, also where the question can be read.
+    let only_read = ask!(9, 0, 4096, 1, 0x22, -1i64, 0);
+    assert_eq!((ask!(16, fd, 0xC0045002u64, only_read), set(fd, 0xC0045005, 0)), (-14, 16));
+    assert_eq!(ask!(16, fd, 0x5000, 0), 0);
+    assert!(space(fd)[1] * space(fd)[2] > 80_000, "{:?}", space(fd));
+    // Another thread takes the memory away while this one waits for room.
+    let at = ask!(9, 0, 4 << 20, 3, 0x22, -1i64, 0);
+    std::thread::scope(|s| {
+        s.spawn(|| { std::thread::sleep(Duration::from_millis(200)); assert_eq!(ask!(11, at, 4 << 20), 0); });
+        let n = ask!(1, fd, at, 4 << 20);
+        assert!((80_000..300_000).contains(&n), "{n}");
+    });
+    assert_eq!(ask!(16, fd, 0x5000, 0), 0);
+    // Eight at once, also when some were closed but are still heard. Then all of them again.
+    let mut more: Vec<i64> = (0..8).map(|_| open(1)).collect();
+    assert_eq!(more.pop(), Some(-16));
+    assert!(more.iter().all(|f| *f >= 0), "{more:?}");
+    for f in &more { ask!(1, *f, b.as_ptr(), 2000); assert_eq!(ask!(3, *f), 0); }
+    // A quarter of a second each. Some of it was played by now.
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(open(1), -16);
+    std::thread::sleep(Duration::from_millis(600));
+    let f = open(1);
+    assert!(f >= 0, "{f}");
+    // All programs together have 32. Each of these has 8 and waits to be ended.
+    let kids: Vec<i64> = (0..5).map(|_| { let p = ask!(57); if p == 0 { for _ in 0..8 { open(1); } loop { ask!(35, [5u64, 0].as_ptr(), 0); } } p }).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(open(1), -16);
+    for k in kids { assert_eq!((ask!(62, k, 9), ask!(61, k, 0, 0, 0)), (0, k)); }
+    std::thread::sleep(Duration::from_millis(100));
+    let f = open(1);
+    assert!(f >= 0, "{f}");
+    // A child writes to the same voice, and is stopped, goes on and is ended while it waits.
+    let p = ask!(57);
+    if p == 0 { loop { ask!(1, f, b.as_ptr(), 1 << 20); } }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(ask!(62, p, 19), 0);
+    std::thread::sleep(Duration::from_millis(900));
+    // Stopped, it wrote nothing more.
+    assert_eq!(set(f, 0x80045017, 0), 0);
+    assert_eq!(ask!(62, p, 18), 0);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(set(f, 0x80045017, 0) > 3000);
+    assert_eq!((ask!(62, p, 9), ask!(61, p, 0, 0, 0)), (0, p));
+    println!("the sound device is as it should be");
+}
+#[test]
+fn programs_use_the_sound_device() {
+    if !ready() || !loud() { return; }
+    let me = std::env::current_exe().unwrap();
+    let script = "/programs/me --ignored --exact the_sound_device --nocapture\necho gave $?\n";
+    // On a card, without one, and with one that stops at once.
+    std::thread::scope(|s| { for (name, card) in [("dsp", axiom_host::sound("none").to_vec()), ("dsp-none", vec![]), ("dsp-deaf", axiom_host::sound("none,timer-period=30000000").to_vec())] {
+        let me = &me;
+        s.spawn(move || has(&with_card(name, script, &card, &[("/programs/me", me)]), &["the sound device is as it should be\n", "gave 0\n"]));
+    } });
+}
+#[test]
+fn beep_says_what_is_wrong() {
+    if !ready() { return; }
+    let t = inside("beep", "beep 5\necho a $?\nbeep 440 0\necho b $?\nbeep la\necho c $?\nbeep 1 2 3\necho d $?\nbeep 440 300\necho e $?\n", &[]);
+    has(&t, &["beep plays tones from 20 to 20000 hertz, for 1 to 60000 milliseconds. Example: beep 440 500\na 2\n", "\nb 2\n", "\nc 2\n", "\nd 2\n", "\ne 0\n"]);
+}
+/// A way to be heard whose server isn't there may not keep AXIOM from starting.
+#[test]
+fn only_a_way_that_works_is_used() {
+    if !ready() || !loud() { return; }
+    assert!(axiom_host::starts_with("none"));
+    assert!(!axiom_host::starts_with("pa,server=/nowhere/at/all") && !axiom_host::starts_with("telegraph"));
+}

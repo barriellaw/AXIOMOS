@@ -37,8 +37,8 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random`, `snd` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -68,6 +68,7 @@ Deeper reference, read when the task needs it:
 | `tests/crypto.rs` | Published examples, the generator of random numbers, and the versions of the libraries, without QEMU |
 | `tests/fetch.rs` | Addresses, and damaged and lying answers of web servers, without QEMU |
 | `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
+| `tests/sound.rs` | Converts and mixes sound with `snd/mix.rs`, without QEMU |
 | `tests/names.rs` | Names that aren't text, kept and given back with `name.rs`, without QEMU |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
@@ -115,6 +116,7 @@ cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
+cargo test --test sound           # only converting and mixing sound (no QEMU needed)
 cargo test --test names           # only names that aren't text (no QEMU needed)
 cd site && bun run test           # only the website
 ```
@@ -144,6 +146,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
   freed. Don't switch tasks while waiting for a device (`blk.rs` says why). A driver that waits for an answer while AXIOM is in
   use calls `ps2::listen` in that loop. Without it, what a person types meanwhile is lost.
+- `snd::poll` has to be called at least every 50 ms, or sound breaks off: work that takes longer, in which no program gets a turn, calls it. It asks for memory, so never while something is read from a disk.
+  `snd/mix.rs` imports nothing from the kernel. QEMU's sound card gets `streams=1`: with more it opens this computer's microphone.
 - Every change to a file goes through `fs::Node` (`own`, `insert`, `take`, `chmod`, `set_time`). `save` finds
   changes by the version and the count those raise; anything else is lost at power-off.
 - A path or a link's text from a program is read with `sys::path`, never `text`, and leaves the kernel through `name::raw`, never as the kernel's own bytes. Otherwise two files become one, and one is lost.
@@ -312,6 +316,6 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. No sound, 32-bit programs, or
+The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound only for programs that write to `/dev/dsp`. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

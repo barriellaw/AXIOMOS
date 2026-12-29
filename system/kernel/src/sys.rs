@@ -264,6 +264,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     let what = match dev {
         Some(Dev::Ptmx) if flags & 0o10000000 == 0 => return add_fd(fs::new_pty(flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Pts(n)) if flags & 0o10000000 == 0 => return add_fd(fs::open_pty(n, flags)?, flags & 0o2000000 != 0, 0),
+        Some(Dev::Dsp) if flags & 0o10000000 == 0 => { room_for(1)?; What::Voice(crate::snd::open(flags)?) }
         Some(Dev::Tty) => What::Tty(cur().proc.tty.borrow().clone().ok_or(6)?),
         Some(d) => What::Dev(d),
         None => What::Node(core::mem::replace(&mut node, fs::root())),
@@ -272,10 +273,10 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
-    match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
+    match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Voice(_) => special(0o020666, 0xE03), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
     let mut s = [0u64; 18];
@@ -408,6 +409,18 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
     if req == 0x5421 { let on: u32 = get(a)?; o.flags.set(o.flags.get() & !fs::NONBLOCK | if on != 0 { fs::NONBLOCK } else { 0 }); return Ok(0); }
     if let (What::PipeR(p) | What::PipeRW(p), 0x541B) = (&o.what, req) { put(a, p.buf.borrow().len() as u32)?; return Ok(0); }
     if let (What::Sock(s), 0x541B) = (&o.what, req) { put(a, s.waiting() as u32)?; return Ok(0); }
+    if let What::Voice(v) = &o.what {
+        // What it is set to is given back, so there has to be a place for that first.
+        let size = (req >> 16 & 0x3FFF) as usize;
+        if req >> 30 != 0 { user_mut(a, size)?; }
+        match (req, v.ask(req, if req >> 30 == 3 { get(a)? } else { 0 })?) {
+            (0x500E, _) => o.flags.set(o.flags.get() | fs::NONBLOCK),
+            (_, [n, ..]) if size == 4 => put(a, n)?,
+            (_, all) if size == 16 => put(a, all)?,
+            _ => {}
+        }
+        return Ok(0);
+    }
     let (t, controls) = match &o.what { What::Tty(t) => (t, None), What::Master(t) => (t, t.pty()), _ => return Err(25) };
     if t.pty().is_some() && t.closed.get() { return Err(5); }
     if let Some(p) = controls {

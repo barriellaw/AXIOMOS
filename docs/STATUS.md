@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 422 passed, 15 ignored (twelve run inside AXIOM: `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 438 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 2026-12-29. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -26,6 +26,9 @@ hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 20
 
 **One program as the terminal of another**
 
+- Sound (10): `beep` plays the tones it is told, one after the other and two at once, found again in the file that QEMU 8.2.2 writes. A test program goes through everything `/dev/dsp` can do, with a card, without
+  one, and with one that stops at once: a sound takes equally long each time. Beside twenty programs that never rest, and while 200 MB are saved or the disk is slow, the card always had enough. The longest
+  time between two looks was 5 ms beside programs and 37 at a save; without refilling in between it was 144. The window was not tried with sound.
 - `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, what is typed, epoll, size, signals and whose terminal it is.
 - `script` (util-linux 2.39) runs a command in a terminal of its own on every test run and ends with its code. By hand on 2026-12-28: 200,000 lines through it, with the same sum as here.
 - Ran once by hand on 2026-12-28: `tmux` 3.4 (a session that nobody looks at, typing into it, reading its screen, a second pane, one shown in a terminal, ending it), an interactive `bash` with a
@@ -452,7 +455,10 @@ packages, Windows scripts.
   GNU `ls` get both right.
 - Windows programs find no registry, names of mutexes and shared memory are ignored, `LockFile`
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
-- No sound.
+- Sound only through QEMU's card, and only from programs that write to `/dev/dsp`: AXIOM's `beep`, so far. Windows and DOS programs are silent (10, stages 3 and 4), and so are most Linux
+  programs, which want ALSA or PulseAudio (10, stage 5). No recording. **Nobody has listened to it yet:** the tests read the file that QEMU writes. No volume to set, except on this computer.
+- Sound comes about 60 ms late. It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB).
+- After Control+C a program is still heard for up to half a second.
 - Of Linux programs made with Qt or GTK, only `kcalc`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
@@ -483,7 +489,7 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 1. 32-bit programs. `docs/specs/08-32-bit.md`
 2. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
-3. Sound. `docs/specs/10-sound.md`
+3. Sound for Windows, DOS and Linux programs: stages 3 to 5 of `docs/specs/10-sound.md`
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.

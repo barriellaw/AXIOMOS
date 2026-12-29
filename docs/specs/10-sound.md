@@ -223,7 +223,7 @@ Tried on 2026-12-29 with a prototype: `aplay`, `speaker-test` and `ffplay` (as `
 | `0x40045010`, `0x80045010` | trigger | without bit 1: what waits is dropped, which is how ALSA stops; 2. A voice plays as soon as something is written |
 
 - A program that asks for few small blocks is heard sooner, and breaks off sooner beside busy ones: that is its choice.
-- Less than a piece in a voice waits for the rest while the card has two pieces or more. Without that, every sound with small blocks had a hole after 23 ms.
+- Less than a piece in a voice waits for the rest while the card has two pieces or more. Without that, every sound with small blocks had a hole after 23 ms. Only when its last piece was whole, or one that writes a little at a time would cost all others two thirds of what they have ahead.
 
 ## Stages
 

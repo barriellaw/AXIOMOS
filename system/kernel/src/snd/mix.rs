@@ -22,10 +22,12 @@ pub struct Voice {
     shape: Option<(usize, usize)>,
     /// The program's bytes since the start, and how many of them it was last told about.
     came: u64, told: u64,
+    /// Whether the last piece it gave was a whole one.
+    whole: bool,
 }
 impl Voice {
     /// As such a device has always started: 8000 Hz, one channel, 8 bits.
-    pub fn new() -> Voice { Voice { rate: 8000, channels: 1, wide: false, part: [0; 4], parts: 0, last: [0; 2], at: RATE as u64, ring: vec![[0; 2]; MOST], first: 0, len: 0, shape: None, came: 0, told: 0 } }
+    pub fn new() -> Voice { Voice { rate: 8000, channels: 1, wide: false, part: [0; 4], parts: 0, last: [0; 2], at: RATE as u64, ring: vec![[0; 2]; MOST], first: 0, len: 0, shape: None, came: 0, told: 0, whole: true } }
     /// These give back what it is from now on. What was written before stays as it was meant.
     pub fn set_rate(&mut self, r: u32) -> u32 { let r = r.clamp(4000, 192_000); if r != self.rate { (self.rate, self.parts) = (r, 0); } r }
     pub fn set_channels(&mut self, n: u8) -> u8 { let n = n.clamp(1, 2); if n != self.channels { (self.channels, self.parts) = (n, 0); } n }
@@ -94,9 +96,12 @@ impl Voice {
         self.at = self.at.saturating_sub(RATE as u64);
         self.last = new;
     }
+    /// Whether it is worth waiting for the rest of its next piece. That costs all others a part of what they have ahead, so not for one that never has a whole piece.
+    pub fn short(&self) -> bool { self.whole && (1..PIECE).contains(&self.len) }
     /// Adds what comes next to `sum`, and takes it out of here.
     pub fn add(&mut self, sum: &mut [[i32; 2]; PIECE]) {
         let n = self.len.min(PIECE);
+        self.whole = n == PIECE;
         for (i, s) in sum[..n].iter_mut().enumerate() { let f = self.ring[(self.first + i) % MOST]; s[0] += f[0] as i32; s[1] += f[1] as i32; }
         (self.first, self.len) = ((self.first + n) % MOST, self.len - n);
     }

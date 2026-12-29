@@ -93,8 +93,8 @@ impl Card {
 }
 impl Sound {
     fn waiting(&self) -> bool { self.voices.iter().any(|v| v.waiting() > 0) }
-    /// Whether nobody has only a part of a piece.
-    fn whole(&self) -> bool { self.voices.iter().all(|v| { let n = v.waiting(); n == 0 || n >= PIECE }) }
+    /// Whether there is nobody whose next piece should wait for its rest. To a closed one nothing comes any more.
+    fn whole(&self) -> bool { self.voices.iter().all(|v| v.closed.get() || !v.v.borrow().short()) }
     /// The next 10 ms of everyone, in `sum`.
     fn mix(&mut self) {
         self.sum = [[0; 2]; PIECE];

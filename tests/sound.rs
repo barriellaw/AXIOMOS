@@ -100,6 +100,21 @@ fn no_more_waits_than_was_asked_for() {
         assert!((PIECE * 2 * 4..=MOST * 4 + 8).contains(&v.room()) && v.block() >= 16 && v.blocks() >= 1 && v.block() * v.blocks() <= v.whole().max(v.block() * 2), "{n:x}: {} in {} of {}", v.room(), v.blocks(), v.block());
     }
 }
+/// The rest of a piece is waited for, but one that writes a little at a time may not cost the others what they have ahead.
+#[test]
+fn a_trickle_is_not_waited_for() {
+    let (mut v, mut sum) = (voice(48000, 1, false), [[0; 2]; PIECE]);
+    assert!(!v.short());
+    v.write(&[9; PIECE + 100]);
+    assert!(!v.short());
+    v.add(&mut sum);
+    assert!(v.short(), "a hundred are left of a sound that goes on");
+    v.add(&mut sum);
+    for _ in 0..50 { v.write(&[9; 5]); assert!(!v.short(), "it never has a whole piece"); v.add(&mut sum); }
+    v.write(&[9; PIECE * 2 + 50]);
+    v.add(&mut sum); v.add(&mut sum);
+    assert!(v.short(), "now it has whole ones again");
+}
 /// ALSA learns from these three numbers what it may write, and stops when they are wrong.
 #[test]
 fn it_says_how_far_the_card_has_got() {

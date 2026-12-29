@@ -139,7 +139,7 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
   When it goes off in the middle, the rest is dropped: the shell would run it.
 - When it is off, one line end at the very end is dropped, and a text that still has line ends is asked about: `This text has <n> lines. The program may run each as a
   command.`, its first line through `brief`, buttons `Paste` and `Cancel`, `Cancel` marked for Enter.
-- AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends become spaces.
+- AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends and tabs become spaces.
 - A paste waits in the window (`Body::Term`), one at a time, not in the `Tty`: each `tick` gives at most 4 KB, and only while fewer than 4 KB wait unread. Control+C, Control+Z
   and closing the window drop the rest; other keys wait behind it. A second paste meanwhile does nothing. `mem::tight` is asked first: `There isn't enough free memory to paste this.`
 - `LINE_MAX` holds for windows too. When an unfinished line is full the rest of the paste is dropped, and a message says so.

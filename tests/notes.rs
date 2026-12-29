@@ -111,3 +111,115 @@ fn wide_letters_take_two_columns() {
     t.put(0, 3); t.go(1); assert_eq!(t.x, 3);
     assert_eq!(column(&t.lines[2].text, 2), 1);
 }
+
+fn text(t: &Text) -> String { String::from_utf8(t.bytes()).unwrap() }
+
+/// Against the plain way of doing it: a list of characters. What was taken away comes back with the very line ends it had.
+#[test]
+fn a_selection_is_replaced_and_comes_back() {
+    let mut d = Dice(11);
+    for _ in 0..30_000 {
+        let was = d.text();
+        let mut t = Text::open(was.as_bytes());
+        let mut place = |t: &Text| { let y = d.below(t.lines.len()); (y, d.below(t.lines[y].text.chars().count() + 1)) };
+        let (a, b) = (place(&t), place(&t));
+        (t.mark, (t.y, t.x)) = (Some(a), b);
+        // Where that is in the text as one piece.
+        let bytes = |t: &Text, (y, x): (usize, usize)| t.lines[..y].iter().map(|l| l.text.len() + match l.end { End::CrLf => 2, _ => 1 }).sum::<usize>() + t.lines[y].text.char_indices().nth(x).map_or(t.lines[y].text.len(), |c| c.0);
+        let (i, j) = (bytes(&t, a.min(b)), bytes(&t, a.max(b)));
+        assert_eq!(t.span(), (a != b).then_some((a.min(b), a.max(b))));
+        assert_eq!(t.selected(), was[i..j].replace("\r\n", "\n"), "{was:?} {a:?} {b:?}");
+        assert_eq!(t.chosen(), t.selected().len());
+        let new = d.text();
+        let end = if t.end == End::CrLf { "\r\n" } else { "\n" };
+        t.replace(&new, true);
+        let lines = new.replace("\r\n", "\n").replace('\r', "\n").replace('\n', end);
+        assert_eq!(text(&t), format!("{}{lines}{}", &was[..i], &was[j..]), "{was:?} {a:?} {b:?} {new:?}");
+        assert_eq!((bytes(&t, (t.y, t.x)), t.mark, t.span()), (i + lines.len(), None, None));
+        // What is typed right behind it goes with it.
+        for e in [Edit::Type('x'), Edit::Enter, Edit::Type('y'), Edit::Back].into_iter().take(d.below(5)) { t.edit(e); }
+        t.back();
+        assert_eq!(text(&t), was);
+        t.back();
+        assert_eq!(text(&t), was);
+    }
+}
+#[test]
+fn one_step_back_and_no_wrong_one() {
+    let open = |s: &str| { let mut t = Text::open(s.as_bytes()); t.all(); t };
+    let mut t = open("one\ntwo");
+    t.edit(Edit::Type('h'));
+    t.edit(Edit::Type('i'));
+    assert_eq!(text(&t), "hi");
+    t.back();
+    assert_eq!((text(&t), t.selected()), ("one\ntwo".into(), "one\ntwo".into()));
+    // After a change somewhere else the places aren't right any more.
+    let mut t = open("one\ntwo");
+    t.replace("a\nb", true);
+    t.go(0);
+    t.edit(Edit::Type('x'));
+    t.back();
+    assert_eq!(text(&t), "ax\nb".replace("ax", if t.x > 1 { "ax" } else { "xa" }));
+    // More erased than was typed: that part can't come back.
+    let mut t = open("one two");
+    (t.mark, t.x) = (Some((0, 4)), 7);
+    t.edit(Edit::Back);
+    assert_eq!(text(&t), "one ");
+    t.edit(Edit::Back);
+    t.back();
+    assert_eq!(text(&t), "one");
+    // Without memory it goes all the same, but not back.
+    let mut t = open("one\ntwo");
+    t.replace("", false);
+    t.back();
+    assert_eq!(text(&t), "");
+}
+#[test]
+fn words_and_shift() {
+    let mut t = Text::open("let größe_2 = 世界;  x".as_bytes());
+    for (x, want) in [(0, "let"), (3, " "), (5, "größe_2"), (12, "="), (15, "世界"), (16, ";"), (18, "  "), (99, "x")] { (t.y, t.x) = (0, x.min(20)); t.word(); assert_eq!(t.selected(), want, "{x}"); }
+    let mut t = Text::open(b"");
+    t.word();
+    assert_eq!(t.span(), None);
+    let mut t = Text::open(b"abc");
+    t.begin(true); t.right(); t.begin(true); t.right();
+    assert_eq!(t.selected(), "ab");
+    t.begin(false);
+    assert_eq!(t.span(), None);
+    // A click only marks a place. What is typed then selects nothing.
+    t.begin(true); t.edit(Edit::Type('x'));
+    assert_eq!(t.span(), None);
+}
+/// Counts what this thread has, and the most it ever had. A bigger piece is asked for before the old one is given back, as in the kernel.
+struct Count;
+thread_local! { static HAS: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) }; }
+unsafe impl std::alloc::GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { let (n, most) = HAS.get(); let n = n + l.size() as isize; HAS.set((n, most.max(n))); unsafe { std::alloc::System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { let (n, most) = HAS.get(); HAS.set((n - l.size() as isize, most)); unsafe { std::alloc::System.dealloc(p, l) } }
+}
+#[global_allocator]
+static COUNT: Count = Count;
+/// What this takes at its worst moment, over what there was before.
+fn takes(f: impl FnOnce()) -> u64 { let n = HAS.get().0; HAS.set((n, n)); f(); (HAS.get().1 - n) as u64 }
+
+/// The kernel asks for this much before, and stops when more is wanted. So it may never be too little.
+#[test]
+fn a_change_never_takes_more_than_it_says() {
+    let heap = |n: usize| n as u64;
+    let mut d = Dice(23);
+    for i in 0..30_000 {
+        let mut t = Text::open(d.text().as_bytes());
+        for _ in 0..d.below(6) {
+            let mut place = |t: &Text| { let y = d.below(t.lines.len()); (y, d.below(t.lines[y].text.chars().count() + 1)) };
+            let (a, b) = (place(&t), place(&t));
+            (t.mark, (t.y, t.x)) = (Some(a).filter(|_| i % 3 > 0), b);
+            let s = d.text();
+            match d.below(4) {
+                0 => { let says = t.cost_of(&s, heap); let took = takes(|| t.replace(&s, true)); assert!(took <= says, "replace: {took}, not {says}: {s:?}"); }
+                1 => { let says = t.least(heap); let took = takes(|| t.replace("", false)); assert!(took <= says, "least: {took}, not {says}"); }
+                2 => { let says = t.cost_back(heap); let took = takes(|| t.back()); assert!(took <= says, "back: {took}, not {says}"); }
+                _ => { let e = [Edit::Type('世'), Edit::Enter, Edit::Back, Edit::Delete][d.below(4)]; let says = t.growth(e, heap); let took = takes(|| t.edit(e)); assert!(took <= says, "{e:?}: {took}, not {says}: {a:?} {b:?} {:?} {}", t.lines, t.lines.capacity()); }
+            }
+        }
+    }
+}

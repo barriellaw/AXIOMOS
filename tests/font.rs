@@ -292,3 +292,94 @@ fn cells_are_counted_as_programs_count_them() {
     let show: Vec<String> = other.iter().take(60).map(|o| format!("{:x}:{}/{}", o.0, o.1, o.2)).collect();
     assert!(other.is_empty(), "{} differ: {show:?}", other.len());
 }
+
+/// Everything from the first line there is to the end of the screen.
+fn whole(t: &term::Term) -> String { t.text((0, 0), (u64::MAX, usize::MAX)) }
+
+#[test]
+fn a_line_that_went_on_is_copied_as_one() {
+    let is = |s: &str, want: &str| assert_eq!(whole(&after(s.as_bytes())).trim_end_matches('\n'), want, "{s:?}");
+    is("rm -r /a b", "rm -r /a b");
+    is("ab   cd", "ab   cd");
+    is("abcde\r\nf", "abcde\nf");
+    is("ab  \r\ncd", "ab\ncd");
+    // The cell that a wide letter left empty is no space, but one that was typed there is.
+    is("abcd世x", "abcd世x");
+    is("abcd 世x", "abcd 世x");
+    is("世界世界", "世界世界");
+    // The end of the first row was cleared, or written again, so the second begins a line.
+    is("abcdefg\x1b[1;4H\x1b[K\x1b[3;1H", "abc\nfg");
+    // It moved up out of sight, and is still one.
+    is("abcdefg\r\n1\r\n2\r\n3\r\n4", "abcdefg\n1\n2\n3\n4");
+}
+#[test]
+fn what_is_selected_stays_on_its_text() {
+    let mut t = after(b"one\r\ntwo\r\nsix");
+    let at = |t: &term::Term, x: i32, y: i32| t.place(6 + x * 9, 4 + y * 18 + 9, 0);
+    t.sel = Some((at(&t, 0, 1), at(&t, 3, 1)));
+    assert_eq!(t.selected().as_deref(), Some("two"));
+    // From the right to the left is the same, and nothing is nothing.
+    t.sel = Some((at(&t, 3, 1), at(&t, 0, 1)));
+    assert_eq!(t.selected().as_deref(), Some("two"));
+    for i in 0..1000 { t.write(format!("\r\n{i}").as_bytes()); assert_eq!(t.selected().as_deref(), Some("two"), "{i}"); }
+    // Then it goes, a part at a time, and nobody looks where it was.
+    for i in 0..100 { t.write(format!("\r\n{i}").as_bytes()); assert!(matches!(t.selected().as_deref(), None | Some("two"))); }
+    assert_eq!(t.selected(), None);
+    t.sel = Some((at(&t, 1, 1), at(&t, 1, 1)));
+    assert_eq!(t.selected(), None);
+    // Whatever changes the text ends it. What changes beside it doesn't.
+    for (s, stays) in [("\x1b[1;1Hx", true), ("\x1b[2;1Hx", false), ("\x1b[2;5H\x1b[K", false), ("\x1b[3;1H\x1b[2K", true), ("\x1b[2J", false), ("\x1b[3J", false), ("\x1b[?1049h", false), ("\x1b[1;1H\x1b[L", false), ("\x1b[2;1H\x1b[P", false),
+        ("\x1b[2;1H\x1b[@", false), ("\x1b[1;1H\x1bM", false), ("\x1b[1;2r\x1b[2;1H\n", true), ("\x1b[1;2r\x1b[1;1H\x1b[T", false), ("\x1bc", false), ("\x1b[1mhello", true)] {
+        let mut t = after(b"one\r\ntwo\r\nsix\r");
+        t.sel = Some((at(&t, 0, 1), at(&t, 3, 1)));
+        t.write(s.as_bytes());
+        assert_eq!(t.selected().as_deref(), stays.then_some("two"), "{s:?}");
+    }
+    // Rows under the part that scrolls stay where they are, and what is selected there would be another line.
+    let mut t = after(b"one\r\ntwo\r\nsix");
+    t.sel = Some((at(&t, 0, 2), at(&t, 3, 2)));
+    t.write(b"\x1b[1;2r\x1b[2;1H\n");
+    assert_eq!(t.selected(), None);
+    let mut t = after(b"one\r\ntwo");
+    t.sel = Some((at(&t, 0, 1), at(&t, 3, 1)));
+    t.resize(9, 9);
+    assert_eq!(t.selected(), None);
+}
+#[test]
+fn a_wide_letter_is_selected_whole() {
+    let mut t = after("a世b".as_bytes());
+    for (from, to, want) in [(0, 2, "a世"), (2, 4, "世b"), (1, 2, "世"), (2, 3, "世"), (3, 4, "b")] { t.sel = Some(((0, from), (0, to))); assert_eq!(t.selected().as_deref(), Some(want), "{from} to {to}"); }
+    let mut t = term::Term::new(40, 2);
+    t.write("see ~/a-b_c.txt, (世界) ok".as_bytes());
+    for (x, want) in [(0, "see"), (6, "~/a-b_c.txt"), (15, ","), (17, "("), (19, "世界"), (3, " "), (39, " ")] {
+        let (a, b) = t.word((0, x)).unwrap();
+        assert_eq!(t.text(a, b).trim_end(), want.trim_end(), "{x}");
+    }
+}
+/// Whatever a program prints, and wherever somebody points.
+#[test]
+fn selecting_never_goes_wrong() {
+    let mut x = 0x2545F4914F6CDD1D;
+    let bits = ["a", " ", "世", "\r\n", "\n", "\x1b[P", "\x1b[2@", "\x1b[K", "\x1b[J", "\x1b[3J", "\x1b[A", "\x1b[2;3H", "\x1b[L", "\x1b[M", "\x1b[S", "\x1b[T", "\x1bM", "\x1b[1;2r", "\x1b[r", "\x1b[?1049h", "\x1b[?1049l", "\x1bc", "abcdefghijkl"];
+    let mut c = gfx::Canvas::new(80, 80);
+    let _one = arch::ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..2000 {
+        let mut t = term::Term::new(1 + chance(&mut x) % 9, 1 + chance(&mut x) % 4);
+        for _ in 0..60 {
+            if chance(&mut x) % 15 == 0 { t.resize(1 + chance(&mut x) % 9, 1 + chance(&mut x) % 4); }
+            t.write(bits[chance(&mut x) % bits.len()].as_bytes());
+            let mut p = || t.place(chance(&mut x) as i32 % 200 - 60, chance(&mut x) as i32 % 200 - 60, chance(&mut x) % 9);
+            let (a, b) = (p(), p());
+            assert_eq!(t.text(a, b), t.text(b, a));
+            assert!(!t.text(a, b).contains('\0'));
+            if let Some((a, b)) = t.word(a) { assert!(a.0 == b.0 && a.1 < b.1); }
+            if chance(&mut x) % 3 == 0 { t.sel = Some((a, b)); }
+            let _ = t.selected();
+        }
+        t.draw(&mut c, 2, true);
+    }
+}
+#[test]
+fn a_paste_is_only_text() {
+    for (from, to) in [("a\r\nb\nc", "a\rb\rc"), ("\tx\u{1b}[201~\u{3}\u{7f}\u{9b}é世", "\tx[201~é世"), ("\0", ""), ("\n", "\r")] { assert_eq!(term::pasted(from), to); }
+}

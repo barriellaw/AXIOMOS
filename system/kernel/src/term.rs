@@ -3,14 +3,20 @@ use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use crate::{draw::cells, gfx::{Canvas, MONO, mix}};
 
 #[derive(Clone, Copy, PartialEq)]
-/// `half`: the letter in the cell before takes this one too.
-pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub ul: bool, pub half: bool }
+/// `half`: the letter in the cell before takes this one too. `on`: the row was full here and its text goes on in the next one;
+/// 2: this cell stayed empty, because a wide letter didn't fit.
+pub struct Cell { pub c: char, pub fg: u32, pub bg: u32, pub ul: bool, pub half: bool, pub on: u8 }
 pub const FG: u32 = 0xD9E0F2;
 pub const BG: u32 = 0x0D1220;
-const BLANK: Cell = Cell { c: ' ', fg: FG, bg: BG, ul: false, half: false };
+const BLANK: Cell = Cell { c: ' ', fg: FG, bg: BG, ul: false, half: false, on: 0 };
+const CHOSEN: u32 = 0x35508F;
 const PALETTE: [u32; 16] = [0x1B2236, 0xF2667A, 0x6FD69A, 0xF2C46D, 0x6C9CFF, 0xC58CF5, 0x55CFE0, 0xC9D1E6, 0x5A6684, 0xFF8A9A, 0x93EDB6, 0xFFDC94, 0x9BBcFF, 0xDDB4FF, 0x8BE7F3, 0xFFFFFF];
 enum St { Text, Esc, Csi, Osc, OscEsc, Skip }
+/// A line, counted from the first one this terminal ever had, and a cell in it. What is there stays there while lines come and go.
+pub type Place = (u64, usize);
+/// `gone`: lines that are kept no more. `sel`: what is selected, from where to where. `paste`: the program wants to be told what is pasted.
 pub struct Term {
+    pub gone: u64, pub sel: Option<(Place, Place)>, pub paste: bool,
     pub cols: usize, pub rows: usize, pub cells: Vec<Cell>, pub x: usize, pub y: usize, pub cursor: bool, pub app_keys: bool,
     pub back: VecDeque<Vec<Cell>>, pub title: Option<String>,
     pen: Cell, inverse: bool, bold: bool, st: St, args: Vec<u32>, private: bool, more: u8, code: u32, osc: Vec<u8>,
@@ -21,7 +27,7 @@ fn color(n: u32) -> u32 {
 }
 impl Term {
     pub fn new(cols: usize, rows: usize) -> Term {
-        Term { cols, rows, cells: vec![BLANK; cols * rows], x: 0, y: 0, cursor: true, app_keys: false, back: VecDeque::new(), title: None, pen: BLANK, inverse: false, bold: false,
+        Term { gone: 0, sel: None, paste: false, cols, rows, cells: vec![BLANK; cols * rows], x: 0, y: 0, cursor: true, app_keys: false, back: VecDeque::new(), title: None, pen: BLANK, inverse: false, bold: false,
             st: St::Text, args: Vec::new(), private: false, more: 0, code: 0, osc: Vec::new(), top: 0, bot: rows - 1, saved: (0, 0), alt: None, wrap: false }
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -31,26 +37,52 @@ impl Term {
         if cols < self.cols { for y in 0..self.rows { self.part(y * self.cols + cols); } }
         let mut n = vec![BLANK; cols * rows];
         for y in 0..rows.min(self.rows - skip) { for x in 0..cols.min(self.cols) { n[y * cols + x] = self.cells[(y + skip) * self.cols + x]; } }
-        for y in 0..skip { self.back.push_back(self.cells[y * self.cols..(y + 1) * self.cols].to_vec()); }
+        for y in 0..skip { self.keep(y); }
+        self.sel = None;
         (self.cells, self.cols, self.rows, self.top, self.bot) = (n, cols, rows, 0, rows - 1);
         self.y = (self.y - skip).min(rows - 1);
         self.x = self.x.min(cols - 1);
         self.wrap = false;
     }
+    /// Puts a row of the screen behind the lines from before.
+    fn keep(&mut self, y: usize) {
+        self.back.push_back(self.cells[y * self.cols..(y + 1) * self.cols].to_vec());
+        if self.back.len() > 1000 { self.back.pop_front(); self.gone += 1; }
+    }
+    /// These cells change: what is selected in one of their rows isn't what the person saw any more.
+    fn touch(&mut self, a: usize, b: usize) {
+        let first = self.gone + self.back.len() as u64;
+        if let Some((p, q)) = self.sel && a < b && p.0.min(q.0) <= first + ((b - 1) / self.cols) as u64 && p.0.max(q.0) >= first + (a / self.cols) as u64 { self.sel = None; }
+    }
+    /// This row begins something new: the one before doesn't go on in it.
+    fn cut(&mut self, y: usize) {
+        let row = if y > 0 { &mut self.cells[(y - 1) * self.cols..y * self.cols] } else if self.alt.is_none() && let Some(r) = self.back.back_mut() { r } else { return };
+        for k in row { k.on = 0; }
+    }
     fn blank(&self) -> Cell { Cell { bg: self.pen.bg, ..BLANK } }
     /// Before one side of this place changes: a wide letter across it goes, so that no half is left.
     fn part(&mut self, at: usize) { if self.cells.get(at).is_some_and(|k| k.half) { for k in &mut self.cells[at - 1..=at] { (k.c, k.half) = (' ', false); } } }
-    fn clear(&mut self, a: usize, b: usize) { let k = self.blank(); let b = b.min(self.cells.len()); if a < b { self.part(a); self.part(b); self.cells[a..b].fill(k); } }
+    fn clear(&mut self, a: usize, b: usize) { let k = self.blank(); let b = b.min(self.cells.len()); if a < b {
+        self.touch(a, b);
+        let y = a.div_ceil(self.cols);
+        if y * self.cols < b { self.cut(y); }
+        self.part(a); self.part(b); self.cells[a..b].fill(k);
+    } }
     fn scroll(&mut self, top: usize, up: bool, n: usize) {
         let (c, bot) = (self.cols, self.bot);
         let n = n.min(bot + 1 - top);
+        let kept = up && top == 0 && self.alt.is_none();
+        if kept { self.touch((bot + 1) * c, self.rows * c); } else { self.touch(top * c, (bot + 1) * c); }
+        if up && top > 0 { self.cut(top); }
+        if !up && bot + 1 < self.rows { self.cut(bot + 1); }
         for _ in 0..n {
             if up {
-                if top == 0 && self.alt.is_none() { self.back.push_back(self.cells[..c].to_vec()); if self.back.len() > 1000 { self.back.pop_front(); } }
+                if kept { self.keep(0); }
                 self.cells.copy_within((top + 1) * c..(bot + 1) * c, top * c);
                 self.clear(bot * c, (bot + 1) * c);
             } else { self.cells.copy_within(top * c..bot * c, (top + 1) * c); self.clear(top * c, (top + 1) * c); }
         }
+        if !up && bot + 1 < self.rows { self.cut(bot + 1); }
     }
     fn newline(&mut self) { if self.y == self.bot { self.scroll(self.top, true, 1); } else if self.y + 1 < self.rows { self.y += 1; } }
     fn put(&mut self, c: char) {
@@ -58,12 +90,21 @@ impl Term {
         // A mark for the letter before: AXIOM doesn't join them yet.
         if n == 0 { return; }
         let (c, n) = if n > self.cols { ('\u{fffd}', 1) } else { (c, n) };
-        if !self.wrap && self.x + n > self.cols { let at = self.y * self.cols + self.x; self.clear(at, at + 1); self.wrap = true; }
-        if self.wrap { self.x = 0; self.newline(); self.wrap = false; }
+        let mut on = 1;
+        if !self.wrap && self.x + n > self.cols { let at = self.y * self.cols + self.x; self.clear(at, at + 1); self.wrap = true; on = 2; }
+        if self.wrap {
+            let was = self.y;
+            self.x = 0; self.newline(); self.wrap = false;
+            // The full row is one higher now, or the last of those from before. In the bottom row under a part that scrolls it is written over.
+            let full = if self.y > was { was + 1 } else if was == self.bot { was } else { usize::MAX };
+            let last = if full == 0 { if self.alt.is_none() { self.back.back_mut().and_then(|r| r.last_mut()) } else { None } } else { full.checked_mul(self.cols).and_then(|i| self.cells.get_mut(i - 1)) };
+            if let Some(k) = last { k.on = on; }
+        } else if self.x == 0 { self.cut(self.y); }
         let mut k = Cell { c, ..self.pen };
         if self.bold && let Some(i) = PALETTE[..8].iter().position(|p| *p == k.fg) { k.fg = PALETTE[i + 8]; }
         if self.inverse { core::mem::swap(&mut k.fg, &mut k.bg); }
         let at = self.y * self.cols + self.x;
+        self.touch(at, at + n);
         self.part(at);
         self.part(at + n);
         self.cells[at] = k;
@@ -105,7 +146,7 @@ impl Term {
                     b'M' => if self.y == self.top { self.scroll(self.top, false, 1) } else { self.y = self.y.saturating_sub(1) },
                     b'D' => self.newline(),
                     b'E' => { self.x = 0; self.newline() }
-                    b'c' => { let b = core::mem::take(&mut self.back); *self = Term::new(self.cols, self.rows); self.back = b; }
+                    b'c' => { let (b, gone) = (core::mem::take(&mut self.back), self.gone); *self = Term::new(self.cols, self.rows); (self.back, self.gone) = (b, gone); }
                     _ => {}
                 }
             }
@@ -142,21 +183,21 @@ impl Term {
             b'G' | b'`' => self.x = (n - 1).min(c - 1),
             b'd' => self.y = (n - 1).min(self.rows - 1),
             b'H' | b'f' => { self.y = (n - 1).min(self.rows - 1); self.x = (arg(1).max(1) - 1).min(c - 1) }
-            b'J' => match arg(0) { 0 => self.clear(row + self.x, c * self.rows), 1 => self.clear(0, row + self.x + 1), _ => { self.clear(0, c * self.rows); if arg(0) == 3 { self.back.clear(); } } },
+            b'J' => match arg(0) { 0 => self.clear(row + self.x, c * self.rows), 1 => self.clear(0, row + self.x + 1), _ => { self.clear(0, c * self.rows); if arg(0) == 3 { self.gone += self.back.len() as u64; self.back.clear(); self.sel = None; } } },
             b'K' => match arg(0) { 0 => self.clear(row + self.x, row + c), 1 => self.clear(row, row + self.x + 1), _ => self.clear(row, row + c) },
             b'L' | b'M' => if self.y >= self.top && self.y <= self.bot { self.scroll(self.y.max(if b == b'M' && self.y == 0 { 0 } else { self.y }), b == b'M', n) },
             b'S' => self.scroll(self.top, true, n),
             b'T' => self.scroll(self.top, false, n),
-            b'P' => { let n = n.min(c - self.x); self.part(row + self.x); self.part(row + self.x + n); self.cells.copy_within(row + self.x + n..row + c, row + self.x); let k = self.blank(); self.cells[row + c - n..row + c].fill(k) }
-            b'@' => { let n = n.min(c - self.x); self.part(row + self.x); self.part(row + c - n); self.cells.copy_within(row + self.x..row + c - n, row + self.x + n); let k = self.blank(); self.cells[row + self.x..row + self.x + n].fill(k) }
+            b'P' => { let n = n.min(c - self.x); self.touch(row, row + c); if self.x == 0 { self.cut(self.y); } self.part(row + self.x); self.part(row + self.x + n); self.cells.copy_within(row + self.x + n..row + c, row + self.x); let k = self.blank(); self.cells[row + c - n..row + c].fill(k) }
+            b'@' => { let n = n.min(c - self.x); self.touch(row, row + c); if self.x == 0 { self.cut(self.y); } self.part(row + self.x); self.part(row + c - n); self.cells.copy_within(row + self.x..row + c - n, row + self.x + n); let k = self.blank(); self.cells[row + self.x..row + self.x + n].fill(k) }
             b'X' => self.clear(row + self.x, row + (self.x + n).min(c)),
             b'r' if !self.private => { let (t, b) = (n - 1, if arg(1) == 0 { self.rows } else { arg(1).min(self.rows) }); if t + 1 < b { (self.top, self.bot, self.x, self.y) = (t, b - 1, 0, 0); } }
             b's' => self.saved = (self.x, self.y),
             b'u' => (self.x, self.y) = (self.saved.0.min(c - 1), self.saved.1.min(self.rows - 1)),
             b'h' | b'l' if self.private => for m in a { let on = b == b'h'; match m {
-                1 => self.app_keys = on, 25 => self.cursor = on,
-                47 | 1047 | 1049 => if on && self.alt.is_none() { self.alt = Some((self.cells.clone(), c, self.x, self.y)); self.clear(0, c * self.rows); }
-                    else if !on && let Some((v, w, x, y)) = self.alt.take() { if v.len() == self.cells.len() && w == c { self.cells = v; (self.x, self.y) = (x, y); } },
+                1 => self.app_keys = on, 25 => self.cursor = on, 2004 => self.paste = on,
+                47 | 1047 | 1049 => { self.sel = None; if on && self.alt.is_none() { self.alt = Some((self.cells.clone(), c, self.x, self.y)); self.clear(0, c * self.rows); }
+                    else if !on && let Some((v, w, x, y)) = self.alt.take() { if v.len() == self.cells.len() && w == c { self.cells = v; (self.x, self.y) = (x, y); } } }
                 _ => {} } },
             b'm' => {
                 let mut i = 0;
@@ -182,6 +223,53 @@ impl Term {
             _ => {}
         }
     }
+    /// The row of a line, if there still is one.
+    fn row(&self, line: u64) -> Option<&[Cell]> {
+        let l = usize::try_from(line.checked_sub(self.gone)?).ok()?;
+        match l.checked_sub(self.back.len()) { None => self.back.get(l).map(|r| &r[..]), Some(y) => self.cells.chunks(self.cols).nth(y) }
+    }
+    /// Which place these dots of the window show, `scroll` lines back. Between two cells it is the nearer edge.
+    pub fn place(&self, x: i32, y: i32, scroll: usize) -> Place {
+        let y = ((y - 4).max(0) as usize / 18).min(self.rows - 1);
+        (self.gone + (self.back.len() - scroll.min(self.back.len()) + y) as u64, ((x - 2).max(0) as usize / 9).min(self.cols))
+    }
+    /// The cells of a line between two places. Half a letter counts as the whole one.
+    fn between(&self, line: u64, a: Place, b: Place) -> core::ops::Range<usize> {
+        let (a, b) = (a.min(b), a.max(b));
+        let Some(row) = self.row(line).filter(|_| line >= a.0 && line <= b.0 && a != b) else { return 0..0 };
+        let half = |x: usize| row.get(x).is_some_and(|k| k.half);
+        let from = if line == a.0 { a.1.min(row.len()) } else { 0 };
+        let to = if line == b.0 { b.1.min(row.len()) } else { row.len() };
+        let from = if half(from) { from - 1 } else { from };
+        from..(if half(to) { to + 1 } else { to }).max(from)
+    }
+    /// The text between two places, in either order. Rows that a long line was broken into are one again.
+    pub fn text(&self, a: Place, b: Place) -> String {
+        let (a, b) = (a.min(b), a.max(b));
+        let screen = self.gone + self.back.len() as u64;
+        let (first, last) = (a.0.max(self.gone), b.0.min(screen + self.rows as u64 - 1));
+        let mut s = String::new();
+        for l in first..=last {
+            let Some(row) = self.row(l) else { break };
+            let end = row.iter().rposition(|k| k.c != ' ' || k.half || k.on != 0);
+            let on = end.map_or(0, |i| row[i].on);
+            let cells = self.between(l, a, b);
+            s.extend(row.iter().take(cells.end.min(end.map_or(0, |i| i + (on != 2) as usize))).skip(cells.start).filter(|k| !k.half).map(|k| k.c));
+            // The lines from before don't go on in the screen of a program that has one for itself.
+            if l < last && (on == 0 || l + 1 == screen && self.alt.is_some()) { s.push('\n'); }
+        }
+        s
+    }
+    pub fn selected(&self) -> Option<String> { let (a, b) = self.sel?; if a == b { return None; } Some(self.text(a, b)).filter(|s| !s.is_empty()) }
+    /// The word a place is in, or the spaces or signs there.
+    pub fn word(&self, (line, x): Place) -> Option<(Place, Place)> {
+        let row = self.row(line)?;
+        let kind = |i: usize| { let c = row[if row[i].half && i > 0 { i - 1 } else { i }].c; if c.is_alphanumeric() || "-#%&+./=?@\\_~".contains(c) { 0 } else if c == ' ' { 1 } else { 2 } };
+        let x = x.min(row.len().checked_sub(1)?);
+        let from = (0..x).rev().take_while(|i| kind(*i) == kind(x)).last().unwrap_or(x);
+        let to = (x..row.len()).take_while(|i| kind(*i) == kind(x)).last().unwrap_or(x) + 1;
+        Some(((line, from), (line, to)))
+    }
     /// Draws the screen, `scroll` lines back in history.
     pub fn draw(&self, g: &mut Canvas, scroll: usize, focus: bool) {
         g.fill(0, 0, g.w, g.h, BG);
@@ -193,7 +281,8 @@ impl Term {
             // The cursor covers both halves of a wide letter.
             let wide = |x: usize| x + 1 < self.cols && row.get(x + 1).is_some_and(|k| k.half);
             let here = |x: usize| scroll == 0 && self.cursor && y == self.y && (x == self.x || x == self.x + 1 && wide(self.x));
-            let colours = |x: usize, k: &Cell| if here(x) && focus { (BG, 0x7FA6FF) } else { (k.fg, k.bg) };
+            let chosen = self.sel.map_or(0..0, |(a, b)| self.between(self.gone + l as u64, a, b));
+            let colours = |x: usize, k: &Cell| if here(x) && focus { (BG, 0x7FA6FF) } else if chosen.contains(&x) { (if k.fg == CHOSEN { FG } else { k.fg }, CHOSEN) } else { (k.fg, k.bg) };
             for (x, k) in row.iter().enumerate().take(self.cols) {
                 let ((px, py), bg) = (at(x), colours(x, k).1);
                 if bg != BG { g.fill(px, py, 9, 18, bg); }
@@ -207,4 +296,14 @@ impl Term {
             }
         }
     }
+}
+/// A text as keys would give it: Enter at the end of a line, and nothing else that a terminal or a program takes for a command.
+pub fn pasted(s: &str) -> String {
+    let mut v = String::with_capacity(s.len());
+    let mut was = ' ';
+    for c in s.chars() {
+        match c { '\n' if was == '\r' => {} '\n' | '\r' => v.push('\r'), '\t' => v.push(c), _ if c.is_control() => {} _ => v.push(c) }
+        was = c;
+    }
+    v
 }

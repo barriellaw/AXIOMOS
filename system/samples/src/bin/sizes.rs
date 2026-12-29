@@ -291,13 +291,19 @@ fn asks() {
 /// A dialog that a program ends itself: at once, or when Enter is pressed.
 extern "system" fn ends(h: usize, m: u32, w: usize, l: isize) -> isize { unsafe { if m == 0x110 && l != 0 { EndDialog(h, l); } if m == 0x111 { EndDialog(h, 40 + w as isize); } } (m == 0x111) as isize }
 fn dialogs() {
-    // Style, size and place, then no menu, no class, no title.
-    #[repr(align(4))] struct Plan([u16; 12]);
-    let p = Plan([0, 0x90C0, 0, 0, 0, 0, 0, 100, 50, 0, 0, 0]);
+    // Style, size and place, then no menu and no class, and the title.
+    #[repr(align(4))] struct Plan([u16; 16]);
+    let p = Plan([0, 0x90C0, 0, 0, 0, 0, 0, 100, 50, 0, 0, b'W' as u16, b'a' as u16, b'i' as u16, b't' as u16, 0]);
     let e = unsafe { typing() };
     unsafe { say!("dialogs: {} {} and back {}", DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 7), DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 0), GetFocus() == e); }
     // One that doesn't hold the program up leaves the keys where they are, also when it goes.
     unsafe { let h = CreateDialogIndirectParamW(0, p.0.as_ptr(), 0, ends, 0); let there = GetFocus() == e; DestroyWindow(h); say!("beside: {} {there} {}", h != 0, GetFocus() == e); }
+    // Two groups of choices side by side: the first of each says that it begins one.
+    unsafe {
+        let c = [0x2_0000, 0, 0x2_0000, 0].map(|g| CreateWindowExW(0, wide("BUTTON").0.as_ptr(), wide("").0.as_ptr(), 0x5000_0009 | g, 0, 0, 9, 9, GetParent(e), 9, 0, 0));
+        for i in [0, 1, 3, 2] { SendMessageW(c[i], 0xF5, 0, 0); }
+        say!("choices: {:?}", c.map(|c| SendMessageW(c, 0xF0, 0, 0)));
+    }
     // The font of a control: none is the default one.
     unsafe { let f = font(40, 0, 400, 0, 0, ""); SendMessageW(e, 0x30, f, 0); let one = SendMessageW(e, 0x31, 0, 0) as usize == f; SendMessageW(e, 0x30, 0, 0); say!("fonts: {one} {}", SendMessageW(e, 0x31, 0, 0)); }
 }

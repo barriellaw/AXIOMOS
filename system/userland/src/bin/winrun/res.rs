@@ -241,16 +241,8 @@ fn dialog_key(h: H, m: &Msg) -> bool {
     let many_lines = s.wins.get(&m.hwnd).is_some_and(|w| w.kind == Kind::Edit && w.style & 4 != 0);
     let key = m.w;
     if m.message == 0x100 && let 0x25..=0x28 = key && s.wins.get(&s.focus).is_some_and(|w| w.kind == Kind::Button && matches!(w.style & 15, 4 | 9)) {
-        // Those next to each other in the order they were made. One with 0x2_0000 begins a new group.
-        let mut v: Vec<H> = s.wins.iter().filter(|(_, w)| w.parent == h).map(|(k, _)| *k).collect();
-        v.sort();
-        let choice = |k: &H| s.wins.get(k).is_some_and(|w| w.kind == Kind::Button && matches!(w.style & 15, 4 | 9));
-        let begins = |k: &H| s.wins.get(k).is_some_and(|w| w.style & 0x2_0000 != 0);
-        let Some(at) = v.iter().position(|k| *k == s.focus) else { return true };
-        let (mut a, mut b) = (at, at + 1);
-        while a > 0 && !begins(&v[a]) && choice(&v[a - 1]) { a -= 1; }
-        while b < v.len() && !begins(&v[b]) && choice(&v[b]) { b += 1; }
-        let v: Vec<H> = v[a..b].iter().copied().filter(|k| *k == s.focus || s.wins.get(k).is_some_and(|w| w.enabled && w.shown)).collect();
+        let v = choices(&s, s.focus);
+        let v: Vec<H> = v.into_iter().filter(|k| *k == s.focus || s.wins.get(k).is_some_and(|w| w.enabled && w.shown)).collect();
         let i = v.iter().position(|k| *k == s.focus).unwrap_or(0);
         let to = v[if key < 0x27 { i + v.len() - 1 } else { i + 1 } % v.len()];
         drop(s);

@@ -74,13 +74,26 @@ fn draw<T>(s: &mut State, dc: H, f: impl FnOnce(&mut Area, &Dc, &dyn Fn(H) -> To
     Some(f(&mut a, &d, &look))
 }
 fn new_dc(s: &mut State, win: H) -> H { let (cw, ch) = s.wins.get(&win).map_or((0, 0), |w| (w.w, w.h)); let id = s.id(); s.dcs.insert(id, Dc { win, bitmap: 0, ox: 0, oy: 0, pen: STOCK + 7, brush: STOCK, font: Font::plain(), chosen: STOCK + 17, text: 0, back: 0xFFFFFF, opaque: true, x: 0, y: 0, cw, ch, align: 0 }); id }
+/// The choices of which only one holds, with this one among them: those next to each other in the order they were made. One with 0x2_0000 begins a new group.
+fn choices(s: &State, h: H) -> Vec<H> {
+    let Some(parent) = s.wins.get(&h).map(|w| w.parent) else { return vec![] };
+    let mut v: Vec<H> = s.wins.iter().filter(|(_, w)| w.parent == parent).map(|(k, _)| *k).collect();
+    v.sort();
+    let is = |k: &H| s.wins.get(k).is_some_and(|w| w.kind == Kind::Button && matches!(w.style & 15, 4 | 9));
+    let begins = |k: &H| s.wins.get(k).is_some_and(|w| w.style & 0x2_0000 != 0);
+    let at = v.iter().position(|k| *k == h).unwrap_or(0);
+    let (mut a, mut b) = (at, at + 1);
+    while a > 0 && !begins(&v[a]) && is(&v[a - 1]) { a -= 1; }
+    while b < v.len() && !begins(&v[b]) && is(&v[b]) { b += 1; }
+    v[a..b].to_vec()
+}
 /// What a button changes by itself when it is pressed, with the mouse or a key: its tick, and those of the other choices beside it.
 fn press(s: &mut State, h: H) {
     let Some(b) = s.wins.get_mut(&h) else { return };
-    let (style, parent) = (b.style & 15, b.parent);
+    let style = b.style & 15;
     match style { 3 | 6 => b.check ^= 1, 9 => b.check = 1, _ => {} }
     b.dirty = true;
-    if style == 9 { for (k, o) in s.wins.iter_mut() { if *k != h && o.parent == parent && o.kind == Kind::Button && o.style & 15 == 9 { o.check = 0; o.dirty = true; } } }
+    if style == 9 { for k in choices(s, h) { if k != h && let Some(o) = s.wins.get_mut(&k) && o.style & 15 == 9 { o.check = 0; o.dirty = true; } } }
 }
 fn drop_dc(s: &mut State, d: H) { s.dcs.remove(&d); s.saved.remove(&d); }
 fn top_of(s: &State, mut h: H) -> H { while let Some(w) = s.wins.get(&h) && w.kind != Kind::Top && w.parent != 0 { h = w.parent; } h }

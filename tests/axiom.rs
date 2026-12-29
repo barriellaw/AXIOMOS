@@ -4109,6 +4109,16 @@ fn shows(d: &mut Desk, what: &str, words: &[&str], f: &draw::Face) {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+/// Waits until a text, such as a window's title, is nowhere on the screen any more.
+fn goes(d: &mut Desk, text: &str) {
+    let end = d.r.end.min(Instant::now() + Duration::from_secs(15));
+    loop {
+        let p = d.r.picture();
+        if [&draw::UI, &draw::BOLD].iter().all(|f| shown(&p, text, f).is_none()) { return; }
+        assert!(Instant::now() < end, "{text} stays\n{}", d.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
 /// This computer's zone, as a window is told it, and another time.
 fn place<'a>(zone: &'a str, clock: &'a str) -> [String; 4] { ["-fw_cfg".into(), format!("name=opt/axiom/zone,string={zone}"), "-rtc".into(), format!("base={clock}")] }
 /// Shortly before clocks go forward in Lisbon, with time enough to start also without KVM, and a line for a script that waits until they have.
@@ -4604,12 +4614,14 @@ fn a_windows_dialog_closes_when_its_program_says_so() {
     let data = save_disk("wdialog", 1024);
     let mut d = desk_with("wdialog", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
     d.terminal("slash t slash s i z e s dot e x e spc e shift+dot slash h o m e slash w");
-    std::thread::sleep(Duration::from_millis(1500));
+    // Its second dialog has to be there before it gets a key.
+    shows(&mut d, "The dialog", &["Wait"], &draw::UI);
+    std::thread::sleep(Duration::from_millis(300));
     d.keys("ret");
-    std::thread::sleep(Duration::from_millis(500));
+    goes(&mut d, "Behind");
     d.menu(0);
     d.off("turning off after a dialog");
-    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\nbeside: true true true\nfonts: true 0\n"]);
+    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\nbeside: true true true\nchoices: [0, 1, 1, 0]\nfonts: true 0\n"]);
     let _ = fs::remove_file(data);
 }
 /// Who types faster than a program works has the letter where Tab went, not where it came from.
@@ -4619,9 +4631,9 @@ fn keys_wait_for_a_slow_windows_program() {
     let data = save_disk("wslow", 1024);
     let mut d = desk_with("wslow", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
     d.terminal("slash t slash s i z e s dot e x e spc k shift+dot slash h o m e slash w");
-    std::thread::sleep(Duration::from_millis(1500));
+    shows(&mut d, "The program", &["Behind"], &draw::UI);
     d.keys("q tab x y esc");
-    std::thread::sleep(Duration::from_millis(2500));
+    goes(&mut d, "Behind");
     d.menu(0);
     d.off("turning off after a slow program");
     has(&inside_with("wslow2", "cat /home/w\n", &[], Some(&data)), &["typed [q]\ntyped [xy]\n"]);
@@ -4681,6 +4693,11 @@ fn a_windows_program_asks_for_a_font() {
     d.keys("shift+tab shift+tab shift+tab spc");
     shows(&mut d, "The fifth box", &[sample], &all);
     keep_picture(&mut d, "font-keys2");
+    // Of two choices only one holds.
+    d.keys("tab tab spc");
+    shows(&mut d, "The fifth box", &[sample], &of(34, true, true, false));
+    d.keys("right");
+    shows(&mut d, "The fifth box", &[sample], &all);
     d.keys("ret");
     // Larger than 120 only where a program says so.
     shows(&mut d, "The sixth box", &["130"], &draw::UI);

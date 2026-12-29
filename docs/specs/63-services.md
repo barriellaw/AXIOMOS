@@ -96,7 +96,7 @@ files = 256
 | `stays-on` | One sentence saying why it can't be turned off. Only in AXIOM's own files | none |
 | `only` | Any of `charger`, `free-network` (one that doesn't cost money), `idle` | none |
 | `if-off` | One sentence for people: what is missing while it is off | needed for AXIOM's own |
-| `memory`, `files` | Limits, set with `prlimit` before it starts. `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB; a number from 16 to 65536 | 512 MB, 1024 |
+| `memory`, `files` | Limits, set with `prlimit` before it starts. `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB; a number from 16 to 65536, of which more than 4096 is refused until 89 raises the most | 512 MB, 1024 |
 
 - **How it is written.** One `name = value` on a line; blank lines and lines that begin with `#` are skipped. A value is
   `"text"`, a number, or a list of texts in `[ ]`. In a text, `\"` and `\\` stand for `"` and `\`, and nothing else follows a
@@ -363,6 +363,7 @@ each. Those with `stays-on` show that sentence instead of a switch.
 
 - **Before accounts are switched on,** the watcher has to take on the person's rights for everything in their two folders: reading files, the state, the logs. Today it is the
   administrator there, and a folder on the way may be a link. `gather`, `remember`, `write` and `add_one` in `main.rs` are the places.
+- The limit on memory holds for each program of a service by itself, not for all of them together, and what it writes to `/tmp` isn't counted.
 - `prlimit` has to be called in `child` in `main.rs`, between `fork` and `execve`, where nothing may ask for memory. `check` says until then that `memory` and `files` aren't held to.
 - `read::next` takes a zone, and `plan` in `watch.rs` gives it none, which is UTC. 14 changes that one place, the words `UTC` in the answers, and `since` when the zone changes.
 - A window about a job is only for AXIOM's own. A person's own failing job is seen in `services` and its log until 57 is built.

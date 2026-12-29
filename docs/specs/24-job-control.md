@@ -62,16 +62,17 @@ program and from each of its threads. It tells the parent of a continue, so it l
 
 | File | Change |
 |---|---|
-| `system/kernel/src/task.rs` | `Proc::{stopped, report, most, kids, execed}`, `Task::{cpu_ns, stops}`; `run_all`, `rest`, `signal_proc`, `signal_group`, `deliverable`, `finish`, `reap`, `alarms`; later `limits`, `timers`, `sent` |
-| `system/kernel/src/sys.rs` | `leave`, `wait4`, the `vfork` loop, `ioctl`; arms 98, 100, 109, 200, 234, 247; later `deliver`, 97, 160, 302, 222 to 226; `add_fd`, `clone` check limits |
+| `system/kernel/src/task.rs` | `Proc::{stopped, report, most, kids, execed}`, `Task::{cpu_ns, stops}`; `run_all`, `rest`, `signal_proc`, `signal_group`, `deliverable`, `finish`, `reap`, `alarms`; then `limits`, `first`, `threads_most`; later `timers`, `sent` |
+| `system/kernel/src/sys.rs` | `leave`, `wait4`, the `vfork` loop, `ioctl`; arms 98, 100, 109, 200, 234, 247; then 97, 160, 302, `room_for`, `add_fd`, `clone`, `open`, `mmap`, `mremap`, 12, 76, 77, 285; later `deliver`, 222 to 226 |
 | `system/kernel/src/fs.rs` | `Open::read` and `write` on a console ask who is in front; `refresh_proc` shows `T` and `R`; later the file size limit |
+| `system/kernel/src/exec.rs`, `system/kernel/src/sock.rs` | The memory limit before the point of no return; `accept` |
 | `system/kernel/src/tty.rs` | `Tty::input` handles `cc[10]` |
 | `system/kernel/src/main.rs` | 18 after 15 for services; which program is the watcher |
 | `system/kernel/src/desktop.rs` | Monitor shows "stopped" beside the name |
 | `system/userland/src/bin/shell.rs` | Groups, `jobs`, `fg`, `bg` |
 | `system/userland/src/bin/services/main.rs` | 18 after 15 |
 | `system/userland/src/bin/winrun/kernel.rs`, `system/userland/src/bin/winrun/crt.rs` | Control+Z while a line is read; new groups |
-| `system/userland/src/bin/jobs.rs` | **new**. Prints facts, for the comparison with Linux |
+| `system/userland/src/bin/jobs.rs`, `system/userland/src/bin/limits.rs` | **new**. Print facts, for the comparison with Linux |
 
 ## Contracts
 
@@ -170,16 +171,41 @@ There is no job 7. Type jobs for a list.
 
 ### Limits
 
+97, 160 and 302. Asked of Linux 7.0 on 2026-12-28, but for limit 6 and what is marked with a star.
+
 | Number | Limit | Start value | Enforced in | When reached |
 |---|---|---|---|---|
-| 1 | File size | none | `Open::write`, `truncate` | signal 25, error 27 |
+| 1 | File size | none | `Open::write`, 76, 77, 285 when it makes a file longer | signal 25, error 27 |
 | 3 | Stack | 8 MB | reported only | |
-| 6 | Threads and processes | 4096 | `clone` | error 11 |
-| 7 | Open files | 1024, at most 4096 (89 raises the most) | `add_fd`, 33, 292 | error 24 |
-| 9 | Memory | none | `mmap`, `brk` | error 12 |
+| 4 | What a crash leaves | 0 | AXIOM leaves nothing | |
+| 6 | Threads and programs | one for each MB of memory, 256 to 4096* | `clone` | error 11 |
+| 7 | Open files | 1024, at most 4096 (89 raises the most) | whatever makes a number, 33, 292, 72, `poll` | error 24 |
+| 9 | Memory | none | `mmap`, `mremap`, `brk`, `exec` | error 12 |
 
-Others are stored and given back. A lower limit above the upper one is 22. Children inherit
-limits and `exec` keeps them. 302 works on another process by number.
+Others, 0 to 15, are stored and given back. Threads of a program share them, children inherit them and `exec` keeps them.
+
+**Setting.** In this order: a bad address for the new value is 14; with 302, no such program is 3; a number above 15 is 22; a lower limit above the upper one is 22; raising the
+upper one is 1, for everybody*: Linux lets user 0, and here everybody is that, so a service could undo what 63 set. A bad address for the old value is 14, after the new one was set. 302 changes any
+program but the watcher (1)*: whoever may end a program may also limit it. Everybody may read.
+
+**Threads and programs.** All threads in AXIOM are counted, and programs that ended and weren't waited for, against the limit of the one that calls. 4096 for everybody would be no protection: a small program takes about 0.5 MB, and memory would be
+gone first. When all of it is used, 64 more are there for whoever has to put things right*: the watcher, and programs that the kernel started itself, such as the shell of a new terminal, up to 8 living children each. The mark comes
+from `task::spawn`, isn't inherited, and has nothing to do with the parent: orphans have parent 0 too.
+
+**`clone` asks for everything before it makes anything:** first the count (11), then `mem::tight` (12) for all it copies: the stack in the kernel, the command line, the table of files, the
+regions and, without flag `0x100`, the pages. Until 2026-12-28 it didn't ask, and 24,000 threads stopped the kernel. A bad address for the new thread's number is ignored, as on Linux; it left a program without threads that never ended.
+
+**Open files.**
+- The question is always whether there is a free number below the limit, not how many are open. Numbers above a limit that was lowered go on working.
+- It is asked before anything happens. `open` with a full table neither makes a file nor empties one, `accept` answers at once and leaves the connection waiting, and `pipe` keeps no number when the second is missing.
+- 33 and 292 to a number at or above the limit: 9. 72 with a start at or above it: 22. `poll` with more entries than the limit: 22. `select` looks at no more numbers than the table has.
+- The table grows only after `mem::tight` was asked (12)*.
+
+**File size.** Only files count, also those without a name (319), not pipes, sockets and devices. A write that crosses the limit is short and says so. One that begins at or above it, and isn't empty, gets 25 and 27, also in the middle of
+a longer file. The signal belongs to the answer of the whole call: `writev` whose first part fits answers with that part, without a signal. Making a file shorter always works. The kernel's own error 27, for a file too long for AXIOM, comes without a signal.
+
+**Memory** is the sum of a program's regions, whatever they are for, but without the 8 MB of stack that `exec` sets aside*: Linux counts only what the stack has used. New memory over old counts once. `brk` answers with the old end.
+`exec` of something that doesn't fit fails with 12 and the old program goes on*. The limit holds for one program, not for its children together, and not for files in `/tmp`.
 
 ### Timers (222 to 226)
 
@@ -199,7 +225,7 @@ signal 11 ("nothing there" or "not allowed").
 
 1. **Stop and continue, `wait4`, `waitid`, time used, and AXIOM's shell.** The shell belongs here: a program that sends itself 19, as `vi` does, would freeze it.
 2. **The keyboard, the back group and `setpgid`.**
-3. **Limits.**
+3. **Limits,** and the desktop still answers while a program starts others without end.
 4. **Timers and who sent it.**
 
 ## Done when
@@ -208,17 +234,21 @@ signal 11 ("nothing there" or "not allowed").
   on this computer. (`sleep` alone is built into `ash`, and nothing stops it, here either.)
 - `time sleep 1` in BusyBox prints sensible numbers.
 - A stopped program shows as `T` in `ps` and uses no processor time.
+- While a program starts others without end, the desktop answers within a second, a new terminal runs a command, closing the culprit's terminal ends it, and AXIOM turns off.
 
 ## Tests
 
 - New sample `jobs`, in a session and a pseudo-terminal of its own, run here and inside AXIOM and compared, as `terms` is: each waiting call over a
-  stop, the one place of `report`, orphaned groups, the table above. New test `stopping_works_as_it_does_on_linux`.
+  stop, the one place of `report`, orphaned groups, the table above. Test `stopping_works_as_it_does_on_linux`.
 - `who_may_use_a_terminal`: the other half of `jobs`, for stage 2. `control_z_stops_and_fg_goes_on` types into AXIOM's shell at a pseudo-terminal, `control_z_stops_a_program_in_a_window` with the
   keyboard on the desktop, and `control_z_ends_what_a_windows_program_reads` into a Windows program.
 - `tests/outside/linux/timeout.expect` must still pass once GNU `timeout` finds real timers.
 - `attack`: a stopped program killed through 62 and through 234; the parent of a stopped `vfork` child killed; one thread stopping while another
-  waits in a call; `waitid` with a kernel address (14) and with options 0 (22). Later `setrlimit` with a kernel address;
-  33 timers; a timer of `u64::MAX` seconds; a timer number of `u64::MAX`.
+  waits in a call; `waitid` with a kernel address (14) and with options 0 (22). A kernel address for 97, 160 and 302;
+  threads until there are no more, once with memory nearly full, where the count hides nothing; `clone` with a bad address for the number, and no program left over; a limit below what is in use, then `accept` and
+  `/dev/ptmx`; 302 on the watcher. Later 33 timers; a timer of `u64::MAX` seconds; a timer number of `u64::MAX`.
+- `limits`, a sample as `jobs` is: `limits_work_as_they_do_on_linux`. It sets its own limits before it says anything, because the start values differ from computer to computer. Limit 6 is tried only inside AXIOM: Linux counts all a user's programs.
+  `a_program_that_starts_others_without_end` with a desktop.
 - Services: 19 to the watcher and to a service, then turning off, which must not take the 15 seconds.
 
 ## Open questions

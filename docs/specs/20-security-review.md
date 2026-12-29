@@ -99,7 +99,7 @@ write the `attack` step first, watch it fail, then fix.
 
 | Thing | Limit | Answer when passed |
 |---|---|---|
-| Threads and processes in the whole system | 4096 | `clone` answers 11 |
+| Threads and processes in the whole system | 4096, and with 24 one for each MB of memory if that is less | `clone` answers 11 |
 | Regions in one program | 65530 | `mmap` and `mprotect` answer 12 |
 | Bytes held in files a program created, pipes and other kernel objects | Total kernel-side use never lets free memory fall below 32 MB | The call answers 28 or 12 |
 | Open files in the whole system | 16384 | 23 |

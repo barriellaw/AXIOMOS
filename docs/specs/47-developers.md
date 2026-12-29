@@ -62,7 +62,7 @@ small files, and the result can be checked: same bytes as on Linux (62).
   never one with more rights; a company may switch it off (61). When it is another program's child
   the first time: allowed; attaching to a running one asks `admin`.
 - **Limits a compiler needs:** 65,536 open files for all of AXIOM and 4096 for one program (89 raises both), 32,768
-  programs, files of 4 GB and more in `/tmp`, names of 255 bytes, paths of 4096.
+  programs (24 allows one for each MB of memory, at most 4096, so this raises it), files of 4 GB and more in `/tmp`, names of 255 bytes, paths of 4096.
 - **Layers** behave as Linux's `overlayfs`, so container tools run unchanged. 73 stands on them
   too.
   - A program in a mount room of its own (`CLONE_NEWNS`: `rooms.rs`, as 89 describes it; whoever is

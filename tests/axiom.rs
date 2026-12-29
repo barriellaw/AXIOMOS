@@ -1202,6 +1202,13 @@ fn attack() {
     for _ in 0..4 { call!(25, hidden, 4096, 40u64 << 40, 1); }
     let room = call!(9, 0, 40u64 << 40, 0, 0x22, -1i64, 0);
     assert!(room > 0 && call!(11, room, 40u64 << 40) == 0);
+    // Making memory writable is asked for first. What begins behind the end, wraps around or is far too much may neither pass nor stop AXIOM.
+    ends(&|| {
+        let (held, l) = (call!(9, 0, 1u64 << 40, 0, 0x22, -1i64, 0) as u64, [64u64 << 20; 2]);
+        assert!(call!(160, 2, l.as_ptr()) == 0 && call!(10, held, 1u64 << 40, 3) == -1);
+        for (a, n) in [(KERNEL, 4096), (1 << 47, 4096), (u64::MAX - 4095, 8192), (held, u64::MAX), (held, u64::MAX - held), (held + (1 << 40), 1 << 47)] { call!(10, a, n, 3); }
+        assert_eq!(ends(&|| unsafe { *(held as *mut u8) = 1 }), 11);
+    });
     // Files in /home are kept, and nobody would notice a change made this way.
     let kept = call!(2, c"/home/attack-shared".as_ptr(), 0o102, 0o600);
     call!(1, kept, page(), 4096);
@@ -3531,6 +3538,36 @@ fn a_socket_changes_hands() {
     assert_eq!(who, ["b", "a", "a"], "{t}");
 }
 /// A pipe in the place of one of the watcher's own files: opening one waits for somebody at the other end, and there is nobody.
+/// The same program with this much more memory that is empty at first and can be written.
+fn with_much(program: &str, more: u64) -> Vec<u8> {
+    let mut b = fs::read(program).unwrap();
+    let n = |b: &[u8], at: usize, k: usize| b[at..at + k].iter().rev().fold(0u64, |v, x| v << 8 | *x as u64);
+    let (at, count) = (n(&b, 32, 8) as usize, n(&b, 56, 2) as usize);
+    let last = (0..count).map(|i| at + i * 56).filter(|p| n(&b, *p, 4) == 1).max_by_key(|p| n(&b, p + 16, 8)).unwrap();
+    assert!(n(&b, last + 4, 4) & 2 != 0, "its last part can be written");
+    let size = n(&b, last + 40, 8) + more;
+    b[last + 40..last + 48].copy_from_slice(&size.to_le_bytes());
+    b
+}
+/// Linux begins such a program and ends it with signal 11, because the old one is gone by then. Here the old one hears of it.
+#[test]
+fn a_program_larger_than_its_limit_doesnt_start() {
+    if !ready() { return; }
+    let (p, facts) = (temp("much"), Path::new(axiom_host::LIMITS));
+    fs::write(&p, with_much(axiom_host::LIMITS, 100 << 20)).unwrap();
+    let t = inside("much", "echo without\n/programs/much size\necho with\n/programs/facts with 2 67108864 /programs/much size\necho enough\n/programs/facts with 2 134217728 /programs/much size\necho end\n", &[("/programs/much", &p), ("/programs/facts", facts)]);
+    let _ = fs::remove_file(p);
+    let between = |a: &str, b: &str| t.split_once(&format!("\n{a}\n")).and_then(|(_, r)| r.split_once(&format!("\n{b}\n"))).unwrap_or_else(|| panic!("{t}")).0.to_string();
+    assert!(between("without", "with").contains("== size") && between("enough", "end").contains("== size"), "{t}");
+    assert_eq!(between("with", "enough"), "-12", "{t}");
+}
+/// An address that can't be written, instead of the answer that there is no memory, is worse than none.
+#[test]
+fn a_windows_program_hears_that_memory_is_short() {
+    if !ready() { return; }
+    let t = inside("win-memory", "/programs/facts with 2 67108864 /axiom/winrun /programs/memory.exe\necho code $?\n", &[("/programs/memory.exe", &Path::new(axiom_host::SOCKETS).with_file_name("memory.exe")), ("/programs/facts", Path::new(axiom_host::LIMITS))]);
+    has(&t, &["300 MB set aside: yes\n4 MB of it: yes, and it can be written\n200 MB of it: no, not enough memory\n200 MB at once: no, not enough memory\n8 MB at once: yes, and it can be written\ngiven back\ncode 0\n"]);
+}
 /// What a service may have. The watcher itself has more.
 #[test]
 fn a_service_is_held_to_its_limits() {
@@ -3539,12 +3576,15 @@ fn a_service_is_held_to_its_limits() {
     let tells = "echo $(ulimit -d) $(ulimit -Hd) $(ulimit -n) $(ulimit -Hn), of all $(ulimit -v)";
     let all = [
         own("plain", tells, ""), own("small", &format!("{tells}; ulimit -n 21; ulimit -d unlimited; busybox sh -c 'x=$(busybox cat /t/much)'; echo it gave $?"), "memory = \"20 MB\"\nfiles = 20\n"),
-        own("large", tells, "memory = \"2 GB\"\nfiles = 4096\n"), own("many", "echo runs", "files = 4097\n"), ("/t/much".into(), vec![b'x'; 60_000_000]),
+        own("large", tells, "memory = \"2 GB\"\nfiles = 4096\n"), own("many", "echo runs", "files = 4097\n"),
+        ("/t/heavy.service".into(), b"name = \"heavy\"\nsays = \"Test heavy\"\nrun = \"/t/much-more size\"\nagain = \"never\"\nmemory = \"20 MB\"\n".to_vec()), ("/t/much-more".into(), with_much(axiom_host::LIMITS, 100 << 20)), ("/t/much".into(), vec![b'x'; 60_000_000]),
     ];
-    let t = with_services("service-limits", "/axiom/services watch /t/plain.service /t/small.service /t/large.service /t/many.service &\nbusybox sleep 3\nservices log plain\nservices log small\nservices log large\nservices\nservices check /t/small.service\nservices check /t/large.service\n", &all, None);
+    let t = with_services("service-limits", "/axiom/services watch /t/plain.service /t/small.service /t/large.service /t/many.service /t/heavy.service &\nbusybox sleep 3\nservices log plain\nservices log small\nservices log large\nservices log heavy\nservices\nservices check /t/small.service\nservices check /t/large.service\n", &all, None);
     has(&t, &[" 524288 524288 1024 1024, of all unlimited\n", " 20480 20480 20 20, of all unlimited\n", " it gave 1\n", "out of memory", " 2097152 2097152 4096 4096, of all unlimited\n",
         "many.service line 5: \"files\" can't be more than 4096 yet.\n", "\nEach of its programs may use 20 MB of memory and have 20 files open.\n", "\nEach of its programs may use 2 GB of memory and have 4096 files open.\n"]);
+    has(&t, &[" couldn't start: It needs more memory than the 20 MB that \"memory\" in its file allows, or the computer has too little left.\n"]);
     assert_eq!(t.matches("error setting limit").count(), 2, "{t}");
+    assert!(!t.contains("was told yes to system call 160"), "{t}");
 }
 #[test]
 fn a_pipe_doesnt_stop_the_watcher() {

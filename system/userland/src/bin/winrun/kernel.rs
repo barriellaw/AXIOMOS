@@ -567,7 +567,7 @@ api! {
         if n == 0 { set_error(87); return 0; }
         let prot = if t & 0x1000 != 0 { protection(p) } else { 0 };
         let (at, len) = (a & !4095, ((a & 4095) + n + 4095) & !4095);
-        if a != 0 && REGIONS.lock().unwrap().iter().any(|r| at >= r.0 && at + len <= r.0 + r.1) { return if t & 0x1000 == 0 || mprotect(at, len, prot) { at } else { set_error(487); 0 }; }
+        if a != 0 && REGIONS.lock().unwrap().iter().any(|r| at >= r.0 && at + len <= r.0 + r.1) { return if t & 0x1000 == 0 || mprotect(at, len, prot) { at } else { set_error(8); 0 }; }
         // Windows hands out addresses on 64 KB boundaries; some programs depend on it.
         let r = if a != 0 { mmap(at & !0xFFFF, len + (at & 0xFFFF), prot, 0x100022, -1, 0) } else {
             let big = mmap(0, len + 0x10000, 0, 0x22, -1, 0);
@@ -575,8 +575,7 @@ api! {
                 let s = (big + 0xFFFF) & !0xFFFF;
                 if s > big { syscall(11, [big as u64, (s - big) as u64, 0, 0, 0, 0]); }
                 syscall(11, [(s + len) as u64, (big + 0x10000 - s) as u64, 0, 0, 0, 0]);
-                mprotect(s, len, prot);
-                s
+                if prot == 0 || mprotect(s, len, prot) { s } else { syscall(11, [s as u64, len as u64, 0, 0, 0, 0]); usize::MAX }
             }
         };
         if r == usize::MAX { set_error(8); return 0; }

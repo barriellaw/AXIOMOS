@@ -138,7 +138,7 @@ fn check(file: &str) -> bool {
     if let Some(why) = userland::explain(&s.run[0]) { eprintln!("{} can't be started: {why}", s.run[0]); return false; }
     let now = clock();
     let next = match read::next(&s, read::Past { since: now, start: None, end: None }, now, &[]) { Some(t) if t <= now => "It runs as soon as it is put in.\n".into(), Some(t) => format!("It runs next at {}.\n", minute(t)), None if s.timed() => "It waits until the clock is set.\n".into(), None => String::new() };
-    println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nEach of its programs may use {} of memory and have {} files open.", if s.memory % (1 << 30) == 0 { format!("{} GB", s.memory >> 30) } else { format!("{} MB", s.memory >> 20) }, s.files);
+    println!("{name} is right.\n{next}Its program has to stay in the foreground: what it leaves running when it ends is ended too.\nEach of its programs may use {} of memory and have {} files open.", read::told(s.memory), s.files);
     true
 }
 
@@ -535,7 +535,10 @@ impl Watcher {
         drop((tells, says, ready_w));
         // This ends at once: with the start of the program, which closes the other end, or with the reason why there is none.
         let mut n = [0u8; 4];
-        if why.read_exact(&mut n).is_ok() { call(61, [pid as u64, 0, 0, 0]); return Err(failed(io::Error::from_raw_os_error(i32::from_ne_bytes(n)))); }
+        if why.read_exact(&mut n).is_ok() { call(61, [pid as u64, 0, 0, 0]); return Err(match i32::from_ne_bytes(n) {
+            12 => format!("It needs more memory than the {} that \"memory\" in its file allows, or the computer has too little left.", read::told(s.memory)),
+            e => failed(io::Error::from_raw_os_error(e)),
+        }); }
         let l = self.live(i);
         (l.pid, l.group, l.out, l.ready, l.lines) = (pid, pid, Some(out), ready, Lines::default());
         l.said.clear();

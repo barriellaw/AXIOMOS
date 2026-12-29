@@ -215,6 +215,8 @@ fn size(s: &str) -> Option<u64> {
     let size = count(n)?.checked_mul(match unit { "MB" => 1 << 20, "GB" => 1 << 30, _ => return None })?;
     (1 << 20..=1 << 40).contains(&size).then_some(size)
 }
+/// The same the other way round.
+pub fn told(size: u64) -> String { if size % (1 << 30) == 0 { format!("{} GB", size >> 30) } else { format!("{} MB", size >> 20) } }
 
 /// The line somebody may have meant.
 fn meant(s: &str) -> Option<&'static str> {

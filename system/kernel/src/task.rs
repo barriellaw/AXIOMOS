@@ -40,6 +40,10 @@ pub struct Proc {
     pub most: Cell<u64>, pub kids: Cell<(u64, u64)>,
     /// Whether it started a program since it is there. Its parent can't move it into another group then.
     pub execed: Cell<bool>,
+    /// What it may have. See `limits`.
+    pub limits: Cell<Limits>,
+    /// The kernel started it, for a person or for itself. What it starts doesn't get this.
+    first: Cell<bool>,
 }
 /// The signals that stop a program: 19 to 22.
 const STOPS: u64 = 15 << 18;
@@ -66,6 +70,7 @@ impl Proc {
     }
     /// The name for the log. A program chooses its own, so it could be long or look like more lines.
     pub fn plain_name(&self) -> String { self.name().chars().filter(|c| !c.is_control()).take(64).collect() }
+    pub fn limit(&self, which: usize) -> u64 { self.limits.get()[which][0] }
     pub fn has(&self, t: &Rc<Tty>) -> bool { self.tty.borrow().as_ref().is_some_and(|h| Rc::ptr_eq(h, t)) }
     pub fn rss(&self) -> u64 { self.space.borrow().as_ref().map(|s| s.borrow().resident()).unwrap_or(0) }
     pub fn maps(&self) -> String {
@@ -197,6 +202,24 @@ impl Task {
     pub fn set_bases(&self) { arch::wrmsr(0xC000_0100, self.fs.get()); arch::wrmsr(0xC000_0101, self.gs.get()); }
 }
 
+/// What a program may have, by Linux's numbers: how much now, and up to where it may raise that itself.
+type Limits = [[u64; 2]; 16];
+fn limits() -> Limits {
+    let mut l = [[u64::MAX; 2]; 16];
+    (l[3][0], l[4][0], l[6], l[7]) = (8 << 20, 0, [threads_most(); 2], [1024, 4096]);
+    l
+}
+/// A small program takes half a megabyte. This many leave half the memory for everything else.
+fn threads_most() -> u64 { (mem::usage().1 >> 20).clamp(256, 4096) }
+/// Whether the current program may make another thread or program. All there are count, also those that ended and nobody has asked about: they
+/// are still kept. When there are as many as may be, a few more are there for whoever has to put things right.
+pub fn may_add(thread: bool) -> bool {
+    let (p, most) = (&cur().proc, threads_most());
+    let there = TASKS.get().iter().filter(|t| !t.done.get()).count() as u64 + PROCS.get().values().filter(|p| p.exited.get().is_some()).count() as u64;
+    let kids = || PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.exited.get().is_none()).count();
+    there < p.limit(6) || p.limit(6) >= most && there < most + 64 && !thread && (crate::is_watcher(p) || p.first.get() && kids() < 8)
+}
+
 pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
     let pid = new_pid();
     let p = Rc::new(Proc {
@@ -207,6 +230,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), pending: Cell::new(0),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), ended: Cell::default(), left: Cell::new(0),
         stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false),
+        limits: Cell::new(from.map_or_else(limits, |f| f.limits.get())), first: Cell::new(false),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -479,7 +503,7 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> R
     *CUR.get() = before;
     arch::load_cr3(mem::kernel_cr3());
     match r {
-        Ok(()) => { p.pgid.set(p.pid); p.sid.set(p.pid); if let Some(t) = tty { t.pgrp.set(p.pid); } Ok(p) }
+        Ok(()) => { p.first.set(true); p.pgid.set(p.pid); p.sid.set(p.pid); if let Some(t) = tty { t.pgrp.set(p.pid); } Ok(p) }
         Err((_, why)) => { t.done.set(true); fail(why) }
     }
 }

@@ -210,6 +210,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
         e.map(&mut sp, n, base);
         entry = e.entry.wrapping_add(base);
     }
+    if sp.within(0, STACK) > t.proc.limit(9) { return Err(oops(12)); }
 
     // ---- no way back from here ----
     for o in task::tasks().iter().filter(|o| alloc::rc::Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid) { o.killed.set(Some(0)); }

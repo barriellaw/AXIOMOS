@@ -141,6 +141,7 @@ fn builtin(a: &[String], out: &mut dyn Write) -> Option<Result<i32, String>> {
 }
 fn plain(e: &io::Error) -> String {
     if e.raw_os_error() == Some(36) { return "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.".into(); }
+    match e.raw_os_error() { Some(11) => return "too many programs are running already. Close one of them, or restart AXIOM.".into(), Some(24) => return "too many files are open already".into(), _ => {} }
     match e.kind() { io::ErrorKind::NotFound => "there is no such file or folder".into(), io::ErrorKind::NotADirectory => "that isn't a folder".into(), io::ErrorKind::AlreadyExists => "it already exists".into(), io::ErrorKind::DirectoryNotEmpty => "the folder isn't empty".into(), _ => e.to_string() }
 }
 

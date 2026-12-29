@@ -82,6 +82,65 @@ fn stopping_works_as_it_does_on_linux() { agrees("jobs", axiom_host::JOBS, "call
 #[test]
 fn who_may_use_a_terminal() { agrees("behind", axiom_host::JOBS, "keys behind groups", "goes on behind: stopped by 21\n"); }
 
+/// What a program may have, and what it hears when it has all of that.
+#[test]
+fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "numbers files size memory", "in parts: 100, signal 0; again -27, signal 25\n"); }
+#[test]
+fn programs_and_threads_have_a_limit() {
+    if !ready() { return; }
+    let t = inside("limits-own", "/programs/facts others\n/programs/facts with 6 1 /axiom/shell -c 'busybox echo oops'\n/programs/facts with 7 3 /axiom/shell -c 'echo oops > /home/x'\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
+    has(&t, &["none: -11 true\nthree more: true, and no fourth: -11\none that ended still counts: -11, closed by 9, and then not: true\nwhat is too large doesn't start, and this goes on: ended with 12\nthe most is one for each MB: true\nended with 0\n",
+        "too many programs are running already. Close one of them, or restart AXIOM.", "too many files are open already"]);
+    assert!(!t.contains("oops"), "{t}");
+    // What `exec` sets aside for the stack is 8 MB and isn't counted.
+    if !tools() { return; }
+    has(&inside("limits-small", "/programs/facts with 9 6291456 /bin/busybox echo it fits\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]), &["\nit fits\n"]);
+    // Somebody has all of them. A program that the kernel started, like this shell, still gets a few: eight that live, and no ninth.
+    let t = inside("limits-all", &format!("/programs/facts fill &\nbusybox sleep 1\nbusybox echo first\n{}busybox echo second\nbusybox sleep 60 &\nbusybox echo oops\n", "busybox sleep 60 &\n".repeat(6)), &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
+    has(&t, &["all are taken\nfirst\nsecond\n", "too many programs are running already."]);
+    assert!(!t.contains("oops"), "{t}");
+}
+/// Each one starts two more, and nobody waits for them. A person has to be able to end that, and must not notice it much until then.
+#[test]
+fn a_program_that_starts_others_without_end() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("without-end", 4096);
+    let mut d = desk_with("without-end", &data, &[("/t/s", b"f() { f | f & }\nf\nbusybox sleep 1000\n"), ("/t/n", b"set -- /proc/[0-9]*\necho $# >> /home/n\necho counted\n")]);
+    d.terminal("b u s y b o x spc s h spc slash t slash s");
+    std::thread::sleep(Duration::from_secs(5));
+    let mut slowest = Duration::ZERO;
+    for _ in 0..5 {
+        for there in [true, false] {
+            let at = Instant::now();
+            d.r.click(58, 776, 1);
+            while shown(&d.r.picture(), "Restart", &draw::UI).is_some() != there { d.r.wait("the menu"); }
+            slowest = slowest.max(at.elapsed());
+        }
+    }
+    eprintln!("the menu took {slowest:?} at most");
+    keep_picture(&mut d, "without-end");
+    assert!(slowest < Duration::from_secs(1), "the menu took {slowest:?}");
+    // Another terminal can still start something.
+    d.terminal("b u s y b o x spc s h spc slash t slash n");
+    shows(&mut d, "The other terminal", &["counted"], &draw::MONO);
+    d.keys("alt+f4");
+    // The first one is in front again. Closing it ends all of them.
+    while shown(&d.r.picture(), "counted", &draw::MONO).is_some() { d.r.wait("the other terminal to close"); }
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    d.terminal("b u s y b o x spc s h spc slash t slash n");
+    shows(&mut d, "The third terminal", &["counted"], &draw::MONO);
+    let at = Instant::now();
+    d.keys("p o w e r o f f ret");
+    d.off("turning off after a program that starts others without end");
+    assert!(at.elapsed() < Duration::from_secs(15), "turning off took {:?}", at.elapsed());
+    let t = inside_with("without-end2", "cat /home/n\n", &[], Some(&data));
+    let n: Vec<u32> = t.lines().filter_map(|l| l.parse().ok()).collect();
+    eprintln!("programs then, and after: {n:?}");
+    assert!(n.len() == 2 && n[0] > 500 && n[1] < 20, "{t}");
+    let _ = fs::remove_file(data);
+}
+
 /// AXIOM's own shell at a terminal. `typed` waits until the screen is still before each of these.
 fn typed(name: &str, extra: &[(&str, &Path)], keys: &[&str]) -> String {
     let line = keys.iter().map(|k| quoted(k)).collect::<Vec<_>>().join(" ");
@@ -1359,6 +1418,38 @@ fn attack() {
         (round(), round());
         lost.push(before - free());
     }
+    // Limits, and what a program makes until it has all of something.
+    for at in [KERNEL, NOWHERE, u64::MAX - 8] { assert_eq!([why(call!(97, 7, at)), why(call!(160, 7, at)), why(call!(302, 0, 7, at, 0)), why(call!(302, 0, 7, 0, at))], [-14; 4]); }
+    let programs = || fs::read_dir("/proc").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().parse::<i32>().is_ok()).count();
+    let before = programs();
+    // A new program whose number can't be written anywhere is there all the same, and none stays that nobody can end.
+    for at in [KERNEL, NOWHERE, 8] { let p = call!(56, 0x10_0000 | 17, 0, at, 0, 0); if p == 0 { call!(231, 0); } assert!(p < 0 || call!(61, p, 0, 0, 0) == p); }
+    assert_eq!(programs(), before);
+    extern "C" fn sleeps() -> ! { loop { unsafe { std::arch::asm!("syscall", inlateout("rax") 34i64 => _, out("rcx") _, out("r11") _) } } }
+    // Threads until there are no more. Their stack in the kernel is the kernel's own memory, and with little of that left the count alone would come too late.
+    for full in [false, true] { ends(&|| {
+        let top = page() + 4096;
+        unsafe { *(top as *mut usize) = sleeps as *const () as usize };
+        if full {
+            let (f, b) = (memory(0), vec![1u8; 1 << 20]);
+            for n in [1 << 20, 4096] { while call!(1, f, b.as_ptr(), n) > 0 {} }
+        }
+        let mut n = 0;
+        let no = loop { let r = call!(56, 0x10F00, top, 0, 0, 0); if r < 0 { break why(r); } n += 1; assert!(n < 5000); };
+        println!("threads until {no}: {n}");
+        assert_eq!((no, why(call!(57))), if full { (-12, -12) } else { (-11, -11) });
+    }); }
+    // A limit below what is in use. A terminal that has no number may not stay either.
+    ends(&|| {
+        let terminals = || fs::read_dir("/dev/pts").unwrap().count();
+        call!(436, 3, u32::MAX, 0);
+        let before = terminals();
+        for _ in 0..8 { call!(32, 0); }
+        assert_eq!(call!(160, 7, [3u64, 20].as_ptr()), 0);
+        for _ in 0..300 { assert_eq!(why(call!(2, c"/dev/ptmx".as_ptr(), 2)), -24); }
+        assert_eq!(call!(160, 7, [20u64, 20].as_ptr()), 0);
+        assert_eq!(terminals(), before);
+    });
     // How much is free: where to look and where to write it are both the program's.
     let mut free = [0u64; 32];
     for at in [KERNEL, NOWHERE, u64::MAX - 8, 0] {
@@ -3670,11 +3761,13 @@ fn a_job_that_takes_axiom_along_runs_once() {
 fn the_watcher_cannot_be_stopped() {
     if !ready() || !tools() { return; }
     let data = save_disk("held", 4096);
-    let script = "busybox sh -c 'kill -STOP $(pidof serves); kill -STOP $(pidof services); kill -TSTP $(pidof services)'\nbusybox sleep 1\nservices > /home/out\nbusybox sh -c 'grep State /proc/[0-9]*/status' >> /home/out\npoweroff\n";
-    let mut d = desk_serving("held", &data, &[("/t/s".into(), script.into()), placed("one", "stays", "")]);
+    let script = "busybox sh -c 'kill -STOP $(pidof serves); kill -STOP $(pidof services); kill -TSTP $(pidof services)'\nbusybox sleep 1\nbusybox sh -c '/t/limits limit $(pidof services) 7 0; /t/limits limit $(pidof serves) 7 1024' > /home/out\nservices >> /home/out\nbusybox sh -c 'grep State /proc/[0-9]*/status' >> /home/out\npoweroff\n";
+    let mut d = desk_serving("held", &data, &[("/t/s".into(), script.into()), ("/t/limits".into(), fs::read(axiom_host::LIMITS).unwrap()), placed("one", "stays", "")]);
     d.terminal(RUN_S);
     d.off("turning off with a stopped service");
     let t = inside_with("held2", "cat /home/out\necho one:\ncat /var/log/services/one.log\n", &[], Some(&data));
+    // Nor can anybody take its files away.
+    has(&t, &["limit: -1\nlimit: 0\n"]);
     let (list, one) = t.split_once("one:\n").unwrap();
     assert!(close(list).contains("\none on 20") && list.matches("T (stopped)").count() == 1, "{t}");
     assert!(one.contains("ended by signal 15") && !one.contains("signal 9"), "{t}");

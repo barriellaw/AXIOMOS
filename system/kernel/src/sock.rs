@@ -323,10 +323,12 @@ pub fn accept(o: &OpenRef, a: u64, lenp: u64, flags: u64) -> Res {
     let s = of(o)?;
     if flags & !(CLOEXEC | LATER) != 0 { return Err(22); }
     if s.kind == Kind::Datagram { return Err(95); }
+    // Asked first: whoever waits for an answer goes on waiting, and may get one later.
+    sys::room_for(1)?;
     if s.backlog.get().is_none() { return Err(22); }
     hold(o, false, s.patience[0].get(), || !s.pending.borrow().is_empty() || s.deaf.get())?;
     address_room(a, lenp)?;
-    if sys::fds_left() == 0 { return Err(24); }
+    sys::room_for(1)?;
     let e = s.pending.borrow_mut().pop_front().ok_or(22)?;
     *e.home.borrow_mut() = Weak::new();
     if e.net.is_some() { *e.peer_name.borrow_mut() = Some(inet::accepted(&e)); }

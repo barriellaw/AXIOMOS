@@ -19,6 +19,7 @@ pub const LOCALS: &str = env!("AXIOM_LOCALS");
 /// The same for one program that is the terminal of another.
 pub const TERMS: &str = env!("AXIOM_TERMS");
 pub const JOBS: &str = env!("AXIOM_JOBS");
+pub const LIMITS: &str = env!("AXIOM_LIMITS");
 /// The same for how they talk over the Internet.
 pub const NETS: &str = env!("AXIOM_NETS");
 /// The program that behaves badly on purpose, for the tests of the desktop.

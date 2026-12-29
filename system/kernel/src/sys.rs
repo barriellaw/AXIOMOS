@@ -7,6 +7,8 @@ use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
 pub const RESTART: i32 = 512;
+/// A file may not become longer because of the program's own limit. When that is the answer to the whole call, it is 27, and signal 25 comes with it.
+pub const TOO_LONG: i32 = 513;
 pub const AT_CWD: i32 = -100;
 
 pub fn explain(n: i32) -> &'static str {
@@ -31,6 +33,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let restartable = matches!(n, 0..=2 | 16 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
+        Err(TOO_LONG) => { cur().raise(25); f.rax = -27i64 as u64; }
         Err(e) => f.rax = -(e as i64) as u64,
     }
     answered(asked, (!gone).then_some(f.rax as i64));
@@ -141,12 +144,26 @@ pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     let files = cur().files();
     let mut v = files.borrow_mut();
     let i = (min..v.len()).find(|i| v[*i].is_none()).unwrap_or(v.len().max(min));
-    if i >= 1024 { return Err(24); }
-    if v.len() <= i { v.resize(i + 1, None); }
+    if i as u64 >= cur().proc.limit(7) { return Err(24); }
+    reach(&mut v, i)?;
     v[i] = Some(Fd { file, cloexec });
     Ok(i as u64)
 }
-pub fn fds_left() -> usize { 1024 - cur().files().borrow().iter().flatten().count() }
+/// Makes the table long enough for this number.
+fn reach(v: &mut Vec<Option<Fd>>, i: usize) -> Result<(), i32> {
+    if i >= v.capacity() && mem::tight(mem::heap_cost(2 * (i + 1) * size_of::<Option<Fd>>()) as usize) { return Err(12); }
+    if v.len() <= i { v.resize(i + 1, None); }
+    Ok(())
+}
+/// Whether there are `n` free numbers for files, before anything is made, emptied or taken that would need one. High numbers that are in use
+/// don't count: the limit may have been lowered since.
+pub fn room_for(n: usize) -> Result<(), i32> {
+    let (files, most) = (cur().files(), cur().proc.limit(7) as usize);
+    let v = files.borrow();
+    if v.iter().take(most).filter(|f| f.is_none()).count() + most.saturating_sub(v.len()) >= n { Ok(()) } else { Err(24) }
+}
+/// Changes how long a file is, if it may become that long.
+fn resize(n: &Node, len: u64) -> Result<(), i32> { if len > n.len() && len > cur().proc.limit(1) { return Err(TOO_LONG); } n.truncate(len) }
 pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); shut([old.ok_or(9)?]); Ok(0) }
 /// Every number that stops meaning a file comes through here, after it left the table. The program loses all its ranges
 /// of the file, even if it has other numbers for it: Linux does that, and programs know it. A number that was opened only
@@ -244,8 +261,6 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
     if node.is_file() && flags & 0o1000 != 0 && flags & 3 != 0 { node.truncate(0)?; }
     let dev = match *node.kind.borrow() { Kind::Dev(d) => Some(d), _ => None };
     let what = match dev {
-        // Without a number for the file nothing may happen to the terminal.
-        Some(Dev::Ptmx | Dev::Pts(_)) if flags & 0o10000000 == 0 && fds_left() == 0 => return Err(24),
         Some(Dev::Ptmx) if flags & 0o10000000 == 0 => return add_fd(fs::new_pty(flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Pts(n)) if flags & 0o10000000 == 0 => return add_fd(fs::open_pty(n, flags)?, flags & 0o2000000 != 0, 0),
         Some(Dev::Tty) => What::Tty(cur().proc.tty.borrow().clone().ok_or(6)?),
@@ -398,8 +413,7 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
         match req {
             0x80045430 => { put(a, p.number)?; return Ok(0); }
             0x40045431 => { p.locked.set(get::<u32>(a)? != 0); return Ok(0); }
-            0x5441 if fds_left() == 0 => return Err(24),
-            0x5441 => return add_fd(fs::open_pty(p.number, a as u32)?, a & 0o2000000 != 0, 0),
+            0x5441 => { room_for(1)?; return add_fd(fs::open_pty(p.number, a as u32)?, a & 0o2000000 != 0, 0) }
             0x541B => { put(a, p.printed() as u32)?; return Ok(0); }
             _ => {}
         }
@@ -455,7 +469,7 @@ fn deadline(ts: u64) -> Result<Option<u64>, i32> {
     Ok(Some(arch::now_ns().saturating_add(s.saturating_mul(1_000_000_000)).saturating_add(n)))
 }
 fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
-    if n > 1024 { return Err(22); }
+    if n > cur().proc.limit(7) { return Err(22); }
     loop {
         let (mut hits, mut files) = (0, false);
         for i in 0..n {
@@ -510,7 +524,8 @@ fn unnamed(what: What, path: &str, flags: u64) -> Res {
     add_fd(Open::new(what, path.into(), 0, 2 | flags as u32 & fs::NONBLOCK), flags & 0o2000000 != 0, 0)
 }
 fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
-    if n > 1024 { return Err(22); }
+    if (n as i32) < 0 { return Err(22); }
+    let n = (n as u32 as u64).min(cur().files().borrow().len().next_multiple_of(64) as u64);
     let words = n.div_ceil(64) as usize;
     let load = |a: u64| -> Result<Vec<u64>, i32> { (0..words).map(|i| if a == 0 { Ok(0) } else { get(a + i as u64 * 8) }).collect() };
     let want = [load(sets[0])?, load(sets[1])?];
@@ -558,9 +573,13 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         else if flags & 0x100000 != 0 { if !fits(a) { return Err(22); } if !s.is_free(a, a + len) { return Err(17); } a }
         else if a != 0 && fits(mem::down(a)) && s.is_free(mem::down(a), mem::down(a) + len) { mem::down(a) }
         else { s.gap(len).ok_or(12)? };
+    // What takes the place of something isn't new.
+    more(&s, len - s.within(at, at + len))?;
     s.add(at, at + len, prot as u8 & (R | W | X), back);
     Ok(at)
 }
+/// Whether the program may have this much more memory. The stack that `exec` set aside isn't counted.
+fn more(s: &mem::Space, n: u64) -> Result<(), i32> { if n > 0 && s.within(0, exec::STACK).saturating_add(n) > cur().proc.limit(9) { Err(12) } else { Ok(()) } }
 fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     if olen > mem::USER_TOP || nlen > mem::USER_TOP || old >= mem::USER_TOP { return Err(22); }
     let (olen, nlen) = (mem::up(olen), mem::up(nlen));
@@ -571,8 +590,9 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     if nlen <= olen { s.remove(old + nlen, old + olen); return Ok(old); }
     // What stands `skip` bytes after the old start.
     let back = |skip: u64| Ok(match &r.back { Back::Anon => Back::Anon, Back::Shared { node, off, ro } => Back::Shared { node: node.clone(), off: off + old - r.start + skip, ro: *ro }, Back::File { .. } => return Err(22) });
-    let more = back(olen)?;
-    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, more); return Ok(old); }
+    let rest = back(olen)?;
+    more(&s, nlen - olen)?;
+    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, rest); return Ok(old); }
     if flags & 1 == 0 { return Err(12); }
     let at = s.gap(nlen).ok_or(12)?;
     s.add(at, at + nlen, r.prot, back(0)?);
@@ -645,11 +665,19 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     nf.rax = 0;
     if stack != 0 { nf.rsp = stack; }
     let thread = flags & 0x10000 != 0;
+    // Everything is asked before anything is made. What the kernel keeps for a program is its own memory, and when that is gone it stops.
+    if !task::may_add(thread) { return Err(11); }
+    let mut need = 2 * mem::heap_cost(task::STACK);
+    if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
+    if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
+    if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()) + s.resident(); }
+    if mem::tight(need as usize) { return Err(12); }
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc)) };
     let tid = if thread { task::new_pid() } else { proc.pid };
-    if flags & 0x100000 != 0 { put(ptid, tid)?; }
+    // An address that isn't the program's is no reason to say no: by now there is a program.
+    if flags & 0x100000 != 0 { let _ = put(ptid, tid); }
     let n = task::add(tid, proc.clone(), space, files, nf);
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
     n.gs.set(t.gs.get());
@@ -822,9 +850,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
         1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &sock::Source::Program(&[(a[1], a[2] as usize)]), None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
-        2 => open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)?,
-        257 => open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)?,
-        85 => open(&at(cwd, a[0])?, 0o1101, a[1] as u32)?,
+        2 => { room_for(1)?; open(&at(cwd, a[0])?, a[1] as u32, a[2] as u32)? }
+        257 => { room_for(1)?; open(&at(a[0], a[1])?, a[2] as u32, a[3] as u32)? }
+        85 => { room_for(1)?; open(&at(cwd, a[0])?, 0o1101, a[1] as u32)? }
         3 => close(a[0])?,
         436 => {
             let fs = t.files();
@@ -877,7 +905,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (cur, want) = (s.brk, a[0]);
             if want >= s.brk0 && want < s.brk0 + (16 << 30) && want <= exec::STACK {
                 let (o, n) = (mem::up(cur), mem::up(want));
-                if n > o { if !s.is_free(o, n) { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
+                if n > o { if !s.is_free(o, n) || more(&s, n - o).is_err() { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
                 s.brk = want;
             }
             s.brk
@@ -926,10 +954,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         439 => may(a[0], a[1], a[2], a[3])?,
         22 | 293 => {
             let fl = if n == 293 { a[1] as u32 } else { 0 };
+            room_for(2)?;
             let (r, w) = fs::pipe(fl)?;
             let c = fl & 0o2000000 != 0;
-            let fds = [add_fd(r, c, 0)? as u32, add_fd(w, c, 0)? as u32];
-            put(a[0], fds)?;
+            let first = add_fd(r, c, 0)?;
+            let r = add_fd(w, c, 0).and_then(|second| put(a[0], [first as u32, second as u32]).inspect_err(|_| { let _ = close(second); }));
+            if let Err(e) = r { close(first)?; return Err(e); }
             0
         }
         24 => { task::yield_now(false); 0 }
@@ -940,11 +970,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         33 | 292 => {
             let o = file(a[0])?;
             if a[0] == a[1] { return if n == 33 { Ok(a[1]) } else { Err(22) }; }
-            if a[1] >= 1024 { return Err(9); }
+            if a[1] >= p.limit(7) { return Err(9); }
             let fs = t.files();
             let mut v = fs.borrow_mut();
             let i = a[1] as usize;
-            if v.len() <= i { v.resize(i + 1, None); }
+            reach(&mut v, i)?;
             let old = v[i].replace(Fd { file: o, cloexec: n == 292 && a[2] & 0o2000000 != 0 });
             drop(v);
             shut(old);
@@ -1028,6 +1058,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let o = file(a[0])?;
             let (fs, i) = (t.files(), a[0] as u32 as usize); // the same narrowing as `file`
             match a[1] {
+                0 | 1030 if a[2] as u32 as u64 >= p.limit(7) => return Err(22),
                 0 | 1030 => add_fd(o, a[1] == 1030, a[2] as usize)?,
                 1 => fs.borrow()[i].as_ref().unwrap().cloexec as u64,
                 2 => { fs.borrow_mut()[i].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
@@ -1050,11 +1081,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             while !nd.locks(|l| l.whole(me, how & 2 != 0)) { if how & 4 != 0 { return Err(11); } task::block()?; }
             0
         }
-        221 | 203 | 160 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
+        221 | 203 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
         // Who the program is. There is one user, so doing nothing is right.
         105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
-        76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; nd.truncate(a[1])?; 0 }
-        77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } nd.truncate(a[1])?; 0 }
+        76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; resize(&nd, a[1])?; 0 }
+        77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } resize(nd, a[1])?; 0 }
         285 => {
             let (o, mode, off, len) = (file(a[0])?, a[1] as u32, a[2] as i64, a[3] as i64);
             if off < 0 || len <= 0 { return Err(22); }
@@ -1063,7 +1094,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let What::Node(nd) = &o.what else { return Err(if matches!(o.what, What::Dev(_) | What::Tty(_) | What::Master(_)) { 19 } else { 29 }) };
             let end = off.checked_add(len).ok_or(27)? as u64;
             // Longer first: when there is no room for that, nothing has changed.
-            if mode & 1 == 0 && end > nd.len() { nd.truncate(end)?; }
+            if mode & 1 == 0 && end > nd.len() { resize(nd, end)?; }
             // Mode 1 asks to set room aside, and AXIOM has none to set aside. The rest clear.
             if mode > 1 { nd.zero(off as u64, end)?; }
             0
@@ -1116,11 +1147,15 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         201 => { let v = fs::unix_ns() / 1_000_000_000; if a[0] != 0 { put(a[0], v)?; } v }
         228 => { put(a[1], split_ns(clock(a[0])))?; 0 }
         229 => { if a[1] != 0 { put(a[1], [0u64, 1])?; } 0 }
-        97 | 302 => {
-            if n == 302 && a[2] != 0 { pretend(p, n); }
-            let out = if n == 97 { a[1] } else { a[3] };
-            let which = if n == 97 { a[0] } else { a[1] };
-            if out != 0 { put(out, match which { 3 => [8 << 20, u64::MAX], 7 => [1024, 1024], _ => [u64::MAX, u64::MAX] })?; }
+        97 => { let l = *p.limits.get().get(a[0] as u32 as usize).ok_or(22)?; put(a[1], l)?; 0 }
+        160 => { let new = get(a[1])?; limit(p, a[0] as u32 as usize, new)?; 0 }
+        302 => {
+            let new = if a[2] != 0 { Some(get(a[2])?) } else { None };
+            let q = if a[0] as i32 == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? };
+            let which = a[1] as u32 as usize;
+            let old = *q.limits.get().get(which).ok_or(22)?;
+            if let Some(new) = new { limit(&q, which, new)?; }
+            if a[3] != 0 { put(a[3], old)?; }
             0
         }
         98 => { put(a[1], usage(match a[0] as i32 { 0 => (p.used(), p.most()), 1 => (t.used(), p.most()), -1 => p.kids.get(), _ => return Err(22) }))?; 0 }
@@ -1307,6 +1342,18 @@ fn note(list: &arch::Global<Vec<(String, u64)>>, p: &task::Proc, n: u64) {
 }
 fn decline(p: &task::Proc, n: u64) { note(&DECLINED, p, n); }
 /// For every arm that answers yes without doing what was asked.
+/// Sets what a program may have. Nobody gets back what was taken: everybody is the administrator here, so an exception for that one would be none.
+fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
+    let mut all = p.limits.get();
+    let l = all.get_mut(which).ok_or(22)?;
+    if new[0] > new[1] { return Err(22); }
+    if new[1] > l[1] || crate::is_watcher(p) && p.pid != cur().proc.pid { return Err(1); }
+    *l = new;
+    p.limits.set(all);
+    // Kept and told, but nothing is held to these.
+    if !matches!(which, 1 | 4 | 6 | 7 | 9) { pretend(&cur().proc, 160); }
+    Ok(())
+}
 fn pretend(p: &task::Proc, n: u64) { note(&PRETENDED, p, n); }
 pub fn log_declined() {
     for (name, n) in DECLINED.get().iter() { log_passing!("[axiom] {name} was refused system call {n}"); }

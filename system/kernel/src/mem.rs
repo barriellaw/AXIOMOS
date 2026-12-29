@@ -199,6 +199,8 @@ impl Space {
         self.regions.get(i).filter(|r| r.start <= a)
     }
     pub fn is_free(&self, s: u64, e: u64) -> bool { !self.regions.iter().any(|r| r.start < e && r.end > s) }
+    /// How much of these addresses is in use, whether there are pages yet or not.
+    pub fn within(&self, start: u64, end: u64) -> u64 { self.regions.iter().map(|r| r.end.min(end).saturating_sub(r.start.max(start))).sum() }
     /// Highest gap of `len` bytes, leaving room for the stack at the very top.
     pub fn gap(&self, len: u64) -> Option<u64> {
         let mut top = 0x7FFF_E000_0000;

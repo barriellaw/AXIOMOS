@@ -646,7 +646,10 @@ impl Open {
         match &self.what {
             What::Node(n) => {
                 let off = if self.flags.get() & APPEND != 0 { n.len() } else { at.unwrap_or(self.off.get()) };
-                let w = n.write_at(off, data)?;
+                let most = task::try_cur().map_or(u64::MAX, |t| t.proc.limit(1));
+                let room = if most == u64::MAX { most } else { most.saturating_sub(off) };
+                if room == 0 && !data.is_empty() { return Err(crate::sys::TOO_LONG); }
+                let w = n.write_at(off, &data[..room.min(data.len() as u64) as usize])?;
                 if at.is_none() { self.off.set(off + w as u64); }
                 Ok(w)
             }

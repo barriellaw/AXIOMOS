@@ -38,8 +38,8 @@ Deeper reference, read when the task needs it:
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random`, `snd` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
-| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
@@ -173,6 +173,13 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
 - In `winrun/sound.rs` no lock is held while the program is told something, and a header is touched only while it waits: afterwards the program frees it.
 - `mprotect` can fail for lack of memory. In `winrun` its answer is looked at, or a Windows program gets an address it can't write to.
+- What is on the clipboard is never logged, not even with `log_passing!`. Whatever puts text into Notes goes through `put` in `desktop.rs`, which asks for memory first, and a cut
+  takes the text out only when the clipboard has it.
+- Text goes into a terminal by itself only through `Paste`: marked when `Tty::marked` says so, otherwise asked about when it has line ends. What counts as asking for marks is decided in `Tty::out` alone.
+  A marked paste that stops early still sends its end, or its program takes all that follows for more of it.
+- `PICK_FILE` clears the box, its question and its answer in one place, `unpick`, however the wait ended. The question before a file is replaced is about that very file (its number and version), and
+  nothing changes the name after it. A program whose box is open hears of nothing else: a new kind of event needs that check too.
+- In `winrun`, whether Shift or Control is down is asked of `State::keys`, which goes with the message that is being handled, not of `held`.
 - A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
 - A page that comes into a program's space or leaves it is counted in `Space::pages`, at the same place.
 - `Drop for Open` can close the last end of a pseudo-terminal, also while a program ends. Nothing in it may use `task::cur()`, look up a path or look at a table of files, and files are let go only
@@ -319,6 +326,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
+One clipboard for text, used by Terminal, Notes, Windows programs and `clip`, not yet by X11 programs; a box to choose a file, which Windows programs use to open and save.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

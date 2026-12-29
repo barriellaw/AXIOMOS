@@ -5,8 +5,8 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 453 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 2026-12-29. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 474 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 453 of `2a86b76` on 2026-12-29; the clipboard's tests came after that and haven't run there. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -123,7 +123,7 @@ hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 20
   it lacks, such as Chinese. A GTK 3 program started with an emptied environment crashes at the first key (spec 07, stage 4).
 - A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
 - Limits: a person can't resize a window (spec 29). `xeyes` sees the mouse only over its own window. The mouse pointer never changes shape (spec 72).
-  Copying works between X11 programs only (spec 13). One font. A program started from Programs also gets a terminal. One program can take all 64
+  Copying works between X11 programs only (stage 3 of 07). One font. A program started from Programs also gets a terminal. One program can take all 64
   connections: then no other X11 program starts until it ends, and it can hold up all X11 windows, too. If the desktop then says that a window isn't
   answering, closing it anyway ends the server and every X11 program. `/axiom/xserver &` in the terminal, or a restart, brings the server back. A menu that
   the desktop moves to keep it on the screen can take a press, drag and release for the wrong line. A button
@@ -137,6 +137,17 @@ hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 20
 - With windows, ran: Wine's Notepad, Clock and Minesweeper; AXIOM's own `clicker.exe`.
 - Did not run: signtool (needs MFC), Wine's WordPad (missing window parts), Wine's Task
   Manager (exits with an error), Wine's find (rejects its switch).
+
+**Copying, and the box for files**
+
+- On every test run: a command that wrapped is copied out of Terminal with the mouse and pasted into Notes, and the saved file compared. Terminal, Notes, `clip` and Windows programs share one
+  clipboard. A text of several lines runs nothing at AXIOM's prompt and is asked about in programs that don't know of marked pastes. A Windows program and a Linux program let a person choose a file;
+  before one is replaced they are asked, and Enter is no.
+- Ran by hand on 2026-12-29, with Wine's Notepad (from Proton 11): a word selected in Terminal and pasted into Notepad, saved with "Save as...", another file opened with "Open...", its
+  text copied and pasted into `cat` in Terminal. Both files were right.
+- Also by hand: this computer's bash takes a marked paste of two lines and runs nothing until Enter, but only when the description of the terminal is on the disk (`terminfo`, `xterm-256color`).
+  AXIOM's disk doesn't have it. Without it bash knows no marks, and AXIOM asks.
+- Not in the tests: no memory in the middle of a copy; another thread that starts a program while one waits for a file.
 
 **DOS**
 
@@ -396,7 +407,7 @@ packages, Windows scripts.
   AXIOM brings a file that a package placed before, taking the package out hides AXIOM's own file too. `.rpm` and AppImage are stages 3 and 4 of spec 19.
   Found in review and left: without a save disk, a package with one file larger than a third of the free memory fails with "No space left on device"; a program with two names in one file counts as two after a
   restart; `Pre-Depends` isn't named; a file time before 1970 refuses the package; `statfs` walks all files each time (10 ms with 40,000).
-- Notes has no undo, no search and no way to start a new file or choose a name, and only types the letters of a US
+- Notes can take back one cut, paste or typing over a selection, and nothing else. It has no search and no way to start a new file or choose a name, and only types the letters of a US
   keyboard. Files can't rename, copy, move or delete. Spec 28, stages 2 to 4.
 - Turning off asks about text in Notes only. Programs with windows aren't asked; what they hadn't saved is lost.
 - Names that aren't text: Windows and DOS programs see `?` signs (U+FFFD) in them and can't open such a file; if another really has that sign in its name, Windows programs see only that one, and DOS programs see no such file at all. They don't start when their own name, a word after it, or the folder they
@@ -431,6 +442,7 @@ packages, Windows scripts.
   processor time. The task number, 8212 of about 8,256, puts it in a child process of the last part, which checks that
   all memory comes back. A child that fails there never ends, hence the wait. Error 105 (little memory) or 24 (too many
   open files) would fit; the number wasn't kept. The test prints it now.
+- `a_shaky_hand_saves_what_is_there` failed once in a run of all tests on 2026-12-29: AXIOM wasn't turned off from the menu, as in the next point. It passed 36 of 36 times after that, twelve at once.
 - Two tests of the desktop failed once each on 2026-12-26. `a_program_is_asked_to_close`, in a run of all tests: its first program was never asked. No
   file was lost (2 saves on the disk, 3 in a good run). `the_desktop_can_be_used_with_a_mouse`, with 24 more virtual computers running beside all
   tests: AXIOM didn't turn off from the menu. A click in the menu that was missed would explain both. That isn't proven: 372 more runs of the first,
@@ -475,8 +487,14 @@ packages, Windows scripts.
   allows it. Spec 46, stage 1.
 - No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
-- Windows text boxes have no selection, copy, or open and save boxes. The clipboard is per
-  program.
+- **Every program can read and replace what is on the clipboard**, also one in the background, and nobody is told. Spec 51. Don't leave a password there: `clip < /dev/null` empties it.
+- The clipboard holds text only, up to 1 MB. X11 programs don't share it yet (07, stage 3). A Windows program keeps other formats to itself.
+- In AXIOM's prompt a pasted text of several lines becomes one line. A program can print the sign for marked pastes at its own prompt, for example from a file that sets the prompt up, and then nobody
+  asks before its lines run. A paste that comes between the moment the shell has read
+  Enter and the one in which it says that it reads no more could still reach the next program without a question: found by reading, never seen.
+- The box for files shows all files, whatever kind the program asks for, and gives one file. It can't make a folder. Letters outside ASCII can't be typed in it, as anywhere (14).
+  A program can draw a window that looks like it, which gains nothing until programs may read less than everything (51).
+- Text boxes of Windows programs have no Control+Z, and no menu with the right button.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that
   need the Visual C++ runtime DLLs for exceptions fail. Statically linked ones work through
   `seh.rs`.
@@ -502,9 +520,9 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 10 (sound), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
-of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 83 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+(files that last), 06 (networking), 10 (sound), 13 (the clipboard, selecting, boxes for files), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written) and 27 (the start-up disk read as needed) are built, and
+of 07 (Linux programs with windows) all but the clipboard. Of 19 (packages) `.deb` is built.
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 82 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

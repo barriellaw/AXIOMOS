@@ -16,8 +16,8 @@ DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kern
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
-The kernel adds twelve calls of its own (`0xA000` to `0xA00A`, and `0xA00F`) so that translators can put
-windows on the desktop.
+The kernel adds fifteen calls of its own (`0xA000` to `0xA00D`, and `0xA00F`) so that translators can put
+windows on the desktop, share the clipboard and let a person choose a file.
 
 ## From power-on to desktop
 
@@ -356,6 +356,9 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA008` | `SCREEN` | Screen size |
 | `0xA009` | `WIN_SIZE` | Resizes a window |
 | `0xA00A` | `TIME_PAGE` | Maps the time page at `mem::CLOCK` |
+| `0xA00B` | `CLIP_SET` | Puts a text on the clipboard, for all programs |
+| `0xA00C` | `CLIP_GET` | The text on the clipboard, and how often it has changed |
+| `0xA00D` | `PICK_FILE` | Waits until the person has chosen a file to open, or a place to save |
 | `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
 
 ## The Windows translator
@@ -374,7 +377,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 - `seh.rs` implements Windows exceptions from the unwind tables in the program. Statically
   linked C++ exceptions work through it.
 - `gui.rs` and `res.rs` implement windows, controls, menus, dialogs and drawing, on top of
-  AXIOM's window system calls.
+  AXIOM's window system calls. `clip.rs` joins the Windows clipboard to AXIOM's: text is shared, other formats stay in the program.
 - A file's name comes in through `wname` or `aname`, or `wpath` and `apath` for one to open. They refuse half letters, which `wstr` and `astr` would make alike.
 - Windows paths map onto AXIOM's files: the whole disk is drive `C:` (`base::unix_path`).
 

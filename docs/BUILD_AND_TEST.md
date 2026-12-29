@@ -396,6 +396,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 | `what_is_typed_while_a_disk_is_slow_arrives` | QEMU lets the save disk write only 100 KB a second. A line typed while a large file is being saved arrives whole, although the mouse moves all the time |
 | `an_ordinary_mouse_takes_no_key_away` | The same with a mouse that shares the keyboard's line, not QEMU's own pointer. The pointer stays where it belongs |
+| `one_clipboard_for_all_programs` | `clip` and `clip --paste`: 1 MB, one byte more, bytes that aren't text |
+| `text_is_copied_out_of_the_terminal`, `notes_copies_cuts_and_pastes`, `a_shaky_hand_saves_what_is_there` | With the mouse and the keys: from Terminal into Notes, saved and compared, and one step back |
+| `a_paste_runs_nothing_unseen` | Several lines at AXIOM's prompt, also after Escape, and in programs that don't know of marks, whoever claims that they do |
+| `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
+| `a_program_asks_for_a_file`, `a_box_for_a_file_means_what_it_shows`, `a_box_for_a_file_takes_nothing_by_surprise`, `a_service_asks_nobody_for_a_file` | `waits pick` asks. What is typed there, the question before a file is replaced, and everything that can end the wait |
+| `a_windows_program_opens_and_saves` | The two Windows functions in both kinds of text, a buffer that is too small, a name that isn't text |
 | `notes_keeps_what_was_typed` | Closing and turning off ask first. Tabs, `\r\n`, the missing last line end and mode 755 are still there afterwards |
 | `notes_asks_before_it_writes_over` | Terminal changes a file that is open in Notes: `Cancel`, `Save mine` and `Don't save` |
 | `notes_never_shows_a_file_as_empty` | With the memory full, Notes says it can't open a file instead of showing nothing |

@@ -1,6 +1,6 @@
 # 13. One clipboard, text selection, and open and save boxes
 
-**Status:** Not built.
+**Status:** Built 2026-12-29, all four stages. X11 programs join in with stage 3 of 07.
 **Needs first:** nothing.
 
 ## Why
@@ -94,6 +94,7 @@ joins files, and `copy a b` is how people from DOS copy a file.
   or 0 for none), flags (1: capitals don't matter), and 0. Modes and flags that aren't known: 22.
 - The title is read with `sys::text`; path, name and extension with `sys::path`. The answer is `name::raw` of the path, and its
   length counts those bytes. The capacity must be at least 4096, else 34 at once.
+- "A service" is everything a service started, also when its own parent has ended (`Proc::service`).
 - Refusals in this order, so that a test in a script reaches the first ones: all addresses and the capacity; then error 6 for a script or a service, where
   nobody could answer; 16 for a second box of the same program; 24 above 60 windows; 12 without memory.
 - `PICK_FILE` waits in a loop on `task::block()` and holds nothing of the desktop meanwhile. **Whatever ends the loop, the box and its question go in one place,
@@ -138,10 +139,11 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 - `\r\n` and `\n` become `\r`. Every other control character is dropped: below 32 except tab, 127, and U+0080 to U+009F.
 - `term.rs` keeps mode 2004. When it is on, the text goes between `ESC [200~` and `ESC [201~`; no text can end that early, because ESC was dropped.
   When it goes off in the middle, the rest is dropped: the shell would run it. It counts only when a job in front turned it on, all of the sign itself, and only while that
-  job is still in front (`Tty::marked`): otherwise a file that is shown or a job in the background could turn it on, and a shell that doesn't know it would run every line without a question.
+  job is still in front, and only when the terminal gave it single keys then and does now (`Tty::marked`): otherwise a file that is shown, also by the shell itself, or a job in the background could turn it on, and a shell that doesn't know it would run every line without a question.
 - When it is off, one line end at the very end is dropped, and a text that still has line ends is asked about: `This text has <n> lines. The program may run each as a
   command.`, its first line through `brief`, buttons `Paste` and `Cancel`, `Cancel` marked for Enter.
 - AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends and tabs become spaces.
+- A marked paste begins only when the program has read what was typed before: Enter could have started another one. If that one knows no marks, the paste is looked at again.
 - A paste waits in the window (`Body::Term`), one at a time, not in the `Tty`: each `tick` gives at most 4 KB, and only while fewer than 4 KB wait unread. Control+C, Control+Z
   and closing the window drop the rest (a program with mode 2004 still gets the `ESC [201~`, or it would take all that follows for more of the paste); other keys wait behind it. A second paste meanwhile does nothing. `mem::tight` is asked first: `There isn't enough free memory to paste this.`
 - `LINE_MAX` holds for windows too. When an unfinished line is full the rest of the paste is dropped, and a message says so.
@@ -159,10 +161,11 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 - Buttons at the bottom: `Open` or `Save`, and `Cancel`. Closing the window and Escape are Cancel.
 - Open mode: double-clicking a file, or selecting one and pressing Enter or `Open`, answers its path. Folders are entered. Only plain files are answered, not devices or pipes.
 - Save mode: a one-line name box above the buttons, filled with the suggested name. Letters and Backspace go there, arrows move in the list, and choosing a file puts its name in the box.
+  When capitals don't matter, the program is a Windows program: names with `\ : * ? " < > |` are refused too, and an extension with such a sign, or with a `/`, counts as none.
   A name is refused, with a line saying why, when it is empty, `.` or `..`, has a `/` or a control character, or is over 255 bytes. The name of a folder enters it.
 - **The question is about the file that will really be written.** The kernel first adds the extension it was given, when the name has no dot. When capitals don't matter and there is no file of exactly that name, it looks for
   one that differs only in capitals. If there is a file, it asks once: title `Replace this file?`, text `<name> is already here. Saving will replace it.`, buttons `Replace` and `Cancel`, `Cancel` marked for Enter; and it answers
-  with that file's name. The caller adds and changes nothing afterwards.
+  with that file's name. If another file has come in its place meanwhile, or somebody wrote to it, it asks again. The caller adds and changes nothing afterwards.
 - Of a suggestion with a `/` only the last part is used. A starting path counts from the program's current folder; if it isn't a folder, the nearest one above it, else `/home`.
 
 ### Windows
@@ -193,7 +196,7 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
   `windows_path` (`winrun/base.rs`), write it to the file buffer, set the two offsets at
   100 and 102 (file name start, extension start), return 1; return 0 on cancel with
   `CommDlgExtendedError` answering 0. The `A` forms convert and call the `W` forms.
-  - The file buffer holds the suggested name, perhaps with a folder, which goes before the starting folder. Names are read with `wname` and `aname`.
+  - The file buffer holds the suggested name, perhaps with a folder, which goes before the starting folder. One with `*` or `?` says what the program wants to see (Wine's Notepad gives `*.txt`): no name is suggested then. Names are read with `wname` and `aname`.
   - Buffer too small: answer 0, the needed size in its first two bytes, `CommDlgExtendedError` 0x3003.
   - The extension starts after the last dot of the last part; 0 when there is none.
   - A chosen path that isn't text, or has a `\` in it, is refused with a message in the words of `userland::words`, and the box opens again.

@@ -1,7 +1,7 @@
 # 07. Linux programs with windows
 
 **Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 4 built 2026-12-26
-(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3 waits for spec 13.
+(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3 can be built: spec 13 is.
 **Needs first:** 02 (epoll), 03 (local sockets).
 **Needed by:** 46, 66.
 
@@ -195,8 +195,7 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
 1. **`WIN_WAIT`, connection set-up, one window, PolyFillRectangle, PutImage, Expose, close.**
    `hello-x` opens a 300 by 200 window filled with colour `0x2060C0` and prints `shown`.
 2. **The whole request table.** `xeyes`, `xclock` and `xlogo` from this computer run.
-3. **Selections and the clipboard** joined to spec 13's `CLIP_SET` and `CLIP_GET` when that
-   is built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
+3. **Selections and the clipboard** joined to spec 13's `CLIP_SET` and `CLIP_GET`, which are built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
    kinds of program.
 4. **What toolkits ask for.** Built. One program of each kind was run, what stopped it was built, and that until it could be *used*: a sum typed in and
    a number clicked, a word given back after Enter and after a click. These ran on 2026-12-26:

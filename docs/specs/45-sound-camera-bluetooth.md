@@ -27,7 +27,7 @@ and often a headset without a wire.
 
 ## Design
 
-**One mixer, in a program, not the kernel.** `/axiom/sound` owns the card, mixes, and speaks
+**One mixer, in a program, not the kernel.** (Until this is built, the kernel mixes: 10. Then `/dev/dsp` feeds `/axiom/sound`, and the translators stay as they are.) `/axiom/sound` owns the card, mixes, and speaks
 PulseAudio's protocol on a local socket. Firefox lists PulseAudio among its needs, and Brave loads
 ALSA's library, whose settings file can send it to the same socket. The kernel's part stays small:
 a ring of samples in, a ring out.

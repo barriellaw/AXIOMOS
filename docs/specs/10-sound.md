@@ -148,7 +148,7 @@ Numbers from `/usr/include/linux/soundcard.h`. Anything else answers 22.
 - Opened only for reading, it answers 19: there is nothing to record with.
 - `sync` waits until the voice is empty, the pieces at the card at that moment came back, and 30 ms more. A signal ends it (4). Without a card the clock ends it.
 - Closing waits for nothing: queued sound keeps playing to its end, then the voice goes. The same when a program is closed.
-- At most 32 voices, and 8 for one program; one more answers 16. One that was closed counts until it is silent.
+- At most 32 voices, and 8 for one program (against mistakes, not malice: a program can start more of itself); one more answers 16. One that was closed counts until it is silent.
 - After `fork` both have the same voice, as with any open file.
 - Converting: a step of `rate << 16 / 48000` in `u64`; the place between two frames is kept from write to write; blended in `i64`. 8-bit to 16-bit by `(v - 128) << 8`; one channel to
   two by copying. Mixing: a sum in `i32`, held to `i16`.
@@ -156,27 +156,47 @@ Numbers from `/usr/include/linux/soundcard.h`. Anything else answers 22.
 
 ### Windows
 
-In `sound.rs`, written against `/dev/dsp`:
+In `sound.rs`, written against `/dev/dsp`. Numbers are Microsoft's, from memory where no header here had them.
 
-- `Beep(frequency, milliseconds)`: a square wave at one quarter volume. Returns when done.
-- `MessageBeep(kind)`: an 880 Hz tone for 120 ms, without waiting.
-- `PlaySoundA/W(name, module, flags)`, `sndPlaySoundA/W`: a WAV file by path, or from memory
-  when flag `4` is set; flag `1` returns at once; flag `8` loops until called with a null
-  name. Only uncompressed WAV (format tag 1). Anything else returns 0.
-- `waveOutGetNumDevs` (1), `waveOutGetDevCapsA/W`, `waveOutOpen`, `waveOutPrepareHeader`,
-  `waveOutUnprepareHeader`, `waveOutWrite`, `waveOutReset`, `waveOutPause`,
-  `waveOutRestart`, `waveOutClose`, `waveOutGetPosition`, `waveOutSetVolume`,
-  `waveOutGetVolume`. A device handle owns one `/dev/dsp` file and one thread that writes
-  queued headers in order, sets the "done" flag (bit 0) in each, and tells the program in the
-  way `waveOutOpen` asked for: a callback function, a window message (`0x3BD` for done), or
-  an event.
+**What is heard.** `write` takes half a second ahead. So everything here writes only while less than 100 ms are unheard (`0x80045017`), at most 20 ms at once, and looks again every 5 ms.
+From a program's call to the ear that makes about 160 ms at most.
+
+**Voices.** `Beep` has one for the whole program, `PlaySound` and `MessageBeep` share another, each `waveOutOpen` has its own. When the kernel says 16, `waveOutOpen` answers 4 ("taken"), and
+the others stay silent for as long as the sound would take.
+
+- `Beep(frequency, milliseconds)`: a square wave at a quarter of full volume. 37 to 32767 Hz, otherwise 0 and error 87; above 20000 it is silent. Returns after that many milliseconds by the clock,
+  without waiting for the 60 ms on their way: programs play tunes with it.
+- `MessageBeep(kind)`: 880 Hz for 120 ms, without waiting. Always 1.
+- `PlaySoundA/W(name, module, flags)`, `sndPlaySoundA/W(name, flags)`, asked in this order, because `0x40004` contains `4`: no name, or flag `0x40`, ends what plays; `0x40004` is a resource of the kind
+  `WAVE` in `module`; `4` is memory; `0x10000` is one of Windows' own sounds, for which the tone of `MessageBeep` is played; else a file. A file that isn't there: the tone and 1, as in Windows, or 0
+  with flag `2`. Flag `1` returns at once, `8` with `1` repeats until ended, and with `0x10` the answer is 0 while another plays. Otherwise a new sound ends the one before.
+- What is played is read or copied whole before `PlaySound` returns, 64 MB at most. In a WAV the pieces are walked; the length of `data` is cut to what is there; an odd piece has a byte behind it.
+  Kind 1, or `0xFFFE` whose own kind is 1; 8 or 16 bits; one or two channels; 4000 to 192000 Hz. Anything else, and one without `fmt ` before `data`, answers 0.
+- `waveOutOpen(handle, device, format, to, own, flags)`: device 0 or -1, else 2. The same formats, else 32. Flag `1` only asks. Flags `& 0x70000`: `0x10000` tells a window, `0x30000` a function, `0x50000`
+  an event, `0` nobody, others answer 8. Told are open `0x3BB`, close `0x3BC` and done `0x3BD`: a function gets `(device, message, own, header, 0)`, a window the device in `wParam` and the header in `lParam`,
+  an event is only set. `GetMessage` sleeps 10 ms at most while a device tells a window: nothing else wakes it.
+- The header, 48 bytes: address at 0, length `u32` 8, own 16, flags `u32` 24, rounds `u32` 28. Flags: done 1, prepared 2, first of a loop 4, last of a loop 8, waiting 16. `waveOutWrite` takes 1 away and sets 16;
+  done takes 16 away and sets 1. **Done means heard.** One header with 4 and 8 is played as many rounds as it says, until `waveOutBreakLoop`. A loop over several headers is played once.
+- A device has one thread, made with `kernel::thread`: it runs the program's function, which needs the thread's block and variables. No lock is held meanwhile, because programs call `waveOutWrite` from there.
+  A header is touched only while it waits: the program frees it afterwards.
+- `waveOutReset`: what waits is dropped, every header is done, in order, before it returns, and the position is 0. `waveOutPause`: what wasn't heard is taken back (unheard before `0x5000`, less unheard after it)
+  and played after `waveOutRestart`. Up to 60 ms are still heard after both.
+- `waveOutGetPosition`: written less unheard since the last reset, as milliseconds (1), frames (2) or bytes (4, and for every other kind).
+- `waveOutSetVolume`: right in the upper 16 bits, left in the lower. The samples `winrun` writes are scaled, heard after 100 ms. With device number 0 it counts for devices opened later.
+- Answers: 0 fine, 4 taken, 5 no such device, 8 not supported, 11 a bad argument, 32 a format that can't be played, 33 closed or taken back while something waits, 34 not prepared.
+- What programs call to look for sound, or they would stop with code 120: `waveInGetNumDevs`, `midiOutGetNumDevs`, `midiInGetNumDevs`, `mixerGetNumDevs`, `auxGetNumDevs`, `joyGetNumDevs` answer 0; opening one of those 2;
+  `waveOutMessage`, pitch and speed 8; `mciSendString`, `mciSendCommand` 306 ("not installed").
 
 ### DOS speaker
 
-Port `0x43` with value `0xB6` then two writes to `0x42` set a divisor; the tone is
-`1193182 / divisor` Hz. Bits 0 and 1 of port `0x61` both set mean the speaker is on.
-`port_in(0x61)` returns the last value written with bit 5 toggling as now. While on, `dosrun`
-writes a square wave to its voice in step with its own clock.
+- Port `0x43`: bits 7 and 6 must be 2 (channel 2), else nothing. Bits 5 and 4: 3 low then high, 1 only low, 2 only high, 0 changes nothing. Then `0x42` takes the divisor. 0 counts as 65536. The tone is
+  `1193182 / divisor` Hz, silent above 20000, at a quarter of full volume.
+- Port `0x61`: bits 0 and 1 both set turn the speaker on. Reading gives them back as last written, bit 4 turned over at every reading (programs count it to wait), and bit 5 as channel 2's own state, from the clock
+  and the divisor, when bit 0 is set. (Before, it always gave `0x20`.) Bit 1 without bit 0 is a program that moves the speaker itself, to play samples: silent.
+- **The tone doesn't come from `dosrun`'s loop,** which sleeps while a program waits for a key or by int 15h/86h, the usual way to time a beep. `port_out` notes when what changed; a thread makes samples of the
+  notes, 40 ms behind the clock, and keeps 100 ms or less unheard. Between two notes the wave goes on where it was. At most 4096 notes; then the newest takes the place of the last.
+- The voice is opened when the speaker is first turned on. If that fails the program goes on in silence. At the end of the program the tone ends, and what was noted before is played first, 200 ms at most.
+- The clock at `0x46C` moves 18.2 times a second. (It moved once a second, by 18.)
 
 ## Stages
 
@@ -210,7 +230,10 @@ sent. Every test skips with a printed line when `qemu-system-x86_64 -device help
 - `tests/sound.rs`, without QEMU: rates 4000 and 192000, all formats, odd lengths, cut at every byte, a format changed with sound queued, 32 voices at their loudest.
 - `attack`: each request with its argument at a kernel address; `write` from one; `write` of `1 << 40` bytes; a 9th voice of one program and a 33rd of all; `fork` while
   writing; stopped and killed while waiting.
-- Stages 3 and 4: a Windows and a DOS sample through the same file, and each once by the clock without a card. **Their contracts above haven't been mended yet**: before stage 3.
+- Stages 3 and 4: a Windows and a DOS sample through the same file, and each once by the clock without a card. And, because these would pass although they are broken:
+  the last header of a second is done after 0.9 to 1.3 s, and the position in the middle is between a third and two thirds; the function runs on another thread that has its own variables; reset, pause and close while
+  something waits; two `Beep`s take as long as both; a pause between tones is measured by the clock, since the file doesn't show it; the DOS sample waits by int 15h/86h and by `0x46C`; divisor 0; a million writes to `0x42`;
+  one second of `waveOut` beside twenty busy programs ends after 1.3 s at most (coming too late shows nowhere else).
 
 ## Open questions
 
@@ -218,7 +241,8 @@ sent. Every test skips with a printed line when `qemu-system-x86_64 -device help
   `cargo run` starts without sound and says so once:
   `This computer's QEMU has no sound card AXIOM can use, so AXIOM will be silent.`
 - **Volume control.** Default: one system volume in the kernel, 0 to 100, shown in spec 14's
-  Settings when that exists; `waveOutSetVolume` sets the voice's own.
+  Settings when that exists; `waveOutSetVolume` scales what `winrun` writes. Until then nothing in AXIOM makes a loud program quieter.
+- **Character 7,** which beeps in DOS and in terminals, stays silent. Default: later, with the volume.
 
 ## Documents to write from
 

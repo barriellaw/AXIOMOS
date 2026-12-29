@@ -182,6 +182,41 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
   Expose.
 - Unmapping closes the AXIOM window; mapping creates it again.
 
+### One clipboard with everybody else (stage 3)
+
+AXIOM's clipboard is one text and a count that goes up with every change (`CLIP_SET` and `CLIP_GET`, spec 13). X11 has no clipboard: a program says that it
+*has* the selection `CLIPBOARD`, and others ask it for that, each time and in the form they want. The server stands between the two. The rules are in a new
+file, `clip.rs`, without system calls; `Desktop` gets three functions for the clipboard: its count and length, its text, and a new text. The kernel
+doesn't change.
+
+**From an X11 program to AXIOM.** When a program takes `CLIPBOARD`, also when it had it already, the server asks it for the text at once, as any program
+would: later the program may be gone.
+
+- It asks for `UTF8_STRING`, then, if that is refused, for `STRING` (Latin-1). `\r\n` becomes `\n`, and zeros at the end are left out.
+- The answer goes to a window of the server's own (`COPIER`, `0x14`), which only a program that was asked can write to, under a name for each connection
+  (`_AXIOM_COPY` and its number). It counts as that program's properties.
+- A long text may come in pieces (`INCR`). Each is taken out when it is there. What is longer than 1 MB is still taken, so that the program doesn't wait for ever, and thrown away.
+- One question at a time: a program that takes `CLIPBOARD` again meanwhile is asked again afterwards. If another program takes it, what the first one still says counts for nothing.
+- **What can't be had as text empties AXIOM's clipboard:** a picture, too long a text, one refused, or no answer for 5 seconds. Otherwise Terminal would paste what was
+  copied before that, which nobody expects. Windows programs do the same. Between X11 programs a picture still works, because they ask each other.
+- When the program ends, its text stays. When it says that it has nothing any more, AXIOM's clipboard is emptied a second later, unless the program has ended by then:
+  a password manager means it, and GTK 3 says it whenever a window closes.
+
+**From AXIOM to X11 programs.** The server looks at the count each time it wakes, before anything else. If somebody else has copied, the program that had `CLIPBOARD` is told
+that it lost it (SelectionClear), before it hears of the key that pastes: it would paste its own old text otherwise. Nothing wakes the server when somebody copies.
+
+- While no X11 program has `CLIPBOARD` and there is a text, the server has it: `COPIER` is its owner, and answers are written by the server itself.
+- It gives `TARGETS`, `MULTIPLE`, `TIMESTAMP`, `UTF8_STRING`, `STRING` (with `?` for what Latin-1 lacks), `TEXT`, `text/plain` and `text/plain;charset=utf-8`. Always whole, never in pieces: 1 MB
+  fits into a property. If the program has no room for it, the answer is that there is none.
+- **`PRIMARY`,** what is selected and not copied, stays among X11 programs: selecting must not replace what somebody copied. While none of them has it, it
+  gives AXIOM's clipboard, too.
+
+**XFIXES, version 1.0.** GTK 4 looks at a clipboard only when that extension says that it changed. Of its requests, QueryVersion and SelectSelectionInput do something;
+ChangeSaveSet and SelectCursorInput are taken, and GetCursorImage gives an empty picture. A program may listen for 256 pairs of window and selection. It hears who has the selection, which GetSelectionOwner tells everybody
+anyway.
+
+Whatever is copied is never written to the server's log. Work for it counts like drawing, so that a program that asks for 1 MB again and again waits for its turn.
+
 ### Limits, because programs are not trusted
 
 - A request longer than 16 MB closes the connection.
@@ -196,7 +231,8 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
    `hello-x` opens a 300 by 200 window filled with colour `0x2060C0` and prints `shown`.
 2. **The whole request table.** `xeyes`, `xclock` and `xlogo` from this computer run.
 3. **Selections and the clipboard** joined to spec 13's `CLIP_SET` and `CLIP_GET`, which are built: the server owns the `CLIPBOARD` and `PRIMARY` selections on behalf of other
-   kinds of program.
+   kinds of program. How: "One clipboard with everybody else" above. Done when `xclip`, a GTK 3, a GTK 4 and a Qt program from this computer have each copied a text to
+   Terminal and pasted one from there, and a small Windows program has done both with `hello-x`.
 4. **What toolkits ask for.** Built. One program of each kind was run, what stopped it was built, and that until it could be *used*: a sum typed in and
    a number clicked, a word given back after Enter and after a click. These ran on 2026-12-26:
 
@@ -243,6 +279,8 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
   waits for its window; otherwise print `SKIPPED: xeyes`.
 - A script-mode test starts `/axiom/xserver &` and runs a small sender of bad bytes
   (`hello-x --garbage`), then `hello-x --check`, which connects and prints `server alive`.
+- Stage 3, without QEMU, in `tests/xserver.rs`: both ways; pieces; too long; refused; no answer; a program that ends or gives up; two that copy at once; a changed count before a key; every form, several at once;
+  `PRIMARY`; listening; and a program that lies about each of these. In AXIOM: `hello-x --copy` and `--paste` with `clip`, and `xclip` when this computer has it.
 - `attack`: `WIN_WAIT` takes no address. Add one step that reads from the file it returns
   into a kernel address (error 14 or 22).
 

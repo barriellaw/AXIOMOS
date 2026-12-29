@@ -176,6 +176,7 @@ There is no job 7. Type jobs for a list.
 | Number | Limit | Start value | Enforced in | When reached |
 |---|---|---|---|---|
 | 1 | File size | none | `Open::write`, 76, 77, 285 when it makes a file longer | signal 25, error 27 |
+| 2 | Memory that can be written | none | `mmap`, `mprotect`, `mremap`, `brk` | error 12 |
 | 3 | Stack | 8 MB | reported only | |
 | 4 | What a crash leaves | 0 | AXIOM leaves nothing | |
 | 6 | Threads and programs | one for each MB of memory, 256 to 4096* | `clone` | error 11 |
@@ -205,8 +206,12 @@ regions and, without flag `0x100`, the pages that are its own. Shared ones aren'
 **File size.** Only files count, also those without a name (319), not pipes, sockets and devices. A write that crosses the limit is short and says so. One that begins at or above it, and isn't empty, gets 25 and 27, also in the middle of
 a longer file. The signal belongs to the answer of the whole call: `writev` whose first part fits answers with that part, without a signal. Making a file shorter always works. A length or a place below 0 (22), a folder (21) and a device (22) get their own errors, without a signal. The kernel's own error 27, for a file too long for AXIOM, comes without a signal.
 
-**Memory** is the sum of a program's regions, whatever they are for, but without the 8 MB of stack that `exec` sets aside*: Linux counts only what the stack has used. New memory over old counts once. What `mremap` makes larger has to be there and be one thing (14), or a program could name a longer piece than it has and pay only for the difference. `brk` answers with the old end.
+**Memory** (9) is the sum of a program's regions, whatever they are for, but without the 8 MB of stack that `exec` sets aside*: Linux counts only what the stack has used. New memory over old counts once. What `mremap` makes larger has to be there and be one thing (14), or a program could name a longer piece than it has and pay only for the difference. `brk` answers with the old end.
 `exec` of something that doesn't fit fails with 12 and the old program goes on*. The limit holds for one program, not for its children together, and not for files in `/tmp`.
+
+**Memory that can be written** (2) is the part of it that is private and may be written to: not what is only reserved, only read, or shared, and not the stack from `exec`. It is asked in the same places, and in `mprotect` when something that couldn't
+be written becomes writable: all of that counts before any of it changes*, where Linux may have changed a part. `exec` doesn't ask, as on Linux. Added 2026-12-29 for 63: programs made with Go reserve over 500 MB of addresses before they start, and Node more, so with 9 at 512 MB
+neither runs, here or on Linux. With 2 at 200 MB both do.
 
 ### Timers (222 to 226)
 

@@ -96,7 +96,7 @@ files = 256
 | `stays-on` | One sentence saying why it can't be turned off. Only in AXIOM's own files | none |
 | `only` | Any of `charger`, `free-network` (one that doesn't cost money), `idle` | none |
 | `if-off` | One sentence for people: what is missing while it is off | needed for AXIOM's own |
-| `memory`, `files` | Limits, set with `prlimit` before it starts. `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB; a number from 16 to 65536, of which more than 4096 is refused until 89 raises the most | 512 MB, 1024 |
+| `memory`, `files` | What each of its programs may have: `"200 MB"` or `"2 GB"`, 1 MB to 1024 GB, of memory that can be written (limit 2 of 24, not 9: much is only reserved, and programs made with Go would not even start); and open files (limit 7), a number from 16 to 65536, of which more than 4096 is refused until 89 raises the most. Both are set as the lower and the upper limit, so the service can't raise them | 512 MB, 1024 |
 
 - **How it is written.** One `name = value` on a line; blank lines and lines that begin with `#` are skipped. A value is
   `"text"`, a number, or a list of texts in `[ ]`. In a text, `\"` and `\\` stand for `"` and `\`, and nothing else follows a
@@ -124,6 +124,7 @@ files = 256
   backup.service line 5: "every" can't be "0m". It takes a time from "1m" to "366d", like "6h".
   backup.service line 6: "at" and "every" can't be used together.
   backup.service line 3: only AXIOM's own services may use "stays-on".
+  backup.service line 9: "files" can't be more than 4096 yet.
   backup.service line 8: "only" can't be used yet: AXIOM doesn't know about batteries and paid networks.
   backup.service isn't text.
   Backup.service has to be renamed: in front of ".service" it takes 1 to 32 of a to z, 0 to 9 and -.
@@ -285,8 +286,8 @@ read the answer; how long the thing takes in between doesn't count. When all pla
 go, or if there is none, the one that has waited longest; what it asked for is still done. `start` and `again` answer `no`, and why, as soon as the first try fails.
 
 `stop` and `start` hold until the watcher starts again, usually with AXIOM, except for a job. `start` also works for one that is off or given up, and counts its
-tries from 0. `stays-on` refuses `stop` and `off` with its sentence. `check` goes by the administrator's rules unless the file is in AXIOM's or a person's folder. It refuses a link, as the watcher does. It also says that a service has to stay in the foreground, and until
-stage 4 that `memory` and `files` aren't held to yet.
+tries from 0. `stays-on` refuses `stop` and `off` with its sentence. `check` goes by the administrator's rules unless the file is in AXIOM's or a person's folder. It refuses a link, as the watcher does. It also says that a service has to stay in the foreground, and
+what it may have: `Each of its programs may use 512 MB of memory and have 1024 files open.`
 
 For a job:
 
@@ -363,8 +364,8 @@ each. Those with `stays-on` show that sentence instead of a switch.
 
 - **Before accounts are switched on,** the watcher has to take on the person's rights for everything in their two folders: reading files, the state, the logs. Today it is the
   administrator there, and a folder on the way may be a link. `gather`, `remember`, `write` and `add_one` in `main.rs` are the places.
+- The limits are set in `child` in `main.rs`, last before `execve`: the watcher's own files have higher numbers than a service may use. A limit that can't be set is told like a program that can't start.
 - The limit on memory holds for each program of a service by itself, not for all of them together, and what it writes to `/tmp` isn't counted.
-- `prlimit` has to be called in `child` in `main.rs`, between `fork` and `execve`, where nothing may ask for memory. `check` says until then that `memory` and `files` aren't held to.
 - `read::next` takes a zone, and `plan` in `watch.rs` gives it none, which is UTC. 14 changes that one place, the words `UTC` in the answers, and `since` when the zone changes.
 - A window about a job is only for AXIOM's own. A person's own failing job is seen in `services` and its log until 57 is built.
 - A job of AXIOM's own that hangs for weeks is told to nobody: only its log says that its times are left out. The first one with a time should decide after how long that is worth a window.

@@ -2325,7 +2325,7 @@ fn a_paste_runs_nothing_unseen() {
     if !ready() || !tools() { return; }
     let data = save_disk("pasted", 2048);
     let mut d = desk_with("pasted", &data, &[("/t/a", format!("busybox printf 'touch /home/ran\\necho b\\t\\033[201~c\\n' | clip\nbusybox printf '{MARK}\\n'\n").as_bytes()),
-        ("/t/b", format!("busybox yes | busybox tr -d '\\n' | busybox head -c 1048576 | clip\nbusybox printf '{MARK}\\n'\n").as_bytes())]);
+        ("/t/on", b"\x1b[?2004hlooked at\n"), ("/t/b", format!("busybox yes | busybox tr -d '\\n' | busybox head -c 1048576 | clip\nbusybox printf '{MARK}\\n'\n").as_bytes())]);
     d.terminal("c l e a r");
     painted(&mut d, "a");
     // At the prompt it is one line, which can be looked at. The end of it says whether all of it came.
@@ -2339,6 +2339,12 @@ fn a_paste_runs_nothing_unseen() {
     d.keys("ret ctrl+shift+v");
     d.said(asked, 2);
     d.keys("left ret ret ctrl+d");
+    // A file that is only looked at says that pastes are marked. The shell behind it knows nothing of that.
+    d.keys("b u s y b o x spc s h ret c a t spc slash t slash o n ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+shift+v");
+    d.said(asked, 3);
+    d.keys("ret e x i t ret");
     std::thread::sleep(Duration::from_millis(300));
     // Far more than a program takes that doesn't read.
     d.keys("c l e a r ret");

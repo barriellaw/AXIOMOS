@@ -136,7 +136,8 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 
 - `\r\n` and `\n` become `\r`. Every other control character is dropped: below 32 except tab, 127, and U+0080 to U+009F.
 - `term.rs` keeps mode 2004. When it is on, the text goes between `ESC [200~` and `ESC [201~`; no text can end that early, because ESC was dropped.
-  When it goes off in the middle, the rest is dropped: the shell would run it.
+  When it goes off in the middle, the rest is dropped: the shell would run it. It counts only while the job that was in front when it went on is still in front (`Tty::marked`):
+  otherwise a file that is shown could turn it on, and a shell that doesn't know it would run every line without a question.
 - When it is off, one line end at the very end is dropped, and a text that still has line ends is asked about: `This text has <n> lines. The program may run each as a
   command.`, its first line through `brief`, buttons `Paste` and `Cancel`, `Cancel` marked for Enter.
 - AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends and tabs become spaces.

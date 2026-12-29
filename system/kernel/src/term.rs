@@ -14,9 +14,10 @@ const PALETTE: [u32; 16] = [0x1B2236, 0xF2667A, 0x6FD69A, 0xF2C46D, 0x6C9CFF, 0x
 enum St { Text, Esc, Csi, Osc, OscEsc, Skip }
 /// A line, counted from the first one this terminal ever had, and a cell in it. What is there stays there while lines come and go.
 pub type Place = (u64, usize);
-/// `gone`: lines that are kept no more. `sel`: what is selected, from where to where. `paste`: the program wants to be told what is pasted.
+/// `gone`: lines that are kept no more. `sel`: what is selected, from where to where. `paste`: a program wants to be told what is
+/// pasted, and `told`: it has just said so. Whether that still counts is asked with `Tty::marked`.
 pub struct Term {
-    pub gone: u64, pub sel: Option<(Place, Place)>, pub paste: bool,
+    pub gone: u64, pub sel: Option<(Place, Place)>, pub paste: bool, pub told: bool,
     pub cols: usize, pub rows: usize, pub cells: Vec<Cell>, pub x: usize, pub y: usize, pub cursor: bool, pub app_keys: bool,
     pub back: VecDeque<Vec<Cell>>, pub title: Option<String>,
     pen: Cell, inverse: bool, bold: bool, st: St, args: Vec<u32>, private: bool, more: u8, code: u32, osc: Vec<u8>,
@@ -27,7 +28,7 @@ fn color(n: u32) -> u32 {
 }
 impl Term {
     pub fn new(cols: usize, rows: usize) -> Term {
-        Term { gone: 0, sel: None, paste: false, cols, rows, cells: vec![BLANK; cols * rows], x: 0, y: 0, cursor: true, app_keys: false, back: VecDeque::new(), title: None, pen: BLANK, inverse: false, bold: false,
+        Term { gone: 0, sel: None, paste: false, told: false, cols, rows, cells: vec![BLANK; cols * rows], x: 0, y: 0, cursor: true, app_keys: false, back: VecDeque::new(), title: None, pen: BLANK, inverse: false, bold: false,
             st: St::Text, args: Vec::new(), private: false, more: 0, code: 0, osc: Vec::new(), top: 0, bot: rows - 1, saved: (0, 0), alt: None, wrap: false }
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -195,7 +196,7 @@ impl Term {
             b's' => self.saved = (self.x, self.y),
             b'u' => (self.x, self.y) = (self.saved.0.min(c - 1), self.saved.1.min(self.rows - 1)),
             b'h' | b'l' if self.private => for m in a { let on = b == b'h'; match m {
-                1 => self.app_keys = on, 25 => self.cursor = on, 2004 => self.paste = on,
+                1 => self.app_keys = on, 25 => self.cursor = on, 2004 => { self.paste = on; self.told |= on; }
                 47 | 1047 | 1049 => { self.sel = None; if on && self.alt.is_none() { self.alt = Some((self.cells.clone(), c, self.x, self.y)); self.clear(0, c * self.rows); }
                     else if !on && let Some((v, w, x, y)) = self.alt.take() { if v.len() == self.cells.len() && w == c { self.cells = v; (self.x, self.y) = (x, y); } } }
                 _ => {} } },

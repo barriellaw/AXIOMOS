@@ -240,9 +240,9 @@ fn put(text: &mut Text, s: &str) -> bool {
 }
 /// Gives a terminal the next piece of a paste, as long as its program keeps up. False: a line got so full that the rest was left out.
 fn feed(tty: &Tty, paste: &mut Option<Paste>) -> bool {
-    let (Some(p), Screen::Window(t)) = (paste.as_mut(), &tty.screen) else { return true };
+    let Some(p) = paste.as_mut() else { return true };
     // It doesn't wait for a paste any more, and would take the rest for what a person typed.
-    if p.marked && p.at < p.end && !t.borrow().paste { p.at = p.end; }
+    if p.marked && p.at < p.end && !tty.marked() { p.at = p.end; }
     if tty.pending() >= PIECE { return true; }
     for _ in 0..PIECE {
         let Some(&b) = p.text.get(p.at) else { *paste = None; return true };
@@ -662,7 +662,7 @@ impl Desk {
             Body::Term { tty, ended: false, paste: paste @ None, scroll, .. } => {
                 let Screen::Window(t) = &tty.screen else { return };
                 if mem::tight(3 * mem::heap_cost(clip.len() + 64) as usize) { return message("Not pasted", "There isn't enough free memory to paste this."); }
-                let marked = t.borrow().paste;
+                let marked = tty.marked();
                 let mut s = pasted(clip);
                 if !marked && s.ends_with('\r') { s.pop(); }
                 let n = s.matches('\r').count() + 1;

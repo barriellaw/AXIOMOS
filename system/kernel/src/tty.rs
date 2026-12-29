@@ -54,6 +54,8 @@ pub struct Tty {
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
     /// Goes up whenever there may be something new to read; see `Open::arrivals`.
     pub arrived: Cell<u64>,
+    /// The job in front when a program last asked for marked pastes.
+    marks: Cell<i32>,
     line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
 }
 impl Tty {
@@ -61,7 +63,7 @@ impl Tty {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
     }
     /// Asks for all the memory a pseudo-terminal will ever need. False: there isn't enough.
     pub fn reserve(&self) -> bool {
@@ -73,8 +75,11 @@ impl Tty {
     }
     fn out(&self, b: &[u8]) {
         self.dirty.set(true);
-        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => t.borrow_mut().write(b), Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
+        match &self.screen { Screen::Serial => for c in b { serial(*c) }, Screen::Window(t) => { let mut t = t.borrow_mut(); t.write(b); if core::mem::take(&mut t.told) { self.marks.set(self.pgrp.get()); } } Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
     }
+    /// Whether the program in front wants to be told what is pasted. What another one printed, or a file that was only shown, doesn't count:
+    /// the shell behind it would take the marks for keys and run every line.
+    pub fn marked(&self) -> bool { matches!(&self.screen, Screen::Window(t) if t.borrow().paste) && self.marks.get() == self.pgrp.get() }
     pub fn pty(&self) -> Option<&Pty> { match &self.screen { Screen::Pty(p) => Some(p), _ => None } }
     /// Whether more may be typed at a pseudo-terminal. The desktop can't wait, and what a person types has no limit.
     pub fn takes_keys(&self) -> bool { self.closed.get() || self.ready.borrow().len() < TYPED_MAX }

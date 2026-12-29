@@ -213,7 +213,9 @@ unsafe fn dialog(p: usize, parent: H, proc: usize, param: isize) -> H {
 fn modal(h: H) -> isize {
     if h == 0 { return -1; }
     loop {
-        if let Some(r) = st().ended.remove(&h) { destroy(h); return r; }
+        // `destroy` takes the lock itself, so this has to let it go first.
+        let r = st().ended.remove(&h);
+        if let Some(r) = r { destroy(h); return r; }
         if !st().wins.contains_key(&h) { return 0; }
         pump(Duration::ZERO);
         match next(0, true) { Some(m) if m.message == 0x12 => { st().quit = Some(m.w); destroy(h); return 0; } Some(m) => if !dialog_key(h, &m) { dispatch(&m); }, None => pump(Duration::from_millis(50)) }

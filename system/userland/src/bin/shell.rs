@@ -156,6 +156,8 @@ thread_local! {
     static TERMINAL: Cell<Option<u64>> = const { Cell::new(None) };
     /// 2: `exit` was held back just now. 1: by the line before.
     static ASKED: Cell<u8> = const { Cell::new(0) };
+    /// What was heard of programs of the line that is just being started: a command of the shell's own in it may look at all children.
+    static EARLY: RefCell<Vec<(i32, i32)>> = const { RefCell::new(Vec::new()) };
 }
 /// Puts a group in front of the terminal: it gets the keys.
 fn put_in_front(terminal: u64, group: i32) { syscall(16, [terminal, 0x5410, &raw const group as u64, 0, 0, 0]); }
@@ -164,15 +166,18 @@ fn own_group() -> i32 { syscall(111, [0; 6]) as i32 }
 fn hear(how: u64) -> i64 {
     let mut s = 0i32;
     let pid = syscall(61, [-1i64 as u64, &raw mut s as u64, how, 0, 0, 0]);
-    if pid > 0 { JOBS.with_borrow_mut(|v| {
-        let Some((j, i)) = v.iter_mut().find_map(|j| j.pids.iter().position(|p| p.0 as i64 == pid).map(|i| (j, i))) else { return };
+    if pid > 0 { heard(pid as i32, s); }
+    pid
+}
+fn heard(pid: i32, s: i32) {
+    JOBS.with_borrow_mut(|v| {
+        let Some((j, i)) = v.iter_mut().find_map(|j| j.pids.iter().position(|p| p.0 == pid).map(|i| (j, i))) else { EARLY.with_borrow_mut(|e| e.push((pid, s))); return };
         match s { 0xFFFF => j.pids[i].1 = false, s if s & 0xFF == 0x7F => j.pids[i].1 = true, s => {
             j.pids.remove(i);
             j.hurt |= s & 127 != 0;
-            if pid == j.last as i64 { j.code = if s & 127 == 0 { s >> 8 & 255 } else { 128 + (s & 127) }; }
+            if pid == j.last { j.code = if s & 127 == 0 { s >> 8 & 255 } else { 128 + (s & 127) }; }
         } }
-    }); }
-    pid
+    });
 }
 /// Hears what happened behind.
 fn look() { while hear(1 | 2 | 8) > 0 {} JOBS.with_borrow_mut(|v| v.retain(|j| !j.pids.is_empty())); }
@@ -181,11 +186,13 @@ fn tell() { look(); JOBS.with_borrow_mut(|v| for j in v { if !j.stopped() { j.to
 /// Waits for the job in front until it ended or stopped, and takes the terminal back.
 fn wait(terminal: u64, number: usize, before: &Option<Termios>) -> i32 {
     let with = |f: &mut dyn FnMut(&mut Job)| JOBS.with_borrow_mut(|v| f(v.iter_mut().find(|j| j.number == number).unwrap()));
-    let (mut going, mut hurt, mut code) = (true, false, 0);
-    while going {
+    let (mut hurt, mut code) = (false, 0);
+    loop {
+        let mut going = false;
+        with(&mut |j| { going = !j.stopped(); (hurt, code) = (j.hurt, j.code); });
+        if !going { break; }
         // Nobody left to wait for: somebody else heard of their end.
         if !matches!(hear(2), -4 | 1..) { with(&mut |j| j.pids.clear()); }
-        with(&mut |j| { going = !j.stopped(); (hurt, code) = (j.hurt, j.code); });
     }
     put_in_front(terminal, own_group());
     let mut stopped = None;
@@ -326,6 +333,8 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
         if background && terminal.is_some() { println!("{}", v[v.len() - 1].line()); }
         number
     });
+    // Older news about a number belongs to nobody any more.
+    for (pid, s) in EARLY.take() { if kids.contains(&pid) { heard(pid, s); } }
     if background { return Ok(0); }
     let end = if let Some(t) = terminal { wait(t, number, &before) } else {
         // No jobs, so a stop is nobody's business here.

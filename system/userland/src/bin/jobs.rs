@@ -191,7 +191,7 @@ fn spin(n: u128) { let t = Instant::now(); while t.elapsed().as_millis() < n { s
 fn used() {
     let own = |b: &[u64; 18]| b[0] * 1_000_000 + b[1] + b[2] * 1_000_000 + b[3];
     let ask = |who: i32| { let mut b = [0u64; 18]; call!(98, who, b.as_mut_ptr()); own(&b) };
-    let work = || start(|| { let mut v = vec![1u8; 60 << 20]; v[5] = 2; std::hint::black_box(&v); drop(v); spin(250); });
+    let work = || start(|| { let mut v = vec![1u8; 60 << 20]; v[5] = 2; std::hint::black_box(&v); drop(v); while ask(0) < 200_000 { std::hint::spin_loop(); } });
     let p = work();
     let mut b = [0u64; 18];
     call!(247, 1, p, 0, 4 | 0x100_0000, 0);
@@ -217,8 +217,8 @@ fn used() {
     let t = Instant::now();
     while seen.len() < 40 && t.elapsed().as_secs() < 3 { seen.insert(ask(0)); spin(1); }
     println!("small steps: {}, and of a thread: {}, unknown: {}", seen.len() >= 40, ask(1) > 20_000 && ask(1) <= ask(0), call!(98, 5, b.as_mut_ptr()));
-    let t = std::thread::spawn(|| spin(150));
-    t.join().unwrap();
+    // By its own time: on a busy computer it may get little of it.
+    std::thread::scope(|s| { s.spawn(|| { let t = ask(1); while ask(1) < t + 100_000 { std::hint::spin_loop(); } }); });
     println!("another thread's time isn't mine: {}", ask(0) > ask(1) + 50_000);
     let mut w = [0u64; 4];
     println!("times {}: mine {}, my children's {}", call!(100, w.as_mut_ptr()) > 0, w[0] + w[1] > 0, w[2] + w[3] > 20);

@@ -133,6 +133,9 @@ fn a_line_that_fails_leaves_the_shell_in_front() {
     for f in files { let _ = fs::remove_file(f); }
     has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for 32-bit computers.", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
     assert!(!t.contains("oops") && !t.contains("not found"), "{t}");
+    // One that ends while a command of the shell's own, later in the line, waits for something else. Nobody may wait for it again.
+    let t = typed("line-early", &[], &["busybox sleep 100 &\\r", "busybox cat &\\r", "busybox true | fg\\r", "seen\\r", "^D", "echo still here\\r", "exit\\r"]);
+    has(&t, &["busybox true | fg\nbusybox cat\nseen\nseen\n", "echo still here\nstill here\n", "the shell: ended with 0\n"]);
 }
 /// Only a person is asked to say it again.
 #[test]

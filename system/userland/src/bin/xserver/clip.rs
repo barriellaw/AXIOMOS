@@ -20,9 +20,12 @@ const SECRET: &[u8] = b"x-kde-passwordManagerHint";
 const MIME: &[u8] = b"text/plain;charset=utf-8";
 
 /// What a program that copied was asked for, and what it has written so far. `late`: it isn't waited for any more. `again`: it has copied once more since.
-/// `list`: whether it said which forms it has. `over`: what comes is thrown away.
-struct Ask { target: u32, name: u32, start: u32, heard: u32, late: bool, again: bool, list: bool, secret: bool, pieces: bool, over: bool, kind: u32, format: u8, text: Vec<u8> }
+/// `list`: whether it said which forms it has. `over`: what comes is thrown away. `window` and `time` are those of the question. `twice`: it copied again before it
+/// said anything, so it may take the question for an old one. `before`: when it was asked questions that count no more.
+struct Ask { window: u32, time: u32, twice: bool, before: Vec<u32>, target: u32, name: u32, start: u32, heard: u32, late: bool, again: bool, list: bool, secret: bool, pieces: bool, over: bool, kind: u32, format: u8, text: Vec<u8> }
 impl Ask {
+    /// It is still waited for, or will be asked again.
+    fn open(&self) -> bool { !self.late || self.again }
     /// When something has to be done about it, if it stays silent.
     fn due(&self, now: u32) -> Option<u32> {
         let left = |t: u32, most: u32| (most + 1).saturating_sub(now.wrapping_sub(t));
@@ -95,13 +98,14 @@ impl<D: Desktop> Server<D> {
             let now = self.now;
             match self.clip.asks.get_mut(&who) {
                 // It hasn't said anything yet, so it will answer with what it has now.
-                Some(a) if !a.late && a.heard == a.start && !a.again && !a.list && a.kind == 0 => {}
+                Some(a) if !a.late && a.heard == a.start && !a.again && !a.list && a.kind == 0 && a.window == window => a.twice = true,
+                Some(a) if a.heard == a.start && a.window != window => self.ask_for(who),
                 Some(a) if !a.late || now.wrapping_sub(a.heard) <= PATIENCE => a.again = true,
                 _ => self.ask_for(who),
             }
             return;
         }
-        if self.clip.secret == Some(who) || self.clip.asks.get(&who).is_some_and(|a| !a.late) { self.share(""); return; }
+        if self.clip.secret == Some(who) || self.clip.asks.get(&who).is_some_and(|a| a.open()) { self.share(""); return; }
         // It may say so only because a window closes or because it ends.
         let now = self.now;
         if !self.client(who).is_some_and(|c| c.closed.is_some_and(|t| now.wrapping_sub(t) <= GRACE)) { self.clip.gave_up = Some((who, now)); }
@@ -114,16 +118,17 @@ impl<D: Desktop> Server<D> {
     }
     /// Asks a program for what it has just copied.
     fn ask_for(&mut self, who: u32) {
-        self.clip.asks.remove(&who);
+        let mut before = self.clip.asks.remove(&who).map_or(vec![], |mut a| { a.before.push(a.time); a.before });
+        if before.len() > 8 { before.remove(0); }
         if !self.client(who).is_some_and(|c| c.out.len() < BEHIND) { return self.share(""); }
         let (target, name) = (self.atom(b"TARGETS"), self.atom(format!("_AXIOM_COPY{who}").as_bytes()));
-        self.clip.asks.insert(who, Ask { target, name, start: self.now, heard: self.now, late: false, again: false, list: false, secret: false, pieces: false, over: false, kind: 0, format: 8, text: vec![] });
+        self.clip.asks.insert(who, Ask { window: 0, time: 0, twice: false, before, target, name, start: self.now, heard: self.now, late: false, again: false, list: false, secret: false, pieces: false, over: false, kind: 0, format: 8, text: vec![] });
         self.question(who, target);
     }
     fn question(&mut self, who: u32, target: u32) {
         let clip = self.atom(b"CLIPBOARD");
         let (Some(s), Some(a)) = (self.input.selections.get(&clip).copied(), self.clip.asks.get_mut(&who)) else { return };
-        (a.target, a.kind, a.pieces, a.over, a.text) = (target, 0, false, false, vec![]);
+        (a.window, a.time, a.target, a.kind, a.pieces, a.over, a.text) = (s.window, self.now, target, 0, false, false, vec![]);
         let e = event(30, 0, W::default().w(self.now).w(s.window).w(COPIER).w(clip).w(target).w(a.name));
         if let Some(c) = self.client(who) { c.copies.get_or_insert(false); }
         self.tell(who, e);
@@ -147,7 +152,9 @@ impl<D: Desktop> Server<D> {
     /// A program has written into the server's window. Nothing that is wrong with it is an error: that would end most programs.
     fn wrote(&mut self, who: u32, name: u32, kind: u32, format: u8, how: u8, data: &[u8]) {
         let (last, now) = (self.copied_last(who), self.now);
-        self.costs(data.len() as u64 / 16);
+        // Everything makes room for what is put before it.
+        let moved = if how == 1 { self.clip.asks.get(&who).map_or(0, |a| a.text.len()) } else { 0 };
+        self.costs((data.len() + moved) as u64 / 16);
         let Some(a) = self.clip.asks.get_mut(&who).filter(|a| a.name == name) else { return };
         a.heard = now;
         if a.pieces && data.is_empty() {
@@ -169,10 +176,11 @@ impl<D: Desktop> Server<D> {
         if self.client(who).is_some_and(|c| c.copies == Some(true)) { self.tell(who, e); }
     }
     /// A program says that its answer is there, or with 0 for `prop` that there is none.
-    fn answered(&mut self, who: u32, target: u32, prop: u32) {
+    fn answered(&mut self, who: u32, time: u32, target: u32, prop: u32) {
         let (utf8, mime, incr, targets) = (self.atom(b"UTF8_STRING"), self.atom(MIME), self.atom(b"INCR"), self.atom(b"TARGETS"));
         let (last, now) = (self.copied_last(who), self.now);
         let Some(a) = self.clip.asks.get_mut(&who).filter(|a| a.target == target && !a.pieces) else { return };
+        if time != a.time && let Some(i) = a.before.iter().position(|t| *t == time) { a.before.remove(i); (a.kind, a.text) = (0, vec![]); return; }
         a.heard = now;
         let there = prop != 0 && a.kind != 0;
         if there && a.kind == incr {
@@ -183,6 +191,7 @@ impl<D: Desktop> Server<D> {
         let (kind, format, text, over) = (a.kind, a.format, std::mem::take(&mut a.text), a.over);
         if !last { return self.finish(who, None); }
         if target == targets {
+            if !there && std::mem::take(&mut a.twice) { return self.question(who, targets); }
             if !(there && !over && format == 32 && (kind == ATOM_ATOM || kind == targets)) { return self.question(who, utf8); }
             let forms: Vec<u32> = text.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             let secret = forms.contains(&self.atom(SECRET));
@@ -203,7 +212,7 @@ impl<D: Desktop> Server<D> {
     /// A program has ended (2), or a window of it has gone (1), and with it these selections. Its text stays: the server has it from now on.
     pub fn left(&mut self, who: u32, names: Vec<u32>, how: u8) {
         let clip = names.contains(&self.atom(b"CLIPBOARD"));
-        if clip && self.clip.asks.get(&who).is_some_and(|a| !a.late) || (clip || how == 2) && self.clip.secret == Some(who) { self.share(""); }
+        if clip && self.clip.asks.get(&who).is_some_and(|a| a.open()) || (clip || how == 2) && self.clip.secret == Some(who) { self.share(""); }
         if how == 2 {
             self.clip.asks.remove(&who);
             self.clip.listens.retain(|k, _| k.0 != who);
@@ -217,7 +226,7 @@ impl<D: Desktop> Server<D> {
     /// Requests about the server's own window, and about windows of programs that asked for something and are gone or have asked for much since. A program that was
     /// asked can't know, and most end at any error. None: this isn't about such a window.
     pub fn for_others(&mut self, who: u32, op: u8, d: u8, mut r: R) -> Option<Res> {
-        if !matches!(op, 2 | 3 | 14 | 15 | 18..=20 | 25) { return None; }
+        if !matches!(op, 2 | 3 | 14 | 15 | 18..=21 | 25) { return None; }
         let id = R(r.0).u32().ok()?;
         if id == ROOT || self.owner(id) == who { return None; }
         let mine = id == COPIER && self.client(who).is_some_and(|c| c.copies.is_some());
@@ -239,13 +248,15 @@ impl<D: Desktop> Server<D> {
                     let data = r.take(n.saturating_mul(format as usize / 8))?;
                     if mine { self.wrote(who, name, kind, format, d, data); }
                 }
-                20 if mine => return Ok(false),
+                // Nobody can read what is written there.
                 20 => self.answer(who, reply(0, W::default().w(0).w(0).w(0)))?,
+                21 => self.answer(who, reply(0, W::default().zeros(24)))?,
                 25 => {
                     let e = { r.take(8)?; r.take(32)? };
                     if e[0] & 127 != 31 { return Ok(false); }
                     let at = |i: usize| u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
-                    if mine && at(12) == self.atom(b"CLIPBOARD") { self.answered(who, at(16), at(20)); }
+                    if mine && at(12) == self.atom(b"CLIPBOARD") { self.answered(who, at(4), at(16), at(20)); }
+                    if old { let now = self.now; self.input.answered(who, id, (at(12), at(16)), now); }
                 }
                 _ => {}
             }

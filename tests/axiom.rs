@@ -1495,6 +1495,14 @@ fn attack() {
     assert_eq!((call!(0xA009, small, 4096, 4096), call!(0xA003, small)), (0, 0));
     // Everything a program had comes back when it is gone, however it was shared.
     let free = || { let t = fs::read_to_string("/proc/meminfo").unwrap(); t.lines().find_map(|l| l.strip_prefix("MemFree:")).unwrap().trim_end_matches("kB").trim().parse::<i64>().unwrap() };
+    // Nearly all memory in use: programs may go down to 16 MB. Nothing can be copied then, but what is there can still be taken away. It may be a password.
+    let much = vec![b'x'; 1 << 20];
+    let taken = (free() - (20 << 10)) as u64 * 1024;
+    let at = call!(9, 0, taken, 3, 0x22, -1i64, 0) as u64;
+    for i in 0..taken / 4096 { unsafe { ((at + i * 4096) as *mut u8).write_volatile(1); } }
+    assert_eq!((why(call!(0xA00B, much.as_ptr(), much.len())), call!(0xA00C, 0, 0, 0)), (-12, 16), "{} kB free", free());
+    assert!(call!(0xA00B, 0, 0) > 0, "{} kB free", free());
+    assert_eq!((call!(0xA00C, 0, 0, 0), call!(11, at, taken)), (0, 0));
     let round = || for _ in 0..4 { ends(&|| {
         for i in 0..150u64 {
             let f = memory(4 * 4096);

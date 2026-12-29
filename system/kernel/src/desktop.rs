@@ -132,7 +132,8 @@ pub const CLIP_MAX: usize = 1 << 20;
 /// After an error the old text is still there.
 pub fn clip_set(b: &[u8]) -> Result<u64, i32> {
     if b.len() > CLIP_MAX || core::str::from_utf8(b).is_err() { return Err(22); }
-    if mem::tight(mem::heap_cost(b.len()) as usize) { return Err(12); }
+    // Taking away what is there needs nothing, and it may be a password.
+    if !b.is_empty() && mem::tight(mem::heap_cost(b.len()) as usize) { return Err(12); }
     let c = CLIP.get();
     *c = (b.to_vec(), c.1 + 1);
     Ok(c.1)

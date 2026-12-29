@@ -1,6 +1,6 @@
 # 13. One clipboard, text selection, and open and save boxes
 
-**Status:** Built 2026-12-29, all four stages. X11 programs join in with stage 3 of 07.
+**Status:** Built 2026-12-29, all four stages. X11 programs joined in with stage 3 of 07, the same day.
 **Needs first:** nothing.
 
 ## Why
@@ -31,7 +31,7 @@ Copying a line from a terminal into a text editor is among the first things a pe
 - Pictures and files on the clipboard. A Windows program can still put other formats on its
   own clipboard for itself, as today.
 - Drag and drop.
-- X11 programs. Spec 07, stage 3, joins them to this clipboard.
+- X11 programs. Spec 07, stage 3, has joined them to this clipboard.
 - "Save as" in Notes, and undoing more than one step: 28.
 - Choosing folders or several files: 33.
 - Font, colour and print boxes (`ChooseFontW` and the others in the list `more()` in `res.rs`).
@@ -86,7 +86,7 @@ joins files, and `copy a b` is how people from DOS copy a file.
 
 | Number | Name | Arguments | Answer |
 |---|---|---|---|
-| `0xA00B` | `CLIP_SET` | text address, length | The new count, never 0. Error 22 when longer than 1 MB or not valid UTF-8, 14 for a bad address, 12 without memory. After an error the old text is still there. Length 0 empties it |
+| `0xA00B` | `CLIP_SET` | text address, length | The new count, never 0. Error 22 when longer than 1 MB or not valid UTF-8, 14 for a bad address, 12 without memory. After an error the old text is still there. Length 0 empties it, also without memory |
 | `0xA00C` | `CLIP_GET` | buffer address, capacity, address for the count (`u64`; 0 for none) | The clipboard's full length; copies the smaller of that and the capacity, cut at bytes. Capacity 0 just asks |
 | `0xA00D` | `PICK_FILE` | mode (0 open, 1 save), request address, buffer address, capacity | Length of the chosen path written to the buffer; 0 when cancelled |
 

@@ -1,7 +1,7 @@
 # 07. Linux programs with windows
 
 **Status:** Stages 1 and 2 built 2026-12-26 (`80650a5`, `3aae849`, `a1135a4`, `81ccb10`, `d4db189`, `02dfb36`, `a0127b5`). Stage 4 built 2026-12-26
-(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3 can be built: spec 13 is.
+(`33ac885`, `fe6f5c6`, `bf55bc9`, `d4ef84d`, `917e70c`, `6bda062`). Stage 3, the clipboard, built 2026-12-29 (`7fdd6b0`, `eb0819e` and what follows).
 **Needs first:** 02 (epoll), 03 (local sockets).
 **Needed by:** 46, 66.
 
@@ -187,8 +187,8 @@ SelectionClear 29, SelectionRequest 30, SelectionNotify 31, ClientMessage 33.
 
 AXIOM's clipboard is one text and a count that goes up with every change (`CLIP_SET` and `CLIP_GET`, spec 13). X11 has no clipboard: a program says that it
 *has* the selection `CLIPBOARD`, and others ask it for that, each time and in the form they want. The server stands between the two. The rules are in a new
-file, `clip.rs`, without system calls; `Desktop` gets three functions for the clipboard: its count and length, its text, and a new text. The kernel
-doesn't change.
+file, `clip.rs`, without system calls; `Desktop` gets three functions for the clipboard: its count and length, its text, and a new text. In the kernel
+one thing changes: an empty text is taken also when there is hardly any memory, or a password would stay.
 
 **From an X11 program to AXIOM.** When a program takes `CLIPBOARD`, also when it had it already, the server asks it at once, as any program would: later the
 program may be gone.
@@ -201,7 +201,8 @@ program may be gone.
   long or wrong it is: an X11 error ends most programs. It may also ask what that window is like: GTK 3 does, and says nothing if it can't.
 - A long text may come in pieces (`INCR`). The first is taken out only after the program has said that it is there, since `xclip` looks at the window only then. What is
   longer than 1 MB is taken and thrown away, so that the program doesn't wait for ever.
-- One question at a time for each program: if it takes `CLIPBOARD` again meanwhile, it is asked again afterwards. If another program takes it, what the first one still says counts for nothing.
+- One question at a time for each program: if it takes `CLIPBOARD` again meanwhile, it is asked again afterwards, or at once if it took it with another window and has said nothing yet. Programs made with
+  Xt say no to a question from before they copied again: then the list is asked for once more. An answer belongs to the question with its time. If another program takes it, what the first one still says counts for nothing.
 - **What can't be had as text empties AXIOM's clipboard:** a picture, too long a text, one refused, or none within 5 seconds of its last word or 30 in all. Otherwise Terminal would paste what
   was copied before that, which nobody expects. Windows programs do the same. Between X11 programs a picture still works, because they ask each other. A whole text that comes later
   still counts, if nobody has copied since.
@@ -226,8 +227,9 @@ QueryVersion gives the lower of what is asked for and 2.0. SelectSelectionInput 
 only the newest state, once it has read. Everything else version 2 has (regions, names of pointers) is taken and does nothing; FetchRegion, GetCursorName and the two for the pointer's picture get an empty
 answer. 84 adds real regions to this. It tells who has a selection, which GetSelectionOwner tells everybody anyway.
 
-**A program that is asked by another one** must not be ended by it either, as an error would. So a question is refused while 64 of that program are still open, instead of forgetting the oldest; what doesn't fit into the
-asking window is thrown away; and a window that went while the question was open can still be written to, without effect.
+**A program that is asked by another one** must not be ended by it either, as an error would. A question is never forgotten before it is answered, however long that takes: the program may be stopped. So one is refused while
+64 of that program from the last minute are open, or 256 to the same one. What doesn't fit into the asking window is thrown away. A window that went can still be written to until the answer, and for a minute after it, without
+effect. Whoever said that a long text comes may write its pieces, also when the one who asked has taken that word away before the notice.
 
 Whatever is copied is never written to the server's log. Work for it counts like drawing, so that a program that asks for 1 MB again and again waits for its turn.
 

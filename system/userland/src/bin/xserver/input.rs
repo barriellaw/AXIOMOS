@@ -16,11 +16,11 @@ pub struct Passive { window: u32, keys: bool, detail: u8, mods: u16, wants: Want
 pub struct Selection { pub who: u32, pub window: u32, pub time: u32 }
 /// A window that another program may put a property on, because it asked for what that program has.
 /// `open` until it says that the copy is there, `watch` when it wants to know when that has been read. Of the names, those
-/// with `true` may still be written. `old`: the window or its program has gone, or it has asked for much since. Whoever was asked doesn't know that, so for a
-/// minute (`since`) what it does there is no error and does nothing.
-struct Lent { by: u32, to: u32, window: u32, what: (u32, u32), names: Vec<(u32, bool)>, watch: bool, open: bool, old: bool, since: u32 }
+/// with `true` may still be written. `old`: the window or its program has gone, or it has asked for much since. Whoever was asked doesn't know that, so until it
+/// has answered, and for a minute (`since`) after that, what it does there is no error and does nothing. `long`: names under which it said that a long text comes.
+struct Lent { by: u32, to: u32, window: u32, what: (u32, u32), names: Vec<(u32, bool)>, long: Vec<u32>, watch: bool, open: bool, old: bool, since: u32 }
 impl Lent { fn is(&self, to: u32, window: u32) -> bool { self.to == to && self.window == window && !self.old } }
-/// How many questions of one program may be open, and how many to one. And for how long, in milliseconds.
+/// How many questions of one program from the last minute may be open, how many to one program may be at all, and the minute in milliseconds.
 const OPEN: usize = 64;
 const ASKED: usize = 256;
 const MINUTE: u32 = 60_000;
@@ -42,12 +42,13 @@ impl Input {
     pub fn old_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.old && l.to == to && l.window == window && l.names.iter().any(|n| n.0 == name)) }
     /// A window has gone (`by` is `None`), or a program that asked.
     fn ages(&mut self, by: Option<u32>, gone: impl Fn(u32) -> bool, now: u32) {
-        for l in &mut self.lent { if !l.old && (Some(l.by) == by || gone(l.window)) { (l.old, l.since) = (true, now); } }
-        self.tidy(now);
+        let mut any = false;
+        for l in &mut self.lent { if !l.old && (Some(l.by) == by || gone(l.window)) { (l.old, l.since, any) = (true, now, true); } }
+        if any { self.tidy(now); }
     }
     pub fn tidy(&mut self, now: u32) {
         if self.lent.is_empty() { return; }
-        self.lent.retain(|l| !(l.old || l.open) || now.wrapping_sub(l.since) < MINUTE);
+        self.lent.retain(|l| !l.old || l.open || now.wrapping_sub(l.since) < MINUTE);
         // Of those that were answered the last few are enough. They are in the order in which they were asked.
         let mut many: HashMap<u32, usize> = HashMap::new();
         for l in self.lent.iter().rev().filter(|l| l.old && !l.open) { *many.entry(l.to).or_default() += 1; }
@@ -64,6 +65,10 @@ impl Input {
         }
         to
     }
+    /// A program begins a long text there, which comes in pieces.
+    pub fn begins(&mut self, to: u32, window: u32, name: u32) { for l in &mut self.lent { if l.is(to, window) && l.open && l.names.contains(&(name, true)) && !l.long.contains(&name) { l.long.push(name); } } }
+    /// An answer about a window that is gone, or whose program is.
+    pub fn answered(&mut self, to: u32, window: u32, what: (u32, u32), now: u32) { if let Some(l) = self.lent.iter_mut().find(|l| l.old && l.open && l.to == to && l.window == window && l.what == what) { (l.open, l.since) = (false, now); } }
     /// The last piece of a text has been written.
     pub fn finished(&mut self, to: u32, window: u32, name: u32) { for l in &mut self.lent { if l.is(to, window) && !l.open { for n in &mut l.names { if n.0 == name { n.1 = false; } } } } }
     /// A program has ended. `left` are the things that are still there. Gives the selections it had.
@@ -481,7 +486,7 @@ impl<D: Desktop> Server<D> {
                 let has = self.input.selections.get(&name).map(|s| (s.who, s.window)).filter(|s| self.client(s.0).is_some_and(|c| c.out.len() < 1 << 20));
                 // Nothing that is still to be answered is forgotten to make room: whoever answers would get an error.
                 let l = &self.input.lent;
-                let has = has.filter(|h| h.0 == who || l.iter().filter(|l| l.open && !l.old && l.by == who).count() < OPEN && l.iter().filter(|l| l.open && l.to == h.0).count() < ASKED);
+                let has = has.filter(|h| h.0 == who || l.iter().filter(|l| l.open && !l.old && l.by == who && now.wrapping_sub(l.since) < MINUTE).count() < OPEN && l.iter().filter(|l| l.open && l.to == h.0).count() < ASKED);
                 let Some((to, window)) = has else { self.tell(who, event(31, 0, W::default().w(t).w(id).w(name).w(target).w(0))); return Ok(()) };
                 let mut names = vec![(if prop == 0 { target } else { prop }, true)];
                 // Several things at once: the property lists pairs of what and where. Only what the program itself wrote there counts.
@@ -493,7 +498,7 @@ impl<D: Desktop> Server<D> {
                     // Of those that are done the last few are enough, however often a program asks.
                     if l.iter().filter(|l| l.by == who && !l.old && !l.open).count() >= OPEN && let Some(l) = l.iter_mut().find(|l| l.by == who && !l.old && !l.open) { (l.old, l.since) = (true, now); }
                     let watch = l.iter().any(|l| l.to == to && l.window == id && l.watch);
-                    l.push(Lent { by: who, to, window: id, what: (name, target), names, watch, open: true, old: false, since: now });
+                    l.push(Lent { by: who, to, window: id, what: (name, target), names, long: vec![], watch, open: true, old: false, since: now });
                 }
                 self.tell(to, event(30, 0, W::default().w(t).w(window).w(id).w(name).w(target).w(prop)));
                 Ok(())
@@ -511,13 +516,12 @@ impl<D: Desktop> Server<D> {
                 if other != who {
                     // Another program only hears that what it asked for is there.
                     if e[0] & 127 == 31 && self.input.lent(who, to) {
-                        let (at, long) = (|i: usize| u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]), self.atom(b"INCR"));
+                        let at = |i: usize| u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
                         let Some(i) = self.input.lent.iter().position(|l| l.open && l.to == who && l.window == to && l.what == (at(12), at(16))) else { return Ok(()) };
                         // What is there can be read now and not changed, unless it only says that a long text comes in pieces.
-                        let more: Vec<u32> = self.window(to).map(|w| w.props.iter().filter(|p| p.1.kind == long).map(|p| *p.0).collect()).unwrap_or_default();
                         let l = &mut self.input.lent[i];
                         l.open = false;
-                        for n in &mut l.names { n.1 = more.contains(&n.0); }
+                        for n in &mut l.names { n.1 = l.long.contains(&n.0); }
                         self.tell(other, e);
                         return Ok(());
                     }

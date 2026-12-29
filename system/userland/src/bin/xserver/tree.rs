@@ -810,6 +810,7 @@ impl<D: Desktop> Server<D> {
                 self.known(who, name)?;
                 self.known(who, kind)?;
                 let data = r.take(n.saturating_mul(format as usize / 8))?;
+                if self.owner(id) != who && kind == self.atom(b"INCR") { self.input.begins(who, id, name); }
                 // One that was asked can't help it if the window it writes to has no room, or something else under that name.
                 match self.change(who, id, name, kind, format, d, data) { Err((ALLOC | MATCH, _)) if id != ROOT && self.owner(id) != who => Ok(()), r => r }
             }

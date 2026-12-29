@@ -3,7 +3,7 @@
 //! The kernel runs with interrupts off everywhere except while idling, on one CPU. That
 //! rule is what makes the plain `Global` cells below sound: nothing can run in between.
 use core::{arch::{asm, global_asm}, cell::UnsafeCell};
-use crate::{log, mem, task};
+use crate::{log, mem, signal::Told, task};
 
 pub struct Global<T>(UnsafeCell<T>);
 unsafe impl<T> Sync for Global<T> {}
@@ -238,7 +238,15 @@ extern "C" fn trap(f: &mut Frame) {
             14 => (11, "touched memory that isn't its own"),
             _ => (11, "did something it isn't allowed to"),
         };
-        task::fault(f, sig, what);
+        // What the program's own handler is told: where, or which instruction it was.
+        let told = match f.vec {
+            14 => Told { code: if why == mem::Fault::Nothing { 1 } else { 2 }, at: read_cr2(), more: 0 },
+            0 => Told { code: 1, at: f.rip, more: 0 },
+            16 | 19 => Told { code: task::cur().sum_trouble(f.vec == 19), at: f.rip, more: 0 },
+            6 => Told { code: 2, at: f.rip, more: 0 },
+            _ => Told::SYSTEM,
+        };
+        task::fault(f, sig, what, told);
     } else {
         let cr2 = read_cr2();
         panic!("trap {} err {:#x} at {:#x} addr {:#x} rsp {:#x}", f.vec, f.err, f.rip, cr2, f.rsp);

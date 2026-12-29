@@ -376,7 +376,7 @@ pub fn send(o: &OpenRef, v: &Source, to: Option<Name>, mut files: Vec<OpenRef>, 
         })();
         return match r {
             Err(_) if done > 0 => Ok(done),
-            Err(32) => { if flags & QUIET == 0 { task::cur().raise(13); } Err(32) }
+            Err(32) => { if flags & QUIET == 0 { task::cur().raise_own(13); } Err(32) }
             r => r.map(|_| done),
         };
     }

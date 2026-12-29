@@ -544,7 +544,7 @@ impl Open {
     /// This open file as the holder of locks. Every copy of its number is the same one.
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
-        match &self.what { What::Tty(t) => t.readable(), What::Master(t) => t.pty().is_some_and(|p| p.printed() > 0 || p.hung.get()), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due() > 0,
+        match &self.what { What::Tty(t) => t.readable(), What::Master(t) => t.pty().is_some_and(|p| p.printed() > 0 || p.hung.get()), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due(arch::now_ns()) > 0,
             What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
     }
     pub fn writable(&self) -> bool {
@@ -623,17 +623,15 @@ impl Open {
                 out[..8].copy_from_slice(&n.to_le_bytes());
                 8
             }
-            What::Timer(t) => { self.wait(|| t.due() > 0)?; mem::still(out, true)?; out[..8].copy_from_slice(&t.take().to_le_bytes()); 8 }
+            What::Timer(t) => { self.wait(|| t.due(arch::now_ns()) > 0)?; mem::still(out, true)?; out[..8].copy_from_slice(&t.take(arch::now_ns()).to_le_bytes()); 8 }
             What::Signals(_) if out.len() < 128 => return Err(22),
             What::Signals(s) => {
                 self.wait(|| self.readable())?;
                 mem::still(out, true)?;
                 let mut n = 0;
                 for o in out.as_chunks_mut::<128>().0 {
-                    let Some(sig) = task::cur().take(s.get()) else { break };
-                    o.fill(0);
-                    let (pid, how, status) = if sig == 17 { task::cur().proc.ended.take() } else { (0, 0, 0) };
-                    for (at, v) in [(0, sig as i32), (8, how), (12, pid), (40, status)] { o[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
+                    let Some((sig, told)) = task::cur().take(s.get()) else { break };
+                    for (to, v) in o.as_chunks_mut::<4>().0.iter_mut().zip(told.file(sig)) { *to = v.to_le_bytes(); }
                     n += 128;
                 }
                 n
@@ -689,7 +687,7 @@ impl Open {
             What::PipeW(p) | What::PipeRW(p) => {
                 let mut done = 0;
                 while done < data.len() {
-                    if p.readers.get() == 0 { task::cur().raise(13); return Err(32); }
+                    if p.readers.get() == 0 { task::cur().raise_own(13); return Err(32); }
                     let room = p.free();
                     if room == 0 || (data.len() <= PIPE_LEAST && room < data.len()) {
                         match self.wait(|| p.readers.get() == 0 || p.free() >= (data.len() - done).min(PIPE_LEAST)) {

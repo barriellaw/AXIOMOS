@@ -135,7 +135,7 @@ impl Tty {
                 // What was typed ahead was meant for the program that is being stopped.
                 if l & NOFLSH == 0 { self.flush(); self.unprint(); } else { self.line.borrow_mut().clear(); }
                 if l & ECHO != 0 { self.out(if k == cc[10] { b"^Z" } else if self.pty().is_none() { b"^C\r\n" } else if k == cc[0] { b"^C" } else { b"^\\" }); }
-                task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else if k == cc[1] { 3 } else { 20 });
+                task::signal_group(self.pgrp.get(), if k == cc[0] { 2 } else if k == cc[1] { 3 } else { 20 }, crate::signal::Told::SYSTEM);
                 continue;
             }
             if l & ICANON == 0 {

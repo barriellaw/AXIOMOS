@@ -122,7 +122,7 @@ impl Open {
             What::PipeRW(p) => (p.wrote.get(), p.room.get()),
             What::Event(e) => (e.wrote.get(), e.room.get()),
             What::Epoll(e) => (e.arrivals(), 0),
-            What::Timer(t) => (t.fired(), 0),
+            What::Timer(t) => (t.fired(arch::now_ns()), 0),
             What::Signals(_) => (crate::task::signals(), 0),
             What::Sock(s) => s.arrivals(),
             What::Windows(_) => (crate::desktop::events_seen(), 0),
@@ -134,33 +134,35 @@ impl Open {
     fn waitable(&self) -> bool { match &self.what { What::Node(_) => false, What::Dev(d) => *d == Dev::Random && self.path == "/dev/random", _ => true } }
 }
 
-/// `at` is when it fires next, in nanoseconds since the start, and stays there until the firing is read. 0 means off.
+/// `at` is when it fires next, in nanoseconds since the start, and stays there until the firing is read. 0 means off. `now` is always the
+/// time on the clock it was set by: for some timers of `signal` that is the time a program used.
 #[derive(Default)]
 pub struct Timer { at: Cell<u64>, every: Cell<u64>, before: Cell<u64>, pub wall: bool }
 impl Timer {
     pub fn new(wall: bool) -> Timer { Timer { wall, ..Default::default() } }
     /// How many times it fired since it was last read.
-    pub fn due(&self) -> u64 {
-        let (now, at, every) = (arch::now_ns(), self.at.get(), self.every.get());
+    pub fn due(&self, now: u64) -> u64 {
+        let (at, every) = (self.at.get(), self.every.get());
         if at == 0 || now < at { 0 } else if every == 0 { 1 } else { (now - at) / every + 1 }
     }
-    fn fired(&self) -> u64 { self.before.get().wrapping_add(self.due()) }
-    pub fn take(&self) -> u64 {
-        let n = self.due();
+    fn fired(&self, now: u64) -> u64 { self.before.get().wrapping_add(self.due(now)) }
+    /// 0: off.
+    pub fn at(&self) -> u64 { self.at.get() }
+    pub fn take(&self, now: u64) -> u64 {
+        let n = self.due(now);
         self.before.set(self.before.get().wrapping_add(n));
         if n > 0 { self.at.set(if self.every.get() == 0 { 0 } else { self.at.get().saturating_add(n.saturating_mul(self.every.get())) }); }
         n
     }
     /// The gap between firings, and how long until the next.
-    pub fn left(&self) -> (u64, u64) {
+    pub fn left(&self, now: u64) -> (u64, u64) {
         let (at, every) = (self.at.get(), self.every.get());
-        let next = at.saturating_add(self.due().saturating_mul(every));
-        (every, if at == 0 { 0 } else { next.saturating_sub(arch::now_ns()) })
+        let next = at.saturating_add(self.due(now).saturating_mul(every));
+        (every, if at == 0 { 0 } else { next.saturating_sub(now) })
     }
     /// `first` is a delay, or a time on this timer's clock. 0 turns it off.
-    pub fn set(&self, first: u64, every: u64, time: bool) {
-        let now = arch::now_ns();
-        self.before.set(self.fired().wrapping_add(1));
+    pub fn set(&self, first: u64, every: u64, time: bool, now: u64) {
+        self.before.set(self.fired(now).wrapping_add(1));
         self.every.set(every);
         self.at.set(if first == 0 { 0 } else if !time { now.saturating_add(first) } else if self.wall { first.saturating_sub(fs::unix_ns() - now).max(1) } else { first });
     }

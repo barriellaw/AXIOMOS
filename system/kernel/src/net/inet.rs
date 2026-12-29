@@ -241,7 +241,7 @@ pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Source, dest: Option<Name>, fl
         })();
         return match r {
             Err(_) if done > 0 => Ok(done),
-            Err(32) => { if flags & sock::QUIET == 0 { task::cur().raise(13); } Err(32) }
+            Err(32) => { if flags & sock::QUIET == 0 { task::cur().raise_own(13); } Err(32) }
             r => r.map(|_| done),
         };
     }

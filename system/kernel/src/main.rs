@@ -30,6 +30,7 @@ mod pci;
 mod ps2;
 mod random;
 mod save;
+mod signal;
 mod sys;
 mod task;
 mod term;
@@ -209,12 +210,12 @@ pub fn leave(restart: bool, asks: bool) {
     if let Some(l) = &mut s.leaving { l.restart = restart; return; }
     if s.watcher.is_none() && !marked(0) { power(restart); }
     s.leaving = Some(Leaving { restart, asks, since: arch::now_ns(), told: false });
-    if let Some(p) = &s.watcher { task::signal_proc(p, 15); }
+    if let Some(p) = &s.watcher { task::signal_proc(p, 15, signal::Told::SYSTEM); }
 }
 /// Sends a signal to the watcher and everything it started, wherever it went. Says whether anybody is there; signal 0 only asks.
 fn marked(sig: i32) -> bool {
     let all = task::procs().into_iter().filter(|p| p.service.get() && p.exited.get().is_none());
-    all.inspect(|p| task::signal_proc(p, sig)).count() > 0
+    all.inspect(|p| task::signal_proc(p, sig, signal::Told::SYSTEM)).count() > 0
 }
 /// Looks after the watcher in each round.
 fn services() {

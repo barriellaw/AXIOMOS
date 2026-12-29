@@ -85,6 +85,18 @@ fn who_may_use_a_terminal() { agrees("behind", axiom_host::JOBS, "keys behind gr
 /// What a program may have, and what it hears when it has all of that.
 #[test]
 fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "numbers files size memory written", "in parts: 100, signal 0; again -27, signal 25\n"); }
+/// Timers that send a signal, and what a program is told of who sent one.
+#[test]
+fn timers_ring_as_they_do_on_linux() { agrees("rings", axiom_host::RINGS, "making setting ringing", "somebody, then the timer: [0, -2]\nthe timer, then somebody: [-2]\n"); }
+/// Where AXIOM's timers say no and Linux doesn't.
+#[test]
+fn some_timers_there_are_not() {
+    if !ready() { return; }
+    let t = inside("rings-own", "/programs/facts own\n", &[("/programs/facts", Path::new(axiom_host::RINGS))]);
+    has(&t, &["clocks: [-95, -95, -95, -95, -95, -95], [-1, -1]\nthe most: 0 31 -11, one place free again: 0 5\nended with 0\n"]);
+}
+#[test]
+fn who_sent_a_signal() { agrees("rings-who", axiom_host::RINGS, "who waiting faults", "a function: (0, 0), three times true, deleted 0\n"); }
 #[test]
 fn programs_and_threads_have_a_limit() {
     if !ready() { return; }
@@ -1495,6 +1507,49 @@ fn attack() {
         assert_eq!([why(call!(2, kept.as_ptr(), 0o1001, 0)), why(call!(2, new.as_ptr(), 0o101, 0o600)), why(call!(43, l, 0, 0))], [-12; 3]);
         assert!(first > f && call!(436, first, u32::MAX, 0) == 0 && call!(3, f) == 0);
         assert_eq!((fs::read("/tmp/attack-kept").unwrap(), call!(21, new.as_ptr(), 0) < 0, call!(43, l, 0, 0) > 0), (b"contents".to_vec(), true, true));
+    });
+    // Timers, and who sent a signal: where to read and where to write are the program's. What couldn't be told its number isn't left over.
+    ends(&|| {
+        let (event, off) = (|sig: u64, kind: u64, to: u64| [7u64, sig | kind << 32, to, 0, 0, 0, 0, 0], [0u64; 4]);
+        let (mut id, all) = (-1i32, u64::MAX);
+        for at in [KERNEL, NOWHERE, u64::MAX - 8] {
+            assert_eq!([why(call!(222, 1, at, &raw mut id)), why(call!(222, 1, event(10, 0, 0).as_ptr(), at)), why(call!(222, 1, 0, at))], [-14; 3]);
+            assert_eq!([why(call!(127, at, 8)), why(call!(128, at, 0, 0, 8)), why(call!(128, &raw const all, 0, at, 8)), why(call!(129, call!(39), 10, at)), why(call!(297, call!(39), call!(186), 10, at))], [-14; 5]);
+        }
+        assert_eq!((call!(222, 1, event(10, 0, 0).as_ptr(), &raw mut id), id), (0, 0));
+        for at in [KERNEL, NOWHERE, u64::MAX - 8] { assert_eq!([why(call!(223, 0, 0, at, 0)), why(call!(223, 0, 0, off.as_ptr(), at)), why(call!(224, 0, at))], [-14; 3]); }
+        for n in [1, 32, 1 << 31, u32::MAX as u64, u64::MAX] { assert_eq!([why(call!(223, n, 0, off.as_ptr(), 0)), why(call!(224, n, KERNEL)), why(call!(225, n)), why(call!(226, n))], [-22; 4]); }
+        for sig in [65, u64::MAX, 1 << 31, 0] { assert_eq!(why(call!(222, 1, event(sig & u32::MAX as u64, 0, 0).as_ptr(), &raw mut id)), -22); }
+        // A record that waits while it is taken away, by somebody whose place for it is nowhere.
+        call!(14, 0, &raw const all, 0, 8);
+        for at in [KERNEL, NOWHERE] { call!(62, call!(39), 10); assert_eq!((why(call!(128, &raw const all, at, off.as_ptr(), 8)), why(call!(128, &raw const all, 0, off.as_ptr(), 8))), (-14, -11)); }
+        // As many as there may be. All ring all the time, and nobody listens; or for ever later.
+        for n in 1..32 { assert_eq!((call!(222, [1, 2][n % 2], event(10 + n as u64 % 2 * 2, 0, 0).as_ptr(), &raw mut id), id), (0, n as i32)); }
+        assert_eq!(why(call!(222, 1, event(10, 0, 0).as_ptr(), &raw mut id)), -11);
+        for sig in [10, 12] { call!(13, sig, [1u64, 0, 0, 0].as_ptr(), 0, 8); }
+        for kept in [all, 0] {
+            call!(14, 2, &raw const kept, 0, 8);
+            for n in 0..32 { assert_eq!(call!(223, n, 0, [0u64, 1, 0, 1].as_ptr(), 0), 0); }
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(100);
+            while std::time::Instant::now() < end { for n in 0..32 { assert!(call!(224, n, [0u64; 4].as_mut_ptr()) == 0 && call!(225, n) >= 0); } }
+        }
+        for n in 0..32 { assert!(call!(223, n, n & 1, [i64::MAX as u64, 999_999_999, i64::MAX as u64, 999_999_999].as_ptr(), 0) == 0 && call!(224, n, [0u64; 4].as_mut_ptr()) == 0 && call!(226, n) == 0); }
+        // Threads that end while a timer rings for them, and timers that go first.
+        let kept = 1u64 << 9;
+        call!(14, 0, &raw const kept, 0, 8);
+        for n in 0..100 {
+            let id = std::thread::spawn(move || {
+                let mut id = -1i32;
+                assert_eq!(call!(222, 1, event(10, 4, call!(186) as u64).as_ptr(), &raw mut id), 0);
+                assert_eq!(call!(223, id, 0, [0u64, 1, 0, 1].as_ptr(), 0), 0);
+                if n % 3 == 0 { call!(24); }
+                if n % 3 == 1 { assert_eq!(call!(226, id), 0); }
+                id
+            }).join().unwrap();
+            if n % 3 != 1 { assert!(call!(224, id, [0u64; 4].as_mut_ptr()) == 0 && call!(223, id, 0, [0u64, 1, 0, 1].as_ptr(), 0) == 0 && call!(226, id) == 0); }
+        }
+        // It ends with all of them ringing.
+        for n in 0..32 { assert!(call!(222, n % 2, event(10, 0, 0).as_ptr(), &raw mut id) == 0 && call!(223, n, 0, [0u64, 1, 0, 1].as_ptr(), 0) == 0); }
     });
     // How much is free: where to look and where to write it are both the program's.
     let mut free = [0u64; 32];

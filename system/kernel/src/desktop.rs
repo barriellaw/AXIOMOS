@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
+use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, signal::Told, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -350,7 +350,7 @@ impl Desk {
         let w = self.wins.remove(i);
         if let Body::Term { tty, proc, .. } = &w.body {
             tty.close();
-            if let Some(p) = proc { for q in task::procs() { if q.sid.get() == p.pid || q.pid == p.pid { task::signal_proc(&q, 9); } } }
+            if let Some(p) = proc { for q in task::procs() { if q.sid.get() == p.pid || q.pid == p.pid { task::signal_proc(&q, 9, Told::SYSTEM); } } }
         }
         self.dirty = true;
     }
@@ -390,7 +390,7 @@ impl Desk {
             (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
                 // Even when ended it has a moment left, in which it shouldn't be asked about again.
                 *asked = arch::now_ns();
-                if n == 0 && let Some(p) = task::proc(*pid) { task::signal_proc(&p, 9); }
+                if n == 0 && let Some(p) = task::proc(*pid) { task::signal_proc(&p, 9, Told::SYSTEM); }
             },
             _ => {}
         }
@@ -569,7 +569,7 @@ impl Desk {
                 else { text.put(*top + ((ly - 44).max(0) / 18) as usize, *left + ((lx - 10).max(0) / 9) as usize); }
             }
             Body::Monitor { sel, .. } => {
-                if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9); } }
+                if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9, Told::SYSTEM); } }
                 else if ly >= 116 { if let Some(p) = task::procs().get(((ly - 116) / 28) as usize) { *sel = p.pid; } }
             }
             _ => {}
@@ -629,7 +629,7 @@ impl Desk {
                         let (c, r) = (((w.w - 12) / 9) as usize, ((w.h - 8) / 18) as usize);
                         t.borrow_mut().resize(c, r);
                         tty.size.set((r as u16, c as u16));
-                        if proc.is_some() { task::signal_group(tty.pgrp.get(), 28); }
+                        if proc.is_some() { task::signal_group(tty.pgrp.get(), 28, Told::SYSTEM); }
                     }
                     w.face = Canvas::new(w.w, w.h);
                     w.stale = true;

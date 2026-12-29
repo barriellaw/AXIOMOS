@@ -183,7 +183,7 @@ pub enum Back {
 /// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
 const NOT_OURS: u64 = 1 << 10;
 #[derive(PartialEq)]
-pub enum Fault { Ready, Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable }
+pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** Something is there, but not for this. */ Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable }
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back }
@@ -286,8 +286,8 @@ impl Space {
     /// Brings in the page at `a` if the program may use it that way.
     pub fn fault(&mut self, a: u64, write: bool, exec: bool) -> Fault {
         use Fault::*;
-        if a >= USER_TOP { return Refused; }
-        let Some(r) = self.find(a) else { return Refused };
+        if a >= USER_TOP { return Nothing; }
+        let Some(r) = self.find(a) else { return Nothing };
         if r.prot == 0 || write && r.prot & W == 0 || exec && r.prot & X == 0 { return Refused; }
         let page = down(a);
         // Page tables come out of the same memory. Many spaces could share one page and still use up the kernel's part.
@@ -382,7 +382,7 @@ impl Drop for Space {
 }
 
 pub fn user_fault(a: u64, write: bool, exec: bool) -> Fault {
-    if a < USER_TOP { task::cur().space().borrow_mut().fault(a, write, exec) } else { Fault::Refused }
+    if a < USER_TOP { task::cur().space().borrow_mut().fault(a, write, exec) } else { Fault::Nothing }
 }
 
 // ---- reaching into the running program's memory, always checked first ----

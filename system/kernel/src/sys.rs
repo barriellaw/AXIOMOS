@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -29,11 +29,11 @@ pub extern "C" fn syscall(f: &mut Frame) {
             // Interrupted. Start again afterwards if no handler minds.
             let t = cur();
             let d = t.deliverable();
-            let a = t.proc.actions.borrow()[(d.trailing_zeros() as usize + 1).min(64)];
+            let a = t.proc.actions.borrow()[t.first(d).unwrap_or(64) as usize];
             let restartable = matches!(n, 0..=2 | 16 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
             if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
-        Err(TOO_LONG) => { cur().raise(25); f.rax = -27i64 as u64; }
+        Err(TOO_LONG) => { cur().raise_own(25); f.rax = -27i64 as u64; }
         Err(e) => f.rax = -(e as i64) as u64,
     }
     answered(asked, (!gone).then_some(f.rax as i64));
@@ -77,22 +77,17 @@ pub fn leave(f: &mut Frame) {
     loop {
         if let Some(s) = cur().killed.get() { task::exit_thread(s); }
         let t = cur();
-        let d = t.deliverable();
-        if d == 0 {
+        let Some((sig, told)) = t.take(t.deliverable()) else {
             if let Some(m) = t.saved_mask.take() { t.mask.set(m); }
             return;
-        }
-        let sig = d.trailing_zeros() + 1;
-        let bit = 1u64 << (sig - 1);
-        t.pending.set(t.pending.get() & !bit);
-        t.proc.pending.set(t.proc.pending.get() & !bit);
+        };
         let a = t.proc.actions.borrow()[sig as usize];
-        if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig as i32) } else { task::exit_all(sig as i32) } continue; }
-        if deliver(f, sig as u64, a).is_err() { task::exit_all(11); continue; }
+        if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig) } else { task::exit_all(sig) } continue; }
+        if deliver(f, sig, told, a).is_err() { task::exit_all(11); continue; }
         return;
     }
 }
-fn deliver(f: &mut Frame, sig: u64, a: Action) -> Result<(), i32> {
+fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     let t = cur();
     if a.handler >= mem::USER_TOP { return Err(14); }
     let (alt, size) = t.altstack.get();
@@ -104,10 +99,7 @@ fn deliver(f: &mut Frame, sig: u64, a: Action) -> Result<(), i32> {
     user_mut(fp, 512)?.copy_from_slice(&t.fx()[..]);
     sp -= 128;
     let info = sp;
-    let m = user_mut(info, 128)?;
-    m.fill(0);
-    m[0] = sig as u8;
-    if f.vec == 14 { m[8] = 1; m[16..24].copy_from_slice(&arch::read_cr2().to_le_bytes()); }
+    put(info, told.record(sig))?;
     sp -= 304;
     let uc = sp;
     let mask = t.saved_mask.take().unwrap_or(t.mask.get());
@@ -120,7 +112,7 @@ fn deliver(f: &mut Frame, sig: u64, a: Action) -> Result<(), i32> {
     if a.flags & 0x4000_0000 == 0 { t.mask.set(t.mask.get() | 1 << (sig - 1)); }
     t.mask.set(t.mask.get() | a.mask);
     if a.flags & 0x8000_0000 != 0 { t.proc.actions.borrow_mut()[sig as usize] = Action::default(); }
-    (f.rdi, f.rsi, f.rdx, f.rax, f.rip, f.rsp) = (sig, info, uc, 0, a.handler, sp);
+    (f.rdi, f.rsi, f.rdx, f.rax, f.rip, f.rsp) = (sig as u64, info, uc, 0, a.handler, sp);
     f.rflags &= !0x400;
     Ok(())
 }
@@ -439,7 +431,7 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
         // The size of a window is the person's.
         0x5414 => if let Some(q) = t.pty() {
             let [r, c, x, y]: [u16; 4] = get(a)?;
-            if (t.size.replace((r, c)), q.pixels.replace((x, y))) != ((r, c), (x, y)) { task::signal_group(t.pgrp.get(), 28); }
+            if (t.size.replace((r, c)), q.pixels.replace((x, y))) != ((r, c), (x, y)) { task::signal_group(t.pgrp.get(), 28, Told::SYSTEM); }
         },
         0x540F if controls.is_some() || own => put(a, t.pgrp.get())?,
         0x5429 if controls.is_some() || own => put(a, task::holder(t).ok_or(25)?.pid)?,
@@ -455,7 +447,7 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
         // Whoever leads a session and has no terminal gets this one, if it is nobody's.
         0x540E => if !(own && p.sid.get() == p.pid || task::take_terminal(p, t)) { return Err(1); },
         0x5422 if own => if p.sid.get() != p.pid { drop(p.tty.take()); } else {
-            if t.pty().is_some() { for s in [1, 18] { task::signal_group(t.pgrp.get(), s); } }
+            if t.pty().is_some() { for s in [1, 18] { task::signal_group(t.pgrp.get(), s, Told::SYSTEM); } }
             task::lose_terminal(p.pid, t);
         },
         // Forget what this end could read (0), what it wrote (1), or both (2).
@@ -684,7 +676,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     let thread = flags & 0x10000 != 0;
     // Everything is asked before anything is made. What the kernel keeps for a program is its own memory, and when that is gone it stops.
     if !task::may_add(thread) { return Err(11); }
-    let mut need = 2 * mem::heap_cost(task::STACK);
+    let mut need = 2 * mem::heap_cost(task::STACK) + 2 * mem::heap_cost(signal::Waits::SIZE);
     if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()) + s.own(); }
@@ -850,6 +842,23 @@ fn set_alarm(first: u64, every: u64) -> (u64, u64) {
 }
 fn alarm_left() -> (u64, u64) { let (at, every) = cur().proc.alarm.get(); (if at == 0 { 0 } else { at.saturating_sub(arch::now_ns()).max(1000) }, every) }
 fn put_alarm(a: u64, (left, every): (u64, u64)) -> Result<(), i32> { let s = |n: u64| [n / 1_000_000_000, n % 1_000_000_000 / 1000]; put(a, [s(every), s(left)]) }
+/// Makes a timer that sends a signal, and writes its number to `id_at`.
+fn make_timer(clock: i32, how: u64, id_at: u64) -> Res {
+    let p = &cur().proc;
+    // The value, the signal and the kind, the thread. Without any of that it is an alarm.
+    let how: Option<[u64; 8]> = if how == 0 { None } else { Some(get(how)?) };
+    let used = match clock { 0 | 1 | 7 => false, 2 | -6 => true, 3..=6 | 11 | -2 => return Err(95), 8 | 9 => return Err(1), _ => return Err(22) };
+    let id = p.timers.borrow().iter().position(|r| r.is_none()).unwrap_or(p.timers.borrow().len());
+    if id >= signal::RINGS || mem::scarce(mem::heap_cost(signal::RINGS * size_of::<Option<Ring>>()) as usize) { return Err(11); }
+    let (value, sig, kind, tid) = how.map_or((id as u64, 14, 0, 0), |w| (w[0], w[1] as i32, (w[1] >> 32) as i32, w[2] as i32));
+    let to = match kind { 0 | 2 => To::Program, 1 => To::Nobody, 4 => To::Thread(tid, Rc::downgrade(&task::thread(p, tid).ok_or(22)?)), _ => return Err(22) };
+    if kind != 1 && !(1..=64).contains(&sig) { return Err(22); }
+    put(id_at, id as i32)?;
+    let mut all = p.timers.borrow_mut();
+    if id == all.len() { all.push(None); }
+    all[id] = Some(Ring { sig, value, to, used, timer: Timer::new(clock == 0), rung: Cell::new(false), missed: Cell::new(0) });
+    Ok(0)
+}
 fn sleep_until(until: u64, rem: u64) -> Res {
     while arch::now_ns() < until {
         if let Err(e) = task::doze(until) {
@@ -1057,11 +1066,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         62 => {
             let (id, sig) = (a[0] as i32, a[1] as i32);
             if !(0..=64).contains(&sig) { return Err(22); }
+            let me = Told::by(0, p.pid);
             match id {
-                i if i > 0 => { let q = task::proc(i).ok_or(3)?; task::signal_proc(&q, sig) }
-                0 => if !task::signal_group(p.pgid.get(), sig) { return Err(3); },
-                -1 => for q in task::procs() { if q.pid != p.pid { task::signal_proc(&q, sig); } },
-                i => if !task::signal_group(i.wrapping_neg(), sig) { return Err(3); },
+                i if i > 0 => { let q = task::proc(i).ok_or(3)?; task::signal_proc(&q, sig, me) }
+                0 => if !task::signal_group(p.pgid.get(), sig, me) { return Err(3); },
+                -1 => for q in task::procs() { if q.pid != p.pid { task::signal_proc(&q, sig, me); } },
+                i => if !task::signal_group(i.wrapping_neg(), sig, me) { return Err(3); },
             }
             0
         }
@@ -1069,8 +1079,67 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (id, sig) = if n == 200 { (a[0], a[1]) } else { (a[1], a[2]) };
             let q = task::tasks().iter().find(|q| q.tid as u64 == id).ok_or(3)?;
             if sig > 64 { return Err(22); }
-            if sig > 0 { q.raise(sig as i32); }
+            if sig > 0 { q.raise(sig as i32, Told::by(-6, p.pid)); }
             0
+        }
+        // The same with the sender's own words about it. Only to oneself may they say what AXIOM and `kill` say.
+        129 | 297 => {
+            let (sig, from) = if n == 129 { (a[1] as i32, a[2]) } else { (a[2] as i32, a[3]) };
+            let w: [u64; 16] = get(from)?;
+            let told = Told { code: w[1] as i32, at: w[2], more: w[3] };
+            let to = if n == 129 { a[0] } else { a[1] } as i32;
+            if n == 297 && (a[0] as i32 <= 0 || to <= 0) { return Err(22); }
+            if (told.code >= 0 || told.code == -6) && to != p.pid { return Err(1); }
+            let q = task::proc(if n == 129 { to } else { a[0] as i32 }).ok_or(3)?;
+            let one = if n == 297 { Some(task::thread(&q, to).ok_or(3)?) } else { None };
+            if !(0..=64).contains(&sig) { return Err(22); }
+            if sig > 0 { match one { Some(t) => t.raise(sig, told), None => task::signal_proc(&q, sig, told) } }
+            0
+        }
+        // The waiting signals that are blocked. As many bytes as asked for, up to all.
+        127 => {
+            if a[1] > 8 { return Err(22); }
+            user_mut(a[0], a[1] as usize)?.copy_from_slice(&t.waiting(t.mask.get()).to_le_bytes()[..a[1] as usize]);
+            0
+        }
+        128 => {
+            if a[3] != 8 { return Err(22); }
+            let which = get::<u64>(a[0])? & !(signal::bit(9) | signal::bit(19));
+            let until = deadline(a[2])?;
+            // Not `doze`: that one doesn't wake for a signal that is blocked. Looked once more after an interruption, which may be the answer.
+            let mut waited = Ok(());
+            loop {
+                if let Some((sig, told)) = t.take(which) { if a[1] != 0 { put(a[1], told.record(sig))?; } break sig as u64; }
+                waited?;
+                if until.is_some_and(|u| arch::now_ns() >= u) { return Err(11); }
+                waited = task::block();
+            }
+        }
+        222 => make_timer(a[0] as i32, a[1], a[2])?,
+        223..=226 => {
+            let id = a[0] as u32 as usize;
+            let new: Option<[[u64; 2]; 2]> = if n == 223 { if a[2] == 0 { return Err(22); } Some(get(a[2])?) } else { None };
+            let all = p.timers.borrow();
+            let r = all.get(id).and_then(|r| r.as_ref()).ok_or(22)?;
+            let now = r.now(p.used());
+            // One that is off has no gap here, unlike a file that is a timer.
+            let (every, left) = if r.timer.at() == 0 { (0, 0) } else { r.timer.left(now) };
+            let old = [split_ns(every), split_ns(left)];
+            match n {
+                223 => {
+                    let [every, first] = new.unwrap();
+                    let (every, first) = (span(every, 1_000_000_000)?, span(first, 1_000_000_000)?);
+                    p.recall(r);
+                    r.missed.set(0);
+                    r.timer.set(first, every, a[1] & 1 != 0, now);
+                    p.plan();
+                    if a[3] != 0 { put(a[3], old)?; }
+                    0
+                }
+                224 => { put(a[1], old)?; 0 }
+                225 => r.missed.get() as u64,
+                _ => { p.recall(r); drop(all); p.timers.borrow_mut()[id] = None; p.plan(); 0 }
+            }
         }
         63 => {
             let mut u = [0u8; 390];
@@ -1207,7 +1276,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
         112 => {
             // Others may be in a group it leads, and they stay in the old session.
-            if task::signal_group(p.pid, 0) { return Err(1); }
+            if task::signal_group(p.pid, 0, Told::SYSTEM) { return Err(1); }
             p.sid.set(p.pid); p.pgid.set(p.pid);
             drop(p.tty.take());
             p.pid as u64
@@ -1270,14 +1339,14 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         286 | 287 => {
             let o = file(a[0])?;
             let What::Timer(tm) = &o.what else { return Err(22) };
-            let (every, left) = tm.left();
+            let (every, left) = tm.left(arch::now_ns());
             let old = [split_ns(every), split_ns(left)];
             if n == 287 { put(a[1], old)?; return Ok(0); }
             if a[1] & !3 != 0 { return Err(22); }
             let [every, first]: [[u64; 2]; 2] = get(a[2])?;
             let (every, first) = (span(every, 1_000_000_000)?, span(first, 1_000_000_000)?);
             if a[3] != 0 { put(a[3], old)?; }
-            tm.set(first, every, a[1] & 1 != 0);
+            tm.set(first, every, a[1] & 1 != 0, arch::now_ns());
             0
         }
         282 | 289 => {
@@ -1321,7 +1390,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         54 => sock::set_option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
-        334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 222 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
+        334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,

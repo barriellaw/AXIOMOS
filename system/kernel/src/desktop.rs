@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text}, ps2::{self, Event, Key}, signal::Told, task::{self, Proc}, term::Term, tty::{Screen, Tty}};
+use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -16,7 +16,7 @@ const RED: u32 = 0xF2667A;
 
 struct Item { name: String, dir: bool, size: u64, about: Option<exec::About> }
 enum Body {
-    Term { tty: Rc<Tty>, proc: Option<Rc<Proc>>, ended: bool, scroll: usize },
+    Term { tty: Rc<Tty>, proc: Option<Rc<Proc>>, ended: bool, scroll: usize, paste: Option<Paste> },
     Files { path: String, items: Vec<Item>, sel: usize, top: usize },
     /// `seen` is the file and its version when it was last read or written; None: there was no file. `only` says why the
     /// text can't be changed. `top` and `left` are the first line and column in sight.
@@ -30,9 +30,13 @@ enum Body {
     /// Escape the last one.
     Ask { lines: Vec<String>, buttons: Vec<String>, mark: usize, from: Option<u64>, then: Then },
 }
-/// What the answer is for.
+/// What is on its way into a terminal, a piece at a time: the paste up to `end`, and what was typed after it. `marked`: the program wanted
+/// to be told where it begins and ends.
+struct Paste { text: Vec<u8>, at: usize, end: usize, marked: bool }
+const PIECE: usize = 4096;
+/// What the answer is for. `Paste`: into which window, and the count of the clipboard they were asked about.
 #[derive(Clone, Copy, PartialEq)]
-enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64) }
+enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64) }
 /// What goes on once a text is saved.
 #[derive(Clone, Copy, PartialEq)]
 enum After { Nothing, Close, Stop(bool) }
@@ -46,6 +50,8 @@ struct Desk {
     minute: u64, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
+    /// When a selection that is pulled over the edge of its window goes on.
+    pull: u64,
 }
 static DESK: Global<Option<Desk>> = Global::new(None);
 fn desk() -> &'static mut Desk { DESK.get().as_mut().expect("desktop not started") }
@@ -72,7 +78,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None });
+        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0 });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -223,6 +229,29 @@ const SAFELY: &str = "Safe start";
 /// How wide a window's place in the bar is, on a screen this wide. The menu's button is on its left, and on its right what the bar says.
 fn task_width(w: i32, windows: usize) -> i32 { ((w - 116 - if crate::safe() { 250 } else { 150 }) / windows.max(1) as i32).min(170) }
 /// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
+const MUCH: &str = "This is too much to copy at once.";
+const FULL: &str = "There isn't enough free memory to write more. Save what you have, and close something.";
+/// Puts a text in place of what is selected, if there is memory for it. Taking out works with less, but then Control+Z can't bring it back.
+fn put(text: &mut Text, s: &str) -> bool {
+    let keep = !mem::tight(text.cost_of(s, mem::heap_cost) as usize);
+    let can = keep || s.is_empty() && !mem::tight(text.least(mem::heap_cost) as usize);
+    if can { text.replace(s, keep); }
+    can
+}
+/// Gives a terminal the next piece of a paste, as long as its program keeps up. False: a line got so full that the rest was left out.
+fn feed(tty: &Tty, paste: &mut Option<Paste>) -> bool {
+    let (Some(p), Screen::Window(t)) = (paste.as_mut(), &tty.screen) else { return true };
+    // It doesn't wait for a paste any more, and would take the rest for what a person typed.
+    if p.marked && p.at < p.end && !t.borrow().paste { p.at = p.end; }
+    if tty.pending() >= PIECE { return true; }
+    for _ in 0..PIECE {
+        let Some(&b) = p.text.get(p.at) else { *paste = None; return true };
+        if p.at < p.end && b != b'\r' && tty.full() { p.at = p.end; return false; }
+        tty.input(&[b]);
+        p.at += 1;
+    }
+    true
+}
 fn brief(n: &str) -> String {
     let mut s: String = crate::name::shown(n).chars().filter(|c| !c.is_control()).take(41).collect();
     if s.chars().count() > 40 { s = s.chars().take(37).chain("...".chars()).collect(); }
@@ -292,9 +321,17 @@ impl Win {
                 let cols = ((w - 28) / 9).max(1) as usize;
                 let at = notes::column(&text.lines[text.y].text, text.x);
                 *left = (*left).clamp((at + 1).saturating_sub(cols), at);
+                let chosen = text.span();
                 for (i, l) in text.lines.iter().enumerate().skip(*top).take(rows) {
                     let py = 44 + (i - *top) as i32 * 18;
                     let mut col = 0;
+                    if let Some((a, b)) = chosen && i >= a.0 && i <= b.0 {
+                        // The end of a line that is selected with it shows as one cell more.
+                        let from = if i == a.0 { notes::column(&l.text, a.1) } else { 0 };
+                        let to = if i == b.0 { notes::column(&l.text, b.1) } else { notes::column(&l.text, usize::MAX) + 1 };
+                        let (from, to) = (from.clamp(*left, *left + cols) - *left, to.clamp(*left, *left + cols) - *left);
+                        g.fill(14 + from as i32 * 9, py, (to - from) as i32 * 9, 18, 0x35508F);
+                    }
                     for c in l.text.chars() {
                         if col >= *left + cols { break; }
                         if c != '\t' && col >= *left { g.glyph(&MONO, 14 + (col - *left) as i32 * 9, py, c, TEXT); }
@@ -381,7 +418,8 @@ impl Desk {
     }
     /// Opens a question in place of an older one about the same thing.
     fn ask(&mut self, title: &str, text: &str, labels: &[&str], mark: usize, from: Option<u64>, then: Then) {
-        log_passing!("[axiom] question: {text}");
+        // Behind the first line may be what somebody copied, which is nobody else's business.
+        log_passing!("[axiom] question: {}", text.lines().next().unwrap_or(""));
         self.wins.retain(|w| !matches!(w.body, Body::Ask { from: f, .. } if f == from));
         let mut lines = wrap(&UI, text, 400);
         lines.truncate(LINES);
@@ -397,6 +435,7 @@ impl Desk {
             (Then::Close(w), 0) => if self.save(w, After::Close, false) { self.go_on(After::Close, w) },
             (Then::Over(w, after), 0) => if self.save(w, after, true) { self.go_on(after, w) },
             (Then::Close(w), 1) => self.close(w),
+            (Then::Paste(w, count), 0) => self.paste(w, Some(count)),
             (Then::Stop(restart), 0) => self.go_on(After::Stop(restart), 0),
             (Then::Stop(restart), 1) => self.stop(restart),
             (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
@@ -450,7 +489,7 @@ impl Desk {
         let (cols, rows) = (88, 26);
         let tty = Tty::new(Screen::Window(RefCell::new(Term::new(cols, rows))), cols as u16, rows as u16);
         match task::spawn(path, args, cwd, Some(&tty)) {
-            Ok(p) => { self.open(title, cols as i32 * 9 + 12, rows as i32 * 18 + 8, Body::Term { tty, proc: Some(p), ended: false, scroll: 0 }); }
+            Ok(p) => { self.open(title, cols as i32 * 9 + 12, rows as i32 * 18 + 8, Body::Term { tty, proc: Some(p), ended: false, scroll: 0, paste: None }); }
             Err(e) => message(title, &e),
         }
     }
@@ -566,7 +605,8 @@ impl Desk {
         }
         let sizable = !matches!(w.body, Body::Program { .. } | Body::Message { .. } | Body::Ask { .. } | Body::About);
         if sizable && lx > w.w - 14 && ly > w.h - 14 { self.drag = Drag::Size(id, w.w - lx, w.h - ly); return; }
-        self.drag = Drag::Inside(id);
+        // Whoever clicks twice may move a little, and still means the word.
+        self.drag = if double && matches!(w.body, Body::Term { .. } | Body::Notes { .. }) { Drag::No } else { Drag::Inside(id) };
         let (ww, hh) = (w.w, w.h);
         match &mut w.body {
             Body::Program { events, .. } => tell(events, [id as u32, 3, lx as u32, ly as u32, if right { 2 } else { 1 }, double as u32]),
@@ -578,7 +618,16 @@ impl Desk {
             }
             Body::Notes { text, top, left, .. } => {
                 if ly < 38 { if lx > ww - 94 { self.save(id, After::Nothing, false); } }
-                else { text.put(*top + ((ly - 44).max(0) / 18) as usize, *left + ((lx - 10).max(0) / 9) as usize); }
+                else if !right {
+                    text.begin(false);
+                    text.put(*top + ((ly - 44).max(0) / 18) as usize, *left + ((lx - if double { 14 } else { 10 }).max(0) / 9) as usize);
+                    if double { text.word(); } else { text.begin(true); }
+                }
+            }
+            Body::Term { tty, scroll, .. } => if !right && let Screen::Window(t) = &tty.screen {
+                let t = &mut *t.borrow_mut();
+                let at = t.place(lx, ly, *scroll);
+                t.sel = if double { t.word(t.place(lx - 4, ly, *scroll)) } else { Some((at, at)) };
             }
             Body::Monitor { sel, .. } => {
                 if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9, Told::SYSTEM); } }
@@ -586,6 +635,78 @@ impl Desk {
             }
             _ => {}
         }
+    }
+    /// Copies what is selected in a window. True: it is on the clipboard now.
+    fn copy(&mut self, id: u64) -> bool {
+        const FEW: &str = "There isn't enough free memory to copy this.";
+        let text = match self.wins.iter().find(|w| w.id == id).map(|w| &w.body) {
+            Some(Body::Term { tty, .. }) => { let Screen::Window(t) = &tty.screen else { return false }; let t = t.borrow(); if t.sel.is_none() { Ok(None) } else if mem::tight(8 * (t.back.len() + t.rows) * t.cols) { Err(FEW) } else { Ok(t.selected()) } }
+            Some(Body::Notes { text, .. }) if text.span().is_some() => if text.chosen() > CLIP_MAX { Err(MUCH) } else if mem::tight(mem::heap_cost(text.chosen() + 1) as usize) { Err(FEW) } else { Ok(Some(text.selected())) },
+            _ => Ok(None),
+        };
+        match text.map(|t| t.map(|t| clip_set(t.as_bytes()))) {
+            Ok(None) => false,
+            Ok(Some(Ok(_))) => true,
+            Ok(Some(Err(e))) => { message("Not copied", if e == 12 { FEW } else { MUCH }); false }
+            Err(why) => { message("Not copied", why); false }
+        }
+    }
+    /// Pastes into a window. `sure`: they said yes to the question about it, when the clipboard had this count.
+    fn paste(&mut self, id: u64, sure: Option<u64>) {
+        let (clip, count) = clip_get();
+        let clip = core::str::from_utf8(clip).unwrap_or("");
+        if clip.is_empty() { return; }
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        w.stale = true;
+        match &mut w.body {
+            Body::Term { tty, ended: false, paste: paste @ None, scroll, .. } => {
+                let Screen::Window(t) = &tty.screen else { return };
+                if mem::tight(3 * mem::heap_cost(clip.len() + 64) as usize) { return message("Not pasted", "There isn't enough free memory to paste this."); }
+                let marked = t.borrow().paste;
+                let mut s = pasted(clip);
+                if !marked && s.ends_with('\r') { s.pop(); }
+                let n = s.matches('\r').count() + 1;
+                if !marked && n > 1 && sure != Some(*count) {
+                    let t = format!("This text has {n} lines. The program may run each as a command.\nIt begins with: {}", brief(clip.lines().next().unwrap_or("")));
+                    return self.ask("Terminal", &t, &["Paste", "Cancel"], 1, Some(id), Then::Paste(id, *count));
+                }
+                *scroll = 0;
+                let text = if marked { [b"\x1b[200~", s.as_bytes(), b"\x1b[201~"].concat() } else { s.into_bytes() };
+                *paste = Some(Paste { end: text.len(), text, at: 0, marked });
+            }
+            Body::Notes { text, only: None, .. } => {
+                if text.would_be(clip) > 4 << 20 { return message("Not pasted", "With this the text would be longer than 4 MB, which is too much for Notes."); }
+                if !put(text, clip) { message("Not pasted", "There isn't enough free memory to paste this."); }
+            }
+            _ => {}
+        }
+    }
+    /// Takes the end of a selection to where the pointer is. `on`: over the edge it goes on by a line.
+    fn pull(&mut self, on: bool) {
+        let Drag::Inside(id) = self.drag else { return };
+        if self.buttons & 1 == 0 { return; }
+        let (mx, my) = (self.mx, self.my);
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let (x, y) = (mx - w.x, my - w.y);
+        let over = if y < 0 { -1 } else if y >= w.h { 1 } else { 0 };
+        if on && over == 0 { return; }
+        match &mut w.body {
+            Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen {
+                let t = &mut *t.borrow_mut();
+                if on { *scroll = if over < 0 { (*scroll + 1).min(t.back.len()) } else { scroll.saturating_sub(1) }; }
+                // Something else may be written there by now, and then nothing is selected any more.
+                let at = t.place(x, y, *scroll);
+                if let Some(s) = &mut t.sel { s.1 = at; }
+            },
+            Body::Notes { text, top, left, .. } if text.mark.is_some() => {
+                let rows = ((w.h - 48) / 18).max(1);
+                let line = if on { (text.y as i32 + over).max(0) as usize } else { *top + ((y - 44).max(0) / 18).min(rows - 1) as usize };
+                text.put(line, *left + ((x - 10).max(0) / 9) as usize);
+            }
+            _ => return,
+        }
+        w.stale = true;
+        self.dirty = true;
     }
     fn enter(&mut self, id: u64) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
@@ -657,7 +778,12 @@ impl Desk {
                 }
             }
         }
+        if moved { self.pull(false); }
         if b & 1 != 0 && was & 1 == 0 { self.click(false); }
+        if b & 4 != 0 && was & 4 == 0 && self.menu.is_none() && let Some(id) = self.wins.iter().rev().find(|w| !w.hidden && mx >= w.x && mx < w.x + w.w && my >= w.y - TITLE && my < w.y + w.h).filter(|w| my >= w.y && my < bar && matches!(w.body, Body::Term { .. })).map(|w| w.id) {
+            self.raise(id);
+            if self.question(id).is_none() { self.paste(id, None); }
+        }
         if b & 2 != 0 && was & 2 == 0 { self.click(true); }
         if was & 3 != 0 && b & 3 == 0 {
             if let Drag::Inside(id) = self.drag && let Some(w) = self.wins.iter_mut().find(|w| w.id == id) && let Body::Program { events, .. } = &mut w.body {
@@ -671,7 +797,7 @@ impl Desk {
             match &mut w.body {
                 Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { *scroll = (*scroll as i32 - wheel * 3).clamp(0, t.borrow().back.len() as i32) as usize },
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
-                Body::Notes { text, .. } => text.go((text.y as i32 + wheel * 3).max(0) as usize),
+                Body::Notes { text, .. } => { text.begin(matches!(self.drag, Drag::Inside(id) if id == w.id)); text.go((text.y as i32 + wheel * 3).max(0) as usize) }
                 Body::Program { events, .. } => tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]),
                 _ => {}
             }
@@ -694,26 +820,37 @@ impl Desk {
             if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
             return;
         }
-        if !k.down { return; }
+        // Shift, Control and Alt alone mean nothing here.
+        if !k.down || matches!(k.code, 0x2A | 0x36 | 0x1D | 0x9D | 0x38 | 0xB8) { return; }
         w.stale = true;
         let step = |v: usize, max: usize, up: usize, down: usize| match k.code { ps2::UP => v.saturating_sub(1), ps2::DOWN => (v + 1).min(max), ps2::PGUP => v.saturating_sub(up), ps2::PGDN => (v + down).min(max), _ => v };
         match &mut w.body {
-            Body::Term { tty, ended, scroll, .. } => {
-                if *ended { self.close(id); return; }
+            Body::Term { tty, ended, scroll, paste, .. } => {
+                // With Control, C is the same character whether Shift is down or not.
+                if k.ctrl && k.shift && k.code == 0x2E { self.copy(id); return; }
+                if k.ctrl && k.shift && k.code == 0x2F { return self.paste(id, None); }
                 let app = matches!(&tty.screen, Screen::Window(t) if t.borrow().app_keys);
                 if k.shift && matches!(k.code, ps2::PGUP | ps2::PGDN) && let Screen::Window(t) = &tty.screen {
                     *scroll = if k.code == ps2::PGUP { (*scroll + 12).min(t.borrow().back.len()) } else { scroll.saturating_sub(12) };
                     return;
                 }
+                if *ended {
+                    if matches!(k.ch, b'\r' | 27) || !matches!(&tty.screen, Screen::Window(t) if t.borrow().sel.is_some_and(|(a, b)| a != b)) { self.close(id); }
+                    return;
+                }
                 *scroll = 0;
+                // The program still has to hear that the paste is over, or it would take all that follows for a part of it.
+                if matches!(k.ch, 3 | 26) && paste.take().is_some_and(|p| p.marked && p.at > 0 && p.at < p.end) { tty.input(b"\x1b[201~"); }
+                // What is typed while something is pasted comes after it.
+                let mut send = |b: &[u8]| match paste { Some(p) => if p.text.len() < p.end + PIECE { p.text.extend_from_slice(b) }, None => tty.input(b) };
                 let arrow = |c: u8| [27, if app { b'O' } else { b'[' }, c];
                 match k.code {
-                    ps2::UP => tty.input(&arrow(b'A')), ps2::DOWN => tty.input(&arrow(b'B')), ps2::RIGHT => tty.input(&arrow(b'C')), ps2::LEFT => tty.input(&arrow(b'D')),
-                    ps2::HOME => tty.input(&arrow(b'H')), ps2::END => tty.input(&arrow(b'F')), ps2::PGUP => tty.input(b"\x1b[5~"), ps2::PGDN => tty.input(b"\x1b[6~"),
-                    ps2::DEL => tty.input(b"\x1b[3~"), ps2::INS => tty.input(b"\x1b[2~"),
-                    c @ 0x3B..=0x3E => tty.input(&[27, b'O', b'P' + c - 0x3B]),
-                    c @ 0x3F..=0x44 => tty.input([&b"\x1b[15~"[..], b"\x1b[17~", b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~"][c as usize - 0x3F]),
-                    _ if k.ch != 0 || k.ctrl && k.code == 0x39 => { if k.alt { tty.input(&[27]); } tty.input(&[k.ch]) }
+                    ps2::UP => send(&arrow(b'A')), ps2::DOWN => send(&arrow(b'B')), ps2::RIGHT => send(&arrow(b'C')), ps2::LEFT => send(&arrow(b'D')),
+                    ps2::HOME => send(&arrow(b'H')), ps2::END => send(&arrow(b'F')), ps2::PGUP => send(b"\x1b[5~"), ps2::PGDN => send(b"\x1b[6~"),
+                    ps2::DEL => send(b"\x1b[3~"), ps2::INS => send(b"\x1b[2~"),
+                    c @ 0x3B..=0x3E => send(&[27, b'O', b'P' + c - 0x3B]),
+                    c @ 0x3F..=0x44 => send([&b"\x1b[15~"[..], b"\x1b[17~", b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~"][c as usize - 0x3F]),
+                    _ if k.ch != 0 || k.ctrl && k.code == 0x39 => { if k.alt { send(&[27]); } send(&[k.ch]) }
                     _ => {}
                 }
             }
@@ -728,21 +865,39 @@ impl Desk {
                 else if k.ch.is_ascii_alphanumeric() && let Some(i) = items.iter().position(|i| i.name.to_ascii_lowercase().as_bytes()[0] == k.ch.to_ascii_lowercase()) { *sel = i; }
             }
             Body::Notes { text, only, .. } => {
+                let edge = text.span().filter(|_| !k.shift);
+                let mut moves = |f: &dyn Fn(&mut Text)| { text.begin(k.shift); f(text) };
                 let e = match (k.code, k.ch) {
                     (_, 19) => { self.save(id, After::Nothing, false); return }
-                    (ps2::LEFT, _) => return text.left(),
-                    (ps2::RIGHT, _) => return text.right(),
-                    (ps2::HOME, _) => return text.home(),
-                    (ps2::END, _) => return text.end(),
+                    (_, 1) => return text.all(),
+                    (_, 3) => { self.copy(id); return }
+                    (_, 22) => return self.paste(id, None),
+                    // First it has to be on the clipboard, or it would be lost.
+                    (_, 24) => {
+                        if only.is_none() && self.copy(id) && let Some(Body::Notes { text, .. }) = self.wins.iter_mut().find(|w| w.id == id).map(|w| &mut w.body) && !put(text, "") { message("Notes", FULL); }
+                        return;
+                    }
+                    (_, 26) => {
+                        if only.is_some() { return; }
+                        if mem::tight(text.cost_back(mem::heap_cost) as usize) { return message("Notes", FULL); }
+                        return text.back();
+                    }
+                    // Without Shift these two first go to that end of what is selected.
+                    (ps2::LEFT, _) => return moves(&|t| if let Some((a, _)) = edge { (t.y, t.x) = a } else { t.left() }),
+                    (ps2::RIGHT, _) => return moves(&|t| if let Some((_, b)) = edge { (t.y, t.x) = b } else { t.right() }),
+                    (ps2::HOME, _) => return moves(&|t| t.home()),
+                    (ps2::END, _) => return moves(&|t| t.end()),
+                    (ps2::UP | ps2::DOWN | ps2::PGUP | ps2::PGDN, _) => return moves(&|t| t.go(step(t.y, t.lines.len() - 1, 20, 20))),
                     (_, b'\r') => Edit::Enter,
                     (_, 0x7F) => Edit::Back,
                     (ps2::DEL, _) => Edit::Delete,
                     (_, c @ (b'\t' | 32..=126)) => Edit::Type(c as char),
-                    _ => return text.go(step(text.y, text.lines.len() - 1, 20, 20)),
+                    _ => return,
                 };
                 if only.is_some() { return; }
+                if text.span().is_some() && matches!(e, Edit::Back | Edit::Delete) { if !put(text, "") { message("Notes", FULL); } return; }
                 let need = text.growth(e, mem::heap_cost);
-                if need > 0 && mem::tight(need as usize) { return message("Notes", "There isn't enough free memory to write more. Save what you have, and close something."); }
+                if need > 0 && mem::tight(need as usize) { return message("Notes", FULL); }
                 text.edit(e);
             }
             _ => {}
@@ -831,11 +986,14 @@ pub fn tick() {
     let now = arch::now_ns();
     if now < d.frame { return; }
     if fs::unix_ns() / 60_000_000_000 != d.minute { d.minute = fs::unix_ns() / 60_000_000_000; d.dirty = true; }
-    let mut again = false;
+    if now >= d.pull { d.pull = now + 50_000_000; d.pull(true); }
+    let (mut again, mut full) = (false, false);
     for w in d.wins.iter_mut() {
         match &mut w.body {
-            Body::Term { tty, proc, ended, .. } => {
+            Body::Term { tty, proc, ended, paste, .. } => {
+                full |= !feed(tty, paste);
                 if let Some(p) = proc && p.exited.get().is_some() {
+                    *paste = None;
                     if p.exe.borrow().as_str() == "/axiom/shell" && p.exited.get() == Some(0) { *ended = true; again = true; }
                     else { *ended = true; tty.write("\r\n\x1b[2mThe program has finished. Press any key to close.\x1b[0m".as_bytes()); }
                     *proc = None;
@@ -848,6 +1006,7 @@ pub fn tick() {
         }
         if w.stale && !w.hidden { d.dirty = true; }
     }
+    if full { log_passing!("[axiom] the rest of a paste was left out"); message("Not all of it was pasted", "The program takes no longer line than this. The rest of what you pasted was left out."); }
     if again { let gone: Vec<u64> = d.wins.iter().filter(|w| matches!(&w.body, Body::Term { proc: None, ended: true, .. }) && w.title == "Terminal").map(|w| w.id).collect(); for id in gone { d.close(id); } }
     // A program that doesn't even read that it should close is stuck. One that reads it later isn't, and then the question goes.
     let waits = |d: &Desk, id: u64| d.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { asked, .. } if asked != 0));

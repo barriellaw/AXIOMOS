@@ -38,7 +38,7 @@ fn read(l: &[u8]) -> String {
 }
 
 /// How many ends of lines there are in a text from elsewhere.
-fn breaks(s: &str) -> usize { let b = s.as_bytes(); b.iter().enumerate().filter(|(i, c)| **c == b'\n' || **c == b'\r' && b.get(i + 1) != Some(&b'\n')).count() }
+pub fn breaks(s: &str) -> usize { let b = s.as_bytes(); b.iter().enumerate().filter(|(i, c)| **c == b'\n' || **c == b'\r' && b.get(i + 1) != Some(&b'\n')).count() }
 /// The parts between them.
 fn parts(s: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(s);

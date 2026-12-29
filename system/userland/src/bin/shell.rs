@@ -100,6 +100,7 @@ const HELP: &str = "\x1b[1mAXIOM commands\x1b[0m
   \x1b[36mpoweroff\x1b[0m, \x1b[36mrestart\x1b[0m   turn AXIOM off or start it again
   Join programs with |, save output with > file. Up arrow repeats earlier commands.
   Control+C ends the program in front, Control+Z stops it until you type fg.
+  Select text with the mouse. Control+Shift+C copies it, Control+Shift+V pastes.
 ";
 
 /// Commands the shell does itself. `None` means it isn't one.
@@ -356,6 +357,8 @@ impl CloneFd for io::StdoutLock<'_> { fn try_clone_fd(&self) -> Stdio { use std:
 /// Reads a line with editing, history and Tab completion. `None` at end of input.
 fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
     let old = raw_console(false);
+    // Asks the window to say where a paste begins and ends.
+    print!("\x1b[?2004h");
     let (mut l, mut x, mut h) = (Vec::<char>::new(), 0usize, history.len());
     let mut out = io::stdout();
     let mut inp = io::stdin().lock();
@@ -405,15 +408,33 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                     for c in add.chars() { l.insert(x, c); x += 1; }
                 }
             }
-            27 => { if byte() == Some(b'[') { match byte() {
-                Some(b'A') => if h > 0 { go(h - 1, &mut h, &mut l, &mut x) }, Some(b'B') => if h < history.len() { go(h + 1, &mut h, &mut l, &mut x) },
-                Some(b'C') => x = (x + 1).min(l.len()), Some(b'D') => x = x.saturating_sub(1), Some(b'H') => x = 0, Some(b'F') => x = l.len(),
-                Some(b'3') => { byte(); if x < l.len() { l.remove(x); } } Some(b'0'..=b'9') => { byte(); } _ => {} } } }
+            27 => if byte() == Some(b'[') {
+                let mut number = Vec::new();
+                let end = loop { match byte() { Some(c @ 0x40..=0x7E) => break c, Some(c) => if number.len() < 16 { number.push(c) }, None => break 0 } };
+                match (end, &number[..]) {
+                    (b'A', _) => if h > 0 { go(h - 1, &mut h, &mut l, &mut x) }, (b'B', _) => if h < history.len() { go(h + 1, &mut h, &mut l, &mut x) },
+                    (b'C', _) => x = (x + 1).min(l.len()), (b'D', _) => x = x.saturating_sub(1), (b'H', _) => x = 0, (b'F', _) => x = l.len(),
+                    (b'~', b"3") => if x < l.len() { l.remove(x); },
+                    // A paste. It stays one line, and runs only when Enter is pressed.
+                    (b'~', b"200") => {
+                        let mut v = Vec::new();
+                        while !v.ends_with(b"\x1b[201~") { let Some(b) = byte() else { break }; v.push(b); }
+                        if v.ends_with(b"\x1b[201~") { v.truncate(v.len() - 6); }
+                        let s: Vec<char> = name::kept(&v).chars().filter_map(|c| match c { '\r' | '\n' | '\t' => Some(' '), c if c.is_control() => None, c => Some(c) }).collect();
+                        let n = s.len();
+                        l.splice(x..x, s);
+                        x += n;
+                    }
+                    _ => {}
+                }
+            },
             32..=126 => { l.insert(x, b as char); x += 1; }
             0xC0.. => { let n = if b >= 0xF0 { 3 } else if b >= 0xE0 { 2 } else { 1 }; let mut v = vec![b]; for _ in 0..n { v.extend(byte()); } for c in name::kept(&v).chars() { l.insert(x, c); x += 1; } }
             _ => {}
         }
     };
+    print!("\x1b[?2004l");
+    let _ = out.flush();
     if let Some(o) = old { set_console(&o); }
     r
 }

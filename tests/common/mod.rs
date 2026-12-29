@@ -73,9 +73,20 @@ impl Remote {
         loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return l; } if l.contains("VM not running") { return String::new(); } assert!(!l.contains("\"error\""), "{l}"); }
     }
     pub fn events(&mut self, e: &str) { self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); std::thread::sleep(Duration::from_millis(50)); }
+    pub fn point(&mut self, x: u32, y: u32) { self.events(&format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{}}}}}", x * 32767 / 1279, y * 32767 / 799)); }
+    pub fn button(&mut self, which: &str, down: bool) { self.events(&format!("{{\"type\":\"btn\",\"data\":{{\"down\":{down},\"button\":\"{which}\"}}}}")); }
     pub fn click(&mut self, x: u32, y: u32, times: u32) {
-        self.events(&format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{}}}}}", x * 32767 / 1279, y * 32767 / 799));
-        for i in 0..times * 2 { self.events(&format!("{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":\"left\"}}}}", i % 2 == 0)); }
+        self.point(x, y);
+        for i in 0..times * 2 { self.button("left", i % 2 == 0); }
+    }
+    /// From one spot to another with the button down, and `rest` there before it is let go.
+    pub fn drag(&mut self, from: (u32, u32), to: (u32, u32), rest: Duration) {
+        self.point(from.0, from.1);
+        self.button("left", true);
+        self.point((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+        self.point(to.0, to.1);
+        std::thread::sleep(rest);
+        self.button("left", false);
     }
     /// The colour of one spot on the 1280 by 800 screen.
     pub fn colour(&mut self, x: usize, y: usize) -> [u8; 3] { let i = (y * 1280 + x) * 3; let p = self.picture(); [p[i], p[i + 1], p[i + 2]] }

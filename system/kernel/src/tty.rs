@@ -88,6 +88,8 @@ impl Tty {
     fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b); } } }
     pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.closed.get() }
     pub fn pending(&self) -> usize { self.ready.borrow().iter().filter(|c| **c != END).count() }
+    /// No letter fits into the line that is being typed.
+    pub fn full(&self) -> bool { self.line.borrow().len() >= LINE_MAX - 1 }
     pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); self.taken(); }
     /// Forgets what was printed and not read yet.
     pub fn unprint(&self) { if let Some(p) = self.pty() { p.queue.borrow_mut().clear(); up(&p.room); } }
@@ -162,7 +164,7 @@ impl Tty {
                 r.push_back(END);
             } else {
                 // Letters without room are dropped, but the end of the line is not: the reader waits for it.
-                if k != b'\n' && line.len() >= LINE_MAX - 1 && self.pty().is_some() { continue; }
+                if k != b'\n' && line.len() >= LINE_MAX - 1 { continue; }
                 line.push(k);
                 if l & ECHO != 0 { self.write(&[k]); }
                 if k == b'\n' { self.ready.borrow_mut().extend(line.drain(..).map(u16::from)); }

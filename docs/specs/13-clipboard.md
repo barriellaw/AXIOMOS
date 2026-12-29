@@ -141,7 +141,7 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
   command.`, its first line through `brief`, buttons `Paste` and `Cancel`, `Cancel` marked for Enter.
 - AXIOM's shell turns 2004 on while it waits for a line and off before it starts a program. A pasted text goes into the line without running; its line ends and tabs become spaces.
 - A paste waits in the window (`Body::Term`), one at a time, not in the `Tty`: each `tick` gives at most 4 KB, and only while fewer than 4 KB wait unread. Control+C, Control+Z
-  and closing the window drop the rest; other keys wait behind it. A second paste meanwhile does nothing. `mem::tight` is asked first: `There isn't enough free memory to paste this.`
+  and closing the window drop the rest (a program with mode 2004 still gets the `ESC [201~`, or it would take all that follows for more of the paste); other keys wait behind it. A second paste meanwhile does nothing. `mem::tight` is asked first: `There isn't enough free memory to paste this.`
 - `LINE_MAX` holds for windows too. When an unfinished line is full the rest of the paste is dropped, and a message says so.
 
 ### The chooser

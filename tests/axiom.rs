@@ -2264,6 +2264,128 @@ fn notes_keeps_what_was_typed() {
     let _ = fs::remove_file(data);
 }
 
+/// Runs a file of commands in the terminal that is in front. What it prints has to begin with this mark, whose place is given back.
+const MARK: &str = "\\033[H\\033[2J\\033[3J\\033[48;2;1;2;3m \\033[0m";
+fn painted(d: &mut Desk, file: &str) -> (u32, u32) {
+    d.keys(&format!("{}{file} ret", RUN_S.strip_suffix('s').unwrap()));
+    let (x, y) = d.r.find([1, 2, 3]);
+    std::thread::sleep(Duration::from_millis(300));
+    (x as u32, y as u32)
+}
+
+/// A line that was too long for the window, a drag that goes on over the window's edge, a word, and the middle button.
+#[test]
+fn text_is_copied_out_of_the_terminal() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("copied", 2048);
+    let long = "0123456789".repeat(10);
+    let (a, b) = (format!("busybox printf '{MARK}first line\\n{long}\\nafter\\n'\n"), format!("busybox seq 1 200\nbusybox printf '\\033[1;1H\\033[48;2;1;2;3m '\n"));
+    let mut d = desk_with("copied", &data, &[("/t/a", a.as_bytes()), ("/t/b", b.as_bytes())]);
+    let still = Duration::from_millis(50);
+    d.terminal("c l e a r");
+    let (x, y) = painted(&mut d, "a");
+    let cell = |c: u32, r: u32| (x + c * 9, y + r * 18 + 9);
+    // From the end to the beginning, which is the same.
+    d.r.drag(cell(5, 3), cell(1, 0), still);
+    d.keys("ctrl+shift+c");
+    d.menu(9);
+    d.keys("ctrl+v ctrl+s alt+f4");
+    // Nothing selected: the copy stays what it was, and the shell isn't interrupted.
+    d.r.click(cell(20, 6).0, cell(20, 6).1, 1);
+    d.keys("e c h o spc ctrl+shift+c k shift+dot slash h o m e slash k ret");
+    // A word, given to a command with the middle button.
+    let (w, h) = cell(8, 0);
+    d.r.click(w + 4, h, 2);
+    d.keys("ctrl+shift+c e c h o spc");
+    d.r.button("middle", true);
+    d.r.button("middle", false);
+    std::thread::sleep(Duration::from_millis(200));
+    d.keys("shift+dot slash h o m e slash w ret");
+    d.keys("c l e a r ret");
+    std::thread::sleep(Duration::from_millis(300));
+    // Up over the edge, and held there.
+    let (x, y) = painted(&mut d, "b");
+    d.r.drag((x + 9 * 40, y + 18 * 10), (x, y - 60), Duration::from_millis(1500));
+    d.keys("ctrl+shift+c");
+    d.keys("c l i p spc minus minus p a s t e spc shift+dot slash h o m e slash d ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    let said = d.off("turning off after copying");
+    assert!(!said.contains("0123456789") && !said.contains("first line"), "{said}");
+    let t = inside_with("copied2", "echo [; cat /home/notes.txt; echo ]; echo [; cat /home/k /home/w; echo ]; echo {; cat /home/d; echo }\n", &[], Some(&data));
+    has(&t, &[&format!("[\nfirst line\n{long}\nafter]\n"), "[\nk\nline\n]\n"]);
+    let v: Vec<u32> = t.split("{\n").nth(1).unwrap().split('}').next().unwrap().lines().filter_map(|l| l.trim().parse().ok()).collect();
+    assert!(v.len() > 25 && v.windows(2).all(|w| w[1] == w[0] + 1), "{v:?}");
+    let _ = fs::remove_file(data);
+}
+
+/// What is pasted runs nothing by itself: not at AXIOM's prompt, and elsewhere only after a question.
+#[test]
+fn a_paste_runs_nothing_unseen() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("pasted", 2048);
+    let mut d = desk_with("pasted", &data, &[("/t/a", format!("busybox printf 'touch /home/ran\\necho b\\t\\033[201~c\\n' | clip\nbusybox printf '{MARK}\\n'\n").as_bytes()),
+        ("/t/b", format!("busybox yes | busybox tr -d '\\n' | busybox head -c 1048576 | clip\nbusybox printf '{MARK}\\n'\n").as_bytes())]);
+    d.terminal("c l e a r");
+    painted(&mut d, "a");
+    // At the prompt it is one line, which can be looked at. The end of it says whether all of it came.
+    d.keys("e c h o spc ctrl+shift+v shift+dot slash h o m e slash l i n e ret");
+    d.keys("c a t spc shift+dot slash h o m e slash c a t ret");
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = "question: This text has 2 lines. The program may run each as a command.";
+    // Enter is no.
+    d.keys("ctrl+shift+v");
+    d.said(asked, 1);
+    d.keys("ret ctrl+shift+v");
+    d.said(asked, 2);
+    d.keys("left ret ret ctrl+d");
+    std::thread::sleep(Duration::from_millis(300));
+    // Far more than a program takes that doesn't read.
+    d.keys("c l e a r ret");
+    painted(&mut d, "b");
+    d.keys("b u s y b o x spc s l e e p spc 9 9 9 ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+shift+v");
+    d.said("the rest of a paste was left out", 1);
+    d.keys("ret ctrl+c");
+    // The same at the prompt, where all of it is taken, and stopped in the middle.
+    d.keys("ctrl+shift+v ctrl+c");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.keys("ctrl+c e c h o spc o k shift+dot slash h o m e slash o k ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    let said = d.off("turning off after pasting");
+    assert!(!said.contains("/home/ran") && !said.contains("[201~c"), "{said}");
+    let t = inside_with("pasted2", "ls /home/ran; echo [; cat /home/line /home/cat; echo ]; cat /home/ok\n", &[], Some(&data));
+    has(&t, &["/home/ran: ", "[\ntouch /home/ran echo b [201~c\ntouch /home/ran\necho b\t[201~c\n]\nok\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// Shift and the arrows, the four keys, a drag and a double-click, and Control+Z.
+#[test]
+fn notes_copies_cuts_and_pastes() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("cut", 1024);
+    let mut d = desk_with("cut", &data, &[("/home/notes.txt", b"one two\r\nthree\r\n")]);
+    d.menu(9);
+    // Takes `one ` out and puts it at the end, twice; then selects all, types over it, and takes that back.
+    d.keys("shift+right shift+right shift+right shift+right ctrl+x down down ctrl+v ctrl+v ctrl+a x y ctrl+z");
+    // It is all selected again: to its end, then one line up with Shift, and that is copied in front of everything.
+    d.keys("right shift+up shift+home ctrl+c up up up home ctrl+v");
+    // The second window ever is always here. `two` in the second line, and the first two letters of the first.
+    let cell = |c: u32, r: u32| (312 + 14 + c * 9, 159 + 44 + r * 18 + 9);
+    let (x, y) = cell(9, 1);
+    d.r.click(x + 4, y, 2);
+    d.keys("shift+x");
+    d.r.drag(cell(0, 0), cell(2, 0), Duration::from_millis(50));
+    d.keys("shift+y ctrl+s");
+    d.menu(0);
+    d.off("turning off after cutting");
+    let t = inside_with("cut2", "busybox od -An -tx1 /home/notes.txt\n", &[], Some(&data));
+    has(&t, &["59 72 65 65 0d 0a 6f 6e 65 20 6f 6e 65 20 58 0d\n 0a 74 68 72 65 65 0d 0a 6f 6e 65 20 6f 6e 65 20\n"]);
+    let _ = fs::remove_file(data);
+}
+
 #[test]
 fn notes_asks_before_it_writes_over() {
     if !ready() || !tools() { return; }

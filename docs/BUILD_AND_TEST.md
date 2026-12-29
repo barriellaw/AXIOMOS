@@ -16,7 +16,7 @@
 - A C compiler (`cc`). `ring`, a library for secure connections, has C and assembly in it.
 - `openssl` 3.0 or newer: the other side in the tests of secure connections, which are skipped without it.
 - Optional: `aplay` and `speaker-test` (package `alsa-utils`), `ffplay` (`ffmpeg`) and ALSA's plugin for `/dev/dsp` (`libasound2-plugins`), used by the tests for sound of Linux programs. With the plugin here, Linux programs in `/programs` are heard too.
-- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
+- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `xclip`, `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
 
 No cross-compilers and no linker scripts beyond the two in the tree.
 

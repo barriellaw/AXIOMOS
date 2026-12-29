@@ -1,7 +1,7 @@
 //! AXIOM's versions of the Windows system functions (kernel32, ntdll, advapi32 and friends).
 use crate::{EXE, MODULES, api, base::*, crt, fmt, function, module, net, pe, tls_callbacks};
 use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{self, Write}, os::{fd::{AsRawFd, FromRawFd}, unix::{fs::MetadataExt, process::{CommandExt, ExitStatusExt}}},
-    sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
+    sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use userland::{console_mode, console_size, raw_console, set_console, syscall};
 
 // ---- things a program holds by handle ----
@@ -189,14 +189,31 @@ fn open(path: &str, access: u32, how: u32, flags: u32) -> H {
 }
 /// For reading lines from the console. There Control+Z means the end of what is typed, as in Windows; elsewhere it stops the program.
 pub fn asking<T>(d: i32, f: impl FnOnce() -> T) -> T {
-    let Some(old) = console_mode().filter(|m| d == 0 && m.l & 3 == 3) else { return f() };
+    let Some(old) = console_mode().filter(|m| d == 0 && m.l & 3 == 3 && ASKING.load(SeqCst).is_null()) else { return f() };
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // Also when the program ends meanwhile, by itself or by Control+C.
+    ONCE.call_once(|| unsafe { atexit(put_back); for s in [1, 2, 3, 15] { let was = signal(s, put_back_and_end as *const () as usize); if was != 0 { signal(s, was); } } });
     let mut t = old;
     (t.cc[10], t.cc[4]) = (0, 26);
+    ASKING.store(Box::into_raw(Box::new(old)), SeqCst);
     set_console(&t);
     let r = f();
-    set_console(&old);
+    let kept = ASKING.swap(std::ptr::null_mut(), SeqCst);
+    restore(kept);
+    if !kept.is_null() { drop(unsafe { Box::from_raw(kept) }); }
     r
 }
+/// How the console was before `asking` changed it.
+static ASKING: AtomicPtr<userland::Termios> = AtomicPtr::new(std::ptr::null_mut());
+unsafe extern "C" { fn atexit(f: extern "C" fn()) -> i32; fn signal(n: i32, f: usize) -> usize; fn raise(n: i32) -> i32; }
+/// Whoever isn't in front leaves the terminal to the one who is. Runs in signal handlers too, so it neither takes memory nor gives any back.
+fn restore(old: *mut userland::Termios) {
+    let mut front = 0i32;
+    if old.is_null() || syscall(16, [0, 0x540F, &raw mut front as u64, 0, 0, 0]) == 0 && front != syscall(111, [0; 6]) as i32 { return; }
+    set_console(unsafe { &*old });
+}
+extern "C" fn put_back() { restore(ASKING.swap(std::ptr::null_mut(), SeqCst)); }
+extern "C" fn put_back_and_end(s: i32) { put_back(); unsafe { signal(s, 0); raise(s); } }
 unsafe fn read(h: H, b: *mut u8, n: u32, got: *mut u32, ov: usize) -> i32 {
     unsafe {
         give(got, 0);

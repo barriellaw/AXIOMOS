@@ -4,10 +4,10 @@ extern crate alloc;
 #[path = "../../../kernel/src/name.rs"]
 #[allow(dead_code)] // its lengths are the kernel's business
 mod name;
-use std::{cell::{Cell, RefCell}, env, ffi::{OsStr, OsString}, os::unix::{ffi::{OsStrExt, OsStringExt}, process::CommandExt}, fs::{self, File, OpenOptions}, io::{self, BufRead, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{cell::{Cell, RefCell}, env, ffi::{CString, OsStr, OsString}, os::unix::{ffi::{OsStrExt, OsStringExt}, process::CommandExt}, fs::{self, File, OpenOptions}, io::{self, BufRead, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
 use userland::{draw::{cells, walk}, *};
 
-unsafe extern "C" { fn signal(n: i32, h: usize) -> usize; }
+unsafe extern "C" { fn signal(n: i32, h: usize) -> usize; fn execv(path: *const i8, args: *const *const i8) -> i32; }
 extern "C" fn ignore(_: i32) {}
 
 // A line is text, and a name in it may not be. So the shell keeps names as the kernel does: `file` on the way in, `os` on the way out.
@@ -207,7 +207,7 @@ fn go_on(which: Option<&str>, front: bool) -> Result<i32, String> {
         j.pids.iter_mut().for_each(|p| p.1 = false);
         j.told = false;
         println!("{}", if front { j.name.clone() } else { j.line() });
-        Ok::<_, String>((j.number, j.group, j.modes.take()))
+        Ok::<_, String>((j.number, j.group, if front { j.modes.take() } else { None }))
     });
     let ((number, group, modes), Some(t)) = (found?, TERMINAL.get()) else { return Ok(1) };
     let before = console_mode();
@@ -217,6 +217,7 @@ fn go_on(which: Option<&str>, front: bool) -> Result<i32, String> {
 }
 /// Why the shell shouldn't end now. Asked again right after, it may.
 fn keeps() -> Option<String> {
+    TERMINAL.get()?;
     look();
     let name = JOBS.with_borrow(|v| v.iter().find(|j| j.stopped()).map(|j| j.name.clone()))?;
     if ASKED.replace(2) == 1 { return None; }
@@ -258,11 +259,18 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
     let mut kids: Vec<i32> = Vec::new();
     let (terminal, before) = (TERMINAL.get(), console_mode());
     let mut code = 0;
-    for (i, c) in cmds.iter().enumerate() {
-        if c.args.is_empty() { return if n == 1 { Ok(0) } else { Err("There's an empty command in the middle of that line.".into()) }; }
+    if cmds.iter().any(|c| c.args.is_empty()) { return if n == 1 { Ok(0) } else { Err("There's an empty command in the middle of that line.".into()) }; }
+    // Before anything starts. Once the first program is in front of the terminal, there is no way out of here but the end.
+    let files = cmds.iter().map(|c| {
+        let bad = |f: &str| { let f = name::shown(f).to_string(); move |e: io::Error| format!("{f}: {}", plain(&e)) };
+        let input = c.input.as_ref().map(|f| File::open(os(f)).map_err(bad(f))).transpose()?;
+        let output = c.output.as_ref().map(|(f, add)| OpenOptions::new().create(true).write(true).append(*add).truncate(!add).open(os(f)).map_err(bad(f))).transpose()?;
+        let errors = match (&c.errors, &output) { (Some(f), _) => Some(File::create(os(f)).map_err(bad(f))?), (_, Some(o)) if c.join => Some(o.try_clone().map_err(|e| plain(&e))?), _ => None };
+        Ok((input, output, errors))
+    }).collect::<Result<Vec<_>, String>>()?;
+    for (i, (c, (input, mut file, errors))) in cmds.iter().zip(files).enumerate() {
         let mut stdin = prev.take();
-        if let Some(f) = &c.input { stdin = Some(File::open(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?.into()); }
-        let mut file = match &c.output { Some((f, add)) => Some(OpenOptions::new().create(true).write(true).append(*add).truncate(!add).open(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?), None => None };
+        if let Some(f) = input { stdin = Some(f.into()); }
         let mut buf = Vec::new();
         if let Some(r) = builtin(&c.args, &mut buf) {
             code = r.unwrap_or_else(|e| { eprintln!("{e}"); 1 });
@@ -281,14 +289,24 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
         p.arg0(os(&c.args[0]));
         p.args(c.args[1..].iter().map(|a| os(a)));
         if let Some(s) = stdin { p.stdin(s); }
-        if c.join { match &file { Some(f) => { p.stderr(f.try_clone().map_err(|e| e.to_string())?); } None => { p.stderr(io::stdout().lock().try_clone_fd()); } } }
-        if let Some(f) = &c.errors { p.stderr(File::create(os(f)).map_err(|e| format!("{}: {}", name::shown(f), plain(&e)))?); }
+        if let Some(f) = errors { p.stderr(f); } else if c.join { p.stderr(io::stdout().lock().try_clone_fd()); }
         if let Some(f) = file { p.stdout(f); } else if i + 1 < n { p.stdout(Stdio::piped()); }
         if let Some(t) = terminal {
             // The first one's number is the group's. It goes in front before the program starts, which may look at once.
             let first = kids.is_empty();
             p.process_group(kids.first().copied().unwrap_or(0));
-            unsafe { p.pre_exec(move || { if first && !background { put_in_front(t, own_group()); } for n in [20, 22] { signal(n, 0); } Ok(()) }); }
+            // It starts the program itself: the standard library would then hand a file that can't run to `/bin/sh`, line by line.
+            let c_text = |s: &OsStr| CString::new(s.as_bytes()).unwrap_or_default();
+            let (path, args): (_, Vec<_>) = (c_text(path.as_os_str()), c.args.iter().map(|a| c_text(&os(a))).collect());
+            // The numbers stay right when `args` moves: each text has its own place. After the fork nothing asks for memory.
+            let list: Vec<usize> = args.iter().map(|a| a.as_ptr() as usize).chain([0]).collect();
+            unsafe { p.pre_exec(move || {
+                let _ = &args;
+                if first && !background { put_in_front(t, own_group()); }
+                for n in [20, 22] { signal(n, 0); }
+                execv(path.as_ptr(), list.as_ptr().cast());
+                Err(io::Error::last_os_error())
+            }); }
         }
         match p.spawn() {
             Ok(mut k) => { prev = k.stdout.take().map(Stdio::from); kids.push(k.id() as i32); }
@@ -296,7 +314,11 @@ fn pipeline(t: &[Tok], background: bool) -> Result<i32, String> {
         }
     }
     drop(prev);
-    let Some(&last) = kids.last() else { return Ok(if background { 0 } else { code }) };
+    let Some(&last) = kids.last() else {
+        // One that couldn't start may have gone in front already.
+        if let Some(t) = terminal { put_in_front(t, own_group()); }
+        return Ok(if background { 0 } else { code })
+    };
     let name = name::shown(&cmds.iter().map(|c| c.args.join(" ")).collect::<Vec<_>>().join(" | "));
     let number = JOBS.with_borrow_mut(|v| {
         let number = v.iter().map(|j| j.number).max().unwrap_or(0) + 1;

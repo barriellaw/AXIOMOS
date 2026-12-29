@@ -672,6 +672,8 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
 /// `opts`, 1 doesn't wait, 2, 4 and 8 ask for stops, ends and going on, and 0x0100_0000 leaves it to be told again.
 fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
     let me = &cur().proc;
+    // Looked once more after a signal: it may be the one that tells of a child, and then the child is the answer.
+    let mut waited = Ok(());
     loop {
         let kids: Vec<_> = task::procs().into_iter().filter(|p| p.ppid.get() == me.pid && match pid { -1 => true, 0 => p.pgid.get() == me.pgid.get(), n if n > 0 => p.pid == n, n => p.pgid.get() == -n }).collect();
         let (mut some, keep) = (false, opts & 0x0100_0000 != 0);
@@ -694,7 +696,11 @@ fn child(pid: i32, opts: u64) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
         }
         if !some { return Err(10); }
         if opts & 1 != 0 { return Ok(None); }
-        task::block()?;
+        waited?;
+        let stops = me.stops.get();
+        waited = task::block();
+        // What came while it was stopped is for the next call.
+        if me.stops.get() != stops { waited?; }
     }
 }
 fn wait4(pid: i32, status: u64, opts: u64, used: u64) -> Res {

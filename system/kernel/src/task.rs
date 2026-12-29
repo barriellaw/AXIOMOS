@@ -302,6 +302,8 @@ fn send(p: &Proc, to: &Cell<u64>, sig: i32) {
     if sig <= 0 { return; }
     *SIGNALS.get() += 1;
     let threads = || TASKS.get().iter().filter(|t| core::ptr::eq(&*t.proc, p));
+    // No thread may stop the program before another one finds its 9.
+    let to = if sig == 9 { &p.pending } else { to };
     // Stopping and going on take each other's place, whoever they wait for.
     let not = match sig { 18 => STOPS, 19..=22 => 1 << 17, _ => 0 };
     if not != 0 { for from in threads().map(|t| &t.pending).chain([&p.pending]) { from.set(from.get() & !not); } }

@@ -160,6 +160,32 @@ fn details() {
     println!("a bad place: {}, then {}", call!(247, 1, p, 1u64 << 63, 4, 0), wait(p, 0));
     let p = start(|| ());
     println!("a bad place for wait4: {}, then {}", call!(61, p, 1u64 << 63, 0, 0), wait(p, 0));
+    // While both wait, what lets go on takes away what stops.
+    let l = line();
+    let p = start(|| { call!(109, 0, 0); block(20); kill(me(), 20); kill(me(), 18); let m = 1u64 << 19; call!(14, 1, &raw const m, 0, 8); tell(l, 1); loop { call!(34); } });
+    println!("a stop taken back before it came: {:?}", hear(l));
+    end(p);
+    // A program with two threads that is just being stopped, or is stopped and shall be again, and 9 for one of them.
+    let soon = |p: i32| { for _ in 0..200 { let r = wait(p, 1); if r != "nothing" { return r; } ms(10); } end(p); "nothing, for two seconds".into() };
+    for (again, second) in [(false, true), (false, false), (true, true), (true, false)] {
+        let l = line();
+        let p = start(|| { std::thread::spawn(move || { tell(l, call!(186) as i32); loop { call!(34); } }); loop { call!(34); } });
+        let t = hear(l).unwrap_or(p);
+        kill(p, 19);
+        if again { wait(p, 2); kill(p, 19); }
+        call!(234, p, if second { t } else { p }, 9);
+        println!("stopped {}, then 9 to the {} thread: {}", if again { "twice" } else { "once" }, if second { "second" } else { "first" }, soon(p));
+    }
+    // The signal about a child comes with the child, also for whoever has a handler and doesn't want to go on waiting.
+    count(17);
+    let p = start(|| { ms(150); kill(me(), 19); });
+    println!("handled 17, a stop: {}", wait(p, 2));
+    end(p);
+    let p = start(|| ms(150));
+    println!("an end: {}", wait(p, 0));
+    let p = start(|| ms(150));
+    println!("an end, for waitid: {}", call!(247, 1, p, 0, 4, 0));
+    act(17, USUAL, 0);
 }
 fn spin(n: u128) { let t = Instant::now(); while t.elapsed().as_millis() < n { std::hint::spin_loop(); } }
 fn used() {
@@ -180,6 +206,9 @@ fn used() {
     let p = start(|| { let q = work(); call!(61, q, 0, 0, 0); });
     call!(61, p, 0, 0, b.as_mut_ptr());
     println!("a child's child: {}", own(&b) > 100_000);
+    let p = start(|| for _ in 0..6 { let mut v = vec![1u8; 30 << 20]; v[5] = 2; std::hint::black_box(&v); });
+    call!(61, p, 0, 0, b.as_mut_ptr());
+    println!("six times the same memory: {}", (28_000..60_000).contains(&b[4]));
     b = [9; 18];
     let p = idle();
     println!("nothing to tell: {}, untouched {}", call!(61, p, 0, 1, b.as_mut_ptr()), b == [9; 18]);
@@ -395,6 +424,15 @@ fn behind() {
         all(what, 22, &|| call!(16, s, n, a));
     }
     all("coming in front", 22, &|| ioctl(s, FRONT, group() as u32));
+    let l = line();
+    let p = start(|| { act(22, USUAL, 0); hear(l); let r = call!(16, s, SET, place); unsafe { _exit(if r < 0 { -r as i32 } else { 0 }) } });
+    call!(109, p, p);
+    tell(l, 1);
+    let first = wait(p, 2);
+    ioctl(s, FRONT, p as u32);
+    kill(p, 18);
+    println!("changing modes: {first}, and brought in front: {}", wait(p, 0));
+    front();
     // A terminal of nobody isn't minded.
     let zero = 0u32;
     call!(16, m, 0x40045431, &raw const zero);
@@ -410,6 +448,9 @@ fn groups() {
     let q = start(|| { call!(112); tell(l, 1); loop { call!(34); } });
     hear(l);
     println!("a child that leads a session: {}, its group for another child: {}, for me: {}", set(q, group()), set(p, q), set(0, q));
+    end(q);
+    let q = start(|| { let c = idle(); call!(112); tell(l, set(c, c) as i32); end(c); });
+    println!("a child that stayed in the session I left: {:?}", hear(l));
     end(q);
     let q = start(|| { let args = [c"/proc/self/exe".as_ptr(), c"idle".as_ptr(), std::ptr::null()]; call!(59, args[0], args.as_ptr(), args.as_ptr().wrapping_add(2)); });
     for _ in 0..600 { if fs::read(format!("/proc/{q}/cmdline")).is_ok_and(|c| c.ends_with(b"\0idle\0")) { break; } ms(5); }

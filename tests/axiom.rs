@@ -107,12 +107,50 @@ fn control_z_stops_and_fg_goes_on() {
         &stopped("busybox sleep 100 | busybox cat"), &format!("busybox cat\none\none\n{}fg\nbusybox cat\ntwo\ntwo\n/programs > busybox cat &\n[1] running  busybox cat\n", stopped("busybox cat")), "[1] stopped  busybox cat\n", "/programs > fg\nbusybox cat\nthree\nthree\n/programs > exit\n", "the shell: ended with 0\n"]);
 }
 
+/// A program that stops in the middle, having changed how the terminal takes keys. The next one gets it as it was, and the first one again as it had made it.
+#[test]
+fn a_stopped_program_leaves_the_terminal_in_order() {
+    if !ready() || !tools() { return; }
+    let t = typed("modes", &[], &["busybox sh -c 'busybox stty -echo; kill -STOP 0; busybox stty; busybox stty echo'\\r", "busybox cat\\r", "seen\\r", "^D", "fg\\r", "exit\\r"]);
+    has(&t, &["/home > busybox cat\nseen\nseen\n/home > fg\n"]);
+    assert!(t.rsplit("/home > fg\n").next().unwrap().contains("\n-echo"), "{t}");
+    // Also when it went on behind in between.
+    let t = typed("modes2", &[], &["busybox sh -c 'busybox stty -echo; kill -STOP 0; read x; busybox stty; busybox stty echo'\\r", "bg\\r", "jobs\\r", "fg\\r", "x\\r", "exit\\r"]);
+    has(&t, &["/home > jobs\n[1] running"]);
+    assert!(t.rsplit("/home > fg\n").next().unwrap().contains("\n-echo"), "{t}");
+}
+/// What can't start, or not all of it, in every place of a line. The terminal has to come back to the shell, and nothing may be run as if it were a script.
+#[test]
+fn a_line_that_fails_leaves_the_shell_in_front() {
+    if !ready() || !tools() { return; }
+    let write = |n: &str, b: &[u8]| { let p = temp(n); fs::write(&p, b).unwrap(); p };
+    let mut old = vec![0u8; 128];
+    old[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    old.extend(b"\necho ran as a script > /home/oops\n");
+    let files = [write("line-old32", &old), write("line-loop", b"#!/programs/loop\n"), write("line-lost", b"#!/nowhere/python\necho ran as a script > /home/oops\n")];
+    let t = typed("line-fails", &[("/programs/old32", &files[0]), ("/programs/loop", &files[1]), ("/programs/lost", &files[2])], &["busybox yes | busybox cat > /nowhere/x\\r", "busybox yes | busybox cat < /nowhere/y\\r", "busybox yes 2> /nowhere/z\\r", "busybox sleep 100 |\\r",
+        "old32\\r", "loop\\r", "lost\\r", "loop | busybox echo after\\r", "busybox echo before | loop\\r", "busybox sleep 100 | nosuch\\r", "^C", "jobs\\r", "ls /home\\r", "echo still here\\r", "exit\\r"]);
+    for f in files { let _ = fs::remove_file(f); }
+    has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for 32-bit computers.", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
+    assert!(!t.contains("oops") && !t.contains("not found"), "{t}");
+}
+/// Only a person is asked to say it again.
+#[test]
+fn a_script_ends_where_it_says() {
+    if !ready() || !tools() { return; }
+    let t = inside("script-exit", "busybox printf '/programs/facts stops &\\nbusybox sleep 1\\nexit 3\\necho went on\\n' > /home/s\n/axiom/shell /home/s\necho gave $?\nbusybox killall -9 facts\n", &[("/programs/facts", Path::new(axiom_host::JOBS))]);
+    has(&t, &["it stops\n", "gave 3\n"]);
+    assert!(!t.contains("went on") && !t.contains("Type exit again"), "{t}");
+}
+
 /// In Windows, Control+Z is the end of what is typed. For DOS programs it is a key like others.
 #[test]
 fn control_z_ends_what_a_windows_program_reads() {
     if !ready() { return; }
     let t = typed("windows-end", &[], &["cd /programs\\r", "hello-windows.exe reads\\r", "one\\r", "^Z", "echo gave $?\\r", "facts idle\\r", "^Z", "exit\\r", "exit\\r"]);
     // Afterwards the key means what it meant before.
+    // Ended in the middle of it, for a shell that doesn't look after the terminal.
+    if tools() { has(&typed("windows-cut", &[], &["cd /programs\\r", "busybox sh\\r", "./hello-windows.exe reads\\r", "^C", "busybox stty -a\\r", "exit\\r", "exit\\r"]), &["eof = ^D;", "susp = ^Z;"]); }
     has(&t, &["exe readsone\n\nread 4\nthe end of what was typed\n/programs > echo gave $?\ngave 3\n", "facts idle is stopped.\nType fg to go on with it"]);
 }
 /// The keyboard of this computer, the terminal's window and the shell.

@@ -45,6 +45,14 @@ unsafe extern "system" {
     fn RegisterClipboardFormatA(n: *const u8) -> u32;
     fn RegisterClipboardFormatW(n: W) -> u32;
 }
+#[link(name = "comdlg32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetOpenFileNameW(o: *mut [u64; 19]) -> i32;
+    fn GetSaveFileNameW(o: *mut [u64; 19]) -> i32;
+    fn GetOpenFileNameA(o: *mut [u64; 19]) -> i32;
+    fn GetSaveFileNameA(o: *mut [u64; 19]) -> i32;
+    fn CommDlgExtendedError() -> u32;
+}
 #[repr(C)]
 struct Class { style: u32, proc: extern "system" fn(usize, u32, usize, isize) -> isize, extra: [i32; 2], instance: usize, icon: usize, cursor: usize, brush: usize, menu: usize, name: W }
 #[repr(C)]
@@ -214,6 +222,24 @@ fn boxes() {
     }
 }
 
+/// The box for a file, with a suggestion, a folder to start in, and `txt` for a name without an ending. `room`: how long the answer may be.
+fn chooses(what: &str, ask: unsafe extern "system" fn(*mut [u64; 19]) -> i32, bytes: bool, name: &str, room: usize) {
+    unsafe {
+        let (mut wide_name, mut name_only, mut b, mut b_only) = (wide(name).0, [0u16; 40], [0u8; 128], [0u8; 40]);
+        for (o, c) in b.iter_mut().zip(name.bytes()) { *o = c; }
+        let (folder, title, ending) = (wide("C:\\home\\d"), wide("Pad's box"), wide("txt"));
+        let mut o = [0u64; 19];
+        o[0] = 152;
+        (o[7], o[9]) = (room as u64, 40);
+        (o[6], o[8], o[10], o[11], o[13]) = if bytes { (b.as_mut_ptr() as u64, b_only.as_mut_ptr() as u64, c"C:\\home\\d".as_ptr() as u64, c"Pad's box".as_ptr() as u64, c"txt".as_ptr() as u64) }
+            else { (wide_name.as_mut_ptr() as u64, name_only.as_mut_ptr() as u64, folder.0.as_ptr() as u64, title.0.as_ptr() as u64, ending.0.as_ptr() as u64) };
+        let r = ask(&mut o);
+        let (at, end, e) = (o[12] >> 32 & 0xFFFF, o[12] >> 48, CommDlgExtendedError());
+        if r == 0 { say!("{what}: 0 error {e:x} needs {}", if e != 0x3003 { 0 } else if bytes { b[0] as u16 | (b[1] as u16) << 8 } else { wide_name[0] }); }
+        else if bytes { say!("{what}: {} {} at {at} {end}, {e:x}", Bytes(b.as_ptr()), Bytes(b_only.as_ptr())); } else { say!("{what}: {} {} at {at} {end}, {e:x}", Wide(&wide_name), Wide(&name_only)); }
+    }
+}
+
 static EDIT: AtomicUsize = AtomicUsize::new(0);
 static CHANGES: AtomicU32 = AtomicU32::new(0);
 extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
@@ -223,6 +249,9 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
             0x111 if w == 0x1_0000 | 5 => { SendMessageW(edit, 0x302, 0, 0); 0 }
             // Says that there is a text, and has it only when somebody asks. Then it is busy for a while, and the keys pressed meanwhile wait.
             0x111 if w == 0x1_0000 | 6 => { OpenClipboard(h); EmptyClipboard(); SetClipboardData(13, 0); CloseClipboard(); say!("owner: {}", GetClipboardOwner() == h); Sleep(1500); 0 }
+            0x111 if w == 0x1_0000 | 7 => { chooses("open", GetOpenFileNameW, false, "", 128); 0 }
+            0x111 if w == 0x1_0000 | 8 => { chooses("save", GetSaveFileNameW, false, "Letter", 128); 0 }
+            0x111 if w == 0x1_0000 | 9 => { chooses("in bytes", GetSaveFileNameA, true, "C:\\home\\d\\sub\\new.c", 128); chooses("too long", GetOpenFileNameA, true, "", 10); chooses("too long", GetOpenFileNameW, false, "", 10); 0 }
             0x305 => { SetClipboardData(w as u32, units(&wide("made later").0)); 0 }
             0x111 if w >> 16 == 0x300 => { CHANGES.fetch_add(1, SeqCst); 0 }
             0x10 => { is("the box", edit); say!("changes: {}", CHANGES.load(SeqCst)); DefWindowProcW(h, m, w, l) }
@@ -250,7 +279,7 @@ extern "system" fn start() -> ! {
     unsafe {
         let (mut p, mut last) = (GetCommandLineA(), 0u8);
         while *p != 0 { last = *p; p = p.add(1); }
-        match last { b'c' => clipboard(), b'e' => boxes(), b'w' => window(), b'o' => put(b"from another\0"), _ => { SetWindowTextW(0, wide("").0.as_ptr()); } }
+        match last { b'c' => clipboard(), b'e' => boxes(), b'w' => window(), b'o' => put(b"from another\0"), b'f' => chooses("nobody there", GetOpenFileNameW, false, "", 128), _ => { SetWindowTextW(0, wide("").0.as_ptr()); } }
         ExitProcess(0)
     }
 }

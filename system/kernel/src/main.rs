@@ -215,6 +215,13 @@ fn start_services() {
 }
 fn services_ended() { let ends = &mut SERVICES.get().ends; ends.push(arch::now_ns()); if ends.len() > 6 { ends.remove(0); } }
 /// The watcher itself, not what it started.
+/// Whether nobody could answer a question that this program asks: it belongs to a script or a service.
+pub fn alone(p: &task::Proc) -> bool {
+    if *SCRIPTED.get() || is_watcher(p) { return true; }
+    let mut up = task::proc(p.ppid.get());
+    while let Some(p) = up { if is_watcher(&p) { return true; } up = task::proc(p.ppid.get()); }
+    false
+}
 pub fn is_watcher(p: &task::Proc) -> bool { SERVICES.get().watcher.as_ref().is_some_and(|w| w.pid == p.pid) }
 /// Whether AXIOM is turning off. What is typed or clicked now would be lost without a question.
 pub fn leaving() -> bool { SERVICES.get().leaving.is_some() }

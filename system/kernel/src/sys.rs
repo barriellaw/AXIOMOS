@@ -1439,6 +1439,27 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             text.len() as u64
         }
         // Next event of any of this program's windows, waiting up to a[1] milliseconds.
+        0xA00D => {
+            // Every address first, then whether there is anybody to ask.
+            let [title, start, name, ending, flags, rest]: [u64; 6] = get(a[1])?;
+            if a[0] > 1 || flags > 1 || rest != 0 { return Err(22); }
+            let title = if title == 0 { String::new() } else { text(title)? };
+            let given = |a: u64| if a == 0 { Ok(String::new()) } else { path(a) };
+            let (start, name, ending) = (given(start)?, given(name)?, given(ending)?);
+            if a[3] < desktop::LONGEST as u64 { return Err(34); }
+            mem::user_mut(a[2], desktop::LONGEST)?;
+            let id = desktop::pick(a[0] == 1, flags == 1, &title, &start, &name, &ending)?;
+            let got = loop {
+                if let Some(got) = desktop::picked(id) { break Ok(got); }
+                if let Err(e) = task::block() { break Err(e); }
+            };
+            // However it ended: the box, a question about it and the answer are gone before this returns.
+            desktop::unpick(id);
+            let Some(got) = got? else { return Ok(0) };
+            let got = name::raw(&got);
+            mem::user_mut(a[2], got.len())?.copy_from_slice(&got);
+            got.len() as u64
+        }
         0xA002 => {
             let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));
             loop {

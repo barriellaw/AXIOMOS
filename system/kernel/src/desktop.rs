@@ -17,7 +17,8 @@ const RED: u32 = 0xF2667A;
 struct Item { name: String, dir: bool, size: u64, about: Option<exec::About> }
 enum Body {
     Term { tty: Rc<Tty>, proc: Option<Rc<Proc>>, ended: bool, scroll: usize, paste: Option<Paste> },
-    Files { path: String, items: Vec<Item>, sel: usize, top: usize },
+    /// `pick`: a program waits for the file that a person chooses here.
+    Files { path: String, items: Vec<Item>, sel: usize, top: usize, pick: Option<Pick> },
     /// `seen` is the file and its version when it was last read or written; None: there was no file. `only` says why the
     /// text can't be changed. `top` and `left` are the first line and column in sight.
     Notes { path: String, text: Text, seen: Option<(u64, u64)>, mode: u32, only: Option<&'static str>, top: usize, left: usize },
@@ -34,9 +35,14 @@ enum Body {
 /// to be told where it begins and ends.
 struct Paste { text: Vec<u8>, at: usize, end: usize, marked: bool }
 const PIECE: usize = 4096;
+/// `says`: what the first line tells, which is the kernel's. `loose`: capitals don't matter to the program. `first`: the name it suggested. `list`: Enter
+/// means what is selected in the list, and not the name. `sure`: the file they are asked about.
+struct Pick { pid: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: String, born: u64 }
+/// How long the answer may be, in bytes. A program couldn't use a longer path.
+pub const LONGEST: usize = 4096;
 /// What the answer is for. `Paste`: into which window, and the count of the clipboard they were asked about.
 #[derive(Clone, Copy, PartialEq)]
-enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64) }
+enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64), Replace(u64) }
 /// What goes on once a text is saved.
 #[derive(Clone, Copy, PartialEq)]
 enum After { Nothing, Close, Stop(bool) }
@@ -52,6 +58,8 @@ struct Desk {
     held: Vec<(u8, u64)>,
     /// When a selection that is pulled over the edge of its window goes on.
     pull: u64,
+    /// Files that were chosen, for the programs that wait for them.
+    picked: Vec<(u64, String)>,
 }
 static DESK: Global<Option<Desk>> = Global::new(None);
 fn desk() -> &'static mut Desk { DESK.get().as_mut().expect("desktop not started") }
@@ -78,7 +86,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0 });
+        menu: None, dirty: true, frame: 0, minute: 0, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0, picked: Vec::new() });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -145,7 +153,50 @@ pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
 }
 pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
-pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len(); }
+pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); if let Some(id) = d.picks(pid) { unpick(id); } d.dirty |= n != d.wins.len(); }
+/// Opens the box in which a person chooses a file for this program.
+pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, ending: &str) -> Result<u64, i32> {
+    let (p, d, (w, h)) = (&task::cur().proc, desk(), (620, 470));
+    if crate::alone(p) { return Err(6); }
+    if d.picks(p.pid).is_some() { return Err(16); }
+    if d.wins.len() > 60 { return Err(24); }
+    // The nearest folder that is there. Nobody means the root when they name one that is gone.
+    let mut path = if start.is_empty() { "/home".into() } else { fs::normalize(&p.cwd.borrow(), start) };
+    let folder = |p: &str| fs::lookup(p).is_ok_and(|n| n.is_dir());
+    if path != "/" { while !folder(&path) { path = fs::split(&path).0.into(); } if path == "/" { path = "/home".into(); } }
+    let there = fs::lookup(&path).map_or(0, |n| n.list().len());
+    if mem::tight((w * h * 4) as usize + there * 256) { return Err(12); }
+    let name = fs::split(name).1;
+    let items = list(&path, true);
+    let sel = if save { 0 } else { items.iter().position(|i| i.name == name).unwrap_or(0) };
+    let who = brief(&p.name());
+    let says = format!("{} asks for a {}", if who.is_empty() { "A program" } else { &who }, if save { "place to save." } else { "file to open." });
+    log_passing!("[axiom] {says}");
+    // In front only when that program is, apart from messages: whoever does something else goes on with it.
+    let front = d.wins.iter().rposition(|w| !w.hidden && !matches!(w.body, Body::Message { .. }));
+    let ours = front.is_some_and(|i| match &d.wins[i].body { Body::Program { pid, .. } => *pid == p.pid, Body::Term { tty, .. } => p.tty.borrow().as_ref().is_some_and(|t| Rc::ptr_eq(t, tty)), _ => false });
+    let title = if title.is_empty() { if save { "Save as" } else { "Open" } } else { title };
+    let pick = Pick { pid: p.pid, says, save, loose, ending: ending.into(), name: name.into(), first: name.into(), list: false, why: String::new(), sure: String::new(), born: arch::now_ns() };
+    let id = d.open(title, w, h, Body::Files { path, items, sel, top: 0, pick: Some(pick) });
+    let win = d.wins.pop().unwrap();
+    d.wins.insert(if ours { front.unwrap() + 1 } else { 0 }, win);
+    for w in &mut d.wins { w.stale = true; }
+    Ok(id)
+}
+/// What came of a box: nothing yet, or the file, or that there is none.
+pub fn picked(id: u64) -> Option<Option<String>> {
+    let d = desk();
+    if d.wins.iter().any(|w| w.id == id) { return None; }
+    Some(d.picked.iter().find(|p| p.0 == id).map(|p| p.1.clone()))
+}
+/// Takes a box away with everything that belongs to it.
+pub fn unpick(id: u64) {
+    let d = desk();
+    d.wins.retain(|w| w.id != id && !matches!(w.body, Body::Ask { from: Some(f), .. } if f == id));
+    d.picked.retain(|p| p.0 != id);
+    if let Some(w) = d.wins.iter_mut().rev().find(|w| !w.hidden) { w.stale = true; }
+    d.dirty = true;
+}
 pub fn message(title: &str, text: &str) {
     let d = desk();
     let mut lines = wrap(&UI, text, 400);
@@ -178,8 +229,9 @@ fn is_text(n: &fs::Node, old: bool) -> Result<bool, i32> {
     }
 }
 
-fn list(path: &str) -> Vec<Item> {
-    let mut v: Vec<Item> = fs::lookup(path).map(|n| n.list()).unwrap_or_default().into_iter().filter(|(n, _)| !(path == "/programs" && n == "README.txt")).map(|(name, _)| {
+/// `all`: also what is there only for whoever builds AXIOM.
+fn list(path: &str, all: bool) -> Vec<Item> {
+    let mut v: Vec<Item> = fs::lookup(path).map(|n| n.list()).unwrap_or_default().into_iter().filter(|(n, _)| all || !(path == "/programs" && n == "README.txt")).map(|(name, _)| {
         let full = fs::normalize(path, &name);
         let n = fs::lookup(&full).ok();
         let dir = n.as_ref().is_some_and(|n| n.is_dir());
@@ -212,10 +264,22 @@ fn icon(g: &mut Canvas, x: i32, y: i32, d: &Do) {
         _ => g.centered(&BOLD, x, y + 14, 48, "A", k),
     }
 }
+/// Whether a box has only just come: what is typed or clicked now was meant for something else.
+fn young(p: &Pick) -> bool { arch::now_ns() < p.born + 500_000_000 }
+impl Pick {
+    /// They went to this one in the list. A file gives its name.
+    fn mean(&mut self, it: &Item) { self.list = true; if self.save && !it.dir { self.name = it.name.clone(); } }
+}
 fn button(g: &mut Canvas, x: i32, y: i32, w: i32, label: &str, main: bool) {
     g.round(x, y, w, 30, 8, if main { ACCENT } else { RAISED }, 255);
     g.centered(&UI, x, y + 5, w, label, if main { 0xFFFFFF } else { TEXT });
 }
+/// Where the list of files begins, how many lines of it there are, and how much is below it. For drawing and for clicking.
+fn rows(h: i32, pick: Option<&Pick>) -> (i32, usize, i32) {
+    let (top, foot) = match pick { None => (42, 88), Some(p) => (76, if p.save { 124 } else { 84 }) };
+    (top, ((h - top - foot) / 34).max(1) as usize, foot)
+}
+fn choices(p: &Pick) -> [String; 2] { [if p.save { "Save" } else { "Open" }.into(), "Cancel".into()] }
 /// Where the buttons of a question go: the place and the width of each.
 fn buttons(w: i32, labels: &[String]) -> Vec<(i32, i32)> {
     let mut x = w - 20;
@@ -280,26 +344,40 @@ impl Win {
                 for (i, l) in lines.iter().enumerate() { g.text(&UI, 24, 20 + i as i32 * 22, l, TEXT); }
                 for (i, ((x, bw), l)) in buttons(w, labels).into_iter().zip(labels.iter()).enumerate() { button(g, x, h - 46, bw, l, i == *mark); }
             }
-            Body::Files { path, items, sel, top } => {
+            Body::Files { path, items, sel, top, pick } => {
                 g.fill(0, 0, w, h, PANEL);
-                g.fill(0, 0, w, 38, RAISED);
-                g.text_clip(&BOLD, 16, 9, w - 32, if path == "/programs" { "Programs on this disk" } else { path }, TEXT);
-                let rows = ((h - 38 - 92) / 34).max(1) as usize;
+                let (first, rows, foot) = rows(h, pick.as_ref());
+                if let Some(p) = pick { g.text_clip(&UI, 16, 8, w - 32, &p.says, MUTED); }
+                g.fill(0, first - 42, w, 38, RAISED);
+                g.text_clip(&BOLD, 16, first - 33, w - 32, &if path == "/programs" && pick.is_none() { "Programs on this disk".into() } else { crate::name::shown(path) }, TEXT);
                 if *sel < *top { *top = *sel; }
                 if *sel >= *top + rows { *top = *sel + 1 - rows; }
                 for (i, it) in items.iter().enumerate().skip(*top).take(rows) {
-                    let y = 42 + (i - *top) as i32 * 34;
-                    if i == *sel { g.round(6, y, w - 12, 32, 8, ACCENT, 70); }
+                    let y = first + (i - *top) as i32 * 34;
+                    if i == *sel && pick.as_ref().is_none_or(|p| p.list || !p.save) { g.round(6, y, w - 12, 32, 8, ACCENT, 70); }
                     let (l, c) = if it.dir { ("", 0xF2B84B) } else { it.about.as_ref().map_or(("=", EDGE), |a| badge(a.family)) };
                     let bad = it.about.as_ref().is_some_and(|a| a.problem.is_some() && a.family != Family::Document);
                     if it.dir { g.round(17, y + 6, 12, 8, 3, c, 255); g.round(17, y + 9, 26, 17, 4, c, 255); } else { tile(g, 16, y + 3, 26, if bad { mix(c, PANEL, 130) } else { c }, l); }
-                    g.text_clip(&UI, 54, y + 6, w - 250, if it.name == ".." { "Up one folder" } else { &it.name }, if bad { MUTED } else { TEXT });
+                    g.text_clip(&UI, 54, y + 6, w - 250, &if it.name == ".." { "Up one folder".into() } else { crate::name::shown(&it.name) }, if bad && pick.is_none() { MUTED } else { TEXT });
                     let kind = it.about.as_ref().map_or(if it.dir { "Folder".into() } else { String::new() }, |a| a.label.clone());
                     g.text_clip(&UI, w - 186, y + 6, 176, &kind, MUTED);
                 }
-                g.fill(0, h - 88, w, 88, 0x111729);
-                g.fill(0, h - 88, w, 1, EDGE);
-                if let Some(it) = items.get(*sel) {
+                g.fill(0, h - foot, w, foot, 0x111729);
+                g.fill(0, h - foot, w, 1, EDGE);
+                if let Some(p) = pick {
+                    if p.save {
+                        g.text(&UI, 16, h - 111, "Name", MUTED);
+                        g.round(72, h - 116, w - 92, 30, 6, RAISED, 255);
+                        // The end of a long name is where the next letter goes.
+                        let mut name = crate::name::shown(&p.name);
+                        while UI.width(&name) > w - 116 { name.remove(0); }
+                        g.text(&UI, 82, h - 111, &name, TEXT);
+                        if !p.list { g.fill(83 + UI.width(&name), h - 110, 2, 18, ACCENT); }
+                    }
+                    g.text_clip(&UI, 16, h - 76, w - 32, &p.why, RED);
+                    let labels = choices(p);
+                    for (i, ((x, bw), l)) in buttons(w, &labels).into_iter().zip(&labels).enumerate() { button(g, x, h - 46, bw, l, i == 0); }
+                } else if let Some(it) = items.get(*sel) {
                     let head = match &it.about { None => "Folder. Double-click to open.".to_string(), Some(a) if a.problem.is_none() => format!("Ready to run  -  {}, {}", a.label, size(it.size)), Some(a) if a.family == Family::Document => format!("{}, {}. Double-click to read.", a.label, size(it.size)), Some(a) => format!("Can't run yet  -  {}", a.label) };
                     let ok = it.about.as_ref().is_none_or(|a| a.problem.is_none() || a.family == Family::Document);
                     g.round(16, h - 72, 10, 10, 5, if ok { TEAL } else { RED }, 255);
@@ -409,6 +487,11 @@ impl Desk {
         let mut id = id;
         while let Some(o) = self.wins.iter().find(|w| w.id == id && w.bare).map(|w| w.owner).filter(|o| self.wins.iter().any(|w| w.id == *o)) { id = o; }
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let (program, early) = (matches!(w.body, Body::Program { .. }), matches!(&w.body, Body::Files { pick: Some(p), .. } if young(p)));
+        // A program that waits for an answer can't close.
+        if program && let Some(q) = self.question(id) { return self.raise(q); }
+        if early { return; }
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
         match &mut w.body {
             Body::Ask { buttons, .. } => { let last = buttons.len() - 1; self.answer(id, last) }
             Body::Notes { path, text, .. } if text.changed => { let t = format!("{} has changes that aren't saved.", short(path)); self.ask("Notes", &t, &["Save", "Don't save", "Cancel"], 0, Some(id), Then::Close(id)) }
@@ -436,6 +519,7 @@ impl Desk {
             (Then::Over(w, after), 0) => if self.save(w, after, true) { self.go_on(after, w) },
             (Then::Close(w), 1) => self.close(w),
             (Then::Paste(w, count), 0) => self.paste(w, Some(count)),
+            (Then::Replace(w), 0) => { let sure = self.wins.iter().find_map(|x| match &x.body { Body::Files { pick: Some(p), .. } if x.id == w => Some(p.sure.clone()), _ => None }); if let Some(sure) = sure { self.chosen(w, sure) } }
             (Then::Stop(restart), 0) => self.go_on(After::Stop(restart), 0),
             (Then::Stop(restart), 1) => self.stop(restart),
             (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
@@ -470,10 +554,18 @@ impl Desk {
         let from = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Ask { from, .. } => from, _ => None });
         for id in from { self.lift(id); }
         self.lift(id);
-        if let Some(q) = self.question(id) { self.lift(q); }
+        let mut at = id;
+        while let Some(q) = self.question(at) { self.lift(q); at = q; }
     }
-    /// The question about this window that waits for an answer.
-    fn question(&self, id: u64) -> Option<u64> { self.wins.iter().find(|w| matches!(w.body, Body::Ask { from: Some(f), .. } if f == id)).map(|w| w.id) }
+    /// The question about this window that waits for an answer, or the box for a file that its program waits for.
+    fn question(&self, id: u64) -> Option<u64> {
+        let pid = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Program { pid, .. } => Some(pid), _ => None });
+        self.wins.iter().find(|w| matches!(w.body, Body::Ask { from: Some(f), .. } if f == id)).map(|w| w.id).or_else(|| self.picks(pid?))
+    }
+    /// The box in which somebody chooses a file for this program.
+    fn picks(&self, pid: i32) -> Option<u64> { self.wins.iter().find(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid)).map(|w| w.id) }
+    /// The answer to a program that asked for a file.
+    fn chosen(&mut self, id: u64, path: String) { unpick(id); self.picked.push((id, path)); }
     fn lift(&mut self, id: u64) {
         if let Some(i) = self.wins.iter().position(|w| w.id == id) {
             if let Some(l) = self.wins.last_mut() { l.stale = true; }
@@ -542,7 +634,7 @@ impl Desk {
     fn act(&mut self, d: Do) {
         match d {
             Do::Terminal => self.terminal("/axiom/shell", &[], "/home", "Terminal"),
-            Do::Files(p) => { let items = list(&p); self.open(if p == "/programs" { "Programs" } else { "Files" }, 620, 470, Body::Files { path: p, items, sel: 0, top: 0 }); }
+            Do::Files(p) => { let items = list(&p, false); self.open(if p == "/programs" { "Programs" } else { "Files" }, 620, 470, Body::Files { path: p, items, sel: 0, top: 0, pick: None }); }
             Do::Notes(p) => self.notes(if p.is_empty() { "/home/notes.txt" } else { &p }),
             Do::Monitor => { self.open("Monitor", 480, 420, Body::Monitor { sel: 0, last: 0 }); }
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
@@ -552,7 +644,7 @@ impl Desk {
     }
     fn menu_items(&self) -> Vec<(String, Do)> {
         let mut v: Vec<(String, Do)> = vec![("Terminal".into(), Do::Terminal), ("Programs".into(), Do::Files("/programs".into())), ("Files".into(), Do::Files("/home".into())), ("Notes".into(), Do::Notes(String::new())), ("Monitor".into(), Do::Monitor), ("About AXIOM".into(), Do::About)];
-        for i in list("/programs") { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < 16 { v.push((i.name.clone(), Do::Run(format!("/programs/{}", i.name)))); } }
+        for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < 16 { v.push((i.name.clone(), Do::Run(format!("/programs/{}", i.name)))); } }
         v.push(("Restart".into(), Do::Restart));
         v.push(("Turn off".into(), Do::Off));
         v
@@ -593,8 +685,8 @@ impl Desk {
             return;
         };
         self.raise(id);
-        // A window with a question waits for the answer.
-        if self.question(id).is_some() { return; }
+        // A window with a question waits for the answer, and a box that has only just come isn't what they clicked at.
+        if self.question(id).is_some() || matches!(&self.wins.last().unwrap().body, Body::Files { pick: Some(p), .. } if young(p)) { return; }
         let w = self.wins.last_mut().unwrap();
         let (lx, ly) = (x - w.x, y - w.y);
         if ly < 0 {
@@ -612,9 +704,13 @@ impl Desk {
             Body::Program { events, .. } => tell(events, [id as u32, 3, lx as u32, ly as u32, if right { 2 } else { 1 }, double as u32]),
             Body::Message { .. } => if lx > ww - 104 && ly > hh - 50 { self.close(id) },
             Body::Ask { buttons: labels, .. } => if (hh - 46..hh - 16).contains(&ly) && let Some(n) = buttons(ww, labels).iter().position(|(x, w)| (*x..x + w).contains(&lx)) { self.answer(id, n) },
-            Body::Files { items, sel, top, .. } => {
-                let rows = ((hh - 130) / 34).max(1);
-                if ly >= 42 && ly < 42 + rows * 34 { let i = *top + ((ly - 42) / 34) as usize; if i < items.len() { *sel = i; if double { self.enter(id); } } }
+            Body::Files { items, sel, top, pick, .. } => {
+                let (first, rows, foot) = rows(hh, pick.as_ref());
+                if ly >= first && ly < (first + rows as i32 * 34).min(hh - foot) { let i = *top + ((ly - first) / 34) as usize; if i < items.len() { *sel = i; if let Some(p) = pick { p.mean(&items[i]); } if double { self.enter(id); } } }
+                else if let Some(p) = pick {
+                    if (hh - 46..hh - 16).contains(&ly) && let Some(n) = buttons(ww, &choices(p)).iter().position(|(x, w)| (*x..x + w).contains(&lx)) { if n == 0 { self.enter(id) } else { self.close(id) } }
+                    else if p.save && (hh - 116..hh - 86).contains(&ly) { p.list = false; }
+                }
             }
             Body::Notes { text, top, left, .. } => {
                 if ly < 38 { if lx > ww - 94 { self.save(id, After::Nothing, false); } }
@@ -710,11 +806,65 @@ impl Desk {
     }
     fn enter(&mut self, id: u64) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
-        let Body::Files { path, items, sel, top } = &mut w.body else { return };
+        let Body::Files { path, items, sel, pick, .. } = &mut w.body else { return };
+        if pick.is_some() { return self.choose(id); }
         let Some(it) = items.get(*sel) else { return };
         let full = fs::normalize(path, &it.name);
-        if it.dir { let from = path.clone(); *items = list(&full); *top = 0; *sel = items.iter().position(|i| fs::normalize(&full, &i.name) == from).unwrap_or(0); w.title = if full == "/programs" { "Programs".into() } else { "Files".into() }; *path = full; w.stale = true; }
+        if it.dir { w.title = if full == "/programs" { "Programs".into() } else { "Files".into() }; self.go(id, full); }
         else { self.queue.push(Do::Run(full)); }
+    }
+    /// Shows another folder in a window with files.
+    fn go(&mut self, id: u64, full: String) {
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let Body::Files { path, items, sel, top, pick } = &mut w.body else { return };
+        let from = core::mem::replace(path, full);
+        *items = list(path, pick.is_some());
+        *top = 0;
+        *sel = items.iter().position(|i| fs::normalize(path, &i.name) == from).unwrap_or(0);
+        if let Some(p) = pick { p.list = false; }
+        w.stale = true;
+    }
+    /// The person means this file, or this name. Never starts anything.
+    fn choose(&mut self, id: u64) {
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let Body::Files { path, items, sel, pick: Some(p), .. } = &mut w.body else { return };
+        w.stale = true;
+        p.why.clear();
+        let far = |full: &str| crate::name::len(full) >= LONGEST;
+        const FAR: &str = "This is inside too many folders for a program to find it.";
+        if let Some(it) = items.get(*sel).filter(|i| !p.save || p.list && i.dir) {
+            let full = fs::normalize(path, &it.name);
+            match fs::lookup(&full) {
+                Ok(n) if n.is_dir() => return self.go(id, full),
+                Ok(n) if n.is_file() && !far(&full) => return self.chosen(id, full),
+                Ok(n) => p.why = if n.is_file() { FAR } else { "Only a file with something in it can be opened here." }.into(),
+                Err(_) => p.why = "This isn't there any more.".into(),
+            }
+            return;
+        }
+        if !p.save { return; }
+        let Ok(folder) = fs::lookup(path) else { p.why = "This folder isn't there any more.".into(); return };
+        // The name as it is written there, if it is there.
+        let real = |name: &str| if fs::lookup(&fs::normalize(path, name)).is_ok() { Some(name.to_string()) } else { folder.list().into_iter().map(|i| i.0).find(|n| p.loose && n.to_lowercase() == name.to_lowercase()) };
+        let mut name = p.name.clone();
+        if name.is_empty() { p.why = "Type a name for the file first.".into(); return; }
+        if let Some(c) = name.chars().find(|c| *c == '/' || c.is_control()) { p.why = if c == '/' { "A name can't have / in it.".into() } else { "A name can't have a sign in it that nobody sees.".into() }; return; }
+        if matches!(&name[..], "." | "..") { p.why = "This name means a folder.".into(); return; }
+        if let Some(n) = real(&name) && fs::lookup(&fs::normalize(path, &n)).is_ok_and(|n| n.is_dir()) { p.name = p.first.clone(); let full = fs::normalize(path, &n); return self.go(id, full); }
+        if !name.contains('.') && !p.ending.is_empty() { name = format!("{name}.{}", p.ending); }
+        if crate::name::len(&name) > crate::name::LONGEST { p.why = "This name is too long.".into(); return; }
+        let name = real(&name).unwrap_or(name);
+        let full = fs::normalize(path, &name);
+        if far(&full) { p.why = FAR.into(); return; }
+        match fs::lookup(&full) {
+            Ok(n) if n.is_dir() => self.go(id, full),
+            Ok(n) if n.is_file() => {
+                p.sure = full;
+                self.ask("Replace this file?", &format!("{} is already here. Saving will replace it.", brief(&name)), &["Replace", "Cancel"], 1, Some(id), Then::Replace(id));
+            }
+            Ok(_) => p.why = "What has this name isn't a file with something in it.".into(),
+            Err(_) => self.chosen(id, full),
+        }
     }
     /// Puts a text in its file. False: it isn't there, and a message says why or a question asks what to do, which
     /// then goes on with `after`. `over`: they said yes to that question.
@@ -752,6 +902,8 @@ impl Desk {
         let was = core::mem::replace(&mut self.buttons, b);
         self.dirty |= moved || was != b;
         let (mx, my, bar) = (self.mx, self.my, self.h - BAR);
+        // Programs that wait for a file hear of nothing else meanwhile, but that a button was let go.
+        let busy: Vec<i32> = self.wins.iter().filter_map(|w| match &w.body { Body::Files { pick: Some(p), .. } => Some(p.pid), _ => None }).collect();
         if moved {
             match self.drag {
                 Drag::Move(id, dx, dy) => if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) { w.x = mx - dx; w.y = (my - dy).clamp(TITLE, bar - 4); },
@@ -770,7 +922,7 @@ impl Desk {
                 _ => {
                     let inside = if let Drag::Inside(id) = self.drag { Some(id) } else { None };
                     let top = self.wins.iter_mut().rev().find(|w| !w.hidden && (inside == Some(w.id) || inside.is_none() && mx >= w.x && mx < w.x + w.w && my >= w.y - TITLE && my < w.y + w.h));
-                    if let Some(w) = top && let Body::Program { events, .. } = &mut w.body && (inside.is_some() || my >= w.y) {
+                    if let Some(w) = top && let Body::Program { events, pid, .. } = &mut w.body && !busy.contains(pid) && (inside.is_some() || my >= w.y) {
                         let e = [w.id as u32, 2, (mx - w.x) as u32, (my - w.y) as u32, b as u32, 0];
                         // Only the latest position matters to a program that is behind.
                         match events.back_mut() { Some(l) if l[1] == 2 => { *l = e; *SEEN.get() += 1; } _ => if events.len() < 256 { tell(events, e) } }
@@ -798,7 +950,7 @@ impl Desk {
                 Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { *scroll = (*scroll as i32 - wheel * 3).clamp(0, t.borrow().back.len() as i32) as usize },
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
                 Body::Notes { text, .. } => { text.begin(matches!(self.drag, Drag::Inside(id) if id == w.id)); text.go((text.y as i32 + wheel * 3).max(0) as usize) }
-                Body::Program { events, .. } => tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]),
+                Body::Program { events, pid, .. } => if !busy.contains(pid) { tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]) },
                 _ => {}
             }
         }
@@ -815,6 +967,7 @@ impl Desk {
         let was = self.held.iter().position(|h| h.0 == k.code).map(|i| self.held.swap_remove(i).1);
         if k.down { self.held.push((k.code, id)); }
         let id = was.filter(|was| !k.down && self.wins.iter().any(|w| w.id == *was)).unwrap_or(id);
+        if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { pid, .. } if self.picks(pid).is_some())) { return self.raise(id); }
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
             if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
@@ -858,6 +1011,15 @@ impl Desk {
             Body::Ask { buttons, mark, .. } => {
                 let (n, m) = (buttons.len(), *mark);
                 match (k.code, k.ch) { (_, b'\r') => self.answer(id, m), (_, 27) => self.answer(id, n - 1), (ps2::LEFT, _) => *mark = (m + n - 1) % n, (ps2::RIGHT, _) => *mark = (m + 1) % n, (_, b'\t') => *mark = (m + if k.shift { n - 1 } else { 1 }) % n, _ => {} }
+            }
+            Body::Files { pick: Some(p), .. } if young(p) => {}
+            Body::Files { items, sel, pick: Some(p), .. } if k.ch == 27 || p.save && k.ch != b'\r' => {
+                if k.ch == 27 { return self.close(id); }
+                let to = step(*sel, items.len().saturating_sub(1), 10, 10);
+                if to != *sel { *sel = to; p.mean(&items[to]); }
+                match k.ch { 0x7F => { p.name.pop(); } c @ 32..=126 if !k.alt => p.name.push(c as char), _ => return }
+                p.list = false;
+                p.why.clear();
             }
             Body::Files { items, sel, path, .. } => {
                 *sel = step(*sel, items.len().saturating_sub(1), 10, 10);

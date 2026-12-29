@@ -4,8 +4,8 @@ fn main() {
         for a in ["/nodefaultlib", "/entry:start", &format!("/subsystem:{sub}")] { println!("cargo:rustc-link-arg-bin={bin}={a}"); }
     }
     let text = |t: &str| t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
-    // Control+V and Control+R in `pad.exe`, as numbers 5 and 6. The last has the mark for that.
-    let keys = [[9u16, b'V' as u16, 5, 0], [0x89, b'R' as u16, 6, 0]].iter().flatten().flat_map(|n| n.to_le_bytes()).collect();
+    // Control and a letter in `pad.exe`, as numbers from 5 on. The last has the mark for that.
+    let keys = [[9u16, b'V' as u16, 5, 0], [9, b'R' as u16, 6, 0], [9, b'O' as u16, 7, 0], [9, b'S' as u16, 8, 0], [0x89, b'E' as u16, 9, 0]].iter().flatten().flat_map(|n| n.to_le_bytes()).collect();
     for (bin, data) in [("sounds", vec![(text("WAVE"), text("TUNE"), tone(400)), (text("WAVE"), number(7), tone(500))]), ("pad", vec![(number(9), number(1), keys)])] {
         let to = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join(format!("{bin}.res"));
         std::fs::write(&to, resources(data)).unwrap();

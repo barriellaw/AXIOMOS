@@ -1472,6 +1472,16 @@ fn attack() {
     for at in [KERNEL, NOWHERE, (1 << 47) - 8, edge] { assert_eq!((why(call!(0xA00B, at, 16)), why(call!(0xA00C, at, 16, 0)), why(call!(0xA00C, 0, 0, at + 4))), (-14, -14, -14), "{at:x}"); }
     assert_eq!((why(call!(0xA00B, text.as_ptr(), 1u64 << 40)), why(call!(0xA00B, text.as_ptr(), (1 << 20) + 1)), why(call!(0xA00B, b"\xFFx".as_ptr(), 2))), (-22, -22, -22));
     assert_eq!((call!(0xA00C, back.as_mut_ptr(), 1u64 << 40, &raw mut count), count as i64, &back), (16, first, text));
+    // A box for a file: every address in turn is the kernel's or nobody's, and all others are good. With good ones there is nobody here to ask.
+    let mut answer = vec![0u8; 4096];
+    let ask = [c"title".as_ptr() as u64, c"/home".as_ptr() as u64, c"name".as_ptr() as u64, c"txt".as_ptr() as u64, 1, 0];
+    for at in [KERNEL, NOWHERE, (1 << 47) - 8] {
+        for i in 0..4 { let mut bad = ask; bad[i] = at; assert_eq!(why(call!(0xA00D, 1, bad.as_ptr(), answer.as_mut_ptr(), 4096)), -14, "{i} {at:x}"); }
+        assert_eq!((why(call!(0xA00D, 1, at, answer.as_mut_ptr(), 4096)), why(call!(0xA00D, 1, ask.as_ptr(), at, 4096))), (-14, -14), "{at:x}");
+    }
+    let mut odd = ask;
+    odd[4] = 2;
+    assert_eq!((why(call!(0xA00D, 1, ask.as_ptr(), answer.as_mut_ptr(), 4095)), why(call!(0xA00D, 2, ask.as_ptr(), answer.as_mut_ptr(), 4096)), why(call!(0xA00D, 0, odd.as_ptr(), answer.as_mut_ptr(), 4096)), why(call!(0xA00D, 1, ask.as_ptr(), answer.as_mut_ptr(), 4096))), (-34, -22, -22, -6));
     // What tells about window events takes nothing and gives nothing. Windows as large as they may be, until there is no memory
     // for another, and one that wants to grow by then.
     let f = call!(0xA00F);
@@ -2451,6 +2461,7 @@ fn a_windows_text_box_copies_and_pastes() {
     shows(&mut d, "After typing over a letter", &["wordsand a linez"], &draw::UI);
     // What is selected can be seen: a good part of two lines has the colour for it.
     d.keys("ctrl+a");
+    keep_picture(&mut d, "text-box");
     let end = Instant::now() + Duration::from_secs(5);
     while d.r.picture().chunks(3).filter(|c| *c == [0xB5, 0xCC, 0xFF]).count() < 2000 { assert!(Instant::now() < end, "nothing looks selected\n{}", d.log()); std::thread::sleep(Duration::from_millis(100)); }
     d.keys("end");
@@ -2463,6 +2474,142 @@ fn a_windows_text_box_copies_and_pastes() {
     d.off("turning off after a text box");
     let t = inside_with("wpad2", "cat /home/w\necho [; cat /home/l; echo ]\n", &[], Some(&data));
     has(&t, &["owner: true\n", "the box: x [1 1]\n", "changes: 5\n", "[\nmade later]\n"]);
+    let _ = fs::remove_file(data);
+}
+/// A folder with two texts, a name that is no text, and a folder in it.
+const PLACES: &str = "mkdir /home/d\nmkdir /home/d/sub\necho old > /home/d/letter.txt\necho old > /home/d/notes.txt\nbusybox sh -c 'echo odd > \"/home/d/$(printf \"p\\\\377\")\"'\n";
+/// Waits for the `n`th box for a file. It takes no keys at first, so that nobody answers it by typing on.
+fn box_opens(d: &mut Desk, n: usize) { d.said(" asks for a ", n); std::thread::sleep(Duration::from_millis(700)); }
+/// The person decides, and is asked about the very file that will be written.
+#[test]
+fn a_program_asks_for_a_file() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("picks", 1024);
+    let pick = |what: &str| format!("/t/waits pick {what} >> /home/out\n");
+    let go = [PLACES.to_string(), pick("1 /home/d letter txt 1 -"), pick("1 d /x/Notes.txt txt 1 -"), pick("1 /home/d Notes.txt txt 0 -"), pick("0 /home/d letter.txt '' 0 -"), pick("0 /home/d/gone/more '' '' 0 -"),
+        pick("0 /home/d '' '' 0 -"), pick("1 /home/d new txt 1 -"), pick("0 /home/d '' '' 0 signal"), pick("0 /home/d letter.txt '' 0 unmap"), pick("0 /home/d letter.txt '' 0 twice"),
+        "busybox timeout 1 /t/waits pick 0 /home/d '' '' 0 -\necho ended >> /home/out\n".into()].concat();
+    let mut d = desk_with("picks", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    // Enter on the question is no, and the box is still there.
+    box_opens(&mut d, 1);
+    let there = |n: &str| format!("question: {n} is already here. Saving will replace it.");
+    d.keys("ret");
+    d.said(&there("letter.txt"), 1);
+    d.keys("ret ret");
+    d.said(&there("letter.txt"), 2);
+    d.keys("left ret");
+    // A file that differs only in capitals is the same to a Windows program, and another one to a Linux program.
+    box_opens(&mut d, 2);
+    d.keys("ret");
+    d.said(&there("notes.txt"), 1);
+    d.keys("left ret");
+    box_opens(&mut d, 3);
+    d.keys("ret");
+    // The suggested file is selected. Then a folder that isn't there: the nearest above. A letter goes to the first name with it.
+    box_opens(&mut d, 4);
+    d.keys("ret");
+    box_opens(&mut d, 5);
+    d.keys("p ret");
+    box_opens(&mut d, 6);
+    d.keys("esc");
+    // Names that can't be: with a slash, two dots, none. The name of a folder goes there, and the suggestion is back.
+    box_opens(&mut d, 7);
+    shows(&mut d, "The box", &["Up one folder", "letter.txt", "Save", "Cancel"], &draw::UI);
+    d.keys("slash ret");
+    shows(&mut d, "The box", &["A name can't have / in it."], &draw::UI);
+    d.keys("backspace backspace backspace backspace ret");
+    shows(&mut d, "The box", &["Type a name for the file first."], &draw::UI);
+    d.keys("dot dot ret s backspace backspace backspace s u b ret");
+    std::thread::sleep(Duration::from_millis(300));
+    d.keys("ret");
+    // It goes when its program hears a signal, when the place for the answer is gone, and when the program is.
+    box_opens(&mut d, 9);
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("ret");
+    box_opens(&mut d, 10);
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("ret");
+    d.said(" asks for a ", 11);
+    std::thread::sleep(Duration::from_millis(2500));
+    d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
+    std::thread::sleep(Duration::from_millis(300));
+    d.menu(0);
+    let said = d.off("turning off after choosing files");
+    assert_eq!(said.matches("question: ").count(), 3, "{said}");
+    let t = inside_with("picks2", "cat /home/out\ncat /home/d/letter.txt\nls /home/d\n", &[], Some(&data));
+    has(&t, &["picked /home/d/letter.txt\npicked /home/d/notes.txt\npicked /home/d/Notes.txt\npicked /home/d/letter.txt\npicked /home/d/p\\xff\npicked nothing: 0\npicked /home/d/sub/new.txt\npicked nothing: -4\npicked nothing: -14\nthe second: -16\npicked /home/d/letter.txt\nended\nok\nold\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Whoever is typing goes on typing. A box takes the first keys only half a second after it came.
+#[test]
+fn a_box_for_a_file_takes_nothing_by_surprise() {
+    if !ready() || !tools() { return; }
+    on_time(|| {
+    let data = save_disk("early", 1024);
+    let go = "/t/waits pick 0 /home/d letter.txt '' 0 - >> /home/out\nsleep 2\n/t/waits pick 0 /home/d letter.txt '' 0 - >> /home/out\n";
+    let mut d = desk_with("early", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", [PLACES, go].concat().as_bytes()), ("/home/notes.txt", b"")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    d.said(" asks for a ", 1);
+    d.keys("esc");
+    std::thread::sleep(Duration::from_millis(700));
+    d.keys("ret");
+    // Meanwhile somebody goes on in Notes, and the second one waits behind it.
+    d.menu(9);
+    d.said(" asks for a ", 2);
+    std::thread::sleep(Duration::from_millis(700));
+    d.keys("m i n e ret ctrl+s alt+f4");
+    std::thread::sleep(Duration::from_millis(300));
+    // Its place in the bar brings it: the last of three windows.
+    d.r.click(116 + 170 * 2 + 40, 776, 1);
+    std::thread::sleep(Duration::from_millis(700));
+    d.keys("ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after a box");
+    let t = inside_with("early2", "cat /home/out\ncat /home/notes.txt\n", &[], Some(&data));
+    has(&t, &["picked /home/d/letter.txt\npicked /home/d/letter.txt\nmine\n"]);
+    let _ = fs::remove_file(data);
+    });
+}
+#[test]
+fn a_windows_program_opens_and_saves() {
+    if !ready() || !tools() { return; }
+    has(&inside_with("wbox", "/t/pad.exe f\n", &[("/t/pad.exe", &pad())], None), &["nobody there: 0 error ffff needs 0\n"]);
+    let data = save_disk("wbox1", 1024);
+    let mut d = desk_with("wbox1", &data, &[("/t/pad.exe", &fs::read(pad()).unwrap()), ("/t/go", [PLACES, "/t/pad.exe w > /home/w\n"].concat().as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    shows(&mut d, "The text box", &["and a line"], &draw::UI);
+    // Into the corner, where its box doesn't cover it.
+    // The second line of its text begins 16 dots from the window's left and 33 below its top; the title is 17 above that.
+    let (x, y) = shown(&d.r.picture(), "and a line", &draw::UI).map(|(x, y)| ((x - width("and a line", &draw::UI) - 16) as u32, y as u32 - 33 - 17)).unwrap();
+    d.r.drag((x + 100, y), (x - 100, 17), Duration::from_millis(50));
+    d.keys("ctrl+s");
+    box_opens(&mut d, 1);
+    shows(&mut d, "The box", &["pad.exe asks for a place to save."], &draw::UI);
+    keep_picture(&mut d, "box-save");
+    // The program waits for its box. Closing it means the box, too: nothing is lost, and nobody says that it isn't answering.
+    d.r.click(x - 200 + 404 - 18, 17, 1);
+    std::thread::sleep(Duration::from_millis(6000));
+    d.keys("ret");
+    d.said("question: letter.txt is already here. Saving will replace it.", 1);
+    d.keys("left ret ctrl+o");
+    // Its name isn't text, so a Windows program can't have it. A message says so, with the box behind it once more.
+    box_opens(&mut d, 2);
+    d.keys("p ret");
+    box_opens(&mut d, 3);
+    d.keys("ret n ret ctrl+e");
+    box_opens(&mut d, 4);
+    d.keys("ret");
+    for n in [5, 6] { box_opens(&mut d, n); d.keys("l ret"); }
+    std::thread::sleep(Duration::from_millis(300));
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    let said = d.off("turning off after a Windows program's box");
+    assert!(!said.contains("isn't answering"), "{said}");
+    let t = inside_with("wbox2", "cat /home/w\n", &[], Some(&data));
+    has(&t, &["save: C:\\home\\d\\letter.txt letter.txt at 10 17, 0\nopen: C:\\home\\d\\notes.txt notes.txt at 10 16, 0\nin bytes: C:\\home\\d\\sub\\new.c new.c at 14 18, 0\ntoo long: 0 error 3003 needs 21\ntoo long: 0 error 3003 needs 21\nthe box: "]);
     let _ = fs::remove_file(data);
 }
 #[test]
@@ -3327,6 +3474,8 @@ extern crate alloc;
 #[path = "../system/font/draw.rs"]
 #[allow(dead_code)]
 mod draw;
+/// How wide a text is on the screen.
+fn width(text: &str, f: &draw::Face) -> i32 { let strokes: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin")); text.chars().map(|c| draw::paint(strokes, draw::place(strokes, c), f).advance).sum() }
 /// Whether this text is somewhere on the screen, drawn as this computer draws it: every dot that is no part of a letter in
 /// one colour, or nearly, every dot that is all letter in another. Says where it ends: the first column after it, and its top.
 fn shown(p: &[u8], text: &str, f: &draw::Face) -> Option<(i32, i32)> {

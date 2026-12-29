@@ -365,6 +365,11 @@ api! {
     ClientToScreen(h: H, p: *mut [i32; 2]) -> i32 { MapWindowPoints(h, 0, p, 1); 1 }
     ScreenToClient(h: H, p: *mut [i32; 2]) -> i32 { MapWindowPoints(0, h, p, 1); 1 }
     RegisterWindowMessageW(n: W) -> u32 { let n = wstr(n).to_lowercase(); let mut s = st(); let i = s.names.iter().position(|x| *x == n).unwrap_or_else(|| { s.names.push(n); s.names.len() - 1 }); 0xC000 + i as u32 }
+    GetOpenFileNameW(p: usize) -> i32 { file_box(p, false, true) }
+    GetOpenFileNameA(p: usize) -> i32 { file_box(p, false, false) }
+    GetSaveFileNameW(p: usize) -> i32 { file_box(p, true, true) }
+    GetSaveFileNameA(p: usize) -> i32 { file_box(p, true, false) }
+    CommDlgExtendedError() -> u32 { WHY.load(std::sync::atomic::Ordering::Relaxed) }
     RegisterWindowMessageA(n: A) -> u32 { RegisterWindowMessageW(wide(&astr(n)).as_ptr()) }
     SetViewportOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [d.ox, d.oy]); (d.ox, d.oy) = (x, y); 1 }
     OffsetWindowOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [-d.ox, -d.oy]); d.ox -= x; d.oy -= y; 1 }
@@ -373,4 +378,38 @@ api! {
     ExtTextOutW(d: H, x: i32, y: i32, f: u32, r: *const [i32; 4], t: W, n: u32, g: usize) -> i32 { if f & 2 != 0 && !r.is_null() { let r = *r; let mut s = st(); draw(&mut s, d, |a, d, _| a.fill(r[0], r[1], r[2], r[3], swap(d.back))); } if n > 0 { TextOutW(d, x, y, t, n as i32); } 1 }
 }
 extern "win64" fn no() -> usize { 0 }
-fn more() -> Vec<(&'static str, usize)> { [("#410", SetWindowSubclass as *const () as usize), ("#412", RemoveWindowSubclass as *const () as usize), ("#413", DefSubclassProc as *const () as usize)].into_iter().chain(["CreateEllipticRgn", "CreateRectRgn", "OffsetRgn", "SetWindowRgn", "SelectClipRgn", "ExcludeClipRect", "DragAcceptFiles", "DragFinish", "ChooseFontW", "FindTextW", "ReplaceTextW", "GetOpenFileNameW", "GetSaveFileNameW", "PrintDlgW", "WinHelpW", "HtmlHelpW", "Shell_NotifyIconW"].iter().map(|n| (*n, no as *const () as usize))).collect() }
+/// Why the last box for a file gave none: 0 when the person didn't want one.
+static WHY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The boxes to open and to save a file, which are AXIOM's. `p`: the program's OPENFILENAME. `long`: its texts are UTF-16.
+unsafe fn file_box(p: usize, save: bool, long: bool) -> i32 {
+    unsafe {
+        let why = |e: u32| { WHY.store(e, std::sync::atomic::Ordering::Relaxed); 0 };
+        why(0);
+        // A name that isn't text could be another one's. Then nothing is suggested.
+        let given = |a: usize| if long { wname(a as W) } else { aname(a as A) }.unwrap_or_default();
+        let (to, room, only, only_room): (usize, u32, usize, u32) = (rd(p + 48), rd(p + 56), rd(p + 64), rd(p + 72));
+        if to == 0 { return why(0x3002); }
+        let (name, title, ending) = (unix_path(&given(to)), given(rd(p + 88)), given(rd(p + 104)));
+        // A folder in the suggestion goes before the one to start in.
+        let folder = match name.rsplit_once('/') { Some((f, _)) => format!("{f}/"), None => unix_path(&given(rd(p + 80))) };
+        let folder = if folder.is_empty() { folder } else { real_case(&folder).unwrap_or(folder) };
+        let file = loop {
+            let Ok(got) = pick_file(save, &title, &folder, name.rsplit('/').next().unwrap_or(""), ending.trim_start_matches('.'), true) else { return why(0xFFFF) };
+            let Some(got) = got else { return 0 };
+            if let Some(t) = got.to_str().filter(|t| !t.contains('\\')) { break windows_path(t); }
+            message("Not this file", &format!("{}: part of this isn't text, or has \\ in it, so a Windows program could take it for another file. Give it another name first.", got.to_string_lossy()));
+        };
+        let units = |t: &str| if long { t.encode_utf16().count() } else { t.len() } as u32;
+        let n = units(&file) + 1;
+        if n > room { if room * if long { 2 } else { 1 } >= 2 { wr(to, n.min(0xFFFF) as u16); } return why(0x3003); }
+        let put = |t: &str, to: usize, room: u32| if long { out_w(t, to as _, room) } else { out_a(t, to as _, room) };
+        put(&file, to, room);
+        let start = file.rfind('\\').map_or(0, |i| i + 1);
+        let last = &file[start..];
+        if only != 0 { put(last, only, only_room); }
+        wr(p + 100, units(&file[..start]) as u16);
+        wr(p + 102, last.rfind('.').map_or(0, |i| units(&file[..start + i + 1])) as u16);
+        1
+    }
+}
+fn more() -> Vec<(&'static str, usize)> { [("#410", SetWindowSubclass as *const () as usize), ("#412", RemoveWindowSubclass as *const () as usize), ("#413", DefSubclassProc as *const () as usize)].into_iter().chain(["CreateEllipticRgn", "CreateRectRgn", "OffsetRgn", "SetWindowRgn", "SelectClipRgn", "ExcludeClipRect", "DragAcceptFiles", "DragFinish", "ChooseFontW", "FindTextW", "ReplaceTextW", "PrintDlgW", "WinHelpW", "HtmlHelpW", "Shell_NotifyIconW"].iter().map(|n| (*n, no as *const () as usize))).collect() }

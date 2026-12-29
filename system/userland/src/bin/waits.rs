@@ -250,7 +250,25 @@ fn groups() {
     println!("nobody is in it: {} {}", call!(62, -p, 0), call!(62, -p, 15));
 }
 fn wait_long(ep: i64) { call!(232, ep, [[0u32; 3]; 8].as_mut_ptr(), 8, 10_000); }
+/// `waits pick MODE FOLDER NAME ENDING FLAGS HOW`: asks the person for a file, and says what came back.
+fn pick(a: &[String]) {
+    let c = |i: usize| std::ffi::CString::new(a[i].as_str()).unwrap();
+    let (folder, name, ending) = (c(1), c(2), c(3));
+    let ask = [0u64, folder.as_ptr() as u64, name.as_ptr() as u64, ending.as_ptr() as u64, a[4].parse().unwrap(), 0];
+    let (mode, room) = (a[0].parse::<u64>().unwrap(), call!(9, 0, 4096, 3, 0x22, -1i64, 0));
+    let later = |f: fn(u64, [u64; 6], i64)| { thread::spawn(move || { thread::sleep(Duration::from_millis(1500)); f(mode, ask, room) }); };
+    match a[5].as_str() {
+        "unmap" => later(|_, _, room| { call!(11, room, 4096); }),
+        "twice" => later(|mode, ask, room| println!("the second: {}", call!(0xA00D, mode, ask.as_ptr(), room, 4096))),
+        "signal" => { unsafe { signal(14, rang) }; call!(37, 2); }
+        _ => {}
+    }
+    let n = call!(0xA00D, mode, ask.as_ptr(), room, 4096);
+    if n > 0 { println!("picked {}", unsafe { std::slice::from_raw_parts(room as *const u8, n as usize) }.escape_ascii()); } else { println!("picked nothing: {n}"); }
+}
 fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a.get(1).is_some_and(|a| a == "pick") { return pick(&a[2..]); }
     groups();
     edges();
     lists();

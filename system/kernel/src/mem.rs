@@ -1,7 +1,7 @@
 //! Memory: physical pages, the kernel's own heap, and each program's private address space.
 use alloc::{rc::Rc, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};
-use crate::{log, arch::{self, Global}, bootinfo::*, fs::NodeRef, lazy, task};
+use crate::{log, arch::{self, Global}, bootinfo::*, fs::NodeRef, lazy, random, task};
 
 pub const PAGE: u64 = 4096;
 const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
@@ -55,6 +55,7 @@ pub fn scarce(n: usize) -> bool { usage().0 < n as u64 + (12 << 20) }
 pub fn alloc_user() -> Option<u64> { if usage().0 < 4096 * PAGE { None } else { alloc_frame() } }
 
 pub fn init(b: &BootInfo) -> *mut u32 {
+    HEAPS.get().keys = (random::for_heap(), random::for_heap()); // before anything uses the heap
     let f = FRAMES.get();
     for i in 0..b.map_len / b.map_desc {
         let d = p2v(b.map + i * b.map_desc);
@@ -152,53 +153,87 @@ fn entry(root: u64, va: u64, create: bool) -> Option<&'static mut u64> {
 // ---- kernel heap: small sizes from recycled slots, large ones as their own mapped runs ----
 /// `spare` leads to the runs of each size that are free. The entry of a free run's first page leads to the next one:
 /// it isn't present, so the processor doesn't look at the rest of it.
-struct Heap { small: [u64; 8], next: u64, spare: [u64; 32] }
-static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], next: HEAP, spare: [0; 32] });
+///
+/// `small` leads to the free slots of each size. The first word of one leads to the next, the second is a check of the first. Both
+/// depend on numbers nobody knows (`keys`) and on where the slot is, so nothing a program wrote passes for a free slot. Never log them.
+struct Heap { small: [u64; 8], keys: (u64, u64), next: u64, spare: [u64; 32] }
+static HEAPS: Global<Heap> = Global::new(Heap { small: [0; 8], keys: (0, 0), next: HEAP, spare: [0; 32] });
+impl Heap {
+    // A slot and the next one mostly share a page, and so nearly all of their addresses. Turned round, they hide more of the number.
+    #[inline(always)] fn check(&self, v: u64, first: u64) -> u64 { first.rotate_left(23) ^ self.keys.1 ^ v.swap_bytes() }
+    #[inline(always)] unsafe fn is_free(&self, v: u64) -> bool { let [a, b] = unsafe { *(v as *const [u64; 2]) }; b == self.check(v, a) }
+    #[inline(always)] unsafe fn put(&mut self, c: usize, v: u64) {
+        let a = self.small[c] ^ self.keys.0 ^ v.swap_bytes();
+        unsafe { *(v as *mut [u64; 2]) = [a, self.check(v, a)]; }
+        self.small[c] = v;
+    }
+}
+#[cold] #[inline(never)] fn damaged(size: usize) -> ! { panic!("the heap's list of free pieces is damaged (size {size})") }
+#[cold] #[inline(never)] fn twice(size: usize) -> ! { panic!("freed twice (size {size})") }
 struct Kernel;
 #[global_allocator] static ALLOC: Kernel = Kernel;
 /// What `n` bytes on this heap take at most: the next power of two, or whole pages and the tables that map them.
 pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + PAGE + n as u64 / 512 } }
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }
+// The rare parts are functions of their own: inside, they would make every small slot save registers that only they need, which costs
+// more than the checks.
 unsafe impl GlobalAlloc for Kernel {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let h = HEAPS.get();
         let c = class(&l);
-        if c < 8 {
-            if h.small[c] == 0 {
-                let Some(p) = alloc_frame() else { return core::ptr::null_mut() };
-                let (v, size) = (p2v(p) as u64, 16u64 << c);
-                for o in (0..PAGE).step_by(size as usize) { unsafe { *((v + o) as *mut u64) = h.small[c]; } h.small[c] = v + o; }
-            }
-            let v = h.small[c];
-            h.small[c] = unsafe { *(v as *const u64) };
-            return v as *mut u8;
-        }
-        // The run is rounded up with at least one unmapped page after it, so overruns
-        // (a kernel stack below, for example) fault instead of corrupting a neighbour.
-        let span = (l.size() as u64 + PAGE).next_power_of_two();
-        let k = span.trailing_zeros() as usize & 31;
-        let v = if h.spare[k] != 0 { let v = h.spare[k]; h.spare[k] = core::mem::take(entry(kernel_cr3(), v, false).unwrap()); v }
-            else { let v = (h.next + span - 1) & !(span - 1); h.next = v + span; v };
-        for o in (0..l.size() as u64).step_by(4096) {
-            let (Some(p), Some(e)) = (alloc_frame(), entry(kernel_cr3(), v + o, true)) else { return core::ptr::null_mut() };
-            *e = p | 3 | NX;
-        }
+        if c >= 8 { return more_large(l.size() as u64); }
+        if HEAPS.get().small[c] == 0 && !more_small(c) { return core::ptr::null_mut(); }
+        let h = HEAPS.get();
+        let v = h.small[c];
+        if !unsafe { h.is_free(v) } { damaged(16 << c); }
+        // An owner that never writes here would give it back looking free.
+        let a = unsafe { core::mem::take(&mut *(v as *mut [u64; 2])) }[0];
+        h.small[c] = a ^ h.keys.0 ^ v.swap_bytes();
         v as *mut u8
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        let h = HEAPS.get();
         let c = class(&l);
-        if c < 8 { unsafe { *(p as *mut u64) = h.small[c] }; h.small[c] = p as u64; return; }
-        for o in (0..l.size() as u64).step_by(4096) {
-            let e = entry(kernel_cr3(), p as u64 + o, false).unwrap();
-            free_frame(*e & ADDR);
-            *e = 0;
-            arch::invlpg(p as u64 + o);
-        }
-        let k = (l.size() as u64 + PAGE).next_power_of_two().trailing_zeros() as usize & 31;
-        *entry(kernel_cr3(), p as u64, false).unwrap() = h.spare[k];
-        h.spare[k] = p as u64;
+        if c >= 8 { return free_large(p as u64, l.size() as u64); }
+        let h = HEAPS.get();
+        if unsafe { h.is_free(p as u64) } { twice(16 << c); }
+        unsafe { h.put(c, p as u64); }
     }
+}
+/// Cuts a page into slots.
+#[cold] #[inline(never)]
+fn more_small(c: usize) -> bool {
+    let Some(p) = alloc_frame() else { return false };
+    let v = p2v(p) as u64;
+    for o in (0..PAGE).step_by(16 << c) { unsafe { HEAPS.get().put(c, v + o); } }
+    true
+}
+#[inline(never)]
+fn more_large(size: u64) -> *mut u8 {
+    let h = HEAPS.get();
+    // The run is rounded up with at least one unmapped page after it, so overruns
+    // (a kernel stack below, for example) fault instead of corrupting a neighbour.
+    let span = (size + PAGE).next_power_of_two();
+    let k = span.trailing_zeros() as usize & 31;
+    let v = if h.spare[k] != 0 { let v = h.spare[k]; h.spare[k] = core::mem::take(entry(kernel_cr3(), v, false).unwrap()); v }
+        else { let v = (h.next + span - 1) & !(span - 1); h.next = v + span; v };
+    for o in (0..size).step_by(4096) {
+        let (Some(p), Some(e)) = (alloc_frame(), entry(kernel_cr3(), v + o, true)) else { return core::ptr::null_mut() };
+        *e = p | 3 | NX;
+    }
+    v as *mut u8
+}
+#[inline(never)]
+fn free_large(v: u64, size: u64) {
+    let h = HEAPS.get();
+    if entry(kernel_cr3(), v, false).is_none_or(|e| *e & 1 == 0) { twice(size as usize); }
+    for o in (0..size).step_by(4096) {
+        let e = entry(kernel_cr3(), v + o, false).unwrap();
+        free_frame(*e & ADDR);
+        *e = 0;
+        arch::invlpg(v + o);
+    }
+    let k = (size + PAGE).next_power_of_two().trailing_zeros() as usize & 31;
+    *entry(kernel_cr3(), v, false).unwrap() = h.spare[k];
+    h.spare[k] = v;
 }
 
 /// Does one wrong thing on purpose, for the test that wants it noticed. Only someone outside the virtual computer can ask for it.

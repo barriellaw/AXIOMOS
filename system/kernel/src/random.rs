@@ -39,6 +39,14 @@ fn processor(seed: bool) -> Option<u64> {
     }
     None
 }
+/// Asks the processor in the best way it has.
+fn ask_processor() -> Option<u64> {
+    let (seeds, rands) = (__cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & 1 << 18 != 0, __cpuid(1).ecx & 1 << 30 != 0);
+    seeds.then(|| processor(true)).flatten().or_else(|| rands.then(|| processor(false)).flatten())
+}
+/// A number for the heap, which is needed before there is anything else here. If the processor has none it can be guessed: nothing but
+/// the heap's checks may use it.
+pub fn for_heap() -> u64 { (ask_processor().unwrap_or(0) ^ arch::rdtsc()).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
 /// Fills `out` from the virtual computer's device for this, and says how much of it. It may give less than it is asked for.
 /// This listens to the keyboard, which calls `moment`: nobody may hold `ALL` meanwhile.
 fn device(out: &mut [u8; 64]) -> usize {
@@ -80,9 +88,7 @@ pub fn init(epoch: u64, slower: Option<u32>) {
     let all = ALL.get();
     all.mix(Source::Known, &epoch.to_le_bytes());
     all.mix(Source::Known, &arch::rdtsc().to_le_bytes());
-    let (seeds, rands) = (__cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & 1 << 18 != 0, __cpuid(1).ecx & 1 << 30 != 0);
-    let ask = || seeds.then(|| processor(true)).flatten().or_else(|| rands.then(|| processor(false)).flatten());
-    let bits = all.processor(ask);
+    let bits = all.processor(ask_processor);
     let sure = all.mix(Source::Device, &b[..got]);
     wipe(&mut b);
     SAID.get().0 = ready();

@@ -1625,7 +1625,9 @@ fn a_hostile_program_cannot_reach_the_kernel() {
 #[test]
 fn the_kernel_limits_itself() {
     if !ready() { return; }
-    let all = [("code", ""), ("constants", "")];
+    const DAMAGED: &str = "the heap's list of free pieces is damaged (size 64)";
+    let all = [("code", ""), ("constants", ""), ("twice16", "freed twice (size 16)"), ("twice64", "freed twice (size 64)"), ("twice-large", "freed twice (size 8192)"),
+        ("first", DAMAGED), ("first-bit", DAMAGED), ("second", DAMAGED), ("second-bit", DAMAGED)];
     let one = |(how, wanted): (&str, &str)| {
         let (t, _) = changed_run(&format!("hurt-{how}"), "", &[], &[], &["-fw_cfg", &format!("name=opt/axiom/hurt,string={how}")], false, ("turning off: ACPI", 1));
         let right = if wanted.is_empty() {

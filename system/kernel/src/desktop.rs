@@ -1118,7 +1118,7 @@ impl Desk {
         let clock = crate::settings::clock();
         g.text(&UI, self.w - 16 - UI.width(&clock), y + 13, &clock, TEXT);
         // Nothing else tells a person that a program has changed what their keys give.
-        let keys = (["", "UK", "DE"][crate::settings::layout() as usize], self.w - 40 - UI.width(&clock));
+        let keys = (crate::keys::BAR[crate::settings::layout() as usize], self.w - 40 - UI.width(&clock));
         let left = if keys.0.is_empty() { keys.1 } else { keys.1 - UI.width(keys.0) };
         g.text(&UI, left, y + 13, keys.0, MUTED);
         if crate::safe() { g.text(&UI, if keys.0.is_empty() { left } else { left - 24 } - UI.width(SAFELY), y + 13, SAFELY, TEXT); }

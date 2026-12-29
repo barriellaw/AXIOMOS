@@ -1510,7 +1510,7 @@ fn attack() {
     let keys = |t: &[u8]| { fs::write(file, t).unwrap(); (applies(), call!(0xA00E, 1)) };
     assert_eq!([&b"keys uk"[..], b"keys de\nkeys us", b"zone Nowhere\nkeys de"].map(keys), [(0, 1), (0, 0), (0, 2)]);
     let many = [b"keys ".to_vec(), vec![b'u'; 60 << 10]].concat();
-    for t in [&b"keys fr"[..], b"keys", b"keys ../de", b"keys US", b"keys us\0", b"keys 1", b"keys us uk", &many] { assert_eq!(keys(t), (0, 2), "{:?}", String::from_utf8_lossy(&t[..t.len().min(20)])); }
+    for t in [&b"keys nordic"[..], b"keys", b"keys ../de", b"keys US", b"keys us\0", b"keys 1", b"keys us uk", &many] { assert_eq!(keys(t), (0, 2), "{:?}", String::from_utf8_lossy(&t[..t.len().min(20)])); }
     // A line that isn't text is none.
     assert_eq!([&b"keys \xFF\xFE"[..], b"keys de"].map(keys), [(0, 0), (0, 2)]);
     assert_eq!((keys(b"zone Asia/Tokyo"), zone()), ((0, 0), is("Asia/Tokyo")));

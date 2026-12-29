@@ -83,6 +83,7 @@ impl Epoll {
             (1, Some(_)) => return Err(17),
             (1, None) => {
                 if items.len() >= MOST { return Err(28); }
+                if items.len() == items.capacity() && crate::mem::scarce(crate::mem::heap_cost(2 * (items.len() + 4) * size_of::<Item>()) as usize) { return Err(12); }
                 if let What::Epoll(e) = &o.what {
                     // Both ends are checked. With only one, adding an empty list to the innermost again and
                     // again would make a chain too long for the kernel's stack.

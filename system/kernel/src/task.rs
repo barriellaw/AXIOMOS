@@ -216,7 +216,7 @@ fn threads_most() -> u64 { (mem::usage().1 >> 20).clamp(256, 4096) }
 pub fn may_add(thread: bool) -> bool {
     let (p, most) = (&cur().proc, threads_most());
     let there = TASKS.get().iter().filter(|t| !t.done.get()).count() as u64 + PROCS.get().values().filter(|p| p.exited.get().is_some()).count() as u64;
-    let kids = || PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.exited.get().is_none()).count();
+    let kids = || PROCS.get().values().filter(|c| c.ppid.get() == p.pid).count();
     there < p.limit(6) || p.limit(6) >= most && there < most + 64 && !thread && (crate::is_watcher(p) || p.first.get() && kids() < 8)
 }
 

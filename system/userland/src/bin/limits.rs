@@ -2,6 +2,7 @@
 //! compares, so it prints facts, and no numbers that depend on the computer: each part sets its own limits first. `others` is only for AXIOM, because
 //! elsewhere a limit on programs counts everything a person runs. `limit PROGRAM WHICH NUMBER` sets one for another program,
 //! and `with WHICH NUMBER PROGRAM ARGUMENTS...` for the one it starts. `fill` makes programs until there are no more, and stays.
+//! A script instead of a part has the parts in it: so the kernel can start this in the place of the shell.
 use std::{ffi::CString, fs, sync::atomic::{AtomicU32, Ordering::SeqCst}};
 
 #[repr(C)]
@@ -48,7 +49,18 @@ fn numbers() {
     println!("{old:?} {}", call!(1, l[1], c"x".as_ptr(), 1));
     println!("{}, and after its end {}", wait(p), call!(302, p, 7, 0, old.as_mut_ptr()));
 }
+/// Numbers as high as AXIOM has them.
+fn high() {
+    set(7, 4096, 4096);
+    let null = call!(2, c"/dev/null".as_ptr(), 0, 0);
+    println!("high: {} {} {}", call!(33, null, 4095), call!(33, null, 4096), call!(72, null, 0, 4000));
+    let many = vec![[-1i32, 1]; 4097];
+    println!("poll: {} {}", call!(7, many.as_ptr(), 4096, 0), call!(7, many.as_ptr(), 4097, 0));
+    let mut select = |n: u64| { let mut bits = vec![0u64; 1024]; bits[63] = 1 << 63; let r = call!(23, n, bits.as_mut_ptr(), 0, 0, [0u64; 2].as_ptr()); (r, bits[63] == 1 << 63) };
+    println!("select: {:?} {:?}", select(4096), select(65536));
+}
 fn files() {
+    wait(start(high));
     let name = format!("/tmp/limits-files-{}", call!(39));
     fs::write(&name, "kept").unwrap();
     let other = CString::new(format!("{name}-new")).unwrap();
@@ -120,6 +132,7 @@ fn size() {
     (set(1, 2000, 2000), call!(77, f, 1800), set(1, 1000, 2000));
     println!("shorter: {}, signal {}, now {}", call!(77, f, 1500), signal(), len(f));
     println!("inside a longer file: {}, signal {}; across {}, signal {}", at(f, 10, 1200), signal(), at(f, 100, 950), signal());
+    println!("wrong: {} {} {}, signal {}; a folder {}, a device {}, signal {}", call!(77, f, -1i64), call!(76, path.as_ptr(), -1i64), at(f, 10, -5i64 as u64), signal(), call!(76, c"/tmp".as_ptr(), 5000), call!(76, c"/dev/null".as_ptr(), 5000), signal());
     call!(77, f, 900);
     let parts = [[b.as_ptr() as u64, 100], [b.as_ptr() as u64, 50]];
     call!(8, f, 900, 0);
@@ -189,6 +202,11 @@ fn others() {
     println!("one that ended still counts: {}, {}, and then not: {}", call!(57), wait(kids[0]), { let p = idle(); wait_for_end(p); p > 0 });
     for k in &kids[1..] { wait_for_end(*k); }
     println!("what is too large doesn't start, and this goes on: {}", { let p = start(|| { set(9, 1 << 20, NONE); let r = become_it(&["/axiom/shell".into()]); unsafe { _exit(-r as i32) } }); wait(p) });
+    // `fork` doesn't copy what is shared, so there need not be room for it.
+    let (m, len) = (call!(9, 0, 600u64 << 20, 3, 0x21, -1i64, 0), 600usize << 20);
+    for at in (0..len).step_by(4096) { unsafe { *(m as *mut u8).add(at) = 1; } }
+    println!("much of it shared: a child {}", wait(start(|| ())));
+    call!(11, m, len);
     println!("the most is one for each MB: {}", { let kb: u64 = fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(1).unwrap().parse().unwrap(); get(6)[1] == (kb / 1024).clamp(256, 4096) });
 }
 fn become_it(line: &[String]) -> i64 {
@@ -198,7 +216,15 @@ fn become_it(line: &[String]) -> i64 {
 }
 fn wait_for_end(p: i32) { call!(62, p, 9); wait(p); }
 fn main() {
-    let parts: Vec<String> = std::env::args().skip(1).collect();
+    let mut parts: Vec<String> = std::env::args().skip(1).collect();
+    if parts == ["/tmp/script"] { parts = fs::read_to_string(&parts[0]).unwrap().split_whitespace().map(String::from).collect(); }
+    if parts == ["unheard"] {
+        let mut n = 0;
+        // At the first no, the last ones haven't ended yet.
+        for _ in 0..3 { while start(|| ()) > 0 { n += 1; } for _ in 0..200 { call!(24); } }
+        println!("no more than others may: {}, but many: {}", n < get(6)[0], n > get(6)[0] / 2);
+        return;
+    }
     if parts == ["fill"] { while start(|| loop { call!(34); }) > 0 {} println!("all are taken"); loop { call!(34); } }
     if parts == ["told"] { println!("what it started has {:?}", get(7)); unsafe { _exit(5) } }
     if parts.len() == 4 && parts[0] == "limit" { let n = |i: usize| parts[i].parse::<u64>().unwrap(); println!("limit: {}", call!(302, n(1), n(2), [n(3), n(3)].as_ptr(), 0)); return; }

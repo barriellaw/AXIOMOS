@@ -89,9 +89,11 @@ fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "num
 fn programs_and_threads_have_a_limit() {
     if !ready() { return; }
     let t = inside("limits-own", "/programs/facts others\n/programs/facts with 6 1 /axiom/shell -c 'busybox echo oops'\n/programs/facts with 7 3 /axiom/shell -c 'echo oops > /home/x'\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
-    has(&t, &["none: -11 true\nthree more: true, and no fourth: -11\none that ended still counts: -11, closed by 9, and then not: true\nwhat is too large doesn't start, and this goes on: ended with 12\nthe most is one for each MB: true\nended with 0\n",
+    has(&t, &["none: -11 true\nthree more: true, and no fourth: -11\none that ended still counts: -11, closed by 9, and then not: true\nwhat is too large doesn't start, and this goes on: ended with 12\nmuch of it shared: a child ended with 7\nthe most is one for each MB: true\nended with 0\n",
         "too many programs are running already. Close one of them, or restart AXIOM.", "too many files are open already"]);
     assert!(!t.contains("oops"), "{t}");
+    // The kernel started it, but it never hears of those that ended. What is kept back isn't for them.
+    has(&inside("limits-unheard", "unheard", &[("/axiom/shell", Path::new(axiom_host::LIMITS))]), &["no more than others may: true, but many: true"]);
     // What `exec` sets aside for the stack is 8 MB and isn't counted.
     if !tools() { return; }
     has(&inside("limits-small", "/programs/facts with 9 6291456 /bin/busybox echo it fits\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]), &["\nit fits\n"]);
@@ -1432,14 +1434,13 @@ fn attack() {
     for at in [KERNEL, NOWHERE, 8] { let p = call!(56, 0x10_0000 | 17, 0, at, 0, 0); if p == 0 { call!(231, 0); } assert!(p < 0 || call!(61, p, 0, 0, 0) == p); }
     assert_eq!(programs(), before);
     extern "C" fn sleeps() -> ! { loop { unsafe { std::arch::asm!("syscall", inlateout("rax") 34i64 => _, out("rcx") _, out("r11") _) } } }
+    // All memory that files may have.
+    let fill = || { let (f, b) = (memory(0), vec![1u8; 1 << 20]); for n in [1 << 20, 4096] { while call!(1, f, b.as_ptr(), n) > 0 {} } f };
     // Threads until there are no more. Their stack in the kernel is the kernel's own memory, and with little of that left the count alone would come too late.
     for full in [false, true] { ends(&|| {
         let top = page() + 4096;
         unsafe { *(top as *mut usize) = sleeps as *const () as usize };
-        if full {
-            let (f, b) = (memory(0), vec![1u8; 1 << 20]);
-            for n in [1 << 20, 4096] { while call!(1, f, b.as_ptr(), n) > 0 {} }
-        }
+        if full { fill(); }
         let mut n = 0;
         let no = loop { let r = call!(56, 0x10F00, top, 0, 0, 0); if r < 0 { break why(r); } n += 1; assert!(n < 5000); };
         println!("threads until {no}: {n}");
@@ -1455,6 +1456,45 @@ fn attack() {
         for _ in 0..300 { assert_eq!(why(call!(2, c"/dev/ptmx".as_ptr(), 2)), -24); }
         assert_eq!(call!(160, 7, [20u64, 20].as_ptr()), 0);
         assert_eq!(terminals(), before);
+    });
+    // One long text, five thousand times.
+    let long = std::ffi::CString::new(vec![b'x'; 1 << 19]).unwrap();
+    let list: Vec<*const i8> = std::iter::repeat_n(long.as_ptr(), 5000).chain([std::ptr::null()]).collect();
+    for (args, vars) in [(list.as_ptr(), std::ptr::null()), (std::ptr::null(), list.as_ptr())] { assert_eq!(why(call!(59, c"/bin/hello-linux".as_ptr(), args, vars)), -7); }
+    // Every open file keeps its path, and this one has 75,000 letters.
+    ends(&|| {
+        let name = std::ffi::CString::new("deep".repeat(63)).unwrap();
+        call!(80, c"/tmp".as_ptr());
+        for _ in 0..300 { assert!(call!(83, name.as_ptr(), 0o700) == 0 && call!(80, name.as_ptr()) == 0); }
+        fill();
+        let no = (0..1000).map(|_| call!(2, c".".as_ptr(), 0)).find(|r| *r < 0);
+        assert_eq!(no.map(why), Some(-12));
+    });
+    // What an epoll watches is the kernel's memory too.
+    ends(&|| {
+        assert_eq!(call!(160, 7, [4096u64, 4096].as_ptr()), 0);
+        let (lists, files): (Vec<i64>, Vec<i64>) = ((0..1000).map(|_| call!(291, 0)).collect(), (0..2000).map(|_| call!(290, 0, 0)).collect());
+        fill();
+        let no = lists.iter().flat_map(|l| files.iter().map(move |f| call!(233, *l, 1, *f, [1u32, 0, 0].as_ptr()))).find(|r| *r < 0);
+        assert_eq!(no.map(why), Some(-12));
+    });
+    // With files in all memory they may have, a folder can still be opened. With less, whoever is told no has lost nothing by it.
+    ends(&|| {
+        let (kept, new) = (c"/tmp/attack-kept", c"/tmp/attack-new");
+        fs::write("/tmp/attack-kept", "contents").unwrap();
+        let at = *b"\x01\0\0attack-room";
+        let (l, c) = (call!(41, 1, 1, 0), call!(41, 1, 1, 0));
+        assert!(call!(49, l, at.as_ptr(), at.len()) == 0 && call!(50, l, 1) == 0 && call!(42, c, at.as_ptr(), at.len()) == 0);
+        let m = call!(9, 0, 6 << 20, 3, 0x22, -1i64, 0);
+        for at in (0..6 << 20).step_by(1 << 20) { unsafe { *(m as *mut u8).add(at) = 1 }; }
+        // Not `fill`: only a file without a name can take more than this.
+        let full = (0..).map(|n| format!("/tmp/attack-full-{n}")).take_while(|p| fs::write(p, vec![1u8; 1 << 20]).is_ok()).count();
+        let folder = call!(2, c"/tmp".as_ptr(), 0);
+        assert!(folder > 0 && call!(3, folder) == 0);
+        for at in (0..6 << 20).step_by(4096) { unsafe { *(m as *mut u8).add(at) = 1 }; }
+        assert_eq!([why(call!(2, kept.as_ptr(), 0o1001, 0)), why(call!(2, new.as_ptr(), 0o101, 0o600)), why(call!(43, l, 0, 0))], [-12; 3]);
+        for n in 0..=full { let _ = fs::remove_file(format!("/tmp/attack-full-{n}")); }
+        assert_eq!((fs::read("/tmp/attack-kept").unwrap(), call!(21, new.as_ptr(), 0) < 0, call!(43, l, 0, 0) > 0), (b"contents".to_vec(), true, true));
     });
     // How much is free: where to look and where to write it are both the program's.
     let mut free = [0u64; 32];

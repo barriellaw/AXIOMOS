@@ -49,6 +49,8 @@ pub fn free_frame(p: u64) {
 }
 /// Whether the kernel should refuse to keep `n` more bytes for a program. A failed allocation of its own would stop everything.
 pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
+/// The same for what a file number needs. Files stop growing before this, so that somebody who filled all memory with them can still open a folder and tidy up.
+pub fn scarce(n: usize) -> bool { usage().0 < n as u64 + (20 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
 pub fn alloc_user() -> Option<u64> { if usage().0 < 4096 * PAGE { None } else { alloc_frame() } }
 
@@ -330,6 +332,12 @@ impl Space {
         put(8, up / 100);
         put(0x14, crate::fs::unix_ns() / 100 + 116_444_736_000_000_000);
         unsafe { (p2v(p + 0x320) as *mut u64).write_volatile(up / 1_000_000 * 64 / 1000) };
+    }
+    /// What `fork` copies: without the pages that belong to a shared file.
+    pub fn own(&self) -> u64 {
+        let mut shared = 0;
+        for r in self.regions.iter().filter(|r| matches!(r.back, Back::Shared { .. })) { each_page(self.cr3, r.start, r.end, &mut |e, _| if *e & NOT_OURS != 0 { shared += 1; }); }
+        (self.pages.0 - shared) * PAGE
     }
     pub fn resident(&self) -> u64 { self.pages.0 * PAGE }
     pub fn most(&self) -> u64 { self.pages.1 * PAGE }

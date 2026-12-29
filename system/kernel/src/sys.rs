@@ -145,25 +145,35 @@ pub fn add_fd(file: OpenRef, cloexec: bool, min: usize) -> Res {
     let mut v = files.borrow_mut();
     let i = (min..v.len()).find(|i| v[*i].is_none()).unwrap_or(v.len().max(min));
     if i as u64 >= cur().proc.limit(7) { return Err(24); }
+    // An open file keeps its whole path, and that can be long.
+    if mem::scarce(0) { return Err(12); }
     reach(&mut v, i)?;
     v[i] = Some(Fd { file, cloexec });
     Ok(i as u64)
 }
 /// Makes the table long enough for this number.
 fn reach(v: &mut Vec<Option<Fd>>, i: usize) -> Result<(), i32> {
-    if i >= v.capacity() && mem::tight(mem::heap_cost(2 * (i + 1) * size_of::<Option<Fd>>()) as usize) { return Err(12); }
+    if i >= v.capacity() && mem::scarce(mem::heap_cost(2 * (i + 1) * size_of::<Option<Fd>>()) as usize) { return Err(12); }
     if v.len() <= i { v.resize(i + 1, None); }
     Ok(())
 }
-/// Whether there are `n` free numbers for files, before anything is made, emptied or taken that would need one. High numbers that are in use
-/// don't count: the limit may have been lowered since.
+/// Sees to it that `n` files can get a number, before anything is made, emptied or taken that would need one: there are free numbers, and memory
+/// for the table and for what an open file keeps. High numbers that are in use don't count: the limit may have been lowered since.
 pub fn room_for(n: usize) -> Result<(), i32> {
     let (files, most) = (cur().files(), cur().proc.limit(7) as usize);
-    let v = files.borrow();
-    if v.iter().take(most).filter(|f| f.is_none()).count() + most.saturating_sub(v.len()) >= n { Ok(()) } else { Err(24) }
+    let mut v = files.borrow_mut();
+    let free = v.iter().take(most).filter(|f| f.is_none()).count();
+    if free + most.saturating_sub(v.len()) < n { return Err(24); }
+    // More than `add_fd` asks for, so that it doesn't say no later.
+    const PATHS: usize = 2 << 20;
+    let new = n.saturating_sub(free);
+    let table = if v.len() + new > v.capacity() { mem::heap_cost(2 * (v.len() + new) * size_of::<Option<Fd>>()) as usize } else { 0 };
+    if mem::scarce(table + PATHS) { return Err(12); }
+    v.reserve(new);
+    Ok(())
 }
 /// Changes how long a file is, if it may become that long.
-fn resize(n: &Node, len: u64) -> Result<(), i32> { if len > n.len() && len > cur().proc.limit(1) { return Err(TOO_LONG); } n.truncate(len) }
+fn resize(n: &Node, len: u64) -> Result<(), i32> { if n.is_file() && len > n.len() && len > cur().proc.limit(1) { return Err(TOO_LONG); } n.truncate(len) }
 pub fn close(fd: u64) -> Res { let fs = cur().files(); let old = fs.borrow_mut().get_mut(fd as u32 as usize).and_then(|x| x.take()); shut([old.ok_or(9)?]); Ok(0) }
 /// Every number that stops meaning a file comes through here, after it left the table. The program loses all its ranges
 /// of the file, even if it has other numbers for it: Linux does that, and programs know it. A number that was opened only
@@ -673,7 +683,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     let mut need = 2 * mem::heap_cost(task::STACK);
     if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
-    if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()) + s.resident(); }
+    if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()) + s.own(); }
     if mem::tight(need as usize) { return Err(12); }
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
@@ -760,12 +770,15 @@ fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
 /// Time and memory as programs get told. Time in the kernel isn't measured apart.
 fn usage((ns, most): (u64, u64)) -> [u64; 18] { let mut r = [0; 18]; (r[0], r[1], r[4]) = (ns / 1_000_000_000, ns / 1000 % 1_000_000, most >> 10); r }
 fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
-    let list = |mut a: u64| -> Result<Vec<Vec<u8>>, i32> {
+    // `exec` asks the same, but by then all of it has been copied, and one long text can be in the list any number of times.
+    let mut all = 0;
+    let mut list = |mut a: u64| -> Result<Vec<Vec<u8>>, i32> {
         let mut v = Vec::new();
         if a == 0 { return Ok(v); }
-        loop { let p: u64 = get(a)?; if p == 0 { return Ok(v); } v.push(mem::cstr(p)?); a += 8; if v.len() > 20000 { return Err(7); } }
+        loop { let p: u64 = get(a)?; if p == 0 { return Ok(v); } let s = mem::cstr(p)?; all += s.len() + 9; if all > 2 << 20 || v.len() >= 20000 { return Err(7); } v.push(s); a += 8; }
     };
-    exec::exec(path, list(av)?, list(ev)?, f).map(|_| f.rax).map_err(|e| e.0)
+    let (args, vars) = (list(av)?, list(ev)?);
+    exec::exec(path, args, vars, f).map(|_| f.rax).map_err(|e| e.0)
 }
 /// `flags`: 1 keeps what is at `to`, 2 swaps the two. What is inside what is decided by real paths: through a link, a
 /// folder could end up in itself, where nobody finds it again.
@@ -933,6 +946,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         15 => sigreturn(f)?,
         16 => ioctl(&file(a[0])?, a[1] & 0xFFFF_FFFF, a[2])?,
         17 => read(&file(a[0])?, Some(a[3]), a[1], a[2])?,
+        18 if (a[3] as i64) < 0 => return Err(22),
         18 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Err(29); } o.write(Some(a[3]), user(a[1], a[2] as usize)?)? as u64 }
         19 => {
             let o = file(a[0])?;
@@ -1087,6 +1101,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         221 | 203 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
         // Who the program is. There is one user, so doing nothing is right.
         105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
+        76 | 77 if (a[1] as i64) < 0 => return Err(22),
         76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; resize(&nd, a[1])?; 0 }
         77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } resize(nd, a[1])?; 0 }
         285 => {
@@ -1344,7 +1359,6 @@ fn note(list: &arch::Global<Vec<(String, u64)>>, p: &task::Proc, n: u64) {
     if !list.get().iter().any(|(a, b)| *a == name && *b == n) { list.get().push((name, n)); }
 }
 fn decline(p: &task::Proc, n: u64) { note(&DECLINED, p, n); }
-/// For every arm that answers yes without doing what was asked.
 /// Sets what a program may have. Nobody gets back what was taken: everybody is the administrator here, so an exception for that one would be none.
 fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
     let mut all = p.limits.get();
@@ -1357,6 +1371,7 @@ fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
     if !matches!(which, 1 | 4 | 6 | 7 | 9) { pretend(&cur().proc, 160); }
     Ok(())
 }
+/// For every arm that answers yes without doing what was asked.
 fn pretend(p: &task::Proc, n: u64) { note(&PRETENDED, p, n); }
 pub fn log_declined() {
     for (name, n) in DECLINED.get().iter() { log_passing!("[axiom] {name} was refused system call {n}"); }

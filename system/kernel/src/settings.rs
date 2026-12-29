@@ -1,8 +1,8 @@
 //! What a person has chosen, in `/etc/axiom/settings`, and the time zone, for the kernel and through `/etc/localtime` for every program.
 //! `docs/specs/14-settings.md` has the rules. A file that can't be read is never taken for an empty one: what was in use stays.
-use crate::{fs::{self, Data, Kind, Node, NodeRef}, log, log_passing, mem, arch::Global, zone};
+use crate::{fs::{self, Data, Kind, Node, NodeRef}, keys, log, log_passing, mem, arch::Global, zone};
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicI32, AtomicU8, Ordering::Relaxed};
 pub mod text;
 
 const FILE: &str = "/etc/axiom/settings";
@@ -20,6 +20,10 @@ static NOW: Global<Now> = Global::new(Now { zone: String::new(), rules: Vec::new
 /// Seconds that clocks are ahead of UTC, worked out when the minute changes. The timer's interrupt reads it for the page with the time.
 static OFFSET: AtomicI32 = AtomicI32::new(0);
 
+/// The keyboard's, as a number of `keys::NAMES`.
+static LAYOUT: AtomicU8 = AtomicU8::new(0);
+
+pub fn layout() -> u8 { LAYOUT.load(Relaxed) }
 pub fn offset() -> i64 { OFFSET.load(Relaxed) as i64 }
 pub fn clock() -> String { let n = NOW.get(); text::clock((fs::unix_ns() / 1_000_000_000) as i64 + offset(), n.twelve, n.rules.is_empty() || text::is_utc(&n.zone)) }
 
@@ -101,6 +105,7 @@ pub fn apply() -> Result<(), i32> {
     (now.zone, now.rules) = match zone { Some(z) => z, None => placed()? };
     now.twelve = match chosen.clock.map(text::twelve) { Some(Some(t)) => t, Some(None) => { wrong("the clock isn't valid"); now.twelve } None => false };
     if picked || !now.zone.is_empty() && linked().as_deref() == Some(&now.zone) { point(&now.zone, first); }
+    match chosen.keys.map(keys::number) { Some(Some(l)) => LAYOUT.store(l, Relaxed), Some(None) => wrong("the keyboard isn't valid"), None => LAYOUT.store(0, Relaxed) }
     now.seen = seen();
     OFFSET.store(zone::offset(&now.rules, (fs::unix_ns() / 1_000_000_000) as i64), Relaxed);
     crate::desktop::redraw();

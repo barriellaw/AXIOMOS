@@ -56,14 +56,14 @@ pub struct Tty {
     pub arrived: Cell<u64>,
     /// The job that last asked for marked pastes while it was in front, or 0, and the job that began what was printed last.
     marks: Cell<i32>, began: Cell<i32>,
-    line: RefCell<Vec<u8>>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
+    line: RefCell<Vec<u8>>, /** The letter that comes had no room, so the rest of it goes too. */ cut: Cell<bool>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
 }
 impl Tty {
     pub fn new(screen: Screen, cols: u16, rows: u16) -> Rc<Tty> {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), began: Cell::new(0), line: RefCell::default(), ready: RefCell::default(), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), began: Cell::new(0), line: RefCell::default(), cut: Cell::new(false), ready: RefCell::default(), screen })
     }
     /// Asks for all the memory a pseudo-terminal will ever need. False: there isn't enough.
     pub fn reserve(&self) -> bool {
@@ -179,8 +179,12 @@ impl Tty {
                 r.extend(line.drain(..).map(u16::from));
                 r.push_back(END);
             } else {
-                // Letters without room are dropped, but the end of the line is not: the reader waits for it.
-                if k != b'\n' && line.len() >= LINE_MAX - 1 { continue; }
+                // Letters without room are dropped whole, also when the rest of one comes later, but the end of the line is not: the reader waits for it.
+                let more = k & 0xC0 == 0x80;
+                if more && self.cut.get() { continue; }
+                let need = match k { 0xC0..0xE0 => 2, 0xE0..0xF0 => 3, 0xF0.. => 4, _ => 1 };
+                self.cut.set(k != b'\n' && line.len() + need > LINE_MAX - 1);
+                if self.cut.get() { continue; }
                 line.push(k);
                 if l & ECHO != 0 { self.write(&[k]); }
                 if k == b'\n' { self.ready.borrow_mut().extend(line.drain(..).map(u16::from)); }

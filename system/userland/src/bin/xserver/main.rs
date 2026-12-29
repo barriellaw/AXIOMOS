@@ -65,6 +65,7 @@ fn main() {
     let _ = door.set_nonblocking(true);
     let screen = syscall(SCREEN, [0; 6]);
     let mut server = tree::Server::new(Screen, ((screen >> 32) as u16, screen as u16), FONT);
+    server.input.layout = syscall(SETTINGS, [1, 0, 0, 0, 0, 0]) as u8;
     let (poll, start) = (Poll(syscall(291, [0x80000, 0, 0, 0, 0, 0]) as u64), Instant::now());
     let windows = syscall(WIN_WAIT, [0; 6]) as i32;
     poll.set(1, door.as_raw_fd(), IN, 0);

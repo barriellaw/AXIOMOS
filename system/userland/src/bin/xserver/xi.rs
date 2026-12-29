@@ -14,8 +14,9 @@ const KINDS: u32 = (1 << 18) - 1;
 
 /// A place in 65536ths, as events have it.
 fn fine(w: W, (x, y): (i32, i32)) -> W { w.w((x as u32) << 16).w((y as u32) << 16) }
-/// The keys that shift: those held, those that wait, those that lock, and all. Then the same for the keyboard's layout, of which there is one.
-fn shifts(w: W, state: u16) -> W { let s = state as u32 & 0xFF; w.w(s & !2).w(0).w(s & 2).w(s).w(0) }
+/// The keys that shift: those held, those that wait, those that lock, and all. Then the same for the group of signs, a byte for each: the second
+/// one while the key for the third level is held. GTK 4 goes by that, and the others by the state.
+fn shifts(w: W, state: u16) -> W { let (s, g) = (state as u32 & 0xFF, (state >> 7 & 1) as u8); w.w(s & !2).w(0).w(s & 2).w(s).b(&[g, 0, 0, g]) }
 /// The buttons held, the first of them as bit 1.
 fn held(w: W, state: u16) -> W { w.w((state as u32 >> 8 & 31) << 1) }
 /// An event of any length. Its place among the answers is filled in when it is sent.

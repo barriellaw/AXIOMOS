@@ -27,6 +27,7 @@ unsafe extern "system" {
     fn DispatchMessageW(m: *const Msg) -> isize;
     fn PostQuitMessage(c: i32);
     fn LoadAcceleratorsW(m: usize, n: usize) -> usize;
+    fn GetAsyncKeyState(k: i32) -> i16;
     fn TranslateAcceleratorW(h: usize, t: usize, m: *const Msg) -> i32;
     fn SendMessageW(h: usize, m: u32, w: usize, l: isize) -> isize;
     fn SendMessageA(h: usize, m: u32, w: usize, l: isize) -> isize;
@@ -252,6 +253,7 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
             0x111 if w == 0x1_0000 | 7 => { chooses("open", GetOpenFileNameW, false, "", 128); 0 }
             0x111 if w == 0x1_0000 | 8 => { chooses("save", GetSaveFileNameW, false, "Letter", 128); 0 }
             0x111 if w == 0x1_0000 | 9 => { chooses("in bytes", GetSaveFileNameA, true, "C:\\home\\d\\sub\\new.c", 128); chooses("too long", GetOpenFileNameA, true, "", 10); chooses("too long", GetOpenFileNameW, false, "", 10); chooses("pattern", GetSaveFileNameW, false, "*.txt", 128); 0 }
+            0x111 if matches!(w, 0x1_000A | 0x1_000B) => { say!("command {}", w & 0xFFFF); 0 }
             0x305 => { SetClipboardData(w as u32, units(&wide("made later").0)); 0 }
             0x111 if w >> 16 == 0x300 => { CHANGES.fetch_add(1, SeqCst); 0 }
             0x10 => { is("the box", edit); say!("changes: {}", CHANGES.load(SeqCst)); DefWindowProcW(h, m, w, l) }
@@ -260,7 +262,8 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
         }
     }
 }
-fn window() {
+/// `keys`: says every key as it comes, down or up by its number and what it types, and at F12 which are down.
+fn window(keys: bool) {
     unsafe {
         let name = wide("Pad");
         RegisterClassW(&Class { style: 3, proc, extra: [0; 2], instance: 0, icon: 0, cursor: 0, brush: 6, menu: 0, name: name.0.as_ptr() });
@@ -269,9 +272,15 @@ fn window() {
         CreateWindowExW(0, wide("EDIT").0.as_ptr(), wide("hidden").0.as_ptr(), 0x5000_0020, 10, 190, 200, 28, h, 8, 0, 0);
         EDIT.store(edit, SeqCst);
         SetFocus(edit);
-        let keys = LoadAcceleratorsW(0, 1);
+        let short = LoadAcceleratorsW(0, 1);
         let mut m = Msg::default();
-        while GetMessageW(&mut m, 0, 0, 0) > 0 { if TranslateAcceleratorW(h, keys, &m) == 0 { TranslateMessage(&m); DispatchMessageW(&m); } }
+        while GetMessageW(&mut m, 0, 0, 0) > 0 {
+            if keys && let Some(what) = match m.m { 0x100 => Some("down"), 0x101 => Some("up"), 0x102 => Some("types"), _ => None } {
+                say!("{what} {:x}", m.w);
+                if (m.m, m.w) == (0x100, 0x7B) { for k in (1..255).filter(|k| *k != 0x7B && GetAsyncKeyState(*k) < 0) { say!("held {k:x}"); } }
+            }
+            if TranslateAcceleratorW(h, short, &m) == 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+        }
     }
 }
 #[unsafe(no_mangle)]
@@ -279,7 +288,7 @@ extern "system" fn start() -> ! {
     unsafe {
         let (mut p, mut last) = (GetCommandLineA(), 0u8);
         while *p != 0 { last = *p; p = p.add(1); }
-        match last { b'c' => clipboard(), b'e' => boxes(), b'w' => window(), b'o' => put(b"from another\0"), b'f' => chooses("nobody there", GetOpenFileNameW, false, "", 128), _ => { SetWindowTextW(0, wide("").0.as_ptr()); } }
+        match last { b'c' => clipboard(), b'e' => boxes(), b'w' => window(false), b'k' => window(true), b'o' => put(b"from another\0"), b'f' => chooses("nobody there", GetOpenFileNameW, false, "", 128), _ => { SetWindowTextW(0, wide("").0.as_ptr()); } }
         ExitProcess(0)
     }
 }

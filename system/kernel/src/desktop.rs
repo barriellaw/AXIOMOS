@@ -984,7 +984,7 @@ impl Desk {
         if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { pid, .. } if self.picks(pid).is_some())) { if !alone { self.raise(id); } return; }
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
-            if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
+            if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2 | (k.third as u32) << 3 | (k.caps as u32) << 4, k.layout as u32]); }
             return;
         }
         // Shift, Control and Alt alone mean nothing here.
@@ -1002,12 +1002,12 @@ impl Desk {
                     return;
                 }
                 if *ended {
-                    if matches!(k.ch, b'\r' | 27) || !matches!(&tty.screen, Screen::Window(t) if t.borrow().sel.is_some_and(|(a, b)| a != b)) { self.close(id); }
+                    if matches!(k.ch, '\r' | '\x1b') || !matches!(&tty.screen, Screen::Window(t) if t.borrow().sel.is_some_and(|(a, b)| a != b)) { self.close(id); }
                     return;
                 }
                 *scroll = 0;
                 // The program still has to hear that the paste is over, or it would take all that follows for a part of it.
-                if matches!(k.ch, 3 | 26) && paste.take().is_some_and(|p| p.marked && p.at > 0 && p.at < p.end) { tty.input(b"\x1b[201~"); }
+                if matches!(k.ch, '\x03' | '\x1a') && paste.take().is_some_and(|p| p.marked && p.at > 0 && p.at < p.end) { tty.input(b"\x1b[201~"); }
                 // What is typed while something is pasted comes after it.
                 let mut send = |b: &[u8]| match paste { Some(p) => if p.text.len() < p.end + PIECE { p.text.extend_from_slice(b) }, None => tty.input(b) };
                 let arrow = |c: u8| [27, if app { b'O' } else { b'[' }, c];
@@ -1017,43 +1017,43 @@ impl Desk {
                     ps2::DEL => send(b"\x1b[3~"), ps2::INS => send(b"\x1b[2~"),
                     c @ 0x3B..=0x3E => send(&[27, b'O', b'P' + c - 0x3B]),
                     c @ 0x3F..=0x44 => send([&b"\x1b[15~"[..], b"\x1b[17~", b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~"][c as usize - 0x3F]),
-                    _ if k.ch != 0 || k.ctrl && k.code == 0x39 => { if k.alt { send(&[27]); } send(&[k.ch]) }
+                    _ if k.ch != '\0' || k.ctrl && k.code == 0x39 => { let mut b = [27; 5]; let n = k.ch.encode_utf8(&mut b[1..]).len(); send(&b[!k.alt as usize..=n]) }
                     _ => {}
                 }
             }
-            Body::Message { .. } => if matches!(k.ch, b'\r' | 27 | b' ') { self.close(id) },
+            Body::Message { .. } => if matches!(k.ch, '\r' | '\x1b' | ' ') { self.close(id) },
             Body::Ask { buttons, mark, .. } => {
                 let (n, m) = (buttons.len(), *mark);
-                match (k.code, k.ch) { (_, b'\r') => self.answer(id, m), (_, 27) => self.answer(id, n - 1), (ps2::LEFT, _) => *mark = (m + n - 1) % n, (ps2::RIGHT, _) => *mark = (m + 1) % n, (_, b'\t') => *mark = (m + if k.shift { n - 1 } else { 1 }) % n, _ => {} }
+                match (k.code, k.ch) { (_, '\r') => self.answer(id, m), (_, '\x1b') => self.answer(id, n - 1), (ps2::LEFT, _) => *mark = (m + n - 1) % n, (ps2::RIGHT, _) => *mark = (m + 1) % n, (_, '\t') => *mark = (m + if k.shift { n - 1 } else { 1 }) % n, _ => {} }
             }
             Body::Files { pick: Some(p), .. } if young(p) => {}
-            Body::Files { items, sel, pick: Some(p), .. } if k.ch == 27 || p.save && k.ch != b'\r' => {
-                if k.ch == 27 { return self.close(id); }
+            Body::Files { items, sel, pick: Some(p), .. } if k.ch == '\x1b' || p.save && k.ch != '\r' => {
+                if k.ch == '\x1b' { return self.close(id); }
                 let to = step(*sel, items.len().saturating_sub(1), 10, 10);
                 if to != *sel { *sel = to; p.mean(&items[to]); }
-                match k.ch { 0x7F => { p.name.pop(); } c @ 32..=126 if !k.alt => if p.name.len() < 2 * crate::name::LONGEST { p.name.push(c as char) }, _ => return }
+                match k.ch { '\x7f' => { p.name.pop(); } c if !c.is_control() && !k.alt => if p.name.len() + c.len_utf8() <= 2 * crate::name::LONGEST { p.name.push(c) }, _ => return }
                 p.list = false;
                 p.why.clear();
             }
             Body::Files { items, sel, path, .. } => {
                 *sel = step(*sel, items.len().saturating_sub(1), 10, 10);
-                if k.ch == b'\r' { self.enter(id) } else if k.ch == 0x7F && path != "/" { *sel = 0; self.enter(id) }
-                else if k.ch.is_ascii_alphanumeric() && let Some(i) = items.iter().position(|i| i.name.to_ascii_lowercase().as_bytes()[0] == k.ch.to_ascii_lowercase()) { *sel = i; }
+                if k.ch == '\r' { self.enter(id) } else if k.ch == '\x7f' && path != "/" { *sel = 0; self.enter(id) }
+                else if k.ch.is_alphanumeric() && let Some(i) = items.iter().position(|i| i.name.chars().next().is_some_and(|c| c.to_lowercase().eq(k.ch.to_lowercase()))) { *sel = i; }
             }
             Body::Notes { text, only, .. } => {
                 let edge = text.span().filter(|_| !k.shift);
                 let mut moves = |f: &dyn Fn(&mut Text)| { text.begin(k.shift); f(text) };
                 let e = match (k.code, k.ch) {
-                    (_, 19) => { self.save(id, After::Nothing, false); return }
-                    (_, 1) => return text.all(),
-                    (_, 3) => { self.copy(id); return }
-                    (_, 22) => return self.paste(id, None),
+                    (_, '\x13') => { self.save(id, After::Nothing, false); return }
+                    (_, '\x01') => return text.all(),
+                    (_, '\x03') => { self.copy(id); return }
+                    (_, '\x16') => return self.paste(id, None),
                     // First it has to be on the clipboard, or it would be lost.
-                    (_, 24) => {
+                    (_, '\x18') => {
                         if only.is_none() && self.copy(id) && let Some(Body::Notes { text, .. }) = self.wins.iter_mut().find(|w| w.id == id).map(|w| &mut w.body) && !put(text, "") { message("Notes", FULL); }
                         return;
                     }
-                    (_, 26) => {
+                    (_, '\x1a') => {
                         if only.is_some() { return; }
                         if mem::tight(text.cost_back(mem::heap_cost) as usize) { return message("Notes", FULL); }
                         return text.back();
@@ -1064,10 +1064,10 @@ impl Desk {
                     (ps2::HOME, _) => return moves(&|t| t.home()),
                     (ps2::END, _) => return moves(&|t| t.end()),
                     (ps2::UP | ps2::DOWN | ps2::PGUP | ps2::PGDN, _) => return moves(&|t| t.go(step(t.y, t.lines.len() - 1, 20, 20))),
-                    (_, b'\r') => Edit::Enter,
-                    (_, 0x7F) => Edit::Back,
+                    (_, '\r') => Edit::Enter,
+                    (_, '\x7f') => Edit::Back,
                     (ps2::DEL, _) => Edit::Delete,
-                    (_, c @ (b'\t' | 32..=126)) => Edit::Type(c as char),
+                    (_, c) if c == '\t' || !c.is_control() => Edit::Type(c),
                     _ => return,
                 };
                 if only.is_some() { return; }
@@ -1117,7 +1117,11 @@ impl Desk {
         }
         let clock = crate::settings::clock();
         g.text(&UI, self.w - 16 - UI.width(&clock), y + 13, &clock, TEXT);
-        if crate::safe() { g.text(&UI, self.w - 40 - UI.width(&clock) - UI.width(SAFELY), y + 13, SAFELY, TEXT); }
+        // Nothing else tells a person that a program has changed what their keys give.
+        let keys = (["", "UK", "DE"][crate::settings::layout() as usize], self.w - 40 - UI.width(&clock));
+        let left = if keys.0.is_empty() { keys.1 } else { keys.1 - UI.width(keys.0) };
+        g.text(&UI, left, y + 13, keys.0, MUTED);
+        if crate::safe() { g.text(&UI, if keys.0.is_empty() { left } else { left - 24 } - UI.width(SAFELY), y + 13, SAFELY, TEXT); }
         if self.menu.is_some() {
             let (x, y, w, h) = self.menu_box();
             let g = &mut self.back;

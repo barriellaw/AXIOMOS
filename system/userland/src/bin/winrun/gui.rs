@@ -16,7 +16,7 @@ struct Win { ax: u64, parent: H, class: Class, kind: Kind, text: String, x: i32,
 #[derive(Clone)] struct Dc { win: H, bitmap: H, ox: i32, oy: i32, pen: H, brush: H, font: H, text: u32, back: u32, opaque: bool, x: i32, y: i32, cw: i32, ch: i32, align: u32 }
 #[derive(Clone, Copy, Default)] #[repr(C)] pub struct Msg { hwnd: usize, message: u32, _p: u32, w: usize, l: isize, time: u32, x: i32, y: i32, _q: u32 }
 #[derive(Default)]
-pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, held: HashMap<u8, bool>, mouse: (i32, i32), quit: Option<usize>, clip: clip::Clip, click: Option<(H, usize, Instant)> }
+pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, held: HashMap<u8, bool>, /** For each key that is down, by the kernel's number, what the program was told. */ told: HashMap<u8, [u8; 2]>, mouse: (i32, i32), quit: Option<usize>, clip: clip::Clip, click: Option<(H, usize, Instant)> }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { next: 0x10000, ..Default::default() }));
 fn st() -> std::sync::MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 impl State { fn id(&mut self) -> H { self.next += 8; self.next } }
@@ -83,13 +83,21 @@ fn pump(wait: Duration) {
         let Some(top) = s.wins.iter().find(|(_, w)| w.ax == e[0] as u64 && w.ax != 0).map(|(h, _)| *h) else { continue };
         match e[1] {
             1 | 6 => {
-                let vk = virtual_key(e[2] as u8, e[3] as u8);
-                let down = e[1] == 1;
-                s.held.insert(vk, down);
+                let (down, code, mods) = (e[1] == 1, e[2] as u8, e[4]);
+                // Right Alt is Control and Alt where it is for the third level. Programs know by both that an @ is no shortcut.
+                let now = if code == 0xB8 && mods & 8 != 0 { [0x11, 0x12] } else { [keys::windows(e[5] as u8, code), 0] };
+                // What went down comes up, whatever that key would mean by now.
+                let vks = if down { s.told.insert(code, now); now } else { s.told.remove(&code).unwrap_or(now) };
                 let to = if s.wins.contains_key(&s.focus) { s.focus } else { top };
-                post(&mut s, to, if down { 0x100 } else { 0x101 }, vk as usize, if down { 1 } else { 0xC000_0001u32 as i32 as isize });
-                came(&mut s);
-                if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(&mut s, to, 0x102, c as usize, 1); }
+                for vk in &vks[..if vks[1] == 0 { 1 } else { 2 }] {
+                    // Of two Shifts one may still be down.
+                    let still = down || s.told.values().any(|t| t.contains(vk));
+                    s.held.insert(*vk, still);
+                    post(&mut s, to, if down { 0x100 } else { 0x101 }, *vk as usize, if down { 1 } else { 0xC000_0001u32 as i32 as isize });
+                    if still == down { came(&mut s); }
+                }
+                // With Alt it is no text.
+                if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(&mut s, to, if mods & 4 != 0 { 0x106 } else { 0x102 }, c as usize, 1); }
             }
             k @ (2..=4) => {
                 let (x, y) = (e[2] as i32, e[3] as i32 - s.wins[&top].bar);
@@ -110,11 +118,6 @@ fn pump(wait: Duration) {
             _ => {}
         }
     }
-}
-fn virtual_key(code: u8, ch: u8) -> u8 {
-    match code { 0xC8 => 0x26, 0xD0 => 0x28, 0xCB => 0x25, 0xCD => 0x27, 0xC7 => 0x24, 0xCF => 0x23, 0xC9 => 0x21, 0xD1 => 0x22, 0xD3 => 0x2E, 0xD2 => 0x2D, 0x2A | 0x36 => 0x10, 0x1D | 0x9D => 0x11, 0x38 | 0xB8 => 0x12, 0x0E => 8, 0x0F => 9, 0x1C | 0x9C => 13, 1 => 27, 0x39 => 32, 0x3B..=0x44 => code - 0x3B + 0x70, 0x57 => 0x7A, 0x58 => 0x7B,
-        2..=10 => b'0' + code - 1, 11 => b'0', 0x0C => 0xBD, 0x0D => 0xBB, 0x1A => 0xDB, 0x1B => 0xDD, 0x27 => 0xBA, 0x28 => 0xDE, 0x29 => 0xC0, 0x2B => 0xDC, 0x33 => 0xBC, 0x34 => 0xBE, 0x35 => 0xBF,
-        _ => { let c = if ch < 27 && ch > 0 { ch + 64 } else { ch.to_ascii_uppercase() }; if c.is_ascii_alphanumeric() { c } else { [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C].iter().position(|x| *x == code).map_or(0, |i| b'A' + i as u8) } } }
 }
 /// The next message, if any: posted ones first, then quit, repaints and timers.
 fn next(filter: H, remove: bool) -> Option<Msg> {

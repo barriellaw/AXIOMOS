@@ -1472,9 +1472,23 @@ fn attack() {
     for at in [KERNEL, NOWHERE, (1 << 47) - 8, edge] { assert_eq!((why(call!(0xA00B, at, 16)), why(call!(0xA00C, at, 16, 0)), why(call!(0xA00C, 0, 0, at + 4))), (-14, -14, -14), "{at:x}"); }
     assert_eq!((why(call!(0xA00B, text.as_ptr(), 1u64 << 40)), why(call!(0xA00B, text.as_ptr(), (1 << 20) + 1)), why(call!(0xA00B, b"\xFFx".as_ptr(), 2))), (-22, -22, -22));
     assert_eq!((call!(0xA00C, back.as_mut_ptr(), 1u64 << 40, &raw mut count), count as i64, &back), (16, first, text));
+    // A line of a terminal that is nearly full takes a letter whole or not at all, also one that comes in parts, and the letter behind it.
+    let both_ends = || { let (m, mut n) = (call!(2, c"/dev/ptmx".as_ptr(), 0o402, 0), 0u32); call!(16, m, 0x4004_5431, &raw const n); call!(16, m, 0x8004_5430, &raw mut n); (m, call!(2, format!("/dev/pts/{n}\0").as_ptr(), 0o402, 0)) };
+    for (room, parts, end) in [(2, &["ö".as_bytes(), b"\n"][..], &b"\xC3\xB6\n"[..]), (1, &["ö".as_bytes(), b"\n"], b"\n"), (1, &[b"\xC3", b"\xB6", b"\n"], b"\n"), (1, &[b"\xC3", b"\xB6", b"x\n"], b"x\n"), (2, &["€x".as_bytes(), b"\n"], b"x\n"), (3, &["€x".as_bytes(), b"\n"], b"\xE2\x82\xAC\n"), (0, &["ö".as_bytes(), b"\n"], b"\n")] {
+        let (m, s) = both_ends();
+        assert!(m > 0 && s > 0);
+        let full = vec![b'a'; 4095 - room];
+        assert_eq!(call!(1, m, full.as_ptr(), full.len()), full.len() as i64);
+        for p in parts { assert_eq!(call!(1, m, p.as_ptr(), p.len()), p.len() as i64); }
+        let mut b = [0u8; 8192];
+        let n = call!(0, s, b.as_mut_ptr(), 8192) as usize;
+        assert_eq!((&b[..full.len()] == full, &b[full.len()..n]), (true, end), "{room} {parts:?}");
+        call!(3, m);
+        call!(3, s);
+    }
     // Settings. Names of zones that lead elsewhere, files that aren't zones, and one that claims a billion changes.
     let (zones, file, local) = (Path::new("/usr/share/zoneinfo"), Path::new("/etc/axiom/settings"), Path::new("/etc/localtime"));
-    assert_eq!([1, 2, u64::MAX].map(|a| why(call!(0xA00E, a))), [-22; 3]);
+    assert_eq!([2, 256, u64::MAX].map(|a| why(call!(0xA00E, a))), [-22; 3]);
     let applies = || why(call!(0xA00E, 0));
     let choose = |t: &str| { fs::write(file, t).unwrap(); applies() };
     let zone = || (fs::read_link(local).unwrap(), fs::read_to_string("/etc/timezone").unwrap());
@@ -1492,6 +1506,14 @@ fn attack() {
     fs::write(zones.join("Claims"), [&b"TZif2"[..], &[0; 15], &[0x3F; 24], &[0; 100]].concat()).unwrap();
     assert_eq!((choose("zone Claims"), zone()), (0, is("Claims")));
     assert_eq!((choose("zone Asia/Tokyo"), zone()), (0, is("Asia/Tokyo")));
+    // The keyboard: names of none, and too much. The one in use stays. A line for it that is gone means the first, and with a zone that isn't valid it still counts.
+    let keys = |t: &[u8]| { fs::write(file, t).unwrap(); (applies(), call!(0xA00E, 1)) };
+    assert_eq!([&b"keys uk"[..], b"keys de\nkeys us", b"zone Nowhere\nkeys de"].map(keys), [(0, 1), (0, 0), (0, 2)]);
+    let many = [b"keys ".to_vec(), vec![b'u'; 60 << 10]].concat();
+    for t in [&b"keys fr"[..], b"keys", b"keys ../de", b"keys US", b"keys us\0", b"keys 1", b"keys us uk", &many] { assert_eq!(keys(t), (0, 2), "{:?}", String::from_utf8_lossy(&t[..t.len().min(20)])); }
+    // A line that isn't text is none.
+    assert_eq!([&b"keys \xFF\xFE"[..], b"keys de"].map(keys), [(0, 0), (0, 2)]);
+    assert_eq!((keys(b"zone Asia/Tokyo"), zone()), ((0, 0), is("Asia/Tokyo")));
     // The settings file is too large, a pipe, a folder, and a link to itself.
     assert_eq!((choose(&format!("zone Asia/Kolkata\n{}", " ".repeat(10 << 20))), zone()), (0, is("Asia/Tokyo")));
     fs::remove_file(file).unwrap();
@@ -2368,6 +2390,73 @@ fn notes_keeps_what_was_typed() {
     let _ = fs::remove_file(data);
 }
 
+/// Keys have QEMU's names, which are those of a US keyboard: on a German one, `y` is the key with Z, and `less` the one beside the left Shift.
+#[test]
+fn a_german_keyboard_types_what_is_printed_on_it() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("german", 1024);
+    let go = [PLACES, "echo > /home/d/Ärger.txt\n/t/waits pick 1 /home/d '' txt 1 - >> /home/out\n/t/waits pick 0 /home/d '' '' 0 - >> /home/out\nbusybox cat > /home/typed\n"].concat();
+    let mut d = desk_with("german", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
+    shows(&mut d, "The layout", &["DE"], &draw::UI);
+    let slash = "shift+7";
+    d.terminal(&format!("e c h o spc shift+backslash y z semicolon shift+apostrophe minus alt_r+q alt_r+e alt_r+less alt_r+bracket_right alt_r+minus alt_r+7 alt_r+8 alt_r+9 alt_r+0 alt_r+2 alt_r+m shift+backslash spc shift+less spc {slash} h o m e {slash} l i n e"));
+    d.keys(&format!("{slash} a x i o m {slash} s h e l l spc {slash} t {slash} g o ret"));
+    // A file's name, and one that is found by its first letter.
+    box_opens(&mut d, 1);
+    d.keys("semicolon shift+semicolon backspace alt_r+q ret");
+    box_opens(&mut d, 2);
+    d.keys("apostrophe ret");
+    std::thread::sleep(Duration::from_millis(500));
+    // One Backspace takes a whole letter back.
+    d.keys("semicolon shift+semicolon backspace alt_r+q alt_r+less spc a ret");
+    // With a Control that some remote desktops send along. Then one of two Alts is let go of, and at last nothing is down.
+    d.keys("ctrl+alt_r+q");
+    for (k, down) in [("alt", true), ("alt_r", true), ("alt", false), ("q", true), ("alt_r", false), ("q", false), ("a", true), ("a", false), ("ctrl", true), ("ctrl_r", true), ("ctrl", false), ("ctrl_r", false), ("b", true), ("b", false), ("shift", true), ("shift_r", true), ("shift", false), ("c", true), ("c", false), ("shift_r", false), ("d", true), ("d", false)] { d.press(k, down); }
+    // Nothing is on the third level of W.
+    d.keys("alt_r+w ret ctrl+d");
+    std::thread::sleep(Duration::from_millis(500));
+    // Undo is Control and the key with Z. The one with Y does nothing.
+    d.menu(9);
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("semicolon minus shift+bracket_left alt_r+e alt_r+q shift+2 ctrl+a backspace ctrl+z ctrl+y ctrl+s");
+    std::thread::sleep(Duration::from_millis(500));
+    keep_picture(&mut d, "german");
+    d.menu(0);
+    d.off("turning off after a German keyboard");
+    let t = inside_with("german2", "cat /home/line\ncat /home/out\nbusybox od -An -tx1 /home/typed\ncat /home/notes.txt\n", &[], Some(&data));
+    has(&t, &["zyöÄß@€|~\\{[]}²µ\n", "picked /home/d/\\xc3\\xb6@.txt\npicked /home/d/\\xc3\\x84rger.txt\n", "\n c3 b6 40 7c 20 61 0a 40 40 61 62 43 64 0a\n", "ößÜ€@\""]);
+    let _ = fs::remove_file(data);
+}
+/// The one in use stays, and the log says so once, but never what somebody wrote. A choice stays over a restart.
+#[test]
+fn a_keyboard_that_isnt_valid_changes_nothing() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("keyboards", 1024);
+    let set = |k: &str| format!("echo keys {k} > /etc/axiom/settings\n/t/waits settings\n/t/waits settings\n");
+    let waits = [("/t/waits", Path::new(axiom_host::WAITS))];
+    let t = inside_with("keyboards", &format!("/t/waits settings\n{}{}{}", set("uk"), set("secret-word"), set("de")), &waits, Some(&data));
+    has(&t, &["read: 0, layout 0\nread: 0, layout 1\nread: 0, layout 1\n", "read: 0, layout 1\nread: 0, layout 2\nread: 0, layout 2\n"]);
+    assert_eq!((t.matches("[axiom] settings: the keyboard isn't valid").count(), t.matches("secret-word").count()), (1, 0), "{t}");
+    has(&inside_with("keyboards2", "/t/waits settings\n", &waits, Some(&data)), &["read: 0, layout 2\n"]);
+    let _ = fs::remove_file(data);
+}
+/// In a safe start too: somebody may have to type a repair.
+#[test]
+fn a_uk_keyboard_works_in_a_safe_start() {
+    if !ready() { return; }
+    let data = save_disk("british", 1024);
+    let mut d = desk_starting("british", Some(&data), &[("/etc/axiom/settings", b"keys uk\n")], &["-no-reboot"]);
+    d.hold_shift();
+    d.appears(1);
+    shows(&mut d, "The layout", &["UK", "Safe start"], &draw::UI);
+    d.keys("ret");
+    d.terminal("e c h o spc apostrophe shift+2 shift+3 shift+apostrophe backslash shift+backslash less shift+less alt_r+4 alt_r+e shift+alt_r+e apostrophe spc shift+dot spc slash h o m e slash l i n e");
+    d.menu(0);
+    d.off("turning off after a UK keyboard");
+    has(&inside_with("british2", "cat /home/line\n", &[], Some(&data)), &["\"£@#~\\|€éÉ\n"]);
+    let _ = fs::remove_file(data);
+}
+
 /// Runs a file of commands in the terminal that is in front. What it prints has to begin with this mark, whose place is given back.
 const MARK: &str = "\\033[H\\033[2J\\033[3J\\033[48;2;1;2;3m \\033[0m";
 fn painted(d: &mut Desk, file: &str) -> (u32, u32) {
@@ -3029,6 +3118,17 @@ fn a_calculator(d: &mut Desk) -> (usize, usize) {
         d.r.wait("kcalc's window");
     }
 }
+/// What the calculator's field shows, once it is something else than before and stays that way.
+fn number(d: &mut Desk, (x, y): (usize, usize), before: &mut Vec<u8>, what: &str) -> Vec<u8> {
+    let mut last = vec![];
+    loop {
+        let p = d.r.picture();
+        let now: Vec<u8> = (y + 30..y + 65).flat_map(|r| p[(r * 1280 + x + 110) * 3..(r * 1280 + x + 217) * 3].to_vec()).collect();
+        if now == last && now != *before { *before = now.clone(); return now; }
+        last = now;
+        d.r.wait(what);
+    }
+}
 /// A calculator made with Qt: a sum by keyboard, and a number by mouse. What it shows is compared with what it shows for a number typed in.
 #[test]
 fn a_qt_program_adds_two_numbers() {
@@ -3039,18 +3139,8 @@ fn a_qt_program_adds_two_numbers() {
     let mut d = desk_with("kcalc", &data, &[("/axiom/kcalc", &program), ("/axiom/a", b"/axiom/kcalc 2> /home/said\necho gave $? >> /home/said\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     let (x, y) = a_calculator(&mut d);
-    // What the number's field shows, once it is something else than before and stays that way.
     let mut before = vec![];
-    let mut shows = |d: &mut Desk, what: &str| {
-        let mut last = vec![];
-        loop {
-            let p = d.r.picture();
-            let now: Vec<u8> = (y + 30..y + 65).flat_map(|r| p[(r * 1280 + x + 110) * 3..(r * 1280 + x + 217) * 3].to_vec()).collect();
-            if now == last && now != before { before = now.clone(); return now; }
-            last = now;
-            d.r.wait(what);
-        }
-    };
+    let mut shows = |d: &mut Desk, what: &str| number(d, (x, y), &mut before, what);
     let nought = shows(&mut d, "a number");
     // One digit at a time: under load, a 4 whose 2 is still to come would pass for the whole number.
     d.keys("4");
@@ -3141,6 +3231,108 @@ fn a_program_that_asks(name: &str) {
     d.menu(0);
     d.off("turning off after a program that asks");
     has(&inside_with(&format!("{name}2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\naxiom\ngave 0\nmouse\ngave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Letters that only a German keyboard has, and those of its third level.
+fn a_program_with_a_german_keyboard(name: &str) {
+    if !ready() || !tools() { return; }
+    let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
+    let data = save_disk(&format!("{name}g"), 1024);
+    let asks = if name == "kdialog" { "--inputbox name" } else { "--entry" };
+    let ask = format!("/axiom/{name} {asks} >> /home/said 2> /home/err\n");
+    // The second one starts with a US keyboard, and a person chooses the German one while it waits.
+    let script = format!("{ask}echo keys us > /etc/axiom/settings\n/t/waits settings\nbusybox sh -c 'busybox sleep 6; echo keys de > /etc/axiom/settings; /t/waits settings; echo chosen > /dev/console' &\n{ask}");
+    let mut d = desk_with(&format!("{name}g"), &data, &[("/etc/axiom/settings", b"keys de\n"), (&format!("/axiom/{name}"), &program), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/a", script.as_bytes())]);
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
+    light(&mut d);
+    d.keys("y z semicolon shift+apostrophe minus alt_r+q alt_r+e alt_r+less spc alt_r+8 a");
+    keep_picture(&mut d, &format!("{name}g"));
+    d.keys("ret");
+    light_gone(&mut d);
+    light(&mut d);
+    d.keys("y semicolon");
+    while shown(&d.r.picture(), "DE", &draw::UI).is_none() { d.r.wait("the German keyboard"); }
+    d.keys("y semicolon alt_r+q ret");
+    light_gone(&mut d);
+    d.menu(0);
+    d.off("turning off after a German keyboard");
+    has(&inside_with(&format!("{name}g2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\nzyöÄß@€| [a\ny;zö@\n"]);
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn a_gtk_program_knows_a_german_keyboard() { a_program_with_a_german_keyboard("zenity"); }
+#[test]
+fn an_older_gtk_program_knows_it_too() { a_program_with_a_german_keyboard("yad"); }
+/// Qt goes by the same table in its own way.
+#[test]
+fn a_qt_program_knows_a_german_keyboard() { a_program_with_a_german_keyboard("kdialog"); }
+/// Every key as a Windows program hears it. Right Alt comes as Control and Alt, so its letters are no shortcuts, and what went down comes up,
+/// in whichever order keys are let go of.
+#[test]
+fn a_windows_program_knows_a_german_keyboard() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wgerman", 1024);
+    let mut d = desk_with("wgerman", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/t/pad.exe", &fs::read(pad()).unwrap()), ("/a", b"/t/pad.exe k > /home/w\n")]);
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
+    shows(&mut d, "The text box", &["and a line"], &draw::UI);
+    let mut wants = String::new();
+    let mut does = |d: &mut Desk, keys: &[(&str, bool)], says: &str| { for (k, down) in keys { d.press(k, *down); } wants += &says.replace(", ", "\n"); wants += "\n"; };
+    let tap = |k: &'static str| [(k, true), (k, false)];
+    does(&mut d, &tap("semicolon"), "down c0, types f6, up c0");
+    does(&mut d, &tap("minus"), "down db, types df, up db");
+    // The @ on the Q, with Alt+Q a command of the program. Then that command.
+    does(&mut d, &[("alt_r", true), ("q", true), ("q", false), ("alt_r", false)], "down 11, down 12, down 51, types 40, up 51, up 11, up 12");
+    does(&mut d, &[("alt", true), ("q", true), ("q", false), ("alt", false)], "down 12, down 51, command 10, up 51, up 12");
+    // Control and the key with Z on it, let go of in the other order. That with Y does nothing.
+    does(&mut d, &[("ctrl", true), ("y", true), ("ctrl", false), ("y", false)], "down 11, down 5a, command 11, types 1a, up 11, up 5a");
+    does(&mut d, &[("ctrl", true), ("z", true), ("z", false), ("ctrl", false)], "down 11, down 59, types 19, up 59, up 11");
+    does(&mut d, &[("alt_r", true), ("less", true), ("alt_r", false), ("less", false)], "down 11, down 12, down e2, types 7c, up 11, up 12, up e2");
+    // Of two Shifts one stays down.
+    does(&mut d, &[("shift", true), ("shift_r", true), ("shift", false)], "down 10, down 10, up 10");
+    does(&mut d, &tap("f12"), "down 7b, held 10, up 7b");
+    does(&mut d, &[("a", true), ("a", false), ("shift_r", false)], "down 41, types 41, up 41, up 10");
+    does(&mut d, &tap("f12"), "down 7b, up 7b");
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_secs(1));
+    d.menu(0);
+    d.off("turning off after a German keyboard");
+    has(&inside_with("wgerman2", "cat /home/w\n", &[], Some(&data)), &[&wants, "the box: öß@|Asome words here<r><n>and a line"]);
+    let _ = fs::remove_file(data);
+}
+/// In code page 437, in a window and in a terminal. The euro isn't in it, and nothing is on the third level of W: neither is a key then.
+#[test]
+fn dos_programs_know_a_german_keyboard() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("dgerman", 1024);
+    let keys = fs::read(Path::new(axiom_host::TONES).with_file_name("keys")).unwrap();
+    let mut d = desk_with("dgerman", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/t/keys.com", &keys), ("/a", b"/t/keys.com > /home/t\n/t/keys.com w > /home/w\n")]);
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
+    for _ in 0..2 { std::thread::sleep(Duration::from_secs(2)); d.keys("semicolon minus alt_r+q alt_r+e alt_r+w a up less esc"); }
+    std::thread::sleep(Duration::from_secs(1));
+    d.menu(0);
+    d.off("turning off after a German keyboard");
+    has(&inside_with("dgerman2", "echo t; cat /home/t; echo; echo w; cat /home/w\n", &[], Some(&data)), &["t\n0094 00E1 0340 1E61 4800 003C ", "2794 0CE1 1040 1E61 4800 563C\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Its shortcuts are another matter than its text: plus is a key of its own on that keyboard.
+#[test]
+fn a_qt_programs_shortcuts_know_it_too() {
+    if !ready() { return; }
+    let Ok(program) = fs::read("/usr/bin/kcalc") else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "kcalc is missing"); println!("SKIPPED: kcalc is missing"); return };
+    let data = save_disk("kcalcg", 1024);
+    let mut d = desk_with("kcalcg", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/axiom/kcalc", &program), ("/a", b"/axiom/kcalc 2> /home/said\n")]);
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
+    let at = a_calculator(&mut d);
+    let mut before = vec![];
+    let mut typed = |d: &mut Desk, keys: &[&str]| { for k in keys { d.keys(k); number(d, at, &mut before, k); } before.clone() };
+    let sum = typed(&mut d, &["4", "2"]);
+    d.keys("esc");
+    // Plus is a key of its own there.
+    typed(&mut d, &["1", "2"]);
+    d.keys("bracket_right");
+    assert!(typed(&mut d, &["3", "0", "ret"]) == sum, "12 + 30 isn't 42");
+    d.menu(0);
+    d.off("turning off after the calculator");
     let _ = fs::remove_file(data);
 }
 /// Pastes into its window what was copied in AXIOM, and copies what is typed there: once with Enter after it, which also ends the program, and once while it goes on.

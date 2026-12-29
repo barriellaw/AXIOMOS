@@ -195,8 +195,9 @@ type `z` in Terminal and `y` in `kcalc`.
 - **Shift, Control and Alt are kept for each side by itself.** What they mean is worked out at each key, with the layout then in use: letting go of one doesn't let go of the other, and a change of layout leaves nothing stuck.
 - **Right Alt** is Alt on `us`. On a layout with a third level it is never Alt. If the key has a character on the third level, that is text: Control and Alt count as up for it. So a false Control, which some remote desktops send with right Alt, does
   no harm either. A key that has none types nothing. Escape, Backspace, Tab, Enter, Space and the number pad don't heed right Alt, or `| ` typed quickly would lose its space. Left Control and Alt together aren't the third level.
-- **Shift with the third level** gives that letter's capital, otherwise the same character. `de` 0x0C is the exception: U+1E9E.
-- **Caps Lock** swaps plain and shifted where the shifted character is the plain one's only capital and the plain one is that capital's only small letter. So `ä` becomes `Ä`, `ß` stays `ß`, and digits stay digits, as in X11.
+- **A letter's capital** counts here only if it is that letter's one capital and the letter is that capital's one small letter. So `ä` has one, `ß` and `µ` have none.
+- **Shift with the third level** gives that letter's capital if it has one, otherwise the same character. `de` 0x0C is the exception: U+1E9E.
+- **Caps Lock** does what Shift does where that gives the letter's capital, on the third level too, and undoes Shift there. Digits stay digits, as in X11.
 - **Control goes by the letter on the key,** as on every other system: if the plain character is a letter from a to z, that letter's control character, with Shift or without. Otherwise, if the character for the present level is `@` to `_`, that one's.
   Otherwise the same question about what the key is on `us`. Otherwise the character itself. So undo is on the key labelled Z on `de` too, and Control with `ü`, `#` and `+` gives 27, 28 and 29 there, as Windows does.
 - **Dead keys** type their sign at once until 59 builds them: on `de` `^`, `´` and the backtick.
@@ -228,7 +229,7 @@ type `z` in Terminal and `y` in `kcalc`.
 
 **A terminal** gets the character as UTF-8. `Tty::input` takes a letter whole or not at all when the line is full.
 
-**X11** (07): four signs for each key, plain, Shift, third, Shift and third. Up to U+00FF the keysym is the code, for `€` it is 0x20AC, for others 0x01000000 and the code; the German pad's comma is `KP_Separator`. On a layout with a third level key 108 is
+**X11** (07): four signs for each key, plain, Shift, third, Shift and third; the last two are empty where a key has no third level. X11's rules then take the first two, so there such a key types its plain sign with right Alt. Up to U+00FF the keysym is the code, for `€` it is 0x20AC, for others 0x01000000 and the code; the German pad's comma is `KP_Separator`. On a layout with a third level key 108 is
 `Mode_switch`, alone on Mod5: the libraries of GTK and Qt look for that when there is no XKEYBOARD. On `us` it stays `Alt_R` on Mod1. `xserver` asks `SETTINGS` for the layout when it starts. When an event says another one, every client gets
 `MappingNotify`, for the keys and the modifiers, before that key.
 

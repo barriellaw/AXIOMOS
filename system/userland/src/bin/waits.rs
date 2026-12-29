@@ -271,6 +271,7 @@ fn pick(a: &[String]) {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.get(1).is_some_and(|a| a == "pick") { return pick(&a[2..]); }
+    if a.get(1).is_some_and(|a| a == "settings") { return println!("read: {}, layout {}", call!(0xA00E, 0), call!(0xA00E, 1)); }
     groups();
     edges();
     lists();

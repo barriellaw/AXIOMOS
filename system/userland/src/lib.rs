@@ -5,6 +5,8 @@ use std::arch::asm;
 #[path = "../../font/draw.rs"]
 pub mod draw;
 pub mod text;
+#[path = "../../keys.rs"]
+pub mod keys;
 #[path = "../../zone.rs"]
 pub mod zone;
 
@@ -61,7 +63,7 @@ pub const SCREEN: u64 = 0xA008;
 pub const CLIP_SET: u64 = 0xA00B;
 pub const CLIP_GET: u64 = 0xA00C;
 pub const PICK_FILE: u64 = 0xA00D;
-/// 0: read the settings again, now.
+/// 0: read the settings again, now. 1: the number of the keyboard layout in use, a place in `keys::NAMES`.
 pub const SETTINGS: u64 = 0xA00E;
 /// Gives a file that can be read exactly when `WIN_EVENT` has something, to be waited for together with others.
 pub const WIN_WAIT: u64 = 0xA00F;

@@ -220,7 +220,7 @@ fn dialog_key(h: H, m: &Msg) -> bool {
     let s = st();
     if top_of(&s, m.hwnd) != h { return false; }
     let many_lines = s.wins.get(&m.hwnd).is_some_and(|w| w.kind == Kind::Edit && w.style & 4 != 0);
-    let key = m.w as u8;
+    let key = m.w;
     if !matches!(key, 9 | 27) && (key != 13 || many_lines) { return false; }
     if m.message == 0x102 { return true; }
     if key == 9 {

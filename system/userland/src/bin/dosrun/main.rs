@@ -14,7 +14,7 @@ const SCAN: &[u8] = b"\0\x1b1234567890-=\x08\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zx
 
 struct Pc {
     c: Cpu, files: Vec<Option<File>>, dta: (u16, u16), blocks: Vec<(u16, u16)>, search: Vec<Vec<(String, u64, bool)>>,
-    keys: VecDeque<u16>, raw: VecDeque<u8>, key_port: u8, mode: u8, old: Option<Termios>, high: Vec<char>,
+    keys: VecDeque<u16>, /** The first bytes of a letter whose rest is still to come. */ part: Vec<u8>, raw: VecDeque<u8>, key_port: u8, mode: u8, old: Option<Termios>, high: Vec<char>,
     shadow: Vec<u8>, screen_used: bool, cursor: (u8, u8), start: Instant, ticks: u64, next_draw: Instant,
     pal: [u32; 256], pal_at: usize, window: u64, retrace: bool, exit: Option<u8>, last: u8, pit: u16, line: VecDeque<u8>, waited: u32, speaker: speaker::Speaker,
 }
@@ -114,25 +114,41 @@ impl Pc {
     }
     fn add_key(&mut self, scan: u8, ch: u8) { self.keys.push_back((scan as u16) << 8 | ch as u16); self.press(scan); self.press(scan | 0x80); }
     fn press(&mut self, scan: u8) { if self.raw.len() < 64 { self.raw.push_back(scan); } }
+    /// A character as the PC has it. `None`: it hasn't, so nothing was typed.
+    fn byte(&self, c: char) -> Option<u8> { match c { '\x7f' => Some(8), '\0'..='\x7e' => Some(c as u8), _ => self.high.iter().position(|h| *h == c).map(|i| i as u8 + 128) } }
     /// Collects keys from the window or the console.
     fn poll(&mut self) {
         if self.window != 0 {
             let mut e = [0u32; 6];
             while syscall(WIN_EVENT, [e.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 1 {
-                match e[1] { 1 => { let (s, c) = (e[2] as u8 & 0x7F, if e[3] == 0x7F { 8 } else { e[3] as u8 }); if !matches!(s, 0x1D | 0x2A | 0x36 | 0x38 | 0x3A) { self.keys.push_back((s as u16) << 8 | c as u16); } self.press(s); } 6 => self.press(e[2] as u8 | 0x80), 5 => self.exit = Some(0), _ => {} }
+                match e[1] { 1 => { let s = e[2] as u8 & 0x7F; // Nothing on the third level is no key: a program would take it for Alt and a letter.
+                    let c = if e[3] == 0 && e[4] & 8 != 0 && matches!(e[2], 0..=0x35 | 0x56) { None } else { char::from_u32(e[3]).and_then(|c| self.byte(c)) };
+                    if !matches!(s, 0x1D | 0x2A | 0x36 | 0x38 | 0x3A) && let Some(c) = c { self.keys.push_back((s as u16) << 8 | c as u16); } self.press(s); } 6 => self.press(e[2] as u8 | 0x80), 5 => self.exit = Some(0), _ => {} }
             }
             return;
         }
         let mut n = 0u32;
         if syscall(16, [0, 0x541B, &mut n as *mut _ as u64, 0, 0, 0]) != 0 || n == 0 { return; }
-        let mut b = vec![0u8; n as usize];
-        let Ok(k) = std::io::stdin().read(&mut b) else { return };
+        // A letter may come in two parts.
+        let mut b = std::mem::take(&mut self.part);
+        let had = b.len();
+        b.resize(had + n as usize, 0);
+        let Ok(k) = std::io::stdin().read(&mut b[had..]) else { return };
+        let k = had + k;
         let mut i = 0;
         while i < k {
             if b[i] == 27 && i + 2 < k && (b[i + 1] == b'[' || b[i + 1] == b'O') {
                 let s = match b[i + 2] { b'A' => 0x48, b'B' => 0x50, b'C' => 0x4D, b'D' => 0x4B, b'H' => 0x47, b'F' => 0x4F, b'5' => 0x49, b'6' => 0x51, b'3' => 0x53, b'2' => 0x52, c @ b'P'..=b'S' => 0x3B + c - b'P', _ => 0 };
                 if s != 0 { self.add_key(s, 0); }
                 i += if (b'2'..=b'6').contains(&b[i + 2]) { 4 } else { 3 };
+                continue;
+            }
+            if b[i] >= 0x80 {
+                let (len, there) = (match b[i] { 0xC2..0xE0 => 2, 0xE0..0xF0 => 3, 0xF0.. => 4, _ => 1 }, &b[i..k]);
+                if there.len() < len && std::str::from_utf8(there).is_err_and(|e| e.error_len().is_none()) { self.part = there.to_vec(); return; }
+                let c = std::str::from_utf8(&there[..len.min(there.len())]).ok().and_then(|t| t.chars().next());
+                i += if c.is_some() { len } else { 1 };
+                if let Some(c) = c.and_then(|c| self.byte(c)) { self.add_key(0, c); }
                 continue;
             }
             let c = match b[i] { 0x7F => 8, 10 => 13, c => c };
@@ -462,7 +478,7 @@ fn palette() -> [u32; 256] {
 fn main() {
     let args = userland::words("DOS").unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(126) });
     let Some(path) = args.first() else { eprintln!("Which DOS program should run?"); std::process::exit(2) };
-    let mut pc = Pc { c: Cpu::new(), files: (0..5).map(|_| None).collect(), dta: (PSP, 0x80), blocks: vec![], search: vec![], keys: VecDeque::new(), raw: VecDeque::new(), key_port: 0, mode: 3, old: raw_console(false), high: HIGH.chars().collect(),
+    let mut pc = Pc { c: Cpu::new(), files: (0..5).map(|_| None).collect(), dta: (PSP, 0x80), blocks: vec![], search: vec![], keys: VecDeque::new(), part: vec![], raw: VecDeque::new(), key_port: 0, mode: 3, old: raw_console(false), high: HIGH.chars().collect(),
         shadow: vec![], screen_used: false, cursor: (0, 0), start: Instant::now(), ticks: 0, next_draw: Instant::now(), pal: palette(), pal_at: 0, window: 0, retrace: false, exit: None, last: 0, pit: 0, line: VecDeque::new(), waited: 0, speaker: speaker::Speaker::new() };
     if let Err(e) = pc.load(path, &args[1..]) { if let Some(o) = &pc.old { set_console(o); } eprintln!("{e}"); std::process::exit(1); }
     let code = pc.run();

@@ -9,6 +9,9 @@ mod draw;
 #[path = "../system/userland/src/bin/xserver/input.rs"]
 #[allow(dead_code)]
 mod input;
+#[path = "../system/keys.rs"]
+#[allow(dead_code)]
+mod keys;
 #[path = "../system/userland/src/bin/xserver/proto.rs"]
 #[allow(dead_code)]
 mod proto;
@@ -575,8 +578,66 @@ fn shift_keys_and_caps_lock() {
     // Shift itself comes before it counts.
     assert_eq!(state(&mut s, 42, 0, 1), 0);
     assert_eq!([state(&mut s, 30, b'A', 1), state(&mut s, 30, 1, 2), state(&mut s, 30, b'a', 4), state(&mut s, 30, b'a', 0)], [1, 4, 8, 0]);
-    // A capital without Shift, or a small letter with it, means Caps Lock.
-    assert_eq!([state(&mut s, 30, b'A', 0), state(&mut s, 2, b'1', 0), state(&mut s, 30, b'a', 1), state(&mut s, 30, b'a', 0)], [2, 2, 3, 0]);
+    // So does Caps Lock. The desktop says whether it is on, with every key.
+    assert_eq!([state(&mut s, 58, 0, 16), state(&mut s, 30, b'A', 16), state(&mut s, 2, b'1', 16), state(&mut s, 30, b'a', 17), state(&mut s, 58, 0, 0), state(&mut s, 30, b'a', 0)], [0, 2, 2, 3, 3, 0]);
+}
+/// The four signs of a key, and the keys that shift.
+fn table(s: &mut S, p: &mut P) -> (Vec<[u32; 4]>, Vec<Vec<u8>>) {
+    let (r, m) = (p.ask(s, q(101, 0).b(&[8, 248, 0, 0])), p.ask(s, q(119, 0)));
+    assert_eq!(r[1], 4);
+    ([[0; 4]; 8].into_iter().chain(r[32..].chunks(16).map(|k| [0, 4, 8, 12].map(|i| u32at(k, i)))).collect(), m[32..].chunks(m[1] as usize).map(|k| k.iter().copied().filter(|k| *k != 0).collect()).collect())
+}
+#[test]
+fn a_german_keyboard_is_a_german_one_for_programs() {
+    let mut s = server();
+    s.input.layout = 2;
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    let (keys, shifts) = table(&mut s, &mut p);
+    let of = |scan: usize| keys[scan + 8];
+    let c = |c: char| c as u32;
+    assert_eq!([of(0x15), of(0x27), of(0x10)], [[c('z'), c('Z'), 0, 0], [0xF6, 0xD6, 0, 0], [c('q'), c('Q'), c('@'), c('@')]]);
+    // The euro has a number of its own, and the capital of the sharp s only that of its character. The pad has a comma.
+    assert_eq!([of(0x12), of(0x0C), of(0x56), of(0x53)], [[c('e'), c('E'), 0x20AC, 0x20AC], [0xDF, c('?'), 0x5C, 0x0100_1E9E], [c('<'), c('>'), c('|'), c('|')], [0xFFAC, 0xFFAC, 0, 0]]);
+    // Without a third level there is none: Space and Enter are the same with right Alt. That key is Mode_switch, and alone.
+    assert_eq!((of(0x39), keys[36], keys[108], &shifts[3], &shifts[7]), ([32, 32, 0, 0], [0xFF0D, 0xFF0D, 0, 0], [0xFF7E, 0xFF7E, 0, 0], &vec![64], &vec![108]));
+    let state = |s: &mut S, p: &mut P, kind: u32, scan: u32, mods: u32| { happens(s, 1, kind, &[scan, 0, mods, 2]); let e = p.hear(s); assert_eq!((e.len(), u32at(&e[0], 12)), (1, w)); (e[0][1], u16at(&e[0], 28)) };
+    assert_eq!([state(&mut s, &mut p, 1, 0xB8, 8), state(&mut s, &mut p, 1, 0x10, 8), state(&mut s, &mut p, 6, 0xB8, 0), state(&mut s, &mut p, 1, 0x10, 0)], [(108, 0), (24, 0x80), (108, 0x80), (24, 0)]);
+}
+/// GTK 4 goes by a field that only XInput's events have.
+#[test]
+fn xinput_tells_the_third_level() {
+    let mut s = server();
+    s.input.layout = 2;
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    p.fine(&mut s, choose(w, 1, 0b1100));
+    let mut told = |mods: u32| { happens(&mut s, 1, 1, &[0x10, 0, mods, 2]); let e = p.hear(&mut s); assert_eq!((e.len(), e[0][0]), (1, 35)); (u32at(&e[0], 72), e[0][76..80].to_vec()) };
+    assert_eq!([told(0), told(8), told(9), told(1)], [(0, vec![0; 4]), (0x80, vec![1, 0, 0, 1]), (0x81, vec![1, 0, 0, 1]), (1, vec![0; 4])]);
+}
+/// A person chooses another keyboard while programs run. All are told, once and before the first key, and ask again.
+#[test]
+fn programs_hear_of_a_new_keyboard() {
+    let mut s = server();
+    let (mut p, o) = (P::new(&mut s), P::new(&mut s));
+    shown(&mut s, &mut p, KEYS | MOVES);
+    happens(&mut s, 1, 1, &[0x15, 121, 0, 0]);
+    assert_eq!(p.hear(&mut s).iter().map(|e| e[0]).collect::<Vec<_>>(), [2]);
+    assert!(o.hear(&mut s).is_empty());
+    happens(&mut s, 1, 1, &[0x15, 122, 0, 2]);
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], if e[0] == 34 { e[4..7].to_vec() } else { vec![] })).collect::<Vec<_>>(), [(34, vec![1, 8, 248]), (34, vec![0, 0, 0]), (2, vec![])]);
+    assert_eq!(o.hear(&mut s).iter().map(|e| e[0]).collect::<Vec<_>>(), [34, 34]);
+    assert_eq!(table(&mut s, &mut p).0[0x15 + 8][0], 'z' as u32);
+    // The mouse says nothing about it, and neither does the next key.
+    happens(&mut s, 1, 2, &[5, 5]);
+    happens(&mut s, 1, 6, &[0x15, 122, 0, 2]);
+    assert!(p.hear(&mut s).iter().all(|e| e[0] != 34) && o.hear(&mut s).is_empty());
+    assert_eq!(table(&mut s, &mut p).0[0x15 + 8][0], 'z' as u32);
+    // A number that is no layout is the first one, and stops nothing.
+    happens(&mut s, 1, 1, &[0x15, 121, !0, !0]);
+    p.hear(&mut s);
+    assert_eq!(table(&mut s, &mut p).0[0x15 + 8][0], 'y' as u32);
 }
 #[test]
 fn keys_go_where_the_keyboard_is() {
@@ -2290,8 +2351,8 @@ fn a_hostile_program_does_no_harm() {
     println!("{times} programs, {heard} requests, {} MB at most, {asked} questions about what they copied, {:?}", mem >> 20, start.elapsed());
     assert!(asked > 500 && heard > 20_000, "{asked} {heard}");
     assert!(mem < 600 << 20, "{} MB", mem >> 20);
-    // The other one lost nothing and noticed nothing.
-    assert!(good.hear(&mut s).iter().all(|e| matches!(e[0] & 127, 9 | 10 | 22)), "it heard something");
+    // The other one lost nothing and noticed nothing, but for the new keyboards that the desktop spoke of.
+    assert!(good.hear(&mut s).iter().all(|e| matches!(e[0] & 127, 9 | 10 | 22 | 34)), "it heard something");
     s.flush();
     assert_eq!((only(&s).at(5, 5), only(&s).w), (0xABCDEF, 60));
     let r = good.ask(&mut s, q(20, 0).w(w).ws(&[secret, 0, 0, 9]));

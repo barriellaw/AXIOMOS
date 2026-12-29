@@ -1,5 +1,5 @@
 //! Keyboard and mouse, plus the virtual computer's absolute pointer when it offers one.
-use crate::arch::{self, Global, inb, outb};
+use crate::{arch::{self, Global, inb, outb}, keys, settings};
 use core::arch::asm;
 
 const N: usize = 1024;
@@ -88,13 +88,12 @@ pub fn init() {
 static WHEEL: Global<(bool,)> = Global::new((false,));
 
 #[derive(Clone, Copy, Default)]
-pub struct Key { pub code: u8, pub ch: u8, pub down: bool, pub ctrl: bool, pub alt: bool, pub shift: bool }
+/// `ctrl` and `alt` are up for a key whose character came from the third level: it is text. `third`: right Alt is down, on a layout where that isn't Alt.
+pub struct Key { pub code: u8, pub ch: char, pub down: bool, pub ctrl: bool, pub alt: bool, pub shift: bool, pub third: bool, pub caps: bool, pub layout: u8 }
 pub enum Event { Key(Key), /** x, y in 0..=65535 or a movement; buttons; wheel */ Mouse { abs: bool, x: i32, y: i32, buttons: u8, wheel: i32 } }
-struct State { ext: bool, shift: bool, ctrl: bool, alt: bool, caps: bool, pkt: [u8; 4], n: usize }
-static STATE: Global<State> = Global::new(State { ext: false, shift: false, ctrl: false, alt: false, caps: false, pkt: [0; 4], n: 0 });
-const PLAIN: &[u8; 58] = b"\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
-const SHIFT: &[u8; 58] = b"\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
-const PAD: &[u8; 13] = b"789-456+1230.";
+/// The left and the right one of each are kept by themselves. What right Alt means is asked at every key, or a new layout would leave it stuck.
+struct State { ext: bool, shift: [bool; 2], ctrl: [bool; 2], alt: [bool; 2], caps: bool, pkt: [u8; 4], n: usize }
+static STATE: Global<State> = Global::new(State { ext: false, shift: [false; 2], ctrl: [false; 2], alt: [false; 2], caps: false, pkt: [0; 4], n: 0 });
 // Codes for keys without a character: the set-1 scan code with the top bit set.
 pub const UP: u8 = 0xC8; pub const DOWN: u8 = 0xD0; pub const LEFT: u8 = 0xCB; pub const RIGHT: u8 = 0xCD;
 pub const HOME: u8 = 0xC7; pub const END: u8 = 0xCF; pub const PGUP: u8 = 0xC9; pub const PGDN: u8 = 0xD1; pub const DEL: u8 = 0xD3; pub const INS: u8 = 0xD2;
@@ -125,21 +124,18 @@ pub fn event() -> Option<Event> {
         if b == 0xE1 || b == 0xFA { continue; }
         let (down, c, ext) = (b & 0x80 == 0, b & 0x7F, core::mem::take(&mut s.ext));
         match c {
-            0x2A | 0x36 => { if !ext { s.shift = down; } }
-            0x1D => s.ctrl = down,
-            0x38 => s.alt = down,
+            // With E0 first it is no Shift, but comes with some other keys.
+            0x2A | 0x36 => { if !ext { s.shift[(c == 0x36) as usize] = down; } }
+            0x1D => s.ctrl[ext as usize] = down,
+            0x38 => s.alt[ext as usize] = down,
             0x3A => if down { s.caps = !s.caps },
             _ => {}
         }
-        let mut ch = match c {
-            0x1C if ext => b'\r', 0x35 if ext => b'/',
-            _ if ext => 0,
-            0..=57 => { let mut v = if s.shift { SHIFT } else { PLAIN }[c as usize]; if s.caps && v.is_ascii_alphabetic() { v ^= 32; } v }
-            0x47..=0x53 => PAD[c as usize - 0x47],
-            _ => 0,
-        };
-        if s.ctrl && matches!(ch, b'@'..=b'_' | b'a'..=b'z') { ch &= 31; }
-        return Some(Event::Key(Key { code: if ext { c | 0x80 } else { c }, ch, down, ctrl: s.ctrl, alt: s.alt, shift: s.shift }));
+        let (layout, code) = (settings::layout(), if ext { c | 0x80 } else { c });
+        let third = s.alt[1] && keys::has_third(layout);
+        let h = keys::Held { shift: s.shift != [false; 2], ctrl: s.ctrl != [false; 2], alt: s.alt[0] || s.alt[1] && !third, third, caps: s.caps };
+        let (ch, text) = keys::gives(layout, code, h);
+        return Some(Event::Key(Key { code, ch, down, ctrl: h.ctrl && !text, alt: h.alt && !text, shift: h.shift, third, caps: h.caps, layout }));
     }
     None
 }

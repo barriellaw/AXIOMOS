@@ -1,7 +1,7 @@
 //! Keyboard, mouse and what programs copy from each other, for the X11 server. The desktop says little: which of its
 //! windows a key or a click went to, never where that window is or which one has the keyboard. The rest is worked out here.
 use std::collections::{BTreeMap, HashMap, HashSet};
-use crate::{proto::*, tree::*, xi};
+use crate::{keys, proto::*, tree::*, xi};
 
 /// The kinds of event somebody wants: as bits of the protocol's own masks, or of XInput's, which has a bit for each kind.
 #[derive(Clone, Copy)]
@@ -31,7 +31,7 @@ pub struct Input {
     active: u32, focus: u32, back: u8, focus_time: u32,
     /// The window without a parent the pointer was last in, the place on the screen, and the innermost window there.
     top: u32, at: (i32, i32), over: u32,
-    buttons: u16, mods: u16, lock: bool,
+    buttons: u16, mods: u16, lock: bool, /** The number of the keyboard layout. */ pub layout: u8,
     pub selections: BTreeMap<u32, Selection>, lent: Vec<Lent>,
 }
 impl Input {
@@ -93,8 +93,6 @@ const PATIENCE: u32 = 5000;
 pub fn later(a: u32, b: u32) -> bool { a.wrapping_sub(b) as i32 > 0 }
 
 // ---- keys ----
-const PLAIN: &[u8; 58] = b"\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
-const SHIFT: &[u8; 58] = b"\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 /// Keys the kernel marks with the top bit: its number, X11's number, and what X11 calls it.
 const EXTRA: [(u8, u8, u32); 18] = [
     (0x9C, 104, 0xFF8D), (0x9D, 105, 0xFFE4), (0xB5, 106, 0xFFAF), (0xB7, 107, 0xFF61), (0xB8, 108, 0xFFEA), (0xC7, 110, 0xFF50), (0xC8, 111, 0xFF52), (0xC9, 112, 0xFF55), (0xCB, 113, 0xFF51),
@@ -102,31 +100,40 @@ const EXTRA: [(u8, u8, u32); 18] = [
 ];
 /// The kernel's number for a key as X11's.
 fn code(scan: u32) -> Option<u8> { match scan { 1..=0x58 => Some(scan as u8 + 8), _ => EXTRA.iter().find(|k| k.0 as u32 == scan).map(|k| k.1) } }
-/// What a key means without and with Shift.
-fn meaning(code: u8) -> [u32; 2] {
-    if let Some(k) = EXTRA.iter().find(|k| k.1 == code) { return [k.2; 2]; }
-    let scan = code.wrapping_sub(8) as usize;
-    let pad = |c: u8| [match c { b'0'..=b'9' => 0xFFB0 + (c - b'0') as u32, c => 0xFF80 + c as u32 }; 2];
+/// What a key means without and with Shift, and both again on the third level: nothing, if it has none there. Then programs take the first two.
+fn meaning(layout: u8, code: u8) -> [u32; 4] {
+    let same = |k: u32| [k, k, 0, 0];
+    // Without XKEYBOARD this is what the libraries of GTK and Qt look for.
+    if code == 108 && keys::has_third(layout) { return same(0xFF7E); }
+    if let Some(k) = EXTRA.iter().find(|k| k.1 == code) { return same(k.2); }
+    let scan = code.wrapping_sub(8);
     match scan {
-        1 => [0xFF1B; 2], 14 => [0xFF08; 2], 15 => [0xFF09, 0xFE20], 28 => [0xFF0D; 2], 29 => [0xFFE3; 2], 42 => [0xFFE1; 2], 54 => [0xFFE2; 2], 55 => pad(b'*'), 56 => [0xFFE9; 2], 58 => [0xFFE5; 2],
-        59..=68 => [0xFFBE + scan as u32 - 59; 2], 69 => [0xFF7F; 2], 70 => [0xFF14; 2], 71..=83 => pad(b"789-456+1230."[scan - 71]), 86 => [b'<' as u32, b'>' as u32], 87 | 88 => [0xFFC8 + scan as u32 - 87; 2],
-        _ => match (PLAIN.get(scan), SHIFT.get(scan)) { (Some(a), Some(b)) => [*a as u32, *b as u32], _ => [0; 2] },
+        1 => same(0xFF1B), 14 => same(0xFF08), 15 => [0xFF09, 0xFE20, 0, 0], 28 => same(0xFF0D), 29 => same(0xFFE3), 42 => same(0xFFE1), 54 => same(0xFFE2), 56 => same(0xFFE9), 58 => same(0xFFE5),
+        55 | 71..=83 => same(match keys::sign(layout, scan, false, false) { c @ '0'..='9' => 0xFFB0 + c as u32 - 48, c => 0xFF80 + c as u32 }),
+        59..=68 => same(0xFFBE + scan as u32 - 59), 69 => same(0xFF7F), 70 => same(0xFF14), 87 | 88 => same(0xFFC8 + scan as u32 - 87),
+        0..=0x7F => [(false, false), (true, false), (false, true), (true, true)].map(|(shift, third)| match keys::sign(layout, scan, shift, third) as u32 { c @ (0..=0xFF | 0x20AC) => c, c => 0x0100_0000 | c }),
+        _ => [0; 4],
     }
 }
-/// The keys for Shift, Lock, Control and Alt, in the order of their bits. The other four have none.
-const SHIFT_KEYS: [[u8; 2]; 8] = [[50, 62], [66, 0], [37, 105], [64, 108], [0; 2], [0; 2], [0; 2], [0; 2]];
+/// The keys for Shift, Lock, Control and Alt, in the order of their bits, and for the third level the last one. The other three have none.
+fn shift_keys(layout: u8) -> [[u8; 2]; 8] {
+    let (alt, third) = if keys::has_third(layout) { (0, 108) } else { (108, 0) };
+    [[50, 62], [66, 0], [37, 105], [64, alt], [0; 2], [0; 2], [0; 2], [third, 0]]
+}
 
 impl<D: Desktop> Server<D> {
     /// What the desktop says happened, as `WIN_EVENT` gives it.
-    pub fn event(&mut self, [win, kind, a, b, c, _]: [u32; 6], now_ms: u32) {
+    pub fn event(&mut self, [win, kind, a, b, c, d]: [u32; 6], now_ms: u32) {
         self.tick(now_ms);
+        // Only a key says which keyboard it is. Programs hear of a new one before they look the key up.
+        if matches!(kind, 1 | 6) && d != self.input.layout as u32 { self.other_keys(d); }
         let Some(top) = self.window(ROOT).and_then(|r| r.kids.iter().copied().find(|k| self.window(*k).and_then(|w| w.top.as_ref()).is_some_and(|t| t.desk == win as u64))) else { return };
         let who = self.owner(top);
         let menu = self.window(top).is_some_and(|w| w.menu);
         // A click also gives the keyboard back to a window that had let go of it.
         if matches!(kind, 1 | 3) && !menu && (self.input.active != top || kind == 3 && self.input.focus == 0) { self.focus_on(top); }
         match kind {
-            1 | 6 => self.key(who, kind == 1, a, b as u8, c),
+            1 | 6 => self.key(who, kind == 1, a, c),
             2 | 3 | 4 | 8 => {
                 let o = self.on_screen(top);
                 self.moved(who, top, (o.0.saturating_add(a as i32), o.1.saturating_add(b as i32)));
@@ -159,18 +166,22 @@ impl<D: Desktop> Server<D> {
     }
 
     // ---- the keyboard ----
-    fn key(&mut self, who: u32, down: bool, scan: u32, ch: u8, mods: u32) {
+    /// A number that is no layout counts as the first one, but is remembered, or every key would be told again.
+    fn other_keys(&mut self, layout: u32) {
+        let layout = layout.min(255) as u8;
+        if std::mem::replace(&mut self.input.layout, layout) == layout { return; }
+        for who in 0..self.clients.len() as u32 { if self.client(who).is_some_and(|c| c.up) { for (what, first, n) in [(1, 8, 248), (0, 0, 0)] { self.tell(who, event(34, 0, W::default().u8(what).u8(first).u8(n))); } } }
+    }
+    fn key(&mut self, who: u32, down: bool, scan: u32, mods: u32) {
         let Some(k) = code(scan) else { return };
-        let new = (mods & 1 | (mods & 2) << 1 | (mods & 4) << 1) as u16;
-        // The desktop doesn't say whether Caps Lock is on, but a letter shows it.
-        if down && ch.is_ascii_alphabetic() { self.input.lock = ch.is_ascii_uppercase() != (new & 1 == 1); }
+        let (new, lock) = ((mods & 1 | (mods & 2) << 1 | (mods & 4) << 1 | (mods & 8) << 4) as u16, mods & 16 != 0);
         // The shift keys count from the event after their own.
-        if !SHIFT_KEYS.iter().flatten().any(|s| *s == k) { self.input.mods = new; }
+        if !shift_keys(self.input.layout).iter().flatten().any(|s| *s == k) { (self.input.mods, self.input.lock) = (new, lock); }
         let state = self.state();
         self.raw(who, if down { 2 } else { 3 }, k, None);
         // Each program knows only of keys that were pressed for it.
         if let Some(b) = self.client(who).and_then(|c| c.down.get_mut(k as usize / 8)) { if down { *b |= 1 << (k % 8); } else { *b &= !(1 << (k % 8)); } }
-        self.input.mods = new;
+        (self.input.mods, self.input.lock) = (new, lock);
         let (kind, bit, pos) = (if down { 2 } else { 3 }, if down { 1 } else { 2 }, self.known_at(who));
         let focus = if self.input.focus != 0 && self.owner(self.input.focus) == who { self.input.focus } else { 0 };
         // Keys go to the window the pointer is in, if that is inside the one with the keyboard.
@@ -577,11 +588,12 @@ impl<D: Desktop> Server<D> {
             101 => {
                 let (first, n) = (r.u8()?, r.u8()?);
                 if first < 8 || first as usize + n as usize > 256 { return Err((VALUE, first as u32)); }
-                // Four for each key, of which the last two are for a second language: none. Qt reads that many without looking.
-                self.answer(who, reply(4, (0..n).flat_map(|i| { let [a, b] = meaning(first + i); [a, b, 0, 0] }).fold(W::default().zeros(24), |v, s| v.w(s))))
+// Four for each key: Qt reads that many without looking.
+                let layout = self.input.layout;
+                self.answer(who, reply(4, (0..n).flat_map(|i| meaning(layout, first + i)).fold(W::default().zeros(24), |v, s| v.w(s))))
             }
             117 => self.answer(who, reply(5, W::default().zeros(24).b(&[1, 2, 3, 4, 5]))),
-            _ => self.answer(who, reply(2, W::default().zeros(24).b(SHIFT_KEYS.as_flattened()))),
+            _ => { let k = shift_keys(self.input.layout); self.answer(who, reply(2, W::default().zeros(24).b(k.as_flattened()))) }
         }
     }
 }

@@ -19,6 +19,9 @@ mod gfx;
 #[allow(dead_code)]
 mod kept;
 mod lazy;
+#[path = "../../keys.rs"]
+#[allow(dead_code)]
+mod keys;
 #[path = "../../list.rs"]
 mod list;
 mod lock;

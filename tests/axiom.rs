@@ -96,7 +96,7 @@ fn programs_and_threads_have_a_limit() {
     has(&inside("limits-unheard", "unheard", &[("/axiom/shell", Path::new(axiom_host::LIMITS))]), &["no more than others may: true, but many: true"]);
     // What `exec` sets aside for the stack is 8 MB and isn't counted.
     if !tools() { return; }
-    has(&inside("limits-small", "/programs/facts with 9 6291456 /bin/busybox echo it fits\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]), &["\nit fits\n"]);
+    has(&inside("limits-small", "/programs/facts with 9 6291456 /bin/busybox echo it fits\n/programs/facts with 2 1048576 /bin/busybox echo it fits here too\n", &[("/programs/facts", Path::new(axiom_host::LIMITS))]), &["\nit fits\n", "\nit fits here too\n"]);
     // Somebody has all of them. A program that the kernel started, like this shell, still gets a few: eight that live, and no ninth.
     let t = inside("limits-all", &format!("/programs/facts fill &\nbusybox sleep 1\nbusybox echo first\n{}busybox echo second\nbusybox sh -c 'busybox echo oops; busybox echo oops'\nbusybox sleep 60 &\nbusybox echo oops\n", "busybox sleep 60 &\n".repeat(6)), &[("/programs/facts", Path::new(axiom_host::LIMITS))]);
     has(&t, &["all are taken\nfirst\nsecond\n", "too many programs are running already."]);

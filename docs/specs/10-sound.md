@@ -179,7 +179,7 @@ the others stay silent for as long as the sound would take.
   an event, `0` nobody, others answer 8. Told are open `0x3BB`, close `0x3BC` and done `0x3BD`: a function gets `(device, message, own, header, 0)`, a window the device in `wParam` and the header in `lParam`,
   an event is only set. `GetMessage` sleeps 10 ms at most while a device tells a window: nothing else wakes it.
 - The header, 48 bytes: address at 0, length `u32` 8, own 16, flags `u32` 24, rounds `u32` 28. Flags: done 1, prepared 2, first of a loop 4, last of a loop 8, waiting 16. `waveOutWrite` takes 1 away and sets 16;
-  done takes 16 away and sets 1. **Done means heard.** One header with 4 and 8 is played as many rounds as it says, until `waveOutBreakLoop`. A loop over several headers is played once.
+  done takes 16 away and sets 1. Done means heard, or a little less: see below. One header with 4 and 8 is played as many rounds as it says, until `waveOutBreakLoop`. A loop over several headers is played once.
 - A device has one thread, made with `kernel::thread`: it runs the program's function, which needs the thread's block and variables. No lock is held meanwhile, because programs call `waveOutWrite` from there.
   A header is touched only while it waits: the program frees it afterwards.
 - A header is done when its last sample was heard; one with another waiting behind it up to 60 ms earlier, when the card can have it. Without that, programs with less than 100 ms in all came too late with every one.

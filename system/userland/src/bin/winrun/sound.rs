@@ -1,5 +1,5 @@
 //! Windows' sounds, from Microsoft's reference for `Beep`, `PlaySound` and the waveform functions, on top of `/dev/dsp`.
-//! That device takes half a second ahead. Here only a little is written ahead, so that "done" can mean that it was heard.
+//! That device takes half a second ahead. Here only a little is written ahead, so that "done" can mean that it was heard, or will be within 60 ms.
 use crate::{api, base::*, gui::{self, res}, kernel};
 use std::{collections::{HashMap, VecDeque}, fs::File, io::{self, Read, Write}, os::fd::AsRawFd, sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, thread::JoinHandle, time::{Duration, Instant}};
 use userland::syscall;

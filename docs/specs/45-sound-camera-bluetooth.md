@@ -29,7 +29,7 @@ and often a headset without a wire.
 
 **One mixer, in a program, not the kernel.** (Until this is built, the kernel mixes: 10. Then `/dev/dsp` feeds `/axiom/sound`, and the translators stay as they are.) `/axiom/sound` owns the card, mixes, and speaks
 PulseAudio's protocol on a local socket. Firefox lists PulseAudio among its needs, and Brave loads
-ALSA's library, whose settings file can send it to the same socket. The kernel's part stays small:
+ALSA's library, whose settings file can send it to the same socket. (Since 10, `/etc/asound.conf` sends it to `/dev/dsp` with ALSA's own plugin; this spec changes that file, and needs no `/dev/snd`.) The kernel's part stays small:
 a ring of samples in, a ring out.
 
 PipeWire's protocol was turned down for now: programs that speak it still speak the older one.

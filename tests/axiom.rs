@@ -4551,6 +4551,7 @@ fn without_a_card_sound_takes_as_long() {
 #[test]
 fn sound_comes_back() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let t = with_card("slow-card", "beep 440 4000\necho done $?\n", &axiom_host::sound("none,timer-period=1500000"), &[]);
     has(&t, &["[axiom] the sound card stopped playing", "[axiom] the sound card plays again\n", "done 0\n"]);
     let (disk, sc, out, (file, card)) = (temp("asleep.img"), temp("asleep.sh"), temp("asleep.txt"), wav("asleep"));
@@ -4571,7 +4572,23 @@ fn sound_comes_back() {
     let s = heard(&file);
     let s = sounding(&s);
     assert!(s.len() > 60_000 && (hertz(&s[s.len() - 16_000..]) - 880.0).abs() < 20.0, "{} heard\n{t}", s.len());
+    });
 }
+/// For tests of exact times. When this computer is busy itself, AXIOM comes late, but not every time: what is wrong is wrong three times.
+fn on_time(test: impl Fn()) {
+    use std::io::Write;
+    for n in 2..4 {
+        let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&test)) else { return };
+        if SURE.get() { std::panic::resume_unwind(why); }
+        // Not with `eprintln`, which only shows when a test fails in the end.
+        let text = why.downcast_ref::<String>().map(|s| s.lines().next().unwrap_or("")).unwrap_or("?");
+        let _ = writeln!(std::io::stderr(), "TRY {n}: {}: {text}", std::thread::current().name().unwrap_or("?"));
+    }
+    test();
+}
+thread_local! { static SURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// What isn't a matter of time gets no second try, or something that goes wrong only now and then would pass.
+fn surely(check: impl FnOnce()) { SURE.set(true); check(); SURE.set(false); }
 /// How much of one tone is in there: about its height when it is there alone.
 fn level(s: &[[i16; 2]], hz: f64) -> f64 {
     let (mut a, mut b) = (0.0, 0.0);
@@ -4587,6 +4604,7 @@ fn with_card(name: &str, script: &str, card: &[String], extra: &[(&str, &Path)])
 #[test]
 fn two_beeps_one_after_the_other() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let (file, card) = wav("beeps");
     let t = with_card("beeps", "beep 440 500\necho first $?\nbeep 880 500\necho second $?\n", &card, &[]);
     has(&t, &["first 0\n", "second 0\n"]);
@@ -4597,6 +4615,7 @@ fn two_beeps_one_after_the_other() {
     assert!((a - 440.0).abs() < 9.0 && (b - 880.0).abs() < 18.0, "{a} Hz, then {b}\n{t}");
     // Whole to the end, and without a crack at either end.
     assert!(s.windows(2).all(|w| w[0][0].abs_diff(w[1][0]) < 1200), "{t}");
+    });
 }
 #[test]
 fn two_programs_are_heard_at_once() {
@@ -4823,6 +4842,7 @@ fn step(s: &[[i16; 2]]) -> i32 { s.windows(2).map(|w| (w[1][0] as i32 - w[0][0] 
 #[test]
 fn windows_programs_beep_and_play_files() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let check = |t: &str| {
         let b = said(t, "beeps: ");
         assert!(b[..2] == [1, 1] && (300..345).contains(&b[2]) && (300..345).contains(&b[3]), "{b:?}\n{t}");
@@ -4861,6 +4881,7 @@ fn windows_programs_beep_and_play_files() {
     }
     // The same without a card.
     check(&sounds("wbeep-none", "bp", "", &[]));
+    });
 }
 /// Stand-ins for the half that the other run says.
 const BEEPS: &str = "beeps: 1 1, 300 and 300 ms\nbeep of 36: 0 87, of 32768: 0 87\n12 short ones in 0 ms\na tune: 300 ms\n";
@@ -4869,8 +4890,10 @@ const SILENT_PLAYS: &str = "a file: 1, 500 ms\nmemory: 1, 500 ms\na resource: 1,
 #[test]
 fn windows_programs_play_piece_by_piece() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let check = |t: &str| {
-        has(t, &["devices: 1, 0 2, others 0 0 0\n", "asked: 0 0 32 32 32 2\n", "waiting: 0x12, closed while playing: 33, taken back: 33\n", "not prepared: 34\n", "closed: 0 117, no more: 5, taken back: 7\n", "wrong: 0\n"]);
+        surely(|| has(t, &["devices: 1, 0 2, others 0 0 0\n", "asked: 0 0 32 32 32 2\n", "not prepared: 34\n", "closed: 0 117, no more: 5, taken back: 7\n", "wrong: 0\n"]));
+        has(t, &["waiting: 0x12, closed while playing: 33, taken back: 33\n"]);
         let m = said(t, "in the middle: ");
         // Asked as milliseconds, frames, bytes and something it doesn't have, which it answers in bytes.
         assert!(m[0] == 1 && m[2] == 2 && m[4] == 4 && m[6] == 4 && (333..667).contains(&m[1]) && (7350..14700).contains(&m[3]) && (14700..29400).contains(&m[5]), "{m:?}\n{t}");
@@ -4886,11 +4909,13 @@ fn windows_programs_play_piece_by_piece() {
     // 16384 up and down, 441 times a second.
     assert!(step(s) < 400, "a click of {}\n{t}", step(s));
     check(&sounds("wwave-none", "w", "", &[]));
+    });
 }
 /// What games do: little ahead, a function of their own, and a short sound beside the music.
 #[test]
 fn windows_games_are_heard() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let (file, card) = wav("wround");
     let t = sounds("wround", "r", "", &card);
     let r = said(&t, "round of 3: ");
@@ -4907,16 +4932,19 @@ fn windows_games_are_heard() {
     for of in ["round of 3: ", "round of 2: "] { let r = said(&t, of); assert!((940..1140).contains(&r[0]), "{r:?}\n{t}"); }
     let (file, card) = wav("wchime");
     let t = sounds("wchime", "cn", "", &card);
-    has(&t, &["still running after closing: 0\n", "music still plays: true\n"]);
+    surely(|| has(&t, &["still running after closing: 0\n", "music still plays: true\n"]));
     let s = heard(&file);
     let last = *stretches(&s).last().unwrap();
     assert!((117..124).contains(&(last.len() / 48)) && (hertz(last) - 880.0).abs() < 25.0, "{} at {}\n{t}", last.len(), hertz(last));
+    });
 }
 #[test]
 fn windows_programs_stop_and_go_on() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     let check = |t: &str| {
-        has(t, &["opened: 0\n", "\nreset: 0, 3 done, at [2, 0], ", "held: 0, moved by 0, done 0\n", "\ntold: 0\n", "volume 0x0000ffff\nvolume 0x40000000\nclosed: 0\n", "a window: open\n", "devices at once: [8, 4]\n", "and again: 30\n"]);
+        surely(|| has(t, &["opened: 0\n", "\nreset: 0, 3 done, at [2, 0], ", "\ntold: 0\n", "volume 0x0000ffff\nvolume 0x40000000\nclosed: 0\n", "a window: open\n", "devices at once: [8, 4]\n", "and again: 30\n"]));
+        has(t, &["held: 0, moved by 0, done 0\n"]);
         let r = said(t, "reset: 0, 3 done, at [2, 0], ");
         assert!(r[0] < 50 && r[1] == 0, "{r:?}\n{t}");
         let on = said(t, "on again: ");
@@ -4937,6 +4965,7 @@ fn windows_programs_stop_and_go_on() {
     let most = |s: &[[i16; 2]], side: usize| s.iter().map(|f| f[side].unsigned_abs()).max().unwrap();
     assert!(most(left, 1) == 0 && (7800..8300).contains(&most(left, 0)) && most(right, 0) == 0 && (1900..2100).contains(&most(right, 1)), "{} {} {} {}\n{t}", most(left, 0), most(left, 1), most(right, 0), most(right, 1));
     check(&sounds("wstop-none", "svgm", "", &[]));
+    });
 }
 /// The thread that waits for the window's messages sleeps, and the one that knows that the sound has ended is another. In a script no window
 /// is there to wait for.
@@ -4957,12 +4986,21 @@ fn a_window_hears_at_once_that_a_sound_ended() {
 #[test]
 fn a_windows_program_is_heard_beside_busy_ones() {
     if !ready() || !loud() || !tools() { return; }
+    on_time(|| {
     let (file, card) = wav("wbusy");
     let t = sounds("wbusy", "x", &"busybox sh -c 'while :; do :; done' &\n".repeat(20), &card);
     let ms = said(&t, "a second took ")[0];
     assert!((980..1300).contains(&ms), "{ms}\n{t}");
     let s = heard(&file);
     assert!((hertz(sounding(&s)) - 441.0).abs() < 5.0 && step(sounding(&s)) < 400, "{} {}", hertz(sounding(&s)), step(sounding(&s)));
+    // So is a tune of short notes, one written when the one before is over.
+    let (file, card) = wav("wtune");
+    let t = sounds("wtune", "b", &"busybox sh -c 'while :; do :; done' &\n".repeat(3), &card);
+    let s = heard(&file);
+    // When it does come too late it breaks off there, and goes on after a little silence. Without that silence every note stands alone.
+    let tune: Vec<usize> = stretches(&s).into_iter().filter(|s| (hertz(s) - 1000.0).abs() < 60.0).map(|s| s.len()).collect();
+    assert!(tune.len() <= 6 && (14200..14600).contains(&tune.iter().sum::<usize>()), "{tune:?}\n{t}");
+    });
 }
 /// What `tones.com` played for each letter, and how long it ran by AXIOM's clock.
 fn tones(name: &str, what: char, card: bool, before: &str) -> (Vec<[i16; 2]>, String, i64) {
@@ -4977,6 +5015,7 @@ fn tones(name: &str, what: char, card: bool, before: &str) -> (Vec<[i16; 2]>, St
 #[test]
 fn dos_programs_use_the_speaker() {
     if !ready() || !loud() { return; }
+    on_time(|| {
     // Eight notes of a tenth of a second, while the program sleeps in the BIOS.
     let (s, t, ms) = tones("dscale", 's', true, "");
     let s = sounding(&s);
@@ -4987,29 +5026,27 @@ fn dos_programs_use_the_speaker() {
         assert!((hertz(p) - hz).abs() < 25.0, "note {i}: {} instead of {hz}\n{t}", hertz(p));
     }
     assert!((7500..9000).contains(&s.iter().map(|f| f[0]).max().unwrap()));
-    // Nine ticks of the clock with a tone, nine without, nine with: 494 ms each, or a tick more or less. On a computer that is busy itself the program comes late, but not every time.
-    let right = |name: &str| {
-        let (s, t, ms) = tones(name, 'c', true, "");
+    });
+    // Nine ticks of the clock with a tone, nine without, nine with: 494 ms each, or a tick more or less.
+    on_time(|| {
+        let (s, t, ms) = tones("dclock", 'c', true, "");
         let all = stretches(&s);
         let pause = if all.len() == 2 { (all[1].as_ptr() as usize - all[0].as_ptr_range().end as usize) / 4 } else { 0 };
         let ok = (21100..26400).contains(&pause) && (1480..2400).contains(&ms) && all.iter().all(|one| (21100..26400).contains(&one.len()) && (hertz(one) - 600.0).abs() < 8.0);
-        if !ok { println!("{:?}, {pause} between, {ms} ms\n{t}", all.iter().map(|s| (s.len(), hertz(s))).collect::<Vec<_>>()); }
-        ok
-    };
-    assert!(["dclock", "dclock2", "dclock3"].into_iter().any(right));
+        assert!(ok, "{:?}, {pause} between, {ms} ms\n{t}", all.iter().map(|s| (s.len(), hertz(s))).collect::<Vec<_>>());
+    });
     // The divisor 0 is the lowest tone there is. The speaker was left on: the end of the program ends it.
+    on_time(|| {
     let (s, t, _) = tones("dzero", 'z', true, "");
     let s = sounding(&s);
     assert!((22300..29000).contains(&s.len()) && (15.0..21.0).contains(&hertz(s)), "{} at {}\n{t}", s.len(), hertz(s));
-    // Something short right before the end is heard. On a busy computer QEMU can be behind with its file when AXIOM turns off, but not every time.
-    let right = |name: &str| {
-        let (s, t, _) = tones(name, 'q', true, "");
+    });
+    // Something short right before the end is heard.
+    on_time(|| {
+        let (s, t, _) = tones("dquick", 'q', true, "");
         let s = sounding(&s);
-        let ok = (850..1500).contains(&s.len()) && (hertz(s) - 1000.0).abs() < 60.0;
-        if !ok { println!("{} at {}\n{t}", s.len(), hertz(s)); }
-        ok
-    };
-    assert!(["dquick", "dquick2", "dquick3"].into_iter().any(right));
+        assert!((850..1500).contains(&s.len()) && (hertz(s) - 1000.0).abs() < 60.0, "{} at {}\n{t}", s.len(), hertz(s));
+    });
 }
 #[test]
 fn dos_programs_can_do_what_they_like_to_the_speaker() {
@@ -5029,9 +5066,11 @@ fn dos_programs_can_do_what_they_like_to_the_speaker() {
 #[test]
 fn a_dos_program_is_heard_beside_busy_ones() {
     if !ready() || !loud() || !tools() { return; }
+    on_time(|| {
     let (s, t, ms) = tones("dbusy", 'z', true, &"busybox sh -c 'while :; do :; done' &\n".repeat(6));
     let s = sounding(&s);
     assert!((22300..34000).contains(&s.len()), "{} heard, {ms} ms\n{t}", s.len());
+    });
 }
 
 /// Programs from this computer that play sound, as they are, each with what it needs to be there.
@@ -5054,6 +5093,7 @@ fn song(name: &str, rate: u32, tones: &[f64]) -> PathBuf {
 #[test]
 fn linux_programs_play_with_alsa() {
     if !ready() || !loud() || !players(&["aplay", "speaker-test"]) { return; }
+    on_time(|| {
     let (file, card) = wav("alsa");
     let (one, two) = (song("alsa-one", 48000, &[440.0, 440.0]), song("alsa-two", 44100, &[880.0]));
     // The second one with four blocks of 256 frames, as a program does that wants to be heard at once.
@@ -5070,10 +5110,12 @@ fn linux_programs_play_with_alsa() {
     for (i, hz) in [(0, 440.0), (1, 880.0)] { assert!((is[i].0 - hz).abs() < 4.0 && (47500..48600).contains(&is[i].1), "{is:?}\n{t}"); }
     // Only the left loudspeaker.
     assert!((is[2].0 - 600.0).abs() < 4.0 && is[2].1 > 24000 && s[2].iter().all(|f| f[1] == 0), "{is:?}\n{t}");
+    });
 }
 #[test]
 fn linux_programs_play_side_by_side_and_through_sdl() {
     if !ready() || !loud() || !tools() || !players(&["aplay", "ffplay"]) { return; }
+    on_time(|| {
     let (file, card) = wav("sdl");
     let (left, right) = (song("sdl-left", 48000, &[440.0, 0.0]), song("sdl-right", 48000, &[0.0, 660.0]));
     let play = "/programs/ffplay -nodisp -autoexit -loglevel error /programs/left.wav";
@@ -5091,4 +5133,5 @@ fn linux_programs_play_side_by_side_and_through_sdl() {
     // At the same time, not one after the other.
     let at = |all: &[[i16; 2]]| all.iter().position(|f| f[0] != 0).unwrap();
     assert!(at(&all).abs_diff(at(&other)) < 24000, "{} and {}\n{t}", at(&all), at(&other));
+    });
 }

@@ -245,6 +245,9 @@ pub fn space(path: &str) -> Option<(u64, u64)> { SAVE.get().as_ref().filter(|s| 
 /// For /proc/mounts: whether files are being kept.
 pub fn working() -> bool { SAVE.get().as_ref().is_some_and(|s| s.stopped.is_none()) }
 
+/// Whether what is changed now is still there after turning off.
+pub fn keeps() -> bool { SAVE.get().as_ref().is_some_and(|s| s.stopped.is_none() && !s.full) }
+
 /// Called all the time from the main loop. A file is saved whole, so one that keeps growing waits
 /// until it has been quiet for 2 seconds, or for 30 at most.
 pub fn tick() {

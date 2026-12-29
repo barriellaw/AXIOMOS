@@ -2236,7 +2236,7 @@ impl Desk {
         // The blue menu button in the corner.
         while self.r.colour(14, 776)[2] < 200 { self.r.wait("the desktop"); }
     }
-    /// Clicks a line of the menu, counted from the bottom: 0 turns off, 12 is Terminal.
+    /// Clicks a line of the menu, counted from the bottom: 0 turns off, 1 restarts, and the others have names.
     fn menu(&mut self, line: u32) {
         self.r.click(58, 776, 1);
         std::thread::sleep(Duration::from_millis(200));
@@ -2244,7 +2244,7 @@ impl Desk {
     }
     /// Opens Terminal and types a line in it.
     fn terminal(&mut self, keys: &str) {
-        self.menu(12);
+        self.menu(TERMINAL);
         std::thread::sleep(Duration::from_millis(1000));
         self.keys(keys);
         self.keys("ret");
@@ -2287,6 +2287,12 @@ impl Desk {
         t
     }
 }
+/// Lines of the menu. The programs that every disk here has are below them.
+const TERMINAL: u32 = 13;
+const FILES: u32 = 11;
+const NOTES: u32 = 10;
+const MONITOR: u32 = 9;
+const SETTINGS: u32 = 8;
 /// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
 fn keep_picture(d: &mut Desk, name: &str) { if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); } }
 /// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
@@ -2372,14 +2378,14 @@ fn notes_keeps_what_was_typed() {
     let t = inside_with("typed1", &format!("busybox printf '\\tone\\r\\n\\303\\251 two' > /home/notes.txt\nchmod 755 /home/notes.txt\n{look}"), &[], Some(&data));
     has(&t, &["09 6f 6e 65 0d 0a c3 a9 20 74 77 6f\n", "mode 755"]);
     let mut d = desk("typed", &data);
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("x backspace ctrl+s a alt+f4");
     let asked = "question: notes.txt has changes that aren't saved.";
     d.said(asked, 1);
     d.keys("esc alt+f4");
     d.said(asked, 2);
     d.keys("ret");
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("b");
     d.menu(0);
     d.said("question: Notes has changes that aren't saved: notes.txt.", 1);
@@ -2416,7 +2422,7 @@ fn a_german_keyboard_types_what_is_printed_on_it() {
     d.keys("alt_r+w ret ctrl+d");
     std::thread::sleep(Duration::from_millis(500));
     // Undo is Control and the key with Z. The one with Y does nothing.
-    d.menu(9);
+    d.menu(NOTES);
     std::thread::sleep(Duration::from_millis(500));
     d.keys("semicolon minus shift+bracket_left alt_r+e alt_r+q shift+2 ctrl+a backspace ctrl+z ctrl+y ctrl+s");
     std::thread::sleep(Duration::from_millis(500));
@@ -2481,7 +2487,7 @@ fn text_is_copied_out_of_the_terminal() {
     // From the end to the beginning, which is the same.
     d.r.drag(cell(5, 3), cell(1, 0), still);
     d.keys("ctrl+shift+c");
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("ctrl+v ctrl+s alt+f4");
     // Nothing selected: the copy stays what it was, and the shell isn't interrupted.
     d.r.click(cell(20, 6).0, cell(20, 6).1, 1);
@@ -2613,7 +2619,7 @@ fn a_shaky_hand_saves_what_is_there() {
     if !ready() || !tools() { return; }
     let data = save_disk("shaky", 1024);
     let mut d = desk_with("shaky", &data, &[("/home/notes.txt", b"aaaa\nbbbb\ncccc\ndddd\n")]);
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("down down shift+end");
     std::thread::sleep(Duration::from_millis(300));
     let (x, y) = shown(&d.r.picture(), "Save", &draw::UI).map(|(x, y)| (x as u32 - 10, y as u32)).unwrap();
@@ -2632,7 +2638,7 @@ fn notes_copies_cuts_and_pastes() {
     if !ready() || !tools() { return; }
     let data = save_disk("cut", 1024);
     let mut d = desk_with("cut", &data, &[("/home/notes.txt", b"one two\r\nthree\r\n")]);
-    d.menu(9);
+    d.menu(NOTES);
     // Takes `one ` out and puts it at the end, twice; then selects all, types over it, and takes that back.
     d.keys("shift+right shift+right shift+right shift+right ctrl+x down down ctrl+v ctrl+v ctrl+a x y ctrl+z");
     // It is all selected again: to its end, then one line up with Shift, and that is copied in front of everything.
@@ -2846,7 +2852,7 @@ fn a_box_for_a_file_takes_nothing_by_surprise() {
     std::thread::sleep(Duration::from_millis(700));
     d.keys("ret");
     // Meanwhile somebody goes on in Notes, and the second one waits behind it.
-    d.menu(9);
+    d.menu(NOTES);
     d.said(" asks for a ", 2);
     std::thread::sleep(Duration::from_millis(700));
     d.keys("m i n e ret ctrl+s alt+f4");
@@ -2923,21 +2929,21 @@ fn notes_asks_before_it_writes_over() {
     let data = save_disk("over", 1024);
     let mut d = desk_with("over", &data, &[("/home/notes.txt", b"one\n"), ("/axiom/a", b"cp /home/notes.txt /home/a\n"), ("/axiom/b", b"cp /home/notes.txt /home/b\n")]);
     let copy = "slash a x i o m slash s h e l l spc slash a x i o m slash";
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("x");
     d.terminal("e c h o spc t w o spc shift+dot spc slash h o m e slash n o t e s dot t x t");
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("ctrl+s");
     let asked = "question: notes.txt was changed by another program since you opened it.";
     d.said(asked, 1);
     d.keys("esc");
     d.terminal(&format!("{copy} a"));
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("ctrl+s");
     d.said(asked, 2);
     d.keys("ret");
     d.terminal(&format!("{copy} b"));
-    d.menu(9);
+    d.menu(NOTES);
     d.keys("z alt+f4");
     d.said("question: notes.txt has changes that aren't saved.", 1);
     d.keys("tab ret");
@@ -2962,7 +2968,7 @@ fn notes_never_shows_a_file_as_empty() {
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash x");
     for n in [41214, 41215] { d.said(&format!("stuck asked for unknown system call {n}"), 1); }
     d.keys("ret");
-    d.menu(9);
+    d.menu(NOTES);
     d.said("There isn't enough free memory to open notes.txt.", 1);
     d.keys("ret x ctrl+s");
     d.menu(0);
@@ -4065,22 +4071,25 @@ fn width(text: &str, f: &draw::Face) -> i32 { let strokes: &[u8] = include_bytes
 /// one colour, or nearly, every dot that is all letter in another. Says where it ends: the first column after it, and its top.
 fn shown(p: &[u8], text: &str, f: &draw::Face) -> Option<(i32, i32)> {
     let strokes: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin"));
-    let (mut x, mut full, mut none) = (0, Vec::new(), Vec::new());
+    let (mut x, mut full, mut none, mut over) = (0, Vec::new(), Vec::new(), Vec::new());
     for c in text.chars() {
         let g = draw::paint(strokes, draw::place(strokes, c), f);
         for (i, d) in g.dots.iter().enumerate() {
             let (dx, dy) = (i as i32 % g.w, i as i32 / g.w);
             // A letter's picture may reach into the next one's.
-            if dx < g.advance { match d { 0 => none.push((x + dx, dy)), 255 => full.push((x + dx, dy)), _ => {} } }
+            if dx < g.advance { match d { 0 => none.push((x + dx, dy)), 255 => full.push((x + dx, dy)), _ => {} } } else if *d > 0 { over.push((x + dx, dy)); }
         }
         x += g.advance;
     }
+    none.retain(|d| !over.contains(d));
+    full.retain(|d| !over.contains(d));
     assert!(full.len() > 4, "nothing to look for in {text}");
     let at = |x: i32, y: i32| { let i = ((y * 1280 + x) * 3) as usize; &p[i..i + 3] };
     (0..800 - f.h).flat_map(|y| (0..1280 - x).map(move |x| (x, y))).find(|&(x, y)| {
         let (ink, ground) = (at(x + full[0].0, y + full[0].1), at(x + none[0].0, y + none[0].1));
         let near = |a: &[u8]| a.iter().zip(ground).all(|(a, b)| a.abs_diff(*b) < 12);
-        !near(ink) && full.iter().all(|d| at(x + d.0, y + d.1) == ink) && none.iter().all(|d| near(at(x + d.0, y + d.1)))
+        // Where two strokes of a letter only just cover a dot together, it may be a shade short.
+        !near(ink) && full.iter().all(|d| at(x + d.0, y + d.1).iter().zip(ink).all(|(a, b)| a.abs_diff(*b) < 4)) && none.iter().all(|d| near(at(x + d.0, y + d.1)))
     }).map(|(left, y)| (left + x, y))
 }
 /// Waits until all of these are on the screen.
@@ -4175,6 +4184,155 @@ fn windows_and_dos_programs_follow_the_clock() {
     has(&t, &["windows first 00:5", "windows then 02:00 02:00 02:00 02:00\n", "dos 00:5"]);
     assert!(t.contains("dos 02:00 01\n") || t.contains("dos 02:00 02\n"), "{t}");
 }
+/// Clicks at a word in the Settings window, once it is there.
+fn at_word(d: &mut Desk, word: &str) {
+    let bold = matches!(word, "Time zone" | "Clock" | "Keyboard");
+    let f = if bold { &draw::BOLD } else { &draw::UI };
+    shows(d, "Settings", &[word], f);
+    let (right, y) = shown(&d.r.picture(), word, f).unwrap();
+    d.r.click(right as u32 - 6, y as u32 + 10, 1);
+    // Whoever clicks again at once clicks twice.
+    std::thread::sleep(Duration::from_millis(600));
+}
+/// Waits for one of these: a minute may pass meanwhile.
+fn shows_time(d: &mut Desk, f: &draw::Face, times: &[&str]) { let end = Instant::now() + Duration::from_secs(15); loop { let p = d.r.picture(); if times.iter().any(|t| shown(&p, t, f).is_some()) { return; } if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("no {times:?}\n{}", d.log()); } std::thread::sleep(Duration::from_millis(100)); } }
+const DEAD: &str = "Letters that take two keys, like ê, can't be typed yet.";
+const LAST: &str = "These choices last until AXIOM is turned off.";
+/// All that a person does there: with the mouse, with keys alone, and what is still so after a restart.
+#[test]
+fn settings_are_chosen_in_a_window() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("settings", 1024);
+    let p = place("", "2026-07-01T12:00:05");
+    let start = |n: usize, more: &[(&str, &[u8])]| { let mut d = desk_starting(&format!("settings-{n}"), Some(&data), more, &p.each_ref().map(|s| s.as_str())[2..]); d.appears(1); d };
+    let mut d = start(0, &[("/etc/axiom/settings", b"# mine\r\nkey Win+E  files\nclock 24\r\ngame.a.limit 60")]);
+    d.menu(SETTINGS);
+    shows(&mut d, "Settings", &["Settings", "Time zone", "Clock", "Keyboard"], &draw::BOLD);
+    shows(&mut d, "Settings", &["UTC", "24 hours, like 15:05", "US"], &draw::UI);
+    shows_time(&mut d, &draw::BIG, &["12:00 UTC", "12:01 UTC", "12:02 UTC"]);
+    let p = d.r.picture();
+    assert!(shown(&p, LAST, &draw::UI).is_none() && shown(&p, DEAD, &draw::UI).is_none());
+    keep_picture(&mut d, "settings");
+    // Going in and back changes nothing, neither here nor on the disk.
+    at_word(&mut d, "Time zone");
+    shows(&mut d, "The regions", &["UTC", "Africa", "Europe", "Pacific", "Back"], &draw::UI);
+    at_word(&mut d, "Back");
+    shows(&mut d, "Settings", &["24 hours, like 15:05"], &draw::UI);
+    at_word(&mut d, "Time zone");
+    at_word(&mut d, "Europe");
+    shows(&mut d, "The places", &["Amsterdam", "Netherlands"], &draw::UI);
+    // The next one with that letter, and it comes into sight.
+    d.keys("o");
+    shows(&mut d, "The places", &["Oslo", "Norway"], &draw::UI);
+    keep_picture(&mut d, "settings-places");
+    at_word(&mut d, "Oslo");
+    shows(&mut d, "Settings", &["Europe/Oslo"], &draw::UI);
+    shows_time(&mut d, &draw::BIG, &["14:00", "14:01", "14:02", "14:03"]);
+    shows_time(&mut d, &draw::UI, &["14:00", "14:01", "14:02", "14:03"]);
+    // Someone who clicks twice opens the list, and doesn't choose what lies under the pointer then.
+    let (right, y) = shown(&d.r.picture(), "24 hours, like 15:05", &draw::UI).unwrap();
+    d.r.click(right as u32 - 6, y as u32 + 10, 2);
+    shows(&mut d, "The clock's list", &["24 hours, like 15:05", "12 hours, like 3:05 PM", "Back"], &draw::UI);
+    std::thread::sleep(Duration::from_millis(600));
+    at_word(&mut d, "12 hours, like 3:05 PM");
+    shows_time(&mut d, &draw::BIG, &["2:00 PM", "2:01 PM", "2:02 PM", "2:03 PM", "2:04 PM"]);
+    // Keys alone: the third line, a letter, Escape and once more.
+    d.keys("down ret d d esc ret d backspace");
+    shows(&mut d, "Settings", &["Europe/Oslo", "US"], &draw::UI);
+    d.keys("ret n ret");
+    shows(&mut d, "Settings", &["Norwegian", DEAD, "NO"], &draw::UI);
+    keep_picture(&mut d, "settings-chosen");
+    // Opening it again finds the one that is there, also from its picture on the desktop.
+    d.menu(SETTINGS);
+    d.r.click(48, 24 + 5 * 92 + 24, 2);
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(shown(&d.r.picture(), "Norwegian", &draw::UI).is_none(), "there were two of them");
+    d.terminal("e c h o spc semicolon apostrophe bracket_left spc shift+less spc shift+7 h o m e shift+7 o");
+    d.menu(0);
+    d.off("turning off after choosing");
+    let look = "busybox od -An -c /etc/axiom/settings\nbusybox cat -v /etc/axiom/settings\ncat /home/o\nbusybox date -d @1783209600 '+july %H:%M %Z'\n";
+    has(&inside_with("settings-look", look, &[], Some(&data)), &["# mine^M\nkey Win+E  files\nclock 12^M\ngame.a.limit 60\nzone Europe/Oslo\nkeys no\n", "\nøæå\n", "july 02:00 CEST"]);
+    let was = fs::read(&data).unwrap();
+    let named = |b: &[u8]| b.windows(8).filter(|w| *w == b"settings").count();
+    let mut d = start(1, &[]);
+    d.menu(SETTINGS);
+    shows(&mut d, "Settings after a restart", &["Europe/Oslo", "12 hours, like 3:05 PM", "Norwegian", "NO"], &draw::UI);
+    // What is chosen already is marked, also far down in a list.
+    d.keys("ret ret ret");
+    shows(&mut d, "Settings", &["Europe/Oslo", "Norwegian"], &draw::UI);
+    d.menu(0);
+    d.off("turning off after looking");
+    assert_eq!(named(&fs::read(&data).unwrap()), named(&was), "looking at them saved them");
+    let _ = fs::remove_file(data);
+}
+/// What stands in the file's place may be anything. None of it is lost.
+#[test]
+fn a_choice_destroys_no_file() {
+    if !ready() || !tools() { return; }
+    let go = "f=/etc/axiom/settings\nmkdir $f; echo kept > $f/in\necho ready\nread x\ncat $f/in > /home/one\nrm -r $f; busybox head -c 100000 /dev/zero > $f\necho ready\nread x\nbusybox stat -c %s $f > /home/two\nrm $f; echo 'clock 24' > /home/mine; busybox ln -s /home/mine $f\necho ready\nread x\nbusybox readlink $f > /home/three; cat /home/mine >> /home/three; mv /home/mine /home/away\necho ready\nread x\nbusybox readlink $f > /home/lost; busybox ls /home/mine >> /home/lost 2>&1; mv /home/away /home/mine\nrm /etc/localtime; mkdir /etc/localtime; echo kept > /etc/localtime/in\necho ready\nread x\ncat /etc/localtime/in $f > /home/four\necho finished\n";
+    let data = save_disk("destroys", 1024);
+    let mut d = desk_with("destroys", &data, &[("/t/go", go.as_bytes())]);
+    d.terminal("b u s y b o x spc s h spc slash t slash g o");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.menu(SETTINGS);
+    // Each time: the clock's other hours, then on in the terminal behind.
+    let next = |d: &mut Desk| { d.r.click(370, 776, 1); d.keys("ret"); std::thread::sleep(Duration::from_millis(1500)); d.r.click(540, 776, 1); std::thread::sleep(Duration::from_millis(300)); };
+    d.keys("down ret down ret");
+    shows(&mut d, "Settings, about a folder", &["/etc/axiom/settings is no ordinary file, so", "24 hours, like 15:05"], &draw::UI);
+    keep_picture(&mut d, "settings-no-file");
+    next(&mut d);
+    d.keys("ret down ret");
+    shows(&mut d, "Settings, about a large file", &["The settings file is too large, so nothing was", "24 hours, like 15:05"], &draw::UI);
+    next(&mut d);
+    d.keys("ret down ret");
+    shows(&mut d, "Settings, through a link", &["12 hours, like 3:05 PM"], &draw::UI);
+    next(&mut d);
+    d.keys("ret up ret");
+    shows(&mut d, "Settings, about a link to nowhere", &["/etc/axiom/settings is no ordinary file, so"], &draw::UI);
+    next(&mut d);
+    // From the clock up to the zone, and there from UTC to Africa and its first place.
+    d.keys("up ret down ret ret");
+    shows(&mut d, "Settings, about programs", &["Africa/Abidjan", "Programs keep their old time: /etc/localtime"], &draw::UI);
+    d.r.click(370, 776, 1);
+    d.keys("ret");
+    shows(&mut d, "The script", &["finished"], &draw::MONO);
+    d.menu(0);
+    d.off("turning off after all four");
+    has(&inside_with("destroys-look", "cd /home\nbusybox tail -n 9 one two three lost four\n", &[], Some(&data)), &["==> one <==\nkept\n", "==> two <==\n100000\n", "==> three <==\n/home/mine\nclock 12\n", "==> lost <==\n/home/mine\nls: /home/mine: No such file or directory\n", "==> four <==\nkept\nclock 12\nzone Africa/Abidjan\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Without a disk to keep it on, and on the smallest screen there is: every line of the menu, the window and its messages are in sight.
+#[test]
+fn settings_fit_on_a_small_screen() {
+    if !ready() { return; }
+    let mut d = desk_starting("tiny", None, &[], &[&["-global", "VGA.xres=640", "-global", "VGA.yres=480"], &PATIENT[..]].concat());
+    d.hold_shift();
+    d.said(" free, screen 640x480", 1);
+    d.said("kernel ready", 1);
+    // Clicks are given as if the screen had its usual size.
+    let click = |d: &mut Desk, x: u32, y: u32, times: u32| { d.r.click(x * 2, y * 800 / 480, times); std::thread::sleep(Duration::from_millis(600)); };
+    shows(&mut d, "The desktop", &["Safe start"], &draw::UI);
+    // Two messages lie over the window with the programs: that nothing is kept, and what a safe start is.
+    for (title, key) in [("Safe start", "ret"), ("Files won't be kept", "ret"), ("Programs", "alt+f4")] {
+        shows(&mut d, "The front window", &[title], &draw::BOLD);
+        d.keys(key);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    click(&mut d, 58, 456, 1);
+    shows(&mut d, "The menu", &["Terminal", "Programs", "Settings", "About AXIOM", "Restart", "Turn off"], &draw::UI);
+    keep_picture(&mut d, "settings-tiny-menu");
+    d.keys("esc");
+    // The sixth picture on the desktop lies in a second column.
+    std::thread::sleep(Duration::from_millis(300));
+    keep_picture(&mut d, "settings-tiny-desktop");
+    click(&mut d, 24 + 96 + 24, 24 + 92 + 24, 2);
+    shows(&mut d, "Settings", &["24 hours, like 15:05", LAST], &draw::UI);
+    d.keys("down down ret f ret");
+    shows(&mut d, "Settings", &["French", DEAD, LAST, "FR"], &draw::UI);
+    keep_picture(&mut d, "settings-tiny");
+}
 /// A zone that somebody chose is there after a restart, and a start that chose nothing writes nothing.
 #[test]
 fn a_chosen_zone_stays() {
@@ -4224,10 +4382,10 @@ fn letters_of_other_alphabets_are_shown() {
     d.keys("e c h o spc slash h o m e slash d slash tab");
     shows(&mut d, "Tab", &["/home/d/Письм"], &draw::MONO);
     d.keys("alt+f4");
-    d.menu(9);
+    d.menu(NOTES);
     shows(&mut d, "Notes", &words, &draw::MONO);
     d.keys("alt+f4");
-    d.menu(10);
+    d.menu(FILES);
     shows(&mut d, "Files", &["Źdźbło Ωμέγα Мир"], &draw::UI);
     d.menu(0);
     d.off("turning off");
@@ -4693,7 +4851,7 @@ fn a_reset_is_noticed() {
     let data = save_disk("reset", 4096);
     let mut d = desk_starting("reset", Some(&data), &[], &[]);
     d.appears(1);
-    d.menu(9);
+    d.menu(NOTES);
     std::thread::sleep(Duration::from_millis(500));
     d.keys("d e a r spc a n n a alt+f4");
     d.said("[axiom] question: ", 1);
@@ -4746,7 +4904,7 @@ fn shift_gives_a_safe_start() {
     keep_picture(&mut d, "safe-start");
     assert!(!d.log().contains("[axiom] network: ") && !d.log().contains("no network card"), "it looked for the network\n{}", d.log());
     assert!(d.log().contains("[axiom] random numbers: device 0, "), "it asked the device for random numbers\n{}", d.log());
-    d.menu(8);
+    d.menu(MONITOR);
     shows(&mut d, "Monitor", &["No network: this is a safe start"], &draw::UI);
     // Saved files are there, and what is made now is saved.
     d.keys("ctrl+alt+t");
@@ -5430,7 +5588,7 @@ fn a_program_that_finds_no_room_never_starts() {
     d.r.end += Duration::from_secs(60);
     d.terminal(RUN_S);
     d.said("[axiom] serves asked for unknown system call 997", 1);
-    d.menu(12);
+    d.menu(TERMINAL);
     shows(&mut d, "The desktop", &["There isn't enough free memory."], &draw::UI);
     d.said("[axiom] serves asked for unknown system call 996", 1);
     std::thread::sleep(Duration::from_secs(8));

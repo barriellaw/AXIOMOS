@@ -27,6 +27,39 @@ pub fn layout() -> u8 { LAYOUT.load(Relaxed) }
 pub fn offset() -> i64 { OFFSET.load(Relaxed) as i64 }
 pub fn clock() -> String { let n = NOW.get(); text::clock((fs::unix_ns() / 1_000_000_000) as i64 + offset(), n.twelve, n.rules.is_empty() || text::is_utc(&n.zone)) }
 
+/// The zone in use, by its name, which a file of a person's own hasn't, and whether the clock goes to 12 twice a day.
+pub fn now() -> (&'static str, bool) { let n = NOW.get(); (&n.zone, n.twelve) }
+/// The places a person can choose, with their countries. Nothing if the lists aren't there or can't be read.
+pub fn places() -> Vec<(String, String)> {
+    let list = |name: &str| fs::lookup(&format!("{ZONES}{name}")).and_then(|n| small(&n)).ok().flatten();
+    if mem::tight(1 << 20) { return Vec::new(); }
+    list("zone.tab").map_or(Vec::new(), |t| text::places(&t, &list("iso3166.tab").unwrap_or_default()))
+}
+/// What the Settings window does: changes one line of the file, and then the same as `SETTINGS 0`. Otherwise it says why nothing has changed, or what
+/// hasn't. Nobody may have borrowed the desktop: `apply` asks for it.
+pub fn choose(key: &str, value: &str) -> Result<(), &'static str> {
+    const LARGE: &str = "The settings file is too large, so nothing was changed.";
+    const ODD: &str = "/etc/axiom/settings is no ordinary file, so nothing was changed.";
+    let why = crate::desktop::trouble;
+    if key == "zone" && zone_file(value).map_err(why)?.is_none() { return Err("This place's time isn't on the disk, so nothing was changed."); }
+    // A link that leads nowhere is somebody's too, and a new file would take its place.
+    let file = match fs::lookup(FILE) { Ok(n) => Some(n), Err(2) if fs::resolve(FILE, false).is_ok() => return Err(ODD), Err(2) => None, Err(e) => return Err(why(e)) };
+    let old = match &file {
+        Some(n) if !n.is_file() => return Err(ODD),
+        Some(n) => small(n).map_err(why)?.ok_or(LARGE)?,
+        None => Vec::new(),
+    };
+    if mem::tight(3 * old.len() + 4096) { return Err(why(12)); }
+    let new = text::change(&old, key, value);
+    if new.len() as u64 > MOST { return Err(LARGE); }
+    if file.is_none() || new != old {
+        match file { Some(n) => n.replace(new), None => { fs::mkdirs("/etc/axiom"); fs::create(FILE, Node::new(Kind::File(Data::Own(new)), 0o644)).map(|_| ()) } }.map_err(why)?;
+    }
+    apply().map_err(why)?;
+    if key == "zone" && linked().as_deref() != Some(value) { return Err("Programs keep their old time: /etc/localtime is no file."); }
+    Ok(())
+}
+
 /// Before the save disk is read: what every start has. `given` is the zone that the virtual computer was told.
 pub fn given(given: Option<Vec<u8>>) {
     let given = given.and_then(|g| String::from_utf8(g).ok()).filter(|z| matches!(zone_file(z), Ok(Some(_))));

@@ -220,7 +220,7 @@ pub fn add_zones(files: &mut Files) -> io::Result<()> {
             } else if p.is_dir() { walk(files, links, name)?; }
             else {
                 let Ok(b) = fs::read(&p) else { continue };
-                if b.starts_with(b"TZif") || at == ZONES && matches!(last, "zone1970.tab" | "iso3166.tab") { files.entry(name.into()).or_insert(b); }
+                if b.starts_with(b"TZif") || at == ZONES && matches!(last, "zone.tab" | "zone1970.tab" | "iso3166.tab") { files.entry(name.into()).or_insert(b); }
             }
         }
         Ok(())
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(f["/usr/share/zoneinfo/Etc/UTC"], b"mine");
         assert!(links.starts_with("/bin/sh /axiom/shell\n"));
         let zones = |n: &str| f.contains_key(n) || links.lines().any(|l| l.split_once(' ').unwrap().0 == n);
-        for n in ["UTC", "Asia/Kolkata", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "zone1970.tab", "iso3166.tab"] { assert!(zones(&format!("{ZONES}/{n}")), "{n}"); }
+        for n in ["UTC", "Asia/Kolkata", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "zone.tab", "zone1970.tab", "iso3166.tab"] { assert!(zones(&format!("{ZONES}/{n}")), "{n}"); }
         for n in ["localtime", "posixrules", "posix/UTC", "right/UTC", "tzdata.zi", "leapseconds"] { assert!(!zones(&format!("{ZONES}/{n}")), "{n}"); }
         assert!(f.keys().all(|k| k.starts_with(&format!("{ZONES}/"))) && !links.contains("localtime"));
         // No link leads to nowhere, and none to another one.

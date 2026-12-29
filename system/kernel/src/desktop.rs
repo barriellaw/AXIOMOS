@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
+use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, keys, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, settings, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -23,6 +23,8 @@ enum Body {
     /// text can't be changed. `top` and `left` are the first line and column in sight.
     Notes { path: String, text: Text, seen: Option<(u64, u64)>, mode: u32, only: Option<&'static str>, top: usize, left: usize },
     Monitor { sel: i32, last: u64 },
+    /// `sel` and `top` are lines of what `offers` gives for this page. `places` is empty unless they are in sight. `why`: what the last choice met.
+    Settings { page: Page, places: Vec<(String, String)>, sel: usize, top: usize, why: &'static str },
     About,
     Message { lines: Vec<String> },
     /// `asked`: when it was told that the person wants it closed. 0: it wasn't, or it has read that.
@@ -31,6 +33,47 @@ enum Body {
     /// Escape the last one.
     Ask { lines: Vec<String>, buttons: Vec<String>, mark: usize, from: Option<u64>, then: Then },
 }
+/// What the Settings window shows: its three rows, or the list behind one of them. `Places` has the region.
+#[derive(Clone, PartialEq)]
+enum Page { Rows, Regions, Places(String), Clock, Keys }
+/// A line there: what it says, what stands at its right, and what it does.
+struct Offer { label: String, more: String, to: To }
+enum To { Page(Page), Choose(&'static str, String) }
+fn offers(page: &Page, places: &[(String, String)]) -> Vec<Offer> {
+    const HOURS: [(&str, &str); 2] = [("24 hours, like 15:05", "24"), ("12 hours, like 3:05 PM", "12")];
+    let one = |label: &str, more: &str, to: To| Offer { label: label.replace('_', " "), more: more.into(), to };
+    match page {
+        // What is in use, not what the file says: a mistake in it changes nothing.
+        Page::Rows => { let (zone, twelve) = settings::now(); vec![
+            one("Time zone", &if zone.is_empty() { "your own file".into() } else { zone.replace('_', " ") }, To::Page(Page::Regions)),
+            one("Clock", HOURS[twelve as usize].0, To::Page(Page::Clock)),
+            one("Keyboard", keys::TITLES[settings::layout() as usize], To::Page(Page::Keys)),
+        ] }
+        Page::Regions => {
+            let mut v = vec![one("UTC", "", To::Choose("zone", "UTC".into()))];
+            let mut last = "";
+            for r in places.iter().filter_map(|p| Some(p.0.split_once('/')?.0)) { if r != last { v.push(one(r, "", To::Page(Page::Places(r.into())))); last = r; } }
+            v
+        }
+        Page::Places(r) => places.iter().filter_map(|(z, c)| Some(one(z.strip_prefix(r.as_str())?.strip_prefix('/')?, c, To::Choose("zone", z.clone())))).collect(),
+        Page::Clock => HOURS.iter().map(|(l, v)| one(l, "", To::Choose("clock", (*v).into()))).collect(),
+        Page::Keys => keys::TITLES.iter().zip(keys::NAMES).map(|(l, v)| one(l, "", To::Choose("keys", v.into()))).collect(),
+    }
+}
+/// The line that is in use, or that leads there. The first, if none is.
+fn in_use(offers: &[Offer]) -> usize {
+    let (zone, twelve) = settings::now();
+    offers.iter().position(|o| match &o.to {
+        To::Page(Page::Places(r)) => zone.split_once('/').is_some_and(|z| z.0 == r),
+        To::Page(_) => false,
+        To::Choose("zone", z) => z == zone,
+        To::Choose("clock", c) => settings::text::twelve(c) == Some(twelve),
+        To::Choose(_, k) => keys::number(k) == Some(settings::layout()),
+    }).unwrap_or(0)
+}
+/// In that window: where a list begins, the height of its lines and how many there are; and the same of the three rows.
+const LIST: (i32, i32, usize) = (44, 29, 11);
+const ROWS: (i32, i32, usize) = (14, 48, 3);
 /// What is on its way into a terminal, a piece at a time: the paste up to `end`, and what was typed after it. `marked`: the program wanted
 /// to be told where it begins and ends.
 struct Paste { text: Vec<u8>, at: usize, end: usize, marked: bool }
@@ -49,7 +92,7 @@ enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64
 enum After { Nothing, Close, Stop(bool) }
 struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64 }
 #[derive(Clone, PartialEq)]
-enum Do { Terminal, Files(String), Notes(String), Monitor, About, Run(String), Restart, Off }
+enum Do { Terminal, Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
@@ -256,7 +299,7 @@ fn tile(g: &mut Canvas, x: i32, y: i32, s: i32, col: u32, label: &str) {
     g.centered(if s > 24 { &BOLD } else { &UI }, x, y + (s - 20) / 2, s, label, 0x0D1424);
 }
 fn icon(g: &mut Canvas, x: i32, y: i32, d: &Do) {
-    let col = match d { Do::Terminal => 0x2B3654, Do::Files(p) if p == "/programs" => TEAL, Do::Files(_) => 0xF2B84B, Do::Notes(_) => 0xC58CF5, Do::Monitor => 0x6FD69A, _ => ACCENT };
+    let col = match d { Do::Terminal => 0x2B3654, Do::Files(p) if p == "/programs" => TEAL, Do::Files(_) => 0xF2B84B, Do::Notes(_) => 0xC58CF5, Do::Monitor => 0x6FD69A, Do::Settings => 0x8FA6D6, _ => ACCENT };
     g.round(x, y, 48, 48, 12, col, 255);
     g.round(x, y, 48, 24, 12, 0xFFFFFF, 20);
     let k = 0x0D1424;
@@ -266,6 +309,7 @@ fn icon(g: &mut Canvas, x: i32, y: i32, d: &Do) {
         Do::Files(_) => { g.round(x + 11, y + 14, 12, 8, 2, k, 255); g.round(x + 11, y + 17, 26, 18, 3, k, 255); }
         Do::Notes(_) => for i in 0..4 { g.fill(x + 13, y + 14 + i * 6, if i == 3 { 13 } else { 22 }, 2, k); },
         Do::Monitor => { let p = [(11, 28), (18, 28), (22, 16), (27, 34), (31, 24), (37, 24)]; for w in p.windows(2) { for t in 0..2 { g.line(x + w[0].0, y + w[0].1 + t, x + w[1].0, y + w[1].1 + t, k); } } }
+        Do::Settings => for (i, at) in [26, 14, 21].into_iter().enumerate() { let y = y + 14 + i as i32 * 10; g.fill(x + 11, y, 26, 2, k); g.round(x + at, y - 3, 8, 8, 4, k, 255); },
         _ => g.centered(&BOLD, x, y + 14, 48, "A", k),
     }
 }
@@ -330,9 +374,11 @@ fn brief(n: &str) -> String {
 }
 fn short(path: &str) -> String { brief(fs::split(path).1) }
 /// Why a text can't be opened or saved.
-fn trouble(e: i32) -> &'static str { if matches!(e, 5 | 12 | 20 | 21 | 28 | 36) { crate::sys::explain(e) } else { "The file can't be used." } }
-const ICONS: [(&str, i32); 5] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4)];
-fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), _ => Do::Monitor } }
+pub fn trouble(e: i32) -> &'static str { if matches!(e, 5 | 12 | 20 | 21 | 28 | 36) { crate::sys::explain(e) } else { "The file can't be used." } }
+const ICONS: [(&str, i32); 6] = [("Programs", 0), ("Terminal", 1), ("Files", 2), ("Notes", 3), ("Monitor", 4), ("Settings", 5)];
+/// Where one is, on a screen this high. Those that would lie under the bar are in a second column.
+fn icon_at(h: i32, i: i32) -> (i32, i32) { let n = ((h - BAR - 24) / 92).max(1); (24 + i / n * 96, 24 + i % n * 92) }
+fn icon_do(i: i32) -> Do { match i { 0 => Do::Files("/programs".into()), 1 => Do::Terminal, 2 => Do::Files("/home".into()), 3 => Do::Notes(String::new()), 4 => Do::Monitor, _ => Do::Settings } }
 
 impl Win {
     fn redraw(&mut self, focus: bool) {
@@ -452,6 +498,38 @@ impl Win {
                     g.text(&UI, w - 100, y, &size(p.rss()), MUTED);
                 }
                 button(g, w - 144, h - 44, 124, "End program", false);
+            }
+            Body::Settings { page, places, sel, top, why } => {
+                g.fill(0, 0, w, h, PANEL);
+                let all = offers(page, places);
+                *sel = (*sel).min(all.len().saturating_sub(1));
+                if *page == Page::Rows {
+                    for (i, o) in all.iter().enumerate() {
+                        let y = ROWS.0 + i as i32 * ROWS.1;
+                        g.round(14, y, w - 28, ROWS.1 - 8, 8, RAISED, 255);
+                        if i == *sel { g.round(14, y, w - 28, ROWS.1 - 8, 8, ACCENT, 70); }
+                        g.text(&BOLD, 28, y + 10, &o.label, TEXT);
+                        g.text_clip(&UI, 160, y + 10, w - 200, &o.more, TEXT);
+                        for t in 0..2 { g.line(w - 34, y + 17 + t, w - 29, y + 22 + t, MUTED); g.line(w - 29, y + 22 + t, w - 24, y + 17 + t, MUTED); }
+                    }
+                    g.text(&UI, 28, 162, "The time now", MUTED);
+                    g.text(&BIG, 28, 180, &settings::clock(), TEXT);
+                    let mut y = 244;
+                    for (s, c) in [(*why, RED), (if keys::has_dead(settings::layout()) { "Letters that take two keys, like ê, can't be typed yet." } else { "" }, MUTED), (if crate::save::keeps() { "" } else { "These choices last until AXIOM is turned off." }, MUTED)] {
+                        if !s.is_empty() { for l in wrap(&UI, s, w - 56) { g.text(&UI, 28, y, &l, c); y += 22; } y += 4; }
+                    }
+                } else {
+                    *top = (*top).clamp((*sel + 1).saturating_sub(LIST.2), *sel);
+                    g.fill(0, 39, w, 1, EDGE);
+                    g.text_clip(&BOLD, 20, 9, w - 124, match page { Page::Places(r) => r, Page::Clock => "Clock", Page::Keys => "Keyboard", _ => "Time zone" }, TEXT);
+                    button(g, w - 94, 4, 84, "Back", false);
+                    for (i, o) in all.iter().enumerate().skip(*top).take(LIST.2) {
+                        let y = LIST.0 + (i - *top) as i32 * LIST.1;
+                        if i == *sel { g.round(6, y, w - 12, LIST.1 - 2, 8, ACCENT, 70); }
+                        g.text_clip(&UI, 20, y + 4, w / 2 - 20, &o.label, TEXT);
+                        g.text_clip(&UI, w / 2 + 10, y + 4, w / 2 - 26, &o.more, MUTED);
+                    }
+                }
             }
             Body::About => {
                 g.fill(0, 0, w, h, PANEL);
@@ -645,14 +723,23 @@ impl Desk {
             Do::Files(p) => { let items = list(&p, false); self.open(if p == "/programs" { "Programs" } else { "Files" }, 620, 470, Body::Files { path: p, items, sel: 0, top: 0, pick: None }); }
             Do::Notes(p) => self.notes(if p.is_empty() { "/home/notes.txt" } else { &p }),
             Do::Monitor => { self.open("Monitor", 480, 420, Body::Monitor { sel: 0, last: 0 }); }
+            Do::Settings => {
+                if let Some(id) = self.wins.iter().find(|w| matches!(w.body, Body::Settings { .. })).map(|w| w.id) { return self.raise(id); }
+                if mem::tight(480 * 370 * 4) { return message("Settings", trouble(12)); }
+                self.open("Settings", 480, 370, Body::Settings { page: Page::Rows, places: Vec::new(), sel: 0, top: 0, why: "" });
+            }
+            // `tick` does this one: the desktop may not be borrowed then.
+            Do::Choose(..) => {}
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
             Do::Run(p) => self.run(&p),
             Do::Restart | Do::Off => self.ask_stop(matches!(d, Do::Restart)),
         }
     }
     fn menu_items(&self) -> Vec<(String, Do)> {
-        let mut v: Vec<(String, Do)> = vec![("Terminal".into(), Do::Terminal), ("Programs".into(), Do::Files("/programs".into())), ("Files".into(), Do::Files("/home".into())), ("Notes".into(), Do::Notes(String::new())), ("Monitor".into(), Do::Monitor), ("About AXIOM".into(), Do::About)];
-        for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < 16 { v.push((i.name.clone(), Do::Run(format!("/programs/{}", i.name)))); } }
+        let mut v: Vec<(String, Do)> = vec![("Terminal".into(), Do::Terminal), ("Programs".into(), Do::Files("/programs".into())), ("Files".into(), Do::Files("/home".into())), ("Notes".into(), Do::Notes(String::new())), ("Monitor".into(), Do::Monitor), ("Settings".into(), Do::Settings), ("About AXIOM".into(), Do::About)];
+        // As many programs as the screen has room for: AXIOM's own lines and the two below always have to be in sight.
+        let most = ((self.h - BAR - 28) / 32).min(18) as usize - 2;
+        for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < most { v.push((i.name.clone(), Do::Run(format!("/programs/{}", i.name)))); } }
         v.push(("Restart".into(), Do::Restart));
         v.push(("Turn off".into(), Do::Off));
         v
@@ -689,7 +776,7 @@ impl Desk {
         if let Some(w) = self.wins.last_mut() && w.bare && !(x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) && let Body::Program { events, .. } = &mut w.body { tell(events, [w.id as u32, 8, (x - w.x) as u32, (y - w.y) as u32, 0, 0]); return; }
         let hit = self.wins.iter().rev().find(|w| !w.hidden && x >= w.x - 4 && x < w.x + w.w + 4 && y >= w.y - TITLE && y < w.y + w.h + 4).map(|w| w.id);
         let Some(id) = hit else {
-            for (_, i) in ICONS { let (ix, iy) = (24, 24 + i * 92); if x >= ix - 10 && x < ix + 68 && y >= iy - 6 && y < iy + 76 && double { self.queue.push(icon_do(i)); } }
+            for (_, i) in ICONS { let (ix, iy) = icon_at(self.h, i); if x >= ix - 10 && x < ix + 68 && y >= iy - 6 && y < iy + 76 && double { self.queue.push(icon_do(i)); } }
             return;
         };
         self.raise(id);
@@ -703,7 +790,7 @@ impl Desk {
             else { self.drag = Drag::Move(id, lx, ly); }
             return;
         }
-        let sizable = !matches!(w.body, Body::Program { .. } | Body::Message { .. } | Body::Ask { .. } | Body::About);
+        let sizable = !matches!(w.body, Body::Program { .. } | Body::Message { .. } | Body::Ask { .. } | Body::About | Body::Settings { .. });
         if sizable && lx > w.w - 14 && ly > w.h - 14 { self.drag = Drag::Size(id, w.w - lx, w.h - ly); return; }
         // Whoever clicks twice may move a little, and still means the word.
         self.drag = if double && matches!(w.body, Body::Term { .. } | Body::Notes { .. }) { Drag::No } else { Drag::Inside(id) };
@@ -738,7 +825,48 @@ impl Desk {
                 if ly > hh - 46 && lx > ww - 146 { if let Some(p) = task::proc(*sel) { task::signal_proc(&p, 9, Told::SYSTEM); } }
                 else if ly >= 116 { if let Some(p) = task::procs().get(((ly - 116) / 28) as usize) { *sel = p.pid; } }
             }
+            // Whoever clicks twice at a row didn't mean what lies there once the list is open.
+            Body::Settings { page, places, sel, top, why } => if !right && !double {
+                *why = "";
+                let (first, high, n) = if *page == Page::Rows { ROWS } else { LIST };
+                if *page != Page::Rows && ly < 38 { if lx > ww - 94 { self.back(id); } }
+                else if ly >= first && ((ly - first) / high) < n as i32 {
+                    let i = if *page == Page::Rows { 0 } else { *top } + ((ly - first) / high) as usize;
+                    if i < offers(page, places).len() { *sel = i; self.take(id); }
+                }
+            }
             _ => {}
+        }
+    }
+    /// Does what the marked line of the Settings window says.
+    fn take(&mut self, id: u64) {
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let Body::Settings { page, places, sel, why, .. } = &mut w.body else { return };
+        w.stale = true;
+        *why = "";
+        match offers(page, places).into_iter().nth(*sel).map(|o| o.to) {
+            Some(To::Page(p)) => {
+                if p == Page::Regions { *places = settings::places(); if places.is_empty() { *why = "The list of places can't be read."; return; } }
+                *page = p;
+                *sel = in_use(&offers(page, places));
+            }
+            Some(To::Choose(key, value)) => {
+                *sel = match page { Page::Clock => 1, Page::Keys => 2, _ => 0 };
+                (*page, *places) = (Page::Rows, Vec::new());
+                self.queue.push(Do::Choose(key, value));
+            }
+            None => {}
+        }
+    }
+    /// One step back there. From the three rows there is none.
+    fn back(&mut self, id: u64) {
+        let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
+        let Body::Settings { page, places, sel, .. } = &mut w.body else { return };
+        w.stale = true;
+        match core::mem::replace(page, Page::Rows) {
+            Page::Places(r) => { *page = Page::Regions; *sel = offers(page, places).iter().position(|o| matches!(&o.to, To::Page(Page::Places(p)) if *p == r)).unwrap_or(0); }
+            Page::Rows => {}
+            p => { *sel = match p { Page::Clock => 1, Page::Keys => 2, _ => 0 }; *places = Vec::new(); }
         }
     }
     /// Copies what is selected in a window. True: it is on the clipboard now.
@@ -961,6 +1089,7 @@ impl Desk {
             match &mut w.body {
                 Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { *scroll = (*scroll as i32 - wheel * 3).clamp(0, t.borrow().back.len() as i32) as usize },
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
+                Body::Settings { page, places, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, offers(page, places).len() as i32 - 1) as usize,
                 Body::Notes { text, .. } => { text.begin(matches!(self.drag, Drag::Inside(id) if id == w.id)); text.go((text.y as i32 + wheel * 3).max(0) as usize) }
                 Body::Program { events, pid, .. } => if !busy.contains(pid) { tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]) },
                 _ => {}
@@ -1040,6 +1169,18 @@ impl Desk {
                 if k.ch == '\r' { self.enter(id) } else if k.ch == '\x7f' && path != "/" { *sel = 0; self.enter(id) }
                 else if k.ch.is_alphanumeric() && let Some(i) = items.iter().position(|i| i.name.chars().next().is_some_and(|c| c.to_lowercase().eq(k.ch.to_lowercase()))) { *sel = i; }
             }
+            Body::Settings { page, places, sel, why, .. } => {
+                *why = "";
+                match k.ch {
+                    '\r' => return self.take(id),
+                    '\x1b' | '\x7f' => return self.back(id),
+                    c if c.is_alphabetic() && !k.alt => {
+                        let begins: Vec<bool> = offers(page, places).iter().map(|o| o.label.chars().next().is_some_and(|l| l.to_lowercase().eq(c.to_lowercase()))).collect();
+                        if let Some(i) = (1..=begins.len()).map(|i| (*sel + i) % begins.len()).find(|i| begins[*i]) { *sel = i; }
+                    }
+                    _ => *sel = step(*sel, offers(page, places).len().saturating_sub(1), LIST.2, LIST.2),
+                }
+            }
             Body::Notes { text, only, .. } => {
                 let edge = text.span().filter(|_| !k.shift);
                 let mut moves = |f: &dyn Fn(&mut Text)| { text.begin(k.shift); f(text) };
@@ -1085,7 +1226,7 @@ impl Desk {
         for w in &mut self.wins { if w.stale && !w.hidden { w.redraw(focus == Some(w.id)); } }
         let g = &mut self.back;
         g.px.copy_from_slice(&self.wall.px);
-        for (label, i) in ICONS { let y = 24 + i * 92; icon(g, 24, y, &icon_do(i)); g.centered(&UI, 1, y + 53, 96, label, 0x05080F); g.centered(&UI, 0, y + 52, 96, label, TEXT); }
+        for (label, i) in ICONS { let (x, y) = icon_at(self.h, i); icon(g, x, y, &icon_do(i)); g.centered(&UI, x - 23, y + 53, 96, label, 0x05080F); g.centered(&UI, x - 24, y + 52, 96, label, TEXT); }
         let front = self.wins.iter().rev().find(|w| !w.hidden && !w.bare).map(|w| w.id);
         for w in self.wins.iter().filter(|w| !w.hidden) {
             if w.bare { for i in 0..6 { g.round(w.x - 6 + i, w.y - 4 + i, w.w + 12 - 2 * i, w.h + 12 - 2 * i, 10 - i, 0, 20); } g.blit(&w.face, w.x, w.y); continue; }
@@ -1149,8 +1290,8 @@ impl Desk {
 }
 
 /// One round of desktop work: input, housekeeping, and a new picture when something changed.
-/// Something that the bar shows has changed.
-pub fn redraw() { desk().dirty = true; }
+/// Something that the bar and the Settings window show has changed.
+pub fn redraw() { let d = desk(); d.dirty = true; for w in &mut d.wins { w.stale |= matches!(w.body, Body::Settings { .. }); } }
 pub fn tick() {
     let d = desk();
     // While AXIOM turns off only the pointer moves and what is held down can be let go.
@@ -1162,12 +1303,17 @@ pub fn tick() {
             None => break,
         }
     }
-    for a in core::mem::take(&mut d.queue) { d.act(a); }
+    for a in core::mem::take(&mut d.queue) {
+        let Do::Choose(key, value) = &a else { desk().act(a); continue };
+        let no = settings::choose(key, value).err();
+        for w in &mut desk().wins { if let Body::Settings { why, .. } = &mut w.body { (*why, w.stale) = (no.unwrap_or(""), true); } }
+    }
+    let d = desk();
     if let Some(restart) = d.stopping.take() { crate::leave(restart, true); }
     let now = arch::now_ns();
     if now < d.frame { return; }
     let minute = fs::unix_ns() / 60_000_000_000;
-    if minute != d.minute { crate::settings::minute(); }
+    if minute != d.minute { settings::minute(); redraw(); }
     let d = desk();
     if minute != d.minute { (d.minute, d.dirty) = (minute, true); }
     if now >= d.pull { d.pull = now + 50_000_000; d.pull(true); }

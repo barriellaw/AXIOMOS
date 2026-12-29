@@ -94,13 +94,20 @@ impl Remote {
     pub fn find(&mut self, c: [u8; 3]) -> (usize, usize) {
         loop { if let Some(i) = self.picture().chunks(3).position(|p| p == c) { return (i % 1280, i / 1280); } self.wait(&format!("the colour {c:?}")); }
     }
-    /// The whole screen, three bytes for each spot.
+    /// The whole screen, three bytes for each spot. A smaller one lies in the corner of a black one of the usual size.
     pub fn picture(&mut self) -> Vec<u8> {
         let _ = fs::remove_file(&self.shot);
         self.say(&format!("{{\"execute\":\"screendump\",\"arguments\":{{\"filename\":\"{}\"}}}}", self.shot.display()));
         loop {
             let b = fs::read(&self.shot).unwrap_or_default();
-            if b.len() > 1280 * 800 * 3 { return b[b.len() - 1280 * 800 * 3..].to_vec(); }
+            let mut head = b.splitn(4, |b| *b == b'\n');
+            let size = head.nth(1).and_then(|s| std::str::from_utf8(s).ok()?.split_once(' ')).and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)));
+            if let (Some((w, h)), Some(dots)) = (size, head.nth(1)) && dots.len() == w * h * 3 {
+                if (w, h) == (1280, 800) { return dots.to_vec(); }
+                let mut all = vec![0; 1280 * 800 * 3];
+                for y in 0..h.min(800) { let n = w.min(1280) * 3; all[y * 1280 * 3..][..n].copy_from_slice(&dots[y * w * 3..][..n]); }
+                return all;
+            }
             self.wait("a picture of the screen");
         }
     }

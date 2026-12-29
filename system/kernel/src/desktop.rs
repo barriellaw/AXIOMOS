@@ -36,8 +36,9 @@ enum Body {
 struct Paste { text: Vec<u8>, at: usize, end: usize, marked: bool }
 const PIECE: usize = 4096;
 /// `says`: what the first line tells, which is the kernel's. `loose`: capitals don't matter to the program. `first`: the name it suggested. `list`: Enter
-/// means what is selected in the list, and not the name. `sure`: the file they are asked about.
-struct Pick { pid: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: String, born: u64 }
+/// means what is selected in the list, and not the name. `sure`: the file they are asked about,
+/// its number and its version.
+struct Pick { pid: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: (String, u64, u64), born: u64 }
 /// How long the answer may be, in bytes. A program couldn't use a longer path.
 pub const LONGEST: usize = 4096;
 /// What the answer is for. `Paste`: into which window, and the count of the clipboard they were asked about.
@@ -176,7 +177,9 @@ pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, endin
     let front = d.wins.iter().rposition(|w| !w.hidden && !matches!(w.body, Body::Message { .. }));
     let ours = front.is_some_and(|i| match &d.wins[i].body { Body::Program { pid, .. } => *pid == p.pid, Body::Term { tty, .. } => p.tty.borrow().as_ref().is_some_and(|t| Rc::ptr_eq(t, tty)), _ => false });
     let title = if title.is_empty() { if save { "Save as" } else { "Open" } } else { title };
-    let pick = Pick { pid: p.pid, says, save, loose, ending: ending.into(), name: name.into(), first: name.into(), list: false, why: String::new(), sure: String::new(), born: arch::now_ns() };
+    // An ending that isn't one could lead to another folder than the box shows.
+    let ending = if ending.chars().any(|c| odd(c, loose)) { "" } else { ending };
+    let pick = Pick { pid: p.pid, says, save, loose, ending: ending.into(), name: name.into(), first: name.into(), list: false, why: String::new(), sure: (String::new(), 0, 0), born: arch::now_ns() };
     let id = d.open(title, w, h, Body::Files { path, items, sel, top: 0, pick: Some(pick) });
     let win = d.wins.pop().unwrap();
     d.wins.insert(if ours { front.unwrap() + 1 } else { 0 }, win);
@@ -264,6 +267,8 @@ fn icon(g: &mut Canvas, x: i32, y: i32, d: &Do) {
         _ => g.centered(&BOLD, x, y + 14, 48, "A", k),
     }
 }
+/// Whether a new file for a program can't have this in its name. `windows`: for a Windows program these signs mean something else.
+fn odd(c: char, windows: bool) -> bool { c == '/' || c.is_control() || windows && matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') }
 /// Whether a box has only just come: what is typed or clicked now was meant for something else.
 fn young(p: &Pick) -> bool { arch::now_ns() < p.born + 500_000_000 }
 impl Pick {
@@ -292,7 +297,6 @@ const LINES: usize = 24;
 const SAFELY: &str = "Safe start";
 /// How wide a window's place in the bar is, on a screen this wide. The menu's button is on its left, and on its right what the bar says.
 fn task_width(w: i32, windows: usize) -> i32 { ((w - 116 - if crate::safe() { 250 } else { 150 }) / windows.max(1) as i32).min(170) }
-/// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
 const MUCH: &str = "This is too much to copy at once.";
 const FULL: &str = "There isn't enough free memory to write more. Save what you have, and close something.";
 /// Puts a text in place of what is selected, if there is memory for it. Taking out works with less, but then Control+Z can't bring it back.
@@ -316,6 +320,7 @@ fn feed(tty: &Tty, paste: &mut Option<Paste>) -> bool {
     }
     true
 }
+/// A name for a sentence or the log. Programs choose names, so one could be long or look like more lines.
 fn brief(n: &str) -> String {
     let mut s: String = crate::name::shown(n).chars().filter(|c| !c.is_control()).take(41).collect();
     if s.chars().count() > 40 { s = s.chars().take(37).chain("...".chars()).collect(); }
@@ -519,7 +524,7 @@ impl Desk {
             (Then::Over(w, after), 0) => if self.save(w, after, true) { self.go_on(after, w) },
             (Then::Close(w), 1) => self.close(w),
             (Then::Paste(w, count), 0) => self.paste(w, Some(count)),
-            (Then::Replace(w), 0) => { let sure = self.wins.iter().find_map(|x| match &x.body { Body::Files { pick: Some(p), .. } if x.id == w => Some(p.sure.clone()), _ => None }); if let Some(sure) = sure { self.chosen(w, sure) } }
+            (Then::Replace(w), 0) => self.choose(w, true),
             (Then::Stop(restart), 0) => self.go_on(After::Stop(restart), 0),
             (Then::Stop(restart), 1) => self.stop(restart),
             (Then::Stuck(w), n) => if let Some(Body::Program { pid, asked, .. }) = self.wins.iter_mut().find(|x| x.id == w).map(|w| &mut w.body) {
@@ -713,7 +718,8 @@ impl Desk {
                 }
             }
             Body::Notes { text, top, left, .. } => {
-                if ly < 38 { if lx > ww - 94 { self.save(id, After::Nothing, false); } }
+                // Only a press in the text selects something.
+                if ly < 38 { self.drag = Drag::No; if lx > ww - 94 { self.save(id, After::Nothing, false); } }
                 else if !right {
                     text.begin(false);
                     text.put(*top + ((ly - 44).max(0) / 18) as usize, *left + ((lx - if double { 14 } else { 10 }).max(0) / 9) as usize);
@@ -807,7 +813,7 @@ impl Desk {
     fn enter(&mut self, id: u64) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
         let Body::Files { path, items, sel, pick, .. } = &mut w.body else { return };
-        if pick.is_some() { return self.choose(id); }
+        if pick.is_some() { return self.choose(id, false); }
         let Some(it) = items.get(*sel) else { return };
         let full = fs::normalize(path, &it.name);
         if it.dir { w.title = if full == "/programs" { "Programs".into() } else { "Files".into() }; self.go(id, full); }
@@ -824,8 +830,8 @@ impl Desk {
         if let Some(p) = pick { p.list = false; }
         w.stale = true;
     }
-    /// The person means this file, or this name. Never starts anything.
-    fn choose(&mut self, id: u64) {
+    /// The person means this file, or this name. Never starts anything. `yes`: they said that the file they were asked about may be replaced.
+    fn choose(&mut self, id: u64, yes: bool) {
         let Some(w) = self.wins.iter_mut().find(|w| w.id == id) else { return };
         let Body::Files { path, items, sel, pick: Some(p), .. } = &mut w.body else { return };
         w.stale = true;
@@ -848,7 +854,7 @@ impl Desk {
         let real = |name: &str| if fs::lookup(&fs::normalize(path, name)).is_ok() { Some(name.to_string()) } else { folder.list().into_iter().map(|i| i.0).find(|n| p.loose && n.to_lowercase() == name.to_lowercase()) };
         let mut name = p.name.clone();
         if name.is_empty() { p.why = "Type a name for the file first.".into(); return; }
-        if let Some(c) = name.chars().find(|c| *c == '/' || c.is_control()) { p.why = if c == '/' { "A name can't have / in it.".into() } else { "A name can't have a sign in it that nobody sees.".into() }; return; }
+        if let Some(c) = name.chars().find(|c| odd(*c, p.loose)) { p.why = if c == '/' { "A name can't have / in it.".into() } else if c.is_control() { "A name can't have a sign in it that nobody sees.".into() } else { format!("This program can't use a name with {c} in it.") }; return; }
         if matches!(&name[..], "." | "..") { p.why = "This name means a folder.".into(); return; }
         if let Some(n) = real(&name) && fs::lookup(&fs::normalize(path, &n)).is_ok_and(|n| n.is_dir()) { p.name = p.first.clone(); let full = fs::normalize(path, &n); return self.go(id, full); }
         if !name.contains('.') && !p.ending.is_empty() { name = format!("{name}.{}", p.ending); }
@@ -859,7 +865,10 @@ impl Desk {
         match fs::lookup(&full) {
             Ok(n) if n.is_dir() => self.go(id, full),
             Ok(n) if n.is_file() => {
-                p.sure = full;
+                // Another file may have come in its place while they thought, or somebody wrote to it. That one they know nothing of.
+                let this = (full, n.ino, n.ver.get());
+                if yes && p.sure == this { return self.chosen(id, this.0); }
+                p.sure = this;
                 self.ask("Replace this file?", &format!("{} is already here. Saving will replace it.", brief(&name)), &["Replace", "Cancel"], 1, Some(id), Then::Replace(id));
             }
             Ok(_) => p.why = "What has this name isn't a file with something in it.".into(),
@@ -967,14 +976,16 @@ impl Desk {
         let was = self.held.iter().position(|h| h.0 == k.code).map(|i| self.held.swap_remove(i).1);
         if k.down { self.held.push((k.code, id)); }
         let id = was.filter(|was| !k.down && self.wins.iter().any(|w| w.id == *was)).unwrap_or(id);
-        if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { pid, .. } if self.picks(pid).is_some())) { return self.raise(id); }
+        // Shift, Control or Alt alone may be the beginning of Alt+F4, which means this window and not what would come in front of it.
+        let alone = matches!(k.code, 0x2A | 0x36 | 0x1D | 0x9D | 0x38 | 0xB8);
+        if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { pid, .. } if self.picks(pid).is_some())) { if !alone { self.raise(id); } return; }
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
             if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2, 0]); }
             return;
         }
         // Shift, Control and Alt alone mean nothing here.
-        if !k.down || matches!(k.code, 0x2A | 0x36 | 0x1D | 0x9D | 0x38 | 0xB8) { return; }
+        if !k.down || alone { return; }
         w.stale = true;
         let step = |v: usize, max: usize, up: usize, down: usize| match k.code { ps2::UP => v.saturating_sub(1), ps2::DOWN => (v + 1).min(max), ps2::PGUP => v.saturating_sub(up), ps2::PGDN => (v + down).min(max), _ => v };
         match &mut w.body {
@@ -1149,11 +1160,12 @@ pub fn tick() {
     if now < d.frame { return; }
     if fs::unix_ns() / 60_000_000_000 != d.minute { d.minute = fs::unix_ns() / 60_000_000_000; d.dirty = true; }
     if now >= d.pull { d.pull = now + 50_000_000; d.pull(true); }
-    let (mut again, mut full) = (false, false);
+    let (mut again, mut full, mut late) = (false, false, None);
     for w in d.wins.iter_mut() {
         match &mut w.body {
             Body::Term { tty, proc, ended, paste, .. } => {
-                full |= !feed(tty, paste);
+                // What was typed before it can start another program, which may not know of marks. Then it is looked at again.
+                match paste { Some(p) if p.marked && p.at == 0 && tty.pending() > 0 => {} Some(p) if p.marked && p.at == 0 && !tty.marked() => { *paste = None; late = Some(w.id); } _ => full |= !feed(tty, paste) }
                 if let Some(p) = proc && p.exited.get().is_some() {
                     *paste = None;
                     if p.exe.borrow().as_str() == "/axiom/shell" && p.exited.get() == Some(0) { *ended = true; again = true; }
@@ -1168,6 +1180,7 @@ pub fn tick() {
         }
         if w.stale && !w.hidden { d.dirty = true; }
     }
+    if let Some(id) = late { d.paste(id, None); }
     if full { log_passing!("[axiom] the rest of a paste was left out"); message("Not all of it was pasted", "The program takes no longer line than this. The rest of what you pasted was left out."); }
     if again { let gone: Vec<u64> = d.wins.iter().filter(|w| matches!(&w.body, Body::Term { proc: None, ended: true, .. }) && w.title == "Terminal").map(|w| w.id).collect(); for id in gone { d.close(id); } }
     // A program that doesn't even read that it should close is stuck. One that reads it later isn't, and then the question goes.

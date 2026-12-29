@@ -408,26 +408,34 @@ fn edit(prompt: &str, shown: &str, history: &[String]) -> Option<String> {
                     for c in add.chars() { l.insert(x, c); x += 1; }
                 }
             }
-            27 => if byte() == Some(b'[') {
-                let mut number = Vec::new();
-                let end = loop { match byte() { Some(c @ 0x40..=0x7E) => break c, Some(c) => if number.len() < 16 { number.push(c) }, None => break 0 } };
-                match (end, &number[..]) {
-                    (b'A', _) => if h > 0 { go(h - 1, &mut h, &mut l, &mut x) }, (b'B', _) => if h < history.len() { go(h + 1, &mut h, &mut l, &mut x) },
-                    (b'C', _) => x = (x + 1).min(l.len()), (b'D', _) => x = x.saturating_sub(1), (b'H', _) => x = 0, (b'F', _) => x = l.len(),
-                    (b'~', b"3") => if x < l.len() { l.remove(x); },
-                    // A paste. It stays one line, and runs only when Enter is pressed.
-                    (b'~', b"200") => {
-                        let mut v = Vec::new();
-                        while !v.ends_with(b"\x1b[201~") { let Some(b) = byte() else { break }; v.push(b); }
-                        if v.ends_with(b"\x1b[201~") { v.truncate(v.len() - 6); }
-                        let s: Vec<char> = name::kept(&v).chars().filter_map(|c| match c { '\r' | '\n' | '\t' => Some(' '), c if c.is_control() => None, c => Some(c) }).collect();
-                        let n = s.len();
-                        l.splice(x..x, s);
-                        x += n;
+            27 => {
+                let mut next = byte();
+                // One that comes in the middle begins a new sign: somebody pressed Escape, and then there was a paste.
+                loop {
+                    while next == Some(27) { next = byte(); }
+                    if next != Some(b'[') { break; }
+                    let mut number = Vec::new();
+                    let end = loop { match byte() { Some(c @ (0x40..=0x7E | 27)) => break c, Some(c) => if number.len() < 16 { number.push(c) }, None => break 0 } };
+                    if end == 27 { next = byte(); continue; }
+                    match (end, &number[..]) {
+                        (b'A', _) => if h > 0 { go(h - 1, &mut h, &mut l, &mut x) }, (b'B', _) => if h < history.len() { go(h + 1, &mut h, &mut l, &mut x) },
+                        (b'C', _) => x = (x + 1).min(l.len()), (b'D', _) => x = x.saturating_sub(1), (b'H', _) => x = 0, (b'F', _) => x = l.len(),
+                        (b'~', b"3") => if x < l.len() { l.remove(x); },
+                        // A paste. It stays one line, and runs only when Enter is pressed.
+                        (b'~', b"200") => {
+                            let mut v = Vec::new();
+                            while !v.ends_with(b"\x1b[201~") { let Some(b) = byte() else { break }; v.push(b); }
+                            if v.ends_with(b"\x1b[201~") { v.truncate(v.len() - 6); }
+                            let s: Vec<char> = name::kept(&v).chars().filter_map(|c| match c { '\r' | '\n' | '\t' => Some(' '), c if c.is_control() => None, c => Some(c) }).collect();
+                            let n = s.len();
+                            l.splice(x..x, s);
+                            x += n;
+                        }
+                        _ => {}
                     }
-                    _ => {}
+                    break;
                 }
-            },
+            }
             32..=126 => { l.insert(x, b as char); x += 1; }
             0xC0.. => { let n = if b >= 0xF0 { 3 } else if b >= 0xE0 { 2 } else { 1 }; let mut v = vec![b]; for _ in 0..n { v.extend(byte()); } for c in name::kept(&v).chars() { l.insert(x, c); x += 1; } }
             _ => {}

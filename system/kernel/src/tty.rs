@@ -80,12 +80,15 @@ impl Tty {
             // One that only completes what another left half said didn't say it.
             if !t.half() { self.began.set(who); }
             t.write(b);
-            if core::mem::take(&mut t.told) { self.marks.set(if who == self.pgrp.get() && who == self.began.get() { who } else { 0 }); }
+            if core::mem::take(&mut t.told) { self.marks.set(if self.keys() && who == self.pgrp.get() && who == self.began.get() { who } else { 0 }); }
         } Screen::Pty(p) => if !self.closed.get() { p.print(b) } }
     }
     /// Whether the program in front wants to be told what is pasted. What another one said, or one in the background, or a file that was
-    /// only shown, doesn't count: the shell in front would take the marks for keys and run every line.
-    pub fn marked(&self) -> bool { matches!(&self.screen, Screen::Window(t) if t.borrow().paste) && self.marks.get() == self.pgrp.get() }
+    /// only shown, doesn't count: the shell in front would take the marks for keys and run every line. Nor does one from a program that
+    /// takes whole lines, such as a shell that shows a file: whoever knows of marks asks for single keys first.
+    pub fn marked(&self) -> bool { self.keys() && matches!(&self.screen, Screen::Window(t) if t.borrow().paste) && self.marks.get() == self.pgrp.get() }
+    /// Whether the program wants each key as it comes, and not whole lines.
+    fn keys(&self) -> bool { self.flags.get()[3] & ICANON == 0 }
     pub fn pty(&self) -> Option<&Pty> { match &self.screen { Screen::Pty(p) => Some(p), _ => None } }
     /// Whether more may be typed at a pseudo-terminal. The desktop can't wait, and what a person types has no limit.
     pub fn takes_keys(&self) -> bool { self.closed.get() || self.ready.borrow().len() < TYPED_MAX }

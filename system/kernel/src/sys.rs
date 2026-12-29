@@ -1438,7 +1438,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if a[2] != 0 { put(a[2], *count)?; }
             text.len() as u64
         }
-        // Next event of any of this program's windows, waiting up to a[1] milliseconds.
+        // The person chooses a file, and the program waits for that.
         0xA00D => {
             // Every address first, then whether there is anybody to ask.
             let [title, start, name, ending, flags, rest]: [u64; 6] = get(a[1])?;
@@ -1457,9 +1457,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             desktop::unpick(id);
             let Some(got) = got? else { return Ok(0) };
             let got = name::raw(&got);
+            // They had chosen, and only without memory is that lost: there was enough for the longest when the box came.
+            mem::room(a[2], got.len() as u64)?;
             mem::user_mut(a[2], got.len())?.copy_from_slice(&got);
             got.len() as u64
         }
+        // Next event of any of this program's windows, waiting up to a[1] milliseconds.
         0xA002 => {
             let until = arch::now_ns().saturating_add(a[1].saturating_mul(1_000_000));
             loop {

@@ -260,11 +260,13 @@ fn pick(a: &[String]) {
     match a[5].as_str() {
         "unmap" => later(|_, _, room| { call!(11, room, 4096); }),
         "twice" => later(|mode, ask, room| println!("the second: {}", call!(0xA00D, mode, ask.as_ptr(), room, 4096))),
-        "signal" => { unsafe { signal(14, rang) }; call!(37, 2); }
+        "leave" => later(|_, _, _| { call!(231, 0); }),
+        "signal" | "signals" => { unsafe { signal(14, rang) }; call!(37, 2); }
         _ => {}
     }
     let n = call!(0xA00D, mode, ask.as_ptr(), room, 4096);
     if n > 0 { println!("picked {}", unsafe { std::slice::from_raw_parts(room as *const u8, n as usize) }.escape_ascii()); } else { println!("picked nothing: {n}"); }
+    if a[5] == "signals" { pick(&[&a[..5], &["signal".to_string()]].concat()); }
 }
 fn main() {
     let a: Vec<String> = std::env::args().collect();

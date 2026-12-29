@@ -21,17 +21,13 @@ fn look(c: &mut Clip) -> usize {
     if count != c.seen { c.past.extend(c.read.drain(..).map(|r| r.1)); c.seen = count; }
     if c.open && c.emptied && c.text == 0 { 0 } else { n }
 }
-/// Copies a text for all programs. False: it was refused, and the old one is still there.
-pub fn copy(c: &mut Clip, owner: H, text: &str) -> bool {
-    let Ok(n) = clip_set(text) else { return false };
-    (c.mine, c.owner) = (n, owner);
-    true
-}
+/// Copies a text for all programs. An error: it was refused, and the old one is still there.
+pub fn copy(c: &mut Clip, owner: H, text: &str) -> std::io::Result<()> { (c.mine, c.owner) = (clip_set(text)?, owner); Ok(()) }
 /// The same from a text box: whatever else the program had put there belonged to another text.
-pub fn alone(c: &mut Clip, owner: H, text: &str) -> bool {
-    let did = copy(c, owner, text);
-    if did { for (f, h) in c.own.drain(..) { if f >= NAMED { c.old.push(h); } } }
-    did
+pub fn alone(c: &mut Clip, owner: H, text: &str) -> std::io::Result<()> {
+    copy(c, owner, text)?;
+    for (f, h) in c.own.drain(..) { if f >= NAMED { c.old.push(h); } }
+    Ok(())
 }
 /// From memory that a program filled: up to its zero, or its end.
 unsafe fn read(f: u32, h: usize) -> String {
@@ -78,7 +74,7 @@ api! {
         // The same text in a form that can say less.
         if c.text == 0 || f == 13 || f == c.text {
             let by = c.by;
-            if !copy(c, by, &read(f, h)) { c.refused = true; drop(s); set_error(8); return 0; }
+            if copy(c, by, &read(f, h)).is_err() { c.refused = true; drop(s); set_error(8); return 0; }
             c.text = f;
         }
         c.old.push(h);
@@ -91,7 +87,7 @@ api! {
         for f in later { if !TEXTS.contains(&f) || st().clip.text == 0 { send(by, 0x305, f as usize, 0); } }
         let mut s = st();
         let c = &mut s.clip;
-        if c.emptied && c.text == 0 && !c.refused { let by = c.by; copy(c, by, ""); }
+        if c.emptied && c.text == 0 && !c.refused { let by = c.by; let _ = copy(c, by, ""); }
         c.later.clear();
         (c.open, c.making) = (false, false);
         1

@@ -2340,9 +2340,9 @@ fn a_paste_runs_nothing_unseen() {
     d.terminal("c l e a r");
     painted(&mut d, "a");
     // At the prompt it is one line, which can be looked at. The end of it says whether all of it came.
-    d.keys("e c h o spc ctrl+shift+v shift+dot slash h o m e slash l i n e ret");
+    // Escape before it is the beginning of a sign, and the paste brings its own.
+    d.keys("e c h o spc esc ctrl+shift+v shift+dot slash h o m e slash l i n e ret");
     d.keys("c a t spc shift+dot slash h o m e slash c a t ret");
-    std::thread::sleep(Duration::from_millis(500));
     let asked = "question: This text has 2 lines. The program may run each as a command.";
     // Enter is no.
     d.keys("ctrl+shift+v");
@@ -2355,21 +2355,26 @@ fn a_paste_runs_nothing_unseen() {
     std::thread::sleep(Duration::from_millis(500));
     d.keys("ctrl+shift+v");
     d.said(asked, 3);
+    // The shell can show it, too. It reads no keys then.
+    d.keys("ret e c h o spc shift+apostrophe shift+4 shift+9 c a t spc slash t slash o n shift+0 shift+apostrophe ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("ctrl+shift+v");
+    d.said(asked, 4);
     // Nor does it when something behind it says so, or when it only completes the sign that the file began.
     d.keys("ret c a t spc slash t slash o n spc shift+7 ret");
     std::thread::sleep(Duration::from_millis(500));
     d.keys("ctrl+shift+v");
-    d.said(asked, 4);
+    d.said(asked, 5);
     d.keys("ret shift+p shift+s 1 equal h ret c a t spc slash t slash h a l f ret");
     std::thread::sleep(Duration::from_millis(500));
     d.keys("ctrl+shift+v");
-    d.said(asked, 5);
+    d.said(asked, 6);
     // Somebody copies something else while the question is there. It wasn't about that text, so it comes again.
     d.keys("ret s h spc slash t slash s o o n spc shift+7 ret ctrl+shift+v");
-    d.said(asked, 6);
+    d.said(asked, 7);
     std::thread::sleep(Duration::from_millis(2000));
     d.keys("left ret");
-    d.said(asked, 7);
+    d.said(asked, 8);
     d.keys("ret e x i t ret");
     std::thread::sleep(Duration::from_millis(300));
     // Far more than a program takes that doesn't read.
@@ -2393,6 +2398,24 @@ fn a_paste_runs_nothing_unseen() {
     let _ = fs::remove_file(data);
 }
 
+/// A hand moves a little while it presses "Save". That selects nothing.
+#[test]
+fn a_shaky_hand_saves_what_is_there() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("shaky", 1024);
+    let mut d = desk_with("shaky", &data, &[("/home/notes.txt", b"aaaa\nbbbb\ncccc\ndddd\n")]);
+    d.menu(9);
+    d.keys("down down shift+end");
+    std::thread::sleep(Duration::from_millis(300));
+    let (x, y) = shown(&d.r.picture(), "Save", &draw::UI).map(|(x, y)| (x as u32 - 10, y as u32)).unwrap();
+    d.r.drag((x, y), (x + 3, y + 1), Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(300));
+    d.keys("x ctrl+s");
+    d.menu(0);
+    d.off("turning off after saving");
+    has(&inside_with("shaky2", "cat /home/notes.txt\n", &[], Some(&data)), &["aaaa\nbbbb\nx\ndddd\n"]);
+    let _ = fs::remove_file(data);
+}
 /// Shift and the arrows, the four keys, a drag and a double-click, and Control+Z.
 #[test]
 fn notes_copies_cuts_and_pastes() {
@@ -2541,6 +2564,58 @@ fn a_program_asks_for_a_file() {
     has(&t, &["picked /home/d/letter.txt\npicked /home/d/notes.txt\npicked /home/d/Notes.txt\npicked /home/d/letter.txt\npicked /home/d/p\\xff\npicked nothing: 0\npicked /home/d/sub/new.txt\npicked nothing: -4\npicked nothing: -14\nthe second: -16\npicked /home/d/letter.txt\nended\nok\nold\n"]);
     let _ = fs::remove_file(data);
 }
+/// What a person said yes to is what is written: that file, in that folder.
+#[test]
+fn a_box_for_a_file_means_what_it_shows() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("means", 1024);
+    let pick = |what: &str| format!("/t/waits pick {what} >> /home/out\n");
+    let go = [PLACES.to_string(), pick("1 /home/d new 'x/../../fresh' 0 -"), "/t/swap &\n".into(), pick("1 /home/d letter.txt '' 0 -"), pick("0 /gone/more '' '' 0 -"), pick("0 /home/d '' '' 0 signals"), pick("0 /home/d '' '' 0 leave")].concat();
+    let mut d = desk_with("means", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes()), ("/t/swap", b"#!/axiom/shell\nsleep 3\nmv /home/d/notes.txt /home/d/letter.txt\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    // An ending that leads to another folder counts for nothing.
+    box_opens(&mut d, 1);
+    d.keys("ret");
+    // While they think, another file comes in the place of the one they were asked about.
+    box_opens(&mut d, 2);
+    d.keys("ret");
+    let there = "question: letter.txt is already here. Saving will replace it.";
+    d.said(there, 1);
+    std::thread::sleep(Duration::from_millis(3500));
+    d.keys("left ret");
+    d.said(there, 2);
+    d.keys("left ret");
+    box_opens(&mut d, 3);
+    shows(&mut d, "The box", &["/home"], &draw::BOLD);
+    d.keys("esc");
+    // Two signals, and then a program that ends while one of its threads waits. Nothing is left of the boxes.
+    d.said(" asks for a ", 6);
+    std::thread::sleep(Duration::from_millis(2500));
+    d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
+    std::thread::sleep(Duration::from_millis(300));
+    d.menu(0);
+    d.off("turning off after a box");
+    let t = inside_with("means2", "cat /home/out\n", &[], Some(&data));
+    has(&t, &["picked /home/d/new\npicked /home/d/letter.txt\npicked nothing: 0\npicked nothing: -4\npicked nothing: -4\nok\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Nobody who sits there could know what a service wants, whoever started the program that asks.
+#[test]
+fn a_service_asks_nobody_for_a_file() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("asksno", 1024);
+    let one = |n: &str| (format!("/etc/axiom/services/{n}.service"), format!("name = \"{n}\"\nsays = \"{n}\"\nrun = \"/axiom/shell /t/{n}\"\n").into_bytes());
+    let mut d = desk_serving("asksno", &data, &[one("near"), one("far"), ("/t/waits".into(), fs::read(axiom_host::WAITS).unwrap()),
+        ("/t/near".into(), b"/t/waits pick 0 /home '' '' 0 - > /home/near\nsleep 999\n".to_vec()),
+        ("/t/pick".into(), b"sleep 1\n/t/waits pick 0 /home '' '' 0 - > /home/far\n".to_vec()),
+        ("/t/far".into(), b"busybox sh -c 'busybox setsid /axiom/shell /t/pick &'\nsleep 999\n".to_vec())]);
+    std::thread::sleep(Duration::from_millis(4000));
+    d.menu(0);
+    let said = d.off("turning off with services that ask");
+    assert!(!said.contains(" asks for a "), "{said}");
+    has(&inside_with("asksno2", "cat /home/near /home/far\n", &[], Some(&data)), &["picked nothing: -6\npicked nothing: -6\n"]);
+    let _ = fs::remove_file(data);
+}
 /// Whoever is typing goes on typing. A box takes the first keys only half a second after it came.
 #[test]
 fn a_box_for_a_file_takes_nothing_by_surprise() {
@@ -2590,6 +2665,10 @@ fn a_windows_program_opens_and_saves() {
     keep_picture(&mut d, "box-save");
     // The program waits for its box. Closing it means the box, too: nothing is lost, and nobody says that it isn't answering.
     d.r.click(x - 200 + 404 - 18, 17, 1);
+    // The same with the keys, while the box is only a place in the bar.
+    let (bx, by) = shown(&d.r.picture(), "pad.exe asks for a place to save.", &draw::UI).map(|(x, y)| (x - width("pad.exe asks for a place to save.", &draw::UI) - 16, y - 8)).unwrap();
+    d.r.click((bx + 620 - 50) as u32, by as u32 - 17, 1);
+    d.keys("alt+f4");
     std::thread::sleep(Duration::from_millis(6000));
     d.keys("ret");
     d.said("question: letter.txt is already here. Saving will replace it.", 1);
@@ -2602,6 +2681,11 @@ fn a_windows_program_opens_and_saves() {
     box_opens(&mut d, 4);
     d.keys("ret");
     for n in [5, 6] { box_opens(&mut d, n); d.keys("l ret"); }
+    // It suggests `*.txt`, which says what it wants to see and is no name.
+    box_opens(&mut d, 7);
+    d.keys("shift+8 ret");
+    shows(&mut d, "The box", &["This program can't use a name with * in it."], &draw::UI);
+    d.keys("backspace a ret");
     std::thread::sleep(Duration::from_millis(300));
     d.keys("alt+f4");
     std::thread::sleep(Duration::from_millis(500));
@@ -2609,7 +2693,7 @@ fn a_windows_program_opens_and_saves() {
     let said = d.off("turning off after a Windows program's box");
     assert!(!said.contains("isn't answering"), "{said}");
     let t = inside_with("wbox2", "cat /home/w\n", &[], Some(&data));
-    has(&t, &["save: C:\\home\\d\\letter.txt letter.txt at 10 17, 0\nopen: C:\\home\\d\\notes.txt notes.txt at 10 16, 0\nin bytes: C:\\home\\d\\sub\\new.c new.c at 14 18, 0\ntoo long: 0 error 3003 needs 21\ntoo long: 0 error 3003 needs 21\nthe box: "]);
+    has(&t, &["save: C:\\home\\d\\letter.txt letter.txt at 10 17, 0\nopen: C:\\home\\d\\notes.txt notes.txt at 10 16, 0\nin bytes: C:\\home\\d\\sub\\new.c new.c at 14 18, 0\ntoo long: 0 error 3003 needs 21\ntoo long: 0 error 3003 needs 21\npattern: C:\\home\\d\\a.txt a.txt at 10 12, 0\nthe box: "]);
     let _ = fs::remove_file(data);
 }
 #[test]

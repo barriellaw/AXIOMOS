@@ -204,7 +204,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
     let (kind, parent, id, style) = (c.kind, c.parent, c.id, c.style & 15);
     let free = c.enabled && c.style & FIXED == 0;
     let mut tell = None;
-    let mut much = false;
+    let mut not = None;
     // The keys for cutting, copying and pasting do what the messages do.
     let m = match (m, w) { (0x100, 0x58) if ctrl && kind == Kind::Edit => 0x300, (0x100, 0x2E) if shift && kind == Kind::Edit => 0x300, (0x100, 0x43 | 0x2D) if ctrl && kind == Kind::Edit => 0x301, (0x100, 0x56) if ctrl && kind == Kind::Edit => 0x302, (0x100, 0x2D) if shift && kind == Kind::Edit => 0x302, _ => m };
     match (m, kind) {
@@ -270,8 +270,8 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
         (0x300 | 0x301, Kind::Edit) => {
             let t = c.part();
             if t.is_empty() || c.style & PASSWORD != 0 { return 0; }
-            much = !clip::alone(&mut s.clip, h, &t);
-            if m == 0x300 && free && !much { s.wins.get_mut(&h).unwrap().replace(""); tell = Some(0x300); }
+            not = clip::alone(&mut s.clip, h, &t).err();
+            if m == 0x300 && free && not.is_none() { s.wins.get_mut(&h).unwrap().replace(""); tell = Some(0x300); }
         }
         (0x302, Kind::Edit) => if free && let Ok((t, _)) = clip_get() && !t.is_empty() { c.replace(&t); tell = Some(0x300); },
         (0x303, Kind::Edit) => if free && c.caret != c.mark { c.replace(""); tell = Some(0x300); },
@@ -300,7 +300,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
     }
     drop(s);
     if m == 0xF { present(h); }
-    if much { message("Not copied", "This is too much to copy at once."); }
+    if let Some(e) = not { message("Not copied", if e.raw_os_error() == Some(12) { "There isn't enough free memory to copy this." } else { "This is too much to copy at once." }); }
     if let Some(code) = tell { send(parent, 0x111, (code as usize) << 16 | id & 0xFFFF, h as isize); }
     0
 }

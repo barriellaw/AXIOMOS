@@ -390,11 +390,13 @@ unsafe fn file_box(p: usize, save: bool, long: bool) -> i32 {
         let (to, room, only, only_room): (usize, u32, usize, u32) = (rd(p + 48), rd(p + 56), rd(p + 64), rd(p + 72));
         if to == 0 { return why(0x3002); }
         let (name, title, ending) = (unix_path(&given(to)), given(rd(p + 88)), given(rd(p + 104)));
+        // Some give what they want to see, such as `*.txt`. That is no name.
+        let suggested = name.rsplit('/').next().filter(|n| !n.contains(['*', '?'])).unwrap_or("");
         // A folder in the suggestion goes before the one to start in.
         let folder = match name.rsplit_once('/') { Some((f, _)) => format!("{f}/"), None => unix_path(&given(rd(p + 80))) };
         let folder = if folder.is_empty() { folder } else { real_case(&folder).unwrap_or(folder) };
         let file = loop {
-            let Ok(got) = pick_file(save, &title, &folder, name.rsplit('/').next().unwrap_or(""), ending.trim_start_matches('.'), true) else { return why(0xFFFF) };
+            let Ok(got) = pick_file(save, &title, &folder, suggested, ending.trim_start_matches('.'), true) else { return why(0xFFFF) };
             let Some(got) = got else { return 0 };
             if let Some(t) = got.to_str().filter(|t| !t.contains('\\')) { break windows_path(t); }
             message("Not this file", &format!("{}: part of this isn't text, or has \\ in it, so a Windows program could take it for another file. Give it another name first.", got.to_string_lossy()));

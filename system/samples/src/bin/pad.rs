@@ -251,7 +251,7 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
             0x111 if w == 0x1_0000 | 6 => { OpenClipboard(h); EmptyClipboard(); SetClipboardData(13, 0); CloseClipboard(); say!("owner: {}", GetClipboardOwner() == h); Sleep(1500); 0 }
             0x111 if w == 0x1_0000 | 7 => { chooses("open", GetOpenFileNameW, false, "", 128); 0 }
             0x111 if w == 0x1_0000 | 8 => { chooses("save", GetSaveFileNameW, false, "Letter", 128); 0 }
-            0x111 if w == 0x1_0000 | 9 => { chooses("in bytes", GetSaveFileNameA, true, "C:\\home\\d\\sub\\new.c", 128); chooses("too long", GetOpenFileNameA, true, "", 10); chooses("too long", GetOpenFileNameW, false, "", 10); 0 }
+            0x111 if w == 0x1_0000 | 9 => { chooses("in bytes", GetSaveFileNameA, true, "C:\\home\\d\\sub\\new.c", 128); chooses("too long", GetOpenFileNameA, true, "", 10); chooses("too long", GetOpenFileNameW, false, "", 10); chooses("pattern", GetSaveFileNameW, false, "*.txt", 128); 0 }
             0x305 => { SetClipboardData(w as u32, units(&wide("made later").0)); 0 }
             0x111 if w >> 16 == 0x300 => { CHANGES.fetch_add(1, SeqCst); 0 }
             0x10 => { is("the box", edit); say!("changes: {}", CHANGES.load(SeqCst)); DefWindowProcW(h, m, w, l) }

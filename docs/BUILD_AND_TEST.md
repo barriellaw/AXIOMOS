@@ -16,7 +16,7 @@
 - A C compiler (`cc`). `ring`, a library for secure connections, has C and assembly in it.
 - `openssl` 3.0 or newer: the other side in the tests of secure connections, which are skipped without it.
 - Optional: `aplay` and `speaker-test` (package `alsa-utils`), `ffplay` (`ffmpeg`) and ALSA's plugin for `/dev/dsp` (`libasound2-plugins`), used by the tests for sound of Linux programs. With the plugin here, Linux programs in `/programs` are heard too.
-- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `xclip`, `kcalc`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `dbus-daemon` and `dbus-send`, used as a service.
+- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `xclip`, `kcalc`, `kdialog`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `ckbcomp` (`console-setup`), to compare keyboards with. `dbus-daemon` and `dbus-send`, used as a service.
 
 No cross-compilers and no linker scripts beyond the two in the tree.
 
@@ -261,6 +261,11 @@ error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever change
 
 Compiles `settings/text.rs` directly: the settings file with everything odd in it, names of zones good and harmful, and what the clock says with 24 and 12 hours.
 
+### `tests/keys.rs`
+
+Compiles `system/keys.rs` directly: every key of each layout, compared with this computer's `ckbcomp` where it is there; Shift, Caps Lock, Control and the third level; numbers for Windows; that each sign has a drawing; and every
+number a key, a layout or a level could have, sensible or not.
+
 ### `tests/services.rs`
 
 Compiles `system/zone.rs`, the service file reader and `watch.rs`, which decides what the watcher does, directly. The example in spec 63 is read from the spec itself; every line right and wrong, with its
@@ -407,6 +412,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `one_clipboard_for_all_programs` | `clip` and `clip --paste`: 1 MB, one byte more, bytes that aren't text |
 | `text_is_copied_out_of_the_terminal`, `notes_copies_cuts_and_pastes`, `a_shaky_hand_saves_what_is_there` | With the mouse and the keys: from Terminal into Notes, saved and compared, and one step back |
 | `a_paste_runs_nothing_unseen` | Several lines at AXIOM's prompt, also after Escape, and in programs that don't know of marks, whoever claims that they do |
+| `a_german_keyboard_types_what_is_printed_on_it` | In Terminal, a box for a name, Files and Notes, with keys let go of in every order, and `DE` on the bar |
+| `a_uk_keyboard_works_in_a_safe_start` | Somebody may have to type a repair. The bar has room for `UK` beside "Safe start" |
+| `a_keyboard_that_isnt_valid_changes_nothing` | The one in use stays, the log says so once and not what was written, and a choice is there after a restart |
+| `a_gtk_program_knows_a_german_keyboard`, `an_older_gtk_program_knows_it_too`, `a_qt_program_knows_a_german_keyboard`, `a_qt_programs_shortcuts_know_it_too` | `zenity`, `yad`, `kdialog` and `kcalc` |
+| `a_windows_program_knows_a_german_keyboard` | `pad.exe k` lists every key it hears of: right Alt as Control and Alt, no shortcut set off by an `@`, and nothing that stays down |
+| `dos_programs_know_a_german_keyboard` | `keys.com` (`system/dos`), in a window and in a terminal: letters in code page 437, and no key for a sign that isn't in it |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |

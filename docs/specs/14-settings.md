@@ -1,6 +1,6 @@
 # 14. Settings: time zone and keyboard layout
 
-**Status:** Stages 1 and 2 built 2026-12-29 (`315990d`, `f1f9a7c`, and the commit after them). Stages 3 and 4, the keyboard and the Settings window, are next.
+**Status:** Stages 1 and 2 built 2026-12-29 (`315990d`, `f1f9a7c`, and the commit after them), and stage 3, UK and German keyboards, the same day (`c6b32c4`, and the commits after it). Stage 4, the Settings window and the other layouts, is next.
 **Needs first:** nothing to work for one session. 05 (files that last) for a choice to be
 remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
 
@@ -10,10 +10,9 @@ remembered. Stages 1 and 2 of 30 (text) before stage 3 here: both are built.
   `"{:02}:{:02} UTC"`. `docs/STATUS.md`: "The clock shows UTC." `GetTimeZoneInformation` in
   `winrun/kernel.rs` (line 885) filled its answer with zeros. Linux programs found no
   `/etc/localtime`.
-- **Only a US keyboard works.** `ps2.rs` has one pair of tables, `PLAIN` and `SHIFT`, and
-  `ps2::Key::ch` is a single byte, so no letter outside ASCII can be typed. The key beside
-  the left Shift on European keyboards (scan code `0x56`) produces nothing.
-- **Letters outside ASCII can be read since 2026-12-27 (spec 30), but not typed.**
+- **Only a US keyboard worked** until stage 3. `ps2.rs` had one pair of tables, `PLAIN` and `SHIFT`, and
+  `ps2::Key::ch` was a single byte, so no letter outside ASCII could be typed. The key beside
+  the left Shift on European keyboards (scan code `0x56`) produced nothing.
 - **There is nowhere to change anything.** `desktop::Do` has `Terminal`, `Files`, `Notes`,
   `Monitor`, `About`, `Run`, `Restart`, `Off`.
 
@@ -305,6 +304,8 @@ When spec 05 is not built or there is no save disk, show under the rows:
 - Any program can change the layout through the file, as with the zone, and so make a password come out wrong. 50 and 51 end that. The bar shows it.
 - On `de` no `é` until 59. Num Lock does nothing. Windows programs in a terminal that read single keys get letters outside ASCII as two (`ReadConsoleInputW`, `_getch`), and `MapVirtualKey`, `ToUnicode`, `VkKeyScan` and `GetKeyboardLayout` aren't there. `setxkbmap` and
   `xmodmap` change nothing. DOS programs that read the keyboard's port themselves see a US one, as on a PC without `KEYB`.
+- A shortcut of a Qt program on a sign of the third level doesn't work: `²` or `[` in `kcalc`. Qt marks what comes with `Mode_switch` and doesn't find the shortcut then. As text those signs arrive in Qt, GTK 3 and GTK 4.
+- Every Windows program gets a letter's number in Unicode with `WM_CHAR`, also one that asked for the old kind (`RegisterClassA`), which expects code page 1252: right for `ö` and `£`, wrong for `€`.
 - `TZ` isn't heeded by Windows and DOS programs.
 - A running program follows another zone within a second, the taskbar and the page at `0x7FFE0000` when the minute changes.
 

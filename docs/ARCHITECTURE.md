@@ -290,6 +290,9 @@ guess each new moment from the answers before and after it.
 - `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered. The tick does that while a program runs or nothing
   does, and `blk.rs` once a millisecond while it waits for a disk: the keyboard itself keeps only a few keys. Half the room for what was heard is for
   keys, and a mouse's message is kept whole or not at all.
+- What a key gives is said by `system/keys.rs` alone, for each layout: the sign with Shift and on the third level (right Alt on a UK or German keyboard), and the key's number for Windows. The kernel asks it when a key comes and hands on a whole
+  `char`. A window event has the key's own number third, the letter fourth, what was held fifth (1 Shift, 2 Control, 4 Alt, 8 third level, 16 Caps Lock is on) and the layout sixth. `xserver` and `winrun` compile the same file, because their programs
+  want to know more about a key than its letter. A letter typed with the third level is text: Control and Alt count as up. Control goes by the letter on the key.
 - `gfx.rs` draws into a `Canvas`: pixels, rounded shapes, text. ASCII is ready-made bitmaps, included at
   compile time from the folder named by `AXIOM_FONTS`. Any other letter is drawn from its strokes by `system/font/draw.rs` when it is first
   needed, and kept. Programs that draw their own windows do the same through `system/userland/src/text.rs`.
@@ -314,6 +317,8 @@ and, where the processor makes no promise, compares it again every second (`cloc
 never goes back: `arch::set_rate` takes a new rate and starting point together.
 
 ## Local time and settings
+
+The line `keys` chooses the keyboard's layout. One that isn't known changes nothing.
 
 The kernel's time is UTC. `settings.rs` reads `/etc/axiom/settings` at the start, when a program calls `SETTINGS`, and when the minute changes and the file isn't the same any more; `settings/text.rs`, which imports nothing, says what
 the text means. The chosen zone's file stays in memory, its offset now is worked out each minute by `system/zone.rs` and kept in an atomic for the timer. `/etc/localtime` (a link) and `/etc/timezone` follow the choice. Without a line `zone` the
@@ -368,7 +373,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA00B` | `CLIP_SET` | Puts a text on the clipboard, for all programs |
 | `0xA00C` | `CLIP_GET` | The text on the clipboard, and how often it has changed |
 | `0xA00D` | `PICK_FILE` | Waits until the person has chosen a file to open, or a place to save |
-| `0xA00E` | `SETTINGS` | Reads `/etc/axiom/settings` again and applies it |
+| `0xA00E` | `SETTINGS` | With 0, reads `/etc/axiom/settings` again and applies it. With 1, the number of the keyboard's layout |
 | `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
 
 ## The Windows translator
@@ -404,7 +409,7 @@ gives every program `DISPLAY=:0`.
 - `tree.rs` has the programs, what each of them owns, windows inside windows, properties, and `run`, where every request is carried out.
 - `draw.rs` has drawing contexts, shapes, text and colours. `Meter` counts memory and `spend` counts work, so that one program can't use up either.
 - `input.rs` has the keyboard, the mouse, grabs, focus and selections. It decides who hears what, for the core events and for XInput 2 alike, so that nothing
-  arrives twice. `xi.rs` has what XInput 2 adds: its requests, what a program chose, and how its longer events look.
+  arrives twice. Its four signs for a key come from `system/keys.rs`; right Alt is `Mode_switch` where there is a third level. When a key event says another layout than the last, every program is told (`MappingNotify`) before it gets the key. `xi.rs` has what XInput 2 adds: its requests, what a program chose, and how its longer events look.
 - `clip.rs` joins what X11 programs copy to AXIOM's clipboard. X11 only knows who *has* something. So the server asks whoever copies, at once, and puts the text on AXIOM's clipboard; when somebody else
   copies, it takes the selection away from the X11 program and answers in its place, through a window of its own (`COPIER`). It looks at the clipboard's count each time it wakes, before anything else.
   It also has XFIXES, which tells programs that something was copied.

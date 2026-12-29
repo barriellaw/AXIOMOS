@@ -294,6 +294,12 @@ hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-1
 - A zone chosen in the file or by link is there after a restart, and a start in which nothing changed saves nothing. A job runs when clocks in the new zone show its time.
 - In the window, `cargo run` tells AXIOM this computer's zone. No disk or ISO made here has it on it.
 
+**Keyboards** (14, stage 3)
+
+- On every test run, with a German keyboard: Terminal, the box for a file's name, Files and Notes; `zenity` (GTK 4), `yad` (GTK 3), `kdialog` and `kcalc` (Qt 5); a Windows program and a DOS program of AXIOM's own. Letters with dots, `ß`, `€`, and with right Alt `@`, `|` and brackets.
+  With a UK one: Terminal, in a safe start. The two layouts are compared with this computer's own tables for them.
+- Never with a real German or UK keyboard: QEMU sends the keys' numbers, as such a keyboard does.
+
 **Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, AppImage, `.rpm` and `.msi`
 packages, Windows scripts.
@@ -471,7 +477,7 @@ packages, Windows scripts.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
-  (`e` and `´`, as macOS names files) are left out. Letters outside ASCII can be read but not typed: spec 14, stage 3. Windows programs get one size of text. Spec 30,
+  (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on a UK or German keyboard can be typed (spec 14, stage 4), and none that takes two keys, such as `é` on a German one (59). Windows programs get one size of text. Spec 30,
   stages 3 and 4, and spec 59.
 - In a program that reads whole lines (`cat`), Backspace clears one cell too many right after a letter has filled the last column. The line itself stays
   right. In AXIOM's shell the cursor can stand a row too high when the next thing at a row's edge is a mark that AXIOM leaves out. Seen on 2026-12-27.
@@ -506,7 +512,7 @@ packages, Windows scripts.
 - In AXIOM's prompt a pasted text of several lines becomes one line. A program can print the sign for marked pastes at its own prompt, for example from a file that sets the prompt up, and then nobody
   asks before its lines run. A paste that comes between the moment the shell has read
   Enter and the one in which it says that it reads no more could still reach the next program without a question: found by reading, never seen.
-- The box for files shows all files, whatever kind the program asks for, and gives one file. It can't make a folder. Letters outside ASCII can't be typed in it, as anywhere (14).
+- The box for files shows all files, whatever kind the program asks for, and gives one file. It can't make a folder.
   A program can draw a window that looks like it, which gains nothing until programs may read less than everything (51).
 - Text boxes of Windows programs have no Control+Z, and no menu with the right button.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that

@@ -3287,6 +3287,9 @@ fn a_windows_program_knows_a_german_keyboard() {
     does(&mut d, &[("ctrl", true), ("y", true), ("ctrl", false), ("y", false)], "down 11, down 5a, command 11, types 1a, up 11, up 5a");
     does(&mut d, &[("ctrl", true), ("z", true), ("z", false), ("ctrl", false)], "down 11, down 59, types 19, up 59, up 11");
     does(&mut d, &[("alt_r", true), ("less", true), ("alt_r", false), ("less", false)], "down 11, down 12, down e2, types 7c, up 11, up 12, up e2");
+    // With right Alt still down a space is a space, and with the other Alt down as well an @ is text all the same: neither is typed with Alt.
+    does(&mut d, &[("alt_r", true), ("spc", true), ("spc", false), ("alt_r", false)], "down 11, down 12, down 20, types 20, up 20, up 11, up 12");
+    does(&mut d, &[("alt", true), ("alt_r", true), ("q", true), ("q", false), ("alt_r", false), ("alt", false)], "down 12, down 11, down 12, down 51, types 40, up 51, up 11, up 12, up 12");
     // Of two Shifts one stays down.
     does(&mut d, &[("shift", true), ("shift_r", true), ("shift", false)], "down 10, down 10, up 10");
     does(&mut d, &tap("f12"), "down 7b, held 10, up 7b");
@@ -3296,7 +3299,7 @@ fn a_windows_program_knows_a_german_keyboard() {
     std::thread::sleep(Duration::from_secs(1));
     d.menu(0);
     d.off("turning off after a German keyboard");
-    has(&inside_with("wgerman2", "cat /home/w\n", &[], Some(&data)), &[&wants, "the box: öß@|Asome words here<r><n>and a line"]);
+    has(&inside_with("wgerman2", "cat /home/w\n", &[], Some(&data)), &[&wants, "the box: öß@| @Asome words here<r><n>and a line"]);
     let _ = fs::remove_file(data);
 }
 /// In code page 437, in a window and in a terminal. The euro isn't in it, and nothing is on the third level of W: neither is a key then.

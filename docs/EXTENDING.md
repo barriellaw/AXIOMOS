@@ -200,6 +200,14 @@ Whatever makes a key, a salt or a nonce in the kernel takes it from `random::for
 6. Don't call `task::yield_now` while waiting for a device. The comment at the top of `blk.rs`
    says why.
 
+## A keyboard layout
+
+In `system/keys.rs`: its name at the end of `NAMES` (the place is its number, which programs see, so none is moved or used twice) and its table, taken from Microsoft's published chart. Then:
+
+1. In `tests/keys.rs`, add it to the comparison with `ckbcomp`, with what differs on purpose. That test also wants a drawing for every sign: see the next part.
+2. Add what is on its keys for Windows to `windows`, and its two letters to the list beside `settings::layout()` in `desktop.rs`: the bar shows them, and a layout without them there stops the kernel.
+3. Its line in `docs/specs/14-settings.md`. A layout with dead keys waits for 59, or types their sign at once, as `de` does.
+
 ## A font change
 
 Letters are pen strokes in `system/font/font.rs`: ASCII in `GLYPHS`, the rest in `MORE`. One that looks like another goes into `SAME`, one with a

@@ -33,6 +33,7 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. and the yearly rule for Windows. The kernel's clock, `winrun`, `dosrun` and `services` use it |
+| `system/keys.rs` | Keyboard layouts: what a key gives with Shift, Control and the third level, and its number for Windows. The kernel, `xserver` and `winrun` use it |
 | `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `web`, secure connections, never in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
@@ -61,6 +62,7 @@ Deeper reference, read when the task needs it:
 | `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/settings.rs` | The settings file's text, names of zones, and what the clock says, without QEMU |
+| `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
 | `tests/services.rs` | Service files, their order, what the watcher does when, time zones and when a job is due, without QEMU |
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
@@ -116,6 +118,7 @@ cargo test --test font            # only the lettering and the terminal's cells 
 cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
+cargo test --test keys            # only keyboard layouts (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cargo test --test sound           # only converting and mixing sound (no QEMU needed)
@@ -220,6 +223,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   Without a valid choice the kernel's clock goes by what programs find at `/etc/localtime`, whatever that is. What the watcher over services remembers of a time of day has a sum of the zone's rule with it (`mark`).
 - The builder's own zone never gets on a disk, an ISO or into a script: only a window is told it. Whatever copies zone files leaves out `localtime`.
 - The kernel's time, the logs and `last-start.txt` are UTC. Local time is made only where a person or a program sees it: "now" with today's offset, any other time with the offset it had then.
+- What a key gives is asked of `system/keys.rs`, nowhere else, with the layout that came with the event (its sixth value, only in kinds 1 and 6), never with one that was asked for earlier. It imports nothing, takes no memory and never panics.
+  A layout's number stays its own for ever. Right Alt is Alt only where the layout has no third level. A letter is a `char`: what goes into a terminal, a line or a queue takes it whole or not at all.
 - `system/zone.rs` imports nothing and takes no memory. Whatever is newly believed from a zone file needs a lie about it in `a_damaged_zone_file_does_no_harm`.
 - Numbers for a key, a salt or a nonce come from `random::for_keys`. The heap's two are the only exception (`for_heap`): they are made before the generator is. `random::fill` also answers before there are enough. Nothing that counts may
   go into early answers, and a new source needs a rule in `nothing_counts_for_nothing`.
@@ -336,7 +341,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
-Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; there is no window for settings yet, and the keyboard is US only.
+Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; there is no window for settings yet. Keyboards: US, UK and German, chosen in that file.
 One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order

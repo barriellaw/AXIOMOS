@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 547 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 557 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `9a247ad`, with the Settings window. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -135,7 +135,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   exception), lzfse, a name demangler, and Wine's cmd, findstr, fc, attrib, hostname, whoami.
 - Console, help and version only: rustup-init, sqlite3-editor.
 - With windows, ran: Wine's Notepad, Clock and Minesweeper; AXIOM's own `clicker.exe`.
-- On every test run, with a Windows program of AXIOM's own: text at 14 to 60 high, bold, slanted and of equal width, letter by letter as this computer draws it; a text box in large letters; the box to choose a font.
+- On every test run, with a Windows program of AXIOM's own: text at 14 to 60 high, bold, slanted and of equal width, letter by letter as this computer draws it; a text box in large letters; the box to choose a font, also with keys alone; keys that come while a program is busy.
 - By hand on 2026-12-29, with Wine's programs from Proton 11: Notepad set to 36 through its menu, with the caret at the text's end and typing after it; Clock's figures fill its window; Minesweeper's dialogs for times and for a game of one's own, which hung when they were closed until that day.
 - Did not run: signtool (needs MFC), Wine's WordPad (missing window parts), Wine's Task
   Manager (exits with an error), Wine's find (rejects its switch).
@@ -491,7 +491,7 @@ packages, Windows scripts.
 - Windows programs get AXIOM's lettering whatever font they name; font files are stage 4 of 30. Text that they turn stands straight. Lines and blocks keep strokes of whole dots, so beside large letters they look thin.
   A dialog takes no notice of the font its template names. Notepad's first font is smaller than before, because it asks for that: 12 high, all of one width.
 - Wine's Notepad takes every text without a mark at its start for UTF-16 and shows boxes: `IsTextUnicode` always says yes. Wine's WinHelp crashes at its start. In a dialog the first text box isn't selected,
-  so typing adds to what is there, and a frame around a group shows as a button. When a dialog that doesn't hold its program up had the keys and closes, what is typed goes nowhere until a click. All seen on 2026-12-29, all older than that.
+  so typing adds to what is there, and a frame around a group shows as a button. When a dialog that doesn't hold its program up had the keys and closes, what is typed goes nowhere until a click. What is typed right after the Enter that closes a dialog, before it is gone, is lost. All seen on 2026-12-29, all older than that.
 - In a program that reads whole lines (`cat`), Backspace clears one cell too many right after a letter has filled the last column. The line itself stays
   right. In AXIOM's shell the cursor can stand a row too high when the next thing at a row's edge is a mark that AXIOM leaves out. Seen on 2026-12-27.
 - Old-style X11 text, drawn by AXIOM's X server and not by the program, still shows `?` for letters outside ASCII. Spec 30.

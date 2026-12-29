@@ -291,7 +291,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 13 | Stages 1 to 4 | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 14 | Stages 1 and 2 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs` | Stage 3 can follow: its letters are there |
 | 15 | WordPad, Task Manager, `find` | `gui.rs` | signtool waits for 09 |
-| 16 | Stages 1 to 3 | none | Sound waits for 10 |
+| 16 | Stages 1 to 3 | none | Sound can come along: 10 is built |
 | 17 | All stages | `desktop.rs` | Little contact with others |
 | 18 | All stages | `desktop.rs` | Little contact with others |
 | 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
@@ -313,7 +313,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 | 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6: read 26 first |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
-| 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
+| 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound can come along: 10 is built |
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |

@@ -158,8 +158,9 @@ Numbers from `/usr/include/linux/soundcard.h`. Anything else answers 22.
 
 In `sound.rs`, written against `/dev/dsp`. Numbers are Microsoft's, from memory where no header here had them.
 
-**What is heard.** `write` takes half a second ahead. So everything here writes only while less than 100 ms are unheard (`0x80045017`), at most 20 ms at once, and looks again every 5 ms.
-From a program's call to the ear that makes about 160 ms at most.
+**What is heard.** `write` takes half a second ahead. So everything here writes only while less than 200 ms are unheard (`0x80045017`), at most 20 ms at once, and looks again every 5 ms.
+A hundred weren't enough beside twenty busy programs: a round of their turns takes that long. What a program gives is heard after about 60 ms, whatever is kept ahead: only a new volume waits for those 200, and a program
+that ends is heard that much longer.
 
 **Voices.** `Beep` has one for the whole program, `PlaySound` and `MessageBeep` share another, each `waveOutOpen` has its own. When the kernel says 16, `waveOutOpen` answers 4 ("taken"), and
 the others stay silent for as long as the sound would take.
@@ -182,7 +183,7 @@ the others stay silent for as long as the sound would take.
 - `waveOutReset`: what waits is dropped, every header is done, in order, before it returns, and the position is 0. `waveOutPause`: what wasn't heard is taken back (unheard before `0x5000`, less unheard after it)
   and played after `waveOutRestart`. Up to 60 ms are still heard after both.
 - `waveOutGetPosition`: written less unheard since the last reset, as milliseconds (1), frames (2) or bytes (4, and for every other kind).
-- `waveOutSetVolume`: right in the upper 16 bits, left in the lower. The samples `winrun` writes are scaled, heard after 100 ms. With device number 0 it counts for devices opened later.
+- `waveOutSetVolume`: right in the upper 16 bits, left in the lower. The samples `winrun` writes are scaled, heard after 200 ms. With device number 0 it counts for devices opened later.
 - Answers: 0 fine, 4 taken, 5 no such device, 8 not supported, 11 a bad argument, 32 a format that can't be played, 33 closed or taken back while something waits, 34 not prepared.
 - What programs call to look for sound, or they would stop with code 120: `waveInGetNumDevs`, `midiOutGetNumDevs`, `midiInGetNumDevs`, `mixerGetNumDevs`, `auxGetNumDevs`, `joyGetNumDevs` answer 0; opening one of those 2;
   `waveOutMessage`, pitch and speed 8; `mciSendString`, `mciSendCommand` 306 ("not installed").

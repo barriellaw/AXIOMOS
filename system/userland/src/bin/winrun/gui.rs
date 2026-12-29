@@ -368,7 +368,8 @@ api! {
             pump(Duration::ZERO);
             if let Some(m) = next(h, true) { *p = m; return (m.message != 0x12) as i32; }
             let nap = st().timers.iter().map(|t| t.3.saturating_duration_since(Instant::now())).min().unwrap_or(Duration::from_millis(500));
-            pump(nap.clamp(Duration::from_millis(1), Duration::from_millis(500)));
+            // A sound that ended is told by another thread, and nothing wakes this one for it.
+            pump(nap.clamp(Duration::from_millis(1), Duration::from_millis(if crate::sound::telling() { 10 } else { 500 })));
         }
     }
     GetMessageA(p: *mut Msg, h: H, a: u32, b: u32) -> i32 { GetMessageW(p, h, a, b) }
@@ -439,7 +440,6 @@ api! {
     KillTimer(h: H, i: usize) -> i32 { let mut s = st(); let n = s.timers.len(); s.timers.retain(|t| (t.0, t.1) != (h, i)); (n != s.timers.len()) as i32 }
     MessageBoxA(h: H, t: A, c: A, k: u32) -> i32 { let c = astr(c); boxed(if c.is_empty() { "Error" } else { &c }, &astr(t), k) }
     MessageBoxW(h: H, t: W, c: W, k: u32) -> i32 { let c = wstr(c); boxed(if c.is_empty() { "Error" } else { &c }, &wstr(t), k) }
-    MessageBeep(k: u32) -> i32 { 1 }
     GetSystemMetrics(i: i32) -> i32 { let s = syscall(SCREEN, [0; 6]).max(0); match i { 0 | 16 | 78 => if s == 0 { 1280 } else { (s >> 32) as i32 }, 1 | 17 | 79 => if s == 0 { 800 } else { s as i32 }, 4 => 23, 80 => 1, 5 | 6 => 1, 7 | 8 | 32 | 33 | 92 => 4, 15 => res::BAR, 11..=14 => 32, 19 => 1, _ => 0 } }
     GetSysColor(i: i32) -> u32 { system_colour(i) }
     GetSysColorBrush(i: i32) -> H { i as usize + 1 }

@@ -4729,3 +4729,138 @@ fn only_a_way_that_works_is_used() {
     assert!(axiom_host::starts_with("none"));
     assert!(!axiom_host::starts_with("pa,server=/nowhere/at/all") && !axiom_host::starts_with("telegraph"));
 }
+/// What `sounds.exe` says with each of these letters, and what was heard of it all.
+fn sounds(name: &str, what: &str, more: &str, card: &[String]) -> String {
+    let script: String = what.chars().map(|c| format!("/programs/sounds.exe {c}\necho {c} ended $?\n")).collect();
+    let t = with_card(name, &format!("{more}{script}"), card, &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
+    for c in what.chars() { assert!(t.contains(&format!("\n{c} ended 0\n")), "{t}"); }
+    t
+}
+/// The numbers in the line that begins like this.
+fn said(t: &str, line: &str) -> Vec<i64> {
+    let l = t.lines().find_map(|l| l.strip_prefix(line)).unwrap_or_else(|| panic!("nothing says {line:?}\n{t}"));
+    l.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse().ok()).collect()
+}
+/// The largest step between two samples: a click is a large one.
+fn step(s: &[[i16; 2]]) -> i32 { s.windows(2).map(|w| (w[1][0] as i32 - w[0][0] as i32).abs()).max().unwrap_or(0) }
+
+#[test]
+fn windows_programs_beep_and_play_files() {
+    if !ready() || !loud() { return; }
+    let check = |t: &str| {
+        let b = said(t, "beeps: ");
+        assert!(b[..2] == [1, 1] && (300..345).contains(&b[2]) && (300..345).contains(&b[3]), "{b:?}\n{t}");
+        has(t, &["beep of 36: 0 87, of 32768: 0 87\n"]);
+        let s = said(t, "12 short ones in ");
+        assert!(s[0] < 120, "{s:?}\n{t}");
+        assert!((300..400).contains(&said(t, "a tune: ")[0]), "{t}");
+        // What plays, whether it says yes, and how long it takes.
+        for (what, yes, ms) in [("a file", 1, 500), ("memory", 1, 500), ("a resource", 1, 250), ("a resource by number", 1, 250), ("no such resource", 0, 0), ("cut short", 1, 125), ("no length", 1, 250), ("packed", 0, 0), ("no format", 0, 0), ("no channels", 0, 0),
+            ("one of Windows' own", 1, 120), ("one by number", 1, 120), ("not there", 1, 120), ("not there, and quiet", 0, 0), ("round and round", 1, 0), ("while that plays", 0, 0), ("ended", 1, 0), ("free again", 1, 10)] {
+            let n = said(t, &format!("{what}: "));
+            assert!(n[0] == yes && (ms - 15..ms + 130).contains(&n[1]), "{what}: {n:?}\n{t}");
+        }
+    };
+    let (file, card) = wav("wbeep");
+    check(&(sounds("wbeep", "b", "", &card) + SILENT_PLAYS));
+    let s = heard(&file);
+    let s = sounding(&s);
+    // Two tones of 300 ms, right behind each other, then the tone of the short ones.
+    for (from, hz) in [(1000, 440.0), (16000, 880.0)] { let p = &s[from..from + 12000]; assert!((hertz(p) - hz).abs() < hz / 50.0, "{} instead of {hz}", hertz(p)); }
+    // 25 ms aren't whole pieces: until some of the tune waits, the rest of a piece stays empty.
+    let tune = &s[s.len() - 13000..];
+    assert!((43000..60000).contains(&s.len()) && (800.0..1020.0).contains(&hertz(tune)), "{} heard, at the end {}", s.len(), hertz(tune));
+    let (file, card) = wav("wplay");
+    let t = sounds("wplay", "p", "", &card);
+    check(&(BEEPS.to_string() + &t));
+    let s = heard(&file);
+    let s = sounding(&s);
+    // In the order in which they were played.
+    let mut at = 0;
+    for (hz, ms) in [(300.0, 500), (500.0, 500), (400.0, 250), (500.0, 250), (700.0, 125), (700.0, 250), (880.0, 120), (880.0, 120), (880.0, 120), (900.0, 600)] {
+        let n = ms * 48;
+        let p = &s[at + n / 8..(at + n * 7 / 8).min(s.len())];
+        assert!((hertz(p) - hz).abs() < hz / 25.0, "{} instead of {hz}, {} ms from the start\n{t}", hertz(p), at / 48);
+        at += n;
+    }
+    // The same without a card.
+    check(&sounds("wbeep-none", "bp", "", &[]));
+}
+/// Stand-ins for the half that the other run says.
+const BEEPS: &str = "beeps: 1 1, 300 and 300 ms\nbeep of 36: 0 87, of 32768: 0 87\n12 short ones in 0 ms\na tune: 300 ms\n";
+const SILENT_PLAYS: &str = "a file: 1, 500 ms\nmemory: 1, 500 ms\na resource: 1, 250 ms\na resource by number: 1, 250 ms\nno such resource: 0, 0 ms\ncut short: 1, 125 ms\nno length: 1, 250 ms\npacked: 0, 0 ms\nno format: 0, 0 ms\nno channels: 0, 0 ms\none of Windows' own: 1, 120 ms\none by number: 1, 120 ms\nnot there: 1, 120 ms\nnot there, and quiet: 0, 0 ms\nround and round: 1, 0 ms\nwhile that plays: 0, 0 ms\nended: 1, 0 ms\nfree again: 1, 10 ms\n";
+
+#[test]
+fn windows_programs_play_piece_by_piece() {
+    if !ready() || !loud() { return; }
+    let check = |t: &str| {
+        has(t, &["devices: 1, 0 2, others 0 0 0\n", "asked: 0 0 32 32 32 2\n", "waiting: 0x12, closed while playing: 33, taken back: 33\n", "not prepared: 34\n", "closed: 0 117, no more: 5, taken back: 7\n", "wrong: 0\n"]);
+        let m = said(t, "in the middle: ");
+        // Asked as milliseconds, frames, bytes and something it doesn't have, which it answers in bytes.
+        assert!(m[0] == 1 && m[2] == 2 && m[4] == 4 && m[6] == 4 && (333..667).contains(&m[1]) && (7350..14700).contains(&m[3]) && (14700..29400).contains(&m[5]), "{m:?}\n{t}");
+        let d = said(t, "all done after ");
+        assert!((980..1300).contains(&d[0]) && d[1..] == [2, 22050], "{d:?}\n{t}");
+    };
+    let (file, card) = wav("wwave");
+    let t = sounds("wwave", "w", "", &card);
+    check(&t);
+    let s = heard(&file);
+    let s = sounding(&s);
+    assert!((47500..48500).contains(&s.len()) && (hertz(s) - 441.0).abs() < 5.0, "{} at {}\n{t}", s.len(), hertz(s));
+    // 16384 up and down, 441 times a second.
+    assert!(step(s) < 400, "a click of {}\n{t}", step(s));
+    check(&sounds("wwave-none", "w", "", &[]));
+}
+#[test]
+fn windows_programs_stop_and_go_on() {
+    if !ready() || !loud() { return; }
+    // After a while with nothing to do, QEMU's file takes what comes next faster than it is heard, to make up for it. Without a card everything takes its time.
+    let check = |t: &str, faster: i64| {
+        has(t, &["opened: 0\n", "\nreset: 0, 3 done, at [2, 0], ", "held: 0, moved by 0, done 0\n", "\ntold: 0\n", "volume 0x0000ffff\nvolume 0x40000000\nclosed: 0\n", "a window: open\n", "devices at once: [8, 4]\n", "and again: 30\n"]);
+        let r = said(t, "reset: 0, 3 done, at [2, 0], ");
+        assert!(r[0] < 50 && r[1] == 0, "{r:?}\n{t}");
+        let on = said(t, "on again: ");
+        // Two thirds of a second and 300 ms of waiting. What was on its way when it was held was heard already.
+        assert!((940 - faster..1250).contains(&on[0]) && on[1] == 14700, "{on:?}\n{t}");
+        let (five, off) = (said(t, "five rounds: ")[0], said(t, "broken off: ")[0]);
+        assert!((490 - faster / 2..750).contains(&five) && (200..550).contains(&off), "{five} {off}\n{t}");
+        let w = said(t, "a window: done after ");
+        assert!((195..400).contains(&w[0]) && t.contains(" ms, true\n"), "{w:?}\n{t}");
+    };
+    let (file, card) = wav("wstop");
+    let t = sounds("wstop", "sv", "", &card);
+    let s = heard(&file);
+    check(&(t.clone() + "a window: open\na window: done after 200 ms, true\ndevices at once: [8, 4]\nand again: 30\n"), 300);
+    // Left only, then right only, at a quarter.
+    let end = &s[..s.iter().rposition(|f| f[1].unsigned_abs() > 50).unwrap()];
+    let (right, left) = (&end[end.len() - 20000..], &end[end.len() - 46000..end.len() - 28000]);
+    let most = |s: &[[i16; 2]], side: usize| s.iter().map(|f| f[side].unsigned_abs()).max().unwrap();
+    assert!(most(left, 1) == 0 && (7800..8300).contains(&most(left, 0)) && most(right, 0) == 0 && (1900..2100).contains(&most(right, 1)), "{} {} {} {}\n{t}", most(left, 0), most(left, 1), most(right, 0), most(right, 1));
+    check(&sounds("wstop-none", "svgm", "", &[]), 0);
+}
+/// The thread that waits for the window's messages sleeps, and the one that knows that the sound has ended is another. In a script no window
+/// is there to wait for.
+#[test]
+fn a_window_hears_at_once_that_a_sound_ended() {
+    if !ready() { return; }
+    let data = save_disk("wtold", 1024);
+    let mut d = desk_with("wtold", &data, &[("/axiom/s.exe", &fs::read(Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe")).unwrap())]);
+    d.terminal("slash a x i o m slash s dot e x e spc g spc shift+dot spc slash h o m e slash w");
+    std::thread::sleep(Duration::from_secs(3));
+    d.menu(0);
+    d.off("turning off after a sound");
+    let t = inside_with("wtold2", "cat /home/w\n", &[], Some(&data));
+    let w = said(&t, "a window: done after ");
+    assert!((195..400).contains(&w[0]), "{w:?}\n{t}");
+}
+/// Coming too late with the next piece shows in no file: everything only takes longer.
+#[test]
+fn a_windows_program_is_heard_beside_busy_ones() {
+    if !ready() || !loud() || !tools() { return; }
+    let (file, card) = wav("wbusy");
+    let t = sounds("wbusy", "x", &"busybox sh -c 'while :; do :; done' &\n".repeat(20), &card);
+    let ms = said(&t, "a second took ")[0];
+    assert!((980..1300).contains(&ms), "{ms}\n{t}");
+    let s = heard(&file);
+    assert!((hertz(sounding(&s)) - 441.0).abs() < 5.0 && step(sounding(&s)) < 400, "{} {}", hertz(sounding(&s)), step(sounding(&s)));
+}

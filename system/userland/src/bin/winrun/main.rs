@@ -9,10 +9,11 @@ mod gui;
 mod kernel;
 mod net;
 mod seh;
+mod sound;
 use base::*;
 use std::{collections::HashMap, sync::{LazyLock, Mutex, OnceLock}};
 
-pub static API: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| [kernel::table(), crt::table(), gui::table(), seh::table(), extra::table(), net::table()].concat().into_iter().collect());
+pub static API: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| [kernel::table(), crt::table(), gui::table(), seh::table(), extra::table(), net::table(), sound::table()].concat().into_iter().collect());
 /// Libraries whose functions live in this program.
 const BUILT_IN: &[&str] = &["kernel32", "kernelbase", "ntdll", "user32", "gdi32", "msvcrt", "ucrtbase", "vcruntime140", "vcruntime140_1", "advapi32", "shell32", "bcrypt", "bcryptprimitives", "userenv", "winmm", "psapi", "ole32", "comctl32", "shlwapi", "version", "secur32", "ws2_32", "wsock32", "crypt32", "iphlpapi", "powrprof", "comdlg32", "oleaut32", "rpcrt4", "wer", "dbghelp", "setupapi", "uxtheme", "dwmapi", "imm32"];
 

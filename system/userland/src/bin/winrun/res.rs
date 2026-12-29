@@ -36,8 +36,10 @@ unsafe fn find(m: H, kind: usize, name: usize) -> usize {
     }
 }
 unsafe fn bytes(m: H, kind: usize, name: usize) -> Option<(usize, usize)> { unsafe { let e = find(m, kind, name); if e == 0 { return None; } let m = MODULES.lock().unwrap().iter().find(|x| e >= x.base && e < x.base + x.size)?.base; Some((m + rd::<u32>(e) as usize, rd::<u32>(e + 4) as usize)) } }
+/// A sound in a program or a library: where it is, and how long.
+pub unsafe fn sound(m: H, name: usize) -> Option<(usize, usize)> { let kind = wide("WAVE"); unsafe { bytes(m, kind.as_ptr() as usize, name) } }
 /// Names arrive in either text form; the search wants the wide one.
-unsafe fn widened(n: usize) -> (usize, Vec<u16>) { if n < 65536 { (n, vec![]) } else { let v = wide(&unsafe { astr(n as A) }); (v.as_ptr() as usize, v) } }
+pub unsafe fn widened(n: usize) -> (usize, Vec<u16>) { if n < 65536 { (n, vec![]) } else { let v = wide(&unsafe { astr(n as A) }); (v.as_ptr() as usize, v) } }
 unsafe fn string(m: H, id: u32) -> Option<(usize, usize)> { unsafe { let (mut p, _) = bytes(m, 6, (id as usize >> 4) + 1)?; for _ in 0..id & 15 { p += 2 + rd::<u16>(p) as usize * 2; } let n = rd::<u16>(p) as usize; (n > 0).then_some((p + 2, n)) } }
 /// A text, or 0xFFFF and a number, or nothing. Moves past it.
 unsafe fn text_or_number(p: &mut usize) -> Result<String, u16> { unsafe { match rd::<u16>(*p) { 0xFFFF => { *p += 4; Err(rd(*p - 2)) } _ => { let s = wstr(*p as W); *p += wlen(*p as W) * 2 + 2; Ok(s) } } } }

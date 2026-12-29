@@ -117,7 +117,7 @@ two channels are missing, log `[axiom] no sound card`; `/dev/dsp` works by the c
 - **Once it runs, it never runs empty:** when nobody plays it gets two pieces of silence ahead. After a pause QEMU takes what comes next faster than it plays, to make up for the pause: tones got holes, and "heard" came
   up to 220 ms early. Sound servers may do the same with a buffer's worth.
 - Control requests are only sent at the start and with the first sound, and wait 1 second at most, as `random.rs` does (`ps2::listen`). If the card has pieces and
-  gives none back for 500 ms, it counts as gone: one line in the log, reset, and on by the clock. A bad status in an answer is ignored.
+  gives none back for 500 ms, sound goes on by the clock, unheard, with one line in the log, until a piece comes back. When nobody looked for 100 ms either, all of AXIOM stood still, as when a laptop sleeps, and the card isn't blamed. A bad status in an answer is ignored.
 - Running dry while a voice still has sound is counted, and said in the log once and when the computer turns off. **No file QEMU writes shows it:** a starved
   run is only shorter, without a gap.
 - Pieces are the driver's own pages (spec 01). Nothing a program wrote is given to the card directly.
@@ -164,12 +164,12 @@ In `sound.rs`, written against `/dev/dsp`. Numbers are Microsoft's, from memory 
 A hundred weren't enough beside twenty busy programs: a round of their turns takes that long. What a program gives is heard after about 60 ms, whatever is kept ahead: only a new volume waits for those 200, and a program
 that ends is heard that much longer.
 
-**Voices.** `Beep` has one for the whole program, `PlaySound` and `MessageBeep` share another, each `waveOutOpen` has its own. When the kernel says 16, `waveOutOpen` answers 4 ("taken"), and
+**Voices.** `Beep` has one for the whole program, `PlaySound` another, `MessageBeep` a third (or it would end a program's music), each `waveOutOpen` has its own. When the kernel says 16, `waveOutOpen` answers 4 ("taken"), and
 the others stay silent for as long as the sound would take.
 
 - `Beep(frequency, milliseconds)`: a square wave at a quarter of full volume. 37 to 32767 Hz, otherwise 0 and error 87; above 20000 it is silent. Returns after that many milliseconds by the clock,
   without waiting for the 60 ms on their way: programs play tunes with it.
-- `MessageBeep(kind)`: 880 Hz for 120 ms, without waiting. Always 1.
+- `MessageBeep(kind)`: 880 Hz for 120 ms, without waiting, but all of it is written before it returns: it is heard also when the program ends right after. Always 1.
 - `PlaySoundA/W(name, module, flags)`, `sndPlaySoundA/W(name, flags)`, asked in this order, because `0x40004` contains `4`: no name, or flag `0x40`, ends what plays; `0x40004` is a resource of the kind
   `WAVE` in `module`; `4` is memory; `0x10000` is one of Windows' own sounds, for which the tone of `MessageBeep` is played; else a file. A file that isn't there: the tone and 1, as in Windows, or 0
   with flag `2`. Flag `1` returns at once, `8` with `1` repeats until ended, and with `0x10` the answer is 0 while another plays. Otherwise a new sound ends the one before.
@@ -182,6 +182,8 @@ the others stay silent for as long as the sound would take.
   done takes 16 away and sets 1. **Done means heard.** One header with 4 and 8 is played as many rounds as it says, until `waveOutBreakLoop`. A loop over several headers is played once.
 - A device has one thread, made with `kernel::thread`: it runs the program's function, which needs the thread's block and variables. No lock is held meanwhile, because programs call `waveOutWrite` from there.
   A header is touched only while it waits: the program frees it afterwards.
+- A header is done when its last sample was heard; one with another waiting behind it up to 60 ms earlier, when the card can have it. Without that, programs with less than 100 ms in all came too late with every one.
+- `waveOutReset` and `waveOutClose` wait until a function of the program that is just being told has come back, 2 seconds at most, and not when it is that function which calls them.
 - `waveOutReset`: what waits is dropped, every header is done, in order, before it returns, and the position is 0. `waveOutPause`: what wasn't heard is taken back (unheard before `0x5000`, less unheard after it)
   and played after `waveOutRestart`. Up to 60 ms are still heard after both.
 - `waveOutGetPosition`: written less unheard since the last reset, as milliseconds (1), frames (2) or bytes (4, and for every other kind).
@@ -218,7 +220,7 @@ Tried on 2026-12-29 with a prototype: `aplay`, `speaker-test` and `ffplay` (as `
 | `0xC004500A` | fragments | how many blocks in the upper 16 bits, their size as a power of two (4 to 16) in the lower. At most so much waits in the voice; at least 20 ms and at most half a second do. `0x7FFF` blocks: as many as there is room for |
 | `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. Never all blocks at once, but the last one the next time: exactly once round looks as if nothing had moved, and `aplay` waited for ever. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free |
 | `0x8004500F` | abilities | `0x1001`: version 1, knows the next two |
-| `0x40045010`, `0x80045010` | trigger | read and ignored; 2. A voice plays as soon as something is written |
+| `0x40045010`, `0x80045010` | trigger | without bit 1: what waits is dropped, which is how ALSA stops; 2. A voice plays as soon as something is written |
 
 - A program that asks for few small blocks is heard sooner, and breaks off sooner beside busy ones: that is its choice.
 - Less than a piece in a voice waits for the rest while the card has two pieces or more. Without that, every sound with small blocks had a hole after 23 ms.

@@ -70,7 +70,7 @@ impl Remote {
     pub fn say(&mut self, m: &str) -> String {
         // It may already have turned off; anything waiting for a picture then runs out of time.
         if writeln!(self.to, "{m}").is_err() { return String::new(); }
-        loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return l; } assert!(!l.contains("\"error\""), "{l}"); }
+        loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return l; } if l.contains("VM not running") { return String::new(); } assert!(!l.contains("\"error\""), "{l}"); }
     }
     pub fn events(&mut self, e: &str) { self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); std::thread::sleep(Duration::from_millis(50)); }
     pub fn click(&mut self, x: u32, y: u32, times: u32) {

@@ -315,6 +315,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_beep_and_play_files`, `windows_programs_play_piece_by_piece`, `windows_programs_stop_and_go_on` | `sounds.exe` (`system/samples`): what each function answers, how long it takes, and what is in the file. With a card and without |
 | `a_window_hears_at_once_that_a_sound_ended` | On the desktop, because in a script nothing waits for windows |
 | `a_windows_program_is_heard_beside_busy_ones`, `a_dos_program_is_heard_beside_busy_ones` | Coming too late with the next piece leaves no hole in a file, it only takes longer |
+| `sound_comes_back` | A card that stands still at times is used again, and QEMU stopped for a second and a half isn't taken for one |
+| `windows_games_are_heard` | Little ahead, filled again when it is done; a slow function of the program; a short sound beside music and right before the end |
 | `linux_programs_play_with_alsa`, `linux_programs_play_side_by_side_and_through_sdl` | `aplay`, `speaker-test` and `ffplay` of this computer: the tone, how long it is, and on which side |
 | `dos_programs_use_the_speaker`, `dos_programs_can_do_what_they_like_to_the_speaker` | `tones.com` (`system/dos`): a scale, the clock, the lowest tone, a short one right before the end, a million changes, the ports |
 | `without_a_card_sound_takes_as_long`, `only_a_way_that_works_is_used`, `beep_says_what_is_wrong` | No card, and a sound server that isn't there |

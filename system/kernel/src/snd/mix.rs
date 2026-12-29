@@ -56,10 +56,11 @@ impl Voice {
     pub fn place(&mut self) -> [usize; 3] {
         let size = self.block() as u64;
         let round = self.shape.filter(|s| s.0 < 0x7FFF).map_or(size * self.blocks() as u64, |(n, size)| (n * size) as u64);
-        // What waits is rounded, so this could go back by a frame, and a block would count twice. And the card can take everything at once: exactly
-        // once round looks as if nothing had moved, and ALSA would wait for ever. So the last block is told the next time.
+        // What waits is rounded, so this could go back by a frame, and a block would count twice.
         let before = self.told;
-        let took = (self.came - (self.delay() + self.parts).min(self.came as usize) as u64).clamp(before, before + round - size);
+        let mut took = (self.came - (self.delay() + self.parts).min(self.came as usize) as u64).max(before);
+        // The card can take everything at once. Exactly once round looks as if nothing had moved, and ALSA would wait for ever: the last block is told the next time.
+        if took > before && (took - before) % round == 0 { took -= size; }
         self.told = took;
         [took as usize & 0x7FFF_FFFF, (took / size).saturating_sub(before / size) as usize, (took % round) as usize]
     }

@@ -111,6 +111,9 @@ unsafe extern "system" fn told(h: usize, m: u32, own: usize, p: usize, _: usize)
         } _ => { WRONG.fetch_or(32, SeqCst); } }
     }
 }
+static INSIDE: AtomicU32 = AtomicU32::new(0);
+/// Takes its time, and says while it runs.
+unsafe extern "system" fn slow(_: usize, m: u32, _: usize, _: usize, _: usize) { if m == 0x3BD { unsafe { INSIDE.store(1, SeqCst); Sleep(50); INSIDE.store(0, SeqCst); } } }
 unsafe extern "system" fn window(h: usize, m: u32, w: usize, l: isize) -> isize { unsafe { DefWindowProcW(h, m, w, l) } }
 
 /// Makes a WAV in `FILE` and gives back its length. `kind`: 0 plain, 1 with other pieces before the sound, one of them odd; 2 cut short; 3 a length of all ones; 4 packed; 5 without a format; 6 no channels.
@@ -250,6 +253,46 @@ unsafe fn stops() {
         say!("closed: {}", waveOutClose(h));
     }
 }
+/// A second of sound with 23 ms in each of `K` parts and no more, each part filled again when it is done, as games do.
+unsafe fn round<const K: usize>() {
+    unsafe {
+        let h = open(0, 0, 0);
+        let whole = fill(0, 512 * 42, 441) as *mut i16;
+        let (mut p, t) = ([header(null_mut(), 0); K], now());
+        for i in 0..42 { let q = &mut p[i % K]; if i >= K { until_done(q); } *q = header(whole.add(i * 512) as *mut u8, 512); give(h, q); }
+        for q in &p { until_done(q); }
+        say!("round of {K}: {} ms, at {}, closed {}", now() - t, place(h, 2)[1], waveOutClose(h));
+    }
+}
+/// What the program's function uses is gone after the device was closed, so it may not run any more.
+unsafe fn slowly() {
+    unsafe {
+        let late = (0..6).filter(|i| {
+            let h = open(slow as *const () as usize, 0, 0x30000);
+            let mut p = header(fill(0, 220, 441), 220);
+            give(h, &mut p);
+            until_done(&p);
+            let e = if i % 2 == 0 { waveOutReset(h) } else { 0 } | waveOutClose(h);
+            e != 0 || INSIDE.load(SeqCst) != 0
+        }).count();
+        say!("still running after closing: {late}");
+    }
+}
+/// A short sound beside music doesn't end it, and one right before the end of the program is heard.
+unsafe fn chime() {
+    unsafe {
+        let n = wav(0, 300, 11025);
+        let _ = n;
+        PlaySoundA(&raw const FILE as *const u8, 0, 4 | 1 | 8);
+        Sleep(100);
+        MessageBeep(0);
+        Sleep(200);
+        say!("music still plays: {}", PlaySoundA(&raw const FILE as *const u8, 0, 4 | 1 | 0x10) == 0);
+        PlaySoundA(core::ptr::null(), 0, 0);
+        Sleep(200);
+        MessageBeep(0);
+    }
+}
 /// Left loud and right silent, and the other way round.
 unsafe fn sides() {
     unsafe {
@@ -302,7 +345,7 @@ extern "system" fn start() -> ! {
     unsafe {
         let (mut p, mut last) = (GetCommandLineA(), 0u8);
         while *p != 0 { if *p == b' ' { last = *p.add(1); } p = p.add(1); }
-        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), _ => second() }
+        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), b'r' => round::<3>(), b'd' => round::<2>(), b'c' => slowly(), b'n' => chime(), _ => second() }
         ExitProcess(0)
     }
 }

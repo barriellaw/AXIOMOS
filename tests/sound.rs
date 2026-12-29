@@ -112,10 +112,10 @@ fn it_says_how_far_the_card_has_got() {
         let mut d = Dice(rate as u64 + power as u64);
         while before < round * 5 / 2 {
             if d.below(2) == 0 { wrote += v.write(&vec![1; 1 + d.below(5000)]); } else { v.add(&mut [[0; 2]; PIECE]); }
-            // The card can take more at once than all blocks. Once round exactly would look as if nothing had moved, and ALSA would wait for ever.
+            // The card can take all blocks at once. Once round exactly would look as if nothing had moved, and ALSA would wait for ever.
             loop {
                 let [took, whole, at] = v.place();
-                assert!(took >= before && took <= wrote && took - before < round, "{what}: {before}, then {took} of {wrote}");
+                assert!(took >= before && took <= wrote && (took == before || (took - before) % round != 0), "{what}: {before}, then {took} of {wrote}");
                 counted += whole;
                 assert_eq!((counted, at), (took / v.block(), took % round), "{what}");
                 if took == before { break; }
@@ -124,10 +124,15 @@ fn it_says_how_far_the_card_has_got() {
             assert!(wrote - before <= v.whole() + 8, "{what}: {before} of {wrote}");
         }
         while v.waiting() > 0 { v.add(&mut [[0; 2]; PIECE]); }
-        let end = (0..200).map(|_| v.place()[0]).last().unwrap();
+        let end = (0..2).map(|_| v.place()[0]).last().unwrap();
         assert!(wrote - end < 4, "{what}: all {wrote} were taken, not {end}");
         v.reset();
         assert_eq!(v.place(), [0; 3], "{what}");
+        // Whoever asks seldom is told everything all the same.
+        let mut all = 0;
+        for _ in 0..200 { all += v.write(&vec![1; 1 << 18]); v.add(&mut [[0; 2]; PIECE]); }
+        let said = v.place()[0];
+        assert!(all - said <= v.whole() + v.block() + 8, "{what}: {said} of {all}");
     } }
 }
 #[test]

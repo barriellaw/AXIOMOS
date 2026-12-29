@@ -1,7 +1,7 @@
 //! Windows' sounds, from Microsoft's reference for `Beep`, `PlaySound` and the waveform functions, on top of `/dev/dsp`.
 //! That device takes half a second ahead. Here only a little is written ahead, so that "done" can mean that it was heard.
 use crate::{api, base::*, gui::{self, res}, kernel};
-use std::{collections::{HashMap, VecDeque}, fs::File, io::{self, Read, Write}, os::fd::AsRawFd, sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, thread::JoinHandle, time::{Duration, Instant}};
+use std::{collections::{HashMap, VecDeque}, fs::File, io::{self, Read, Write}, os::fd::AsRawFd, sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, thread::JoinHandle, time::{Duration, Instant}};
 use userland::syscall;
 
 type H = usize;
@@ -9,6 +9,8 @@ type H = usize;
 const AHEAD: usize = 200;
 const ONCE: usize = 20;
 const LOOK: Duration = Duration::from_millis(5);
+/// So much of a sound can be with the card already.
+const CARD: usize = 60;
 const LARGEST: u64 = 64 << 20;
 /// Answers of the waveform functions.
 const TAKEN: u32 = 4; const NO_DEVICE: u32 = 5; const UNSUPPORTED: u32 = 8; const BAD_ARGUMENT: u32 = 11; const BAD_FORMAT: u32 = 32; const PLAYING: u32 = 33; const UNPREPARED: u32 = 34;
@@ -45,7 +47,7 @@ impl Voice {
     fn hungry(&self) -> bool { self.unheard() < self.f.bytes(AHEAD) }
 }
 
-// ---- PlaySound and MessageBeep: one sound at a time ----
+// ---- PlaySound: one sound at a time ----
 struct Sound { f: Format, data: Vec<u8> }
 struct Playing { stop: Arc<AtomicBool>, ended: Arc<(Mutex<bool>, Condvar)>, thread: JoinHandle<()> }
 static PLAYER: Mutex<Option<Playing>> = Mutex::new(None);
@@ -120,6 +122,15 @@ unsafe fn play_sound(name: usize, flags: u32, path: impl Fn(usize) -> io::Result
     start(s, flags & 1 == 0, flags & 9 == 9, flags & 0x10 != 0)
 }
 
+// ---- MessageBeep ----
+/// A voice of its own, so that it doesn't end a program's music. All of it is written at once: it is heard also when the program ends right after.
+static CHIME: Mutex<Option<Voice>> = Mutex::new(None);
+fn chime() {
+    let mut c = CHIME.lock().unwrap();
+    if c.is_none() { *c = Voice::new(SQUARE).ok(); }
+    if let Some(v) = &*c { if v.unheard() > 0 { v.drop_all(); } let _ = (&v.file).write_all(&tone().data); }
+}
+
 // ---- Beep ----
 /// Kept from one `Beep` to the next: a tune is many of them.
 static BEEPER: Mutex<Option<Voice>> = Mutex::new(None);
@@ -138,7 +149,7 @@ fn beep(hz: u32, ms: u32) {
 /// A piece the program gave: where its header and its sound are, how long that is in all rounds, and how much of it was written.
 struct Piece { header: usize, data: usize, len: usize, all: u64, at: u64 }
 #[derive(Default)]
-struct State { waiting: VecDeque<Piece>, held: bool, closed: bool, written: u64 }
+struct State { waiting: VecDeque<Piece>, held: bool, closed: bool, written: u64, /** The thread that is just telling the program that a header is done. */ telling: u32 }
 struct Wave { id: H, voice: Voice, s: Mutex<State>, news: Condvar, volume: AtomicU32, to: usize, own: usize, kind: u32 }
 static WAVES: LazyLock<Mutex<HashMap<H, Arc<Wave>>>> = LazyLock::new(Default::default);
 static NEXT: AtomicUsize = AtomicUsize::new(0x5A00_0000);
@@ -156,6 +167,11 @@ impl Wave {
             0x50000 => unsafe { kernel::SetEvent(self.to); },
             _ => {}
         }
+    }
+    /// Waits until the program's own function has come back: afterwards it frees what that uses. Not when it is that function which asks, and not for ever, because it may wait for whoever asks.
+    fn settled(&self) -> MutexGuard<'_, State> {
+        let (me, s) = (unsafe { kernel::GetCurrentThreadId() }, self.s.lock().unwrap());
+        self.news.wait_timeout_while(s, Duration::from_secs(2), |s| s.telling != 0 && s.telling != me).unwrap().0
     }
     fn heard(&self, s: &State) -> u64 { s.written.saturating_sub(self.voice.unheard() as u64) }
     /// The next bytes to write, louder or quieter as the program wants it.
@@ -188,11 +204,17 @@ extern "win64" fn run(w: usize) -> u32 {
         // Where the first one ends, counted like `written`: what of the waiting ones was written lies behind what is done.
         let heard = w.heard(&s);
         let before = s.written - s.waiting.iter().map(|p| p.at).sum::<u64>();
-        if s.waiting.front().is_some_and(|p| p.at == p.all && before + p.all <= heard) {
+        // The last one is done when it was heard. One with another behind it is done as soon as the card can have it: a program that has only
+        // 70 ms in all and fills each one again when it is done would come too late every time.
+        let taken = heard + if s.waiting.len() > 1 { w.voice.f.bytes(CARD) as u64 } else { 0 };
+        if s.waiting.front().is_some_and(|p| p.at == p.all && before + p.all <= taken) {
             let h = done(&s.waiting.pop_front().unwrap());
+            s.telling = unsafe { kernel::GetCurrentThreadId() };
             drop(s);
             w.tell(0x3BD, h);
             s = w.s.lock().unwrap();
+            s.telling = 0;
+            w.news.notify_all();
             continue;
         }
         if !s.held && w.voice.hungry() && let Some(b) = w.next(&mut s) { let _ = (&w.voice.file).write_all(&b); continue; }
@@ -214,7 +236,7 @@ const DEVICE: &str = "AXIOM";
 
 api! {
     Beep(hz: u32, ms: u32) -> i32 { if !(37..=32767).contains(&hz) { set_error(87); return 0; } beep(hz, ms); 1 }
-    MessageBeep(k: u32) -> i32 { start(tone(), false, false, false); 1 }
+    MessageBeep(k: u32) -> i32 { chime(); 1 }
     PlaySoundW(n: usize, m: H, f: u32) -> i32 { play_sound(n, f, |n| wpath(n as W), |n| res::sound(m, n)) }
     PlaySoundA(n: usize, m: H, f: u32) -> i32 { play_sound(n, f, |n| apath(n as A), |n| { let (n, _text) = res::widened(n); res::sound(m, n) }) }
     // The older one: it knows neither resources nor Windows' own sounds.
@@ -248,7 +270,7 @@ api! {
     }
     waveOutClose(h: H) -> u32 {
         let Some(w) = wave(h) else { return NO_DEVICE };
-        { let mut s = w.s.lock().unwrap(); if !s.waiting.is_empty() { return PLAYING; } s.closed = true; }
+        { let mut s = w.settled(); if !s.waiting.is_empty() { return PLAYING; } s.closed = true; }
         w.news.notify_all();
         if WAVES.lock().unwrap().remove(&h).is_none() { return NO_DEVICE; }
         w.tell(0x3BC, 0);
@@ -289,7 +311,7 @@ api! {
     waveOutRestart(h: H) -> u32 { with(h, |w| { w.s.lock().unwrap().held = false; w.news.notify_all(); 0 }) }
     waveOutReset(h: H) -> u32 {
         with(h, |w| {
-            let all: Vec<usize> = { let mut s = w.s.lock().unwrap(); w.voice.drop_all(); (s.written, s.held) = (0, false); s.waiting.drain(..).map(|p| done(&p)).collect() };
+            let all: Vec<usize> = { let mut s = w.settled(); w.voice.drop_all(); (s.written, s.held) = (0, false); s.waiting.drain(..).map(|p| done(&p)).collect() };
             for p in all { w.tell(0x3BD, p); }
             0
         })

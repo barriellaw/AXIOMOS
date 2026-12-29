@@ -15,14 +15,14 @@ const AHEAD: usize = 6;
 const QUIET: usize = 2;
 const BYTES: usize = PIECE * 4;
 const TEN_MS: u64 = 10_000_000;
-/// A card that plays gives a piece back every 10 ms. One that has given none for so long never will.
+/// A card that plays gives a piece back every 10 ms. After so long without one, sound goes on by the clock, until the card gives something back after all.
 const GONE: u64 = 500_000_000;
 /// Where the parts of a piece are in its page: the stream's number, the samples, and the card's answer.
 const SAMPLES: usize = 16;
 const ANSWER: usize = SAMPLES + BYTES;
 
 /// `at` has the page of every piece that the card has, by the request's number.
-struct Card { dev: virtio::Device, asks: virtio::Queue, plays: virtio::Queue, page: u64, at: Vec<u64>, free: Vec<u64>, stream: u32, started: bool, /** When it gave something back, or got something after it had nothing. */ heard: u64 }
+struct Card { dev: virtio::Device, asks: virtio::Queue, plays: virtio::Queue, page: u64, at: Vec<u64>, free: Vec<u64>, stream: u32, started: bool, lost: bool, /** When it gave something back, or got something after it had nothing. */ heard: u64 }
 struct Sound { card: Option<Card>, voices: Vec<Rc<Voice>>, sum: [[i32; 2]; PIECE], /** Without a card: until when everything is played. */ until: u64,
     /** Whether something still waited when the card was last given all it may have, */ more: bool, /** and how often it ran out all the same. */ dry: u64, looked: u64, longest: u64, pieces: u64 }
 /// What one open file plays.
@@ -45,7 +45,7 @@ fn start(d: &pci::Device) -> Option<Card> {
     let (Some(asks), Some(plays)) = (dev.queue(0), dev.queue(2)) else { return no(&dev, "it has no queues") };
     if plays.size() < 3 * AHEAD { return no(&dev, "its queue is too short"); }
     let (Some(page), Some(free)) = (mem::alloc_frame(), (0..AHEAD).map(|_| mem::alloc_frame()).collect::<Option<Vec<u64>>>()) else { return no(&dev, "there isn't enough memory") };
-    let mut c = Card { asks, at: vec![0; plays.size()], plays, page, free, stream: 0, started: false, heard: 0, dev };
+    let mut c = Card { asks, at: vec![0; plays.size()], plays, page, free, stream: 0, started: false, lost: false, heard: 0, dev };
     c.dev.start();
     // What each stream can do is 32 bytes long.
     let fits = |b: &[u8]| {
@@ -78,16 +78,17 @@ impl Card {
         answer[..4] == 0x8000u32.to_le_bytes()
     }
     fn has(&self) -> usize { AHEAD - self.free.len() }
-    fn take_back(&mut self, now: u64) { while let Some((t, _)) = self.plays.done() { self.free.push(self.at[t as usize]); self.heard = now; } }
-    fn give(&mut self, sum: &[[i32; 2]; PIECE], now: u64) {
-        let Some(page) = self.free.pop() else { return };
+    /// Whether there was anything.
+    fn take_back(&mut self, now: u64) -> bool { let had = self.free.len(); while let Some((t, _)) = self.plays.done() { self.free.push(self.at[t as usize]); self.heard = now; } self.free.len() > had }
+    fn give(&mut self, sum: &[[i32; 2]; PIECE], now: u64) -> bool {
+        let Some(page) = self.free.pop() else { return false };
         if self.has() == 1 { self.heard = now; }
         let to = mem::p2v(page);
         unsafe {
             (to as *mut u32).write_volatile(self.stream);
             for (i, f) in sum.iter().enumerate() { (to.add(SAMPLES + i * 4) as *mut [i16; 2]).write_volatile(f.map(mix::held)); }
         }
-        match self.plays.send(&[(page, 4, false), (page + SAMPLES as u64, BYTES as u32, false), (page + ANSWER as u64, 8, true)]) { Some(t) => self.at[t as usize] = page, None => self.free.push(page) }
+        match self.plays.send(&[(page, 4, false), (page + SAMPLES as u64, BYTES as u32, false), (page + ANSWER as u64, 8, true)]) { Some(t) => { self.at[t as usize] = page; true } None => { self.free.push(page); false } }
     }
 }
 impl Sound {
@@ -101,8 +102,13 @@ impl Sound {
         for v in self.voices.iter().filter(|v| v.waiting() > 0) { v.v.borrow_mut().add(&mut self.sum); v.last.set(self.pieces); v.played.set(v.played.get() + 1); }
         self.voices.retain(|v| !v.closed.get() || v.waiting() > 0);
     }
+    /// Without a card, as far ahead as one would have it.
+    fn by_clock(&mut self, now: u64) {
+        self.until = self.until.max(now);
+        while self.until < now + AHEAD as u64 * TEN_MS && self.waiting() { self.mix(); self.until += TEN_MS; }
+    }
     /// How many pieces have been heard.
-    fn heard(&self) -> u64 { self.pieces - self.card.as_ref().map_or_else(|| self.until.saturating_sub(arch::now_ns()).div_ceil(TEN_MS), |c| c.has() as u64) }
+    fn heard(&self) -> u64 { self.pieces - self.card.as_ref().filter(|c| !c.lost).map_or_else(|| self.until.saturating_sub(arch::now_ns()).div_ceil(TEN_MS), |c| c.has() as u64) }
 }
 
 /// A new voice for the running program.
@@ -128,6 +134,8 @@ impl Voice {
     /// The control calls of the Open Sound System. What it answers is one number, or four about the room.
     pub fn ask(&self, req: u64, n: i32) -> Result<[i32; 4], i32> {
         let mut v = self.v.borrow_mut();
+        // What empties it or changes what it is can make room, and nobody plays anything that would say so later.
+        if matches!(req, 0x5000 | 0x40045010 | 0xC0045002..=0xC0045006 | 0xC004500A) { self.played.set(self.played.get() + 1); }
         let one = |n: usize| [n as i32, 0, 0, 0];
         Ok(match req {
             0x5000 => { v.reset(); one(0) }
@@ -148,8 +156,8 @@ impl Voice {
             0xC0045004 => one(v.block()),
             0xC004500A => { v.set_shape(n as u32); [n, 0, 0, 0] }
             0x800C5012 => { let [all, blocks, at] = v.place(); [all, blocks, at, 0].map(|n| n as i32) }
-            // It plays as soon as something was written, and can't be held.
-            0x40045010 => one(0),
+            // It plays as soon as something was written, and can't be held. Without the bit for playing, ALSA wants it to stop at once.
+            0x40045010 => { if n & 2 == 0 { v.reset(); } one(0) }
             0x80045010 => one(2),
             0x8004500F => one(0x1001),
             0x8010500C => { let (size, all) = (v.block(), v.blocks()); let free = v.room().min(size * all); [free / size, all, size, free].map(|n| n as i32) }
@@ -164,21 +172,20 @@ impl Voice {
 /// Gives the card what it needs next. Called between any two turns of programs, and never while something waits for a device: it asks for memory.
 pub fn poll() {
     let (s, now) = (SOUND.get(), arch::now_ns());
-    let Some(mut c) = s.card.take() else {
-        // As far ahead as a card would have it.
-        s.until = s.until.max(now);
-        while s.until < now + AHEAD as u64 * TEN_MS && s.waiting() { s.mix(); s.until += TEN_MS; }
-        return;
-    };
+    let Some(mut c) = s.card.take() else { return s.by_clock(now) };
     if c.has() > 0 { s.longest = s.longest.max(now - s.looked); }
+    // Nobody looked for long: this computer slept, or stood still. That says nothing about the card.
+    if now - s.looked > GONE / 5 { c.heard = now; }
     s.looked = now;
-    c.take_back(now);
+    if c.take_back(now) && c.lost { c.lost = false; log!("[axiom] the sound card plays again"); }
+    if !c.lost && c.has() > 0 && now - c.heard > GONE { c.lost = true; log!("[axiom] the sound card stopped playing: sound goes on without it, unheard, until it plays again"); }
+    if c.lost { s.card = Some(c); return s.by_clock(now); }
     if s.more && c.has() == 0 { s.dry += 1; if s.dry == 1 { log!("[axiom] sound: the card ran dry"); } }
-    let mut why = (c.has() > 0 && now - c.heard > GONE).then_some("it stopped playing");
     // A card that got nothing for a while takes what comes next faster than it plays, to make up for it. So once it runs, it gets a little silence.
     // And a voice with less than a piece gets time for the rest while the card has enough, or its sound would have a hole there.
-    while !c.free.is_empty() && if c.has() < QUIET { s.waiting() || c.started } else { s.waiting() && s.whole() } { s.mix(); c.give(&s.sum, now); }
+    while !c.free.is_empty() && if c.has() < QUIET { s.waiting() || c.started } else { s.waiting() && s.whole() } { s.mix(); if !c.give(&s.sum, now) { break; } }
     s.more = s.waiting();
+    let mut why = None;
     if !c.started && c.has() > 0 {
         c.started = c.ask(&[0x104, c.stream], &mut [0; 4]);
         c.heard = arch::now_ns();

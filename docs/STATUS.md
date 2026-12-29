@@ -27,11 +27,11 @@ hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 20
 **One program as the terminal of another**
 
 - Sound (10): `beep` plays the tones it is told, one after the other and two at once, found again in the file that QEMU 8.2.2 writes. A test program goes through everything `/dev/dsp` can do, with a card, without
-  one, and with one that stops at once: a sound takes equally long each time. Beside twenty programs that never rest, and while 200 MB are saved or the disk is slow, the card always had enough. The longest
-  time between two looks was 5 ms beside programs and 37 at a save; without refilling in between it was 144. The window was not tried with sound.
+  one, and with one that stops at once: a sound takes equally long each time. Beside twenty programs that never rest, and while 200 MB are saved or the disk is slow, the card had enough, except at times when
+  this computer was busy itself. The longest time between two looks was 5 ms beside programs and 37 at a save; without refilling in between it was 144. It goes on after all of AXIOM stood still for a second and a half (QEMU stopped; no laptop was put to sleep). The window was not tried with sound.
 - Sound of Linux programs that weren't written for AXIOM: `aplay` (also with a buffer of 23 ms, and two at once), `speaker-test` and `ffplay`, the last through SDL2 with ALSA and with `/dev/dsp`. The right tones, each as long as it is.
 - Sound of Windows programs: a test program, `sounds.exe`, uses `Beep`, `MessageBeep`, `PlaySound` (files, memory, resources, damaged ones) and `waveOut` (told by a function, a window and an event; held, ended, repeated, louder on
-  one side). Of DOS programs: `tones.com` plays with the PC's speaker, waiting by the BIOS and by the clock at `40:6C`, which used to move only once a second. Both beside busy programs, and without a card.
+  one side), also with only 46 ms in all, and from a function that takes its time. Of DOS programs: `tones.com` plays with the PC's speaker, waiting by the BIOS and by the clock at `40:6C`, which used to move only once a second. Both beside busy programs, and without a card.
 - `/dev/ptmx` and `/dev/pts`: a test program, `terms`, prints the same on this computer and inside AXIOM: opening, reading, writing, closing, full queues, what is typed, epoll, size, signals and whose terminal it is.
 - `script` (util-linux 2.39) runs a command in a terminal of its own on every test run and ends with its code. By hand on 2026-12-28: 200,000 lines through it, with the same sum as here.
 - Ran once by hand on 2026-12-28: `tmux` 3.4 (a session that nobody looks at, typing into it, reading its screen, a second pane, one shown in a terminal, ending it), an interactive `bash` with a
@@ -462,7 +462,8 @@ packages, Windows scripts.
   `mciSendString`; and DOS programs that move the speaker themselves or want a Sound Blaster. No recording. No volume to set, except on this computer: ALSA's mixer finds nothing. A sound that Windows repeats over several pieces is played once.
 - A Linux program from a package is heard with ALSA only when `libasound2-data` and `libasound2-plugins` are opened as well. Otherwise ALSA names the file it misses.
 - **Nobody has listened to it from inside a program that wasn't written here.** The tests read the file that QEMU writes.
-- Sound comes about 60 ms late. It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB).
+- Sound comes about 60 ms late. It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB). So it does when a program reads 100 MB or more at once.
+- `PlaySound` plays no WAV files with 24 or 32 bits, and no packed ones. The DOS speaker can stay up to 300 ms late after this computer was busy, until the tune pauses.
 - After Control+C a program is still heard for up to half a second, a Windows program for 200 ms.
 - Of Linux programs made with Qt or GTK, only `kcalc`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.
 - One processor. No AVX.

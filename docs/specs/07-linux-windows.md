@@ -128,8 +128,8 @@ ClientMessage of that kind. Otherwise close that program's connection.
 Key codes: X11 key code = scan code + 8 for unextended keys. Extended keys arrive with the
 top bit set (`ps2.rs`); map them through a table to the usual X11 codes (arrows 111, 113,
 114, 116; Home 110; End 115; Page Up 112; Page Down 117; Insert 118; Delete 119).
-`GetKeyboardMapping` answers from a table built from the same layout as `PLAIN` and `SHIFT`
-in `ps2.rs`.
+`GetKeyboardMapping` answers from a table built from the same layout (`system/keys.rs`, 14) as
+the kernel's `ps2.rs`.
 
 ### Connection set-up
 

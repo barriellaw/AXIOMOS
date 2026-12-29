@@ -74,7 +74,7 @@ already work. Look first. Full touchpad use, with several fingers, needs its rea
   when the description is refused.
 - Keys become the same `Key` values as PS/2 gives, so nothing after `ps2::event` changes. Caps
   Lock lights follow.
-- Held keys repeat in the kernel: 500 ms, then 30 a second (spec 14 makes it a setting).
+- Held keys repeat in the kernel: 500 ms, then 30 a second (no setting changes that yet).
 - When a keyboard goes away, its held keys are let go.
 - Touchpad: one finger moves, tap clicks, two fingers scroll (the wheel event, kind 7), two-finger
   tap is the right button. A touch wider than a finger is ignored, and so are touches within 300

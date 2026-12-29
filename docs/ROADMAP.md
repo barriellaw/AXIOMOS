@@ -284,7 +284,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 09 | Stages 1 to 4 | none |  |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |
-| 14 | Stages 3 and 4 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 and 2 are built. What is left needs only `desktop.rs` |
+| 14 | Stages 3 and 4 | `desktop.rs`, `fs.rs`, `gui.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stages 1 and 2 are built. What is left needs `desktop.rs` and `gui.rs` |
 | 15 | WordPad, Task Manager, `find` | `gui.rs` | signtool waits for 09 |
 | 16 | Stages 1 to 3 | none | Sound can come along: 10 is built |
 | 17 | All stages | `desktop.rs` | Little contact with others |

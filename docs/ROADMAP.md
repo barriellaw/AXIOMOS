@@ -64,7 +64,7 @@ from one.
 | Saved files aren't encrypted; the system isn't checked at start | `README.md`; the loader starts whatever `/axiom/kernel.elf` is |
 | No installer, updates, backups, app store, search, help or notices | Nothing in `desktop.rs` or `system/userland/` |
 | No service has a user of its own | Services start with AXIOM and at their times, and are held to limits since 2026-12-28, but all run as the administrator. Spec 63, stage 4 |
-| The kernel does little to limit its own mistakes | `arch::init` turns on SMEP, not SMAP or UMIP; the window at `PHYS` can write the kernel's own code; the address never changes (`link.ld`). Spec 64 |
+| The kernel can use a program's memory by accident, and always lies at the same address | `arch::init` turns on SMEP and UMIP, not SMAP; `link.ld`. Since 2026-12-29 its code can't be written at a second address, and its heap notices damage. Spec 64, stages 3 and 4 |
 | Nobody can see what connected where, or what changed | `net::state` has two counters for the whole computer. Spec 74 |
 | A dead thread's lock is never given on; folders' times don't change | Arm 273 in `sys::call`; `fs.rs`. Spec 75, stages 2 to 4 |
 | Nothing knows of proxies or of networks that want a sign-in | No word of either in `system/` or, before spec 76, in `docs/` |
@@ -214,7 +214,7 @@ It also needs 14, 20 and 35.
 | 58 | [Accessibility](specs/58-accessibility.md) | 10, 30, 35, 42 | large | Many people can't use it at all |
 | 59 | [Languages](specs/59-languages.md) | 14, 30, 35 | large | English only |
 | 60 | [Printers, scanners, USB sticks and phones](specs/60-printers-and-phones.md) | 38, 44, 51 | large | None work |
-| 64 | [A kernel that limits its own mistakes](specs/64-kernel-hardening.md) | none for stages 1 and 2; 41 for stage 3; 20 before stage 4 | medium | The kernel's code can be written through a second address |
+| 64 | [A kernel that limits its own mistakes](specs/64-kernel-hardening.md) | 41 for stage 3; 20 before stage 4 | medium | Stages 1 and 2 built 2026-12-29: its code can't be written at a second address, and its heap notices damage. Stage 3 waits for 41 |
 | 66 | [Everyday apps](specs/66-everyday-apps.md) | 35 for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 | large | Mail, films, photos, archives, a picture of the screen: none |
 | 67 | [Passkeys, security keys and passwords](specs/67-passkeys-and-passwords.md) | 38, 46 for stage 1; 49, 50, 51, 52 for later stages | large | Many people can't sign in to their bank or work without one |
 | 69 | [Reaching a computer from elsewhere, and getting help](specs/69-remote-help.md) | 44, 49, 50, 63 for stage 1; 51, 57 for stages 2 to 4, 61 for stage 5 | large | A beginner's help is usually somewhere else |
@@ -262,8 +262,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stages 1 and 2 of 64, small and useful at once; then 26, which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: 26, which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+of 37, stages 1 and 2 of 64, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -312,14 +312,13 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
-| 64 | Stages 1 and 2 | `arch.rs`, `mem.rs` | Small, and useful at once |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 | 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6 not together with 26 |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
 | 83 | Stages 1 and 2 | none | Needs the programs from a Linux PC. Sound waits for 10 |
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
-| 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program. Not together with 64, stage 1 |
+| 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49, 30, 19. The one exception, stage 1 of
@@ -328,7 +327,7 @@ and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest
 widen who can use it.
 
 With several agents, a first round that meets rarely: 32, 49, 30, 18, 62 (stage 1)
-and 36. Then 07, 64 (stage 1), 19, 28 and 35.
+and 36. Then 07, 19, 28 and 35.
 
 ## Decisions that shape several specs
 

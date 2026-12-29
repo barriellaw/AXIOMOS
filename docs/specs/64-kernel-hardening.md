@@ -1,8 +1,8 @@
 # 64. A kernel that limits its own mistakes
 
-**Status:** Not built.
-**Needs first:** nothing for stages 1 and 2; 41, stage 2 for stage 3; 20, stage 5 before stage 4 is
-worth much.
+**Status:** Stage 1 built 2026-12-29 (`ee8abee`): UMIP, and the kernel's code and constants read-only at `PHYS` too. Stage 2 built the same day (`bec248a`, `5179c64`,
+`58d7cd1`): checks in the heap. What a review found: `23b9c78`. Stages 3 and 4 aren't built. The table under "Why" says how it was before.
+**Needs first:** 41, stage 2 for stage 3, which is next; 20, stage 5 before stage 4 is worth much. Stages 1 and 2 needed nothing.
 **Needed by:** 62, stage 6 (the outside review looks at this first).
 
 ## Why
@@ -76,7 +76,7 @@ address. **Don't claim more than that anywhere.**
   without UMIP, KVM imitates it for all but `smsw`. The `processor:` line in the log shows `cr4`;
   `hardware` (37, stage 5) will say it to people.
 - **Rights at `PHYS`** after `mem::init`: every page from the kernel's first to `RODATA_END`
-  (`link.ld`) is read-only there too, the rest writable, none runnable. Where these pages lie is
+  (`link.ld`), the table of functions it calls by address (`.got`) among them, is read-only there too, the rest writable, none runnable. Where these pages lie is
   read from the kernel's own mapping; one that is missing there or can be written stops the start.
   The loader maps in pieces of 2 MB, so split those that hold such a page into 4 KB ones:
   - with a walker of its own. `mem::entry` knows no large pieces and would take the kernel's own
@@ -156,11 +156,14 @@ address. **Don't claim more than that anywhere.**
   computer can give, the kernel does one wrong thing on purpose and logs `nothing stopped it` if it
   goes on. One start for each. **A panic alone proves nothing:** a damaged list already ended in one
   before, somewhere later.
-  - Writes to its code and to its constants through `PHYS`: the byte that is there already, after
+  - Writes to its code, its constants, that table and the last protected byte through `PHYS`: the byte that is there already, after
     checking that it is the same one. Wanted: `trap 14 err 0x3` at exactly that address. `0x2` would
     only mean that nothing is there.
   - Gives back a slot of 16 and of 64 bytes and a large run twice, and changes the first or the
-    second word of a free slot, also in one bit only. Wanted: the message, word for word.
+    second word of a free slot, also in one bit only. Copies one free slot into another, and forges
+    one as somebody would who knows everything but the two numbers. Wanted: the message, word for word.
+  - The page written to is still of the usual kind of memory (bits 3, 4 and 7 of its entry are 0), and
+    nothing in it can be run.
   - Stage 3: reads a program's page outside the window.
 - `attack`: `sgdt`, `sidt`, `sldt` and `str` end the child by signal 11 where CPUID has the bit; stage
   3: a child that sets `AC` with `popf` and then makes each kind of call; stage 4: a search of `/proc`

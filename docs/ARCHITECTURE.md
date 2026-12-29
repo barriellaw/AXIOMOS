@@ -69,7 +69,7 @@ compile the same source file through `#[path]`. Change it in one place and both 
 | `exec::STACK` to `USER_TOP` | First thread's stack (8 MB) | `exec.rs` |
 | `0x5555_5555_4000` | Where a position-independent Linux program is placed | `exec.rs` |
 | `mem::CLOCK` (`0x7FFE_0000`) | The page Windows programs read the time from | `mem.rs` |
-| `PHYS` (`0xFFFF_8000_0000_0000`) | All physical memory, for the kernel | `bootinfo.rs` |
+| `PHYS` (`0xFFFF_8000_0000_0000`) | All physical memory, for the kernel. Its own code and constants can only be read here (`protect_kernel`) | `bootinfo.rs` |
 | `SCREEN` (`0xFFFF_A000_0000_0000`) | The screen | `mem.rs` |
 | `DEVICES` (`0xFFFF_A040_0000_0000`) | Device registers, uncached (`mem::device`) | `mem.rs` |
 | `HEAP` (`0xFFFF_C000_0000_0000`) | The kernel's own heap | `mem.rs` |
@@ -85,6 +85,11 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - A futex in shared memory is known by its place in the computer's memory, any other by its address.
 - The kernel keeps the last 16 MB of free memory for itself (`alloc_user`). It can't recover from
   running out, so whatever it keeps for a program asks `mem::tight` first.
+- `mem::init` cuts the 2 MB pieces of `PHYS` that hold the kernel's code and constants into pages and takes the right to write from them. `mem::entry` knows
+  no large pieces: for an address in `PHYS` there are `piece` and `page_of`.
+- The kernel's heap hands out slots of 16 to 2,048 bytes and, above that, whole pages with an unmapped one behind them. The first two words of a free slot are the next
+  slot and a check, both turned over with two random numbers and the slot's address. A wrong check, or something given back twice, stops the kernel with a message.
+  It finds accidents. It doesn't stop somebody who can already write where they like. Spec 64 lists what it misses.
 - QEMU is started with 1024 MB (`src/lib.rs`).
 
 ## Programs and taking turns

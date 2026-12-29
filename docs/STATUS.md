@@ -1,12 +1,12 @@
 # Status
 
-Last checked 2026-12-28. Update this file when something new runs or stops running. Every
+Last checked 2026-12-29. Update this file when something new runs or stops running. Every
 "ran" line names a program that actually ran inside AXIOM.
 
-## Verified on 2026-12-28
+## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 414 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed those there were at `6b5d489` on 2026-12-29. At `59df6ea` one failed there, because it asked an older Linux about its own mistake; the test is mended and hasn't run there since. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 416 passed, 13 ignored (ten run inside AXIOM: `attack`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed those there were at `01cc87e` on 2026-12-29. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -308,9 +308,16 @@ packages, Windows scripts.
 - Timers and who sent a signal (spec 24, stage 4), 2026-12-28. The sample `rings` prints the same here and inside AXIOM: 222 to 226, 127 to 129, 297, what a handler and a signal file are told for 62, 200, 234,
   a timer, an alarm, a key, a child and fourteen kinds of fault, and a timer of the C library's that calls a function. coreutils `timeout` uses a timer now. 500 programs with 32 timers each, all ringing at every
   turn, cost another program nothing that could be measured (200 short sleeps: 367 ms, and 329 without the timers).
+- A kernel that limits its own mistakes (spec 64, stages 1 and 2), 2026-12-29. Asked to by a setting, the kernel wrote to its own code, its constants and its table of functions through `PHYS`: refused each
+  time (trap 14, error 3). It damaged free pieces of its heap in six ways and gave back a piece of 16, of 64 and of 8,192 bytes twice: stopped each time with the message that says so. `sgdt`, `sidt`, `sldt` and
+  `str` end a program where the processor has UMIP. It starts without it too (QEMU's `qemu64,+smep`). Counted in instructions, no kind of call became more than 1.4% dearer.
 
 ## Known gaps
 
+- **What the kernel's own limits miss** (spec 64): they find accidents and don't stop somebody who can already write into the kernel's memory. The kernel can still read and write a program's memory by accident (stage 3), and always lies at
+  the same address (stage 4). In the heap a write behind the first 16 bytes of a free piece, or past a piece into one in use, goes unnoticed. The list of free pages has no check. Nobody tried a real processor without UMIP or RDSEED.
+- The kernel's heap ignores a wish to begin at a multiple of more than 4,096. Nothing asks for one.
+- A program that starts another and waits for it takes a whole tick of the clock, 1 ms, each time (measured 2026-12-29, cause not looked for).
 - **Terminals of programs:** Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
 - Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).
 - A program's file can be written into while the program runs. What it hasn't read yet then comes from the changed file, so it can crash; Linux refuses with error 26. Putting a new
@@ -484,5 +491,6 @@ still ahead.
 ## Loose ends in the repository
 
 - `craft.json` records the stack as "Rust + egui (eframe)". The code uses neither.
+- Cargo doesn't know of `system/dos/com.ld`, as it didn't of the kernel's `link.ld` until 2026-12-29: after a change to it alone, touch `system/dos/src` too. Read in `build.rs`, not tried.
 - The owner prefers that decisions are made and stated plainly, so that they can be changed,
   over being asked about each one.

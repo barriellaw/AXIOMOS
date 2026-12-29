@@ -171,6 +171,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `Drop for Open` can close the last end of a pseudo-terminal, also while a program ends. Nothing in it may use `task::cur()`, look up a path or look at a table of files, and files are let go only
   when no table is borrowed. What prints or types into a `Pty` has a limit, and `Tty::reserve` asks for all that memory when it is made: nothing may grow
   those queues later. Only a program that writes waits for room, and `Tty::out` drops the rest.
+- `mem::entry` is never asked about an address in the window at `PHYS`: the loader mapped it in pieces of 2 MB, and `entry` would take what lies there for a table. `piece` and `page_of` know them.
+- A new way through the kernel's heap checks a slot before it takes it and wipes both words, or a slot whose owner never wrote comes back as "freed twice". It needs a case in `mem::hurt`
+  and in `the_kernel_limits_itself`. The heap's two numbers and what a slot holds are never logged.
 - A page entry with `mem::NOT_OURS` belongs to a shared file. Give pages back with `let_go`, never with
   `free_frame` directly.
 - The kernel stops when it runs out of memory. Ask `mem::tight` before keeping bytes for a program. Bytes go into a pipe only with `Pipe::put`, after `Pipe::free` said how many: without memory a pipe stays small and its writer waits.
@@ -187,7 +190,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - TCP takes every byte it promised room for, whatever the socket's queue says by then. Otherwise transfers stall.
 - `acpi.rs` imports nothing from the kernel. Whatever is newly believed from a table needs a lie about it in `damaged_tables_do_no_harm`.
 - `system/zone.rs` imports nothing and takes no memory. Whatever is newly believed from a zone file needs a lie about it in `a_damaged_zone_file_does_no_harm`.
-- Numbers for a key, a salt or a nonce come from `random::for_keys`. `random::fill` also answers before there are enough. Nothing that counts may
+- Numbers for a key, a salt or a nonce come from `random::for_keys`. The heap's two are the only exception (`for_heap`): they are made before the generator is. `random::fill` also answers before there are enough. Nothing that counts may
   go into early answers, and a new source needs a rule in `nothing_counts_for_nothing`.
 - The disk driver and the keyboard call `random::moment` too, so nothing in `random.rs` may hold `ALL` while it waits for a device.
 - `random::moment` is called by the tick: it asks for no memory and logs nothing. Never log a number, only where it came from.

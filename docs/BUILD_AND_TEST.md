@@ -314,6 +314,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |
 | `calls_can_be_traced` | `AXIOM_TRACE=calls` writes a program's calls to the log, wrong paths included, and nothing without it. It runs `traced` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
+| `the_kernel_limits_itself` | With the `fw_cfg` entry `opt/axiom/hurt` the kernel does one wrong thing on purpose: writes to its own code, constants and table of functions, damages its heap, gives something back twice. Each stops it with the right message |
+| `any_processor_will_do` | AXIOM starts on a processor without UMIP, and uses it on QEMU's best one |
 | `a_crash_leaves_its_reason` | AXIOM crashes, restarts by itself, and the reason is in `/var/log/last-start.txt`, with addresses that can be named. Also after the desktop, and when it crashes again on the way |
 | `a_crash_waits_for_a_key` | With no memory left the crash's screen still says why, and stays until a new key, not one pressed at once or held. The desktop then says what happened, and names no file that isn't there. After a restart from the menu it says nothing |
 | `a_crash_doesnt_wait_for_ever` | With nobody there it restarts after 30 seconds. Without a save disk two messages follow, and both can be read |
@@ -401,6 +403,9 @@ Helpers, in `tests/common/mod.rs` so that every test file can use them:
   QEMU after that and prints what AXIOM had said.
 - `Remote` talks to QEMU's control socket (QMP): `click(x, y, times)` and `colour(x, y)`,
   which takes a screen dump and reads one pixel.
+
+**Measuring what a change costs.** Time differs from run to run by more than most changes. With `-accel tcg -icount shift=0,sleep=off` QEMU counts instructions, and the
+time a program inside AXIOM reads is that count: two runs agree to 0.1%. Waiting takes whole ticks there, so measure calls that don't wait.
 
 On the reference machine the whole suite takes about a minute and a half with KVM (95 seconds on 2026-12-28).
 

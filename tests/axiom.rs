@@ -4074,16 +4074,23 @@ fn shown(p: &[u8], text: &str, f: &draw::Face) -> Option<(i32, i32)> {
     for c in text.chars() {
         let g = draw::paint(strokes, draw::place(strokes, c), f);
         for (i, d) in g.dots.iter().enumerate() {
-            let (dx, dy) = (i as i32 % g.w, i as i32 / g.w);
-            // A letter's picture may reach into the next one's.
-            if dx < g.advance { match d { 0 => none.push((x + dx, dy)), 255 => full.push((x + dx, dy)), _ => {} } } else if *d > 0 { over.push((x + dx, dy)); }
+            let (dx, dy) = (i as i32 % g.w - g.left, i as i32 / g.w);
+            // A letter's picture may reach into its neighbours'.
+            if (0..g.advance).contains(&dx) { match d { 0 => none.push((x + dx, dy)), 255 => full.push((x + dx, dy)), _ => {} } } else if *d > 0 { over.push((x + dx, dy)); }
         }
         x += g.advance;
     }
     none.retain(|d| !over.contains(d));
     full.retain(|d| !over.contains(d));
-    assert!(full.len() > 4, "nothing to look for in {text}");
     let at = |x: i32, y: i32| { let i = ((y * 1280 + x) * 3) as usize; &p[i..i + 3] };
+    // Small letters cover no dot wholly. Then it has to be black on white, each dot as grey as it should be.
+    if full.len() <= 4 {
+        let mut dots = Vec::new();
+        let mut x = 0;
+        for c in text.chars() { let g = draw::paint(strokes, draw::place(strokes, c), f); for (i, d) in g.dots.iter().enumerate() { let dx = i as i32 % g.w - g.left; if (0..g.advance).contains(&dx) && !over.contains(&(x + dx, i as i32 / g.w)) { dots.push((x + dx, i as i32 / g.w, 255 - d)); } } x += g.advance; }
+        dots.sort_by_key(|d| d.2);
+        return (0..800 - f.h).flat_map(|y| (0..1280 - x).map(move |x| (x, y))).find(|&(x, y)| dots.iter().all(|d| at(x + d.0, y + d.1).iter().all(|a| a.abs_diff(d.2) < 3))).map(|(left, y)| (left + x, y));
+    }
     (0..800 - f.h).flat_map(|y| (0..1280 - x).map(move |x| (x, y))).find(|&(x, y)| {
         let (ink, ground) = (at(x + full[0].0, y + full[0].1), at(x + none[0].0, y + none[0].1));
         let near = |a: &[u8]| a.iter().zip(ground).all(|(a, b)| a.abs_diff(*b) < 12);
@@ -4494,6 +4501,170 @@ fn windows_programs_show_other_alphabets() {
     d.keys("alt+f4");
     d.menu(0);
     d.off("turning off");
+    let _ = fs::remove_file(data);
+}
+
+fn sizes() -> std::path::PathBuf { Path::new(axiom_host::SOCKETS).with_file_name("sizes.exe") }
+static STROKES: &[u8] = include_bytes!(concat!(env!("AXIOM_FONTS"), "/strokes.bin"));
+/// Where a text drawn at 20, 10 has ink: left, top, right, bottom.
+fn ink(text: &str, f: &draw::Face) -> [i32; 4] {
+    let (mut x, mut b) = (20, [i32::MAX, i32::MAX, -1, -1]);
+    for c in text.chars() {
+        let g = draw::paint(STROKES, draw::place(STROKES, c), f);
+        for (i, _) in g.dots.iter().enumerate().filter(|d| *d.1 > 0) { let (px, py) = (x - g.left + i as i32 % g.w, 10 + i as i32 / g.w); b = [b[0].min(px), b[1].min(py), b[2].max(px), b[3].max(py)]; }
+        x += g.advance;
+    }
+    b
+}
+/// What a Windows program is told about a font has to be what is drawn, or its window is laid out by numbers that aren't true.
+#[test]
+fn windows_programs_get_the_font_they_ask_for() {
+    if !ready() { return; }
+    let t = inside("sizes", "/t/sizes.exe h\necho code $?\n/t/sizes.exe d\necho code $?\n", &[("/t/sizes.exe", &sizes())]);
+    let face = |h, w, bold, fixed| draw::Face::of(h, w, bold, false, fixed);
+    for (what, name, f, letters) in [("default", "AXIOM", face(20, 0, false, false), 16), ("stock fixed", "AXIOM Mono", face(18, 0, false, true), 14), ("-11", "AXIOM", face(14, 0, false, false), 11), ("32", "AXIOM", face(32, 0, false, false), 26), ("-48 bold", "AXIOM", face(60, 0, true, false), 48),
+        ("slanted", "AXIOM", face(20, 0, false, false), 16), ("fixed", "AXIOM Mono", face(20, 0, false, true), 16), ("by name", "AXIOM Mono", face(20, 0, false, true), 16), ("wide", "AXIOM", face(20, 16, false, false), 16), ("nothing asked", "AXIOM", face(20, 0, false, false), 16),
+        ("least", "AXIOM", face(200, 400, false, false), 160), ("most", "AXIOM", face(200, 0, true, false), 160), ("tiny", "AXIOM", face(6, 1, false, false), 5)] {
+        let (h, bold) = (f.h, matches!(what, "-48 bold" | "most"));
+        let line = [h, h * 3 / 4, h - h * 3 / 4, h - letters, 0, width("x", &f), draw::widest(STROKES, &f), if bold { 700 } else { 400 }];
+        has(&t, &[&format!("{what}: {name} {line:?} pitch {} text {:?} letters {:?}\n", if f.fixed { "32" } else { "23" }, [width("Größe Ж世 W", &f), h], ["A", "B", "C"].map(|c| width(c, &f)))]);
+    }
+    has(&t, &["at first true\n", "again 92 92 [-13, 0, 450, 0, 700] [1, 1, 0, 1, 2, 3, 4, 34] true\n", "in bytes 60 [243, 255, 255, 255] Größe\n", "a part 4 7\n", "made in bytes -20 Consolas\n", "no name true\n",
+        "nothing 0 and 0\n", "deleted 100 0\n", "saved 1 2: 60 [1, 50, 1, 100, 0, 0, 0]\n", "deep 64\n"]);
+    let ui = |s: &str| width(s, &draw::UI);
+    let at = [ui("a"), ui("ab"), ui("ab\u{1F600}"), ui("ab\u{1F600}"), ui("ab\u{1F600}c"), ui("ab\u{1F600}cd")];
+    has(&t, &[&format!("places {at:?}, 4 fit {:?} {:?} 1\n", [at[0], at[1], at[2], at[3], -1, -1], [at[5], 20]), "one dot less 1 2\n", "absurd 0 0 0 0 0 [5, 5]\n", "empty 1 [0, 20], in bytes 1 [0, 20]\n", "single [32, 255, 31, 32] [0, 0, 0, 35, 0]\n"]);
+    let one = |name: &str, h: i32, fixed| format!("there is {name} kind 0 high {h} and {h} wide {}\n", width("ii", &face(h, 0, false, fixed)));
+    has(&t, &[&format!("{}{}listed 7 2\n{}until told to stop 0 1\nnot there 1 0\n", one("AXIOM", 20, false), one("AXIOM Mono", 18, true), one("AXIOM", 20, false))]);
+    // What is drawn is where this computer draws it.
+    let plain = face(40, 0, false, false);
+    for (what, f) in [("plain", face(40, 0, false, false)), ("bold", face(40, 0, true, false)), ("slanted", draw::Face::of(40, 0, false, true, false)), ("fixed", face(40, 0, false, true)), ("narrow", face(40, 8, false, false))] { has(&t, &[&format!("{what}: {:?}\n", ink("Hgj", &f))]); }
+    let i = ink("Hgj", &plain);
+    let moved = |x: i32, y: i32| [i[0] + x, i[1] + y, i[2] + x, i[3] + y];
+    has(&t, &[&format!("baseline: {:?}\nbottom: {:?}\nright: {:?}\n", moved(0, 0), moved(0, 0), moved(130 - width("Hgj", &plain), 0)), &format!("half outside: {:?}\nfar away: [200, 60, -1, -1]\n", moved(-30, -20).map(|v| v.max(0)))]);
+    let w = width("   ", &face(48, 0, false, false));
+    has(&t, &[&format!("under: {:?} of {w}\n", [10, 5 + 40, 9 + w, 5 + 42]), &format!("through: {:?} of {w}\n", [10, 5 + 23, 9 + w, 5 + 25])]);
+    let (one, two) = (width("one two", &plain), width("three", &plain));
+    assert!(one > 100, "the test's text has to need three lines: {one}");
+    has(&t, &[&format!("in lines 120 [0, 0, {}, 120]\n", two.max(width("one", &plain)).max(width("two", &plain)))]);
+    assert_eq!(t.matches("code 0\n").count(), 2, "{t}");
+}
+/// All sizes that a program can ask for would take more than a gigabyte.
+#[test]
+fn many_sizes_take_little_memory() {
+    if !ready() { return; }
+    let t = inside("many-sizes", "/programs/facts with 2 67108864 /axiom/winrun /programs/sizes.exe m\necho code $?\n", &[("/programs/sizes.exe", &sizes()), ("/programs/facts", Path::new(axiom_host::LIMITS))]);
+    has(&t, &["many: done\ncode 0\n"]);
+}
+#[test]
+fn windows_programs_show_text_in_the_size_they_ask_for() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wsizes", 1024);
+    let mut d = desk_with("wsizes", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
+    d.terminal("slash t slash s i z e s dot e x e spc w shift+dot slash h o m e slash w");
+    let of = |h, bold, slanted, fixed| draw::Face::of(h, 0, bold, slanted, fixed);
+    let large = of(60, false, false, false);
+    d.keys("end");
+    for (t, f) in [("Kleine Größe 8é!", of(14, false, false, false)), ("Bold Жукé!", of(30, true, false, false)), ("Slanted Ñandúé!", of(30, false, true, false)), ("Equal ┌─┐ ilé!", of(25, false, false, true)), ("Large äßé!", of(60, false, false, false)), ("Ägypt 1", of(60, false, false, false)), ("Milli", of(60, false, false, false))] {
+        shows(&mut d, "The window", &[t], &f);
+    }
+    keep_picture(&mut d, "sizes");
+    // The caret stands right after the last letter, as high as the line. A click finds the letter under it.
+    let caret = |d: &mut Desk, t: &str| {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let p = d.r.picture();
+            let place = shown(&p, t, &large);
+            let blue = |x: i32, y: i32| { let i = ((y * 1280 + x) * 3) as usize; p[i..i + 3] == [0x2F, 0x6B, 0xFF] };
+            if let Some((x, y)) = place && (3..55).all(|k| blue(x, y + k)) && !blue(x + 1, y + 30) { return (x, y); }
+            assert!(Instant::now() < end, "no caret after {t}, {place:?}\n{}", d.log());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let (x, y) = caret(&mut d, "Ägypt 1");
+    // Into the middle of the third line. Three lines fit into the box, so Page Up goes to the first and Page Down from there to the fourth.
+    let milli = x - width("Ägypt 1", &large) + width("Mil", &large);
+    d.r.click(milli as u32, y as u32 + 120 + 30, 1);
+    d.r.point(900, 700);
+    d.keys("x pgup y pgdn z end");
+    caret(&mut d, "vierz");
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after sizes");
+    let t = inside_with("wsizes2", "cat /home/w\n", &[], Some(&data));
+    has(&t, &["kept true\n", "the box: Ägypyt 1<n>fjord<n>Milxli<n>vierz<n>five ["]);
+    let _ = fs::remove_file(data);
+}
+
+/// It used to wait for itself for ever, and the program with it.
+#[test]
+fn a_windows_dialog_closes_when_its_program_says_so() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wdialog", 1024);
+    let mut d = desk_with("wdialog", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
+    d.terminal("slash t slash s i z e s dot e x e spc e shift+dot slash h o m e slash w");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after a dialog");
+    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41\n"]);
+    let _ = fs::remove_file(data);
+}
+/// The box to choose a font: Enter at once changes nothing, a size that isn't allowed is told, and what is chosen can be seen and arrives.
+#[test]
+fn a_windows_program_asks_for_a_font() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wfont", 1024);
+    let mut d = desk_with("wfont", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
+    let sample = "Example Äö 123";
+    let of = |h, bold, slanted, fixed| draw::Face::of(h, 0, bold, slanted, fixed);
+    d.terminal("slash t slash s i z e s dot e x e spc c shift+dot slash h o m e slash w");
+    shows(&mut d, "The first box", &["Smaller", "Ordinary letters"], &draw::UI);
+    shows(&mut d, "The first box", &[sample], &of(19, true, false, false));
+    assert!(shown(&d.r.picture(), "Underlined", &draw::UI).is_none(), "effects that nobody asked for");
+    keep_picture(&mut d, "font-first");
+    d.keys("ret");
+    // From 10 to 20 only. All of the size is selected, so typing replaces it.
+    shows(&mut d, "The second box", &["Crossed out"], &draw::UI);
+    d.keys("2 5 ret");
+    shows(&mut d, "The message", &["The size has to be a number from 10 to 20."], &draw::UI);
+    keep_picture(&mut d, "font-wrong");
+    d.keys("ret");
+    let click = |d: &mut Desk, t: &str| { let (x, y) = shown(&d.r.picture(), t, &draw::UI).unwrap_or_else(|| panic!("no {t}\n{}", d.log())); d.r.click(x as u32 - 5, y as u32 + 10, 1); d.r.point(1100, 700); };
+    std::thread::sleep(Duration::from_millis(300));
+    click(&mut d, "Larger");
+    click(&mut d, "Smaller");
+    click(&mut d, "Bold");
+    click(&mut d, "Slanted");
+    click(&mut d, "Underlined");
+    // 20 is the most, 18 the next below: 24 dots, a line of 30.
+    shows(&mut d, "The second box", &["18"], &draw::UI);
+    let p = d.r.picture();
+    keep_picture(&mut d, "font-second");
+    assert!(shown(&p, sample, &of(30, false, false, false)).is_none(), "the sample has no line under it");
+    d.keys("ret");
+    // Only fonts whose letters are all equally wide.
+    shows(&mut d, "The third box", &["Equally wide letters"], &draw::UI);
+    shows(&mut d, "The third box", &[sample], &of(30, false, true, true));
+    keep_picture(&mut d, "font-third");
+    click(&mut d, "Ordinary letters");
+    click(&mut d, "Larger");
+    shows(&mut d, "The third box", &[sample], &of(34, false, true, true));
+    // Enter would press the button again.
+    click(&mut d, "OK");
+    shows(&mut d, "The fourth box", &["20"], &draw::UI);
+    d.keys("9 esc");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after a font");
+    let t = inside_with("wfont2", "cat /home/w\n", &[], Some(&data));
+    has(&t, &["first: 1 error 0 points 110 kind 2100 [-14, 0, 0, 0, 700] [0, 0, 0, 1, 0, 0, 0, 34] AXIOM\n",
+        "second: 1 error 0 points 180 kind 2200 [-24, 0, 0, 0, 400] [1, 1, 0, 1, 0, 0, 0, 34] AXIOM\n",
+        "third: 1 error 0 points 200 kind 2200 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
+        "fourth: 0 error 0 points -1 kind 0 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
+        "wrong: 0 1 0 2002\n"]);
     let _ = fs::remove_file(data);
 }
 

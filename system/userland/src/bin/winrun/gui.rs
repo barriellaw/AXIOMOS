@@ -8,31 +8,34 @@ type H = usize;
 pub mod res;
 #[path = "clip.rs"]
 pub mod clip;
+#[path = "fonts.rs"]
+pub mod fonts;
+use fonts::Font;
 #[derive(Clone)] struct Class { name: String, proc: usize, extra: usize, brush: H, menu: usize }
 #[derive(Clone, Copy, PartialEq)] enum Kind { Top, Button, Label, Edit, Plain }
-/// `caret` and `mark`: in a text box, what lies between them is selected.
-struct Win { ax: u64, parent: H, class: Class, kind: Kind, text: String, x: i32, y: i32, w: i32, h: i32, id: usize, user: usize, extra: HashMap<i32, usize>, bar: i32, menu: H, caret: usize, mark: usize, row: usize, changed: bool, style: u32, dirty: bool, erase: bool, px: Vec<u32>, down: bool, shown: bool, enabled: bool, check: usize }
-#[derive(Clone)] enum Tool { Pen(u32, i32), Brush(Option<u32>), Font(bool), Bitmap { w: i32, h: i32, px: Vec<u32> } }
-#[derive(Clone)] struct Dc { win: H, bitmap: H, ox: i32, oy: i32, pen: H, brush: H, font: H, text: u32, back: u32, opaque: bool, x: i32, y: i32, cw: i32, ch: i32, align: u32 }
+/// `caret` and `mark`: in a text box, what lies between them is selected. `font` stays when the program deletes the one it gave, whose number is `given`.
+struct Win { ax: u64, parent: H, class: Class, kind: Kind, text: String, x: i32, y: i32, w: i32, h: i32, id: usize, user: usize, extra: HashMap<i32, usize>, bar: i32, menu: H, caret: usize, mark: usize, row: usize, changed: bool, style: u32, dirty: bool, erase: bool, px: Vec<u32>, down: bool, shown: bool, enabled: bool, check: usize, font: Font, given: H }
+#[derive(Clone)] enum Tool { Pen(u32, i32), Brush(Option<u32>), Font(Font), Bitmap { w: i32, h: i32, px: Vec<u32> } }
+#[derive(Clone)] struct Dc { win: H, bitmap: H, ox: i32, oy: i32, pen: H, brush: H, /** What was selected, and its number. */ font: Font, chosen: H, text: u32, back: u32, opaque: bool, x: i32, y: i32, cw: i32, ch: i32, align: u32 }
 #[derive(Clone, Copy, Default)] #[repr(C)] pub struct Msg { hwnd: usize, message: u32, _p: u32, w: usize, l: isize, time: u32, x: i32, y: i32, _q: u32 }
 #[derive(Default)]
-pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, held: HashMap<u8, bool>, /** For each key that is down, by the kernel's number, what the program was told. */ told: HashMap<u8, [u8; 2]>, mouse: (i32, i32), quit: Option<usize>, clip: clip::Clip, click: Option<(H, usize, Instant)> }
+pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, /** What `SaveDC` put away. */ saved: HashMap<H, Vec<Dc>>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, held: HashMap<u8, bool>, /** For each key that is down, by the kernel's number, what the program was told. */ told: HashMap<u8, [u8; 2]>, mouse: (i32, i32), quit: Option<usize>, clip: clip::Clip, click: Option<(H, usize, Instant)> }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { next: 0x10000, ..Default::default() }));
 fn st() -> std::sync::MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 impl State { fn id(&mut self) -> H { self.next += 8; self.next } }
 // Ready-made pens, brushes and fonts have small fixed numbers.
 const STOCK: H = 0x100;
-fn tool(s: &State, h: H) -> Tool {
-    if let Some(t) = s.tools.get(&h) { return t.clone(); }
-    if (1..=31).contains(&h) { return Tool::Brush(Some(system_colour(h as i32 - 1))); }
-    match h.wrapping_sub(STOCK) { 0 => Tool::Brush(Some(0xFFFFFF)), 1 => Tool::Brush(Some(0xC0C0C0)), 2 => Tool::Brush(Some(0x808080)), 3 => Tool::Brush(Some(0x404040)), 4 => Tool::Brush(Some(0)), 5 => Tool::Brush(None), 6 => Tool::Pen(0xFFFFFF, 1), 7 => Tool::Pen(0, 1), 8 => Tool::Pen(0, 0), _ => Tool::Font(false) }
+/// None: there is nothing with that number, or no longer.
+fn tool(s: &State, h: H) -> Option<Tool> {
+    if let Some(t) = s.tools.get(&h) { return Some(t.clone()); }
+    if (1..=31).contains(&h) { return Some(Tool::Brush(Some(system_colour(h as i32 - 1)))); }
+    Some(match h.wrapping_sub(STOCK) { 0 => Tool::Brush(Some(0xFFFFFF)), 1 => Tool::Brush(Some(0xC0C0C0)), 2 => Tool::Brush(Some(0x808080)), 3 => Tool::Brush(Some(0x404040)), 4 => Tool::Brush(Some(0)), 5 => Tool::Brush(None), 6 => Tool::Pen(0xFFFFFF, 1), 7 => Tool::Pen(0, 1), 8 => Tool::Pen(0, 0), 18 => Tool::Brush(Some(0xFFFFFF)), 19 => Tool::Pen(0, 1), i => Tool::Font(Font::stock(i)?) })
 }
 fn system_colour(i: i32) -> u32 { match i { 5 | 9 | 14 | 20 => 0xFFFFFF, 6 | 7 | 8 | 18 => 0x000000, 13 => 0xD77800, 16 => 0xA0A0A0, 1 => 0x402A1C, 17 => 0x6D6D6D, 21 => 0x404040, _ => 0xF0F0F0 } }
 /// Windows stores colours as blue-green-red; the screen wants the reverse.
 fn swap(c: u32) -> u32 { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF }
 
-use userland::text::{letter, width as text_width};
-const LINE: i32 = 20;
+use userland::text::letter;
 
 /// Somewhere to draw: a window's picture or a bitmap, with an offset and limits.
 struct Area<'a> { px: &'a mut [u32], stride: i32, ox: i32, oy: i32, w: i32, h: i32 }
@@ -41,11 +44,22 @@ impl Area<'_> {
     fn get(&self, x: i32, y: i32) -> u32 { if x >= 0 && y >= 0 && x < self.w && y < self.h { self.px.get(((y + self.oy) * self.stride + x + self.ox) as usize).copied().unwrap_or(0) } else { 0 } }
     fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32) { for y in y0.max(0)..y1.min(self.h) { for x in x0.max(0)..x1.min(self.w) { self.dot(x, y, c); } } }
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32, w: i32) { let n = (x1 - x0).abs().max((y1 - y0).abs()); let r = (w.max(1) - 1) / 2; for i in 0..n.max(1) { let (x, y) = (x0 + (x1 - x0) * i / n.max(1), y0 + (y1 - y0) * i / n.max(1)); if w <= 1 { self.dot(x, y, c) } else { self.fill(x - r, y - r, x - r + w, y - r + w, c) } } }
-    fn text(&mut self, bold: bool, mut x: i32, y: i32, s: &str, c: u32) { for ch in s.chars() { let l = letter(bold, ch); let w = l.w; for (i, a) in l.dots.iter().enumerate() { if *a > 0 { let (px, py) = (x + i as i32 % w, y + i as i32 / w); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } } x += l.advance; } }
+    fn text(&mut self, f: &Font, mut x: i32, y: i32, s: &str, c: u32) {
+        let from = x;
+        for ch in s.chars() {
+            let l = letter(&f.look, ch);
+            // Nothing of it can be seen.
+            if x.saturating_sub(l.left) < self.w && x.saturating_add(l.w) > 0 {
+                for (i, a) in l.dots.iter().enumerate() { if *a > 0 { let (px, py) = (x - l.left + i as i32 % l.w, y.saturating_add(i as i32 / l.w)); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } }
+            }
+            x = x.saturating_add(l.advance);
+        }
+        for (at, thick) in f.rules() { let y = y.saturating_add(at); self.fill(from, y, x, y.saturating_add(thick), c); }
+    }
 }
 fn draw<T>(s: &mut State, dc: H, f: impl FnOnce(&mut Area, &Dc, &dyn Fn(H) -> Tool) -> T) -> Option<T> {
     let d = s.dcs.get(&dc)?.clone();
-    let tools: HashMap<H, Tool> = [d.pen, d.brush, d.font].iter().map(|h| (*h, tool(s, *h))).collect();
+    let tools: HashMap<H, Tool> = [d.pen, d.brush].iter().map(|h| (*h, tool(s, *h).unwrap_or(Tool::Brush(None)))).collect();
     let look = |h: H| tools[&h].clone();
     if d.win != 0 {
         let (mut top, mut ox, mut oy) = (d.win, d.ox, d.oy);
@@ -59,7 +73,8 @@ fn draw<T>(s: &mut State, dc: H, f: impl FnOnce(&mut Area, &Dc, &dyn Fn(H) -> To
     let mut a = Area { stride: *w, ox: 0, oy: 0, w: *w, h: *h, px };
     Some(f(&mut a, &d, &look))
 }
-fn new_dc(s: &mut State, win: H) -> H { let (cw, ch) = s.wins.get(&win).map_or((0, 0), |w| (w.w, w.h)); let id = s.id(); s.dcs.insert(id, Dc { win, bitmap: 0, ox: 0, oy: 0, pen: STOCK + 7, brush: STOCK, font: STOCK + 17, text: 0, back: 0xFFFFFF, opaque: true, x: 0, y: 0, cw, ch, align: 0 }); id }
+fn new_dc(s: &mut State, win: H) -> H { let (cw, ch) = s.wins.get(&win).map_or((0, 0), |w| (w.w, w.h)); let id = s.id(); s.dcs.insert(id, Dc { win, bitmap: 0, ox: 0, oy: 0, pen: STOCK + 7, brush: STOCK, font: Font::plain(), chosen: STOCK + 17, text: 0, back: 0xFFFFFF, opaque: true, x: 0, y: 0, cw, ch, align: 0 }); id }
+fn drop_dc(s: &mut State, d: H) { s.dcs.remove(&d); s.saved.remove(&d); }
 fn top_of(s: &State, mut h: H) -> H { while let Some(w) = s.wins.get(&h) && w.kind != Kind::Top && w.parent != 0 { h = w.parent; } h }
 /// Shows a window's picture on the desktop.
 fn present(h: H) { let s = st(); let t = top_of(&s, h); if let Some(w) = s.wins.get(&t) && w.ax != 0 && w.shown { syscall(WIN_PAINT, [w.ax, w.px.as_ptr() as u64, 0, 0, 0, 0]); } }
@@ -191,13 +206,13 @@ impl Win {
     /// What the box shows: a password only as dots.
     fn face(&self) -> String { if self.kind == Kind::Edit && self.style & PASSWORD != 0 { self.text.chars().map(|c| if c == '\n' { c } else { '•' }).collect() } else { self.text.clone() } }
     /// How far a long line is slid sideways to keep the caret in view.
-    fn slide(&self) -> i32 { let (x, y) = place(&self.text, self.caret); let here: String = self.face().split('\n').nth(y).unwrap_or("").chars().take(x).collect(); (text_width(false, &here) - self.w + 16).max(0) }
+    fn slide(&self) -> i32 { let (x, y) = place(&self.text, self.caret); let here: String = self.face().split('\n').nth(y).unwrap_or("").chars().take(x).collect(); (self.font.width(&here) - self.w + 16).max(0) }
     /// The place under the mouse.
     fn under(&self, l: isize) -> usize {
-        let (x, y) = (l as i16 as i32 - 6 + self.slide(), ((l >> 16) as i16 as i32 - 3).div_euclid(LINE));
+        let (x, y) = (l as i16 as i32 - 6 + self.slide(), ((l >> 16) as i16 as i32 - 3).div_euclid(self.font.line()));
         let y = (self.row as i32 + y).clamp(0, self.text.matches('\n').count() as i32) as usize;
         let mut run = 0;
-        let n = self.face().split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = letter(false, *k).advance; run += a; run - a / 2 <= x }).count();
+        let n = self.face().split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = self.font.advance(*k); run += a; run - a / 2 <= x }).count();
         index(&self.text, n, y)
     }
     /// Selects the word at a place, or the one letter there that belongs to none.
@@ -220,6 +235,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
     let Some(c) = s.wins.get_mut(&h) else { return 0 };
     let (kind, parent, id, style) = (c.kind, c.parent, c.id, c.style & 15);
     let free = c.enabled && c.style & FIXED == 0;
+    let (font, high) = (c.font, c.font.line());
     let mut tell = None;
     let mut not = None;
     // The keys for cutting, copying and pasting do what the messages do.
@@ -229,37 +245,40 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
             let (text, down, on, focus) = (c.face(), c.down, c.enabled, h);
             let (slide, (from, to), kept) = (if kind == Kind::Edit { c.slide() } else { 0 }, c.chosen(), c.style & 0x100 != 0);
             let (cw, ch, check) = (c.w, c.h, c.check);
-            if kind == Kind::Edit { let (rows, y) = (((ch - 6) / LINE).max(1) as usize, place(&c.text, c.caret).1); if y < c.row { c.row = y; } if y >= c.row + rows { c.row = y + 1 - rows; } }
+            if kind == Kind::Edit { let (rows, y) = (((ch - 6) / high).max(1) as usize, place(&c.text, c.caret).1); if y < c.row { c.row = y; } if y >= c.row + rows { c.row = y + 1 - rows; } }
             let (caret, row) = (c.caret, c.row);
             c.dirty = false;
             let focus = s.focus == focus;
             let dc = new_dc(&mut s, h);
             let ink = if on { 0x101828 } else { 0x98A2B3 };
             draw(&mut s, dc, |a, _, _| match kind {
-                Kind::Button if matches!(style, 2 | 3 | 4 | 9) => { a.fill(0, 0, cw, ch, 0xF0F0F0); let y = ch / 2 - 7; a.fill(0, y, 15, y + 15, 0x667085); a.fill(1, y + 1, 14, y + 14, 0xFFFFFF); if check != 0 { a.fill(3, y + 3, 12, y + 12, 0x2F6BFF); } a.text(false, 21, (ch - LINE) / 2, &text, ink); }
-                Kind::Button => { a.fill(0, 0, cw, ch, if focus { 0x2F6BFF } else { 0xAEB7C6 }); a.fill(1, 1, cw - 1, ch - 1, if down { 0xD3DCEC } else { 0xFBFCFE }); if !down { a.fill(1, ch - 3, cw - 1, ch - 1, 0xDDE3EE); } a.text(false, (cw - text_width(false, &text)) / 2, (ch - LINE) / 2, &text.replace('&', ""), ink); }
-                Kind::Label => { a.fill(0, 0, cw, ch, 0xF0F0F0); for (i, t) in text.lines().enumerate() { let x = match style { 1 => (cw - text_width(false, t)) / 2, 2 => cw - text_width(false, t), _ => 0 }; a.text(false, x, i as i32 * LINE, t, ink); } }
+                Kind::Button if matches!(style, 2 | 3 | 4 | 9) => { a.fill(0, 0, cw, ch, 0xF0F0F0); let y = ch / 2 - 7; a.fill(0, y, 15, y + 15, 0x667085); a.fill(1, y + 1, 14, y + 14, 0xFFFFFF); if check != 0 { a.fill(3, y + 3, 12, y + 12, 0x2F6BFF); } a.text(&font, 21, (ch - high) / 2, &text, ink); }
+                Kind::Button => { a.fill(0, 0, cw, ch, if focus { 0x2F6BFF } else { 0xAEB7C6 }); a.fill(1, 1, cw - 1, ch - 1, if down { 0xD3DCEC } else { 0xFBFCFE }); if !down { a.fill(1, ch - 3, cw - 1, ch - 1, 0xDDE3EE); } a.text(&font, (cw - font.width(&text)) / 2, (ch - high) / 2, &text.replace('&', ""), ink); }
+                Kind::Label => { a.fill(0, 0, cw, ch, 0xF0F0F0); for (i, t) in text.lines().enumerate() { let x = match style { 1 => (cw - font.width(t)) / 2, 2 => cw - font.width(t), _ => 0 }; a.text(&font, x, i as i32 * high, t, ink); } }
                 _ => {
                     a.fill(0, 0, cw, ch, if focus { 0x2F6BFF } else { 0xAEB7C6 });
                     a.fill(1, 1, cw - 1, ch - 1, 0xFFFFFF);
-                    let (rows, (cx, cy)) = (((ch - 6) / LINE).max(1) as usize, place(&text, caret));
-                    let upto = |t: &str, k: usize| text_width(false, &t.chars().take(k).collect::<String>());
+                    let (rows, (cx, cy)) = (((ch - 6) / high).max(1) as usize, place(&text, caret));
+                    let upto = |t: &str, k: usize| font.width(&t.chars().take(k).collect::<String>());
                     let here = upto(text.split('\n').nth(cy).unwrap_or(""), cx);
                     let mut first = 0;
                     for (i, t) in text.split('\n').enumerate().take(row + rows) {
-                        let (n, y) = (t.chars().count(), 3 + (i as i32 - row as i32) * LINE);
+                        let (n, y) = (t.chars().count(), 3 + (i as i32 - row as i32) * high);
                         if i >= row {
                             // A line whose end is selected as well is marked a little further.
-                            if from < to && (focus || kept) && from <= first + n && to > first { let (l, r) = (upto(t, from.saturating_sub(first)), upto(t, to - first) + if to > first + n { 5 } else { 0 }); a.fill((6 - slide + l).max(1), y, (6 - slide + r).min(cw - 1), y + LINE, 0xB5CCFF); }
-                            a.text(false, 6 - slide, y, t, ink);
+                            if from < to && (focus || kept) && from <= first + n && to > first { let (l, r) = (upto(t, from.saturating_sub(first)), upto(t, to - first) + if to > first + n { 5 } else { 0 }); a.fill((6 - slide + l).max(1), y, (6 - slide + r).min(cw - 1), y + high, 0xB5CCFF); }
+                            a.text(&font, 6 - slide, y, t, ink);
                         }
                         first += n + 1;
                     }
-                    if focus && cy >= row && cy < row + rows { let x = 6 - slide + here; a.fill(x, 4 + (cy - row) as i32 * LINE, x + 1, 1 + (cy - row + 1) as i32 * LINE, 0x2F6BFF); }
+                    if focus && cy >= row && cy < row + rows { let x = 6 - slide + here; a.fill(x, 4 + (cy - row) as i32 * high, x + 1, 1 + (cy - row + 1) as i32 * high, 0x2F6BFF); }
                 }
             });
-            s.dcs.remove(&dc);
+            drop_dc(&mut s, dc);
         }
+        // 0, or what is no font, is the default one.
+        (0x30, _) => { let f = match tool(&s, w) { Some(Tool::Font(f)) => Some(f), _ => None }; if let Some(c) = s.wins.get_mut(&h) { (c.given, c.font, c.dirty) = (if f.is_some() { w } else { 0 }, f.unwrap_or_else(Font::plain), true); } }
+        (0x31, _) => return c.given as isize,
         (0x201, Kind::Button) => { c.down = true; c.dirty = true; s.capture = h; let old = std::mem::replace(&mut s.focus, h); if let Some(o) = s.wins.get_mut(&old) { o.dirty = true; } }
         (0x202, Kind::Button) => { let hit = c.down && (l as i16 as i32) >= 0 && (l as i16 as i32) < c.w && ((l >> 16) as i16 as i32) >= 0 && ((l >> 16) as i16 as i32) < c.h; c.down = false; c.dirty = true; if hit { if matches!(style, 3 | 6) { c.check ^= 1; } if matches!(style, 9) { c.check = 1; } tell = Some(0); } s.capture = 0; if hit && style == 9 { for (k, o) in s.wins.iter_mut() { if *k != h && o.parent == parent && o.kind == Kind::Button && o.style & 15 == 9 { o.check = 0; o.dirty = true; } } } }
         (0x102, Kind::Button) if w == 32 || w == 13 => tell = Some(0),
@@ -296,7 +315,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
         (0x100, Kind::Edit) if ctrl && w == 0x41 => { (c.mark, c.caret, c.dirty) = (0, c.text.chars().count(), true); }
         (0x100, Kind::Edit) => {
             let (x, y) = place(&c.text, c.caret);
-            let page = ((c.h - 6) / LINE).max(1) as usize;
+            let page = ((c.h - 6) / high).max(1) as usize;
             let n = c.text.chars().count();
             let (a, b) = c.chosen();
             match w { 0x25 => c.caret = if a < b && !shift { a } else { c.caret.saturating_sub(1) }, 0x27 => c.caret = if a < b && !shift { b } else { (c.caret + 1).min(n) }, 0x24 if ctrl => c.caret = 0, 0x23 if ctrl => c.caret = n, 0x26 => c.caret = index(&c.text, x, y.saturating_sub(1)), 0x28 => c.caret = index(&c.text, x, y + 1), 0x21 => c.caret = index(&c.text, x, y.saturating_sub(page)), 0x22 => c.caret = index(&c.text, x, y + page), 0x24 => c.caret = index(&c.text, 0, y), 0x23 => c.caret = index(&c.text, usize::MAX, y),
@@ -339,7 +358,7 @@ fn create(class: &str, title: &str, style: u32, mut x: i32, mut y: i32, mut w: i
     let ax = if kind == Kind::Top { let t = cstr(title); let r = syscall(WIN_CREATE, [t.as_ptr() as u64, w as u64, (h + bar) as u64, 0, 0, 0]); if r < 0 { drop(s); set_error(8); return 0; } r as u64 } else { 0 };
     let hwnd = s.id();
     let extra = c.extra;
-    s.wins.insert(hwnd, Win { ax, parent, kind, text: if kind == Kind::Edit { title.replace("\r\n", "\n") } else { title.into() }, x, y, w, h, id, user: 0, extra: HashMap::new(), bar, menu, caret: 0, mark: 0, row: 0, changed: false, style, dirty: true, erase: true, px: if ax != 0 { vec![0xFFFFFF; (w * (h + bar)) as usize] } else { vec![] }, down: false, shown: style & 0x1000_0000 != 0, enabled: style & 0x0800_0000 == 0, check: 0, class: c });
+    s.wins.insert(hwnd, Win { ax, parent, kind, text: if kind == Kind::Edit { title.replace("\r\n", "\n") } else { title.into() }, x, y, w, h, id, user: 0, extra: HashMap::new(), bar, menu, caret: 0, mark: 0, row: 0, changed: false, style, dirty: true, erase: true, px: if ax != 0 { vec![0xFFFFFF; (w * (h + bar)) as usize] } else { vec![] }, font: Font::plain(), given: 0, down: false, shown: style & 0x1000_0000 != 0, enabled: style & 0x0800_0000 == 0, check: 0, class: c });
     let _ = extra;
     res::draw_bar(&mut s, hwnd);
     drop(s);
@@ -391,24 +410,35 @@ unsafe fn register(p: usize, wide_text: bool) -> u16 {
 fn class_name(p: usize, w: bool) -> String { if p < 65536 { let s = st(); let i = p.wrapping_sub(0xC001); s.classes.values().nth(i).map(|c| c.name.clone()).unwrap_or_default() } else { unsafe { if w { wstr(p as W) } else { astr(p as A) } } } }
 unsafe fn write_text(dc: H, s: &str, r: *mut [i32; 4], f: u32) -> i32 {
     let mut g = st();
-    let Some(d) = g.dcs.get(&dc).cloned() else { return 0 };
-    let bold = matches!(tool(&g, d.font), Tool::Font(true));
+    let Some(font) = g.dcs.get(&dc).map(|d| d.font) else { return 0 };
+    let high = font.line();
     let rc = unsafe { *r };
     let text = if f & 0x800 != 0 { s.to_string() } else { s.replace("&", "") };
     let mut lines: Vec<String> = Vec::new();
     for l in if f & 0x20 != 0 { vec![text.replace(['\r', '\n'], " ")] } else { text.replace('\r', "").split('\n').map(String::from).collect() } {
         if f & 0x10 == 0 { lines.push(l); continue; }
         let mut cur = String::new();
-        for w in l.split(' ') { let t = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") }; if text_width(bold, &t) > rc[2] - rc[0] && !cur.is_empty() { lines.push(std::mem::replace(&mut cur, w.into())); } else { cur = t; } }
+        for w in l.split(' ') { let t = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") }; if font.width(&t) > rc[2] - rc[0] && !cur.is_empty() { lines.push(std::mem::replace(&mut cur, w.into())); } else { cur = t; } }
         lines.push(cur);
     }
-    let h = lines.len() as i32 * LINE;
-    if f & 0x400 != 0 { let w = lines.iter().map(|l| text_width(bold, l)).max().unwrap_or(0); unsafe { *r = [rc[0], rc[1], rc[0] + w, rc[1] + h] }; return h; }
+    let h = lines.len() as i32 * high;
+    if f & 0x400 != 0 { let w = lines.iter().map(|l| font.width(l)).max().unwrap_or(0); unsafe { *r = [rc[0], rc[1], rc[0] + w, rc[1] + h] }; return h; }
     let y = if f & 4 != 0 { rc[1] + (rc[3] - rc[1] - h) / 2 } else if f & 8 != 0 { rc[3] - h } else { rc[1] };
-    draw(&mut g, dc, |a, d, _| for (i, l) in lines.iter().enumerate() { let w = text_width(bold, l); let x = if f & 1 != 0 { rc[0] + (rc[2] - rc[0] - w) / 2 } else if f & 2 != 0 { rc[2] - w } else { rc[0] }; let y = y + i as i32 * LINE; if d.opaque { a.fill(x, y, x + w, y + LINE, swap(d.back)); } a.text(bold, x, y, l, swap(d.text)); });
+    draw(&mut g, dc, |a, d, _| for (i, l) in lines.iter().enumerate() { let w = font.width(l); let x = if f & 1 != 0 { rc[0] + (rc[2] - rc[0] - w) / 2 } else if f & 2 != 0 { rc[2] - w } else { rc[0] }; let y = y + i as i32 * high; if d.opaque { a.fill(x, y, x + w, y + high, swap(d.back)); } a.text(&font, x, y, l, swap(d.text)); });
     h
 }
-fn text_out(dc: H, x: i32, y: i32, s: &str) -> i32 { let mut g = st(); draw(&mut g, dc, |a, d, t| { let b = matches!(t(d.font), Tool::Font(true)); let w = text_width(b, s); let x = match d.align & 6 { 6 => x - w / 2, 2 => x - w, _ => x }; if d.opaque { a.fill(x, y, x + w, y + LINE, swap(d.back)); } a.text(b, x, y, s, swap(d.text)); 1 }).unwrap_or(0) }
+fn text_out(dc: H, x: i32, y: i32, s: &str) -> i32 {
+    let mut g = st();
+    draw(&mut g, dc, |a, d, _| {
+        let (w, h) = (d.font.width(s), d.font.line());
+        let x = match d.align & 6 { 6 => x.saturating_sub(w / 2), 2 => x.saturating_sub(w), _ => x };
+        // The place given is the baseline's, the bottom's or the top's.
+        let y = y.saturating_sub(match d.align & 24 { 24 => d.font.base(), 8 => h, _ => 0 });
+        if d.opaque { a.fill(x, y, x.saturating_add(w), y.saturating_add(h), swap(d.back)); }
+        a.text(&d.font, x, y, s, swap(d.text));
+        1
+    }).unwrap_or(0)
+}
 fn shape(dc: H, x0: i32, y0: i32, x1: i32, y1: i32, inside: impl Fn(f64, f64) -> bool) -> i32 {
     let mut g = st();
     draw(&mut g, dc, |a, d, t| {
@@ -461,7 +491,7 @@ api! {
             0x81 => 1,
             0x10 => { destroy(h); 0 }
             0xF => { let mut p = [0u8; 72]; BeginPaint(h, p.as_mut_ptr() as usize); EndPaint(h, p.as_ptr() as usize); 0 }
-            0x14 => { let mut s = st(); let Some(b) = s.wins.get(&h).map(|x| x.class.brush) else { return 0 }; if b == 0 { return 0; } if let Tool::Brush(Some(c)) = tool(&s, b) { draw(&mut s, w, |a, _, _| { let (w, h) = (a.w, a.h); a.fill(0, 0, w, h, swap(c)) }); } 1 }
+            0x14 => { let mut s = st(); let Some(b) = s.wins.get(&h).map(|x| x.class.brush) else { return 0 }; if b == 0 { return 0; } if let Some(Tool::Brush(Some(c))) = tool(&s, b) { draw(&mut s, w, |a, _, _| { let (w, h) = (a.w, a.h); a.fill(0, 0, w, h, swap(c)) }); } 1 }
             0xC => { let t = astr(l as A); SetWindowTextA(h, cstr(&t).as_ptr()); 1 }
             0xD => { let t = st().wins.get(&h).map_or(String::new(), given); out_a(&t, l as _, w as u32) as isize }
             0xE => st().wins.get(&h).map_or(0, |x| given(x).len() as isize),
@@ -493,10 +523,10 @@ api! {
     SendDlgItemMessageA(h: H, i: i32, m: u32, w: usize, l: isize) -> isize { send(GetDlgItem(h, i), m, w, l) }
     SendDlgItemMessageW(h: H, i: i32, m: u32, w: usize, l: isize) -> isize { SendMessageW(GetDlgItem(h, i), m, w, l) }
     BeginPaint(h: H, p: usize) -> H { let mut s = st(); let dc = new_dc(&mut s, h); let Some(w) = s.wins.get_mut(&h) else { return 0 }; let erase = std::mem::take(&mut w.erase); w.dirty = false; let r = [0, 0, w.w, w.h]; drop(s); std::ptr::write_bytes(p as *mut u8, 0, 72); if erase { let done = send(h, 0x14, dc, 0); wr(p + 8, (done == 0) as i32); } wr(p, dc); wr(p + 12, r); dc }
-    EndPaint(h: H, p: usize) -> i32 { st().dcs.remove(&rd::<usize>(p)); present(h); 1 }
+    EndPaint(h: H, p: usize) -> i32 { let d = rd::<usize>(p); drop_dc(&mut st(), d); present(h); 1 }
     GetDC(h: H) -> H { new_dc(&mut st(), h) }
     GetWindowDC(h: H) -> H { new_dc(&mut st(), h) }
-    ReleaseDC(h: H, d: H) -> i32 { st().dcs.remove(&d); present(h); 1 }
+    ReleaseDC(h: H, d: H) -> i32 { drop_dc(&mut st(), d); present(h); 1 }
     InvalidateRect(h: H, r: usize, e: i32) -> i32 { invalidate(&mut st(), h, e != 0); 1 }
     ValidateRect(h: H, r: usize) -> i32 { if let Some(w) = st().wins.get_mut(&h) { w.dirty = false; } 1 }
     RedrawWindow(h: H, r: usize, g: usize, f: u32) -> i32 { invalidate(&mut st(), h, f & 4 != 0); if f & 0x100 != 0 { UpdateWindow(h); } 1 }
@@ -555,34 +585,28 @@ api! {
     OffsetRect(r: *mut [i32; 4], x: i32, y: i32) -> i32 { let v = *r; *r = [v[0] + x, v[1] + y, v[2] + x, v[3] + y]; 1 }
     PtInRect(r: *const [i32; 4], p: u64) -> i32 { let r = *r; let (x, y) = (p as i32, (p >> 32) as i32); (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) as i32 }
     IsRectEmpty(r: *const [i32; 4]) -> i32 { let r = *r; (r[0] >= r[2] || r[1] >= r[3]) as i32 }
-    FillRect(d: H, r: *const [i32; 4], b: H) -> i32 { let r = *r; let mut s = st(); let Tool::Brush(Some(c)) = tool(&s, b) else { return 1 }; draw(&mut s, d, |a, _, _| a.fill(r[0], r[1], r[2], r[3], swap(c))); 1 }
-    FrameRect(d: H, r: *const [i32; 4], b: H) -> i32 { let r = *r; let mut s = st(); let Tool::Brush(Some(c)) = tool(&s, b) else { return 1 }; let c = swap(c); draw(&mut s, d, |a, _, _| { a.fill(r[0], r[1], r[2], r[1] + 1, c); a.fill(r[0], r[3] - 1, r[2], r[3], c); a.fill(r[0], r[1], r[0] + 1, r[3], c); a.fill(r[2] - 1, r[1], r[2], r[3], c); }); 1 }
+    FillRect(d: H, r: *const [i32; 4], b: H) -> i32 { let r = *r; let mut s = st(); let Some(Tool::Brush(Some(c))) = tool(&s, b) else { return 1 }; draw(&mut s, d, |a, _, _| a.fill(r[0], r[1], r[2], r[3], swap(c))); 1 }
+    FrameRect(d: H, r: *const [i32; 4], b: H) -> i32 { let r = *r; let mut s = st(); let Some(Tool::Brush(Some(c))) = tool(&s, b) else { return 1 }; let c = swap(c); draw(&mut s, d, |a, _, _| { a.fill(r[0], r[1], r[2], r[1] + 1, c); a.fill(r[0], r[3] - 1, r[2], r[3], c); a.fill(r[0], r[1], r[0] + 1, r[3], c); a.fill(r[2] - 1, r[1], r[2], r[3], c); }); 1 }
     DrawTextA(d: H, t: A, n: i32, r: *mut [i32; 4], f: u32) -> i32 { let s = if n < 0 { astr(t) } else { String::from_utf8_lossy(std::slice::from_raw_parts(t, n as usize)).into_owned() }; write_text(d, &s, r, f) }
     DrawTextW(d: H, t: W, n: i32, r: *mut [i32; 4], f: u32) -> i32 { let s = if n < 0 { wstr(t) } else { String::from_utf16_lossy(std::slice::from_raw_parts(t, n as usize)) }; write_text(d, &s, r, f) }
 
     // Drawing tools
     CreateSolidBrush(c: u32) -> H { let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Brush(Some(c & 0xFFFFFF))); i }
     CreatePen(k: i32, w: i32, c: u32) -> H { let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Pen(c & 0xFFFFFF, if k == 5 { 0 } else { w.max(1) })); i }
-    CreateFontA(h: i32, w: i32, e: i32, o: i32, b: i32, i: u32, u: u32, s: u32, c: u32, p: u32, q: u32, r: u32, f: u32, n: A) -> H { let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Font(b >= 600)); i }
-    CreateFontW(h: i32, w: i32, e: i32, o: i32, b: i32, i: u32, u: u32, s: u32, c: u32, p: u32, q: u32, r: u32, f: u32, n: W) -> H { let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Font(b >= 600)); i }
-    CreateFontIndirectW(p: usize) -> H { let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Font(rd::<i32>(p + 16) >= 600)); i }
-    CreateFontIndirectA(p: usize) -> H { CreateFontIndirectW(p) }
     CreateCompatibleDC(d: H) -> H { let mut s = st(); let i = new_dc(&mut s, 0); s.dcs.get_mut(&i).unwrap().bitmap = 1; i }
     CreateCompatibleBitmap(d: H, w: i32, h: i32) -> H { if w <= 0 || h <= 0 || w > 16384 || h > 16384 { return 0; } let mut s = st(); let i = s.id(); s.tools.insert(i, Tool::Bitmap { w, h, px: vec![0; (w * h) as usize] }); i }
-    DeleteDC(d: H) -> i32 { st().dcs.remove(&d); 1 }
+    DeleteDC(d: H) -> i32 { drop_dc(&mut st(), d); 1 }
+    SaveDC(d: H) -> i32 { let mut s = st(); let Some(now) = s.dcs.get(&d).cloned() else { return 0 }; let v = s.saved.entry(d).or_default(); if v.len() >= 64 { return 0; } v.push(now); v.len() as i32 }
+    RestoreDC(d: H, n: i32) -> i32 { let mut s = st(); let Some(v) = s.saved.get_mut(&d) else { return 0 }; let i = if n < 0 { v.len() as i64 + n as i64 } else { n as i64 - 1 }; if i < 0 || i >= v.len() as i64 { return 0; } let was = v[i as usize].clone(); v.truncate(i as usize); s.dcs.insert(d, was); 1 }
     DeleteObject(o: H) -> i32 { st().tools.remove(&o); 1 }
     GetStockObject(i: i32) -> H { STOCK + i as usize }
-    SelectObject(d: H, o: H) -> H { let mut s = st(); let t = tool(&s, o); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; std::mem::replace(match t { Tool::Pen(..) => &mut d.pen, Tool::Brush(_) => &mut d.brush, Tool::Font(_) => &mut d.font, Tool::Bitmap { .. } => &mut d.bitmap }, o) }
+    SelectObject(d: H, o: H) -> H { let mut s = st(); let Some(t) = tool(&s, o) else { return 0 }; let Some(d) = s.dcs.get_mut(&d) else { return 0 }; std::mem::replace(match t { Tool::Pen(..) => &mut d.pen, Tool::Brush(_) => &mut d.brush, Tool::Font(f) => { d.font = f; &mut d.chosen }, Tool::Bitmap { .. } => &mut d.bitmap }, o) }
     SetTextColor(d: H, c: u32) -> u32 { st().dcs.get_mut(&d).map_or(0, |d| std::mem::replace(&mut d.text, c)) }
     SetBkColor(d: H, c: u32) -> u32 { st().dcs.get_mut(&d).map_or(0, |d| std::mem::replace(&mut d.back, c)) }
     SetBkMode(d: H, m: i32) -> i32 { st().dcs.get_mut(&d).map_or(0, |d| std::mem::replace(&mut d.opaque, m == 2) as i32 + 1) }
     SetTextAlign(d: H, a: u32) -> u32 { st().dcs.get_mut(&d).map_or(0, |d| std::mem::replace(&mut d.align, a)) }
     TextOutA(d: H, x: i32, y: i32, t: A, n: i32) -> i32 { text_out(d, x, y, &String::from_utf8_lossy(std::slice::from_raw_parts(t, n.max(0) as usize))) }
     TextOutW(d: H, x: i32, y: i32, t: W, n: i32) -> i32 { text_out(d, x, y, &String::from_utf16_lossy(std::slice::from_raw_parts(t, n.max(0) as usize))) }
-    GetTextExtentPoint32A(d: H, t: A, n: i32, o: *mut [i32; 2]) -> i32 { *o = [text_width(false, &String::from_utf8_lossy(std::slice::from_raw_parts(t, n as usize))), LINE]; 1 }
-    GetTextExtentPoint32W(d: H, t: W, n: i32, o: *mut [i32; 2]) -> i32 { *o = [text_width(false, &String::from_utf16_lossy(std::slice::from_raw_parts(t, n as usize))), LINE]; 1 }
-    GetTextMetricsW(d: H, p: usize) -> i32 { std::ptr::write_bytes(p as *mut u8, 0, 60); wr(p, [LINE, 15, 5, 0, 0, 8, 15, 400]); 1 }
-    GetTextMetricsA(d: H, p: usize) -> i32 { std::ptr::write_bytes(p as *mut u8, 0, 56); wr(p, [LINE, 15, 5, 0, 0, 8, 15, 400]); 1 }
     MoveToEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [d.x, d.y]); (d.x, d.y) = (x, y); 1 }
     LineTo(d: H, x: i32, y: i32) -> i32 { let mut s = st(); draw(&mut s, d, |a, d, t| if let Tool::Pen(c, w) = t(d.pen) && w > 0 { a.line(d.x, d.y, x, y, swap(c), w) }); if let Some(d) = s.dcs.get_mut(&d) { (d.x, d.y) = (x, y); } 1 }
     Polyline(d: H, p: *const [i32; 2], n: i32) -> i32 { let v = std::slice::from_raw_parts(p, n as usize); let mut s = st(); draw(&mut s, d, |a, d, t| if let Tool::Pen(c, w) = t(d.pen) && w > 0 { for k in v.windows(2) { a.line(k[0][0], k[0][1], k[1][0], k[1][1], swap(c), w) } }); 1 }
@@ -605,9 +629,10 @@ extern "win64" fn no() -> usize { 0 }
 fn more() -> Vec<(&'static str, usize)> {
     let mut v = Vec::new();
     let own = res::table();
-    for n in ["LoadCursorA", "LoadCursorW", "LoadIconA", "LoadIconW", "LoadImageA", "LoadImageW", "SetCursor", "ShowCursor", "GdiFlush", "SetForegroundWindow", "BringWindowToTop", "UnregisterClassA", "UnregisterClassW", "SetProcessDPIAware", "GetDesktopWindow", "GetSystemMenu", "SetStretchBltMode", "SetMapMode", "SetROP2", "SetProcessDpiAwarenessContext", "SaveDC", "RestoreDC", "TrackMouseEvent", "SetClassLongPtrA", "SetClassLongPtrW", "SetMenu", "CreateMenu", "CreatePopupMenu", "AppendMenuA", "AppendMenuW", "DrawMenuBar", "DestroyIcon", "DestroyMenu", "ClipCursor", "SetCursorPos", "InitCommonControlsEx"] { v.push((n, yes as *const () as usize)); }
+    for n in ["LoadCursorA", "LoadCursorW", "LoadIconA", "LoadIconW", "LoadImageA", "LoadImageW", "SetCursor", "ShowCursor", "GdiFlush", "SetForegroundWindow", "BringWindowToTop", "UnregisterClassA", "UnregisterClassW", "SetProcessDPIAware", "GetDesktopWindow", "GetSystemMenu", "SetStretchBltMode", "SetMapMode", "SetROP2", "SetProcessDpiAwarenessContext", "TrackMouseEvent", "SetClassLongPtrA", "SetClassLongPtrW", "SetMenu", "CreateMenu", "CreatePopupMenu", "AppendMenuA", "AppendMenuW", "DrawMenuBar", "DestroyIcon", "DestroyMenu", "ClipCursor", "SetCursorPos", "InitCommonControlsEx"] { v.push((n, yes as *const () as usize)); }
     for n in ["GetForegroundWindow", "GetActiveWindow", "SetActiveWindow", "TranslateAcceleratorA", "TranslateAcceleratorW", "IsDialogMessageA", "IsDialogMessageW", "LoadStringA", "LoadStringW", "LoadAcceleratorsA", "LoadAcceleratorsW", "LoadMenuA", "LoadMenuW", "FindWindowA", "FindWindowW", "IsIconic", "IsZoomed", "GetMenu", "SystemParametersInfoA", "SystemParametersInfoW"] { v.push((n, no as *const () as usize)); }
     v.extend(own);
     v.extend(clip::table());
+    v.extend(fonts::table());
     v
 }

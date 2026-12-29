@@ -76,7 +76,7 @@ pub unsafe fn load_menu(m: H, name: usize) -> H {
 }
 fn plain(t: &str) -> (String, String) { let t = t.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&"); match t.split_once('\t') { Some((a, b)) => (a.into(), b.into()), None => (t, String::new()) } }
 /// Where each entry of a menu bar sits.
-fn spots(v: &[Entry]) -> Vec<(i32, i32)> { let mut x = 4; v.iter().map(|e| { let w = text_width(false, &plain(&e.text).0) + 18; x += w; (x - w, w) }).collect() }
+fn spots(v: &[Entry]) -> Vec<(i32, i32)> { let mut x = 4; v.iter().map(|e| { let w = Font::plain().width(&plain(&e.text).0) + 18; x += w; (x - w, w) }).collect() }
 pub fn draw_bar(s: &mut State, h: H) {
     let Some(w) = s.wins.get_mut(&h) else { return };
     let v = s.menus.get(&w.menu).cloned().unwrap_or_default();
@@ -85,7 +85,7 @@ pub fn draw_bar(s: &mut State, h: H) {
     let mut a = Area { stride: ww, ox: 0, oy: 0, w: ww, h: bar, px: &mut w.px };
     a.fill(0, 0, ww, bar, 0xF7F8FB);
     a.fill(0, bar - 1, ww, bar, 0xD5DAE4);
-    for (e, (x, _)) in v.iter().zip(spots(&v)) { a.text(false, x + 9, 2, &plain(&e.text).0, if e.state & GREY != 0 { 0x98A2B3 } else { 0x101828 }); }
+    for (e, (x, _)) in v.iter().zip(spots(&v)) { a.text(&Font::plain(), x + 9, 2, &plain(&e.text).0, if e.state & GREY != 0 { 0x98A2B3 } else { 0x101828 }); }
 }
 /// Shows a menu and waits for a choice. `x` and `y` are inside the window `owner`.
 fn track(owner: u64, top: H, menu: H, index: usize, x: i32, y: i32) -> usize {
@@ -94,7 +94,7 @@ fn track(owner: u64, top: H, menu: H, index: usize, x: i32, y: i32) -> usize {
     if v.is_empty() { return 0; }
     let tall = |e: &Entry| if e.state & LINE_ONLY != 0 { 9 } else { 26 };
     let parts: Vec<(String, String)> = v.iter().map(|e| plain(&e.text)).collect();
-    let w = parts.iter().map(|(a, b)| text_width(false, a) + if b.is_empty() { 0 } else { text_width(false, b) + 24 }).max().unwrap_or(0) + 60;
+    let w = parts.iter().map(|(a, b)| Font::plain().width(a) + if b.is_empty() { 0 } else { Font::plain().width(b) + 24 }).max().unwrap_or(0) + 60;
     let h = v.iter().map(tall).sum::<i32>() + 8;
     let win = syscall(WIN_CREATE, [cstr("menu").as_ptr() as u64, w as u64, h as u64, owner, x as u64, y as u64]);
     if win <= 0 { return 0; }
@@ -114,8 +114,8 @@ fn track(owner: u64, top: H, menu: H, index: usize, x: i32, y: i32) -> usize {
             if on == Some(i) { a.fill(4, y, w - 4, y + 26, 0xDCE6FF); }
             let ink = if e.state & GREY != 0 { 0x98A2B3 } else { 0x101828 };
             if e.state & TICK != 0 { for t in 0..2 { a.line(11, y + 13 + t, 15, y + 17 + t, ink, 1); a.line(15, y + 17 + t, 22, y + 9 + t, ink, 1); } }
-            a.text(false, 30, y + 3, &parts[i].0, ink);
-            if !parts[i].1.is_empty() { a.text(false, w - 14 - text_width(false, &parts[i].1), y + 3, &parts[i].1, 0x667085); }
+            a.text(&Font::plain(), 30, y + 3, &parts[i].0, ink);
+            if !parts[i].1.is_empty() { a.text(&Font::plain(), w - 14 - Font::plain().width(&parts[i].1), y + 3, &parts[i].1, 0x667085); }
             if e.sub != 0 { for t in 0..4 { a.fill(w - 16 + t, y + 9 + t, w - 15 + t, y + 17 - t, ink); } }
         }
         syscall(WIN_PAINT, [win, px.as_ptr() as u64, 0, 0, 0, 0]);
@@ -169,7 +169,7 @@ fn put(m: H, at: usize, e: Entry) -> i32 { let mut s = st(); let Some(v) = s.men
 /// Dialogs measure in quarters and eighths of a letter.
 fn dx(v: i32) -> i32 { v * 2 }
 fn dy(v: i32) -> i32 { v * 5 / 2 }
-unsafe extern "win64" fn dialog_proc(h: H, m: u32, w: usize, l: isize) -> isize {
+pub unsafe extern "win64" fn dialog_proc(h: H, m: u32, w: usize, l: isize) -> isize {
     unsafe {
         let p = st().wins.get(&h).and_then(|x| x.extra.get(&8).copied()).unwrap_or(0);
         if p != 0 { let f: extern "win64" fn(H, u32, usize, isize) -> isize = std::mem::transmute(p); let r = f(h, m, w, l); if r != 0 { return if matches!(m, 0x135..=0x138 | 0x110) { r } else { st().wins.get(&h).and_then(|x| x.extra.get(&0).copied()).unwrap_or(0) as isize }; } }
@@ -210,7 +210,7 @@ unsafe fn dialog(p: usize, parent: H, proc: usize, param: isize) -> H {
         h
     }
 }
-fn modal(h: H) -> isize {
+pub fn modal(h: H) -> isize {
     if h == 0 { return -1; }
     loop {
         // `destroy` takes the lock itself, so this has to let it go first.
@@ -239,7 +239,8 @@ fn dialog_key(h: H, m: &Msg) -> bool {
         if let Some(t) = to { unsafe { SetFocus(t) }; }
         return true;
     }
-    let button = s.wins.get(&s.focus).filter(|w| w.kind == Kind::Button).map(|w| w.id);
+    // Enter presses the button that has the focus. A box to tick is none.
+    let button = s.wins.get(&s.focus).filter(|w| w.kind == Kind::Button && w.style & 15 < 2).map(|w| w.id);
     drop(s);
     send(h, 0x111, if key == 27 { 2 } else { button.unwrap_or(1) }, 0);
     true
@@ -298,8 +299,15 @@ api! {
     LoadBitmapW(m: H, n: usize) -> H { match bytes(m, 2, n) { Some((p, _)) => bitmap(p), None => 0 } }
     LoadBitmapA(m: H, n: usize) -> H { let (n, _a) = widened(n); LoadBitmapW(m, n) }
     LoadImageW(m: H, n: usize, k: u32, w: i32, h: i32, f: u32) -> H { if k == 0 { LoadBitmapW(m, n) } else { 1 } }
-    GetObjectW(o: H, n: i32, b: usize) -> i32 { match tool(&st(), o) { Tool::Bitmap { w, h, .. } => { if b != 0 { std::ptr::write_bytes(b as *mut u8, 0, n.max(0) as usize); if n >= 24 { wr(b + 4, [w, h, w * 4]); wr(b + 16, [1u16, 32]); } } 32 } _ => { if b != 0 { std::ptr::write_bytes(b as *mut u8, 0, n.max(0) as usize); if n >= 4 { wr(b, LINE); } } n } } }
-    GetObjectA(o: H, n: i32, b: usize) -> i32 { GetObjectW(o, n, b) }
+    GetObjectW(o: H, n: i32, b: usize) -> i32 {
+        let Some(t) = tool(&st(), o) else { return 0 };
+        match t {
+            Tool::Font(f) => fonts::object(&f, n, b, true),
+            Tool::Bitmap { w, h, .. } => { if b != 0 { std::ptr::write_bytes(b as *mut u8, 0, n.max(0) as usize); if n >= 24 { wr(b + 4, [w, h, w * 4]); wr(b + 16, [1u16, 32]); } } 32 }
+            _ => { if b != 0 { std::ptr::write_bytes(b as *mut u8, 0, n.max(0) as usize); } n }
+        }
+    }
+    GetObjectA(o: H, n: i32, b: usize) -> i32 { let t = tool(&st(), o); if let Some(Tool::Font(f)) = t { fonts::object(&f, n, b, false) } else { GetObjectW(o, n, b) } }
     IntersectRect(o: *mut [i32; 4], a: *const [i32; 4], b: *const [i32; 4]) -> i32 { let (a, b) = (*a, *b); let r = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]; let any = r[0] < r[2] && r[1] < r[3]; *o = if any { r } else { [0; 4] }; any as i32 }
     CopyRect(o: *mut [i32; 4], a: *const [i32; 4]) -> i32 { *o = *a; 1 }
 
@@ -380,13 +388,11 @@ api! {
     RegisterWindowMessageA(n: A) -> u32 { RegisterWindowMessageW(wide(&astr(n)).as_ptr()) }
     SetViewportOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [d.ox, d.oy]); (d.ox, d.oy) = (x, y); 1 }
     OffsetWindowOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [-d.ox, -d.oy]); d.ox -= x; d.oy -= y; 1 }
-    GetTextExtentPointW(d: H, t: W, n: i32, o: *mut [i32; 2]) -> i32 { GetTextExtentPoint32W(d, t, n, o) }
-    GetTextExtentPointA(d: H, t: A, n: i32, o: *mut [i32; 2]) -> i32 { GetTextExtentPoint32A(d, t, n, o) }
     ExtTextOutW(d: H, x: i32, y: i32, f: u32, r: *const [i32; 4], t: W, n: u32, g: usize) -> i32 { if f & 2 != 0 && !r.is_null() { let r = *r; let mut s = st(); draw(&mut s, d, |a, d, _| a.fill(r[0], r[1], r[2], r[3], swap(d.back))); } if n > 0 { TextOutW(d, x, y, t, n as i32); } 1 }
 }
 extern "win64" fn no() -> usize { 0 }
 /// Why the last box for a file gave none: 0 when the person didn't want one.
-static WHY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static WHY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// The boxes to open and to save a file, which are AXIOM's. `p`: the program's OPENFILENAME. `long`: its texts are UTF-16.
 unsafe fn file_box(p: usize, save: bool, long: bool) -> i32 {
     unsafe {
@@ -421,4 +427,4 @@ unsafe fn file_box(p: usize, save: bool, long: bool) -> i32 {
         1
     }
 }
-fn more() -> Vec<(&'static str, usize)> { [("#410", SetWindowSubclass as *const () as usize), ("#412", RemoveWindowSubclass as *const () as usize), ("#413", DefSubclassProc as *const () as usize)].into_iter().chain(["CreateEllipticRgn", "CreateRectRgn", "OffsetRgn", "SetWindowRgn", "SelectClipRgn", "ExcludeClipRect", "DragAcceptFiles", "DragFinish", "ChooseFontW", "FindTextW", "ReplaceTextW", "PrintDlgW", "WinHelpW", "HtmlHelpW", "Shell_NotifyIconW"].iter().map(|n| (*n, no as *const () as usize))).collect() }
+fn more() -> Vec<(&'static str, usize)> { [("#410", SetWindowSubclass as *const () as usize), ("#412", RemoveWindowSubclass as *const () as usize), ("#413", DefSubclassProc as *const () as usize)].into_iter().chain(["CreateEllipticRgn", "CreateRectRgn", "OffsetRgn", "SetWindowRgn", "SelectClipRgn", "ExcludeClipRect", "DragAcceptFiles", "DragFinish", "FindTextW", "ReplaceTextW", "PrintDlgW", "WinHelpW", "HtmlHelpW", "Shell_NotifyIconW"].iter().map(|n| (*n, no as *const () as usize))).collect() }

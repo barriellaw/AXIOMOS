@@ -6,17 +6,36 @@ use alloc::{vec, vec::Vec};
 
 /// Lengths are in 1/4096 pixel.
 const ONE: i64 = 4096;
-/// How letters of one kind look: the picture's width and height, the size of a unit (capitals are 10 high), the pen, and
-/// whether all are equally wide.
-pub struct Face { pub w: i32, pub h: i32, pub unit: i64, pub pen: i64, pub fixed: bool }
+/// How letters of one kind look: the picture's width (0: as wide as the letter needs) and height, the size of a unit upwards (capitals are 10 high)
+/// and across, the pen, how far slanted letters lean in thousandths, and whether all are equally wide, and how wide then.
+pub struct Face { pub w: i32, pub h: i32, pub unit: i64, pub across: i64, pub pen: i64, pub slant: i64, pub cell: i32, pub fixed: bool }
 // The same numbers as in `write_all` in font.rs.
-pub const MONO: Face = Face { w: 9, h: 18, unit: 4588, pen: 5530, fixed: true };
-pub const UI: Face = Face { w: 15, h: 20, unit: 4669, pen: 5530, fixed: false };
-pub const BOLD: Face = Face { w: 16, h: 20, unit: 4669, pen: 8192, fixed: false };
-pub const BIG: Face = Face { w: 40, h: 48, unit: 12288, pen: 17203, fixed: false };
+pub const MONO: Face = Face { w: 9, h: 18, unit: 4588, across: 4588, pen: 5530, slant: 0, cell: 9, fixed: true };
+pub const UI: Face = Face { w: 15, h: 20, unit: 4669, across: 4669, pen: 5530, slant: 0, cell: 0, fixed: false };
+pub const BOLD: Face = Face { w: 16, h: 20, unit: 4669, across: 4669, pen: 8192, slant: 0, cell: 0, fixed: false };
+pub const BIG: Face = Face { w: 40, h: 48, unit: 12288, across: 12288, pen: 17203, slant: 0, cell: 0, fixed: false };
+impl Face {
+    /// Letters for lines `h` high, from 6 to 200. `wide`: how far to go on after an `x`, or 0 for what goes with the height.
+    pub fn of(h: i32, wide: i32, bold: bool, slanted: bool, fixed: bool) -> Face {
+        let h = h.clamp(6, 200);
+        let k = h as i64;
+        let (unit, pen) = if fixed { (4588 * k / 18, 5530 * k / 18) } else { (4669 * k / 20, 5530 * k / 20) };
+        let mut f = Face { w: 0, h, unit, across: unit, pen: pen + if bold { 2662 * k / 20 } else { 0 }, slant: if slanted { 200 } else { 0 }, cell: if fixed { (h + 1) / 2 } else { 0 }, fixed };
+        if wide != 0 {
+            let wide = wide.unsigned_abs().min(2 * h as u32) as i32;
+            if fixed { (f.across, f.cell) = (unit * wide as i64 / f.cell as i64, wide); } else { f.across = wide as i64 * ONE * 1000 / X; }
+            // What is upright gets thinner with narrow letters, or they would run together.
+            f.pen = f.pen * f.across.min(unit) / unit;
+        }
+        f.pen = f.pen.max(ONE * 9 / 10);
+        f
+    }
+}
+/// The room an `x` takes, in thousandths of a unit.
+const X: i64 = 7240;
 
-/// A drawn letter: `w` dots in each row, 0 to 255 for how much of each is covered.
-pub struct Glyph { pub advance: i32, pub w: i32, pub dots: Vec<u8> }
+/// A drawn letter: `w` dots in each row, 0 to 255 for how much of each is covered. The first `left` of them lie before the letter's place.
+pub struct Glyph { pub advance: i32, pub left: i32, pub w: i32, pub dots: Vec<u8> }
 /// A letter's strokes: where the pen goes, five bytes each, and how much room the letter takes, in thousandths of a unit.
 pub struct Letter<'a> { points: &'a [u8], room: i64 }
 
@@ -51,17 +70,32 @@ pub fn places(data: &[u8]) -> usize { LETTERS + count(data) }
 pub fn paint(data: &[u8], place: usize, f: &Face) -> Glyph {
     match place {
         0 | 1 => missing(f, place + 1),
-        2 => Glyph { advance: if f.fixed { f.w } else { 0 }, w: f.w, dots: vec![0; (f.w * f.h) as usize] },
+        2 => Glyph { advance: if f.fixed { f.w } else { 0 }, left: 0, w: f.w, dots: vec![0; (f.w * f.h) as usize] },
         LINES..LETTERS => rule(RULED.get(place.wrapping_sub(LINES + 160)).copied().unwrap_or(char::from_u32(0x2500 + (place - LINES) as u32).unwrap_or('█')), f),
         _ => letter(data, place - LETTERS).map_or_else(|| missing(f, 1), |l| draw(&l, f)),
     }
 }
 
+/// How far to go on after a picture, without drawing it.
+pub fn advance(data: &[u8], place: usize, f: &Face) -> i32 {
+    match place {
+        0 | 1 => step(BOXES[place] as i64 + 2240, &Face { cell: f.cell * (place as i32 + 1), ..*f }),
+        2 => if f.fixed { f.w } else { 0 },
+        LINES..LETTERS => ruled(f),
+        _ => letter(data, place - LETTERS).map_or_else(|| advance(data, 0, f), |l| step(l.room, f)),
+    }
+}
+/// The same for the widest letter.
+pub fn widest(data: &[u8], f: &Face) -> i32 { (LETTERS..places(data)).chain([0, LINES]).map(|i| advance(data, i, f)).max().unwrap_or(0) }
+fn step(room: i64, f: &Face) -> i32 { if f.fixed { f.cell } else { (((room * f.across / 1000 + ONE / 2) / ONE) as i32).max((f.w == 0) as i32) } }
+
+/// How wide the box for a missing letter is that takes one cell, or two.
+const BOXES: [i16; 2] = [6000, 12000];
 /// An empty box, as wide as one or two cells.
 pub fn missing(f: &Face, cells: usize) -> Glyph {
-    let (w, mut b) = (if cells == 2 { 12000i16 } else { 6000 }, Vec::new());
+    let (w, mut b) = (BOXES[(cells == 2) as usize], Vec::new());
     for (kind, x, y) in [(0, 0, 0), (1, w, 0), (1, w, 10000), (1, 0, 10000), (1, 0, 0)] { b.push(kind); b.extend(i16::to_le_bytes(x)); b.extend(i16::to_le_bytes(y)); }
-    draw(&Letter { points: &b, room: w as i64 + 2240 }, &Face { w: f.w * cells as i32, ..*f })
+    draw(&Letter { points: &b, room: w as i64 + 2240 }, &Face { w: f.w * cells as i32, cell: f.cell * cells as i32, slant: 0, ..*f })
 }
 
 pub fn draw(l: &Letter, f: &Face) -> Glyph {
@@ -70,20 +104,22 @@ pub fn draw(l: &Letter, f: &Face) -> Glyph {
     let (lo, hi) = points.iter().fold((i64::MAX, i64::MIN), |(a, z), p| (a.min(at(p).0), z.max(at(p).0)));
     let wide = (hi - lo.min(hi)).max(0);
     // The widest letters are squeezed a little to fit a fixed-width cell.
-    let room = f.w as i64 * ONE;
-    let across = if f.fixed { f.unit.min((room - f.pen - ONE * 6 / 10) * 1000 / wide.max(100)).max(0) } else { f.unit };
-    let advance = if f.fixed { f.w } else { ((l.room * f.unit / 1000 + ONE / 2) / ONE) as i32 };
-    let left = ((if f.fixed { room } else { advance as i64 * ONE }) - wide * across / 1000) / 2;
+    let advance = step(l.room, f);
+    let room = advance as i64 * ONE;
+    let across = if f.fixed { f.across.min((room - f.pen - ONE * 6 / 10) * 1000 / wide.max(100)).max(0) } else { f.across };
+    // Slanted and bold letters reach over their sides.
+    let (before, w) = if f.w == 0 { let b = 2 + f.h / 16; (b, b + advance + 2 + f.h / 6) } else { (0, f.w) };
+    let left = (room - wide * across / 1000) / 2 + before as i64 * ONE;
     let top = f.h as i64 * ONE / 2 - f.unit * 61 / 10;
-    let mut b = Brush::new(f.w, f.h, f.pen);
+    let mut b = Brush::new(w, f.h, f.pen);
     let mut pen = None;
     for p in points {
         let (x, y) = at(p);
-        let to = ((x - lo) * across / 1000 + left, y * f.unit / 1000 + top);
+        let to = ((x - lo) * across / 1000 + left + (10000 - y) * f.slant / 1000 * f.unit / 1000, y * f.unit / 1000 + top);
         if p[0] != 0 && let Some(from) = pen { b.stroke(from, to); }
         pen = Some(to);
     }
-    Glyph { advance, w: f.w, dots: b.dots() }
+    Glyph { advance, left: before, w, dots: b.dots() }
 }
 
 /// For each dot, the square of how far the nearest stroke is.
@@ -115,22 +151,25 @@ const ARMS: &[u8; 512] = b"\
 1022202120122022110121011201220111022102120222021110211012102210112021201220222011112111121122111121111211222121122121121212222122122122122222221100220000110022\
 3300003303010103030330011003300303100130033030101030303003110133033330111033303333011103330333101130333033111133333301011001101001100000000000001000001001000001\
 20000020020000021200001221000021";
+/// How wide a cell for lines and blocks is.
+fn ruled(f: &Face) -> i32 { if f.fixed { f.cell } else if f.w == 0 { ((f.h as i64 * 9 * f.across / (20 * f.unit.max(1))) as i32).max(1) } else { (9 * (f.h / 18).max(1)).min(f.w) } }
 /// Lines and blocks that must meet those in the next cell, so they are drawn to the edges and not with a pen.
 pub fn rule(c: char, f: &Face) -> Glyph {
     let u = (f.h / 18).max(1);
-    let w = if f.fixed { f.w } else { (9 * u).min(f.w) };
+    let w = ruled(f);
+    let all = if f.w == 0 { w } else { f.w };
     let (h, mid, low) = (f.h, w / 2, f.h / 2);
-    let mut dots = vec![0u8; (f.w.max(0) * h.max(0)) as usize];
-    let mut fill = |x0: i32, y0: i32, x1: i32, y1: i32, v: u8| for y in y0.max(0)..y1.min(h) { for x in x0.max(0)..x1.min(w) { dots[(y * f.w + x) as usize] = v; } };
+    let mut dots = vec![0u8; (all.max(0) * h.max(0)) as usize];
+    let mut fill = |x0: i32, y0: i32, x1: i32, y1: i32, v: u8| for y in y0.max(0)..y1.min(h) { for x in x0.max(0)..x1.min(w) { dots[(y * all + x) as usize] = v; } };
     let n = c as i32 & 15;
     match c {
         '╱' | '╲' | '╳' => {
-            let mut b = Brush::new(f.w, h, u as i64 * ONE);
+            let mut b = Brush::new(all, h, u as i64 * ONE);
             let (r, d) = (w as i64 * ONE, h as i64 * ONE);
             if c != '╲' { b.stroke((r, 0), (0, d)); }
             if c != '╱' { b.stroke((0, 0), (r, d)); }
             dots = b.dots();
-            for (i, v) in dots.iter_mut().enumerate() { if i as i32 % f.w >= w { *v = 0; } }
+            for (i, v) in dots.iter_mut().enumerate() { if i as i32 % all >= w { *v = 0; } }
         }
         '─'..='╿' => {
             let i = (c as usize - 0x2500) * 4;
@@ -165,7 +204,7 @@ pub fn rule(c: char, f: &Face) -> Glyph {
         '▼' => for i in 0..4 * u { fill(mid - i, low + 2 * u - i, mid + u + i, low + 2 * u - i + 1, 255); },
         _ => {}
     }
-    Glyph { advance: w, w: f.w, dots }
+    Glyph { advance: w, left: 0, w: all, dots }
 }
 
 /// Where a terminal this wide goes on writing after these letters: row and column. A column as great as the width means that

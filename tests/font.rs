@@ -58,6 +58,75 @@ fn drawing_gives_what_the_build_gives() {
     }
 }
 
+/// Every face a program can ask for, in all sizes: (line, across, bold, slanted, equally wide).
+fn faces() -> impl Iterator<Item = (Face, String)> {
+    (6..=200).flat_map(|h| (0..8).map(move |k| (Face::of(h, 0, k & 1 != 0, k & 2 != 0, k & 4 != 0), format!("{h} {k:03b}"))))
+}
+#[test]
+fn the_sizes_there_were_are_among_those_there_are() {
+    for (f, (h, bold, fixed)) in [(&UI, (20, false, false)), (&BOLD, (20, true, false)), (&MONO, (18, false, true))] {
+        let g = Face::of(h, 0, bold, false, fixed);
+        assert_eq!((g.h, g.unit, g.across, g.pen, g.cell, g.slant, g.fixed), (f.h, f.unit, f.across, f.pen, if fixed { 9 } else { 0 }, 0, f.fixed));
+        for i in (0..places(STROKES)).filter(|i| *i != 2) {
+            let (a, b) = (paint(STROKES, i, f), paint(STROKES, i, &g));
+            assert_eq!((a.advance, a.left), (b.advance, 0), "{i}");
+            // The same dots, only in a picture with room at its sides.
+            for y in 0..h { for x in 0..a.advance.min(a.w) { assert_eq!(a.dots[(y * a.w + x) as usize], b.dots[(y * b.w + x + b.left) as usize], "{i} {x} {y}"); } }
+        }
+    }
+}
+#[test]
+fn letters_of_every_size_are_whole() {
+    let all: Vec<usize> = (0..places(STROKES)).collect();
+    // The widest, the narrowest, those with tails, with marks and with none, and the boxes; and all of them at some sizes.
+    let some: Vec<usize> = "WMmijlgpqyQJf.,'|@%ÅŁţģŹЩЖѢΏΪ—…‰ ŉďľ".chars().map(|c| place(STROKES, c)).chain([0, 1]).collect();
+    std::thread::scope(|s| for part in 0..8 {
+        let (all, some) = (&all, &some);
+        s.spawn(move || for (f, name) in faces().skip(part).step_by(8) {
+            for i in if [6, 7, 11, 14, 15, 20, 31, 48, 60, 200].contains(&f.h) { all } else { some } {
+                let g = paint(STROKES, *i, &f);
+                assert_eq!(g.dots.len(), (g.w * f.h) as usize, "{name} {i}");
+                assert_eq!(g.advance, advance(STROKES, *i, &f), "{name} {i}");
+                if *i == 2 { assert_eq!(g.advance, 0); continue; }
+                assert!(g.advance > 0, "{name} {i} takes no room");
+                // Lines and blocks have to reach the next letter.
+                if (3..170).contains(i) { continue; }
+                for y in 0..f.h { assert_eq!((g.dots[(y * g.w) as usize], g.dots[((y + 1) * g.w - 1) as usize]), (0, 0), "{name} {i} is cut at a side, row {y}"); }
+            }
+        });
+    });
+}
+#[test]
+fn letters_are_as_they_were_asked_for() {
+    let one = |c: char, f: &Face| paint(STROKES, place(STROKES, c), f);
+    let ink = |g: &Glyph, h: i32| -> (i32, i32, i32, i32) { let mut b = (i32::MAX, i32::MAX, i32::MIN, i32::MIN); for y in 0..h { for x in 0..g.w { if g.dots[(y * g.w + x) as usize] > 127 { b = (b.0.min(x - g.left), b.1.min(y), b.2.max(x - g.left), b.3.max(y)); } } } b };
+    let much = |g: &Glyph| g.dots.iter().map(|d| *d as u32).sum::<u32>();
+    for h in [14, 20, 33, 60, 200] {
+        let (plain, bold, slanted) = (Face::of(h, 0, false, false, false), Face::of(h, 0, true, false, false), Face::of(h, 0, false, true, false));
+        // A capital is as high as the unit says, stands on the baseline, and that is inside the ascent of 3h/4.
+        let b = ink(&one('H', &plain), h);
+        assert!((b.3 - b.1 - h * 584 / 1000).abs() <= 1 + h / 12, "{h}: {b:?}");
+        assert!(b.3 <= h * 3 / 4 && b.3 >= h * 3 / 4 - 2 - h / 40, "{h}: {b:?}");
+        assert!(much(&one('H', &bold)) > much(&one('H', &plain)) * 11 / 10);
+        assert_eq!(one('H', &bold).advance, one('H', &plain).advance);
+        // Slanted: the foot stays, the head goes to the right.
+        let (l, s) = (ink(&one('H', &plain), h), ink(&one('H', &slanted), h));
+        assert!((l.0 - s.0).abs() <= 1 && s.2 - l.2 >= h / 12 && s.2 - l.2 <= h / 7 + 1, "{h}: {l:?} {s:?}");
+        for c in ['─', '█', '\u{e000}'] { assert!(one(c, &plain).dots == one(c, &slanted).dots, "{c}"); }
+        // Wider and narrower by what is asked for the x, equally high.
+        for w in [1, h / 4, h, 2 * h] {
+            for fixed in [false, true] { let f = Face::of(h, w, false, false, fixed); assert!((one('x', &f).advance - w).abs() <= 1, "{h} {w}: {}", one('x', &f).advance); }
+            if w >= h / 4 { let f = Face::of(h, w, false, false, false); let c = ink(&one('H', &f), h); assert!((c.3 - b.3).abs() <= 1 + h / 40 && (c.1 - b.1).abs() <= 1 + h / 40, "{h} {w}: {b:?} {c:?}"); }
+        }
+        let mono = Face::of(h, 0, false, false, true);
+        for c in ['i', 'W', '─', '█', '\u{e000}'] { assert_eq!(one(c, &mono).advance, (h + 1) / 2); }
+    }
+    // Whatever a program says, there is a face. The widest letter is one there is.
+    for h in [i32::MIN, -1, 0, 5, 201, i32::MAX] { for w in [i32::MIN, -7, 0, 9999, i32::MAX] { let f = Face::of(h, w, true, true, h % 2 == 0); assert!((6..=200).contains(&f.h)); one('W', &f); } }
+    let f = Face::of(20, 0, false, false, false);
+    assert_eq!(widest(STROKES, &f), (0..places(STROKES)).filter(|i| *i != 1).map(|i| advance(STROKES, i, &f)).max().unwrap());
+}
+
 #[test]
 fn every_letter_is_found_and_no_other() {
     let n = u32::from_le_bytes(STROKES[8..12].try_into().unwrap()) as usize;

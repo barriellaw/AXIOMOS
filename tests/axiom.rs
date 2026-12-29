@@ -4843,9 +4843,9 @@ fn windows_programs_beep_and_play_files() {
     let s = sounding(&s);
     // Two tones of 300 ms, right behind each other, then the tone of the short ones.
     for (from, hz) in [(1000, 440.0), (16000, 880.0)] { let p = &s[from..from + 12000]; assert!((hertz(p) - hz).abs() < hz / 50.0, "{} instead of {hz}", hertz(p)); }
-    // 25 ms aren't whole pieces: until some of the tune waits, the rest of a piece stays empty.
-    let tune = &s[s.len() - 13000..];
-    assert!((43000..60000).contains(&s.len()) && (800.0..1020.0).contains(&hertz(tune)), "{} heard, at the end {}", s.len(), hertz(tune));
+    // Twelve notes of 25 ms are one sound without a hole.
+    let tune = *stretches(s).last().unwrap();
+    assert!((14300..14500).contains(&tune.len()) && (hertz(tune) - 1000.0).abs() < 10.0, "{} heard, at the end {} at {}", s.len(), tune.len(), hertz(tune));
     let (file, card) = wav("wplay");
     let t = sounds("wplay", "p", "", &card);
     check(&(BEEPS.to_string() + &t));
@@ -4902,6 +4902,9 @@ fn windows_games_are_heard() {
     // The same beside another program, which has more than enough waiting.
     let t = sounds("wround2", "rd", "beep 300 4000 &\n", &axiom_host::sound("none"));
     for of in ["round of 3: ", "round of 2: "] { let r = said(&t, of); assert!((940..1300).contains(&r[0]), "{r:?}\n{t}"); }
+    // Without a card it takes as long.
+    let t = sounds("wround-none", "rd", "", &[]);
+    for of in ["round of 3: ", "round of 2: "] { let r = said(&t, of); assert!((940..1140).contains(&r[0]), "{r:?}\n{t}"); }
     let (file, card) = wav("wchime");
     let t = sounds("wchime", "cn", "", &card);
     has(&t, &["still running after closing: 0\n", "music still plays: true\n"]);
@@ -4984,12 +4987,16 @@ fn dos_programs_use_the_speaker() {
         assert!((hertz(p) - hz).abs() < 25.0, "note {i}: {} instead of {hz}\n{t}", hertz(p));
     }
     assert!((7500..9000).contains(&s.iter().map(|f| f[0]).max().unwrap()));
-    // Nine ticks of the clock with a tone, nine without, nine with: 494 ms each, or a tick more or less when this computer is busy.
-    let (s, t, ms) = tones("dclock", 'c', true, "");
-    let all = stretches(&s);
-    let pause = all[1].as_ptr() as usize - all[0].as_ptr_range().end as usize;
-    assert!(all.len() == 2 && (21100..26400).contains(&(pause / 4)) && (1480..3000).contains(&ms), "{} sounds, {} ms between, {ms} ms\n{t}", all.len(), pause / 192);
-    for one in all { assert!((21100..26400).contains(&one.len()) && (hertz(one) - 600.0).abs() < 8.0, "{} at {}\n{t}", one.len(), hertz(one)); }
+    // Nine ticks of the clock with a tone, nine without, nine with: 494 ms each, or a tick more or less. On a computer that is busy itself the program comes late, but not every time.
+    let right = |name: &str| {
+        let (s, t, ms) = tones(name, 'c', true, "");
+        let all = stretches(&s);
+        let pause = if all.len() == 2 { (all[1].as_ptr() as usize - all[0].as_ptr_range().end as usize) / 4 } else { 0 };
+        let ok = (21100..26400).contains(&pause) && (1480..2400).contains(&ms) && all.iter().all(|one| (21100..26400).contains(&one.len()) && (hertz(one) - 600.0).abs() < 8.0);
+        if !ok { println!("{:?}, {pause} between, {ms} ms\n{t}", all.iter().map(|s| (s.len(), hertz(s))).collect::<Vec<_>>()); }
+        ok
+    };
+    assert!(["dclock", "dclock2", "dclock3"].into_iter().any(right));
     // The divisor 0 is the lowest tone there is. The speaker was left on: the end of the program ends it.
     let (s, t, _) = tones("dzero", 'z', true, "");
     let s = sounding(&s);

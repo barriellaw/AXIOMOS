@@ -167,7 +167,7 @@ that ends is heard that much longer.
 **Voices.** `Beep` has one for the whole program, `PlaySound` another, `MessageBeep` a third (or it would end a program's music), each `waveOutOpen` has its own. When the kernel says 16, `waveOutOpen` answers 4 ("taken"), and
 the others stay silent for as long as the sound would take.
 
-- `Beep(frequency, milliseconds)`: a square wave at a quarter of full volume. 37 to 32767 Hz, otherwise 0 and error 87; above 20000 it is silent. Returns after that many milliseconds by the clock,
+- `Beep(frequency, milliseconds)`: a square wave at a quarter of full volume. 37 to 32767 Hz, otherwise 0 and error 87; above 20000 it is silent. When nothing of the last one is on its way any more, 60 ms of silence go first, or a tune of short ones has holes. Returns after that many milliseconds by the clock,
   without waiting for the 60 ms on their way: programs play tunes with it.
 - `MessageBeep(kind)`: 880 Hz for 120 ms, without waiting, but all of it is written before it returns: it is heard also when the program ends right after. Always 1.
 - `PlaySoundA/W(name, module, flags)`, `sndPlaySoundA/W(name, flags)`, asked in this order, because `0x40004` contains `4`: no name, or flag `0x40`, ends what plays; `0x40004` is a resource of the kind

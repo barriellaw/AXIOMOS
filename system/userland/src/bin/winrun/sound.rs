@@ -139,6 +139,8 @@ fn beep(hz: u32, ms: u32) {
     let kept = BEEPER.lock().unwrap().take();
     if let Some(mut v) = kept.or_else(|| Voice::new(SQUARE).ok()) {
         let (mut at, all) = (0, ms as usize * 48);
+        // A tune is many short ones, each written when the one before is over. With a little silence before the first, the next may come so much late.
+        if v.unheard() == 0 { let _ = v.file.write_all(&vec![0; SQUARE.bytes(CARD)]); }
         while at < all { if v.hungry() { let n = (all - at).min(ONCE * 48); if v.file.write_all(&square(hz, at, n)).is_err() { break; } at += n; } else { std::thread::sleep(LOOK); } }
         BEEPER.lock().unwrap().get_or_insert(v);
     }

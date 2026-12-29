@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 446 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 453 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all of them at `9513f4f` on 2026-12-29. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -460,7 +460,7 @@ packages, Windows scripts.
   always says yes, and `CoCreateInstance` and `ShellExecuteW` are missing. Specs 31 to 33.
 - Sound only through QEMU's card. **Linux programs that know only PulseAudio or PipeWire are silent** (45), and so are Windows programs that use DirectSound, XAudio2 or WASAPI, which means most games; music in MIDI;
   `mciSendString`; and DOS programs that move the speaker themselves or want a Sound Blaster. No recording. No volume to set, except on this computer: ALSA's mixer finds nothing. A sound that Windows repeats over several pieces is played once.
-- A Linux program from a package is heard with ALSA only when `libasound2-data` and `libasound2-plugins` are opened as well. Otherwise ALSA names the file it misses.
+- A Linux program from a package is heard with ALSA only when `libasound2-data` and `libasound2-plugins` are opened as well. Otherwise ALSA names the file it misses. Only ALSA's standard device plays: a program that is set to `hw:0`, `plughw:0` or `sysdefault`, or shows a list of sound cards, finds none.
 - **Nobody has listened to it from inside a program that wasn't written here.** The tests read the file that QEMU writes.
 - Sound comes about 60 ms late. It may break off for a moment while a file grows past about 200 MB: it is copied in one go then (57 ms for 200 MB). So it does when a program reads 100 MB or more at once.
 - `PlaySound` plays no WAV files with 24 or 32 bits, and no packed ones. The DOS speaker can stay up to 300 ms late after this computer was busy, until the tune pauses.

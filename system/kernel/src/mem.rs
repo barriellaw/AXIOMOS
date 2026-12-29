@@ -79,9 +79,40 @@ pub fn init(b: &BootInfo) -> *mut u32 {
     }
     *KERNEL_CR3.get() = root;
     arch::load_cr3(root);
+    protect_kernel(root);
     let bytes = up(b.stride as u64 * b.height as u64 * 4);
     for o in (0..bytes).step_by(4096) { *entry(root, SCREEN + o, true).unwrap() = b.fb + o | 3 | 0x80 | NX; }
     SCREEN as *mut u32
+}
+
+/// Where the kernel begins (`link.ld`). Its code and its constants, up to `RODATA_END`, can't be written there.
+const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+unsafe extern "C" { static RODATA_END: u8; }
+/// Nor in the window at `PHYS`, which shows the same memory once more. That stops accidents, not someone who can write to these tables.
+fn protect_kernel(root: u64) {
+    let end = &raw const RODATA_END as u64;
+    // The entry for a place in the window, in tables that `entry` doesn't understand: the loader mapped it in pieces of 2 MB.
+    let piece = |at: u64| {
+        let t = [3, 2].iter().fold(root, |t, lvl| unsafe { *(p2v(t) as *const u64).add((at >> (12 + 9 * lvl) & 511) as usize) } & ADDR);
+        unsafe { &mut *(p2v(t) as *mut u64).add((at >> 21 & 511) as usize) }
+    };
+    let pages = || (KERNEL..end).step_by(PAGE as usize).map(|va| {
+        let e = entry(root, va, false).map_or(0, |e| *e);
+        assert!(e & 3 == 1, "the kernel's own code can be written");
+        PHYS + (e & ADDR)
+    });
+    for at in pages() {
+        let e = piece(at);
+        if *e & 0x80 == 0 { continue; }
+        // Bit 7 means "large" there. In a page it would choose another kind of memory.
+        let (t, first) = (alloc_frame().expect("no memory"), *e & !0x80);
+        for i in 0..512 { unsafe { *(p2v(t) as *mut u64).add(i) = first + i as u64 * PAGE; } }
+        *e = t | 3;
+    }
+    // Intel wants size and rights changed one after the other, with the old ones forgotten in between.
+    arch::load_cr3(root);
+    for at in pages() { unsafe { *(p2v(*piece(at) & ADDR) as *mut u64).add((at >> 12 & 511) as usize) &= !2; } }
+    arch::load_cr3(root);
 }
 
 /// `len` bytes at `at` where firmware leaves its tables: memory that is never handed out and that `PHYS` shows. Not
@@ -167,6 +198,34 @@ unsafe impl GlobalAlloc for Kernel {
         let k = (l.size() as u64 + PAGE).next_power_of_two().trailing_zeros() as usize & 31;
         *entry(kernel_cr3(), p as u64, false).unwrap() = h.spare[k];
         h.spare[k] = p as u64;
+    }
+}
+
+/// Does one wrong thing on purpose, for the test that wants it noticed. Only someone outside the virtual computer can ask for it.
+pub fn hurt(how: &[u8]) {
+    static CONSTANT: [u64; 4] = [0x6361_7274; 4];
+    let l = |n| Layout::from_size_align(n, 8).unwrap();
+    // The byte that is there already, so that a kernel that lets it happen stays whole.
+    let write = |own: u64| unsafe {
+        let at = p2v((*entry(kernel_cr3(), own, false).unwrap() & ADDR) + own % PAGE);
+        let b = at.read_volatile();
+        log!("[axiom] hurt: writes to {:#x}, the same byte {}", at as u64, b == (own as *const u8).read_volatile());
+        at.write_volatile(b);
+    };
+    let twice = |n| unsafe { let p = ALLOC.alloc(l(n)); ALLOC.dealloc(p, l(n)); ALLOC.dealloc(p, l(n)); };
+    // Taken twice: a wrong link is followed only by the one after.
+    let change = |word: usize, bits: u64| unsafe {
+        let p = ALLOC.alloc(l(64));
+        ALLOC.dealloc(p, l(64));
+        let w = (p as *mut u64).add(word);
+        w.write_volatile(w.read_volatile() ^ bits);
+        for _ in 0..2 { core::hint::black_box(ALLOC.alloc(l(64))); }
+    };
+    match how {
+        b"code" => write(hurt as *const () as u64), b"constants" => write(&raw const CONSTANT as u64),
+        b"twice16" => twice(16), b"twice64" => twice(64), b"twice-large" => twice(8192),
+        b"first" => change(0, 0x4141_4141_4141_4141), b"first-bit" => change(0, 64), b"second" => change(1, 0x4141_4141_4141_4141), b"second-bit" => change(1, 1 << 40),
+        _ => log!("[axiom] hurt: no such thing"),
     }
 }
 

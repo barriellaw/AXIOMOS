@@ -6,6 +6,7 @@ SECTIONS {
   . = ALIGN(4K);
   .rodata : { *(.rodata .rodata.*) } :rodata
   .eh_frame : { *(.eh_frame*) } :rodata
+  RODATA_END = .;
   . = ALIGN(4K);
   .got    : { *(.got .got.*) } :data
   .data   : { *(.data .data.*) } :data

@@ -178,8 +178,11 @@ pub fn init(tsc_hz: u64) {
             "mov ax, 0x10", "mov ds, ax", "mov es, ax", "mov ss, ax", "xor eax, eax", "mov fs, ax", "mov gs, ax",
             "mov ax, 0x28", "ltr ax", g = in(reg) &gp, i = in(reg) &ip, t = out(reg) _, out("rax") _);
         // Written whole, not patched over what the firmware left. SSE and FXSAVE on, XSAVE deliberately off, so that programs
-        // stick to registers we save; SMEP on, which the loader has seen the processor has.
-        asm!("mov cr0, {a}", "mov cr4, {b}", a = in(reg) 0x8001_0033u64, b = in(reg) 0x10_0660u64);
+        // stick to registers we save; SMEP on, which the loader has seen the processor has. UMIP where there is one: programs can't
+        // ask then where the kernel's tables are.
+        use core::arch::x86_64::{__cpuid, __cpuid_count};
+        let umip = if __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ecx & 1 << 2 != 0 { 1u64 << 11 } else { 0 };
+        asm!("mov cr0, {a}", "mov cr4, {b}", a = in(reg) 0x8001_0033u64, b = in(reg) 0x10_0660u64 | umip);
     }
     let (cr0, cr4): (u64, u64);
     unsafe { asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4) }

@@ -578,11 +578,38 @@ fn listings_come_out_short_without_memory() {
     has(&t, &["listed until the memory was full", "test result: ok", "the shell goes on"]);
 }
 
+/// Whether the processor can keep from programs where the system's tables are, and how a child ends that asks: for each of the four
+/// instructions, the signal, or 0.
+fn where_tables_are() -> (bool, [i32; 4]) {
+    use std::arch::{asm, x86_64::{__cpuid, __cpuid_count}};
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    let ends = [0, 1, 2, 3].map(|which| unsafe {
+        let p = syscall(57);
+        if p == 0 {
+            let mut to = [0u64; 2];
+            match which {
+                0 => asm!("sgdt [{}]", in(reg) &mut to), 1 => asm!("sidt [{}]", in(reg) &mut to),
+                2 => asm!("sldt {:x}", out(reg) to[0]), _ => asm!("str {:x}", out(reg) to[0]),
+            }
+            std::hint::black_box(to);
+            syscall(231, 0u64);
+        }
+        let mut status = -1i32;
+        syscall(61, p, &raw mut status, 0u64, 0u64);
+        status & 127
+    });
+    (__cpuid(0).eax >= 7 && __cpuid_count(7, 0).ecx & 4 != 0, ends)
+}
+#[test]
+#[ignore = "runs inside AXIOM, started by any_processor_will_do"]
+fn tables() { if Path::new("/axiom/winrun").exists() { println!("tables: {:?}", where_tables_are()); } }
+
 /// Not a test of its own: the next test runs this inside AXIOM. Every step hands AXIOM an address
 /// or a size that reaches into, or wraps around to, the kernel's half of memory, or a file number
 /// too large to be one.
 #[test]
 #[ignore = "runs inside AXIOM, started by a_hostile_program_cannot_reach_the_kernel"]
+#[allow(unused_unsafe)] // one call inside another
 fn attack() {
     if !Path::new("/axiom/winrun").exists() { return; }
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
@@ -609,6 +636,9 @@ fn attack() {
     let p = call!(56, 0x80011, 0, 0, 0, NOWHERE);
     if p == 0 { call!(60, 0); }
     assert!(p < 0);
+    // Where the kernel's own tables are is nobody's business.
+    let (hidden, ends) = where_tables_are();
+    assert!(!hidden || ends == [11; 4], "{ends:?}");
     // A process that wants its signals delivered nowhere, and sends itself one.
     let p = call!(57);
     if p == 0 {
@@ -1589,6 +1619,40 @@ fn a_hostile_program_cannot_reach_the_kernel() {
         &[("/programs/wide", &wide), ("/programs/lost", &lost), ("/programs/attack", &std::env::current_exe().unwrap())]);
     for f in [wide, lost] { let _ = fs::remove_file(f); }
     has(&t, &["wide gave 126", "lost gave 126", "every attack was refused", "Hello from a Linux program"]);
+}
+
+/// The kernel does something wrong on purpose. A panic alone would prove nothing: most of these end in one anyway, later and elsewhere.
+#[test]
+fn the_kernel_limits_itself() {
+    if !ready() { return; }
+    let all = [("code", ""), ("constants", "")];
+    let one = |(how, wanted): (&str, &str)| {
+        let (t, _) = changed_run(&format!("hurt-{how}"), "", &[], &[], &["-fw_cfg", &format!("name=opt/axiom/hurt,string={how}")], false, ("turning off: ACPI", 1));
+        let right = if wanted.is_empty() {
+            // Written there, and refused for that: 0x2 would mean that nothing is there.
+            let at = t.split_once("hurt: writes to ").and_then(|(_, r)| r.split_once(", the same byte true\n")).map_or("nowhere", |(at, _)| at);
+            t.lines().any(|l| l.starts_with("trap 14 err 0x3 at ") && l.contains(&format!(" addr {at} ")))
+        } else { t.lines().zip(t.lines().skip(1)).any(|(a, b)| a.starts_with("[axiom] KERNEL PANIC: ") && b == wanted) };
+        (!right || t.contains("nothing stopped it")).then(|| format!("{how}: {}", t.lines().skip_while(|l| !l.contains("kernel ready")).skip(1).take(5).collect::<Vec<_>>().join("\n    ")))
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let all = [0, 1, 2].map(|n| s.spawn(move || all.iter().skip(n).step_by(3).filter_map(|c| one(*c)).collect::<Vec<_>>()));
+        all.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// QEMU's newest processor can keep the kernel's tables to itself, and one with only what AXIOM insists on can't.
+#[test]
+fn any_processor_will_do() {
+    if !ready() { return; }
+    for (name, change, on, wanted) in [("newest", [("kvm", "tcg"), ("host", "max")], true, "tables: (true, [11, 11, 11, 11])"),
+        ("oldest", [("max", "qemu64,+smep"), ("host", "qemu64,+smep")], false, "tables: (false, [0, 0, 0, 0])")] {
+        let (t, _) = changed_run(name, "/programs/facts --ignored --exact tables --nocapture\n", &[("/programs/facts", &std::env::current_exe().unwrap())], &change, &[], false, ("script finished", 1));
+        has(&t, &[wanted, "script finished with 0"]);
+        let cr4 = t.split_once(" cr4 0x").and_then(|(_, r)| u64::from_str_radix(r.split_whitespace().next()?, 16).ok()).unwrap();
+        assert_eq!(cr4 & 1 << 11 != 0, on, "{name}\n{t}");
+    }
 }
 
 #[test]

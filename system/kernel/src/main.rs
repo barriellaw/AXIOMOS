@@ -136,6 +136,12 @@ extern "C" fn start(b: *const BootInfo) -> ! {
             if how != Crash::Later { crash_on_purpose(); }
         }
     }
+    if let Some(how) = setting("opt/axiom/hurt") {
+        *SCRIPTED.get() = true;
+        mem::hurt(&how);
+        log!("[axiom] hurt: nothing stopped it");
+        power(false);
+    }
     if setting("opt/axiom/disktest").is_some() { *SCRIPTED.get() = true; blk::self_check(); power(false); }
     if setting("opt/axiom/knowntest").is_some() {
         *SCRIPTED.get() = true;

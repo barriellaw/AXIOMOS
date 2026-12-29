@@ -8,6 +8,7 @@ unsafe extern "system" {
     fn GetStdHandle(n: u32) -> usize;
     fn WriteFile(h: usize, p: *const u8, n: u32, done: *mut u32, o: usize) -> i32;
     fn ExitProcess(c: u32) -> !;
+    fn Sleep(ms: u32);
     fn GetCommandLineA() -> *const u8;
 }
 #[link(name = "user32", kind = "raw-dylib")]
@@ -23,9 +24,12 @@ unsafe extern "system" {
     fn GetWindowTextW(h: usize, p: *mut u16, n: i32) -> i32;
     fn SetFocus(h: usize) -> usize;
     fn GetFocus() -> usize;
+    fn GetParent(h: usize) -> usize;
     fn BeginPaint(h: usize, p: *mut Paint) -> usize;
     fn EndPaint(h: usize, p: *const Paint) -> i32;
     fn DialogBoxIndirectParamW(m: usize, d: *const u16, p: usize, f: extern "system" fn(usize, u32, usize, isize) -> isize, l: isize) -> isize;
+    fn CreateDialogIndirectParamW(m: usize, d: *const u16, p: usize, f: extern "system" fn(usize, u32, usize, isize) -> isize, l: isize) -> usize;
+    fn DestroyWindow(h: usize) -> i32;
     fn EndDialog(h: usize, r: isize) -> i32;
     fn DrawTextW(d: usize, t: W, n: i32, r: *mut [i32; 4], f: u32) -> i32;
 }
@@ -269,8 +273,10 @@ fn asks() {
     unsafe {
         let edit = typing();
         let mut a = Asked { n: [-14, 0, 0, 0, 700], b: [0; 8], name: wide("Tahoma").0[..32].try_into().unwrap() };
-        for (what, flags, small, large) in [("first", 0x41, 0, 0), ("second", 0x2141, 10, 20), ("third", 0x4041, 0, 0), ("fourth", 0x41, 0, 0)] {
+        for (what, flags, small, large) in [("first", 0x41, 0, 0), ("second", 0x2141, 10, 20), ("third", 0x4041, 0, 0), ("fourth", 0x41, 0, 0), ("fifth", 0x141, 0, 0), ("sixth", 0x2041, 130, 150)] {
             let mut c = Choose { size: 104, owner: 0, dc: 0, font: &mut a, points: -1, flags, colour: 0, data: 0, hook: 0, template: 0, instance: 0, style: 0, kind: 0, none: 0, small, large };
+            // A line of 32 is no whole number of points.
+            if what == "fifth" { a = Asked { n: [32, 0, 0, 0, 400], b: [0; 8], name: [0; 32] }; }
             let r = ChooseFontW(&mut c);
             say!("{what}: {r} error {:x} points {} kind {:x} {:?} {:?} {}", CommDlgExtendedError(), c.points, c.kind, a.n, a.b, Wide(&a.name));
         }
@@ -290,13 +296,33 @@ fn dialogs() {
     let p = Plan([0, 0x90C0, 0, 0, 0, 0, 0, 100, 50, 0, 0, 0]);
     let e = unsafe { typing() };
     unsafe { say!("dialogs: {} {} and back {}", DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 7), DialogBoxIndirectParamW(0, p.0.as_ptr(), 0, ends, 0), GetFocus() == e); }
+    // One that doesn't hold the program up leaves the keys where they are, also when it goes.
+    unsafe { let h = CreateDialogIndirectParamW(0, p.0.as_ptr(), 0, ends, 0); let there = GetFocus() == e; DestroyWindow(h); say!("beside: {} {there} {}", h != 0, GetFocus() == e); }
+    // The font of a control: none is the default one.
+    unsafe { let f = font(40, 0, 400, 0, 0, ""); SendMessageW(e, 0x30, f, 0); let one = SendMessageW(e, 0x31, 0, 0) as usize == f; SendMessageW(e, 0x30, 0, 0); say!("fonts: {one} {}", SendMessageW(e, 0x31, 0, 0)); }
+}
+/// Two text boxes, and a program that is busy after the first key: what comes meanwhile waits, a Tab that goes to the other box and a letter for it.
+fn slow() {
+    unsafe {
+        let one = typing();
+        let two = CreateWindowExW(0, wide("EDIT").0.as_ptr(), wide("").0.as_ptr(), 0x50800000, 0, 40, 100, 30, GetParent(one), 3, 0, 0);
+        let mut m = Msg::default();
+        while GetMessageW(&mut m, 0, 0, 0) > 0 && (m.m, m.w) != (0x100, 27) {
+            if (m.m, m.w) == (0x100, 0x51) { Sleep(2000); }
+            if (m.m, m.w) == (0x100, 9) { SetFocus(two); }
+            TranslateMessage(&m);
+            // A box takes no Tab.
+            if (m.m, m.w) != (0x102, 9) { DispatchMessageW(&m); }
+        }
+        for e in [one, two] { let mut t = [0u16; 32]; GetWindowTextW(e, t.as_mut_ptr(), 32); say!("typed [{}]", Wide(&t)); }
+    }
 }
 #[unsafe(no_mangle)]
 extern "system" fn start() -> ! {
     unsafe {
         let mut p = GetCommandLineA();
         while *p != 0 { p = p.add(1); }
-        match *p.sub(1) { b'h' => hears(), b'd' => draws(), b'm' => many(), b'w' => window(), b'c' => asks(), b'e' => dialogs(), _ => say!("sizes.exe h|d|m|w|c|e") }
+        match *p.sub(1) { b'h' => hears(), b'd' => draws(), b'm' => many(), b'w' => window(), b'c' => asks(), b'e' => dialogs(), b'k' => slow(), _ => say!("sizes.exe h|d|m|w|c|e|k") }
         ExitProcess(0)
     }
 }

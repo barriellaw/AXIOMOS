@@ -1,6 +1,6 @@
 # 30. Text at any size, in more alphabets
 
-**Status:** Stages 1 and 2 built 2026-12-27 (`b81df2f`, `cf1d936`, `d151df3`). Stages 3 and 4 aren't.
+**Status:** Stages 1 and 2 built 2026-12-27 (`b81df2f`, `cf1d936`, `d151df3`), stage 3 on 2026-12-29 (`e6ea0e1` and those after it). Stage 4 isn't.
 **Needs first:** nothing.
 **Needed by:** 46, 58, 59 and what follows from them. 33 and 35 look better with it.
 
@@ -15,6 +15,11 @@ keyboards type.
 - Bullets in the terminal are round now. They were squares, all of one size. Round corners (`╭`) still look like square ones.
 - The sheet of letters is `target/letters.ppm`: that format needs no code. Looked at on 2026-12-27, all alphabets.
 - A screen full of letters never drawn before took 4.3 ms inside AXIOM.
+- Fonts have a file of their own, `winrun/fonts.rs`: what a program hears about them, and the box to choose one. `gui.rs` only draws with them.
+- Building the box showed that no dialog of a Windows program could be ended by the program: it hung. That is mended, and typing goes on where it was before the dialog. Enter on a box to tick means OK,
+  Space ticks it, arrows go between choices, and Shift with Tab goes back.
+- Lines and blocks keep strokes of whole dots, so at chosen sizes they are thinner or thicker than the letters beside them.
+- The sheet of sizes is `target/sizes.ppm`. Looked at on 2026-12-29, from 11 to 60.
 
 ## Why
 
@@ -82,6 +87,7 @@ decision 4 keeps such readers out of the kernel. The desktop and terminal use AX
 | `system/kernel/src/tty.rs`, `system/userland/src/bin/shell.rs` | Erasing and the cursor count cells, not letters |
 | `system/userland/src/text.rs` | **new**. Stage 2: measuring, drawing and keeping letters at the built-in sizes, for `winrun`. Stages 3 and 4: choosing a font, sizes; for the kit too |
 | `system/userland/src/bin/winrun/gui.rs` | `Tool::Font` holds size, weight, slant, name; all text goes through `text.rs` |
+| `system/userland/src/bin/winrun/fonts.rs` | **new**. What programs ask about fonts, and `ChooseFont` |
 | `tests/font.rs` | **new**. Includes `draw.rs`, `gfx.rs`, `term.rs` and later `truetype.rs` |
 
 `build.rs` lists `system/font` in its rerun lines already.
@@ -140,7 +146,7 @@ whole. Measuring a text draws nothing. The screen that says why AXIOM stopped dr
 
 Stage 3:
 
-- `CreateFontW/A`, `CreateFontIndirectW/A` and `ExW` keep all that was asked, and `GetObjectW/A` give it back: 92 bytes, or 60 with a name of single bytes. At most 32
+- `CreateFontW/A`, `CreateFontIndirectW/A` and `ExW` keep all that was asked, and `GetObjectW/A` give it back: 92 bytes, or 60 with a name of single bytes. At most 31
   letters of the name are read, whether it ends there or not.
 - **Height.** Above 0 it is the line's, below 0 that of the letters as Windows counts it (the line without `tmInternalLeading`, not that of a capital): then the line is
   `(5 * height + 2) / 4`. 0 is 20, as for a program that asks for nothing. The line is held to 6 to 200.
@@ -148,7 +154,7 @@ Stage 3:
 - **Drawn besides:** underline `max(1, h / 16)` thick, `h / 12` below the baseline; strike-out as thick, `0.28 h` above it. Turned text is drawn straight: a known gap.
 - `Courier`, `Courier New`, `Consolas`, `Lucida Console`, `Fixedsys`, `Terminal` and any name asked for with fixed pitch use the letters of equal width. Every other name uses the ordinary ones,
   until a font file has it (stage 4). Ready-made fonts 10, 11 and 16 are of equal width and 18 high, the others ordinary and 20.
-- **What a program hears.** `GetTextMetricsW/A`: ascent `3h / 4`, descent the rest, average the advance of `x`, maximum the widest advance, no overhang; pitch and family 0x23, or 0x32 with equal
+- **What a program hears.** `GetTextMetricsW/A`: ascent `3h / 4`, or `47h / 60` with equal widths, whose letters stand a little lower, descent the rest, average the advance of `x`, maximum the widest advance, no overhang; pitch and family 0x23, or 0x32 with equal
   widths (Windows' bit for "fixed" says the opposite), never TrueType. `GetTextExtentPoint32W/A`, `GetTextExtentPointW/A`, `GetTextExtentExPointW/A` (its places count UTF-16 units, or bytes),
   `GetCharWidth32W/A`, `GetCharWidthW/A` and `GetTextFaceW/A` answer from the font chosen. `EnumFontFamiliesExW/A` and the two older ones list `AXIOM` and `AXIOM Mono`, the names of AXIOM's own lettering:
   never a name such as Arial, which isn't there.
@@ -160,6 +166,7 @@ Stage 3:
   the mouse go by it.
 - **`ChooseFontW/A`** is AXIOM's own box: size in points, bold, slanted, ordinary or of equal width, and a sample; underlined and crossed out when asked for (`CF_EFFECTS`). It goes by
   `CF_INITTOLOGFONTSTRUCT`, `CF_LIMITSIZE` and `CF_FIXEDPITCHONLY`, fills in the `LOGFONT`, `iPointSize` and `nFontType`, and takes no notice of hooks and templates. 36 points are a height of -48, a line of 60.
+  Sizes go from 4 to 120, or as far as the program allows. A size left alone keeps the height it came with; width, angles and in-between weights are reset. All of it works without a mouse.
 - The font that a dialog names in its template is still ignored: the box and all in it are measured for 8 by 20.
 - No lock is held while a program's own function is called, and what a program points at is read before one is taken.
 

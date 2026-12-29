@@ -206,9 +206,6 @@ unsafe fn dialog(p: usize, parent: H, proc: usize, param: isize) -> H {
         }
         st().wins.get_mut(&h).unwrap().extra.insert(8, proc);
         if send(h, 0x110, first, param) != 0 && first != 0 { SetFocus(first); }
-        // Keys never go to a window behind it.
-        let away = { let s = st(); s.wins.contains_key(&h) && top_of(&s, s.focus) != h };
-        if away { SetFocus(if first != 0 { first } else { h }); }
         invalidate(&mut st(), h, true);
         h
     }
@@ -216,7 +213,11 @@ unsafe fn dialog(p: usize, parent: H, proc: usize, param: isize) -> H {
 /// Runs a dialog until it ends. What a person was typing into before gets the keys again, or they would go nowhere.
 pub fn held(make: impl FnOnce() -> H) -> isize {
     let was = st().focus;
-    let r = modal(make());
+    let h = make();
+    // While the program waits for it, keys never go to a window behind it.
+    let away = { let s = st(); s.wins.contains_key(&h) && top_of(&s, s.focus) != h };
+    if away { unsafe { SetFocus(h) }; }
+    let r = modal(h);
     let mut s = st();
     if !s.wins.contains_key(&s.focus) && let Some(w) = s.wins.get_mut(&was) { w.dirty = true; s.focus = was; }
     r
@@ -232,18 +233,38 @@ fn modal(h: H) -> isize {
         match next(0, true) { Some(m) if m.message == 0x12 => { st().quit = Some(m.w); destroy(h); return 0; } Some(m) => if !dialog_key(h, &m) { dispatch(&m); }, None => pump(Duration::from_millis(50)) }
     }
 }
-/// Tab, Enter and Escape inside a dialog.
+/// Tab, Enter, Escape, and arrows between choices of which one holds, inside a dialog.
 fn dialog_key(h: H, m: &Msg) -> bool {
     if m.message != 0x100 && m.message != 0x102 { return false; }
     let s = st();
     if top_of(&s, m.hwnd) != h { return false; }
     let many_lines = s.wins.get(&m.hwnd).is_some_and(|w| w.kind == Kind::Edit && w.style & 4 != 0);
     let key = m.w;
+    if m.message == 0x100 && let 0x25..=0x28 = key && s.wins.get(&s.focus).is_some_and(|w| w.kind == Kind::Button && matches!(w.style & 15, 4 | 9)) {
+        // Those next to each other in the order they were made. One with 0x2_0000 begins a new group.
+        let mut v: Vec<H> = s.wins.iter().filter(|(_, w)| w.parent == h).map(|(k, _)| *k).collect();
+        v.sort();
+        let choice = |k: &H| s.wins.get(k).is_some_and(|w| w.kind == Kind::Button && matches!(w.style & 15, 4 | 9));
+        let begins = |k: &H| s.wins.get(k).is_some_and(|w| w.style & 0x2_0000 != 0);
+        let Some(at) = v.iter().position(|k| *k == s.focus) else { return true };
+        let (mut a, mut b) = (at, at + 1);
+        while a > 0 && !begins(&v[a]) && choice(&v[a - 1]) { a -= 1; }
+        while b < v.len() && !begins(&v[b]) && choice(&v[b]) { b += 1; }
+        let v: Vec<H> = v[a..b].iter().copied().filter(|k| *k == s.focus || s.wins.get(k).is_some_and(|w| w.enabled && w.shown)).collect();
+        let i = v.iter().position(|k| *k == s.focus).unwrap_or(0);
+        let to = v[if key < 0x27 { i + v.len() - 1 } else { i + 1 } % v.len()];
+        drop(s);
+        unsafe { SetFocus(to) };
+        send(to, 0xF5, 0, 0);
+        return true;
+    }
     if !matches!(key, 9 | 27) && (key != 13 || many_lines) { return false; }
     if m.message == 0x102 { return true; }
     if key == 9 {
         let mut v: Vec<H> = s.wins.iter().filter(|(_, w)| w.parent == h && w.kind != Kind::Top && w.style & 0x1_0000 != 0 && w.enabled && w.shown).map(|(k, _)| *k).collect();
         v.sort();
+        // With Shift backwards.
+        if s.keys.get(&0x10).copied().unwrap_or(false) { v.reverse(); }
         let i = v.iter().position(|k| *k == s.focus).map_or(0, |i| i + 1);
         let to = v.get(i).or(v.first()).copied();
         drop(s);

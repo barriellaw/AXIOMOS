@@ -234,7 +234,7 @@ No QEMU. Compares the start-up disk's list of files with the disk, and throws da
 ### `tests/font.rs`
 
 Uses `draw.rs`, and the kernel's own `gfx.rs` and `term.rs`, without a virtual computer. It holds the ready-made letters still by a checksum, compares
-drawn ones with them, looks for letters that are missing, leave their cell or look like another, throws damaged files at the reader, and writes nonsense
+drawn ones with them, draws them at all sizes from 6 to 200, bold, slanted, narrow and of equal width (`target/sizes.ppm` shows some), looks for letters that are missing, leave their cell or look like another, throws damaged files at the reader, and writes nonsense
 to a terminal to see that no half of a wide letter is ever left. How many cells a letter takes is compared with this computer's C library.
 
 ### `tests/notes.rs`

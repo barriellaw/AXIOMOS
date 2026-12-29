@@ -139,6 +139,10 @@ fn letters_are_as_they_were_asked_for() {
         let mono = Face::of(h, 0, false, false, true);
         for c in ['i', 'W', '─', '█', '\u{e000}'] { assert_eq!(one(c, &mono).advance, (h + 1) / 2); }
     }
+    // Where programs are told that letters stand is where they stand, in both kinds.
+    for h in 12..=200 { for fixed in [false, true] { let f = Face::of(h, 0, false, false, fixed); let foot = ink(&one('x', &f), h).3; assert!((foot - f.base()).abs() <= 1 + h / 100, "{h} {fixed}: {foot} {}", f.base()); } }
+    // However narrow, no letter lies on the one before it.
+    for h in [6, 20, 200] { for fixed in [false, true] { let f = Face::of(h, 1, false, false, fixed); assert!((0..places(STROKES)).filter(|i| *i != 2).all(|i| advance(STROKES, i, &f) > 0)); } }
     // Whatever a program says, there is a face. The widest letter is one there is.
     for h in [i32::MIN, -1, 0, 5, 201, i32::MAX] { for w in [i32::MIN, -7, 0, 9999, i32::MAX] { let f = Face::of(h, w, true, true, h % 2 == 0); assert!((6..=200).contains(&f.h)); one('W', &f); } }
     let f = Face::of(20, 0, false, false, false);

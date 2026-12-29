@@ -53,4 +53,5 @@ pub fn letter(l: &Look, c: char) -> Letter {
 /// How far to go on after a letter. Draws nothing.
 pub fn advance(l: &Look, c: char) -> i32 { draw::advance(STROKES, draw::place(STROKES, c), &face(l)) }
 pub fn width(l: &Look, s: &str) -> i32 { let f = face(l); s.chars().fold(0i32, |n, c| n.saturating_add(draw::advance(STROKES, draw::place(STROKES, c), &f))) }
+pub fn base(l: &Look) -> i32 { face(l).base() }
 pub fn widest(l: &Look) -> i32 { draw::widest(STROKES, &face(l)) }

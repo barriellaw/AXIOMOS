@@ -40,7 +40,7 @@ Deeper reference, read when the task needs it:
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
-| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
@@ -179,6 +179,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whatever gives a program a new file number asks `sys::room_for` before it makes, empties or takes anything. `add_fd` alone comes too late: the file would be empty, or the connection lost.
 - `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `syscall` makes 27 and signal 25 of it, because `writev` may still answer with a part.
 - Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
+- In `winrun` a lock that is taken in the head of an `if let` or a `match` is held to the end of its body: `st()` there, and a call in the body that takes it too, and the program hangs for ever.
+  Text is drawn and measured only with the font that the drawing area or the control has (`Dc::font`, `Win::font`), never with one looked up by its number: the program may have deleted it.
 - In `winrun/sound.rs` no lock is held while the program is told something, and a header is touched only while it waits: afterwards the program frees it.
 - `mprotect` can fail for lack of memory. In `winrun` its answer is looked at, or a Windows program gets an address it can't write to.
 - What is on the clipboard is never logged, not even with `log_passing!`. Whatever puts text into Notes goes through `put` in `desktop.rs`, which asks for memory first, and a cut
@@ -187,6 +189,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   A marked paste that stops early still sends its end, or its program takes all that follows for more of it.
 - `PICK_FILE` clears the box, its question and its answer in one place, `unpick`, however the wait ended. The question before a file is replaced is about that very file (its number and version), and
   nothing changes the name after it. A program whose box is open hears of nothing else: a new kind of event needs that check too.
+- In `winrun` which window gets a key is decided when the key is taken out of the queue (`aim`), never when it comes: a Tab before it may still wait.
 - In `winrun`, whether Shift or Control is down is asked of `State::keys`, which goes with the message that is being handled, not of `held`.
 - A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
 - A page that comes into a program's space or leaves it is counted in `Space::pages`, at the same place.

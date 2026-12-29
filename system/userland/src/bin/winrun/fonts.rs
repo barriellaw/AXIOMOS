@@ -39,10 +39,10 @@ impl Font {
     }
     pub fn plain() -> Font { Font::of(Asked::own(-16, false)) }
     /// The ready-made ones have numbers.
-    pub fn stock(i: usize) -> Option<Font> { match i { 10 | 11 | 16 => Some(Font::of(Asked::own(18, true))), 12..=17 => Some(Font::plain()), _ => None } }
+    pub fn stock(i: usize) -> Option<Font> { match i { 10 | 11 | 16 => Some(Font::of(Asked::own(18, true))), 12..=14 | 17 => Some(Font::plain()), _ => None } }
     pub fn line(&self) -> i32 { self.look.line }
     /// How far below the line's top the letters stand, as programs are told.
-    pub fn base(&self) -> i32 { self.look.line * 3 / 4 }
+    pub fn base(&self) -> i32 { text::base(&self.look) }
     pub fn width(&self, s: &str) -> i32 { text::width(&self.look, s) }
     pub fn advance(&self, c: char) -> i32 { text::advance(&self.look, c) }
     /// Where the lines go that are drawn under a text and through it: how far below its top, and how thick.
@@ -148,8 +148,10 @@ fn now(h: H) -> Option<Choice> {
     let on = |id: i32| send(child(h, id), 0xF0, 0, 0) != 0;
     Some((points(&text).filter(|p| (small..=large).contains(p))?, on(BOLD), on(SLANTED), on(UNDER), on(STRUCK), on(SAME)))
 }
+/// Selects all of a text box, so that typing replaces it.
+fn whole(h: H) { if let Some(w) = st().wins.get_mut(&h) { (w.mark, w.caret, w.dirty) = (0, w.text.chars().count(), true); } }
 /// Shows the sample in the letters that are chosen. The label keeps the font itself, so its number can go at once.
-fn show(h: H) { if let Some(c) = now(h) { let (f, label) = (made(asked(c)), child(h, SAMPLE)); send(label, 0x30, f, 1); let mut s = st(); s.tools.remove(&f); invalidate(&mut s, label, true); } }
+fn show(h: H) { if let Some(c) = now(h) { let (f, label) = (made(asked(c)), child(h, SAMPLE)); send(label, 0x30, f, 1); st().tools.remove(&f); } }
 extern "win64" fn chooses(h: H, m: u32, w: usize, _l: isize) -> isize {
     if m != 0x111 { return 0; }
     let Some((small, large)) = boxes().iter().find(|b| b.0 == h).map(|b| (b.1, b.2)) else { return 0 };
@@ -163,6 +165,7 @@ extern "win64" fn chooses(h: H, m: u32, w: usize, _l: isize) -> isize {
             let at = { let i = child(h, SIZE); st().wins.get(&i).and_then(|w| points(&w.text)) }.unwrap_or(120);
             let to = if id == LARGER { SIZES.into_iter().find(|s| *s > at).unwrap_or(large) } else { SIZES.into_iter().rev().find(|s| *s < at).unwrap_or(small) };
             unsafe { SetWindowTextA(child(h, SIZE), cstr(&written(to.clamp(small, large))).as_ptr()) };
+            whole(child(h, SIZE));
             show(h);
         }
         _ => show(h),
@@ -177,10 +180,10 @@ unsafe fn choose(p: usize, long: bool) -> i32 {
     let (size, owner, to, flags): (u32, H, usize, u32) = unsafe { (rd(p), rd(p + 8), rd(p + 24), rd(p + 36)) };
     if size != 104 { return why(1); }
     let (mut small, mut large) = (40, 1200);
-    if flags & 0x2000 != 0 { let (a, b): (i32, i32) = unsafe { (rd(p + 92), rd(p + 96)) }; if a > b { return why(0x2002); } (small, large) = (a.clamp(4, 120) * 10, b.clamp(4, 120) * 10); }
+    if flags & 0x2000 != 0 { let (a, b): (i32, i32) = unsafe { (rd(p + 92), rd(p + 96)) }; if a > b { return why(0x2002); } (small, large) = (a.clamp(4, 999) * 10, b.clamp(4, 999) * 10); }
     let was = (flags & 0x40 != 0 && to != 0).then(|| Font::of(unsafe { Asked::read(to, long) }));
     let first = was.unwrap_or_else(|| Font::of(Asked::own(-13, false)));
-    // Whole points, as on Windows. A person who changes nothing gets the same height again.
+    // Whole points, as on Windows. Whoever leaves the size alone gets the very height that was there.
     let begin = ((first.letters * 3 + 2) / 4 * 10).clamp(small, large);
     let (only, effects) = (flags & 0x4000 != 0, flags & 0x100 != 0);
     st().classes.insert("#dialog".into(), Class { name: "#dialog".into(), proc: res::dialog_proc as *const () as usize, extra: 0, brush: 16, menu: 0 });
@@ -203,7 +206,7 @@ unsafe fn choose(p: usize, long: bool) -> i32 {
         put("static", "Example Äö 123", 0, 20, 156, 400, 110, SAMPLE);
         put("button", "OK", 0x1_0001, 240, 284, 86, 30, 1);
         put("button", "Cancel", 0x1_0000, 334, 284, 86, 30, 2);
-        { let mut s = st(); let n = s.wins.get(&field).map_or(0, |w| w.text.chars().count()); if let Some(w) = s.wins.get_mut(&field) { (w.mark, w.caret) = (0, n); } }
+        whole(field);
         unsafe { SetFocus(field) };
         show(h);
         h
@@ -212,7 +215,7 @@ unsafe fn choose(p: usize, long: bool) -> i32 {
     let chosen = { let mut b = boxes(); let i = b.iter().position(|b| b.0 == h); i.and_then(|i| b.remove(i).3) };
     let (1, Some(c)) = (ended, chosen) else { return 0 };
     let mut a = asked(c);
-    if let Some(w) = &was && c.0 == begin && (w.letters * 3 + 2) / 4 * 10 == begin { a.n[0] = -w.letters; }
+    if let Some(w) = &was && c.0 == begin && (w.letters * 3 + 2) / 4 * 10 == begin { a.n[0] = w.asked.n[0]; }
     unsafe {
         if to != 0 { copy(&a.bytes(long), to); }
         wr(p + 32, c.0);

@@ -74,6 +74,14 @@ fn draw<T>(s: &mut State, dc: H, f: impl FnOnce(&mut Area, &Dc, &dyn Fn(H) -> To
     Some(f(&mut a, &d, &look))
 }
 fn new_dc(s: &mut State, win: H) -> H { let (cw, ch) = s.wins.get(&win).map_or((0, 0), |w| (w.w, w.h)); let id = s.id(); s.dcs.insert(id, Dc { win, bitmap: 0, ox: 0, oy: 0, pen: STOCK + 7, brush: STOCK, font: Font::plain(), chosen: STOCK + 17, text: 0, back: 0xFFFFFF, opaque: true, x: 0, y: 0, cw, ch, align: 0 }); id }
+/// What a button changes by itself when it is pressed, with the mouse or a key: its tick, and those of the other choices beside it.
+fn press(s: &mut State, h: H) {
+    let Some(b) = s.wins.get_mut(&h) else { return };
+    let (style, parent) = (b.style & 15, b.parent);
+    match style { 3 | 6 => b.check ^= 1, 9 => b.check = 1, _ => {} }
+    b.dirty = true;
+    if style == 9 { for (k, o) in s.wins.iter_mut() { if *k != h && o.parent == parent && o.kind == Kind::Button && o.style & 15 == 9 { o.check = 0; o.dirty = true; } } }
+}
 fn drop_dc(s: &mut State, d: H) { s.dcs.remove(&d); s.saved.remove(&d); }
 fn top_of(s: &State, mut h: H) -> H { while let Some(w) = s.wins.get(&h) && w.kind != Kind::Top && w.parent != 0 { h = w.parent; } h }
 /// Shows a window's picture on the desktop.
@@ -114,7 +122,7 @@ fn typed(s: &mut State, top: H, e: &[u32; 6]) {
     let vks = if down { s.told.insert(code, now); now } else { s.told.remove(&code).unwrap_or(now) };
     told_of(s, to, vks, down);
     // With Alt it is no text.
-    if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(s, to, if mods & 4 != 0 { 0x106 } else { 0x102 }, c as usize, 1); }
+    if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(s, to, if mods & 4 != 0 { 0x106 } else { 0x102 }, c as usize, 1); if let Some(m) = s.queue.back_mut() { m._q = 2; } }
 }
 /// Turns AXIOM's events into Windows messages.
 fn pump(wait: Duration) {
@@ -148,9 +156,19 @@ fn pump(wait: Duration) {
         }
     }
 }
+/// The first key that waits goes to what has the focus now, not to what had it when the key was pressed: a Tab before it may have been handled since.
+/// Its letter goes where the key went.
+fn aim(s: &mut State) {
+    let Some(i) = s.queue.iter().position(|m| m._q != 0 && (0x100..=0x106).contains(&m.message)) else { return };
+    let to = s.focus;
+    if s.queue[i]._q != 1 || !s.wins.contains_key(&to) || top_of(s, to) != top_of(s, s.queue[i].hwnd) { return; }
+    s.queue[i].hwnd = to;
+    for m in s.queue.iter_mut().skip(i + 1).take_while(|m| m._q == 2) { m.hwnd = to; }
+}
 /// The next message, if any: posted ones first, then quit, repaints and timers.
 fn next(filter: H, remove: bool) -> Option<Msg> {
     let mut s = st();
+    aim(&mut s);
     if let Some(i) = s.queue.iter().position(|m| filter == 0 || m.hwnd == filter) {
         let m = s.queue[i];
         if remove {
@@ -161,7 +179,7 @@ fn next(filter: H, remove: bool) -> Option<Msg> {
         return Some(m);
     }
     // None of a person's messages is left, so what is down now counts. Some may have gone with their window.
-    if s.queue.iter().all(|m| m._q == 0) && s.keys != s.held { s.keys = s.held.clone(); }
+    if s.queue.iter().all(|m| m._q != 1) && s.keys != s.held { s.keys = s.held.clone(); }
     if let Some(c) = s.quit { if remove { s.quit = None; } return Some(Msg { message: 0x12, w: c, ..Default::default() }); }
     // Parents paint before the controls that sit on top of them.
     if let Some(h) = s.wins.iter().filter(|(_, w)| w.dirty && w.shown).map(|(h, _)| *h).min() { return Some(Msg { hwnd: h, message: 0xF, ..Default::default() }); }
@@ -252,7 +270,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
             let dc = new_dc(&mut s, h);
             let ink = if on { 0x101828 } else { 0x98A2B3 };
             draw(&mut s, dc, |a, _, _| match kind {
-                Kind::Button if matches!(style, 2 | 3 | 4 | 9) => { a.fill(0, 0, cw, ch, 0xF0F0F0); let y = ch / 2 - 7; a.fill(0, y, 15, y + 15, 0x667085); a.fill(1, y + 1, 14, y + 14, 0xFFFFFF); if check != 0 { a.fill(3, y + 3, 12, y + 12, 0x2F6BFF); } a.text(&font, 21, (ch - high) / 2, &text, ink); }
+                Kind::Button if matches!(style, 2 | 3 | 4 | 9) => { a.fill(0, 0, cw, ch, 0xF0F0F0); let y = ch / 2 - 7; if focus { a.fill(0, 0, cw, ch, 0x2F6BFF); a.fill(1, 1, cw - 1, ch - 1, 0xF0F0F0); } a.fill(0, y, 15, y + 15, 0x667085); a.fill(1, y + 1, 14, y + 14, 0xFFFFFF); if check != 0 { a.fill(3, y + 3, 12, y + 12, 0x2F6BFF); } a.text(&font, 21, (ch - high) / 2, &text, ink); }
                 Kind::Button => { a.fill(0, 0, cw, ch, if focus { 0x2F6BFF } else { 0xAEB7C6 }); a.fill(1, 1, cw - 1, ch - 1, if down { 0xD3DCEC } else { 0xFBFCFE }); if !down { a.fill(1, ch - 3, cw - 1, ch - 1, 0xDDE3EE); } a.text(&font, (cw - font.width(&text)) / 2, (ch - high) / 2, &text.replace('&', ""), ink); }
                 Kind::Label => { a.fill(0, 0, cw, ch, 0xF0F0F0); for (i, t) in text.lines().enumerate() { let x = match style { 1 => (cw - font.width(t)) / 2, 2 => cw - font.width(t), _ => 0 }; a.text(&font, x, i as i32 * high, t, ink); } }
                 _ => {
@@ -280,9 +298,10 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
         (0x30, _) => { let f = match tool(&s, w) { Some(Tool::Font(f)) => Some(f), _ => None }; if let Some(c) = s.wins.get_mut(&h) { (c.given, c.font, c.dirty) = (if f.is_some() { w } else { 0 }, f.unwrap_or_else(Font::plain), true); } }
         (0x31, _) => return c.given as isize,
         (0x201, Kind::Button) => { c.down = true; c.dirty = true; s.capture = h; let old = std::mem::replace(&mut s.focus, h); if let Some(o) = s.wins.get_mut(&old) { o.dirty = true; } }
-        (0x202, Kind::Button) => { let hit = c.down && (l as i16 as i32) >= 0 && (l as i16 as i32) < c.w && ((l >> 16) as i16 as i32) >= 0 && ((l >> 16) as i16 as i32) < c.h; c.down = false; c.dirty = true; if hit { if matches!(style, 3 | 6) { c.check ^= 1; } if matches!(style, 9) { c.check = 1; } tell = Some(0); } s.capture = 0; if hit && style == 9 { for (k, o) in s.wins.iter_mut() { if *k != h && o.parent == parent && o.kind == Kind::Button && o.style & 15 == 9 { o.check = 0; o.dirty = true; } } } }
-        (0x102, Kind::Button) if w == 32 || w == 13 => tell = Some(0),
-        (0xF5, Kind::Button) => tell = Some(0),
+        (0x202, Kind::Button) => { let hit = c.down && (l as i16 as i32) >= 0 && (l as i16 as i32) < c.w && ((l >> 16) as i16 as i32) >= 0 && ((l >> 16) as i16 as i32) < c.h; c.down = false; c.dirty = true; s.capture = 0; if hit { press(&mut s, h); tell = Some(0); } }
+        (0x102, Kind::Button) if w == 13 => tell = Some(0),
+        (0x102, Kind::Button) if w == 32 => { press(&mut s, h); tell = Some(0); }
+        (0xF5, Kind::Button) => { press(&mut s, h); tell = Some(0); }
         (0xF0, _) => return c.check as isize,
         (0xF1, _) => { c.check = w; c.dirty = true; }
         (0x201, Kind::Edit) => {

@@ -4526,7 +4526,7 @@ fn windows_programs_get_the_font_they_ask_for() {
         ("slanted", "AXIOM", face(20, 0, false, false), 16), ("fixed", "AXIOM Mono", face(20, 0, false, true), 16), ("by name", "AXIOM Mono", face(20, 0, false, true), 16), ("wide", "AXIOM", face(20, 16, false, false), 16), ("nothing asked", "AXIOM", face(20, 0, false, false), 16),
         ("least", "AXIOM", face(200, 400, false, false), 160), ("most", "AXIOM", face(200, 0, true, false), 160), ("tiny", "AXIOM", face(6, 1, false, false), 5)] {
         let (h, bold) = (f.h, matches!(what, "-48 bold" | "most"));
-        let line = [h, h * 3 / 4, h - h * 3 / 4, h - letters, 0, width("x", &f), draw::widest(STROKES, &f), if bold { 700 } else { 400 }];
+        let line = [h, f.base(), h - f.base(), h - letters, 0, width("x", &f), draw::widest(STROKES, &f), if bold { 700 } else { 400 }];
         has(&t, &[&format!("{what}: {name} {line:?} pitch {} text {:?} letters {:?}\n", if f.fixed { "32" } else { "23" }, [width("Größe Ж世 W", &f), h], ["A", "B", "C"].map(|c| width(c, &f)))]);
     }
     has(&t, &["at first true\n", "again 92 92 [-13, 0, 450, 0, 700] [1, 1, 0, 1, 2, 3, 4, 34] true\n", "in bytes 60 [243, 255, 255, 255] Größe\n", "a part 4 7\n", "made in bytes -20 Consolas\n", "no name true\n",
@@ -4609,7 +4609,22 @@ fn a_windows_dialog_closes_when_its_program_says_so() {
     std::thread::sleep(Duration::from_millis(500));
     d.menu(0);
     d.off("turning off after a dialog");
-    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\n"]);
+    has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\nbeside: true true true\nfonts: true 0\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Who types faster than a program works has the letter where Tab went, not where it came from.
+#[test]
+fn keys_wait_for_a_slow_windows_program() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wslow", 1024);
+    let mut d = desk_with("wslow", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap())]);
+    d.terminal("slash t slash s i z e s dot e x e spc k shift+dot slash h o m e slash w");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("q tab x y esc");
+    std::thread::sleep(Duration::from_millis(2500));
+    d.menu(0);
+    d.off("turning off after a slow program");
+    has(&inside_with("wslow2", "cat /home/w\n", &[], Some(&data)), &["typed [q]\ntyped [xy]\n"]);
     let _ = fs::remove_file(data);
 }
 /// The box to choose a font: Enter at once changes nothing, a size that isn't allowed is told, and what is chosen can be seen and arrives.
@@ -4656,6 +4671,20 @@ fn a_windows_program_asks_for_a_font() {
     click(&mut d, "OK");
     shows(&mut d, "The fourth box", &["20"], &draw::UI);
     d.keys("9 esc");
+    // With keys alone: Bold, Slanted and Underlined on, an arrow from one kind of letters to the other, then back to take the line away.
+    shows(&mut d, "The fifth box", &["Crossed out"], &draw::UI);
+    shows(&mut d, "The fifth box", &[sample], &of(34, false, false, false));
+    d.keys("tab tab tab spc tab spc tab spc tab tab right");
+    let all = draw::Face::of(34, 0, true, true, true);
+    std::thread::sleep(Duration::from_millis(400));
+    keep_picture(&mut d, "font-keys");
+    d.keys("shift+tab shift+tab shift+tab spc");
+    shows(&mut d, "The fifth box", &[sample], &all);
+    keep_picture(&mut d, "font-keys2");
+    d.keys("ret");
+    // Larger than 120 only where a program says so.
+    shows(&mut d, "The sixth box", &["130"], &draw::UI);
+    d.keys("ret");
     std::thread::sleep(Duration::from_millis(500));
     d.menu(0);
     d.off("turning off after a font");
@@ -4664,6 +4693,8 @@ fn a_windows_program_asks_for_a_font() {
         "second: 1 error 0 points 180 kind 2200 [-24, 0, 0, 0, 400] [1, 1, 0, 1, 0, 0, 0, 34] AXIOM\n",
         "third: 1 error 0 points 200 kind 2200 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
         "fourth: 0 error 0 points -1 kind 0 [-27, 0, 0, 0, 400] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
+        "fifth: 1 error 0 points 200 kind 2300 [32, 0, 0, 0, 700] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
+        "sixth: 1 error 0 points 1300 kind 2300 [-173, 0, 0, 0, 700] [1, 0, 0, 1, 0, 0, 0, 49] AXIOM Mono\n",
         "wrong: 0 1 0 2002\nback true\n"]);
     let _ = fs::remove_file(data);
 }

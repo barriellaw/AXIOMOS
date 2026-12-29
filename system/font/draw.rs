@@ -31,6 +31,10 @@ impl Face {
         f
     }
 }
+impl Face {
+    /// How far below the line's top letters stand. Those of equal width stand a little lower.
+    pub fn base(&self) -> i32 { if self.fixed { self.h * 47 / 60 } else { self.h * 3 / 4 } }
+}
 /// The room an `x` takes, in thousandths of a unit.
 const X: i64 = 7240;
 

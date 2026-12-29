@@ -5,8 +5,8 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 510 passed, 16 ignored (thirteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-12-29; on `81a9f7e` its test with `xclip` failed because the program was missing there, and the test files after it weren't reached. `xclip` is installed since `9b1eccc`; that, and the tests of local time, haven't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 536 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29; those of keyboards haven't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -112,8 +112,8 @@ hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-1
 
 - On every test run, this computer's own `xeyes`, `xclock` and `xlogo` open on the desktop, draw, and end when they are closed. The pupils of `xeyes` follow
   the mouse. Also AXIOM's own `hello-x`.
-- On every test run, three programs made with the usual toolkits are used, not only opened. `kcalc` (Qt 5) adds two numbers typed on the keyboard, and shows the number clicked on its buttons.
-  `zenity --entry` (GTK 4) and `yad --entry` (GTK 3) give back the word typed into them, after Enter and after a click on OK. `kcalc` is also ended from outside
+- On every test run, four programs made with the usual toolkits are used, not only opened. `kcalc` (Qt 5) adds two numbers typed on the keyboard, and shows the number clicked on its buttons.
+  `zenity --entry` (GTK 4) and `yad --entry` (GTK 3) give back the word typed into them, after Enter and after a click on OK. `kdialog --inputbox` (Qt 5) does after Enter. `kcalc` is also ended from outside
   with its menu open, and `zenity` behind it goes on.
 - Ran by hand: `xev`, `xmessage` (two programs at once), and `ffplay` (SDL), which played its test picture.
 - No other program made with Qt or GTK has been tried. With `kcalc` open, 38 MB less memory is free, and with `zenity` beside it another 26 MB. `kcalc` shows
@@ -296,7 +296,7 @@ hand), on a host with KVM. GitHub's runner passed the 474 of `7ad23f8` on 2026-1
 
 **Keyboards** (14, stage 3)
 
-- On every test run, with a German keyboard: Terminal, the box for a file's name, Files and Notes; `zenity` (GTK 4), `yad` (GTK 3), `kdialog` and `kcalc` (Qt 5); a Windows program and a DOS program of AXIOM's own. Letters with dots, `ß`, `€`, and with right Alt `@`, `|` and brackets.
+- On every test run, with a German keyboard: Terminal, the box for a file's name, Files and Notes; `zenity` (GTK 4), `yad` (GTK 3), `kdialog` (Qt 5), and in `kcalc` digits and the plus key; a Windows program and a DOS program of AXIOM's own. Letters with dots, `ß`, `€`, and with right Alt `@`, `|` and brackets.
   With a UK one: Terminal, in a safe start. The two layouts are compared with this computer's own tables for them.
 - Never with a real German or UK keyboard: QEMU sends the keys' numbers, as such a keyboard does.
 

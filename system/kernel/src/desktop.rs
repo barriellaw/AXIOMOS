@@ -316,7 +316,7 @@ fn feed(tty: &Tty, paste: &mut Option<Paste>) -> bool {
     if tty.pending() >= PIECE { return true; }
     for _ in 0..PIECE {
         let Some(&b) = p.text.get(p.at) else { *paste = None; return true };
-        if p.at < p.end && b != b'\r' && tty.full() { p.at = p.end; return false; }
+        if p.at < p.end && b != b'\r' && tty.full(b) { p.at = p.end; return false; }
         tty.input(&[b]);
         p.at += 1;
     }

@@ -2512,6 +2512,32 @@ fn text_is_copied_out_of_the_terminal() {
     let _ = fs::remove_file(data);
 }
 
+/// A letter without room ends a paste as any other does: the line behind it would be another one than was copied.
+#[test]
+fn a_paste_ends_where_a_letter_has_no_room() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("nearlyfull", 1024);
+    let text = |n: usize| format!("{}ö\nrm\n", "x".repeat(n));
+    let copy = |n: usize| format!("cat /t/{n} | clip\nbusybox cat > /home/{n}\n");
+    let mut d = desk_with("nearlyfull", &data, &[("/a", copy(4094).as_bytes()), ("/b", copy(4093).as_bytes()), ("/t/4094", text(4094).as_bytes()), ("/t/4093", text(4093).as_bytes())]);
+    let run = "s h e l l spc slash";
+    d.terminal(&format!("slash a x i o m slash {run} a"));
+    for (i, next) in [(1, true), (2, false)] {
+        std::thread::sleep(Duration::from_secs(2));
+        d.keys("ctrl+shift+v");
+        d.said("question: This text has 2 lines.", i);
+        d.keys("left ret");
+        std::thread::sleep(Duration::from_secs(1));
+        if next { d.said("the rest of a paste was left out", 1); d.keys("ret"); }
+        d.keys("ctrl+c");
+        if next { d.keys(&format!("ret slash a x i o m slash {run} b ret")); }
+    }
+    d.menu(0);
+    assert_eq!(d.off("turning off after a paste").matches("the rest of a paste was left out").count(), 1);
+    let t = inside_with("nearlyfull2", "busybox wc -c /home/4094 /home/4093\n", &[], Some(&data));
+    has(&t, &["0 /home/4094\n", "4096 /home/4093\n"]);
+    let _ = fs::remove_file(data);
+}
 /// What is pasted runs nothing by itself: not at AXIOM's prompt, and elsewhere only after a question.
 #[test]
 fn a_paste_runs_nothing_unseen() {
@@ -3241,19 +3267,22 @@ fn a_program_with_a_german_keyboard(name: &str) {
     let asks = if name == "kdialog" { "--inputbox name" } else { "--entry" };
     let ask = format!("/axiom/{name} {asks} >> /home/said 2> /home/err\n");
     // The second one starts with a US keyboard, and a person chooses the German one while it waits.
-    let script = format!("{ask}echo keys us > /etc/axiom/settings\n/t/waits settings\nbusybox sh -c 'busybox sleep 6; echo keys de > /etc/axiom/settings; /t/waits settings; echo chosen > /dev/console' &\n{ask}");
+    // The kernel says at once when a setting isn't valid, and leaves the keyboard as it is. That tells the test how far the script is.
+    let done = |n: usize| format!("echo keys done{n} > /etc/axiom/settings\n/t/waits settings\n");
+    let script = format!("{ask}{}echo keys us > /etc/axiom/settings\n/t/waits settings\nbusybox sh -c 'busybox sleep 12; echo keys de > /etc/axiom/settings; /t/waits settings; echo chosen > /dev/console' &\n{ask}{}", done(1), done(2));
     let mut d = desk_with(&format!("{name}g"), &data, &[("/etc/axiom/settings", b"keys de\n"), (&format!("/axiom/{name}"), &program), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/a", script.as_bytes())]);
     d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
     light(&mut d);
     d.keys("y z semicolon shift+apostrophe minus alt_r+q alt_r+e alt_r+less spc alt_r+8 a");
     keep_picture(&mut d, &format!("{name}g"));
     d.keys("ret");
-    light_gone(&mut d);
+    // Not by looking whether it has gone: the second one may be there before the next look.
+    d.said("the keyboard isn't valid", 1);
     light(&mut d);
     d.keys("y semicolon");
     while shown(&d.r.picture(), "DE", &draw::UI).is_none() { d.r.wait("the German keyboard"); }
     d.keys("y semicolon alt_r+q ret");
-    light_gone(&mut d);
+    d.said("the keyboard isn't valid", 2);
     d.menu(0);
     d.off("turning off after a German keyboard");
     has(&inside_with(&format!("{name}g2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\nzyöÄß@€| [a\ny;zö@\n"]);
@@ -3295,11 +3324,37 @@ fn a_windows_program_knows_a_german_keyboard() {
     does(&mut d, &tap("f12"), "down 7b, held 10, up 7b");
     does(&mut d, &[("a", true), ("a", false), ("shift_r", false)], "down 41, types 41, up 41, up 10");
     does(&mut d, &tap("f12"), "down 7b, up 7b");
+    // A shortcut by what is typed with Alt, not by a key.
+    does(&mut d, &[("alt", true), ("x", true), ("x", false), ("alt", false)], "down 12, down 58, command 12, up 58, up 12");
+    // What is let go of while a menu is open comes up all the same.
+    does(&mut d, &[("alt_r", true), ("shift", true), ("f11", true), ("f11", false)], "down 11, down 12, down 10, down 7a");
+    shows(&mut d, "The menu", &["One"], &draw::UI);
+    does(&mut d, &[("alt_r", false), ("shift", false), ("esc", true), ("esc", false)], "chosen 0, up 7a, up 11, up 12, up 10, up 1b");
+    does(&mut d, &tap("f12"), "down 7b, up 7b");
     d.keys("alt+f4");
     std::thread::sleep(Duration::from_secs(1));
     d.menu(0);
     d.off("turning off after a German keyboard");
     has(&inside_with("wgerman2", "cat /home/w\n", &[], Some(&data)), &[&wants, "the box: öß@| @Asome words here<r><n>and a line"]);
+    let _ = fs::remove_file(data);
+}
+/// Right Alt is Control and Alt on the old keyboard and Alt on the new one. Nothing of the old may stay down.
+#[test]
+fn a_windows_program_gets_another_keyboard_with_a_key_down() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wchange", 1024);
+    let script = b"busybox sh -c 'busybox sleep 12; echo keys us > /etc/axiom/settings; /t/waits settings' &\n/t/pad.exe k > /home/w\n";
+    let mut d = desk_with("wchange", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/t/pad.exe", &fs::read(pad()).unwrap()), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/a", script)]);
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
+    shows(&mut d, "The text box", &["and a line"], &draw::UI);
+    d.press("alt_r", true);
+    while shown(&d.r.picture(), "DE", &draw::UI).is_some() { d.r.wait("the US keyboard"); }
+    for (k, down) in [("a", true), ("a", false), ("alt_r", false), ("f12", true), ("f12", false)] { d.press(k, down); }
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_secs(1));
+    d.menu(0);
+    d.off("turning off after another keyboard");
+    has(&inside_with("wchange2", "cat /home/w\n", &[], Some(&data)), &["down 11\ndown 12\nup 11\nup 12\ndown 41\nup 41\nup 12\ndown 7b\nup 7b\n"]);
     let _ = fs::remove_file(data);
 }
 /// In code page 437, in a window and in a terminal. The euro isn't in it, and nothing is on the third level of W: neither is a key then.
@@ -3335,8 +3390,14 @@ fn halves() {
     let (mut keys, mut n) = (open("/dev/ptmx"), 0);
     assert_eq!(unsafe { (ioctl(keys.as_raw_fd(), 0x4004_5431, &mut n), ioctl(keys.as_raw_fd(), 0x8004_5430, &mut n)) }, (0, 0));
     let end = open(&format!("/dev/pts/{n}"));
+    let looks = end.try_clone().unwrap();
     let mut p = std::process::Command::new("/t/keys.com").stdin(end).stdout(std::process::Stdio::piped()).spawn().unwrap();
-    for part in [&b""[..], b"\xC3", b"\xB6", b"\xE2\x82", b"\xACa\xC3", b"b\xFFc\x1B"] { std::thread::sleep(Duration::from_millis(700)); keys.write_all(part).unwrap(); }
+    // It reads single keys as soon as the terminal gives no more whole lines.
+    let whole_lines = || { let mut modes = [0u32; 15]; assert_eq!(unsafe { ioctl(looks.as_raw_fd(), 0x5401, modes.as_mut_ptr()) }, 0); modes[3] & 2 != 0 };
+    for _ in 0..1000 { if !whole_lines() { break; } std::thread::sleep(Duration::from_millis(10)); }
+    assert!(!whole_lines());
+    drop(looks);
+    for part in [&b"\xC3"[..], b"\xB6", b"\xE2\x82", b"\xACa\xC3", b"b\xFFc\x1B"] { std::thread::sleep(Duration::from_millis(700)); keys.write_all(part).unwrap(); }
     let mut said = String::new();
     p.stdout.take().unwrap().read_to_string(&mut said).unwrap();
     println!("keys: {said}");
@@ -3347,6 +3408,23 @@ fn dos_programs_get_letters_whole() {
     if !ready() { return; }
     let t = inside("dhalves", "/t/halves --ignored --exact halves --nocapture\n", &[("/t/halves", &std::env::current_exe().unwrap()), ("/t/keys.com", &Path::new(axiom_host::TONES).with_file_name("keys"))]);
     has(&t, &["keys: 0094 1E61 3062 2E63 \n"]);
+}
+/// What comes from a file or another program isn't typed: its bytes from 0x80 up are the DOS program's, whether they are there early or late.
+#[test]
+fn dos_programs_get_bytes_as_they_are() {
+    if !ready() || !tools() { return; }
+    let t = inside("dbytes", r#"busybox sh -c "printf 'a\224b\303\266\341\033' > /tmp/f"
+/t/keys.com < /tmp/f
+echo
+busybox cat /tmp/f | /t/keys.com
+echo
+busybox sh -c "(sleep 2; cat /tmp/f) | /t/keys.com"
+echo
+busybox sh -c "(printf a; sleep 2; busybox tail -c +2 /tmp/f) | /t/keys.com"
+echo
+"#, &[("/t/keys.com", &Path::new(axiom_host::TONES).with_file_name("keys"))]);
+    let got: Vec<Vec<&str>> = t.lines().map(|l| l.split(' ').filter(|w| w.len() == 4 && w.bytes().all(|b| b.is_ascii_hexdigit())).map(|w| &w[2..]).collect()).filter(|l: &Vec<_>| l.len() > 1).collect();
+    assert_eq!(got, vec![["61", "94", "62", "C3", "B6", "E1"]; 4], "{t}");
 }
 /// Its shortcuts are another matter than its text: plus is a key of its own on that keyboard.
 #[test]

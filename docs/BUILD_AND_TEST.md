@@ -416,9 +416,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_uk_keyboard_works_in_a_safe_start` | Somebody may have to type a repair. The bar has room for `UK` beside "Safe start" |
 | `a_keyboard_that_isnt_valid_changes_nothing` | The one in use stays, the log says so once and not what was written, and a choice is there after a restart |
 | `a_gtk_program_knows_a_german_keyboard`, `an_older_gtk_program_knows_it_too`, `a_qt_program_knows_a_german_keyboard`, `a_qt_programs_shortcuts_know_it_too` | `zenity`, `yad`, `kdialog` and `kcalc` |
-| `a_windows_program_knows_a_german_keyboard` | `pad.exe k` lists every key it hears of: right Alt as Control and Alt, no shortcut set off by an `@`, and nothing that stays down |
+| `a_windows_program_knows_a_german_keyboard` | `pad.exe k` lists every key it hears of: right Alt as Control and Alt, no shortcut set off by an `@`, and nothing that stays down, also when a menu was open meanwhile |
 | `dos_programs_know_a_german_keyboard` | `keys.com` (`system/dos`), in a window and in a terminal: letters in code page 437, and no key for a sign that isn't in it |
 | `x11_programs_start_with_a_german_keyboard` | `hello-x --key` asks before any key was typed |
+| `a_windows_program_gets_another_keyboard_with_a_key_down` | The layout changes while right Alt is down: what it was on the old one comes up |
+| `dos_programs_get_bytes_as_they_are` | From a file and from pipes, early and late: bytes from 0x80 up aren't taken for text |
+| `a_paste_ends_where_a_letter_has_no_room` | A line that is one byte short of a letter ends the paste, and its Enter isn't sent |
 | `dos_programs_get_letters_whole` | `keys.com` in a terminal of the test's own, which sends letters in two parts and bytes that aren't text |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |

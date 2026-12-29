@@ -29,7 +29,7 @@ from one.
 |---|---|
 | No IPv6, and no network but QEMU's | `sock.rs` answers error 97 for family 10. `net/card.rs` knows one card. Spec 44 |
 | A program cannot watch a folder for changes | `sys::call` declines 253, 254, 294 (inotify). Stage 4 of spec 02 |
-| Of Linux programs made with Qt or GTK, three small ones run | `tests/axiom.rs` uses `kcalc`, `zenity` and `yad`. Large ones want more: OpenGL, RENDER, XKEYBOARD, D-Bus, sound |
+| Of Linux programs made with Qt or GTK, four small ones run | `tests/axiom.rs` uses `kcalc`, `kdialog`, `zenity` and `yad`. Large ones want more: OpenGL, RENDER, XKEYBOARD, D-Bus, sound |
 | 32-bit programs are refused | `exec::identify` lines for ELF class 1 and PE machine `0x14C`. The descriptor table in `arch.rs` has no 32-bit code entry |
 | C++ exceptions through the runtime DLLs fail | `__CxxFrameHandler3` and `__CxxFrameHandler4` at `winrun/crt.rs` lines 420 and 421 |
 | A program's support files do not reach the disk | `image::add_libraries` copies shared libraries only. python3 starts and fails |

@@ -78,7 +78,7 @@ fn the_charts_are_right() {
 #[test]
 fn x11_says_the_same() {
     for (layout, args) in [(US, &["-layout", "us"][..]), (UK, &["-layout", "gb"]), (DE, &["-layout", "de", "-variant", "nodeadkeys"])] {
-        let Ok(o) = std::process::Command::new("ckbcomp").args(args).output() else { return eprintln!("not compared: this computer has no ckbcomp") };
+        let Ok(o) = std::process::Command::new("ckbcomp").args(args).output() else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "ckbcomp is missing (package console-setup)"); return println!("SKIPPED: ckbcomp is missing") };
         let text = String::from_utf8(o.stdout).unwrap();
         let mut n = 0;
         for l in text.lines().filter(|l| l.starts_with("keycode ")) {

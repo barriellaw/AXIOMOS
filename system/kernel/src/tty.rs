@@ -104,8 +104,8 @@ impl Tty {
     fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b, 0); } } }
     pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.closed.get() }
     pub fn pending(&self) -> usize { self.ready.borrow().iter().filter(|c| **c != END).count() }
-    /// No letter fits into the line that is being typed.
-    pub fn full(&self) -> bool { self.line.borrow().len() >= LINE_MAX - 1 }
+    /// The letter that begins with this byte doesn't fit into the line that is being typed.
+    pub fn full(&self, k: u8) -> bool { self.line.borrow().len() + long(k) > LINE_MAX - 1 }
     pub fn flush(&self) { self.ready.borrow_mut().clear(); self.line.borrow_mut().clear(); self.taken(); }
     /// Forgets what was printed and not read yet.
     pub fn unprint(&self) { if let Some(p) = self.pty() { p.queue.borrow_mut().clear(); up(&p.room); } }
@@ -182,8 +182,7 @@ impl Tty {
                 // Letters without room are dropped whole, also when the rest of one comes later, but the end of the line is not: the reader waits for it.
                 let more = k & 0xC0 == 0x80;
                 if more && self.cut.get() { continue; }
-                let need = match k { 0xC0..0xE0 => 2, 0xE0..0xF0 => 3, 0xF0.. => 4, _ => 1 };
-                self.cut.set(k != b'\n' && line.len() + need > LINE_MAX - 1);
+                self.cut.set(k != b'\n' && line.len() + long(k) > LINE_MAX - 1);
                 if self.cut.get() { continue; }
                 line.push(k);
                 if l & ECHO != 0 { self.write(&[k]); }
@@ -192,6 +191,8 @@ impl Tty {
         }
     }
 }
+/// How many bytes the letter has that begins with this one.
+fn long(k: u8) -> usize { match k { 0xC0..0xE0 => 2, 0xE0..0xF0 => 3, 0xF0.. => 4, _ => 1 } }
 pub fn serial(c: u8) {
     let mut n = 0;
     while arch::inb(0x3FD) & 0x20 == 0 && n < 100_000 { n += 1; }

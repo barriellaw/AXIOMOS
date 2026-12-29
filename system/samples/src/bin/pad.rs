@@ -28,6 +28,9 @@ unsafe extern "system" {
     fn PostQuitMessage(c: i32);
     fn LoadAcceleratorsW(m: usize, n: usize) -> usize;
     fn GetAsyncKeyState(k: i32) -> i16;
+    fn CreatePopupMenu() -> usize;
+    fn AppendMenuW(m: usize, f: u32, id: usize, t: *const u16) -> i32;
+    fn TrackPopupMenu(m: usize, f: u32, x: i32, y: i32, r: i32, h: usize, p: usize) -> i32;
     fn TranslateAcceleratorW(h: usize, t: usize, m: *const Msg) -> i32;
     fn SendMessageW(h: usize, m: u32, w: usize, l: isize) -> isize;
     fn SendMessageA(h: usize, m: u32, w: usize, l: isize) -> isize;
@@ -253,7 +256,7 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
             0x111 if w == 0x1_0000 | 7 => { chooses("open", GetOpenFileNameW, false, "", 128); 0 }
             0x111 if w == 0x1_0000 | 8 => { chooses("save", GetSaveFileNameW, false, "Letter", 128); 0 }
             0x111 if w == 0x1_0000 | 9 => { chooses("in bytes", GetSaveFileNameA, true, "C:\\home\\d\\sub\\new.c", 128); chooses("too long", GetOpenFileNameA, true, "", 10); chooses("too long", GetOpenFileNameW, false, "", 10); chooses("pattern", GetSaveFileNameW, false, "*.txt", 128); 0 }
-            0x111 if matches!(w, 0x1_000A | 0x1_000B) => { say!("command {}", w & 0xFFFF); 0 }
+            0x111 if matches!(w, 0x1_000A..=0x1_000C) => { say!("command {}", w & 0xFFFF); 0 }
             0x305 => { SetClipboardData(w as u32, units(&wide("made later").0)); 0 }
             0x111 if w >> 16 == 0x300 => { CHANGES.fetch_add(1, SeqCst); 0 }
             0x10 => { is("the box", edit); say!("changes: {}", CHANGES.load(SeqCst)); DefWindowProcW(h, m, w, l) }
@@ -262,7 +265,7 @@ extern "system" fn proc(h: usize, m: u32, w: usize, l: isize) -> isize {
         }
     }
 }
-/// `keys`: says every key as it comes, down or up by its number and what it types, and at F12 which are down.
+/// `keys`: says every key as it comes, down or up by its number and what it types, and at F12 which are down. At F11 it opens a menu.
 fn window(keys: bool) {
     unsafe {
         let name = wide("Pad");
@@ -278,6 +281,11 @@ fn window(keys: bool) {
             if keys && let Some(what) = match m.m { 0x100 => Some("down"), 0x101 => Some("up"), 0x102 => Some("types"), _ => None } {
                 say!("{what} {:x}", m.w);
                 if (m.m, m.w) == (0x100, 0x7B) { for k in (1..255).filter(|k| *k != 0x7B && GetAsyncKeyState(*k) < 0) { say!("held {k:x}"); } }
+            }
+            if keys && (m.m, m.w) == (0x100, 0x7A) {
+                let menu = CreatePopupMenu();
+                AppendMenuW(menu, 0, 20, wide("One").0.as_ptr());
+                say!("chosen {}", TrackPopupMenu(menu, 0x100, 20, 20, 0, h, 0));
             }
             if TranslateAcceleratorW(h, short, &m) == 0 { TranslateMessage(&m); DispatchMessageW(&m); }
         }

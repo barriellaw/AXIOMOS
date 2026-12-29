@@ -73,6 +73,34 @@ fn invalidate(s: &mut State, h: H, erase: bool) { let kids: Vec<H> = s.wins.iter
 
 /// Marks the last message as a person's doing. A program can post the same, but no key goes down by that.
 fn came(s: &mut State) { if let Some(m) = s.queue.back_mut() { m._q = 1; } }
+/// Says that a key went down or came up, with every number it has for the program.
+fn told_of(s: &mut State, to: H, vks: [u8; 2], down: bool) {
+    for vk in &vks[..if vks[1] == 0 { 1 } else { 2 }] {
+        // Of two Shifts one may still be down.
+        let still = down || s.told.values().any(|t| t.contains(vk));
+        s.held.insert(*vk, still);
+        post(s, to, if down { 0x100 } else { 0x101 }, *vk as usize, if down { 1 } else { 0xC000_0001u32 as i32 as isize });
+        if still == down { came(s); }
+    }
+}
+/// A key, from the event about it. An open menu hands on what is let go of behind it.
+fn typed(s: &mut State, top: H, e: &[u32; 6]) {
+    let (down, code, mods) = (e[1] == 1, e[2] as u8, e[4]);
+    let to = if s.wins.contains_key(&s.focus) { s.focus } else { top };
+    // Right Alt is Control and Alt where it is for the third level. Programs know by both that an @ is no shortcut.
+    let now = if code == 0xB8 && mods & 8 != 0 { [0x11, 0x12] } else { [keys::windows(e[5] as u8, code), 0] };
+    // Some keys came up without a word: too many events, or right Alt means something else by now. The event says what is really down,
+    // but with the third level not whether Control and Alt are.
+    let gone = |c: u8, vks: &[u8; 2]| match c { 0x2A | 0x36 => mods & 1 == 0, 0x1D | 0x9D => mods & 10 == 0, 0x38 | 0xB8 => mods & 12 == 0 || vks[1] != 0 && mods & 8 == 0, _ => false };
+    let mut old: Vec<u8> = s.told.iter().filter(|(c, vks)| (down || **c != code) && gone(**c, vks)).map(|(c, _)| *c).collect();
+    old.sort();
+    for c in old { if let Some(vks) = s.told.remove(&c) { told_of(s, to, vks, false); } }
+    // What went down comes up, whatever that key would mean by now.
+    let vks = if down { s.told.insert(code, now); now } else { s.told.remove(&code).unwrap_or(now) };
+    told_of(s, to, vks, down);
+    // With Alt it is no text.
+    if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(s, to, if mods & 4 != 0 { 0x106 } else { 0x102 }, c as usize, 1); }
+}
 /// Turns AXIOM's events into Windows messages.
 fn pump(wait: Duration) {
     let mut e = [0u32; 6];
@@ -83,21 +111,7 @@ fn pump(wait: Duration) {
         let Some(top) = s.wins.iter().find(|(_, w)| w.ax == e[0] as u64 && w.ax != 0).map(|(h, _)| *h) else { continue };
         match e[1] {
             1 | 6 => {
-                let (down, code, mods) = (e[1] == 1, e[2] as u8, e[4]);
-                // Right Alt is Control and Alt where it is for the third level. Programs know by both that an @ is no shortcut.
-                let now = if code == 0xB8 && mods & 8 != 0 { [0x11, 0x12] } else { [keys::windows(e[5] as u8, code), 0] };
-                // What went down comes up, whatever that key would mean by now.
-                let vks = if down { s.told.insert(code, now); now } else { s.told.remove(&code).unwrap_or(now) };
-                let to = if s.wins.contains_key(&s.focus) { s.focus } else { top };
-                for vk in &vks[..if vks[1] == 0 { 1 } else { 2 }] {
-                    // Of two Shifts one may still be down.
-                    let still = down || s.told.values().any(|t| t.contains(vk));
-                    s.held.insert(*vk, still);
-                    post(&mut s, to, if down { 0x100 } else { 0x101 }, *vk as usize, if down { 1 } else { 0xC000_0001u32 as i32 as isize });
-                    if still == down { came(&mut s); }
-                }
-                // With Alt it is no text.
-                if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(&mut s, to, if mods & 4 != 0 { 0x106 } else { 0x102 }, c as usize, 1); }
+                typed(&mut s, top, &e);
             }
             k @ (2..=4) => {
                 let (x, y) = (e[2] as i32, e[3] as i32 - s.wins[&top].bar);

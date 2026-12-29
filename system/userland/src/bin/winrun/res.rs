@@ -121,7 +121,12 @@ fn track(owner: u64, top: H, menu: H, index: usize, x: i32, y: i32) -> usize {
         syscall(WIN_PAINT, [win, px.as_ptr() as u64, 0, 0, 0, 0]);
         let mut e = [0u32; 6];
         if syscall(WIN_EVENT, [e.as_mut_ptr() as u64, 1000, 0, 0, 0, 0]) != 1 { continue; }
-        if e[0] as u64 != win { if e[1] == 5 { break; } continue; }
+        if e[0] as u64 != win {
+            if e[1] == 5 { break; }
+            // Let go of behind the menu. The program hears it afterwards, or the key would stay down for ever.
+            if e[1] == 6 { let mut s = st(); if let Some(top) = s.wins.iter().find(|(_, w)| w.ax == e[0] as u64 && w.ax != 0).map(|(h, _)| *h) { typed(&mut s, top, &e); } }
+            continue;
+        }
         let mut pick = None;
         match e[1] {
             2 => on = at(e[3] as i32),
@@ -324,12 +329,12 @@ api! {
     LoadAcceleratorsA(m: H, n: usize) -> H { let (n, _a) = widened(n); LoadAcceleratorsW(m, n) }
     TranslateAcceleratorW(h: H, t: usize, m: *const Msg) -> i32 {
         let m = &*m;
-        if t == 0 || !matches!(m.message, 0x100 | 0x102) { return 0; }
+        if t == 0 || !matches!(m.message, 0x100 | 0x102 | 0x106) { return 0; }
         let down = |k: u8| st().keys.get(&k).copied().unwrap_or(false);
         let mut p = t;
         loop {
             let (f, key, cmd) = (rd::<u8>(p), rd::<u16>(p + 2), rd::<u16>(p + 4));
-            let hit = if f & 1 != 0 { m.message == 0x100 && key as usize == m.w && down(0x10) == (f & 4 != 0) && down(0x11) == (f & 8 != 0) && down(0x12) == (f & 16 != 0) } else { m.message == 0x102 && key as usize == m.w };
+            let hit = if f & 1 != 0 { m.message == 0x100 && key as usize == m.w && down(0x10) == (f & 4 != 0) && down(0x11) == (f & 8 != 0) && down(0x12) == (f & 16 != 0) } else { m.message == if f & 16 != 0 { 0x106 } else { 0x102 } && key as usize == m.w };
             if hit { send(h, 0x111, 0x1_0000 | cmd as usize, 0); return 1; }
             if f & 0x80 != 0 { return 0; }
             p += 8;

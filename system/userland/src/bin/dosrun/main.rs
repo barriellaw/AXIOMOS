@@ -143,7 +143,8 @@ impl Pc {
                 i += if (b'2'..=b'6').contains(&b[i + 2]) { 4 } else { 3 };
                 continue;
             }
-            if b[i] >= 0x80 {
+            // Only what is typed is text. A file or another program hands on its bytes, in whatever code page they are.
+            if b[i] >= 0x80 && self.old.is_some() {
                 let (len, there) = (match b[i] { 0xC2..0xE0 => 2, 0xE0..0xF0 => 3, 0xF0.. => 4, _ => 1 }, &b[i..k]);
                 if there.len() < len && std::str::from_utf8(there).is_err_and(|e| e.error_len().is_none()) { self.part = there.to_vec(); return; }
                 let c = std::str::from_utf8(&there[..len.min(there.len())]).ok().and_then(|t| t.chars().next());

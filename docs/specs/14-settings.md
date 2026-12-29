@@ -185,7 +185,7 @@ an hour that comes twice would make their order unreadable.
 
 ### Keyboard
 
-**One place says what a key gives,** `system/keys.rs`, for the kernel, `xserver`, `winrun` and `dosrun`. X11 programs look a key up in a table of their server's and never see what the kernel made of it: with two tables, the key labelled Z would
+**One place says what a key gives,** `system/keys.rs`, for the kernel, `xserver` and `winrun`. `dosrun` gets characters from the kernel. X11 programs look a key up in a table of their server's and never see what the kernel made of it: with two tables, the key labelled Z would
 type `z` in Terminal and `y` in `kcalc`.
 
 - A layout has a character for each key by its number (scan code of set 1), plain and with Shift, and a third level, reached by right Alt. No character is `'\0'`. The number pad has the same on all levels; its `/` and Enter are the same on
@@ -233,10 +233,10 @@ type `z` in Terminal and `y` in `kcalc`.
 `MappingNotify`, for the keys and the modifiers, before that key.
 
 **Windows**: `WM_CHAR` has the character. The numbers of keys (`VK_`) come from the key and the layout, never from the character, and what was sent when a key went down is sent when it comes up. Right Alt as third level is
-`VK_CONTROL` and `VK_MENU`, as Windows does it; programs know by both that `@` is no Control+Q. Numbers of the sign keys that differ from `us`:
+`VK_CONTROL` and `VK_MENU`, as Windows does it; programs know by both that `@` is no Control+Q. What is let go of while a menu is open is told when it closes, and a key that came up without a word, because the layout changed or there were too many events, is told before the next one. Numbers of the sign keys that differ from `us`:
 `uk` 0x28 C0, 0x29 DF, 0x2B DE, 0x56 DC; `de` 0x0C DB, 0x0D DD, 0x1A BA, 0x1B BB, 0x27 C0, 0x28 DE, 0x29 DC, 0x2B BF, 0x35 BD, 0x56 E2.
 
-**DOS** programs get the character in code page 437, in a window and in a terminal. One that isn't there, such as `€`, types nothing.
+**DOS** programs get the character in code page 437, in a window and in a terminal. One that isn't there, such as `€`, types nothing. That is for what is typed: input from a file or a pipe is bytes, and those from 0x80 up are handed on as they are, as on a PC. What a DOS program printed into a file is UTF-8, so it reads that back wrong.
 
 **Notes, Files and the box for a name** take every character that isn't a control character.
 
@@ -306,6 +306,7 @@ When spec 05 is not built or there is no save disk, show under the rows:
   `xmodmap` change nothing. DOS programs that read the keyboard's port themselves see a US one, as on a PC without `KEYB`.
 - A shortcut of a Qt program on a sign of the third level doesn't work: `²` or `[` in `kcalc`. Qt marks what comes with `Mode_switch` and doesn't find the shortcut then. As text those signs arrive in Qt, GTK 3 and GTK 4.
 - Every Windows program gets a letter's number in Unicode with `WM_CHAR`, also one that asked for the old kind (`RegisterClassA`), which expects code page 1252: right for `ö` and `£`, wrong for `€`.
+- A DOS program that reads a pipe gets the bytes of an arrow key (`ESC [ A`) as that key and 0x7F as Backspace when they are there early, and as they are when they come late or from a file.
 - `TZ` isn't heeded by Windows and DOS programs.
 - A running program follows another zone within a second, the taskbar and the page at `0x7FFE0000` when the minute changes.
 

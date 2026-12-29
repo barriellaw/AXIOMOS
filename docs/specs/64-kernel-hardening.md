@@ -121,7 +121,8 @@ address. **Don't claim more than that anywhere.**
   from the firmware's random service, else from the time counter. That is at most 512 places, so it
   slows down guessing and no more; **don't describe it as more.** The build keeps the list of
   places to change (`-Crelocation-model=pie`); the loader applies the plain relative ones and
-  refuses any other kind. `HEAP`, `PHYS`, `SCREEN` and `DEVICES` move by a random number of 1 GB
+  refuses any other kind. Such a build puts constants that hold addresses into `.data.rel.ro`, which `link.ld` would
+  lay with the data: they belong before `RODATA_END`, and need a case of their own in the test. `HEAP`, `PHYS`, `SCREEN` and `DEVICES` move by a random number of 1 GB
   steps in the same change, each inside its own top-level entry of 512 GB: `mem::init` makes those
   entries once, and every program's table copies them.
 - **Finding a crash again:** the first log line and every panic say `moved by 0x<n>`.

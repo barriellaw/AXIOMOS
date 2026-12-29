@@ -316,7 +316,7 @@ packages, Windows scripts.
 
 - **What the kernel's own limits miss** (spec 64): they find accidents and don't stop somebody who can already write into the kernel's memory. The kernel can still read and write a program's memory by accident (stage 3), and always lies at
   the same address (stage 4). In the heap a write behind the first 16 bytes of a free piece, or past a piece into one in use, goes unnoticed. The list of free pages has no check. Nobody tried a real processor without UMIP or RDSEED.
-- The kernel's heap ignores a wish to begin at a multiple of more than 4,096. Nothing asks for one.
+- The kernel's heap can fail to begin a piece at a multiple of more than 8,192 when asked to. Nothing in the kernel's own source asks for that.
 - A program that starts another and waits for it takes a whole tick of the clock, 1 ms, each time (measured 2026-12-29, cause not looked for).
 - **Terminals of programs:** Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
 - Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).

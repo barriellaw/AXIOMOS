@@ -38,7 +38,7 @@ Deeper reference, read when the task needs it:
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -149,6 +149,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - A path or a link's text from a program is read with `sys::path`, never `text`, and leaves the kernel through `name::raw`, never as the kernel's own bytes. Otherwise two files become one, and one is lost.
   In `winrun` a file's name comes in through `wname`, `aname`, `wpath` or `apath`, never `wstr` or `astr`. `winrun` and `dosrun` read their command line with `userland::words`, which refuses what isn't text, change folders with `userland::enter`, which refuses to go where a whole path would lie, and
   `winrun` lists them with `userland::listed`, which never shows two files under one name.
+  In AXIOM's shell, whatever can fail in a line is done before its first program starts: that one is in front of the terminal then, and a shell behind can't read. It starts programs with `execv`; the
+  standard library's way hands a file that can't run to `/bin/sh`.
   In AXIOM's shell a variable is read with `value`, never `env::var`: one that isn't text would count as empty, and `rm -r $PLACE/old` delete another folder.
 - `fs::copy` empties the place it writes to before it reads. Ask `userland::same_file` first, or a file copied onto itself, also by a link or in other capitals, is lost.
 - Whatever takes a file's number from a program hands it to `sys::shut`, after the borrow of the table has ended. Otherwise
@@ -156,6 +158,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
   Without it, a program waiting with edge-triggered epoll hangs.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
+- A signal is sent only through `task::send` (`signal_proc`, `signal_group`, `Task::raise`), never by setting a bit, and never while `PROCS` is walked. Nothing it calls may use `task::cur()`.
+- A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
+- A page that comes into a program's space or leaves it is counted in `Space::pages`, at the same place.
 - `Drop for Open` can close the last end of a pseudo-terminal, also while a program ends. Nothing in it may use `task::cur()`, look up a path or look at a table of files, and files are let go only
   when no table is borrowed. What prints or types into a `Pty` has a limit, and `Tty::reserve` asks for all that memory when it is made: nothing may grow
   those queues later. Only a program that writes waits for room, and `Tty::out` drops the rest.

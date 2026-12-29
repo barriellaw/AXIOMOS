@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 395 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the same 395 on 2026-12-28 (`4589dac`). The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 405 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed the 395 there were at `4589dac` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -31,6 +31,14 @@ hand), on a host with KVM. GitHub's runner passed the same 395 on 2026-12-28 (`4
 - Ran once by hand on 2026-12-28: `tmux` 3.4 (a session that nobody looks at, typing into it, reading its screen, a second pane, one shown in a terminal, ending it), an interactive `bash` with a
   program in the background, and Python 3.12's `pty` module. `tmux` needs its description of the terminal: `TERMINFO` has to lead to a copy of `/usr/share/terminfo`. Python needs its library and `PYTHONHOME`.
 - Not tried: `ssh`, `sshd`, `expect`, an editor's own terminal, and `tmux` in a window of the desktop.
+
+**Stopping programs and going on (24, stages 1 and 2)**
+
+- A test program, `jobs`, prints the same on this computer and inside AXIOM: stopping and going on, what the parent hears, `waitid`, the time and memory a child used, groups that nobody can bring back,
+  Control+Z, reading, printing and changing a terminal from behind, and `setpgid`.
+- Control+Z, `jobs`, `fg`, `bg` and Control+C in AXIOM's own shell, on the desktop too, on every test run.
+- Ran once by hand on 2026-12-28, stopped and brought back: `bash` 5.2 and BusyBox `ash` with programs of their own in front and behind, BusyBox `vi`, `vim.tiny`, `less`, and `tmux` 3.4 with a shell in it.
+  What bash and `ash` showed is what they show here, but for one line: bash's word that a job is still stopped, in the moment after it was told to end.
 
 **Waiting for many things**
 
@@ -294,16 +302,17 @@ packages, Windows scripts.
 
 ## Known gaps
 
-- **Terminals of programs:** Control+Z does nothing, and a program behind may read and print as if it were in front (24). A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
+- **Terminals of programs:** A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
   Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
 - Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).
 - A program's file can be written into while the program runs. What it hasn't read yet then comes from the changed file, so it can crash; Linux refuses with error 26. Putting a new
   file in its place, as `mv` and installers do, is safe.
+- Control+Z in the instant between a program's first moment and its start would stop it while AXIOM's shell waits for that start, and the shell would wait with it. Read in the code, never seen;
+  signal 18 from elsewhere lets both go on.
 - Calls 127 and 128 (which signals wait, and waiting for one) are missing.
 - `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.
-- `busybox sh -c 'set -m; (trap "echo hup" HUP; sleep 1 & wait) & sleep 2; echo x'` hangs, also before pseudo-terminals (seen 2026-12-28, cause unknown).
 - A program that stores up whatever it reads can use all the memory, and is then closed as if it had touched memory that isn't its own. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
@@ -419,8 +428,7 @@ packages, Windows scripts.
   calls, as browsers do for their sandbox. Run on 2026-12-26: Linux then refuses the call, AXIOM
   allows it. Spec 46, stage 1.
 - No inotify (watching folders), POSIX timers (222 to 226) or io_uring.
-- `wait4` doesn't fill in how much processor time a program used, so BusyBox `time` prints nonsense
-  for `sys`.
+- What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - Windows text boxes have no selection, copy, or open and save boxes. The clipboard is per
   program.
 - `__CxxFrameHandler3` and `__CxxFrameHandler4` in `winrun/crt.rs` are stubs, so programs that

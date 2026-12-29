@@ -1,6 +1,7 @@
 # 24. Stopping and continuing programs, and what they used
 
-**Status:** Not built.
+**Status:** Stage 1 built 2026-12-28 (`f72fae8`): stopping and going on, what a child used, and jobs in AXIOM's shell. Stage 2 built the same day (`51700eb`): Control+Z, the group in front, and
+`setpgid`. What a review found: `a7878b3`. Stages 3 and 4 not started.
 **Needs first:** nothing.
 **Needed by:** 47, 63.
 
@@ -212,7 +213,8 @@ signal 11 ("nothing there" or "not allowed").
 
 - New sample `jobs`, in a session and a pseudo-terminal of its own, run here and inside AXIOM and compared, as `terms` is: each waiting call over a
   stop, the one place of `report`, orphaned groups, the table above. New test `stopping_works_as_it_does_on_linux`.
-- `the_desktop_can_be_used_with_a_mouse`: type `busybox sleep 100`, Control+Z, `echo back`, `fg`, Control+C.
+- `who_may_use_a_terminal`: the other half of `jobs`, for stage 2. `control_z_stops_and_fg_goes_on` types into AXIOM's shell at a pseudo-terminal, `control_z_stops_a_program_in_a_window` with the
+  keyboard on the desktop, and `control_z_ends_what_a_windows_program_reads` into a Windows program.
 - `tests/outside/linux/timeout.expect` must still pass once GNU `timeout` finds real timers.
 - `attack`: a stopped program killed through 62 and through 234; the parent of a stopped `vfork` child killed; one thread stopping while another
   waits in a call; `waitid` with a kernel address (14) and with options 0 (22). Later `setrlimit` with a kernel address;

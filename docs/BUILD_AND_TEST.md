@@ -293,6 +293,14 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `local_sockets_work_as_they_do_on_linux` | `locals` (sockets, named pipes, shared memory and its locks, passing open files) prints the same on this computer and inside AXIOM |
 | `one_program_is_the_terminal_of_another`, `whose_terminal_it_is` | `terms` (pseudo-terminals: opening, reading, writing, closing, waiting, full queues, what is typed; size, signals, sessions) prints the same on this computer and inside AXIOM. `terms PART` runs one part of it |
 | `trouble_is_explained_and_stays_contained` | Files AXIOM can't run get a plain reason; a crashing program doesn't take anything else down |
+| `stopping_works_as_it_does_on_linux`, `who_may_use_a_terminal` | `jobs` (stopping, going on, what the parent hears, what a child used, who may read and change a terminal) prints the same on this computer and inside AXIOM. `jobs PART` runs one part of it |
+| `a_stopped_program_can_go_on_from_the_shell`, `control_z_stops_and_fg_goes_on` | `jobs at PROGRAM KEYS` types into AXIOM's shell at a pseudo-terminal and prints its screen: `fg`, `bg`, `jobs`, Control+Z, `exit` with something stopped |
+| `a_stopped_program_leaves_the_terminal_in_order` | A program that changed how the terminal takes keys is stopped: the next one gets the terminal as it was, and the first one gets its own way back |
+| `a_line_that_fails_leaves_the_shell_in_front` | Lines typed in AXIOM's shell of which nothing, or not everything, can start. The shell goes on, and a file AXIOM can't run is refused with its reason, not read as a script |
+| `a_script_ends_where_it_says` | `exit` in a script isn't held back by a stopped program |
+| `control_z_stops_a_program_in_a_window` | The same with the keyboard, in Terminal on the desktop |
+| `control_z_ends_what_a_windows_program_reads` | In Windows that key ends what is typed. Afterwards it stops programs again, also when Control+C ended the program in the middle of a line |
+| `the_watcher_cannot_be_stopped` | Signals that stop don't reach the watcher over services, and a stopped service doesn't hold up turning off |
 | `a_hostile_program_cannot_reach_the_kernel` | Damaged programs are refused, and the `attack` steps are all refused |
 | `attack` (ignored) | Not run on this computer. The test above copies the test binary into AXIOM and runs this function there. |
 | `what_a_program_misses_is_written_down` | A refused and an unknown system call reach the report. It runs `ask` inside AXIOM, the way `attack` is run |

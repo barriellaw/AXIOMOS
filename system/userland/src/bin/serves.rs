@@ -19,6 +19,24 @@ fn main() {
         ["stays"] => stay(),
         // A system call that there isn't: the kernel's log says so, which can be seen from outside.
         ["calls", n] => { call(n.parse().unwrap(), &[]); }
+        // Takes all the memory there is, again and again. In between it leaves room to start a program and stops every one it can: a service that was
+        // only just started is still a copy of the watcher then, and stays one. Reading into memory brings it in, or says that there is none.
+        ["hogs"] => {
+            let total = fs::read_to_string("/proc/meminfo").unwrap().split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() << 10;
+            let (all, near) = ([total, 24 << 20].map(|n| (call(9, &[0, n, 3, 0x4022, u64::MAX, 0]) as u64, n)), 24 << 20);
+            let zero = call(2, &[c"/dev/zero".as_ptr() as u64, 0]) as u64;
+            for a in (0..all[1].1).step_by(2 << 20) { call(0, &[zero, all[1].0 + a, 1]); }
+            for round in 0u64.. {
+                // Not the first time: what this needs of its own must be there before.
+                for (at, n) in all { if round == 0 { break; } let mut done = 0; for size in [1 << 20, 4096] { while done + size <= n && call(0, &[zero, at + done, size]) == size as i64 { done += size; } } }
+                if round == 1 { call(1, &[4, c"ready\n".as_ptr() as u64, 6]); }
+                if round == 30 { call(998, &[]); }
+                sleep(Duration::from_millis(60));
+                call(28, &[all[1].0, near, 4]);
+                let start = std::time::Instant::now();
+                while start.elapsed() < Duration::from_millis(60) { call(62, &[u64::MAX, 19]); }
+            }
+        }
         // Signal 15 does nothing to it.
         ["deaf"] => { let ignore = [1u64, 0, 0, 0]; call(13, &[15, ignore.as_ptr() as u64, 0, 8]); println!("deaf"); stay() }
         // The first time it leaves a child behind, which goes on.

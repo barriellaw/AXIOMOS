@@ -685,13 +685,14 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     let mut need = 2 * mem::heap_cost(task::STACK) + 2 * mem::heap_cost(signal::Waits::SIZE);
     if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
-    if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()) + s.own(); }
+    if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
     if mem::tight(need as usize) { return Err(12); }
-    let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
+    let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc)) };
     let tid = if thread { task::new_pid() } else { proc.pid };
-    // An address that isn't the program's is no reason to say no: by now there is a program.
+    // An address that isn't the program's is no reason to say no: by now there is a program. There is memory for it: `fork` stops at 24 MB, a page for
+    // a program at 16.
     if flags & 0x100000 != 0 { let _ = put(ptid, tid); }
     let n = task::add(tid, proc.clone(), space, files, nf);
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });

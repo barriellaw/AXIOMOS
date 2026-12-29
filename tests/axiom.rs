@@ -75,6 +75,24 @@ fn one_program_is_the_terminal_of_another() { agrees("terms", axiom_host::TERMS,
 #[test]
 fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
 
+/// A program and those it starts have one memory until somebody writes, and nobody can tell, except by how little it takes.
+#[test]
+fn memory_is_shared_until_written() {
+    agrees("pages", axiom_host::PAGES, "family rights system threads", "first [1, 2, 30, 4], its child [10, 2, 3, 4], and that one's [10, 20, 3, 4], ended 0\n");
+    if !ready() { return; }
+    // QEMU's own processor keeps a page's old rights until it is told that they changed. KVM hid it when AXIOM forgot to say so.
+    let here = Command::new(axiom_host::PAGES).args(["family", "rights", "system"]).output().unwrap();
+    let (t, _) = changed_run("pages-tcg", "echo start\n/programs/pages family rights system\necho code $?\n", &[("/programs/pages", Path::new(axiom_host::PAGES))], &[("kvm", "tcg"), ("host", "max")], &[], false, ("script finished", 1));
+    has(&t, &[&format!("start\n{}code 0\n", String::from_utf8(here.stdout).unwrap())]);
+    let t = inside("pages-cost", "/programs/pages cost\necho code $?\n", &[("/programs/pages", Path::new(axiom_host::PAGES))]);
+    has(&t, &["large 1\ncode 0"]);
+    let line = |first: &str| t.lines().find(|l| l.starts_with(first)).unwrap_or_else(|| panic!("no {first}\n{t}")).split(' ').filter_map(|w| w.parse().ok()).collect::<Vec<i64>>();
+    let ([started, read, wrote, right, left], [a, b, c]) = (line("child ")[..].try_into().unwrap(), line("lost ")[..].try_into().unwrap());
+    // In KB: 128 MB in use, of which the child wrote 4.
+    assert!(started < 2048 && read < 2048 && (4096..6144).contains(&wrote) && right == 1 && left < 64, "{t}");
+    assert!([a, b, c].iter().all(|l| l.abs() < 64), "{t}");
+}
+
 /// Stopping, going on, what a parent hears of it, and the time that was used.
 #[test]
 fn stopping_works_as_it_does_on_linux() { agrees("jobs", axiom_host::JOBS, "calls reports details used orphans", "its shell ended, stopped: 1 came Some(1), 18 came Some(1)\n"); }
@@ -1688,6 +1706,73 @@ fn attack_memory() {
     }
     let mut status = 0i32;
     assert_eq!((ask!(61, p, &raw mut status, 0, 0), status), (p, 9));
+
+    // Rights hold for a page that was shared: against them nobody writes, whoever had it first.
+    let end = |p: i64| { let mut s = 0i32; assert_eq!(ask!(61, p, &raw mut s, 0, 0), p); s };
+    let write = |at: u64, v: u8| unsafe { (at as *mut u8).write_volatile(v) };
+    write(small, 1);
+    let p = call!(57);
+    if p == 0 { write(small, 2); call!(10, small, PAGE, 1); write(small, 3); call!(231, 0); }
+    assert_eq!((end(p), read(small)), (11, 1));
+
+    // Written the moment there are two: the processor still knows the page as one that can be written.
+    for n in 1..200 {
+        write(small, n);
+        let p = call!(57);
+        if p != 0 { write(small, 0); }
+        if p == 0 { call!(231, (read(small) != n) as i32); }
+        assert_eq!(end(p), 0, "{n}");
+    }
+
+    // Pages far apart need a table each. A program that starts another with little memory left gets a no, not the kernel's own memory, and both a
+    // no and a yes leave it able to write everywhere.
+    const APART: u64 = 2 << 20;
+    const MANY: u64 = 9000;
+    let far = ask!(9, 0, MANY * APART, 3, 0x4022, -1i64, 0) as u64;
+    for i in 0..MANY { write(far + i * APART, i as u8); }
+    let mut said = [0; 2];
+    // First with a little more left each time, from less than the tables take to more. One that is allowed to take the last page stops the kernel.
+    let all = fill();
+    for room in (12u64 << 20..28 << 20).step_by(128 << 10) {
+        ask!(28, all.0, room, 4);
+        let p = ask!(57);
+        if p == 0 { call!(231, 0); }
+        assert_eq!(p, -12, "{room}");
+        let mut done = 0;
+        while done < 28 << 20 && ask!(0, zero, all.0 + done, 1 << 17) == 1 << 17 { done += 1 << 17; }
+    }
+    empty(all);
+    for full in [true, false] {
+        let all = fill();
+        // 16 MB are left for the kernel, and these on top.
+        ask!(28, all.0, if full { 12 << 20 } else { 80 << 20 }, 4);
+        for _ in 0..3 {
+            let p = ask!(57);
+            if p == 0 { for i in 0..MANY { if read(far + i * APART) != i as u8 { call!(231, 1); } } call!(231, 0); }
+            if p > 0 { assert_eq!(end(p), 0); }
+            said[full as usize] = p.min(0);
+            for i in 0..MANY { let at = far + i * APART; assert_eq!(read(at), i as u8); write(at, i as u8); }
+        }
+        empty(all);
+    }
+    assert_eq!(said, [0, -12]);
+    assert_eq!(ask!(11, far, MANY * APART), 0);
+
+    // The clock that the kernel writes into a page goes on for both, and nothing else there passes between them.
+    const CLOCK: u64 = 0x7FFE_0000;
+    ask!(9, CLOCK, PAGE, 3, 0x32, -1i64, 0);
+    assert_eq!(ask!(0xA00A), 0);
+    let goes = || {
+        let now = || unsafe { ((CLOCK + 8) as *const u32).read_volatile() };
+        let (was, start) = (now(), Instant::now());
+        while now() == was && start.elapsed() < Duration::from_secs(1) {}
+        now() != was
+    };
+    write(CLOCK + 2000, 1);
+    let p = call!(57);
+    if p == 0 { let on = goes(); write(CLOCK + 2000, 2); call!(231, on as i32); }
+    let on = goes();
+    assert_eq!((on, end(p), read(CLOCK + 2000)), (true, 1 << 8, 1));
     println!("memory held");
 }
 
@@ -1731,7 +1816,7 @@ fn a_program_without_end_is_closed_with_the_reason() {
 fn the_kernel_limits_itself() {
     if !ready() { return; }
     const DAMAGED: &str = "the heap's list of free pieces is damaged (size 64)";
-    let all = [("code", ""), ("constants", ""), ("calls", ""), ("last", ""), ("twice16", "freed twice (size 16)"), ("twice64", "freed twice (size 64)"), ("twice-large", "freed twice (size 8192)"),
+    let all = [("code", ""), ("constants", ""), ("calls", ""), ("last", ""), ("twice16", "freed twice (size 16)"), ("twice64", "freed twice (size 64)"), ("twice-large", "freed twice (size 8192)"), ("page-twice", "a page was given back twice"), ("page-shared", "a free page was shared"),
         ("first", DAMAGED), ("first-bit", DAMAGED), ("second", DAMAGED), ("second-bit", DAMAGED), ("copied", DAMAGED), ("forged", DAMAGED)];
     let one = |(how, wanted): (&str, &str)| {
         let (t, _) = changed_run(&format!("hurt-{how}"), "", &[], &[], &["-fw_cfg", &format!("name=opt/axiom/hurt,string={how}")], false, ("turning off: ACPI", 1));
@@ -1943,10 +2028,12 @@ impl Desk {
     fn said(&mut self, what: &str, times: usize) {
         while self.log().matches(what).count() < times { assert!(Instant::now() < self.r.end, "never said {times} times: {what}\n{}", self.log()); self.r.wait(what); }
     }
-    fn off(mut self, what: &str) {
+    /// Says what the kernel said until then.
+    fn off(mut self, what: &str) -> String {
         assert!(ended(&mut self.c, limit()), "AXIOM didn't finish: {what}\n{}", self.log());
         let t = fs::read_to_string(&self.out).unwrap_or_default();
         assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
+        t
     }
 }
 /// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
@@ -4128,6 +4215,21 @@ fn turning_off_waits_for_services() {
     let _ = fs::remove_file(data);
 }
 
+/// The watcher shares its memory with every service it starts until that is a program of its own, so it needs new pages just then. It gets them
+/// when no other program does: all services would end with it, and turning off waits for it.
+#[test]
+fn services_outlast_a_program_that_takes_all_memory() {
+    if !ready() { return; }
+    let data = save_disk("hogs", 4096);
+    let all: Vec<_> = std::iter::once(placed("hogs", "hogs", "memory = \"8 GB\"\nready = \"says-so\"\n")).chain((0..20).map(|n| placed(&format!("gone{n}"), "ends 1", "after = [\"hogs\"]\n"))).collect();
+    let mut d = desk_serving("hogs", &data, &all);
+    d.said("[axiom] serves asked for unknown system call 998", 1);
+    std::thread::sleep(Duration::from_secs(6));
+    d.menu(0);
+    let t = d.off("turning off while all memory is in use");
+    assert!(!t.contains("services: ended") && !t.contains("services: can't"), "{t}");
+    let _ = fs::remove_file(data);
+}
 /// A watcher that can't run, and one that never ends: neither takes the desktop along, nor keeps AXIOM on.
 #[test]
 fn axiom_works_without_services() {

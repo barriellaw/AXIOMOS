@@ -25,8 +25,27 @@ pub fn usage() -> (u64, u64) { let kept = lazy::droppable(); let f = FRAMES.get(
 /// How many pages nobody uses, not even to keep files.
 pub fn free_pages() -> u64 { FRAMES.get().free }
 
+/// For each page, how many use it beyond the first: programs' page tables, each place in one by itself. `FREE` when nobody has it. As long as
+/// the highest page of memory that is handed out asks for.
+static USERS: Global<&'static mut [u16]> = Global::new(&mut []);
+const FREE: u16 = 0x7FFF;
+fn users(p: u64) -> Option<&'static mut u16> { USERS.get().get_mut((p / PAGE) as usize) }
+/// Whether nobody else has this page.
+fn alone(p: u64) -> bool { users(p).is_none_or(|u| *u == 0) }
+/// One user more. `false`: it can't have more, and the caller makes a copy.
+fn share_frame(p: u64) -> bool {
+    let Some(u) = users(p) else { return false };
+    if *u == FREE { lost("a free page was shared"); }
+    if *u == FREE - 1 { return false; }
+    *u += 1;
+    true
+}
+#[cold] #[inline(never)] fn lost(what: &str) -> ! { panic!("{what}") }
+
 /// Returns a zeroed page.
-pub fn alloc_frame() -> Option<u64> {
+pub fn alloc_frame() -> Option<u64> { let p = take_frame()?; unsafe { core::ptr::write_bytes(p2v(p), 0, 4096) }; Some(p) }
+/// A page with whatever was in it. The caller fills all of it.
+fn take_frame() -> Option<u64> {
     if free_pages() < lazy::LOW { lazy::give_back(); } // before `FRAMES` is borrowed
     let f = FRAMES.get();
     let p = if f.list != 0 { let p = f.list; f.list = unsafe { *(p2v(p) as *const u64) }; p }
@@ -38,10 +57,12 @@ pub fn alloc_frame() -> Option<u64> {
         r.0 - PAGE
     };
     f.free -= 1;
-    unsafe { core::ptr::write_bytes(p2v(p), 0, 4096) };
+    if let Some(u) = users(p) { *u = 0; }
     Some(p)
 }
+/// One user fewer. The page is free when that was the last.
 pub fn free_frame(p: u64) {
+    match users(p) { Some(u) if *u == FREE => lost("a page was given back twice"), Some(u) if *u > 0 => { *u -= 1; return } Some(u) => *u = FREE, None => {} }
     let f = FRAMES.get();
     unsafe { *(p2v(p) as *mut u64) = f.list };
     f.list = p;
@@ -53,6 +74,15 @@ pub fn tight(n: usize) -> bool { usage().0 < n as u64 + (24 << 20) }
 pub fn scarce(n: usize) -> bool { usage().0 < n as u64 + (12 << 20) }
 /// Pages for programs stop short of the last 16 MB, which the kernel keeps for itself.
 pub fn alloc_user() -> Option<u64> { if usage().0 < 4096 * PAGE { None } else { alloc_frame() } }
+/// Whether the running program may have some of the kernel's part, down to 12 MB: only the watcher over services. All services would end with it, and
+/// turning off waits for it. No other program can make it use much.
+fn needed() -> bool { !scarce(0) && crate::is_watcher(&task::cur().proc) }
+/// A new page with what is in page `p`.
+fn copy_frame(p: u64) -> Option<u64> {
+    let new = take_frame()?;
+    unsafe { core::ptr::copy_nonoverlapping(p2v(p), p2v(new), 4096) };
+    Some(new)
+}
 
 pub fn init(b: &BootInfo) -> *mut u32 {
     HEAPS.get().keys = (random::for_heap(), random::for_heap()); // before anything uses the heap
@@ -70,6 +100,14 @@ pub fn init(b: &BootInfo) -> *mut u32 {
             f.total += (e - s) / PAGE;
         }
     }
+    // Before any page is handed out. Every page that ever is lies below the highest end.
+    let n = f.runs[..f.n].iter().map(|r| r.1).max().unwrap_or(0) / PAGE;
+    let bytes = up(n * size_of::<u16>() as u64);
+    let r = f.runs[..f.n].iter_mut().find(|r| r.1 - r.0 > bytes).expect("no memory");
+    *USERS.get() = unsafe { core::slice::from_raw_parts_mut(p2v(r.0) as *mut u16, n as usize) };
+    USERS.get().fill(FREE);
+    r.0 += bytes;
+    f.total -= bytes / PAGE;
     f.free = f.total;
     let root = alloc_frame().expect("no memory");
     let (new, old) = (p2v(root) as *mut u64, p2v(b.boot_cr3) as *const u64);
@@ -281,6 +319,8 @@ pub fn hurt(how: &[u8]) {
         b"calls" => write(&raw const CALLS as u64), b"last" => write(&raw const RODATA_END as u64 - 1),
         b"twice16" => twice(16), b"twice64" => twice(64), b"twice-large" => twice(8192),
         b"first" => change(0, 0x4141_4141_4141_4141), b"first-bit" => change(0, 64), b"second" => change(1, 0x4141_4141_4141_4141), b"second-bit" => change(1, 1 << 40),
+        b"page-twice" => { let p = alloc_frame().unwrap(); free_frame(p); free_frame(p); }
+        b"page-shared" => { let p = alloc_frame().unwrap(); free_frame(p); share_frame(p); }
         _ => log!("[axiom] hurt: no such thing"),
     }
 }
@@ -297,6 +337,9 @@ pub enum Back {
 }
 /// Marks a page that belongs to a shared file and not to the space it is in. Never free it there.
 const NOT_OURS: u64 = 1 << 10;
+/// Marks a page that others may see. It never has bit 1 (may be written), whatever its region allows, because that can change later: whoever may
+/// write gets a copy first, or the page itself when nobody else has it any more.
+const COPY: u64 = 1 << 11;
 #[derive(PartialEq)]
 pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** Something is there, but not for this. */ Refused, /** The program may use the address, but the file behind it ends earlier. */ PastEnd, /** The same, but that part of the file can't be read. */ Unreadable, /** There is no memory for it. */ NoMemory }
 pub const CLOCK: u64 = 0x7FFE_0000;
@@ -395,10 +438,11 @@ impl Space {
         self.split(start);
         self.split(end);
         for r in self.regions.iter_mut().filter(|r| r.start >= start && r.end <= end) { r.prot = prot; }
-        each_page(self.cr3, start, end, &mut |e, va| { *e = *e & (ADDR | NOT_OURS) | bits(prot); arch::invlpg(va); });
+        each_page(self.cr3, start, end, &mut |e, va| { *e = *e & (ADDR | NOT_OURS | COPY) | bits(prot); if *e & COPY != 0 { *e &= !2; } arch::invlpg(va); });
         Ok(())
     }
-    /// Brings in the page at `a` if the program may use it that way.
+    /// Brings in the page at `a` if the program may use it that way. For a write, `Ready` means that it can be written now: the kernel obeys
+    /// pages that can't be, and `poke` goes past the entry.
     pub fn fault(&mut self, a: u64, write: bool, exec: bool) -> Fault {
         use Fault::*;
         if a >= USER_TOP { return Nothing; }
@@ -406,13 +450,26 @@ impl Space {
         if r.prot == 0 || write && r.prot & W == 0 || exec && r.prot & X == 0 { return Refused; }
         let page = down(a);
         // Page tables come out of the same memory. Many spaces could share one page and still use up the kernel's part.
-        let Some(e) = entry(self.cr3, page, !tight(0)) else { return NoMemory };
-        // Already present with the right permission: a stale translation, just retry.
-        if *e & 1 != 0 { arch::invlpg(page); return if !write || *e & 2 != 0 { Ready } else { Refused }; }
+        let Some(e) = entry(self.cr3, page, !tight(0) || needed()) else { return NoMemory };
+        let enough = || usage().0 >= 4096 * PAGE || needed();
+        if *e & 1 != 0 {
+            // Already present with the right permission: a stale translation, just retry.
+            let answer = if !write || *e & 2 != 0 { Ready } else if *e & COPY == 0 { Refused } else {
+                let old = *e & ADDR;
+                if *e & NOT_OURS == 0 && alone(old) { *e = *e & !COPY | 2; } else {
+                    let Some(p) = enough().then(|| copy_frame(old)).flatten() else { return NoMemory };
+                    let_go(*e);
+                    *e = p | bits(r.prot);
+                }
+                Ready
+            };
+            arch::invlpg(page);
+            return answer;
+        }
         if let Back::Shared { node, off, .. } = &r.back {
             return match node.page((off + page - r.start) / PAGE) { Some(Some(p)) => { *e = p | bits(r.prot) | NOT_OURS; self.one_more(); Ready } Some(None) => NoMemory, None => PastEnd };
         }
-        let Some(p) = alloc_user() else { return NoMemory };
+        let Some(p) = enough().then(alloc_frame).flatten() else { return NoMemory };
         if let Back::File { node, off, len } = &r.back {
             let d = page - r.start;
             if d < *len && node.read_at(off + d, unsafe { core::slice::from_raw_parts_mut(p2v(p), (len - d).min(4096) as usize) }).is_err() {
@@ -425,21 +482,28 @@ impl Space {
         Ready
     }
     pub fn lookup(&self, a: u64) -> Option<u64> { if a >= USER_TOP { return None; } entry(self.cr3, a, false).filter(|e| **e & 1 != 0).map(|e| (*e & ADDR) + a % PAGE) }
-    pub fn fork(&self) -> Option<Space> {
+    /// A space with the same in it. Both have the same pages until one of them writes. It takes page tables only, and only while the kernel has
+    /// more than it needs: with pages far apart they are as much as the pages.
+    pub fn fork(&mut self) -> Option<Space> {
         let mut s = Space::new()?;
         s.regions = self.regions.clone();
-        (s.brk0, s.brk) = (self.brk0, self.brk);
+        (s.brk0, s.brk, s.clock) = (self.brk0, self.brk, self.clock);
         let mut ok = true;
-        for r in &self.regions {
+        // The new space finds the pages of shared files by itself when it needs them. Only those: a private one may have changed on the disk since.
+        for r in self.regions.iter().filter(|r| !matches!(r.back, Back::Shared { .. })) {
             each_page(self.cr3, r.start, r.end, &mut |e, va| {
-                // The new space finds shared pages by itself when it needs them.
-                if !ok || *e & NOT_OURS != 0 { return; }
-                match (alloc_user(), entry(s.cr3, va, true)) {
-                    (Some(p), Some(n)) => { unsafe { core::ptr::copy_nonoverlapping(p2v(*e & ADDR), p2v(p), 4096) }; *n = p | *e & !ADDR; s.one_more(); }
-                    _ => ok = false,
-                }
+                if !ok { return; }
+                let Some(n) = entry(s.cr3, va, !tight(0)) else { ok = false; return };
+                // `show_time` writes to its page from the kernel, so each space needs its own.
+                if *e & NOT_OURS != 0 { *n = *e; }
+                else if va != CLOCK && share_frame(*e & ADDR) { *e = *e & !2 | COPY; *n = *e; }
+                else if !tight(0) && let Some(p) = copy_frame(*e & ADDR) { *n = p | *e & !ADDR; }
+                else { ok = false; return }
+                s.one_more();
             });
         }
+        // This one has lost the right to write, also when there is no new one.
+        if arch::read_cr3() == self.cr3 { arch::load_cr3(self.cr3); }
         ok.then_some(s)
     }
     /// Windows programs read the time from a fixed page instead of asking; keep it going.
@@ -452,12 +516,6 @@ impl Space {
         put(8, up / 100);
         put(0x14, crate::fs::unix_ns() / 100 + 116_444_736_000_000_000);
         unsafe { (p2v(p + 0x320) as *mut u64).write_volatile(up / 1_000_000 * 64 / 1000) };
-    }
-    /// What `fork` copies: without the pages that belong to a shared file.
-    pub fn own(&self) -> u64 {
-        let mut shared = 0;
-        for r in self.regions.iter().filter(|r| matches!(r.back, Back::Shared { .. })) { each_page(self.cr3, r.start, r.end, &mut |e, _| if *e & NOT_OURS != 0 { shared += 1; }); }
-        (self.pages.0 - shared) * PAGE
     }
     pub fn resident(&self) -> u64 { self.pages.0 * PAGE }
     pub fn most(&self) -> u64 { self.pages.1 * PAGE }

@@ -130,7 +130,7 @@ same in AXIOM as on this computer. Where this text and that program differ, the 
 
 - What is read has the program's number, how it ended (1: by itself, 2: by a signal) and its status or signal, all set when it ended: by then it may be gone.
   Two that end before the first is read are one signal and tell of the first, as on Linux.
-- The same for handlers that ask for it (`SA_SIGINFO`) is missing and stays a known gap.
+- Handlers that ask for it (`SA_SIGINFO`) are told the same since stage 4 of 24, from the same record.
 
 ## Stages
 

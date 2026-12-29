@@ -159,7 +159,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
 | 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | **Built 2026-12-26** |
-| 24 | [Job control and process accounting](specs/24-job-control.md) | none | medium | Stages 1 to 3 built 2026-12-28: stopping, Control+Z, limits. No POSIX timers |
+| 24 | [Job control and process accounting](specs/24-job-control.md) | none | medium | **Built 2026-12-28** |
 | 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | Every program started from a big one copies all its memory first |
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | **Built 2026-12-27** |
@@ -262,7 +262,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stage 4 of 24, timers and who sent a signal. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, stages 1 to 3 of 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: stages 1 and 2 of 64, small and useful at once; then 26, which 46 (a browser) waits for. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 24, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stage 1 of 28, all of 07 but the clipboard, stages 1 and 2 of 30, and `.deb` packages (19) are built. Spec 26 changes the same functions in `mem.rs` as stage 3 of 03 did; read both before building it. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -298,7 +298,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 18 | All stages | `desktop.rs` | Little contact with others |
 | 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
-| 24 | Stage 4 | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stages 1 to 3 are built. What is left touches `sys.rs` and `task.rs` |
 | 25 | Stages 1 to 4 | none |  |
 | 26 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Not together with 20, stage 4. A mapped piece of `lazy.rs` must not be given back |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |

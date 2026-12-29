@@ -1,7 +1,8 @@
 # 24. Stopping and continuing programs, and what they used
 
 **Status:** Stage 1 built 2026-12-28 (`f72fae8`): stopping and going on, what a child used, and jobs in AXIOM's shell. Stage 2 built the same day (`51700eb`): Control+Z, the group in front, and
-`setpgid`. What a review found: `a7878b3`. Stage 3 built 2026-12-28 (`cec3e06`, `5b2cf69`, `dd28698`, `078cc6e`): limits. Stage 4 not started.
+`setpgid`. What a review found: `a7878b3`. Stage 3 built 2026-12-28 (`cec3e06`, `5b2cf69`, `dd28698`, `078cc6e`): limits. Stage 4 built the same day (`354400b`):
+timers and who sent a signal. What a review found: `2d50739`, `71261d4`.
 **Needs first:** nothing.
 **Needed by:** 47, 63.
 
@@ -225,7 +226,7 @@ Rewritten on 2026-12-28 from what Linux 7.0 answered. Stars mark where AXIOM dif
   The old time is written last: if that address is bad, 14, but the timer is set.
 - **224** gives the gap and how long until the next ring, 0 for one that rang and doesn't repeat. **225** gives the overruns of the signal that was *delivered* last. **226** deletes.
 - **A ring** makes the timer's signal wait, unless it still waits from the ring before. When it is delivered, all rings since then are used up at once, and the overruns are those but the first, at most `i32::MAX`. So each timer marks by itself that it rang: two
-  timers with one signal give two. A `kill` that waits already comes before them; a later one with a signal below 32 is lost, as any second one is. Setting a timer again and deleting it take back a ring that wasn't delivered. An ignored one is forgotten and the timer goes on. A ring of 18 that the program doesn't catch does nothing*, or `kill -19` wouldn't hold.
+  timers with one signal give two. A `kill` that waits already comes before them; a later one with a signal below 32 is lost, as any second one is. Setting a timer again and deleting it take back a ring that wasn't delivered. An ignored one is forgotten and the timer goes on. Every 18 lets a stopped program go on, a timer's too. So one that repeats rests after a ring of 18 that wasn't heard, or no stop would hold, until 223 sets it or the program catches 18. (On Linux it stays silent then if 18 was at its default*.)
 - `fork` doesn't copy timers. `exec` and the end of the program delete them, with rings that wait. When the thread of kind 4 has ended, its timer is silent and 224 to 226 still work. It holds the thread weakly, or 40 KB would stay.
 - Clock 2 is `Proc::used()`: `wait::Timer` gets the time from outside. The arithmetic stays there, there is no third copy. A timerfd that is off keeps telling its gap, as on Linux; only 223 and 224 say 0.
 - `task::alarms` runs on every round. Each program keeps the earliest time at which it has something to do, for both clocks. Else 4,096 programs with 32 timers were 131,072 to look at.

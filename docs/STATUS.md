@@ -5,8 +5,8 @@ Last checked 2026-12-28. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-28
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 411 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed the 408 there were at `2d4159a` on 2026-12-28, and hasn't run the newer ones. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 414 passed, 12 ignored (nine run inside AXIOM: `attack`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large` and `registers`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed those there were at `6b5d489` on 2026-12-29, and hasn't run the newer ones. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -51,10 +51,10 @@ hand), on a host with KVM. GitHub's runner passed the 408 there were at `2d4159a
   the database is whole afterwards. The same with a write-ahead log (`journal_mode=wal`), in `/tmp` only.
 - epoll, timerfd, signalfd, `alarm` and `setitimer`. A test program, `waits`, prints the same on this
   computer's Linux and inside AXIOM, with and without KVM.
-- By outside programs: perl and `timeout` use `alarm`, `gh` and `node` use epoll, and `rclone` watches
+- By outside programs: perl uses `alarm`, `timeout` a timer (222), `gh` and `node` use epoll, and `rclone` watches
   pipes edge-triggered. `script` uses `signalfd`; `timerfd` has only been used by `waits`.
 - Limits: every waiting epoll asks all its files each turn, so thousands of files will be slow. A
-  signalfd says which program ended and how, for signal 17, and of no other signal who sent it. An epoll can hold another, but only one level deep.
+  An epoll can hold another, but only one level deep.
 
 **Programs talking to each other**
 
@@ -305,17 +305,20 @@ packages, Windows scripts.
 - Limits of services (spec 63, part of stage 4), 2026-12-28. Each program of a service may have 512 MB of memory that can be written and 1024 open files, or what `memory` and `files` in its file say. The sample `limits` prints the same here and inside AXIOM for limit 2.
   `gh` 2.108.0 (Go) and Node 22.23.0 started inside AXIOM with 512 MB and with 200 MB. With limit 9, all addresses, at 512 MB neither did.
   A Windows program that asks `VirtualAlloc` for more than its limit hears that there is no memory (error 8).
+- Timers and who sent a signal (spec 24, stage 4), 2026-12-28. The sample `rings` prints the same here and inside AXIOM: 222 to 226, 127 to 129, 297, what a handler and a signal file are told for 62, 200, 234,
+  a timer, an alarm, a key, a child and fourteen kinds of fault, and a timer of the C library's that calls a function. coreutils `timeout` uses a timer now. 500 programs with 32 timers each, all ringing at every
+  turn, cost another program nothing that could be measured (200 short sleeps: 367 ms, and 329 without the timers).
 
 ## Known gaps
 
-- **Terminals of programs:** A handler that asks who sent a signal (`SA_SIGINFO`) isn't told, also not for signal 17.
-  Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
+- **Terminals of programs:** Packet mode is refused. `setsid -c` can't take a terminal from a session that still uses it, also not as administrator. `statfs` of `/dev/pts` says what it says of `/tmp`.
 - Two programs that pass much through a pipe get about 64 MB a second: each full pipe, 64 KB, takes 1 ms, as if somebody waited for the clock's tick every time (measured 2026-12-28, cause not looked for).
 - A program's file can be written into while the program runs. What it hasn't read yet then comes from the changed file, so it can crash; Linux refuses with error 26. Putting a new
   file in its place, as `mv` and installers do, is safe.
 - Control+Z in the instant between a program's first moment and its start would stop it while AXIOM's shell waits for that start, and the shell would wait with it. Read in the code, never seen;
   signal 18 from elsewhere lets both go on.
-- Calls 127 and 128 (which signals wait, and waiting for one) are missing.
+- Signals from 32 on don't queue: one of each waits, and the next is lost. A record sent with 129 or 297 arrives with its code, its error and the 16 bytes at 16, not all 128. Signal 17 doesn't say how much time the child used.
+- Timers (222) don't run on the clocks 3 to 6 and 11, a thread's own time among them (error 95), and a program has 32 at most.
 - `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.
@@ -439,7 +442,7 @@ packages, Windows scripts.
 - `prctl` (157) answers 0 to everything, also to a program that switches on a filter for its own
   calls, as browsers do for their sandbox. Run on 2026-12-26: Linux then refuses the call, AXIOM
   allows it. Spec 46, stage 1.
-- No inotify (watching folders), POSIX timers (222 to 226) or io_uring.
+- No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - Windows text boxes have no selection, copy, or open and save boxes. The clipboard is per
   program.
@@ -468,9 +471,9 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls) and 27 (the start-up disk read as needed) are built, and
+(files that last), 06 (networking), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers) and 27 (the start-up disk read as needed) are built, and
 of 07 (Linux programs with windows) all but the clipboard, which waits for 13. Of 19 (packages) `.deb` is built.
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 85 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

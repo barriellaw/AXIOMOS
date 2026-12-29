@@ -66,7 +66,7 @@ share one lock.
   another family's turn when a thread of the family in front is due. 43 later leaves ticks out on a battery.
 - `run_all` answers the earliest due time. `wake_at` holds it only for plain sleeping. Waits that also watch files (`poll`, `select`, `epoll_wait`, `WIN_EVENT`) call `task::block()` and keep their end in a variable; they write it into
   `Task::due`, **new**, which sets the timer and never keeps the thread from its turn. `wake_at` would: `asleep()` would skip it when a file becomes ready. It is cleared whenever the wait ends,
-  also by a signal. Timers read as files and `Proc::alarm` count too.
+  also by a signal. Timers read as files, `Proc::alarm` and `Proc::next` (24) count too. The second number in `next` is time that the program used, not a time on the clock: while it runs, that time comes at the earliest when it has used what is missing.
 - **Only times still ahead count.** `Timer::at` stays where it is until the firing is read (`wait.rs`): a timer that has fired and wasn't read counts with its next firing, or not at all if it has none. Else
   one forgotten timer would wake the processor every 50 microseconds for good.
 - A thread may be late by 100 microseconds when nothing else runs. A busy loop in the kernel to get there is not allowed.

@@ -37,8 +37,8 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `random` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows` and `stuck`, which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `gui`, `res`, `seh`, `net`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`) plus DOS and BIOS services (`main.rs`) |
@@ -158,7 +158,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
   Without it, a program waiting with edge-triggered epoll hangs.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
-- A signal is sent only through `task::send` (`signal_proc`, `signal_group`, `Task::raise`), never by setting a bit, and never while `PROCS` is walked. Nothing it calls may use `task::cur()`.
+- A signal is sent only through `task::send` (`signal_proc`, `signal_group`, `Task::raise`), never by setting a bit, and never while `PROCS` is walked. Nothing it calls may use `task::cur()`:
+  whoever sends says who it is (`Told`).
+- A waiting signal is taken with `Task::take` and dropped with `Proc::forget`, never in `Waits` alone, or a timer that rang never rings again. Whatever changes a timer calls `Proc::plan`.
 - `clone` asks for everything before it makes anything: `may_add`, then memory. Whatever it copies from now on is added to `need` there.
 - Whatever gives a program a new file number asks `sys::room_for` before it makes, empties or takes anything. `add_fd` alone comes too late: the file would be empty, or the connection lost.
 - `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `syscall` makes 27 and signal 25 of it, because `writev` may still answer with a part.

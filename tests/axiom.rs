@@ -2834,6 +2834,30 @@ fn a_linux_program_opens_a_window() {
     let _ = fs::remove_file(data);
 }
 
+/// X11 programs, Windows programs and AXIOM's own share one clipboard. Nobody touches a window here, so the server has to wake up by itself.
+#[test]
+fn x11_programs_share_the_clipboard() {
+    if !ready() { return; }
+    let x: &[(&str, &Path)] = &[("/t/hello-x", Path::new(axiom_host::HELLO_X)), ("/t/pad.exe", &pad())];
+    let t = inside_with("xclip", "/axiom/xserver &\n/t/hello-x --copy grüße\nclip --paste\necho .\n/t/pad.exe c\necho von hier | clip\n/t/hello-x --paste\n/t/pad.exe e\necho [\nclip --paste\necho ]\n/t/hello-x --paste\n\
+        /t/hello-x --forget geheim\necho before | clip\n/t/hello-x --silent\n/t/hello-x --paste\n/t/hello-x --check\n", x, None);
+    has(&t, &["copied\ngrüße.\n", "found: grüße\n", "pasted: von hier\n", "first: geheim\ngone after 1 s\n", "first: before\n\ngone after 5 s\nnothing to paste\nserver alive\n"]);
+    let left = t.split_once("\n[\n").and_then(|t| t.1.split_once("]\n")).expect("what the Windows program left").0;
+    assert!(!left.is_empty() && t.contains(&format!("]\npasted: {left}")), "{t}");
+}
+/// The tool most scripts use. It stays behind to answer until somebody else copies.
+#[test]
+fn xclip_copies_and_pastes() {
+    if !ready() || !tools() { return; }
+    let Ok(_) = fs::metadata("/usr/bin/xclip") else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "xclip is missing"); println!("SKIPPED: xclip is missing"); return };
+    let until = |what: &str| format!("busybox sh -c 'n=0; until {what} || [ $n = 100 ]; do n=$((n+1)); busybox sleep 0.1; done'\n");
+    let x = "/programs/xclip -selection clipboard";
+    let t = inside("xclip2", &format!("/axiom/xserver &\nbusybox sleep 0.5\necho von hier: ß€ | clip\n{x} -o\n{x} -o -t TARGETS\necho aus xclip: ß€ | {x}\n{}clip --paste\necho neuer | clip\n{x} -o\n{}busybox pidof xclip\necho none $?\n\
+        busybox head -c 700000 /dev/zero | busybox tr '\\000' x | {x}\n{}clip --paste | busybox wc -c\nbusybox head -c 1500000 /dev/zero | busybox tr '\\000' y | {x}\n{}clip --paste | busybox wc -c\n{x} -o | busybox wc -c\n\
+        echo dazwischen | clip\necho '<b>fett</b>' | {x} -t text/html\n{}clip --paste | busybox wc -c\n",
+        until("clip --paste | busybox grep -q aus"), until("! busybox pidof xclip > /dev/null"), until("[ $(clip --paste | busybox wc -c) = 700000 ]"), until("[ $(clip --paste | busybox wc -c) = 0 ]"), until("[ $(clip --paste | busybox wc -c) = 0 ]")), &[("/programs/xclip", Path::new("/usr/bin/xclip"))]);
+    has(&t, &["\nvon hier: ß€\n", "UTF8_STRING\n", "\naus xclip: ß€\nneuer\n", "none 1\n700000\n0\n1500000\n0\n"]);
+}
 /// Ten million bytes that mean nothing, half of them from programs that were let in. The server is there afterwards.
 #[test]
 fn garbage_does_not_stop_the_display_server() {
@@ -2959,6 +2983,35 @@ fn a_qt_program_adds_two_numbers() {
     has(&inside_with("kcalc2", "cat /home/said\n", &[], Some(&data)), &["\ngave 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// Qt: a number is pasted into the calculator, and its answer copied while it runs and again with other digits.
+#[test]
+fn a_qt_program_shares_the_clipboard() {
+    if !ready() || !tools() { return; }
+    let Ok(program) = fs::read("/usr/bin/kcalc") else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "kcalc is missing"); println!("SKIPPED: kcalc is missing"); return };
+    let data = save_disk("kcalcc", 1024);
+    let until = |n: &str| format!("until [ \"$(clip --paste)\" = {n} ]; do busybox sleep 0.1; done; ");
+    let script = format!("busybox printf 1234 | clip\nbusybox sh -c '{}busybox printf 7000 | clip; echo first >> /home/said; {}echo second >> /home/said' &\n/axiom/kcalc 2> /home/err\n", until("1235"), until("7001"));
+    let mut d = desk_with("kcalcc", &data, &[("/axiom/kcalc", &program), ("/axiom/a", script.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    let (x, y) = a_calculator(&mut d);
+    for _ in 0..2 {
+        std::thread::sleep(Duration::from_secs(1));
+        d.keys("ctrl+v");
+        std::thread::sleep(Duration::from_secs(1));
+        d.keys("shift+equal 1 ret");
+        std::thread::sleep(Duration::from_secs(1));
+        d.keys("ctrl+c");
+        std::thread::sleep(Duration::from_secs(1));
+        if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/kcalcc.ppm")).unwrap(); }
+        d.keys("esc");
+    }
+    d.keys("alt+f4");
+    while d.r.colour(x + 5, y) == GREY { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after a Qt program that shares the clipboard");
+    has(&inside_with("kcalcd", "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\nfirst\nsecond\n"]);
+    let _ = fs::remove_file(data);
+}
 /// The only window that is light, where all else is dark: from its first to its last long light line.
 fn light_now(d: &mut Desk) -> Option<(usize, usize, usize)> {
     let lines: Vec<(usize, usize)> = d.r.picture().chunks(3 * 1280).enumerate().filter_map(|(y, l)| Some((l.chunks(3).collect::<Vec<_>>().windows(150).position(|w| w.iter().all(|p| p.iter().all(|c| *c > 200)))?, y))).collect();
@@ -2996,6 +3049,40 @@ fn a_program_that_asks(name: &str) {
     has(&inside_with(&format!("{name}2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\naxiom\ngave 0\nmouse\ngave 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// Pastes into its window what was copied in AXIOM, and copies what is typed there: once with Enter after it, which also ends the program, and once while it goes on.
+fn a_program_that_shares(name: &str) {
+    if !ready() || !tools() { return; }
+    let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
+    let data = save_disk(&format!("{name}c"), 1024);
+    let ask = format!("/axiom/{name} --entry >> /home/said 2> /home/err\n");
+    let script = format!("busybox printf 'von hier: ß€' | clip\n{ask}busybox sleep 2\n{ask}clip --paste >> /home/said\necho >> /home/said\nbusybox sleep 2\n\
+        busybox sh -c 'until clip --paste | busybox grep -q zwei; do busybox sleep 0.1; done; busybox printf drei | clip; echo seen >> /home/said' &\n{ask}");
+    let mut d = desk_with(&format!("{name}c"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/a", script.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    light(&mut d);
+    d.keys("ctrl+v");
+    light(&mut d);
+    if let Ok(to) = std::env::var("AXIOM_PICTURES") { std::thread::sleep(Duration::from_secs(1)); d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}c.ppm")).unwrap(); }
+    d.keys("ret");
+    light_gone(&mut d);
+    light(&mut d);
+    d.keys("w o r t ctrl+a ctrl+c ret");
+    light_gone(&mut d);
+    light(&mut d);
+    // It has the clipboard itself when somebody else copies, and pastes the other's text all the same.
+    d.keys("z w e i ctrl+a ctrl+c");
+    std::thread::sleep(Duration::from_secs(1));
+    d.keys("end ctrl+v ret");
+    light_gone(&mut d);
+    d.menu(0);
+    d.off("turning off after a program that shares the clipboard");
+    has(&inside_with(&format!("{name}d"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\nvon hier: ß€\nwort\nwort\nseen\nzweidrei\n"]);
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn a_gtk_program_shares_the_clipboard() { a_program_that_shares("zenity"); }
+#[test]
+fn an_older_gtk_program_shares_it_too() { a_program_that_shares("yad"); }
 /// GTK 4, which hears keys and clicks only through XInput.
 #[test]
 fn a_gtk_program_returns_what_was_typed() { a_program_that_asks("zenity"); }

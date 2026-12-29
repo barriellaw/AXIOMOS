@@ -1,6 +1,8 @@
 //! A small X11 program that speaks the protocol without any library, for the tests. `hello-x` opens a blue window, says
 //! `shown`, and says `closed` when it is closed. `hello-x --check` only sees whether the display server answers, and
 //! `hello-x --garbage` sends it ten million random bytes. `hello-x --speed` says how long a large picture takes.
+//! `--copy TEXT` copies and ends, `--paste` prints what is copied. `--forget TEXT` copies, says that it has nothing any more and stays, and `--silent`
+//! copies and never says what: both then wait until AXIOM's clipboard is empty.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -41,6 +43,8 @@ fn main() {
     let (base, root) = greet(&mut s);
     if a == "--check" { s.write_all(&request(43, 0, &[], &[])).unwrap(); assert_eq!(heard(&mut s)[0], 1); println!("server alive"); return; }
     let (window, gc) = (base + 1, base + 2);
+    if matches!(&a[..], "--copy" | "--forget" | "--silent") { return copy(&mut s, window, root, &a, &std::env::args().nth(2).unwrap_or_default()); }
+    if a == "--paste" { return paste(&mut s, window, root); }
     if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
@@ -59,6 +63,43 @@ fn main() {
             _ => {}
         }
     }
+}
+
+fn copy(s: &mut UnixStream, window: u32, root: u32, how: &str, text: &str) {
+    let [clip, targets, utf8] = ["CLIPBOARD", "TARGETS", "UTF8_STRING"].map(|n| atom(s, n));
+    s.write_all(&request(1, 0, &[window, root, 0, 10 << 16 | 10, 1 << 16, 0, 0], &[])).unwrap();
+    s.write_all(&request(22, 0, &[window, clip, 0], &[])).unwrap();
+    while how != "--silent" {
+        let e = heard(s);
+        if e[0] & 127 != 30 { eprintln!("hello-x: heard {} instead of a question", e[0]); std::process::exit(1); }
+        let [time, _, asks, name, form, place] = [4, 8, 12, 16, 20, 24].map(|i| u32at(&e, i));
+        if form == targets { s.write_all(&request(18, 0, &[asks, place, 4, 32, 1, utf8], &[])).unwrap(); }
+        if form == utf8 { s.write_all(&request(18, 0, &[asks, place, utf8, 8, text.len() as u32], text.as_bytes())).unwrap(); }
+        s.write_all(&request(25, 0, &[asks, 0, 31, time, asks, name, form, if form == targets || form == utf8 { place } else { 0 }, 0, 0], &[])).unwrap();
+        if form == utf8 { break; }
+    }
+    // The answer to this comes when all that was heard.
+    let there = |s: &mut UnixStream| { s.write_all(&request(43, 0, &[], &[])).unwrap(); while heard(s)[0] != 1 {} };
+    there(s);
+    if how == "--copy" { return println!("copied"); }
+    if how == "--forget" { s.write_all(&request(22, 0, &[0, clip, 0], &[])).unwrap(); there(s); }
+    // From here on nothing happens that the server could wake up for.
+    let start = Instant::now();
+    println!("first: {}", userland::clip_get().unwrap().0);
+    while !userland::clip_get().unwrap().0.is_empty() { if start.elapsed() > Duration::from_secs(20) { return println!("still there"); } std::thread::sleep(Duration::from_millis(50)); }
+    println!("gone after {} s", start.elapsed().as_secs());
+}
+fn paste(s: &mut UnixStream, window: u32, root: u32) {
+    let [clip, utf8, place] = ["CLIPBOARD", "UTF8_STRING", "PLACE"].map(|n| atom(s, n));
+    s.write_all(&request(1, 0, &[window, root, 0, 10 << 16 | 10, 1 << 16, 0, 0], &[])).unwrap();
+    s.write_all(&request(24, 0, &[window, clip, utf8, place, 0], &[])).unwrap();
+    let e = heard(s);
+    if e[0] & 127 != 31 || u32at(&e, 20) != place { return println!("nothing to paste"); }
+    s.write_all(&request(20, 0, &[window, place, 0, 0, 1 << 20], &[])).unwrap();
+    let h = heard(s);
+    let mut b = vec![0; u32at(&h, 4) as usize * 4];
+    s.read_exact(&mut b).unwrap();
+    println!("pasted: {}", String::from_utf8_lossy(&b[..u32at(&h, 16) as usize]));
 }
 
 /// A picture of 1024 by 768, again and again. The second question is answered only once the first picture was handed on.

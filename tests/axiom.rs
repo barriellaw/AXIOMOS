@@ -2392,6 +2392,58 @@ fn notes_copies_cuts_and_pastes() {
     let _ = fs::remove_file(data);
 }
 
+fn pad() -> std::path::PathBuf { Path::new(axiom_host::SOCKETS).with_file_name("pad.exe") }
+#[test]
+fn windows_programs_share_the_clipboard() {
+    if !ready() { return; }
+    let t = inside_with("pad", "echo héllo | clip\n/t/pad.exe c\necho one | clip\n/t/pad.exe e\necho [\nclip --paste\necho ]\n", &[("/t/pad.exe", &pad())], None);
+    has(&t, &["found: héllo<r><n>\nbytes: h<c3><a9>llo<r><n>\nthe same again: true\nthere: 1 1 1 0\na name has one number: true\nemptied: 0\nset: true\nown is number 4 of 4\nclosed twice: 0 1418\n",
+        "mine: o<r><n>世\u{fffd}\nown: 1\nown after another: 0\nanother's: from another\ntoo much: 0\nstill: from another\nin the end: nothing\nwithout opening: 0 1418\n"]);
+    let s = "a\u{1F600}b<r><n>";
+    has(&t, &[&format!("new: {s}second<r><n>third [0 0]\nall: {s}second<r><n>third [0 19]\nlines: 3 begin at 6 14 -1, and 0 1 2 are in\nbackwards: {s}second<r><n>third [6 12]\ncopied: second\n"),
+        &format!("none: {s}second<r><n>third [6 6]\nafter none: second\nreplaced: {s}X<r><n>Y<r><n>third [10 10]\nand in bytes: {s}X<r><n>Yé!<r><n>third [12 12]\n"),
+        "cut: b<r><n>X<r><n>Yé!<r><n>third [0 0]\nwhich was: a\u{1F600}\npasted: b<r><n>X<r><n>Yé!<r><n>thirda\u{1F600} [19 19]\ncleared: X<r><n>Yé!<r><n>thirda\u{1F600} [0 0]\nand still: a\u{1F600}\n",
+        "typed: Q<r><n>Yé!<r><n>thirda\u{1F600} [1 1]\nerased: Yé!<r><n>thirda\u{1F600} [0 0]\nundo: 0\n",
+        "only shows: read me [0 4]\nbut gives: read\nsecret: secret [0 6]\nno secret: read\none line: one [3 3]\ntwo lines: one<r><n>two<r><n> [10 10]\n[\none\ntwo\n]\n"]);
+}
+/// The keys as a person presses them. A shortcut of the program's own and the text box may not both paste.
+#[test]
+fn a_windows_text_box_copies_and_pastes() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wpad", 1024);
+    let mut d = desk_with("wpad", &data, &[("/t/pad.exe", &fs::read(pad()).unwrap())]);
+    d.terminal("slash t slash p a d dot e x e spc w shift+dot slash h o m e slash w");
+    // The caret covers a part of the letter that it stands before: it goes to the end of the line before each look.
+    shows(&mut d, "The text box", &["and a line"], &draw::UI);
+    d.keys("end");
+    shows(&mut d, "The text box", &["some words here", "and a line"], &draw::UI);
+    let p = d.r.picture();
+    assert!(shown(&p, "hidden", &draw::UI).is_none());
+    // A word taken with two clicks, cut, and pasted in front of the line with the shortcut.
+    // Where these words end.
+    let at = |t: &str| { let (x, y) = shown(&p, t, &draw::UI).unwrap(); (x as u32, y as u32 + 8) };
+    d.r.click(at("some wo").0, at("some wo").1, 2);
+    d.r.point(900, 700);
+    d.keys("ctrl+x down home ctrl+v end");
+    shows(&mut d, "After Control+V", &["some  here", "wordsand a line"], &draw::UI);
+    // A letter with the mouse, and the other keys for the same.
+    d.r.drag(at("som"), at("some"), Duration::from_millis(50));
+    d.r.point(900, 700);
+    d.keys("ctrl+insert ctrl+end shift+insert");
+    shows(&mut d, "After Shift+Insert", &["wordsand a linee"], &draw::UI);
+    d.keys("shift+left z end");
+    shows(&mut d, "After typing over a letter", &["wordsand a linez"], &draw::UI);
+    // The program is busy when these come, and Control is up again long before it looks.
+    d.keys("ctrl+r ctrl+a x alt+f4");
+    std::thread::sleep(Duration::from_millis(2500));
+    d.keys("c l i p spc minus minus p a s t e shift+dot slash h o m e slash l ret");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after a text box");
+    let t = inside_with("wpad2", "cat /home/w\necho [; cat /home/l; echo ]\n", &[], Some(&data));
+    has(&t, &["owner: true\n", "the box: x [1 1]\n", "changes: 5\n", "[\nmade later]\n"]);
+    let _ = fs::remove_file(data);
+}
 #[test]
 fn notes_asks_before_it_writes_over() {
     if !ready() || !tools() { return; }

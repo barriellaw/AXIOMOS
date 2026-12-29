@@ -364,7 +364,7 @@ api! {
     MapWindowPoints(a: H, b: H, p: *mut [i32; 2], n: u32) -> i32 { let o = |mut h: H| { let s = st(); let (mut x, mut y) = (0, 0); while let Some(w) = s.wins.get(&h) && w.kind != Kind::Top { x += w.x; y += w.y; h = w.parent; } (x, y) }; let (f, t) = (o(a), o(b)); for i in 0..n as usize { let q = &mut *p.add(i); q[0] += f.0 - t.0; q[1] += f.1 - t.1; } 0 }
     ClientToScreen(h: H, p: *mut [i32; 2]) -> i32 { MapWindowPoints(h, 0, p, 1); 1 }
     ScreenToClient(h: H, p: *mut [i32; 2]) -> i32 { MapWindowPoints(0, h, p, 1); 1 }
-    RegisterWindowMessageW(n: W) -> u32 { let n = wstr(n); let mut s = st(); let i = s.names.iter().position(|x| *x == n).unwrap_or_else(|| { s.names.push(n); s.names.len() - 1 }); 0xC000 + i as u32 }
+    RegisterWindowMessageW(n: W) -> u32 { let n = wstr(n).to_lowercase(); let mut s = st(); let i = s.names.iter().position(|x| *x == n).unwrap_or_else(|| { s.names.push(n); s.names.len() - 1 }); 0xC000 + i as u32 }
     RegisterWindowMessageA(n: A) -> u32 { RegisterWindowMessageW(wide(&astr(n)).as_ptr()) }
     SetViewportOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [d.ox, d.oy]); (d.ox, d.oy) = (x, y); 1 }
     OffsetWindowOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [-d.ox, -d.oy]); d.ox -= x; d.oy -= y; 1 }

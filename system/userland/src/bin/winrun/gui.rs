@@ -6,14 +6,17 @@ use userland::*;
 type H = usize;
 #[path = "res.rs"]
 pub mod res;
+#[path = "clip.rs"]
+pub mod clip;
 #[derive(Clone)] struct Class { name: String, proc: usize, extra: usize, brush: H, menu: usize }
 #[derive(Clone, Copy, PartialEq)] enum Kind { Top, Button, Label, Edit, Plain }
-struct Win { ax: u64, parent: H, class: Class, kind: Kind, text: String, x: i32, y: i32, w: i32, h: i32, id: usize, user: usize, extra: HashMap<i32, usize>, bar: i32, menu: H, caret: usize, row: usize, changed: bool, style: u32, dirty: bool, erase: bool, px: Vec<u32>, down: bool, shown: bool, enabled: bool, check: usize }
+/// `caret` and `mark`: in a text box, what lies between them is selected.
+struct Win { ax: u64, parent: H, class: Class, kind: Kind, text: String, x: i32, y: i32, w: i32, h: i32, id: usize, user: usize, extra: HashMap<i32, usize>, bar: i32, menu: H, caret: usize, mark: usize, row: usize, changed: bool, style: u32, dirty: bool, erase: bool, px: Vec<u32>, down: bool, shown: bool, enabled: bool, check: usize }
 #[derive(Clone)] enum Tool { Pen(u32, i32), Brush(Option<u32>), Font(bool), Bitmap { w: i32, h: i32, px: Vec<u32> } }
 #[derive(Clone)] struct Dc { win: H, bitmap: H, ox: i32, oy: i32, pen: H, brush: H, font: H, text: u32, back: u32, opaque: bool, x: i32, y: i32, cw: i32, ch: i32, align: u32 }
 #[derive(Clone, Copy, Default)] #[repr(C)] pub struct Msg { hwnd: usize, message: u32, _p: u32, w: usize, l: isize, time: u32, x: i32, y: i32, _q: u32 }
 #[derive(Default)]
-pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, mouse: (i32, i32), quit: Option<usize>, clip: Option<usize> }
+pub struct State { menus: HashMap<H, Vec<res::Entry>>, ended: HashMap<H, isize>, names: Vec<String>, front: HashMap<H, Vec<(usize, usize, usize)>>, classes: HashMap<String, Class>, wins: HashMap<H, Win>, tools: HashMap<H, Tool>, dcs: HashMap<H, Dc>, next: H, queue: VecDeque<Msg>, timers: Vec<(H, usize, u32, Instant, usize)>, focus: H, capture: H, keys: HashMap<u8, bool>, held: HashMap<u8, bool>, mouse: (i32, i32), quit: Option<usize>, clip: clip::Clip, click: Option<(H, usize, Instant)> }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State { next: 0x10000, ..Default::default() }));
 fn st() -> std::sync::MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 impl State { fn id(&mut self) -> H { self.next += 8; self.next } }
@@ -68,6 +71,8 @@ fn send(h: H, m: u32, w: usize, l: isize) -> isize {
 }
 fn invalidate(s: &mut State, h: H, erase: bool) { let kids: Vec<H> = s.wins.iter().filter(|(_, w)| w.parent == h && w.kind != Kind::Top).map(|(k, _)| *k).collect(); if let Some(w) = s.wins.get_mut(&h) { w.dirty = true; w.erase |= erase; } for k in kids { invalidate(s, k, erase); } }
 
+/// Marks the last message as a person's doing. A program can post the same, but no key goes down by that.
+fn came(s: &mut State) { if let Some(m) = s.queue.back_mut() { m._q = 1; } }
 /// Turns AXIOM's events into Windows messages.
 fn pump(wait: Duration) {
     let mut e = [0u32; 6];
@@ -80,9 +85,10 @@ fn pump(wait: Duration) {
             1 | 6 => {
                 let vk = virtual_key(e[2] as u8, e[3] as u8);
                 let down = e[1] == 1;
-                s.keys.insert(vk, down);
+                s.held.insert(vk, down);
                 let to = if s.wins.contains_key(&s.focus) { s.focus } else { top };
                 post(&mut s, to, if down { 0x100 } else { 0x101 }, vk as usize, if down { 1 } else { 0xC000_0001u32 as i32 as isize });
+                came(&mut s);
                 if down && e[3] != 0 { let c = if e[3] == 0x7F { 8 } else { e[3] }; post(&mut s, to, 0x102, c as usize, 1); }
             }
             k @ (2..=4) => {
@@ -95,8 +101,9 @@ fn pump(wait: Duration) {
                 else { while let Some((h, cx, cy)) = s.wins.iter().find(|(_, w)| w.parent == to && w.kind != Kind::Top && w.shown && w.enabled && lx >= w.x && ly >= w.y && lx < w.x + w.w && ly < w.y + w.h).map(|(h, w)| (*h, w.x, w.y)) { to = h; lx -= cx; ly -= cy; } }
                 let m = match (k, e[4]) { (2, _) => 0x200, (3, 2) => 0x204, (4, 2) => 0x205, (3, _) => 0x201, _ => 0x202 };
                 let held = if k == 2 { (e[4] & 1) as usize } else { (k == 3) as usize };
-                s.keys.insert(1, held != 0);
+                s.held.insert(1, held != 0);
                 post(&mut s, to, m, held, ((ly as u16 as u32) << 16 | lx as u16 as u32) as isize);
+                came(&mut s);
             }
             5 => post(&mut s, top, 0x10, 0, 0),
             7 => { let (x, y) = s.mouse; let to = if s.wins.contains_key(&s.focus) { s.focus } else { top }; post(&mut s, to, 0x20A, ((-(e[2] as i32) * 120) as usize & 0xFFFF) << 16, ((y as u32) << 16 | x as u32) as isize) }
@@ -112,7 +119,17 @@ fn virtual_key(code: u8, ch: u8) -> u8 {
 /// The next message, if any: posted ones first, then quit, repaints and timers.
 fn next(filter: H, remove: bool) -> Option<Msg> {
     let mut s = st();
-    if let Some(i) = s.queue.iter().position(|m| filter == 0 || m.hwnd == filter) { let m = s.queue[i]; if remove { s.queue.remove(i); } return Some(m); }
+    if let Some(i) = s.queue.iter().position(|m| filter == 0 || m.hwnd == filter) {
+        let m = s.queue[i];
+        if remove {
+            s.queue.remove(i);
+            // A key counts as down from the message that says so, not from when it was pressed: a slow program would find Control up again when it comes to the V.
+            if m._q == 1 { match m.message { 0x100 | 0x101 => { s.keys.insert(m.w as u8, m.message == 0x100); } _ => { s.keys.insert(1, m.w & 1 != 0); } } }
+        }
+        return Some(m);
+    }
+    // None of a person's messages is left, so what is down now counts. Some may have gone with their window.
+    if s.queue.iter().all(|m| m._q == 0) && s.keys != s.held { s.keys = s.held.clone(); }
     if let Some(c) = s.quit { if remove { s.quit = None; } return Some(Msg { message: 0x12, w: c, ..Default::default() }); }
     // Parents paint before the controls that sit on top of them.
     if let Some(h) = s.wins.iter().filter(|(_, w)| w.dirty && w.shown).map(|(h, _)| *h).min() { return Some(Msg { hwnd: h, message: 0xF, ..Default::default() }); }
@@ -133,15 +150,67 @@ fn place(t: &str, at: usize) -> (usize, usize) { let (mut x, mut y) = (0, 0); fo
 fn index(t: &str, x: usize, y: usize) -> usize { let n = t.matches('\n').count(); let mut at = 0; for (i, l) in t.split('\n').enumerate() { let k = l.chars().count(); if i == y.min(n) { return at + x.min(k); } at += k + 1; } at }
 /// A text box's text the way Windows gives it out, with both line-end characters.
 fn given(w: &Win) -> String { if w.kind == Kind::Edit { w.text.replace('\n', "\r\n") } else { w.text.clone() } }
+/// A place in a text box's text as Windows counts it, and back: in UTF-16, a line's end as two.
+fn units(c: char) -> usize { if c == '\n' { 2 } else { c.len_utf16() } }
+fn told(t: &str, at: usize) -> usize { t.chars().take(at).map(units).sum() }
+fn meant(t: &str, at: usize) -> usize { let mut n = 0; t.chars().take_while(|c| { n += units(*c); n <= at }).count() }
+const PASSWORD: u32 = 0x20; const FIXED: u32 = 0x800; const LINES: u32 = 4;
+impl Win {
+    /// What is selected, from where to where.
+    fn chosen(&self) -> (usize, usize) { (self.caret.min(self.mark), self.caret.max(self.mark)) }
+    fn part(&self) -> String { let (a, b) = self.chosen(); self.text.chars().skip(a).take(b - a).collect() }
+    /// Puts a text in place of what is selected.
+    fn replace(&mut self, t: &str) {
+        let t = t.replace("\r\n", "\n").replace('\r', "\n");
+        let t = if self.style & LINES != 0 { &t[..] } else { t.split('\n').next().unwrap_or("") };
+        let (a, b) = self.chosen();
+        let at = |k: usize| self.text.char_indices().nth(k).map_or(self.text.len(), |x| x.0);
+        let (from, to) = (at(a), at(b));
+        self.text.replace_range(from..to, t);
+        self.caret = a + t.chars().count();
+        self.mark = self.caret;
+        (self.changed, self.dirty) = (true, true);
+    }
+    /// What the box shows: a password only as dots.
+    fn face(&self) -> String { if self.kind == Kind::Edit && self.style & PASSWORD != 0 { self.text.chars().map(|c| if c == '\n' { c } else { '•' }).collect() } else { self.text.clone() } }
+    /// How far a long line is slid sideways to keep the caret in view.
+    fn slide(&self) -> i32 { let (x, y) = place(&self.text, self.caret); let here: String = self.face().split('\n').nth(y).unwrap_or("").chars().take(x).collect(); (text_width(false, &here) - self.w + 16).max(0) }
+    /// The place under the mouse.
+    fn under(&self, l: isize) -> usize {
+        let (x, y) = (l as i16 as i32 - 6 + self.slide(), ((l >> 16) as i16 as i32 - 3).div_euclid(LINE));
+        let y = (self.row as i32 + y).clamp(0, self.text.matches('\n').count() as i32) as usize;
+        let mut run = 0;
+        let n = self.face().split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = letter(false, *k).advance; run += a; run - a / 2 <= x }).count();
+        index(&self.text, n, y)
+    }
+    /// Selects the word at a place, or the one letter there that belongs to none.
+    fn word(&mut self, at: usize) {
+        let t: Vec<char> = self.text.chars().collect();
+        let of = |i: usize| t.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+        let (mut a, mut b) = (at, at);
+        while a > 0 && of(a - 1) { a -= 1; }
+        while of(b) { b += 1; }
+        if a == b && t.get(b).is_some_and(|c| *c != '\n') { b += 1; }
+        // Dots don't say where a word ends.
+        (self.mark, self.caret) = if self.style & PASSWORD != 0 { (0, t.len()) } else { (a, b) };
+    }
+}
 /// Buttons, labels and text boxes behave the same in every program, so they live here.
 unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
     let mut s = st();
+    let down = |k: u8| s.keys.get(&k).copied().unwrap_or(false);
+    let (shift, ctrl, drags) = (down(0x10), down(0x11) && !down(0x12), s.capture == h);
     let Some(c) = s.wins.get_mut(&h) else { return 0 };
     let (kind, parent, id, style) = (c.kind, c.parent, c.id, c.style & 15);
+    let free = c.enabled && c.style & FIXED == 0;
     let mut tell = None;
+    let mut much = false;
+    // The keys for cutting, copying and pasting do what the messages do.
+    let m = match (m, w) { (0x100, 0x58) if ctrl && kind == Kind::Edit => 0x300, (0x100, 0x2E) if shift && kind == Kind::Edit => 0x300, (0x100, 0x43 | 0x2D) if ctrl && kind == Kind::Edit => 0x301, (0x100, 0x56) if ctrl && kind == Kind::Edit => 0x302, (0x100, 0x2D) if shift && kind == Kind::Edit => 0x302, _ => m };
     match (m, kind) {
         (0xF, _) => {
-            let (text, down, on, focus) = (c.text.clone(), c.down, c.enabled, h);
+            let (text, down, on, focus) = (c.face(), c.down, c.enabled, h);
+            let (slide, (from, to), kept) = (if kind == Kind::Edit { c.slide() } else { 0 }, c.chosen(), c.style & 0x100 != 0);
             let (cw, ch, check) = (c.w, c.h, c.check);
             if kind == Kind::Edit { let (rows, y) = (((ch - 6) / LINE).max(1) as usize, place(&c.text, c.caret).1); if y < c.row { c.row = y; } if y >= c.row + rows { c.row = y + 1 - rows; } }
             let (caret, row) = (c.caret, c.row);
@@ -157,11 +226,19 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
                     a.fill(0, 0, cw, ch, if focus { 0x2F6BFF } else { 0xAEB7C6 });
                     a.fill(1, 1, cw - 1, ch - 1, 0xFFFFFF);
                     let (rows, (cx, cy)) = (((ch - 6) / LINE).max(1) as usize, place(&text, caret));
-                    // Long lines slide sideways to keep the caret in view.
-                    let here: String = text.split('\n').nth(cy).unwrap_or("").chars().take(cx).collect();
-                    let slide = (text_width(false, &here) - cw + 16).max(0);
-                    for (i, t) in text.split('\n').enumerate().skip(row).take(rows) { a.text(false, 6 - slide, 3 + (i - row) as i32 * LINE, t, ink); }
-                    if focus && cy >= row && cy < row + rows { let x = 6 - slide + text_width(false, &here); a.fill(x, 4 + (cy - row) as i32 * LINE, x + 1, 1 + (cy - row + 1) as i32 * LINE, 0x2F6BFF); }
+                    let upto = |t: &str, k: usize| text_width(false, &t.chars().take(k).collect::<String>());
+                    let here = upto(text.split('\n').nth(cy).unwrap_or(""), cx);
+                    let mut first = 0;
+                    for (i, t) in text.split('\n').enumerate().take(row + rows) {
+                        let (n, y) = (t.chars().count(), 3 + (i as i32 - row as i32) * LINE);
+                        if i >= row {
+                            // A line whose end is selected as well is marked a little further.
+                            if from < to && (focus || kept) && from <= first + n && to > first { let (l, r) = (upto(t, from.saturating_sub(first)), upto(t, to - first) + if to > first + n { 5 } else { 0 }); a.fill((6 - slide + l).max(1), y, (6 - slide + r).min(cw - 1), y + LINE, 0xB5CCFF); }
+                            a.text(false, 6 - slide, y, t, ink);
+                        }
+                        first += n + 1;
+                    }
+                    if focus && cy >= row && cy < row + rows { let x = 6 - slide + here; a.fill(x, 4 + (cy - row) as i32 * LINE, x + 1, 1 + (cy - row + 1) as i32 * LINE, 0x2F6BFF); }
                 }
             });
             s.dcs.remove(&dc);
@@ -173,44 +250,57 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
         (0xF0, _) => return c.check as isize,
         (0xF1, _) => { c.check = w; c.dirty = true; }
         (0x201, Kind::Edit) => {
-            let (x, y) = (l as i16 as i32 - 6, ((l >> 16) as i16 as i32 - 3).max(0) / LINE);
-            let y = (y as usize + c.row).min(c.text.matches('\n').count());
-            let mut run = 0;
-            let n = c.text.split('\n').nth(y).unwrap_or("").chars().take_while(|k| { let a = letter(false, *k).advance; run += a; run - a / 2 <= x }).count();
-            c.caret = index(&c.text, n, y);
+            c.caret = c.under(l);
+            if !shift { c.mark = c.caret; }
             c.dirty = true;
+            let at = c.caret;
+            let again = s.click.take().is_some_and(|(o, a, t)| (o, a) == (h, at) && t.elapsed() < Duration::from_millis(500));
+            if again { if let Some(c) = s.wins.get_mut(&h) { c.word(at); } } else { s.click = Some((h, at, Instant::now())); s.capture = h; }
             let old = std::mem::replace(&mut s.focus, h);
             if let Some(o) = s.wins.get_mut(&old) { o.dirty = true; }
         }
-        (0x102, Kind::Edit) if c.enabled && c.style & 0x800 == 0 => {
-            let mut t: Vec<char> = c.text.chars().collect();
-            let at = c.caret.min(t.len());
-            let old = t.len();
-            match w as u32 { 8 => if at > 0 { t.remove(at - 1); c.caret = at - 1; }, 13 | 10 => if c.style & 4 != 0 { t.insert(at, '\n'); c.caret = at + 1; }, 9 => if c.style & 4 != 0 { for _ in 0..4 { t.insert(at, ' '); } c.caret = at + 4; }, k if k >= 32 => if let Some(k) = char::from_u32(k) { t.insert(at, k); c.caret = at + 1; }, _ => {} }
-            if t.len() != old { c.text = t.into_iter().collect(); c.changed = true; tell = Some(0x300); }
-            c.dirty = true;
+        (0x200, Kind::Edit) if w & 1 != 0 && drags => { let at = c.under(l); if at != c.caret { c.caret = at; c.dirty = true; } }
+        (0x202, Kind::Edit) => if s.capture == h { s.capture = 0; },
+        // The characters that Control and a letter make do nothing here: a program with Control+V in its own menu would paste twice.
+        (0x102, Kind::Edit) if free => {
+            let many = c.style & LINES != 0;
+            let new = match w as u32 { 8 => { if c.caret == c.mark { c.mark = c.caret.saturating_sub(1); } if c.caret == c.mark { None } else { Some(String::new()) } } 13 | 10 if many => Some("\n".into()), 9 if many => Some("    ".into()), k if k >= 32 => char::from_u32(k).map(String::from), _ => None };
+            if let Some(t) = new { c.replace(&t); tell = Some(0x300); }
         }
+        (0x300 | 0x301, Kind::Edit) => {
+            let t = c.part();
+            if t.is_empty() || c.style & PASSWORD != 0 { return 0; }
+            much = !clip::alone(&mut s.clip, h, &t);
+            if m == 0x300 && free && !much { s.wins.get_mut(&h).unwrap().replace(""); tell = Some(0x300); }
+        }
+        (0x302, Kind::Edit) => if free && let Ok((t, _)) = clip_get() && !t.is_empty() { c.replace(&t); tell = Some(0x300); },
+        (0x303, Kind::Edit) => if free && c.caret != c.mark { c.replace(""); tell = Some(0x300); },
+        (0xC2, Kind::Edit) => { let t = unsafe { astr(l as A) }; c.replace(&t); tell = Some(0x300); }
+        (0x100, Kind::Edit) if ctrl && w == 0x41 => { (c.mark, c.caret, c.dirty) = (0, c.text.chars().count(), true); }
         (0x100, Kind::Edit) => {
             let (x, y) = place(&c.text, c.caret);
             let page = ((c.h - 6) / LINE).max(1) as usize;
             let n = c.text.chars().count();
-            match w { 0x25 => c.caret = c.caret.saturating_sub(1), 0x27 => c.caret = (c.caret + 1).min(n), 0x26 => c.caret = index(&c.text, x, y.saturating_sub(1)), 0x28 => c.caret = index(&c.text, x, y + 1), 0x21 => c.caret = index(&c.text, x, y.saturating_sub(page)), 0x22 => c.caret = index(&c.text, x, y + page), 0x24 => c.caret = index(&c.text, 0, y), 0x23 => c.caret = index(&c.text, usize::MAX, y),
-                0x2E if c.caret < n && c.enabled && c.style & 0x800 == 0 => { let k = c.caret; c.text = c.text.chars().enumerate().filter(|(i, _)| *i != k).map(|x| x.1).collect(); c.changed = true; tell = Some(0x300); }
+            let (a, b) = c.chosen();
+            match w { 0x25 => c.caret = if a < b && !shift { a } else { c.caret.saturating_sub(1) }, 0x27 => c.caret = if a < b && !shift { b } else { (c.caret + 1).min(n) }, 0x24 if ctrl => c.caret = 0, 0x23 if ctrl => c.caret = n, 0x26 => c.caret = index(&c.text, x, y.saturating_sub(1)), 0x28 => c.caret = index(&c.text, x, y + 1), 0x21 => c.caret = index(&c.text, x, y.saturating_sub(page)), 0x22 => c.caret = index(&c.text, x, y + page), 0x24 => c.caret = index(&c.text, 0, y), 0x23 => c.caret = index(&c.text, usize::MAX, y),
+                0x2E if free && (a < b || b < n) => { if a == b { c.mark = b + 1; } c.replace(""); tell = Some(0x300); }
                 _ => return 0 }
+            if !shift { c.mark = c.caret; }
             c.dirty = true;
         }
-        (0xB0, Kind::Edit) => { let k = c.caret as u32; unsafe { if w != 0 { wr(w, k); } if l != 0 { wr(l as usize, k); } } return (k & 0xFFFF | k << 16) as isize; }
-        (0xB1, Kind::Edit) => { let n = c.text.chars().count(); c.caret = if l < 0 { n } else { (l as usize).min(n) }; c.dirty = true; }
+        (0xB0, Kind::Edit) => { let (a, b) = c.chosen(); let (a, b) = (told(&c.text, a) as u32, told(&c.text, b) as u32); unsafe { if w != 0 { wr(w, a); } if l != 0 { wr(l as usize, b); } } return if b > 0xFFFF { -1 } else { (a | b << 16) as isize }; }
+        (0xB1, Kind::Edit) => { if w as i32 == -1 { c.mark = c.caret; } else { let n = c.text.chars().count(); let at = |k: i32| if k < 0 { n } else { meant(&c.text, k as usize) }; (c.mark, c.caret) = (at(w as i32), at(l as i32)); } c.dirty = true; }
         (0xB8, Kind::Edit) => return c.changed as isize,
         (0xB9, Kind::Edit) => c.changed = w != 0,
         (0xBA, Kind::Edit) => return c.text.matches('\n').count() as isize + 1,
-        (0xBB, Kind::Edit) => { let y = if w == usize::MAX { place(&c.text, c.caret).1 } else { w }; return if y > c.text.matches('\n').count() { -1 } else { index(&c.text, 0, y) as isize }; }
-        (0xC9 | 0x436, Kind::Edit) => { let k = if w == usize::MAX { c.caret } else { w }; return place(&c.text, k).1 as isize; }
+        (0xBB, Kind::Edit) => { let y = if w as i32 == -1 { place(&c.text, c.caret).1 } else { w }; return if y > c.text.matches('\n').count() { -1 } else { told(&c.text, index(&c.text, 0, y)) as isize }; }
+        (0xC9 | 0x436, Kind::Edit) => { let k = if w as i32 == -1 { c.chosen().0 } else { meant(&c.text, w) }; return place(&c.text, k).1 as isize; }
         (0xC | 0xD | 0xE, _) => { drop(s); return unsafe { DefWindowProcA(h, m, w, l) }; }
         _ => {}
     }
     drop(s);
     if m == 0xF { present(h); }
+    if much { message("Not copied", "This is too much to copy at once."); }
     if let Some(code) = tell { send(parent, 0x111, (code as usize) << 16 | id & 0xFFFF, h as isize); }
     0
 }
@@ -232,7 +322,7 @@ fn create(class: &str, title: &str, style: u32, mut x: i32, mut y: i32, mut w: i
     let ax = if kind == Kind::Top { let t = cstr(title); let r = syscall(WIN_CREATE, [t.as_ptr() as u64, w as u64, (h + bar) as u64, 0, 0, 0]); if r < 0 { drop(s); set_error(8); return 0; } r as u64 } else { 0 };
     let hwnd = s.id();
     let extra = c.extra;
-    s.wins.insert(hwnd, Win { ax, parent, kind, text: title.into(), x, y, w, h, id, user: 0, extra: HashMap::new(), bar, menu, caret: 0, row: 0, changed: false, style, dirty: true, erase: true, px: if ax != 0 { vec![0xFFFFFF; (w * (h + bar)) as usize] } else { vec![] }, down: false, shown: style & 0x1000_0000 != 0, enabled: style & 0x0800_0000 == 0, check: 0, class: c });
+    s.wins.insert(hwnd, Win { ax, parent, kind, text: if kind == Kind::Edit { title.replace("\r\n", "\n") } else { title.into() }, x, y, w, h, id, user: 0, extra: HashMap::new(), bar, menu, caret: 0, mark: 0, row: 0, changed: false, style, dirty: true, erase: true, px: if ax != 0 { vec![0xFFFFFF; (w * (h + bar)) as usize] } else { vec![] }, down: false, shown: style & 0x1000_0000 != 0, enabled: style & 0x0800_0000 == 0, check: 0, class: c });
     let _ = extra;
     res::draw_bar(&mut s, hwnd);
     drop(s);
@@ -381,7 +471,7 @@ api! {
     PostQuitMessage(c: i32) { st().quit = Some(c as usize) }
     PostMessageW(h: H, m: u32, w: usize, l: isize) -> i32 { post(&mut st(), h, m, w, l); 1 }
     PostMessageA(h: H, m: u32, w: usize, l: isize) -> i32 { post(&mut st(), h, m, w, l); 1 }
-    SendMessageW(h: H, m: u32, w: usize, l: isize) -> isize { if matches!(m, 0xC | 0xD) { return DefWindowProcW(h, m, w, l); } send(h, m, w, l) }
+    SendMessageW(h: H, m: u32, w: usize, l: isize) -> isize { if matches!(m, 0xC | 0xD) { return DefWindowProcW(h, m, w, l); } if m == 0xC2 && st().wins.get(&h).is_some_and(|w| w.kind == Kind::Edit) { let t = cstr(&wstr(l as W)); return send(h, m, w, t.as_ptr() as isize); } send(h, m, w, l) }
     SendMessageA(h: H, m: u32, w: usize, l: isize) -> isize { send(h, m, w, l) }
     SendDlgItemMessageA(h: H, i: i32, m: u32, w: usize, l: isize) -> isize { send(GetDlgItem(h, i), m, w, l) }
     SendDlgItemMessageW(h: H, i: i32, m: u32, w: usize, l: isize) -> isize { SendMessageW(GetDlgItem(h, i), m, w, l) }
@@ -399,7 +489,7 @@ api! {
     AdjustWindowRectEx(r: *mut [i32; 4], s: u32, m: i32, e: u32) -> i32 { AdjustWindowRect(r, s, m) }
     MoveWindow(h: H, x: i32, y: i32, w: i32, t: i32, p: i32) -> i32 { let mut s = st(); let Some(v) = s.wins.get_mut(&h) else { return 0 }; let up = v.parent; (v.x, v.y) = (x, y); let (w, t) = if v.kind == Kind::Top && v.style & 0xC0_0000 == 0xC0_0000 { (w - 16, t - 39 - v.bar) } else { (w, t) }; let child = v.kind != Kind::Top; drop(s); resize(h, w, t); if up != 0 && child { invalidate(&mut st(), up, true); } 1 }
     SetWindowPos(h: H, a: H, x: i32, y: i32, w: i32, t: i32, f: u32) -> i32 { let Some((ox, oy, ow, oh)) = st().wins.get(&h).map(|v| if v.kind == Kind::Top && v.style & 0xC0_0000 == 0xC0_0000 { (v.x, v.y, v.w + 16, v.h + 39 + v.bar) } else { (v.x, v.y, v.w, v.h) }) else { return 0 }; let (x, y) = if f & 2 != 0 { (ox, oy) } else { (x, y) }; let (w, t) = if f & 1 != 0 { (ow, oh) } else { (w, t) }; MoveWindow(h, x, y, w, t, 1) }
-    SetWindowTextA(h: H, t: A) -> i32 { let t = astr(t); let mut s = st(); let Some(w) = s.wins.get_mut(&h) else { return 0 }; w.text = t.replace("\r\n", "\n"); w.caret = 0; w.row = 0; if w.ax != 0 { syscall(WIN_TITLE, [w.ax, cstr(&t).as_ptr() as u64, 0, 0, 0, 0]); } else { w.dirty = true; } 1 }
+    SetWindowTextA(h: H, t: A) -> i32 { let t = astr(t); let mut s = st(); let Some(w) = s.wins.get_mut(&h) else { return 0 }; w.text = t.replace("\r\n", "\n"); w.caret = 0; w.mark = 0; w.row = 0; if w.ax != 0 { syscall(WIN_TITLE, [w.ax, cstr(&t).as_ptr() as u64, 0, 0, 0, 0]); } else { w.dirty = true; } 1 }
     SetWindowTextW(h: H, t: W) -> i32 { SetWindowTextA(h, cstr(&wstr(t)).as_ptr()) }
     GetWindowTextA(h: H, b: *mut u8, n: i32) -> i32 { let t = st().wins.get(&h).map_or(String::new(), given); let k = t.len().min(n.max(1) as usize - 1); std::ptr::copy_nonoverlapping(t.as_ptr(), b, k); *b.add(k) = 0; k as i32 }
     GetWindowTextW(h: H, b: *mut u16, n: i32) -> i32 { let t: Vec<u16> = st().wins.get(&h).map_or(String::new(), given).encode_utf16().collect(); let k = t.len().min(n.max(1) as usize - 1); std::ptr::copy_nonoverlapping(t.as_ptr(), b, k); *b.add(k) = 0; k as i32 }
@@ -434,7 +524,7 @@ api! {
     ReleaseCapture() -> i32 { st().capture = 0; 1 }
     GetCapture() -> H { st().capture }
     GetKeyState(k: i32) -> i16 { if st().keys.get(&(k as u8)).copied().unwrap_or(false) { i16::MIN } else { 0 } }
-    GetAsyncKeyState(k: i32) -> i16 { pump(Duration::ZERO); GetKeyState(k) }
+    GetAsyncKeyState(k: i32) -> i16 { pump(Duration::ZERO); if st().held.get(&(k as u8)).copied().unwrap_or(false) { i16::MIN } else { 0 } }
     GetCursorPos(p: *mut [i32; 2]) -> i32 { let m = st().mouse; *p = [m.0, m.1]; 1 }
     SetTimer(h: H, i: usize, ms: u32, f: usize) -> usize { let mut s = st(); let i = if h == 0 { s.id() } else { i }; s.timers.retain(|t| (t.0, t.1) != (h, i)); let ms = ms.max(10); s.timers.push((h, i, ms, Instant::now() + Duration::from_millis(ms as u64), f)); i.max(1) }
     KillTimer(h: H, i: usize) -> i32 { let mut s = st(); let n = s.timers.len(); s.timers.retain(|t| (t.0, t.1) != (h, i)); (n != s.timers.len()) as i32 }
@@ -492,18 +582,15 @@ api! {
     SetDIBitsToDevice(d: H, x: i32, y: i32, w: u32, h: u32, sx: i32, sy: i32, a: u32, n: u32, p: usize, i: usize, u: u32) -> i32 { draw(&mut st(), d, |g, _, _| for yy in 0..h as i32 { for xx in 0..w as i32 { g.dot(x + xx, y + yy, dib(p, i, sx + xx, sy + yy)); } }); n as i32 }
     GetDeviceCaps(d: H, i: i32) -> i32 { match i { 8 => GetSystemMetrics(0), 10 => GetSystemMetrics(1), 12 => 32, 14 => 1, 88 | 90 => 96, _ => 0 } }
 
-    // Clipboard, kept inside the program
-    SetClipboardData(f: u32, h: usize) -> usize { st().clip = Some(h); h }
-    GetClipboardData(f: u32) -> usize { let c = st().clip; if c.is_none() { set_error(1168); } c.unwrap_or(0) }
-    EmptyClipboard() -> i32 { st().clip = None; 1 }
 }
 extern "win64" fn yes() -> usize { 1 }
 extern "win64" fn no() -> usize { 0 }
 fn more() -> Vec<(&'static str, usize)> {
     let mut v = Vec::new();
     let own = res::table();
-    for n in ["OpenClipboard", "CloseClipboard", "LoadCursorA", "LoadCursorW", "LoadIconA", "LoadIconW", "LoadImageA", "LoadImageW", "SetCursor", "ShowCursor", "GdiFlush", "SetForegroundWindow", "BringWindowToTop", "UnregisterClassA", "UnregisterClassW", "SetProcessDPIAware", "GetDesktopWindow", "GetSystemMenu", "SetStretchBltMode", "SetMapMode", "SetROP2", "SetProcessDpiAwarenessContext", "SaveDC", "RestoreDC", "TrackMouseEvent", "SetClassLongPtrA", "SetClassLongPtrW", "SetMenu", "CreateMenu", "CreatePopupMenu", "AppendMenuA", "AppendMenuW", "DrawMenuBar", "DestroyIcon", "DestroyMenu", "ClipCursor", "SetCursorPos", "InitCommonControlsEx"] { v.push((n, yes as *const () as usize)); }
-    for n in ["GetForegroundWindow", "GetActiveWindow", "SetActiveWindow", "TranslateAcceleratorA", "TranslateAcceleratorW", "IsDialogMessageA", "IsDialogMessageW", "LoadStringA", "LoadStringW", "LoadAcceleratorsA", "LoadAcceleratorsW", "LoadMenuA", "LoadMenuW", "IsClipboardFormatAvailable", "FindWindowA", "FindWindowW", "IsIconic", "IsZoomed", "GetMenu", "SystemParametersInfoA", "SystemParametersInfoW"] { v.push((n, no as *const () as usize)); }
+    for n in ["LoadCursorA", "LoadCursorW", "LoadIconA", "LoadIconW", "LoadImageA", "LoadImageW", "SetCursor", "ShowCursor", "GdiFlush", "SetForegroundWindow", "BringWindowToTop", "UnregisterClassA", "UnregisterClassW", "SetProcessDPIAware", "GetDesktopWindow", "GetSystemMenu", "SetStretchBltMode", "SetMapMode", "SetROP2", "SetProcessDpiAwarenessContext", "SaveDC", "RestoreDC", "TrackMouseEvent", "SetClassLongPtrA", "SetClassLongPtrW", "SetMenu", "CreateMenu", "CreatePopupMenu", "AppendMenuA", "AppendMenuW", "DrawMenuBar", "DestroyIcon", "DestroyMenu", "ClipCursor", "SetCursorPos", "InitCommonControlsEx"] { v.push((n, yes as *const () as usize)); }
+    for n in ["GetForegroundWindow", "GetActiveWindow", "SetActiveWindow", "TranslateAcceleratorA", "TranslateAcceleratorW", "IsDialogMessageA", "IsDialogMessageW", "LoadStringA", "LoadStringW", "LoadAcceleratorsA", "LoadAcceleratorsW", "LoadMenuA", "LoadMenuW", "FindWindowA", "FindWindowW", "IsIconic", "IsZoomed", "GetMenu", "SystemParametersInfoA", "SystemParametersInfoW"] { v.push((n, no as *const () as usize)); }
     v.extend(own);
+    v.extend(clip::table());
     v
 }

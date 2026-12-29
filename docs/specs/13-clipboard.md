@@ -73,7 +73,8 @@ joins files, and `copy a b` is how people from DOS copy a file.
 | `system/userland/src/lib.rs` | The three constants, and `clip_set(&str) -> io::Result<u64>`, `clip_get() -> io::Result<(String, u64)>`, `pick_file(..) -> io::Result<Option<PathBuf>>` |
 | `system/userland/src/bin/clip.rs` | **new**: the command `clip`, at `/axiom/clip` with a link in `/bin`, as `beep` has |
 | `system/userland/src/bin/shell.rs` | Two lines in `HELP`; what `copy` says; pasting while a line is typed |
-| `system/userland/src/bin/winrun/gui.rs` | Clipboard functions call the kernel; text-box selection. `OpenClipboard`, `CloseClipboard` and `IsClipboardFormatAvailable` leave the two lists of names there |
+| `system/userland/src/bin/winrun/clip.rs` | **new**: the clipboard functions, which call the kernel |
+| `system/userland/src/bin/winrun/gui.rs` | Text-box selection. `OpenClipboard`, `CloseClipboard` and `IsClipboardFormatAvailable` leave the two lists of names there |
 | `system/userland/src/bin/winrun/res.rs` | `GetOpenFileNameW` and `GetSaveFileNameW` leave the list `more()`, or the list hides the new functions; both, their `A` forms and `CommDlgExtendedError` are new |
 | `build.rs` | Puts `clip` on the disk |
 | `tests/notes.rs`, `tests/font.rs` | The selection in both, without QEMU |
@@ -173,10 +174,11 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
   setting any of them converts to UTF-8 and calls `CLIP_SET`. Getting any of them calls
   `CLIP_GET`, converts, and returns a movable memory handle the program must not free, as
   Windows documents; the same one until the count changes. On the way in to a Windows program `\r\n` and lone `\n` both become `\r\n`; on the way out `\r\n` becomes `\n`.
-  A text ends at its zero or at the end of its memory (`GlobalSize`). Half letters become U+FFFD.
+  A text ends at its zero or at the end of its memory (`GlobalSize`). Half letters become U+FFFD. When a program gives several of them, 13 counts, or else the first.
 - `SetClipboardData(format, 0)` promises text for later: `winrun` sends `WM_RENDERFORMAT` (0x305) at `CloseClipboard` and takes it then.
 - `EmptyClipboard` empties the system's clipboard only when `CloseClipboard` comes without new text and no `SetClipboardData` was refused since. A refused one answers 0.
 - Other formats stay in the program's own state, and are forgotten when the count isn't the one that the program's own last `CLIP_SET` answered.
+- Whether Shift or Control is down is what it was when the message was made (`GetKeyState`), not what it is now: a program that is slow would miss a quick Control+V.
 - Text boxes (the `Edit` class in `gui.rs`): a selection as two positions; Shift+arrows,
   Shift+Home/End, drag, double-click for a word; Control+C/X/V/A; the messages
   `EM_GETSEL` `0xB0`, `EM_SETSEL` `0xB1`, `EM_REPLACESEL` `0xC2` (an `A` and a `W` form), `WM_CUT` `0x300`,

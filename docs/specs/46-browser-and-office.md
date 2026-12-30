@@ -27,7 +27,7 @@ Then the programs were run on Linux with the calls AXIOM lacks made to answer er
 - **Firefox's and the ArtCraft launcher's windows opened with all of them refused.**
 - Display extensions were switched off one at a time. Brave and Firefox each opened without
   `RENDER`, `RANDR`, `MIT-SHM` or `GLX`, Firefox also without `Composite`, the launcher without
-  `GLX`. **Not known:** `SHAPE`, because the test server left it on although told not to, and
+  `GLX`. **Not known then:** `SHAPE`, because the test server left it on although told not to, and
   `XFIXES`, because the server crashed without it. Never tried: all of them off at once.
 - **Brave with its sandbox on was never followed to the end:** it stopped under the tracing
   program. What the sandbox needs is read from the first calls of that run, from Firefox, and from
@@ -95,6 +95,7 @@ with a warning. That is used while building the first stages and never in a buil
 | `apps/brave/recipe.toml`, `apps/artcraft-launcher/recipe.toml`, `apps/libreoffice/recipe.toml` | **new**. Version, addresses, sums, licence, files, needs |
 | `apps/brave/build.sh` | **new**. Builds in a container on a host; prints the sums |
 | `src/apps.rs` | **new**. `cargo run -- --apps`: fetches or finds what the recipes name, checks it, puts it on the disk |
+| `system/userland/src/bin/xserver/{tree,xi,main}.rs` | Stage 3: a program of several processes, XInput 2.2, the first list of devices |
 | `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
 | `src/image.rs` | `add_libraries`: what programs made with winit load by name |
 | `system/kernel/src/filter.rs` | **new**. Runs a program's filter over its calls |
@@ -200,6 +201,59 @@ larger, most of it LLVM, and only when such a program is on it.
 
 **Done when** the window shows its list of apps as on Linux, a click and a word typed into its search box do what they do there, also on a German keyboard, and closing it ends it with 0.
 
+### Brave's window (stage 3)
+
+Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds; a click and
+a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
+
+**Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22. The name is
+read (14; 22 when longer than 249 bytes) and kept nowhere. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else.
+
+| Seal | From then on, error 1 for |
+|---|---|
+| 1 | any new seal. There from the start unless 2 or 8 was asked for |
+| 2, 4 | making it shorter; making it longer, also by writing behind its end |
+| 8 | writing, clearing, and a shared place in memory that can be written. 16 (busy) while any program has such a place, also one that it only reads now but opened for writing |
+| 16 | the same, but the places that are there go on |
+| 32 | changing whether it is a program (`fchmod`). There from the start with 8. Added to memory that is one, it brings 2, 4, 8 and 16 along |
+
+Adding needs a number that can be written (1), and other bits are 22. A sealed file's shared place can't be made writable later (`mprotect`: 13). A seal is never taken away. Between programs that share memory this is a promise:
+whoever checks it and then reads twice relies on it. So every way to a file's bytes goes past the seals: `write_at`, `truncate`, `zero` and `replace` in `fs.rs`, and the pages.
+
+**A number opened again.** Opening `/proc/self/fd/N`, `/dev/fd/N` or `/dev/stdin` gives a file or a folder a new opening, with the rights asked for, at its beginning, as Linux does. Until now it was the same opening, with the old
+rights: Brave asks this way for one that can only read, looks, and stops. What isn't a file (a pipe, a terminal, a socket) stays the same opening as before. The flags count as in any `open`: a file isn't a folder (20), a folder isn't written (21),
+no link followed (40), emptied when asked.
+
+**A program's threads.** `/proc/N/task/M` with `comm`, `stat` and `status` (with `Tgid` and `NSpid`), for each thread M that hasn't ended. The folder `task` counts as many names as threads and two more, by which programs find out whether they have only one. It is filled only when
+a path goes into it, and only that program's: otherwise each look at `/proc` would cost all threads there are. Error 12 when there isn't memory for the list.
+
+**The window server.**
+
+- XInput says 2.2 to whoever asks for that or more. What is new there is touch screens and turning wheels smoothly, and no device here has either, which its lists say. Brave takes no mouse events at all below 2.2.
+- The first version's list of devices names the two that the second one's has, without saying what they can do. Brave ends when it is empty.
+- **A program can be several processes,** and a browser draws from one of its own. So 07's rule, that programs can't reach each other, gets one exception: a connection may *look at the size of* and *draw in* a window of its own process or of one that started it, directly or through up to 15 others.
+  That is `GetGeometry`, `GetWindowAttributes`, `QueryTree` (without what lies in it), `CreateGC`, and as the place drawn on `CopyArea`, `CopyPlane`, `PutImage` and the others from 64 to 77. `ChangeWindowAttributes` is taken when it only asks to hear of the window's size, and nothing is told.
+  Everything else stays refused as if the window weren't there: what is in it, its keys, its properties, other windows made in it, changing or closing it. The other way round nothing is allowed: a browser can't draw in what it started, nor two programs that one shell started in each other.
+  So a program that a browser starts can draw over the browser's window, as it could end it. It can't read it.
+- Which process a connection is comes from the kernel (`SO_PEERCRED`), and who started it from `/proc`, asked for once for a connection, when it first names a window that isn't its own. The core asks `Desktop` for it.
+
+**The libraries.** Whatever has `libnss3.so` in its list gets `libsoftokn3.so`, `libfreebl3.so`, `libfreeblpriv3.so` and `libnssckbi.so` beside it: it loads them by name, and without them no secure connection comes about.
+
+**Asked for, missing, and not needed for this** (so later stages and other specs know):
+
+| Missing | What Brave does then |
+|---|---|
+| A shared place in memory for writing, of a file that is kept (error 19) | Has no store on the disk for what it fetched: everything is fetched again |
+| `inotify` (253), `mincore` (27), `clone3` (435), `rseq` (334), `pkey_alloc` (330), `landlock` (444), `recvmmsg` (299), `name_to_handle_at` (303), `sched_*` (143, 145), `readahead`-like calls | Goes another way. `mincore` is asked for hundreds of times, each a line in the kernel's log |
+| `ptrace` (101) | Can't report its own crashes |
+| `/proc/N/oom_score_adj`, `/sys`, netlink sockets, D-Bus, `udev` | Says so in its messages |
+| The extensions `GLX`, `DRI3`, `RENDER`, `MIT-SHM`, `SYNC`, `SHAPE`, `XTEST`, `MIT-SCREEN-SAVER`, all at once | Draws by the processor, with `PutImage` |
+| Letters beyond DejaVu's | Chinese and the like are boxes |
+
+Its sandbox is off in all of this, so **this isn't a browser for anybody yet**, and it says so itself under its address line. Nothing in AXIOM offers it.
+
+**Done when** Brave shows a page from the disk whose script runs, does what the page says at a click and at a typed word, follows a link to a page from a server, and ends with 0 when its window is closed; and, by hand, a page from a real secure website.
+
 ### The filter (`seccomp`, 317 and `prctl` 22)
 
 - The program gives a list of "classic BPF" instructions; the kernel checks it once (at most 4096,
@@ -297,11 +351,14 @@ When AXIOM is only being tried, they run from the image.
 - `far_ahead_is_not_over`: waiting until a time that is centuries ahead.
 - `what_a_program_loads_by_name_comes_along`: the libraries and the two files beside them.
 - `the_launcher_opens`: as under "Done when" of stage 2. Skipped where `/usr/bin/artcraft-launcher` is missing.
+- `brave_shows_a_page`: as under "Done when" of stage 3, the server being one inside AXIOM. Skipped where `/opt/brave.com/brave` is missing.
+- `seals_hold`: every seal, alone and together, against everything it forbids, compared with this computer's Linux through a small program; also with a second program that has the memory.
+- `tests/xserver.rs`: a process, one it started and one it didn't, each with every request there is on the first one's window.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
   and from a second thread; compared with Linux.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.
-- `attack`: filters with jumps outside, loads outside, 4097 instructions, a list that changes
+- `attack`: seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list that changes
   while it is read (41); rooms made 10,000 deep; `uid_map` written twice.
 
 ## Open questions

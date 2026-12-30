@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. The rest is not built. Stage 2 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. The rest is not built. Stage 3 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -95,6 +95,8 @@ with a warning. That is used while building the first stages and never in a buil
 | `apps/brave/recipe.toml`, `apps/artcraft-launcher/recipe.toml`, `apps/libreoffice/recipe.toml` | **new**. Version, addresses, sums, licence, files, needs |
 | `apps/brave/build.sh` | **new**. Builds in a container on a host; prints the sums |
 | `src/apps.rs` | **new**. `cargo run -- --apps`: fetches or finds what the recipes name, checks it, puts it on the disk |
+| `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
+| `src/image.rs` | `add_libraries`: what programs made with winit load by name |
 | `system/kernel/src/filter.rs` | **new**. Runs a program's filter over its calls |
 | `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `clone3`, `sendmmsg`, `recvmmsg`, `mincore`, `inotify`, `chroot` |
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
@@ -140,6 +142,63 @@ AXIOM's own words. It is the main thread's, also after that thread or the progra
 
 **4 with 0** promises that nobody attaches to the program and that its memory isn't written to a file when it breaks. AXIOM does neither for anybody. Linux also hides `maps`, `fd`, `exe`
 and `cwd` in `/proc` from other people's programs, but not from user 0, and that is everybody here until 50.
+
+### The launcher's window (stage 2)
+
+Version 0.21.3 was started in AXIOM on 2026-12-30, with its libraries put there by hand: it ran until it asked for `RANDR`, and ended. What it asks
+of an X server was recorded on Linux then, and also what `kcalc`, `kdialog`, `zenity` and `yad` ask when a server has more than AXIOM's: `XKEYBOARD`, `RANDR` and `Present`
+are what is missing. `Present` nobody looks for first: Mesa's Vulkan asks it for every window, and libxcb ends the connection of whoever asks for an extension that isn't there. It draws with Vulkan, by the processor (Mesa's `lvp`), and shows its pictures with `PutImage` when there is no `MIT-SHM`. Without D-Bus it goes on.
+
+**Once there is `XKEYBOARD`, every program uses it,** also those that work today. Its signs come from `keys::sign`, as the core's do, and what Caps Lock does comes from
+`keys::gives`. The core's own rule for Caps Lock can't say that: by it, `é` on a French keyboard became `É`, so programs come closer to the rest of AXIOM with the extension.
+
+Numbers, which 84 continues: requests `RANDR` 131, `XKEYBOARD` 132, `Present` 133; events from 85 (`XKEYBOARD`) and 89 (`RANDR`, never sent); errors 137 (no such keyboard) and 140 to 143 (`RANDR`). Unused fields hold rubbish and aren't checked.
+
+`XKEYBOARD` 1.0 (`xkb.rs`), for the one keyboard. 3 and 0x100 ("the keyboard, whichever it is", which most programs send) both mean it; answers and events say 3, and any other number is its
+error (`Keyboard`). Requests:
+
+| Request | Answer |
+|---|---|
+| 0 `UseExtension` | Yes for version 1, whatever comes behind it |
+| 1 `SelectEvents` | Kept: new keyboard, map and state, each with its details. The other kinds are read past, for they never happen |
+| 3 `Bell` | Nothing sounds, as with the core one |
+| 4 `GetState` | Shift keys and Caps Lock as this program was last told, buttons as `QueryPointer` tells them; group 1 always |
+| 5, 7 (pressing shift keys, how keys repeat) | Taken, logged once, and nothing done, as with the core's: most programs end at any error |
+| 9, 11, 14, 16, 18, 20 (another keyboard map) | `Access`: it would change the keyboard for all |
+| 23 `GetKbdByName` | Nothing found and nothing loaded, without an error: its answer has room for that |
+| 6 `GetControls` | One group; repeating on, after 500 ms, every 33 ms |
+| 8 `GetMap` | Kinds of key, signs, shift keys and the names behind them (`Alt` is Mod1, `LevelThree` is Mod5), only the parts and keys asked for. No actions, no behaviours. A part that was asked for is marked as there, also when it is empty: libraries give up otherwise |
+| 10 `GetCompatMap` | One rule, for Caps Lock, that does nothing: libX11 fails at none |
+| 12, 13, 15 (lamps) | One lamp, `Caps Lock` |
+| 17 `GetNames` | `evdev`'s names of keys, which toolkits know, and the layout's as the group's |
+| 19 `GetGeometry` | There is none |
+| 21 `PerClientFlags` | A key that is held comes as presses only (1), which is so already and can't be turned off |
+| 24 `GetDeviceInfo` | Its number, 3, and its name |
+| Any other | `Request` |
+
+- A key has one, two or four signs. Right Alt is `ISO_Level3_Shift` on Mod5 where the layout has a third level. Core requests go on saying `Mode_switch` to all, and XInput's group is 0 for programs that asked for the extension.
+- **Kinds of key:** `ONE_LEVEL`, `TWO_LEVEL`, `ALPHABETIC` and `KEYPAD` first, because libraries know these by their place, then AXIOM's own for four signs. Caps Lock works on the keys on which it does in `keys::gives`. Where it doesn't, and a sign has any capital
+  (`é`, `ù`, also `µ`), the kind names Lock and leads nowhere with it: libraries make the capital themselves otherwise.
+- **Names** in an answer are the server's own from then on, also when a program made them first. Otherwise they would go with that program, and their numbers to somebody else's.
+- Events: number 85, the kind in the second byte. State goes to a program only while it has the keyboard, and when it gets it: after a shift key's own event, before any other key's, and only when it is something new.
+  With another layout: a new keyboard and a new map to those that chose them; the core's event to all.
+
+`RANDR` 1.5 (`randr.rs`): one screen, one output called `AXIOM`, one mode of the desktop's size at 60 pictures a second. Requests 0, 4 to 6, 8 to 11, 15, 20, 22, 23, 25, 27, 28, 31, 32 and 42 answer. What would change the
+screen is "failed" where the answer has room for that (2, 21, 29), taken without doing it for brightness and the first screen (24, 30), and else `Access` (7, 12 to 14, 16 to 19, 26, 43, 44). Any other number is `Request`. Millimetres are those of 96 dots an inch. Nothing ever changes, so no events. The screen's size stays the one it started with.
+
+`Present` 1.0 (`present.rs`): its version (0), what it can do for a window (4: nothing special), and news of a window's size (3), for at most 64 windows of a program, only its own. Pictures come with `PutImage`; showing one through `Present` (1) and waiting for a moment (2) are `Request`
+until 84 adds them.
+
+**The libraries.** A program that carries the name `libxkbcommon-x11.so.0` in it, but in no list, opens its windows as this one does: winit, which most window programs written in Rust use. `add_libraries` then puts beside it
+`libX11.so.6`, `libX11-xcb.so.1`, `libXcursor.so.1`, `libXi.so.6`, `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, and, where it also has `vkGetInstanceProcAddr` in it, `libvulkan.so.1`, `libvulkan_lvp.so` and its file in `/usr/share/vulkan/icd.d`
+(the library's own name isn't in the launcher in one piece). Wherever `libxkbcommon.so.0` goes, the folder `/usr/share/X11/xkb` goes too, with one small file: the library doesn't start without it and reads nothing there. That makes the start-up disk about 200 MB
+larger, most of it LLVM, and only when such a program is on it.
+
+**Waiting for a time far ahead.** Mesa waits for the next picture until a time that is nearly 300 years ahead. A time that a program gives is never allowed to run over in the kernel, or it is over at once.
+
+**Known and left:** the launcher brings its own title bar and gets AXIOM's too; a window higher than what is free ends behind the taskbar; a click carries no shift keys, so the program that gets the keyboard by one hears first of those at the last key, and of the right ones before the next.
+
+**Done when** the window shows its list of apps as on Linux, a click and a word typed into its search box do what they do there, also on a German keyboard, and closing it ends it with 0.
 
 ### The filter (`seccomp`, 317 and `prctl` 22)
 
@@ -234,6 +293,10 @@ When AXIOM is only being tried, they run from the image.
 - `others_go_on_when_many_end`: how long nobody else has a turn when hundreds of threads or programs end that are taken over and asked for signals.
 - `prctl_tells_the_truth`: names, signals, children and flags compared with this computer's Linux through a small
   program; what is only true here (rights, filters, and each number from 0 to 100) against a list.
+- `tests/xserver.rs`: every key of all ten keyboards with Shift, Caps Lock and the third level, read from the extension's map as libraries do, against `keys::gives`; what `xkbcomp` makes of the server; every answer of the three extensions; names that outlive the program that made them; what is held in another program's window; damaged requests.
+- `far_ahead_is_not_over`: waiting until a time that is centuries ahead.
+- `what_a_program_loads_by_name_comes_along`: the libraries and the two files beside them.
+- `the_launcher_opens`: as under "Done when" of stage 2. Skipped where `/usr/bin/artcraft-launcher` is missing.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
   and from a second thread; compared with Linux.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints

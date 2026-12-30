@@ -260,9 +260,9 @@ Whatever is copied is never written to the server's log. Work for it counts like
    | | | It read four meanings for each key, and there were two | GetKeyboardMapping gives four |
    | | | It puts 10 MB of pictures aside, which filled a small save disk | `XDG_CACHE_HOME` is `/var/tmp/cache`, which isn't kept |
    | GTK 4 | `zenity --entry` | "XInput2 support not found on display" | XInput 2.0: `xi.rs` |
-   | GTK 3 | `yad --entry` | Nothing without XInput. With it and without XKEYBOARD, GTK 3 itself crashes at the first key, on Xvfb too | `GDK_CORE_DEVICE_EVENTS=1` for every program: GTK 3 then keeps to the core events. GTK 4 doesn't know the name |
+   | GTK 3 | `yad --entry` | Nothing without XInput. With it and without XKEYBOARD, GTK 3 itself crashes at the first key, on Xvfb too | `GDK_CORE_DEVICE_EVENTS=1` for every program: GTK 3 then keeps to the core events. GTK 4 doesn't know the name. XKEYBOARD is there since stage 2 of 46, and `yad` types without the variable too; it stays until more GTK 3 programs were tried |
 
-   None of them needed OpenGL, RENDER, RANDR, MIT-SHM, XKEYBOARD, XFIXES or SYNC. They ask, and go on without. `ffplay` needs a library from a folder of
+   None of them needed OpenGL, RENDER, RANDR (there since 46), MIT-SHM, XKEYBOARD, XFIXES or SYNC. They ask, and go on without. `ffplay` needs a library from a folder of
    its own (`pulseaudio/libpulsecommon-16.1.so`). Until spec 11 is built, a test has to put it where the others are.
 
 ### XInput 2, as it is built

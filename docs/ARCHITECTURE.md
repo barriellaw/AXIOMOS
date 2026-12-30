@@ -410,7 +410,7 @@ gives every program `DISPLAY=:0`.
 
 - `main.rs` is the only file that makes system calls: the socket, the programs' connections, and AXIOM's windows. It waits for all of them with
   epoll and `WIN_WAIT`.
-- The other six know nothing of AXIOM. `tests/xserver.rs` compiles them on this computer, compares the drawing with Xvfb, and lets this computer's
+- The others know nothing of AXIOM. `tests/xserver.rs` compiles them on this computer, compares the drawing with Xvfb, and lets this computer's
   own programs talk to them. `Desktop` in `tree.rs` is all they need from outside.
 - `proto.rs` reads requests and writes answers. Every read is checked and may fail; nothing takes a number from a program for granted.
 - `tree.rs` has the programs, what each of them owns, windows inside windows, properties, and `run`, where every request is carried out.
@@ -420,6 +420,8 @@ gives every program `DISPLAY=:0`.
 - `clip.rs` joins what X11 programs copy to AXIOM's clipboard. X11 only knows who *has* something. So the server asks whoever copies, at once, and puts the text on AXIOM's clipboard; when somebody else
   copies, it takes the selection away from the X11 program and answers in its place, through a window of its own (`COPIER`). It looks at the clipboard's count each time it wakes, before anything else.
   It also has XFIXES, which tells programs that something was copied.
+- `xkb.rs` tells newer programs about the keyboard (XKEYBOARD): the same signs, and besides them what Caps Lock does with each key, which the core's requests can't say. Shift keys are told as events, only to the program with the keyboard. `randr.rs` has the one
+  screen (RANDR). `present.rs` has the beginning of Present: Vulkan's library asks for it before it draws, and libxcb ends the connection of whoever asks for an extension that isn't there. Nothing can be changed through any of them.
 - All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.
 
 ## Pictures

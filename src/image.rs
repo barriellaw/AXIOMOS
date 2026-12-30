@@ -177,6 +177,8 @@ pub fn add_folder(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
     walk(files, &dir.canonicalize()?, dir, at)
 }
 
+/// What names the driver that lets the processor draw for Vulkan. Mesa calls it the one or the other, also within one Ubuntu.
+const DRIVER: [&str; 2] = ["/usr/share/vulkan/icd.d/lvp_icd.json", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"];
 /// The shared libraries a Linux program asks for, found the way Linux finds them.
 fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
     let u = |o: usize, n: usize| b.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
@@ -238,7 +240,20 @@ pub fn add_libraries(files: &mut Files) {
     let library = |p: &Path| p.canonicalize().is_ok_and(|p| p.is_file() && allowed.iter().any(|a| p.starts_with(a)));
     let mut todo: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     while let Some((at, data)) = todo.pop() {
-        let Some((interp, names, paths)) = needed(&data) else { continue };
+        let Some((interp, mut names, paths)) = needed(&data) else { continue };
+        // Programs made with winit, as most in Rust with a window are, load what they need for it by name, and have it in no list.
+        let says = |n: &str| data.windows(n.len()).any(|w| w == n.as_bytes());
+        if !at.rsplit('/').next().unwrap().contains(".so") && !names.iter().any(|n| n.starts_with("libxkbcommon")) && says("libxkbcommon-x11.so.0") {
+            names.extend(["libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6", "libxkbcommon.so.0", "libxkbcommon-x11.so.0"].map(String::from));
+            // The name of Vulkan's library isn't there in one piece, but this one is. It draws through drivers, which files in a folder name.
+            // This one lets the processor draw: there is no graphics card here. It is large, so whoever only has the library in its list, as GTK 4, does without.
+            if says("vkGetInstanceProcAddr") {
+                names.push("libvulkan.so.1".into());
+                for at in DRIVER.into_iter().chain(["/lib/x86_64-linux-gnu/libvulkan_lvp.so"]) {
+                    if !files.contains_key(at) && (at.ends_with("json") || library(Path::new(at))) && let Ok(b) = fs::read(at) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
+                }
+            }
+        }
         let dir = at.rsplit_once('/').map_or("", |d| d.0);
         for name in interp.into_iter().chain(names.into_iter().filter(|n| !n.contains('/'))) {
             let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
@@ -274,6 +289,8 @@ pub fn add_libraries(files: &mut Files) {
             if !files.contains_key(&at) && let Ok(b) = fs::read(&at) { files.insert(at, b); }
         }
     }
+    // This one starts only where its folder is, although an X server tells it all about the keyboard.
+    if files.keys().any(|k| k.contains("/libxkbcommon.so")) { files.entry("/usr/share/X11/xkb/README".into()).or_insert_with(|| b"AXIOM's keyboards are in its X server.\n".to_vec()); }
     // The library that finds letters needs to know where, and something to find. One kind of them: every file on the disk takes memory.
     if files.keys().any(|k| k.contains("/libfontconfig.so")) {
         files.entry("/etc/fonts/fonts.conf".into()).or_insert_with(|| FONTS.into());
@@ -351,6 +368,41 @@ mod tests {
         }
         // It needs a library that lies in a folder of PulseAudio's.
         if let Some(f) = with("/usr/bin/ffplay") { assert!(f.keys().any(|k| k.contains("/pulseaudio/libpulsecommon-")), "{:?}", f.keys()); }
+    }
+    /// A program that loads what it needs for a window by name has it in no list. Its own words say so.
+    #[test]
+    fn what_a_program_loads_by_name_comes_along() {
+        let Ok(plain) = fs::read("/bin/bash") else { println!("SKIPPED: /bin/bash is missing"); return };
+        let with = |at: &str, more: &str| { let mut b = plain.clone(); b.extend(more.as_bytes()); let mut f = Files::from([(at.to_string(), b)]); add_libraries(&mut f); f };
+        let has = |f: &Files, n: &str| f.contains_key(&format!("/lib/x86_64-linux-gnu/{n}"));
+        let here = |n: &str| Path::new("/usr/lib/x86_64-linux-gnu").join(n).exists();
+        let all = ["libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6", "libxkbcommon.so.0", "libxkbcommon-x11.so.0"];
+        let f = with("/programs/p", "libxkbcommon-x11.so.0");
+        for n in all { assert_eq!(has(&f, n), here(n), "{n}"); }
+        // What those need themselves, and the folder without which one of them doesn't start.
+        if here(all[5]) { assert!(has(&f, "libxcb-xkb.so.1") && f.contains_key("/usr/share/X11/xkb/README")); }
+        assert!(!has(&f, "libvulkan.so.1") && !f.keys().any(|k| k.contains("vulkan")));
+        let f = with("/programs/p", "libxkbcommon-x11.so.0 vkGetInstanceProcAddr");
+        assert_eq!(has(&f, "libvulkan.so.1"), here("libvulkan.so.1"));
+        // It draws through a driver that a file names. Without that, the program would find nothing to draw with.
+        if here("libvulkan.so.1") && here("libvulkan_lvp.so") {
+            assert!(has(&f, "libvulkan_lvp.so") && f.keys().any(|k| k.contains("libLLVM")));
+            let says: Vec<_> = f.iter().filter(|(k, _)| k.contains("/icd.d/")).collect();
+            assert!(!says.is_empty() && says.iter().all(|(k, b)| DRIVER.contains(&k.as_str()) && b.windows(16).any(|w| w == b"libvulkan_lvp.so")), "{:?}", f.keys());
+        }
+        // Also when another program brought the library itself along before.
+        if here("libvulkan.so.1") && here("libvulkan_lvp.so") {
+            let mut f = with("/programs/p", "libxkbcommon-x11.so.0 vkGetInstanceProcAddr");
+            f.retain(|k, _| !k.contains("lvp"));
+            add_libraries(&mut f);
+            assert!(has(&f, "libvulkan_lvp.so"));
+        }
+        // GTK 4 has the library in its list and draws without it. The driver would only take 140 MB.
+        if let Ok(b) = fs::read("/usr/bin/zenity") { let mut f = Files::from([("/programs/p".into(), b)]); add_libraries(&mut f); assert!(!f.keys().any(|k| k.contains("lvp") || k.contains("libLLVM"))); }
+        // Others, and libraries that carry the name, bring nothing.
+        // Its own name counts, not that of a folder.
+        if here(all[5]) { assert!(has(&with("/programs/my.software/p", "libxkbcommon-x11.so.0"), all[5])); }
+        for (at, more) in [("/programs/p", "vkGetInstanceProcAddr"), ("/lib/libp.so.1", "libxkbcommon-x11.so.0")] { let f = with(at, more); assert!(!has(&f, all[5]) && !f.keys().any(|k| k.contains("xkb") || k.contains("vulkan")), "{at}"); }
     }
     #[test]
     fn only_what_was_offered_goes_on_the_disk() {

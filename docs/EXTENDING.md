@@ -86,7 +86,7 @@ different behaviour would collide; none do so far.
 1. `system/userland/src/bin/xserver/tree.rs`, `run`: an arm with the request's number. Keyboard, mouse and selections are in `input.rs`, the clipboard in `clip.rs`, shapes in
    `draw.rs`. Read numbers with `R`, which fails instead of reading too far. Check whose a thing is with `mine`, `drawable` or `gc`.
 2. Memory a program can ask for goes through a `Meter`, and work that grows with its numbers through `costs`.
-3. An extension also needs its name and first number in requests 98 and 99. `xi.rs` shows one with events of its own. Before you announce one, run the
+3. An extension also needs its name and first number in requests 98 and 99. `xi.rs` and `xkb.rs` show some with events of their own. A name in an answer comes from `atom`, or it goes with the program that made it. Before you announce one, run the
    programs that already work: they may use it too, or, as GTK 3 with XInput, fail where a second one is missing.
 4. `tests/xserver.rs`: what it answers, what it refuses, and `a_hostile_program_does_no_harm`, which must send it too. Write from the protocol's
    documents, never from another server's code.

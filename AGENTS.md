@@ -41,7 +41,7 @@ Deeper reference, read when the task needs it:
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
-| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
+| `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, headers, the record) and `squash` (the file system in an AppImage) |
 | `system/userland/src/squeeze.rs` | Decompressors for `unpack` and for PNG: gzip, zlib, xz, zstd. No system calls |
@@ -158,6 +158,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
   What one program is asked to do in another's window, or in the server's `COPIER`, is never an error for it, however late: most programs end at any error. AXIOM's clipboard is changed only through `share`
   in `clip.rs`, which first looks whether somebody else has copied. What has to happen at some time without an event belongs into `next`, or it never does.
+  A name in an answer comes from `atom`, which makes it the server's own: another program could free its number and give it to another name. What is held is told as `held_by` or the last event said, never from `input` directly. What a request would change for all is
+  taken without doing it, or answered with a no where the answer has room: an error ends most programs.
   A question that one program has put to another (`Lent`) isn't dropped before it is answered while the asking window is there. Some are never answered: no limit may count those for ever against others who ask.
 - Graphics cards follow decision 15 in `docs/ROADMAP.md` instead of the next rule. No other device does.
 - A device gets only pages the driver owns, never a program's memory, and those pages are never
@@ -370,7 +372,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-30
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher's window), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

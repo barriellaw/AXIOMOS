@@ -292,7 +292,7 @@ events without ever two copies of one service. What `services add` writes for 20
 Compiles the X11 server's core directly, without QEMU. Every kind of request, what is refused, limits on memory and work, and 150 programs that send
 nonsense. `core_drawing_agrees_with_xvfb` draws the same on Xvfb: pictures, rectangles and copies must be equal, and lines, shapes and arcs may
 differ along their edges. `real_programs_draw_their_windows` serves this computer's own programs. Both use a display number that is free, never
-the one in use here. `AXIOM_PICTURES=FOLDER` keeps the pictures. For the clipboard `Desk` plays AXIOM's, and `Copies` a program that copies, answers late, wrongly or not at all.
+the one in use here. `both_ways_say_the_same_of_every_key` reads the keyboard's map as a library does and types every key of every layout with Shift, Caps Lock and the third level; `real_programs_read_the_keyboard` has `xkbcomp`, `setxkbmap` and `xrandr` ask. `AXIOM_PICTURES=FOLDER` keeps the pictures. For the clipboard `Desk` plays AXIOM's, and `Copies` a program that copies, answers late, wrongly or not at all.
 
 ### `tests/processor.rs`
 
@@ -446,6 +446,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_use_font_files`, `a_font_added_again_and_again_takes_little_memory`, `a_windows_program_asks_for_a_font_from_a_file` | The same with files made by `tests/common/made_font.rs`, in which 1,000 units are 100 dots: every number is worked out by hand. Also things that aren't fonts |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
+| `the_launcher_opens` | The ArtCraft launcher (egui, winit, Vulkan drawn by the processor): its list, a search typed on a German keyboard, closing. Skipped without `/usr/bin/artcraft-launcher`, also with `AXIOM_NO_SKIP=1` |
+| `far_ahead_is_not_over` | Waiting until a time centuries ahead, in five ways, isn't over at once |
 | `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |
 | `a_program_asks_for_a_file`, `a_box_for_a_file_means_what_it_shows`, `a_box_for_a_file_takes_nothing_by_surprise`, `a_service_asks_nobody_for_a_file` | `waits pick` asks. What is typed there, the question before a file is replaced, and everything that can end the wait |
 | `a_windows_program_opens_and_saves` | The two Windows functions in both kinds of text, a buffer that is too small, a name that isn't text |

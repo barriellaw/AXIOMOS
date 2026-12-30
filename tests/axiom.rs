@@ -148,6 +148,9 @@ fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "num
 /// Timers that send a signal, and what a program is told of who sent one.
 #[test]
 fn timers_ring_as_they_do_on_linux() { agrees("rings", axiom_host::RINGS, "making setting ringing", "somebody, then the timer: [0, -2]\nthe timer, then somebody: [-2]\n"); }
+/// Vulkan's library waits like this for a picture. Told that the time was over, it showed one that nobody had drawn, again and again.
+#[test]
+fn far_ahead_is_not_over() { agrees("rings-far", axiom_host::RINGS, "far", "a number, until: far [(-4, 1), (-4, 1), (-4, 1)], no time [(-22, 0), (-22, 0)]\n"); }
 /// Where AXIOM's timers say no and Linux doesn't.
 #[test]
 fn some_timers_there_are_not() {
@@ -7231,4 +7234,43 @@ fn linux_programs_play_side_by_side_and_through_sdl() {
     let at = |all: &[[i16; 2]]| all.iter().position(|f| f[0] != 0).unwrap();
     assert!(at(&all).abs_diff(at(&other)) < 24000, "{} and {}\n{t}", at(&all), at(&other));
     });
+}
+/// The launcher's cards that show an app's picture, of the six that fit: what a picture has in it is lighter than anything else there.
+fn cards(d: &mut Desk) -> Vec<usize> {
+    let p = d.r.picture();
+    let light = |x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c > 90);
+    (0..6).filter(|i| (0..76 * 76).filter(|n| light(64 + i % 2 * 610 + n % 76, 214 + i / 2 * 184 + n / 76)).count() > 1500).collect()
+}
+/// A program made with winit and Vulkan, not by this project: its list of apps, a click, a word typed on a German keyboard, and closing it.
+#[test]
+fn the_launcher_opens() {
+    if !ready() { return; }
+    // Few have it, GitHub's computers neither, so this one may be missing even with `AXIOM_NO_SKIP`.
+    let Ok(program) = fs::read("/usr/bin/artcraft-launcher") else { println!("SKIPPED: artcraft-launcher is missing"); return };
+    let data = save_disk("launcher", 4096 * 4);
+    let mut d = desk_with("launcher", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/axiom/launcher", &program), ("/axiom/a", b"/axiom/launcher 2> /home/said\necho gave $? >> /home/said\n")]);
+    // On that keyboard, `/` is Shift and 7.
+    d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a x i o m shift+7 a");
+    let begun = Instant::now();
+    while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
+    println!("its list is there after {:?}", begun.elapsed());
+    keep_picture(&mut d, "launcher-list");
+    // What is found comes below the box to search in, and the first of it has its picture in blue.
+    let found = |d: &mut Desk| { let p = d.r.picture(); (537..569).flat_map(|x| (211..243).map(move |y| (y * 1280 + x) * 3)).filter(|i| p[i + 2] > 200 && p[*i] < 110).count() > 200 };
+    assert!(!found(&mut d));
+    d.r.click(740, 69, 1);
+    // The key that says Z on an American keyboard is a Y here: `any`, as in Craft Anything.
+    d.keys("a n z");
+    let begun = Instant::now();
+    while !found(&mut d) { d.r.wait("the app that was searched for"); }
+    println!("found after {:?}", begun.elapsed());
+    keep_picture(&mut d, "launcher-typed");
+    d.keys("backspace backspace backspace");
+    while found(&mut d) || cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("all apps again"); }
+    d.keys("alt+f4");
+    while !cards(&mut d).is_empty() { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after the launcher");
+    has(&inside_with("launcher2", "cat /home/said\n", &[], Some(&data)), &["gave 0\n"]);
+    let _ = fs::remove_file(data);
 }

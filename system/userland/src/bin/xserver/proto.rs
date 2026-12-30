@@ -12,11 +12,16 @@ pub const COPIER: u32 = 0x14;
 pub const RANGE: u32 = 0x20_0000;
 /// The longest request, in bytes.
 pub const LONGEST: usize = 16 << 20;
-/// The requests of the extensions BIG-REQUESTS, XInputExtension and XFIXES, and the first event of the last.
+/// The requests of the extensions BIG-REQUESTS, XInputExtension, XFIXES, RANDR, XKEYBOARD and Present, and the first events of those that have some.
 pub const BIG: u8 = 128;
 pub const XI: u8 = 129;
 pub const FIXES: u8 = 130;
+pub const RANDR: u8 = 131;
+pub const XKB: u8 = 132;
+pub const PRESENT: u8 = 133;
 pub const FIXED: u8 = 81;
+pub const KEYED: u8 = 85;
+pub const TURNED: u8 = 89;
 
 // Errors, by the protocol's numbers.
 pub const REQUEST: u8 = 1;
@@ -39,6 +44,9 @@ pub const MISSING: u8 = 17;
 pub const DEVICE: u8 = 128;
 /// XFIXES' own: there is no such region. Nothing here says so.
 pub const REGION: u8 = 133;
+/// XKEYBOARD's own: there is no such keyboard. And the first of RANDR's: no such output, then no such thing that shows it, no such size.
+pub const NO_KEYBOARD: u8 = 137;
+pub const NO_SCREEN: u8 = 140;
 
 // Names that have a number in the protocol itself.
 pub const PRIMARY: u32 = 1;
@@ -105,6 +113,9 @@ pub fn error((code, about): No, op: u8, minor: u16) -> [u8; 32] {
     e
 }
 
+/// In millimetres the screen has the size it would have at 96 dots an inch.
+pub fn mm(n: i32) -> i32 { (n * 254 + 480) / 960 }
+
 pub enum Hello { More, No(Vec<u8>), Yes(usize) }
 /// What a program says first. Which name it gives and how it proves it isn't looked at.
 pub fn hello(b: &[u8]) -> Hello {
@@ -124,9 +135,7 @@ pub fn hello(b: &[u8]) -> Hello {
 pub fn welcome(base: u32, (w, h): (u16, u16)) -> Vec<u8> {
     let v = W::default().w(1).w(base).w(RANGE - 1).w(0).h(5).h(65535).b(&[1, 3, 0, 0, 32, 32, 8, 255]).w(0).b(b"AXIOM").pad();
     let v = [(1, 1), (24, 32), (32, 32)].iter().fold(v, |v, (d, b)| v.b(&[*d, *b, 32, 0, 0, 0, 0, 0]));
-    // In millimetres it has the size it would have at 96 dots an inch.
-    let mm = |n: u16| (n as i32 * 254 + 480) / 960;
-    let v = v.w(ROOT).w(COLOURS).w(0xFFFFFF).w(0).w(0).h(w as i32).h(h as i32).h(mm(w)).h(mm(h)).h(1).h(1).w(VISUAL).b(&[0, 0, 24, 3]);
+    let v = v.w(ROOT).w(COLOURS).w(0xFFFFFF).w(0).w(0).h(w as i32).h(h as i32).h(mm(w as i32)).h(mm(h as i32)).h(1).h(1).w(VISUAL).b(&[0, 0, 24, 3]);
     let v = v.b(&[24, 0]).h(1).w(0).w(VISUAL).b(&[4, 8]).h(256).w(0xFF0000).w(0xFF00).w(0xFF).w(0);
     let v = [1, 32].iter().fold(v, |v, d| v.b(&[*d, 0]).h(0).w(0));
     let n = v.0.len() as i32 / 4;

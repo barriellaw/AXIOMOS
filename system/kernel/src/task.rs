@@ -9,10 +9,18 @@ pub type Files = Rc<RefCell<Vec<Option<Fd>>>>;
 #[derive(Clone, Copy, Default)]
 pub struct Action { pub handler: u64, pub flags: u64, pub restorer: u64, pub mask: u64 }
 
+/// Where a thread is and what it leaves out of the rights of new files. All threads of a program have one, and so has whoever is made with `CLONE_FS`.
+pub struct Base { pub cwd: RefCell<String>, pub umask: Cell<u32> }
+impl Base {
+    /// What a copy takes of the kernel's memory.
+    pub fn cost(&self) -> u64 { mem::heap_cost(size_of::<Base>() + 16) + mem::heap_cost(self.cwd.borrow().len()) }
+    pub fn copy(&self) -> Rc<Base> { Rc::new(Base { cwd: self.cwd.clone(), umask: self.umask.clone() }) }
+}
+
 /// What all threads of one program share.
 pub struct Proc {
     pub pid: i32, pub ppid: Cell<i32>, pub pgid: Cell<i32>, pub sid: Cell<i32>,
-    pub cwd: RefCell<String>, pub exe: RefCell<String>, pub cmdline: RefCell<Vec<u8>>, pub umask: Cell<u32>,
+    /** That of its first thread, for `/proc`. */ pub base: RefCell<Rc<Base>>, pub exe: RefCell<String>, pub cmdline: RefCell<Vec<u8>>,
     pub threads: Cell<u32>, pub exited: Cell<Option<i32>>, /** How it ends, once that is said: threads that are on their way out don't change it. */ ends: Cell<Option<i32>>, pub cpu_ns: Cell<u64>,
     pub tty: RefCell<Option<Rc<Tty>>>, pub actions: RefCell<Box<[Action; 65]>>, /** Signals for no thread in particular. */ waits: Waits,
     pub space: RefCell<Option<SpaceRef>>, pub files: RefCell<Option<Files>>, pub parent_waits: Cell<bool>,
@@ -186,7 +194,7 @@ pub struct Task {
     /// The filters over its calls. Its children and new threads get them, and nobody takes them away.
     pub filters: RefCell<Option<Rc<crate::filter::Lists>>>,
     /// The range of a file it waits for.
-    pub wants: RefCell<Option<(NodeRef, Range)>>, space: RefCell<SpaceRef>, files: RefCell<Files>,
+    pub wants: RefCell<Option<(NodeRef, Range)>>, space: RefCell<SpaceRef>, files: RefCell<Files>, base: RefCell<Rc<Base>>,
 }
 static TASKS: Global<Vec<Rc<Task>>> = Global::new(Vec::new());
 static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
@@ -216,6 +224,15 @@ impl Task {
     pub fn bounds(&self) -> (bool, usize) { (self.bound.get(), self.filters.borrow().as_ref().map_or(0, |f| f.count)) }
     pub fn space(&self) -> SpaceRef { self.space.borrow().clone() }
     pub fn files(&self) -> Files { self.files.borrow().clone() }
+    pub fn base(&self) -> Rc<Base> { self.base.borrow().clone() }
+    /// Whether it stands for its program: it is the only thread, or the first. `/proc` shows that one's files and folder.
+    fn alone(&self) -> bool { self.proc.main.get() == self.tid || self.proc.threads.get() == 1 }
+    /// From here on nobody else moves it.
+    pub fn unshare_base(&self) {
+        let b = self.base().copy();
+        if self.alone() { *self.proc.base.borrow_mut() = b.clone(); }
+        *self.base.borrow_mut() = b;
+    }
     pub fn set_space(&self, s: Space) {
         arch::load_cr3(s.cr3);
         self.proc.most.set(self.proc.most());
@@ -223,10 +240,9 @@ impl Task {
         *self.proc.space.borrow_mut() = Some(s.clone());
         *self.space.borrow_mut() = s;
     }
-    /// `alone`: it is the program's only thread, or the first. `/proc` shows that one's files.
-    pub fn unshare_files(&self, alone: bool) {
+    pub fn unshare_files(&self, only: bool) {
         let f = Rc::new(RefCell::new(self.files().borrow().clone()));
-        if alone { *self.proc.files.borrow_mut() = Some(f.clone()); }
+        if only || self.alone() { *self.proc.files.borrow_mut() = Some(f.clone()); }
         *self.files.borrow_mut() = f;
     }
     /// Sends a signal to this thread only.
@@ -333,12 +349,12 @@ pub fn may_add(thread: bool) -> bool {
     there < p.limit(6) || p.limit(6) >= most && there < most + 64 && !thread && (crate::is_watcher(p) || p.first.get() && kids() < 8)
 }
 
-pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
+pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>) -> Rc<Proc> {
     let pid = new_pid();
     let p = Rc::new(Proc {
         pid, ppid: Cell::new(ppid), pgid: Cell::new(from.map_or(pid, |f| f.pgid.get())), sid: Cell::new(from.map_or(pid, |f| f.sid.get())),
-        cwd: RefCell::new(from.map_or("/home".into(), |f| f.cwd.borrow().clone())), exe: RefCell::new(from.map_or(String::new(), |f| f.exe.borrow().clone())),
-        cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
+        base: RefCell::new(base), exe: RefCell::new(from.map_or(String::new(), |f| f.exe.borrow().clone())),
+        cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())),
         threads: Cell::new(0), exited: Cell::new(None), ends: Cell::new(None), bounds: Cell::default(), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), waits: Waits::new(0), timers: RefCell::default(), next: Cell::new((u64::MAX, u64::MAX)),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
@@ -350,7 +366,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
     p
 }
 /// Adds a thread that will start in user mode with the registers in `frame`.
-pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame) -> Rc<Task> {
+pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, base: Rc<Base>, frame: Frame) -> Rc<Task> {
     let mut stack = vec![0u8; STACK].into_boxed_slice();
     let top = (stack.as_mut_ptr() as u64 + STACK as u64) & !15;
     let f = top - size_of::<Frame>() as u64;
@@ -364,7 +380,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), waits: Waits::new(tid), broke: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files), base: RefCell::new(base),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -694,14 +710,14 @@ fn close(sig: i32, what: &str) {
 
 /// Starts a program for the kernel, attached to `tty`. Without one, what it prints goes nowhere.
 pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> Result<Rc<Proc>, String> {
-    let p = new_proc(0, None);
+    let base = Rc::new(Base { cwd: RefCell::new(cwd.into()), umask: Cell::new(0o22) });
+    let p = new_proc(0, None, base.clone());
     let fail = |m: String| { reap(p.pid); Err(m) };
-    *p.cwd.borrow_mut() = cwd.into();
     *p.tty.borrow_mut() = tty.cloned();
     let Some(space) = Space::new() else { return fail("There isn't enough free memory.".into()) };
     let f = tty.map_or_else(crate::fs::open_null, crate::fs::open_tty);
     let files: Files = Rc::new(RefCell::new((0..3).map(|_| Some(Fd { file: f.clone(), cloexec: false })).collect()));
-    let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, Frame::default());
+    let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, base, Frame::default());
     let mut argv = vec![crate::name::raw(path)];
     argv.extend(args.iter().map(|a| crate::name::raw(a)));
     // What programs only put aside to be faster next time isn't kept: there can be more of it than room on the save disk.

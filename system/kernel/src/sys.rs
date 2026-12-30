@@ -290,7 +290,7 @@ fn path(mut a: u64) -> Result<String, i32> {
 pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.is_empty() { return Err(2); }
     if name::folds_long(p) { return Err(36); }
-    if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
+    if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().base().cwd.borrow(), p)); }
     Ok(fs::normalize(&file(dir)?.path, p))
 }
 fn open(path: &str, flags: u32, mode: u32) -> Res {
@@ -303,7 +303,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         Err(2) if flags & 0o100 != 0 => {
             // Creating through a link that leads nowhere creates what it names.
             let at = fs::future(path)?;
-            fs::create(&at, Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().proc.umask.get()))?; fs::resolve(&at, true)?
+            fs::create(&at, Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().base().umask.get()))?; fs::resolve(&at, true)?
         }
         Err(e) => return Err(e),
     };
@@ -345,7 +345,7 @@ fn put_stat(a: u64, m: Meta) -> Res {
 }
 fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
     let p = if p == 0 { String::new() } else { self::path(p)? };
-    if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().proc.cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
+    if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().base().cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
     let p = path_at(dir, &p)?;
     // An open pipe or console seen through its number has no name to look up.
     Ok(match fs::find(&p, flags & 0x100 == 0)? { fs::Found::Open(o) => meta_open(&o), fs::Found::Node(n, _) => meta(&n) })
@@ -770,18 +770,20 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     // Everything is asked before anything is made. What the kernel keeps for a program is its own memory, and when that is gone it stops.
     if !task::may_add(thread) { return Err(11); }
     let mut need = 2 * mem::heap_cost(task::STACK) + 2 * mem::heap_cost(signal::Waits::SIZE);
+    if flags & 0x200 == 0 { need += t.base().cost(); }
     if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
     if mem::tight(need as usize) { return Err(12); }
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
-    let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc)) };
+    let base = if flags & 0x200 != 0 { t.base() } else { t.base().copy() };
+    let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc), base.clone()) };
     let tid = if thread { task::new_pid() } else { proc.pid };
     // An address that isn't the program's is no reason to say no: by now there is a program. There is memory for it: `fork` stops at 24 MB, a page for
     // a program at 16.
     if flags & 0x100000 != 0 { let _ = put(ptid, tid); }
-    let n = task::add(tid, proc.clone(), space, files, nf);
+    let n = task::add(tid, proc.clone(), space, files, base, nf);
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
     n.gs.set(t.gs.get());
     n.mask.set(t.mask.get());
@@ -918,13 +920,13 @@ fn unlink(path: &str, dir: bool) -> Res {
 fn mknod(p: &str, mode: u32) -> Res {
     if fs::resolve(p, false).is_ok() { return Err(17); }
     let kind = match mode & 0o170000 { 0 | 0o100000 => Kind::File(Data::Own(Vec::new())), 0o010000 => Kind::Fifo(Default::default()), 0o140000 => Kind::Sock(alloc::rc::Weak::new()), 0o020000 | 0o040000 | 0o060000 => return Err(1), _ => return Err(22) };
-    fs::create(p, Node::new(kind, mode & 0o777 & !cur().proc.umask.get()))?;
+    fs::create(p, Node::new(kind, mode & 0o777 & !cur().base().umask.get()))?;
     Ok(0)
 }
 fn mkdir(p: &str, mode: u64) -> Res {
     if fs::resolve(p, false).is_ok() { return Err(17); }
     let d = Node::dir();
-    d.mode.set(mode as u32 & 0o777 & !cur().proc.umask.get());
+    d.mode.set(mode as u32 & 0o777 & !cur().base().umask.get());
     fs::create(p, d)?;
     Ok(0)
 }
@@ -974,7 +976,7 @@ fn split_ns(n: u64) -> [u64; 2] { [n / 1_000_000_000, n % 1_000_000_000] }
 fn own_files(t: &task::Task) -> Result<(), i32> {
     let s = t.files().borrow().len() * size_of::<Option<Fd>>();
     if mem::tight(mem::heap_cost(s) as usize) { return Err(12); }
-    t.unshare_files(t.proc.main.get() == t.tid || t.proc.threads.get() == 1);
+    t.unshare_files(false);
     Ok(())
 }
 /// Whether it is asked with something that nobody knows, or that AXIOM would leave undone. Linux refuses the first too, and filters are written for that:
@@ -1348,9 +1350,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
-        79 => { let c = name::raw(&p.cwd.borrow()); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(&c); m[c.len()] = 0; c.len() as u64 + 1 }
-        80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *p.cwd.borrow_mut() = real; 0 }
-        81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *p.cwd.borrow_mut() = o.path.clone(); 0 }
+        79 => { let c = name::raw(&t.base().cwd.borrow()); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(&c); m[c.len()] = 0; c.len() as u64 + 1 }
+        80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *t.base().cwd.borrow_mut() = real; 0 }
+        81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *t.base().cwd.borrow_mut() = o.path.clone(); 0 }
         82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?, 0)?,
         264 | 316 => rename(&at(a[0], a[1])?, &at(a[2], a[3])?, if n == 316 { a[4] as u32 } else { 0 })?,
         83 => mkdir(&at(cwd, a[0])?, a[1])?,
@@ -1390,7 +1392,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32)?; 0 }
         92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; pretend(p, n); 0 }
         93 => { file(a[0])?; pretend(p, n); 0 }
-        95 => p.umask.replace(a[0] as u32 & 0o777) as u64,
+        95 => t.base().umask.replace(a[0] as u32 & 0o777) as u64,
         96 => { if a[0] != 0 { let v = fs::unix_ns(); put(a[0], [v / 1_000_000_000, v % 1_000_000_000 / 1000])?; } 0 }
         201 => { let v = fs::unix_ns() / 1_000_000_000; if a[0] != 0 { put(a[0], v)?; } v }
         228 => { put(a[1], split_ns(clock(a[0])))?; 0 }
@@ -1554,7 +1556,14 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Known, and politely declined: programs fall back to something else.
         317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
         // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
-        272 => match a[0] { 0 => 0, 0x400 => { own_files(t)?; 0 } _ => { decline(p, n); return Err(22) } },
+        272 => {
+            if a[0] & !0x600 != 0 { decline(p, n); return Err(22); }
+            // Asked before the files are parted, or half of it would be done.
+            if a[0] & 0x200 != 0 && mem::tight(t.base().cost() as usize) { return Err(12); }
+            if a[0] & 0x400 != 0 { own_files(t)?; }
+            if a[0] & 0x200 != 0 { t.unshare_base(); }
+            0
+        }
         334 | 435 | 434 | 101 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----

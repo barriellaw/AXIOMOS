@@ -211,7 +211,7 @@ pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, endin
     if d.picks(p.pid).is_some() { return Err(16); }
     if d.wins.len() > 60 { return Err(24); }
     // The nearest folder that is there. Nobody means the root when they name one that is gone.
-    let mut path = if start.is_empty() { "/home".into() } else { fs::normalize(&p.cwd.borrow(), start) };
+    let mut path = if start.is_empty() { "/home".into() } else { fs::normalize(&p.base.borrow().cwd.borrow(), start) };
     let folder = |p: &str| fs::lookup(p).is_ok_and(|n| n.is_dir());
     if path != "/" { while !folder(&path) { path = fs::split(&path).0.into(); } if path == "/" { path = "/home".into(); } }
     let there = fs::lookup(&path).map_or(0, |n| n.list().len());

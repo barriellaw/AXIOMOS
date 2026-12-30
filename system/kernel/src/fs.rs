@@ -515,7 +515,7 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
         let lines = bounds(own(true).or_else(|| own(false)).map_or(pr.bounds.get(), |t| t.bounds()));
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
-            ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
+            ("cwd".into(), Node::new(Kind::Link(pr.base.borrow().cwd.borrow().clone()), 0o777)),
             ("cmdline".into(), Node::new(Kind::File(Data::Own(pr.cmdline.borrow().clone())), 0o444)),
             ("comm".into(), bytes([comm, b"\n"].concat())),
             ("stat".into(), bytes([format!("{} (", pr.pid).as_bytes(), comm, format!(") {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",

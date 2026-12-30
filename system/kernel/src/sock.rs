@@ -267,7 +267,7 @@ pub fn bind(o: &OpenRef, a: u64, len: u64) -> Res {
     } else {
         let p = full_path(&name)?;
         if fs::resolve(&p, false).is_ok() { return Err(98); }
-        fs::create(&p, Node::new(fs::Kind::Sock(Rc::downgrade(s)), 0o777 & !task::cur().proc.umask.get()))?;
+        fs::create(&p, Node::new(fs::Kind::Sock(Rc::downgrade(s)), 0o777 & !task::cur().base().umask.get()))?;
     }
     *s.name.borrow_mut() = Some(name);
     Ok(0)

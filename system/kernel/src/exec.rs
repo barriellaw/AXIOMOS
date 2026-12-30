@@ -169,7 +169,7 @@ impl Elf {
 /// The error holds the Linux number and the same thing in words.
 pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Frame) -> Result<(), (i32, String)> {
     let t = task::cur();
-    let cwd = t.proc.cwd.borrow().clone();
+    let cwd = t.base().cwd.borrow().clone();
     let mut path = fs::normalize(&cwd, path);
     // The name it was asked for by, not that of a translator or of what a link leads to.
     let mut comm = task::Name::default();

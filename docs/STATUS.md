@@ -570,7 +570,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   No filter asks another program for its answer (the listener), none is told to a tracer, and there is no strict mode: each is refused. What a filter only wants noted ("log") is let through and not noted.
   Only AXIOM's own test programs have used filters. No browser has: Brave asks for a room first.
   A filter written for Linux that names what is forbidden and lets the rest go doesn't cover AXIOM's own calls: with files and signals forbidden, a program could still read and set the clipboard. One that names what is allowed does.
-- A child made with `CLONE_FS` or `CLONE_SIGHAND`, but not as a thread, has its own folder and its own handlers. Linux shares them. The folder comes with spec 46, stage 4b.
+- A child made with `CLONE_SIGHAND`, but not as a thread, has its own handlers. Linux shares them.
 - Only the calls that `filters odd` asks were compared with Linux for bits nobody knows. Others may still ignore some.
 - Without KVM, 300 programs that end at once keep all others waiting for 100 to 146 ms when they hand on their children, and for about 130 when each has 3,641 filters. `others_go_on_when_many_end` allows 100, so it fails there. Measured on 2026-12-30; the first was the same before stage 4a of spec 46.
 - A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.

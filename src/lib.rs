@@ -31,6 +31,7 @@ pub const ASKS: &str = env!("AXIOM_ASKS");
 pub const SEALS: &str = env!("AXIOM_SEALS");
 /// The same for a program's filter over its own calls.
 pub const FILTERS: &str = env!("AXIOM_FILTERS");
+pub const ROOMS: &str = env!("AXIOM_ROOMS");
 pub const LIMITS: &str = env!("AXIOM_LIMITS");
 pub const RINGS: &str = env!("AXIOM_RINGS");
 pub const PAGES: &str = env!("AXIOM_PAGES");

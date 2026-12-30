@@ -100,6 +100,10 @@ fn filters_hold() {
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
 
+/// Which programs and threads have one folder, one root and one mask for new files, and when they part. A browser puts itself into an empty root through a helper that shares them.
+#[test]
+fn folders_are_shared() { agrees("rooms-folders", axiom_host::ROOMS, "folders", "a thread that doesn't share: 0, then /tmp 22\n"); }
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {

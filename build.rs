@@ -141,6 +141,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_ASKS={}", dirs[2].join("asks").display());
     println!("cargo:rustc-env=AXIOM_SEALS={}", dirs[2].join("seals").display());
     println!("cargo:rustc-env=AXIOM_FILTERS={}", dirs[2].join("filters").display());
+    println!("cargo:rustc-env=AXIOM_ROOMS={}", dirs[2].join("rooms").display());
     println!("cargo:rustc-env=AXIOM_KNOWS={}", dirs[2].join("knows").display());
     println!("cargo:rustc-env=AXIOM_UNPACK={}", dirs[2].join("unpack").display());
     println!("cargo:rustc-env=AXIOM_HELLO_X={}", dirs[2].join("hello-x").display());

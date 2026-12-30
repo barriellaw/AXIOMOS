@@ -283,7 +283,7 @@ record. What was changed stays, and so does what another package's record lists:
 ### Running an AppImage
 
 It is never read whole, and what is in it is never all in memory twice. First the tables are read and everything is checked. All sizes together, and 1,024 bytes for each entry, have to fit into the memory that is
-available less 64 MB: `/tmp` is memory. The kernel keeps a file in one piece and copies it to make it longer, so each file also has to fit twice beside those written before it, the largest first. Then one file at a time gets its whole length and is
+available less 64 MB: `/tmp` is memory. The kernel keeps a file in one piece and copies it to make it longer, so each file also has to fit into memory twice beside those written before it, the largest first. On the save disk, with `--to`, each counts once. Then one file at a time gets its whole length and is
 written, one block at a time.
 
 1. Hold the lock on `/axiom/unpack`. Delete folders that nobody uses any more: each `/tmp/.appimage-*` that is a folder, not a link, and whose lock can be had. Make a new one, `/tmp/.appimage-<name>-<n>`, mode 0700, with the first `n`
@@ -293,7 +293,7 @@ written, one block at a time.
 4. Start it as a child, with the remaining arguments and with `APPIMAGE` (the file's path after all links), `APPDIR` (the folder), `ARGV0` (the path that was started) and `OWD` (the working folder, which stays as it is). The child
    inherits the folder's lock.
 5. Wait. 1, 2 and 3, which a terminal sends to the child as well, don't end `unpack`, and 15 is handed on. What was ignored before stays so, for the child too. Then delete the folder without following links, unless something that the child
-   started still holds its lock: a program may go on after its starter. End with the child's exit code, or 128 and the signal's number.
+   started still holds its lock: a program may go on after its starter. And only if it is still the same folder: once the lock is free, the same AppImage may have cleared it away and made another of that name. End with the child's exit code, or 128 and the signal's number.
 
 A terminal window that is closed ends everything in it with 9, so nobody deletes the folder then, and nobody does when a program goes on after its starter. The lock is gone with the last program that had it, and the next AppImage clears the folder away. Until then, or until AXIOM is turned off, it takes memory.
 

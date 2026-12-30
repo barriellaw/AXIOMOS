@@ -436,11 +436,13 @@ fn image<'a>(file: &str, read: &'a squash::Read<'a>, len: u64, most: u64) -> Res
     squash::Image::open(read, at, len, most, |b| crypto::sum(&[b])).map_err(bad)
 }
 /// Unpacks an AppImage into a folder that has nothing in it, one block at a time. Says how many files there are. An error without words: a person ended it.
-fn spread(file: &str, f: &fs::File, folder: &Path, most: u64, short: impl Fn(u64) -> String) -> Result<usize, String> {
+fn spread(file: &str, f: &fs::File, folder: &Path, room: &Room) -> Result<usize, String> {
     let ended = |why| if ASKED.load(SeqCst) != 0 { String::new() } else { why };
     let read = |at: u64, b: &mut [u8]| ASKED.load(SeqCst) == 0 && f.read_exact_at(b, at).is_ok();
-    let mut i = image(file, &read, f.metadata().map_or(0, |m| m.len()), most).map_err(ended)?;
-    if i.size > most { return Err(short(i.size)); }
+    let mut i = image(file, &read, f.metadata().map_or(0, |m| m.len()), room.least()).map_err(ended)?;
+    // The save disk keeps each file once. In memory the kernel copies it to make it longer.
+    if i.peak > room.memory { return Err(Room { kept: room.memory, lasts: false, ..*room }.short(file, Some(i.peak))); }
+    if i.size > room.kept { return Err(Room { memory: u64::MAX, ..*room }.short(file, Some(i.size))); }
     let (all, mut made) = (std::mem::take(&mut i.all), Vec::new());
     if let Err(why) = fill(file, &mut i, &all, folder, &mut made) {
         // Only what was made here: somebody may have put something of their own beside it.
@@ -487,7 +489,7 @@ fn to_folder(folder: &Path, path: &Path, f: &fs::File) -> Result<(), String> {
     let room = Room::at(folder);
     // Nothing but a block of it is in memory besides the files.
     let room = Room { memory: free(&room), ..room };
-    let n = spread(&file, f, folder, room.least(), |n| room.short(&file, Some(n)))?;
+    let n = spread(&file, f, folder, &room)?;
     say!("{file}: {} added to {}.", files(n), folder.display());
     Ok(())
 }
@@ -555,15 +557,24 @@ fn start(path: &Path, f: &fs::File, args: &[std::ffi::OsString]) -> Result<(), S
     let own = path.canonicalize().map_err(|e| format!("{file} can't be read: {e}."))?;
     let (folder, lock) = place_for(&file)?;
     let code = started(path, &file, f, &folder, &own, args);
+    // Once the lock is gone, the same AppImage may start, clear this away and make a folder of the same name. That one isn't this.
+    let own = lock.metadata().map(|m| m.ino()).ok();
     drop(lock);
     // A program that goes on after its starter still needs its files: the next AppImage deletes them. One that is just ending gets a moment.
-    for _ in 0..10 { if let Some(_lock) = unused(&folder) { clear(&folder); break; } std::thread::sleep(Duration::from_millis(20)); }
+    for _ in 0..10 {
+        if let Some(l) = unused(&folder) {
+            // While this lock is held nobody else deletes the folder, so the name stays with it.
+            if own.is_some() && l.metadata().map(|m| m.ino()).ok() == own && fs::symlink_metadata(&folder).map(|m| m.ino()).ok() == own { clear(&folder); }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     std::process::exit(code.unwrap_or_else(|why| { if why.is_empty() { 128 + ASKED.load(SeqCst) } else { eprintln!("{why}"); 1 } }))
 }
 /// The program's exit code. An error without words: a person ended it while it was being unpacked.
 fn started(path: &Path, file: &str, f: &fs::File, folder: &Path, own: &Path, args: &[std::ffi::OsString]) -> Result<i32, String> {
     let most = free(&Room::at(folder));
-    spread(file, f, folder, most, |n| Room { kept: most, memory: most, lasts: false }.short(file, Some(n)).replace("Nothing was added", "It wasn't started"))?;
+    spread(file, f, folder, &Room { kept: most, memory: most, lasts: false }).map_err(|w| w.replace("Nothing was added", "It wasn't started"))?;
     let run = folder.join("AppRun");
     if !run.canonicalize().is_ok_and(|r| r.starts_with(folder) && r.is_file()) { return Err(wrong(file, Bad::Damaged("its starter is missing"))); }
     if let Some(why) = userland::explain(run.as_os_str().as_bytes()) { return Err(format!("{file}: {why}")); }

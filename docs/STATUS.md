@@ -5,7 +5,7 @@ Last checked 2026-12-29. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-29
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 586 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 587 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -203,7 +203,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - AppImages, by hand on 2026-12-29: **linuxdeploy** 1-alpha says its version and lists its plugins 0.4 seconds after Enter, its **appimage plugin** answers, and **bookscraft** 0.1.0 starts and asks for `libX11.so.6`. **GitHub Copilot**
   (611 MB) is refused at once: `needs 1387 MB, and AXIOM has memory for 928 MB. It wasn't started.` The first three unpack on this computer exactly as `unsquashfs` does. None with a window has shown one yet.
 - An AppImage is unpacked into memory at each start and its folder deleted when it ends, also with Ctrl+C. When the terminal's window is closed, or the program goes on after its starter, the folder stays in memory until the next AppImage starts.
-  A file in it may take at most half of the memory that is free. Not tried: memory running out while the lists are read, and a save disk that fills up while an `.rpm` is placed.
+  A file in it may take at most half of the memory that is free. An AppImage made to be slow can still take some minutes to open (calculated, not run); Ctrl+C ends that. Not tried: memory running out while the lists are read, and a save disk that fills up while an `.rpm` is placed.
 - Limits: a package has to fit on the save disk, which holds 128 MB, with 16 MB left for the person. What a package needs is only named. Without any
   program that uses shared libraries in `/programs` the disk has none, and then most packaged programs can't start.
 

@@ -262,7 +262,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
   For an AppImage `Image::open` in `squash.rs` does that, with a lie in `a_harmful_file_system_is_refused`. Whatever several files may share there needs a limit on how often it is unpacked, not only on what comes out.
-  A folder of an AppImage in `/tmp` is deleted only by whoever has its lock.
+  A folder of an AppImage in `/tmp` is deleted only by whoever has its lock, and after its own lock was free only if its number is still the same.
 - In `fetch`, only `main.rs` makes system calls. Nothing in `http.rs` may panic, loop for ever or take memory because a server says so, and an answer that can be read in two ways is refused.
   Whatever is newly believed from a server needs a lie about it in `tests/fetch.rs`. No option, variable or setting may change whom it trusts; tests put another list in the place of `/axiom/roots.pem`.
   Only the very file that a run wrote gets its name or is deleted: `Part` looks at the file's number, because a person may have replaced it.

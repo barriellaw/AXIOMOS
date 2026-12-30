@@ -3687,6 +3687,21 @@ fn large_app_images_fit_or_say_so() {
     let t = with_files("largeapps", "echo A\n/programs/a\n/programs/eight\n/programs/c\n/programs/b\necho code $?\necho B\nbusybox ls -A /tmp\n", &[("/programs/a", &a), ("/programs/b", &b), ("/programs/c", &c), ("/programs/eight", &eight)], None);
     has(part(&t, "A", "B"), &[&format!("{}\n{}\n{}\n", 430 << 20, 720 << 20, 580 << 20), "b needs 1400 MB, and AXIOM has memory for ", " MB. It wasn't started.\ncode 1\n"]);
     assert!(!t[t.find("\nB\n").unwrap()..].contains(".app"), "{t}");
+    // On the save disk a file is there once: the copy is only in memory.
+    let (data, d, e) = (save_disk("largekept", 128 << 10), one(40), one(200));
+    let t = with_files("largekept", "echo A\nunpack --to /home/d /programs/d\nbusybox wc -c /home/d/z\nunpack --to /home/e /programs/e\necho code $?\necho B\n", &[("/programs/d", &d), ("/programs/e", &e)], Some(&data));
+    has(part(&t, "A", "B"), &["d: 2 files added to /home/d.\n", "41943040 /home/d/z\n", "e needs 201 MB, and the save disk has room for ", " MB. Nothing was added.\ncode 1\n"]);
+    let _ = fs::remove_file(data);
+}
+/// One that ends while the same one starts must not take the new folder for its own, which had the same name.
+#[test]
+fn an_ending_app_image_leaves_the_next_alone() {
+    if !ready() || !tools() { return; }
+    let app = app_image(&squash_of(&[("AppRun", Thing::File(0o755, b"#!/bin/busybox ash\nread x < $APPDIR/note\necho $x\n")), ("note", Thing::File(0o644, b"mine\n"))]));
+    let t = with_files("next", "echo A\nbusybox ash -c 'for a in 1 2 3 4; do (i=0; while [ $i -lt 40 ]; do /programs/app; i=$((i+1)); done) & done; wait'\necho B\nbusybox ash -c 'echo there: $(ls -A /tmp | grep app)'\necho C\n", &[("/programs/app", &app)], None);
+    let a = part(&t, "A", "B");
+    assert_eq!((a.matches("mine\n").count(), a.lines().count()), (160, 160), "{a}");
+    assert_eq!(part(&t, "B", "C"), "there:\n");
 }
 /// Two at once don't meet, and a folder is only deleted when nobody is left who uses it.
 #[test]

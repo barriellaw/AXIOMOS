@@ -43,7 +43,7 @@ pub struct Contents { pub size: u64, start: u64, blocks: Vec<u32>, rest: Option<
 /// `Hard` is another name for the file at that place in the list.
 pub enum Kind { Folder, File(Contents), Link(String), Hard(usize) }
 pub struct Thing { pub path: String, pub mode: u32, pub time: u64, pub what: Kind }
-/// `all` has each folder before what is in it. `size` is what it will take once unpacked, at most.
+/// `all` has each folder before what is in it. `size` is what it will take once unpacked, at most, and `peak` the most memory it takes on the way there.
 pub struct Image<'a> {
     read: &'a Read<'a>, at: u64, used: u64, way: usize, block: usize, sha256: Sha256,
     /// Pieces of tables by their place, with the place behind each.
@@ -51,7 +51,7 @@ pub struct Image<'a> {
     /// How long all pieces and all fragments are in the file. Real ones don't lie in each other: a few bytes could stand for hours of unpacking.
     packed: u64,
     fragments: Vec<(u64, u32)>, held: Option<(usize, Vec<u8>)>,
-    pub all: Vec<Thing>, pub size: u64,
+    pub all: Vec<Thing>, pub size: u64, pub peak: u64,
 }
 /// A place in a table: which piece, and where in it.
 type Place = (u64, usize);
@@ -68,7 +68,7 @@ impl<'a> Image<'a> {
         let way = match u16_at(&h, 20) { w @ (1 | 4 | 6) => w, 2 => return Err(Unknown("lzma")), 3 => return Err(Unknown("lzo")), 5 => return Err(Unknown("lz4")), _ => return Err(SENSE) };
         if !(4096..=1 << 20).contains(&block) || !block.is_power_of_two() || block.trailing_zeros() as usize != u16_at(&h, 22) { return Err(SENSE); }
         if used < 96 || used > len - at { return Err(CUT); }
-        let mut i = Image { read, at, used, way, block, sha256, tables: HashMap::new(), taken: 0, packed: 0, fragments: Vec::new(), held: None, all: Vec::new(), size: 0 };
+        let mut i = Image { read, at, used, way, block, sha256, tables: HashMap::new(), taken: 0, packed: 0, fragments: Vec::new(), held: None, all: Vec::new(), size: 0, peak: 0 };
         i.pieces(u32_at(&h, 16) as usize, u64_at(&h, 80))?;
         i.tree(u64_at(&h, 32), u64_at(&h, 64), u64_at(&h, 72), most)?;
         i.tables = HashMap::new();
@@ -76,7 +76,8 @@ impl<'a> Image<'a> {
         let mut sizes: Vec<u64> = i.all.iter().filter_map(|t| if let Kind::File(f) = &t.what { Some(f.size) } else { None }).collect();
         sizes.sort_unstable_by_key(|s| std::cmp::Reverse(*s));
         let mut before = 0u64;
-        for s in sizes { i.size = i.size.max(before.saturating_add(s.saturating_mul(2))); before = before.saturating_add(s); }
+        i.peak = i.size;
+        for s in sizes { i.peak = i.peak.max(before.saturating_add(s.saturating_mul(2))); before = before.saturating_add(s); }
         Ok(i)
     }
     /// Bytes from the file system, if they are inside it.
@@ -218,7 +219,7 @@ impl<'a> Image<'a> {
         }
         Ok(all)
     }
-    /// Files are written in this order: the largest first, as `size` reckons, and those shorter than a block by the fragment they are in, so that each is
+    /// Files are written in this order: the largest first, as `peak` reckons, and those shorter than a block by the fragment they are in, so that each is
     /// unpacked once.
     pub fn order(&self, f: &Contents) -> (std::cmp::Reverse<u64>, usize) { (std::cmp::Reverse(if f.size < self.block as u64 { 0 } else { f.size }), f.rest.map_or(0, |r| r.0 + 1)) }
     /// Hands out a file's bytes, one block at a time. False: `out` didn't want any more.

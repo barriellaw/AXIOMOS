@@ -432,10 +432,11 @@ fn a_harmful_file_system_is_refused() {
     for v in [BLOCK as u32 + 1 | 1 << 24, 5 | 1 << 24, 0xFF_FFFF, 200] { no(&format!("block {v:x}"), &squash_of(&[("a", Raw(file(BLOCK as u64, &[v])))]), None); }
     // What is packed is never longer than what comes out, or one long block that gives a single byte could be unpacked for each of many files.
     no("long for a byte", &squash_of(&[("a", Raw(file(1, &[200]))), ("b", File(0o644, &[0; 300]))]), Some(Bad::Damaged("its list of files makes no sense")));
-    // The kernel copies a file to make it longer, so it has to fit twice, beside those that are there already.
+    // The kernel copies a file to make it longer, so it has to fit into memory twice, beside those that are there already.
     let b2 = squash_of(&[("a", Raw(file(BLOCK as u64 * 256, &[0; 256])))]);
     let read2 = |at: u64, to: &mut [u8]| { to.copy_from_slice(&b2[at as usize..][..to.len()]); true };
-    assert_eq!(squash::Image::open(&read2, 0, b2.len() as u64, 1 << 30, common::sha256).unwrap().size, 2 * BLOCK as u64 * 256);
+    let i2 = squash::Image::open(&read2, 0, b2.len() as u64, 1 << 30, common::sha256).unwrap();
+    assert_eq!((i2.size, i2.peak), (BLOCK as u64 * 256 + 1024, 2 * BLOCK as u64 * 256));
     // Four billion pieces that all lie in one place.
     let mut c = b.clone();
     let list = c.len() as u64;

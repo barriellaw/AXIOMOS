@@ -74,7 +74,8 @@ rule for summer. Only what is left over is a clock that runs wrong, and is put r
 
 `status` has two bits: `0x40` (`STA_UNSYNC`), **not confirmed**, until somebody clears it in this start; and `0x1000` (`STA_CLOCKERR`), **a guess**: the PC's clock couldn't be right, and nobody has set it since. The answer is 5 while `0x40` is set, else 0. Setting the clock takes `0x1000` away and leaves `0x40`.
 
-Who may: anyone until 51 is built, and `log_passing!` names the program. From 51 on `admin`, else 1; 51's list gets a line that gives it to `/axiom/clock`, for this alone.
+Who may: anyone until 51 is built, and `log_passing!` names the program. From 51 on `admin`, else 1. **`/axiom/clock` has no right of its own but for asking the network:** the kernel gives it at `execve`, to `/axiom/clock` from the start-up disk with `ask` as its only argument, whoever starts it, and it ends with that program. `clock set` and `clock set-pc` need `admin` of whoever started them, by 50's window. If the right went with the file, any app could start `clock set` with a date of last year, and an old, stolen
+certificate would count again.
 
 `/run/axiom/clock` holds one line: `network` or `person`, and the time of it in seconds since 1970. `/axiom/clock` and the Settings window write it. It is for showing; nothing is decided by it.
 
@@ -111,7 +112,7 @@ The loader's time counts if it is in 2026 or later, as now. Otherwise it is **a 
 ### By hand
 
 `clock` prints the time, where it is from (`from the network, 3 hours ago`, `set by hand`, `from this PC, not checked`, `a guess: this PC's clock isn't set`) and what `pc-clock` says. `clock set 2026-12-30 14:05` takes local time; an hour that doesn't exist that day (clocks go forward) is refused: `There is no 02:30 on that day: clocks go from 02:00 to 03:00.` One that
-exists twice means the first. Settings: `Date and time`, with day, month, year, hour and minute, `Set`, and `Ask the network`, which starts `/axiom/clock ask` whatever `network-time` says. Setting by hand clears `0x40`. `clock set-pc` writes AXIOM's time into the PC's clock at the next turning off, whole and as `pc-clock` says, whatever the quarters are; it asks first: `Is another system on this PC? It will see the new time too.` `Set it`, `Cancel`. In a script `--yes`.
+exists twice means the first. Settings: `Date and time`, with day, month, year, hour and minute, `Set`, and `Ask the network`, which starts `/axiom/clock ask` whatever `network-time` says. Setting by hand clears `0x40`. `clock set-pc` writes AXIOM's time into the PC's clock at the next turning off, whole and as `pc-clock` says, whatever the quarters are. It leaves the file `/var/lib/axiom/clock-set-pc` for that, which from 51 on only `admin` may make; `power` deletes it, saves, and then writes the clock. It asks first: `Is another system on this PC? It will see the new time too.` `Set it`, `Cancel`. In a script `--yes`.
 
 ### The PC's own clock
 
@@ -144,6 +145,7 @@ exists twice means the first. Settings: `Date and time`, with day, month, year, 
 - `the_clock_can_be_set`: `waits` gets a part that runs only inside AXIOM, where no other clock is touched: a timer for a fixed time that is jumped over rings; one set as "in 10 minutes" doesn't; one that repeats gives its turns; a jump back and edge-triggered epoll; 125 where asked for; a sleep by the first clock isn't shortened; `date` agrees.
 - `the_network_puts_the_clock_right`: QEMU with `-rtc base=` two hours ahead of this computer's clock, which lies in the 30 days for which the test's certificates count, and a server on this computer with a certificate from the test's own list, as `fetch_goes_by_the_clock` does. Then a server that lies: an answer from 1999, a megabyte, an `Age`, a redirect, none at all, an unknown maker. The clock stays.
 - `a_pc_shared_with_windows`: `-rtc base=` with a fixed date and a zone's offset worked in, the zone given with `opt/axiom/zone`; with no zone chosen, with one, an hour off, and 5 minutes slow besides. AXIOM **restarts inside the same QEMU** (`changed_run` with `reboot`), and the loader's time after it is what was written: a new QEMU would read `base` again.
+- Once 51 is there, in `attack`: an app without `admin` starts `clock set` and `clock set-pc`, `clock ask` with a second argument, and a copy of `/axiom/clock` in its own folder; it makes `clock-set-pc` itself. The clock stays.
 - `tests/services.rs`: a last start later than the guess is still there afterwards, and nothing runs at once when the clock is put right.
 - The tests that start with a clock in 2020 or in 2026 (`fetch_goes_by_the_clock`, those of `services`) go on; the one that expects `The clock isn't set` now gets it from `0x1000`.
 - A desktop with a small save disk and no network, started twice: the second start writes nothing.

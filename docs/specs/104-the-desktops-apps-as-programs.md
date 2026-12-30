@@ -78,7 +78,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 - Reads and changes `/etc/axiom/settings` with `settings/text.rs`, by `#[path]`: `change` alters one line and nothing else. Then calls `SETTINGS` op 0. **What it shows is what is in use,** from `/proc/axiom`, as `AGENTS.md` wants, never what the file says. `These choices last until AXIOM is turned off.` from `keeps`.
 - **In the order `choose` has:** the zone is looked for first; `/etc/axiom` is made if it isn't there; a link is followed, and the file it leads to is changed; one that leads nowhere, or something that is no file, gets the sentence of today; and `Programs keep their old time: /etc/localtime is no file.` stays. Read `choose` line by line before it goes.
 - **Somebody else may write at the same moment:** it writes with `REPLACE`, and after a 116 it begins anew with the new contents, 3 times at most.
-- **If 97 is built:** the row `Date and time` starts `/axiom/clock set ..` and `/axiom/clock ask` and shows what they print. Settings itself gets no right to set the clock. 51's `ALLOW` ops 2 and 3, which take a part of the kernel for granted, then know `/axiom/settings` by its place.
+- **If 97 is built:** the row `Date and time` starts `/axiom/clock set ..` and `/axiom/clock ask` and shows what they print. Settings itself gets no right to set the clock: `set` asks for `admin` by 50's window, as 97 says. 51's `ALLOW` ops 2 and 3, which take a part of the kernel for granted, then know `/axiom/settings` by its place.
 - The list of places comes from the same two files as today, read with `text::places`.
 
 ### Notes, and `page`

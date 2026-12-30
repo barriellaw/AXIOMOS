@@ -3,9 +3,12 @@
 mod clip;
 mod draw;
 mod input;
+mod present;
 mod proto;
+mod randr;
 mod tree;
 mod xi;
+mod xkb;
 use std::{fs, io::{ErrorKind, Read, Write}, os::{fd::AsRawFd, unix::{fs::PermissionsExt, net::{UnixListener, UnixStream}}}, time::Instant};
 use userland::*;
 

@@ -37,6 +37,8 @@ pub struct Input {
 impl Input {
     /// The window with a frame that is in front, or 0.
     pub fn front(&self) -> u32 { self.active }
+    /// The shift keys that are held, and whether Caps Lock is on.
+    pub fn shifts(&self) -> (u16, bool) { (self.mods, self.lock) }
     pub fn lent(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.is(to, window)) }
     pub fn lent_name(&self, to: u32, window: u32, name: u32) -> bool { self.lent.iter().any(|l| l.is(to, window) && l.names.contains(&(name, true))) }
     pub fn old(&self, to: u32, window: u32) -> bool { self.lent.iter().any(|l| l.old && l.to == to && l.window == window) }
@@ -101,7 +103,7 @@ const EXTRA: [(u8, u8, u32); 18] = [
 /// The kernel's number for a key as X11's.
 fn code(scan: u32) -> Option<u8> { match scan { 1..=0x58 => Some(scan as u8 + 8), _ => EXTRA.iter().find(|k| k.0 as u32 == scan).map(|k| k.1) } }
 /// What a key means without and with Shift, and both again on the third level: nothing, if it has none there. Then programs take the first two.
-fn meaning(layout: u8, code: u8) -> [u32; 4] {
+pub fn meaning(layout: u8, code: u8) -> [u32; 4] {
     let same = |k: u32| [k, k, 0, 0];
     // Without XKEYBOARD this is what the libraries of GTK and Qt look for.
     if code == 108 && keys::has_third(layout) { return same(0xFF7E); }
@@ -116,7 +118,7 @@ fn meaning(layout: u8, code: u8) -> [u32; 4] {
     }
 }
 /// The keys for Shift, Lock, Control and Alt, in the order of their bits, and for the third level the last one. The other three have none.
-fn shift_keys(layout: u8) -> [[u8; 2]; 8] {
+pub fn shift_keys(layout: u8) -> [[u8; 2]; 8] {
     let (alt, third) = if keys::has_third(layout) { (0, 108) } else { (108, 0) };
     [[50, 62], [66, 0], [37, 105], [64, alt], [0; 2], [0; 2], [0; 2], [third, 0]]
 }
@@ -170,13 +172,13 @@ impl<D: Desktop> Server<D> {
     fn other_keys(&mut self, layout: u32) {
         let layout = layout.min(255) as u8;
         if std::mem::replace(&mut self.input.layout, layout) == layout { return; }
-        for who in 0..self.clients.len() as u32 { if self.client(who).is_some_and(|c| c.up) { for (what, first, n) in [(1, 8, 248), (0, 0, 0)] { self.tell(who, event(34, 0, W::default().u8(what).u8(first).u8(n))); } } }
+        for who in 0..self.clients.len() as u32 { if self.client(who).is_some_and(|c| c.up) { self.tell_keyboard(who); for (what, first, n) in [(1, 8, 248), (0, 0, 0)] { self.tell(who, event(34, 0, W::default().u8(what).u8(first).u8(n))); } } }
     }
     fn key(&mut self, who: u32, down: bool, scan: u32, mods: u32) {
         let Some(k) = code(scan) else { return };
         let (new, lock) = ((mods & 1 | (mods & 2) << 1 | (mods & 4) << 1 | (mods & 8) << 4) as u16, mods & 16 != 0);
         // The shift keys count from the event after their own.
-        if !shift_keys(self.input.layout).iter().flatten().any(|s| *s == k) { (self.input.mods, self.input.lock) = (new, lock); }
+        if !shift_keys(self.input.layout).iter().flatten().any(|s| *s == k) { (self.input.mods, self.input.lock) = (new, lock); self.tell_shifts(who, k, down); }
         let state = self.state();
         self.raw(who, if down { 2 } else { 3 }, k, None);
         // Each program knows only of keys that were pressed for it.
@@ -194,6 +196,8 @@ impl<D: Desktop> Server<D> {
             }
             None => if from != 0 { self.spread(who, from, focus, bit, kind, k, pos, state); }
         }
+        // What a shift key did itself: after it.
+        self.tell_shifts(who, k, down);
     }
     /// The state of shift keys and buttons, as events carry it.
     fn state(&self) -> u16 { self.input.mods | (self.input.lock as u16) << 1 | self.input.buttons << 8 }
@@ -207,6 +211,7 @@ impl<D: Desktop> Server<D> {
         let (kind, take, now) = (self.atom(b"WM_PROTOCOLS"), self.atom(b"WM_TAKE_FOCUS"), self.now);
         // One that already has it inside keeps it there.
         if wants && !self.within(self.input.focus, id) { self.focus_to(id, 2); }
+        self.tell_shifts(who, 0, false);
         if self.list(id, "WM_PROTOCOLS").contains(&take) { self.tell(who, event(33, 32, W::default().w(id).w(kind).w(take).w(now))); }
     }
     fn focus_to(&mut self, to: u32, back: u8) {
@@ -216,7 +221,7 @@ impl<D: Desktop> Server<D> {
         let places = if list.is_empty() { HashMap::new() } else { self.places([from, to]) };
         for (enters, id, how) in list {
             let (who, kind, now) = (self.owner(id), if enters { 9 } else { 10 }, self.now);
-            if self.chosen(who, id, xi::KEYBOARD) >> kind & 1 == 1 { let (at, o) = (self.known_at(who), places.get(&id).copied().unwrap_or_default().0); let _ = self.answer(who, xi::comes(kind, 0, how, now, id, at, o, enters, 0)); }
+            if self.chosen(who, id, xi::KEYBOARD) >> kind & 1 == 1 { let (at, o) = (self.known_at(who), places.get(&id).copied().unwrap_or_default().0); let _ = self.answer(who, xi::comes(kind, 0, how, now, id, at, o, enters, (0, false))); }
             else if self.mask(who, id) & FOCUS != 0 { self.tell(who, event(kind, how, W::default().w(id).u8(0))); }
         }
     }
@@ -298,7 +303,7 @@ impl<D: Desktop> Server<D> {
             // It may be in another program's window by now, and where in that is not for this one to know.
             let at = self.known_at(who);
             let (o, focus) = places.get(&id).copied().unwrap_or_default();
-            if wants.xi { let _ = self.answer(who, xi::comes(kind, mode, how, now, id, at, o, focus, state)); continue; }
+            if wants.xi { let g = self.grouped(who); let _ = self.answer(who, xi::comes(kind, mode, how, now, id, at, o, focus, (state, g))); continue; }
             self.tell(who, event(kind, how, W::default().w(now).w(ROOT).w(id).w(0).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(mode).u8(2 | focus as u8)));
         }
     }
@@ -358,7 +363,7 @@ impl<D: Desktop> Server<D> {
         while child != on && let Some(w) = self.window(child) && w.parent != on { child = w.parent; }
         if child == on || self.window(child).is_none() { child = 0; }
         let (o, now) = (self.on_screen(on), self.now);
-        if wants.xi { let _ = self.answer(who, xi::does(kind, n, now, on, child, at, o, state)); return; }
+        if wants.xi { let g = self.grouped(who); let _ = self.answer(who, xi::does(kind, n, now, on, child, at, o, (state, g))); return; }
         self.tell(who, event(kind, n, W::default().w(self.now).w(ROOT).w(on).w(child).h(at.0).h(at.1).h(at.0 - o.0).h(at.1 - o.1).h(state as i32).u8(1)));
     }
     /// A grab that begins with this button or key, from the outermost window inwards.
@@ -396,7 +401,7 @@ impl<D: Desktop> Server<D> {
         self.input.ages(None, |w| w == id, self.now);
         self.deaf(id);
         self.left(who, had, 1);
-        if let Some(c) = self.client(who) { c.waits.retain(|p| p.window != id); c.chosen.retain(|k, _| k.0 != id); }
+        if let Some(c) = self.client(who) { c.waits.retain(|p| p.window != id); c.chosen.retain(|k, _| k.0 != id); c.shows.retain(|_, w| *w != id); }
     }
 
     // ---- what both kinds of request do ----

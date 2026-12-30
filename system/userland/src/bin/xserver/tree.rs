@@ -68,7 +68,7 @@ pub struct Client {
     /// What it wants to hear through XInput: for a window of its own or the root, and a device, a bit for each kind of event.
     pub chosen: BTreeMap<(u32, u16), u32>,
     /// Whether it was ever asked for what it copied, and then whether it wants to know when that has been read. And when it last closed a window.
-    pub copies: Option<bool>, pub closed: Option<u32>,
+    pub copies: Option<bool>, pub closed: Option<u32>, /** What it knows of the keyboard through XKEYBOARD. */ pub keys_of: crate::xkb::Keys, /** The windows whose size it hears of through Present, by the numbers it gave. */ pub shows: BTreeMap<u32, u32>,
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
@@ -113,7 +113,7 @@ impl<D: Desktop> Server<D> {
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new(), copies: None, closed: None };
+        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new(), copies: None, closed: None, keys_of: Default::default(), shows: BTreeMap::new() };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
@@ -277,8 +277,9 @@ impl<D: Desktop> Server<D> {
         if let Some(c) = self.client(who) { c.things -= 1; }
         Ok(())
     }
-    /// The number of one of the server's own names. They are all there from the start.
-    pub fn atom(&mut self, n: &[u8]) -> u32 { let s: String = n.iter().map(|b| *b as char).collect(); if let Some(a) = self.numbers.get(&s[..]) { return *a; } self.name(s.into(), true) }
+    /// The number of a name that the server uses or gives in an answer. It is the server's own from then on, also when a program made it first,
+    /// or it would go with that program, and its number to a name of somebody else's choice.
+    pub fn atom(&mut self, n: &[u8]) -> u32 { let s: String = n.iter().map(|b| *b as char).collect(); if let Some(a) = self.numbers.get(&s[..]).copied() { if let Some(e) = self.entry(a) { e.own = true; } return a; } self.name(s.into(), true) }
     fn name(&mut self, name: Rc<str>, own: bool) -> u32 {
         let new = Some(Atom { name: name.clone(), used: 0, own });
         let i = match self.free.pop_front() { Some(i) => { self.atoms[i as usize] = new; i } None => { self.atoms.push(new); self.atoms.len() as u32 - 1 } };
@@ -559,6 +560,7 @@ impl<D: Desktop> Server<D> {
         let below = self.window(w.parent).and_then(|p| p.kids.iter().take_while(|k| **k != id).filter(|k| self.owner(**k) == self.owner(id)).last().copied()).unwrap_or(0);
         let e = (w.x, w.y, w.w, w.h, w.border, w.menu);
         self.notify(id, |on| event(22, 0, W::default().w(on).w(id).w(below).h(e.0).h(e.1).h(e.2).h(e.3).h(e.4).u8(e.5 as u8)));
+        self.tell_size(id, (e.0, e.1), (e.2, e.3));
     }
     fn configure(&mut self, who: u32, id: u32, v: &[(u32, u32)]) -> Res {
         let w = self.own(who, id)?;
@@ -913,14 +915,17 @@ impl<D: Desktop> Server<D> {
             98 => {
                 let (n, _) = (r.u16()?, r.u16()?);
                 let name = r.take(n as usize)?;
-                let there = match name { b"BIG-REQUESTS" => [1, BIG, 0, 0], b"XInputExtension" => [1, XI, 64, DEVICE], b"XFIXES" => [1, FIXES, FIXED, REGION], _ => [0; 4] };
+                let there = match name { b"BIG-REQUESTS" => [1, BIG, 0, 0], b"XInputExtension" => [1, XI, 64, DEVICE], b"XFIXES" => [1, FIXES, FIXED, REGION], b"RANDR" => [1, RANDR, TURNED, NO_SCREEN], b"XKEYBOARD" => [1, XKB, KEYED, NO_KEYBOARD], b"Present" => [1, PRESENT, 0, 0], _ => [0; 4] };
                 if there[0] == 0 { self.say(format!("a program would like the extension {}", String::from_utf8_lossy(&name[..name.len().min(60)]).escape_default())); }
                 self.answer(who, reply(0, W::default().b(&there)))
             }
-            99 => self.answer(who, reply(3, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS").u8(15).b(b"XInputExtension").u8(6).b(b"XFIXES"))),
+            99 => self.answer(who, reply(6, W::default().zeros(24).u8(12).b(b"BIG-REQUESTS").u8(15).b(b"XInputExtension").u8(6).b(b"XFIXES").u8(5).b(b"RANDR").u8(9).b(b"XKEYBOARD").u8(7).b(b"Present"))),
             BIG => { if let Some(c) = self.client(who) { c.big = true; } self.answer(who, reply(0, W::default().w((LONGEST / 4) as u32))) }
             XI => self.xinput(who, d, r),
             FIXES => self.fixes(who, d, r),
+            RANDR => self.screens(who, d, r),
+            XKB => self.keyboard(who, d, r),
+            PRESENT => self.present(who, d, r),
             103 => self.answer(who, reply(1, W::default().w(0).b(&[0, 50]).h(400).h(100).h(0).b(&[255; 32]))),
             106 => self.answer(who, reply(0, W::default().h(2).h(1).h(4))),
             108 | 110 => self.answer(who, reply(0, W::default())),

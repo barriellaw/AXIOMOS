@@ -164,7 +164,8 @@ error (`Keyboard`). Requests:
 | 3 `Bell` | Nothing sounds, as with the core one |
 | 4 `GetState` | Shift keys and Caps Lock as this program was last told, buttons as `QueryPointer` tells them; group 1 always |
 | 5, 7 (pressing shift keys, how keys repeat) | Taken, logged once, and nothing done, as with the core's: most programs end at any error |
-| 9, 11, 14, 16, 18, 20, 23 (another keyboard map) | `Access`: it would change the keyboard for all. 23 also reads the whole map at once, which is refused with it |
+| 9, 11, 14, 16, 18, 20 (another keyboard map) | `Access`: it would change the keyboard for all |
+| 23 `GetKbdByName` | Nothing found and nothing loaded, without an error: its answer has room for that |
 | 6 `GetControls` | One group; repeating on, after 500 ms, every 33 ms |
 | 8 `GetMap` | Kinds of key, signs, shift keys and the names behind them (`Alt` is Mod1, `LevelThree` is Mod5), only the parts and keys asked for. No actions, no behaviours. A part that was asked for is marked as there, also when it is empty: libraries give up otherwise |
 | 10 `GetCompatMap` | One rule, for Caps Lock, that does nothing: libX11 fails at none |

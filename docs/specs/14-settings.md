@@ -349,7 +349,7 @@ It works in a safe start too: that needs no driver.
 - Letters that need a dead key come with 59: on `de` no `é`, on `pt` no `ã`, on `fr` no `ê`. On `fr` Caps Lock doesn't give digits, as it does on Windows, and Control with the key 0x1A is 30, not 27. `ø`, `ã`, `õ` and `¤` aren't in code page 437, so DOS programs get nothing for them.
 - Num Lock does nothing. Windows programs in a terminal that read single keys get letters outside ASCII as two (`ReadConsoleInputW`, `_getch`), and `MapVirtualKey`, `ToUnicode`, `VkKeyScan` and `GetKeyboardLayout` aren't there. `setxkbmap` and
   `xmodmap` change nothing. DOS programs that read the keyboard's port themselves see a US one, as on a PC without `KEYB`.
-- A shortcut of a Qt program on a sign of the third level doesn't work: `²` or `[` in `kcalc`. It was put down to `Mode_switch`, but with `ISO_Level3_Shift` (46, stage 2) it still does nothing, so the cause isn't known. As text those signs arrive in Qt, GTK 3 and GTK 4.
+- A shortcut of a Qt program on a sign of the third level doesn't work: `²` or `[` in `kcalc`. It was put down to `Mode_switch`. With `ISO_Level3_Shift` (46, stage 2) `²` still does nothing, also not from the key `²` on `fr`, which needs no third level: the cause isn't known. As text those signs arrive in Qt, GTK 3 and GTK 4.
 - Every Windows program gets a letter's number in Unicode with `WM_CHAR`, also one that asked for the old kind (`RegisterClassA`), which expects code page 1252: right for `ö` and `£`, wrong for `€`.
 - A DOS program that reads a pipe gets the bytes of an arrow key (`ESC [ A`) as that key and 0x7F as Backspace when they are there early, and as they are when they come late or from a file.
 - `TZ` isn't heeded by Windows and DOS programs.

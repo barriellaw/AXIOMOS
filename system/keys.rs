@@ -72,6 +72,10 @@ fn capital(c: char) -> Option<char> {
     let mut back = big.to_lowercase();
     (back.next() == Some(c) && back.next().is_none()).then_some(big)
 }
+/// Whether Caps Lock takes the key's other sign, as `gives` does: of its first two, and of the two on the third level.
+pub fn by_caps(layout: u8, code: u8) -> (bool, bool) { (capital(sign(layout, code, false, false)) == Some(sign(layout, code, true, false)), capital(sign(layout, code, false, true)).is_some()) }
+/// Whether one of its first two signs has any capital, also one that `capital` doesn't take, such as that of µ: libraries elsewhere might.
+pub fn has_capital(layout: u8, code: u8) -> bool { [false, true].iter().any(|s| { let c = sign(layout, code, *s, false); c.to_uppercase().next() != Some(c) }) }
 fn us(code: u8, shift: bool) -> char {
     match code { 0..=57 => (if shift { SHIFT } else { PLAIN })[code as usize] as char, 0x47..=0x53 => PAD[code as usize - 0x47] as char, 0x56 => if shift { '>' } else { '<' }, 0x9C => '\r', 0xB5 => '/', _ => NO }
 }

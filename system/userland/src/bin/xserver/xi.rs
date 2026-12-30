@@ -15,8 +15,8 @@ const KINDS: u32 = (1 << 18) - 1;
 /// A place in 65536ths, as events have it.
 fn fine(w: W, (x, y): (i32, i32)) -> W { w.w((x as u32) << 16).w((y as u32) << 16) }
 /// The keys that shift: those held, those that wait, those that lock, and all. Then the same for the group of signs, a byte for each: the second
-/// one while the key for the third level is held. GTK 4 goes by that, and the others by the state.
-fn shifts(w: W, state: u16) -> W { let (s, g) = (state as u32 & 0xFF, (state >> 7 & 1) as u8); w.w(s & !2).w(0).w(s & 2).w(s).b(&[g, 0, 0, g]) }
+/// one while the key for the third level is held, for programs that don't use XKEYBOARD (`grouped`): GTK 4 goes by that then. For the others there is one group, and the third level is one of its.
+fn shifts(w: W, (state, grouped): (u16, bool)) -> W { let (s, g) = (state as u32 & 0xFF, (grouped && state >> 7 & 1 == 1) as u8); w.w(s & !2).w(0).w(s & 2).w(s).b(&[g, 0, 0, g]) }
 /// The buttons held, the first of them as bit 1.
 fn held(w: W, state: u16) -> W { w.w((state as u32 >> 8 & 31) << 1) }
 /// An event of any length. Its place among the answers is filled in when it is sent.
@@ -27,17 +27,17 @@ fn mask(r: &mut R, n: u16) -> Res<u32> { let b = r.take(n as usize * 4)?; Ok(b.f
 
 /// A key, a button or a move, as it is told to a window. `at` is on the screen and `o` is where the window begins.
 #[allow(clippy::too_many_arguments)]
-pub fn does(kind: u8, n: u8, now: u32, on: u32, child: u32, at: (i32, i32), o: (i32, i32), state: u16) -> Vec<u8> {
+pub fn does(kind: u8, n: u8, now: u32, on: u32, child: u32, at: (i32, i32), o: (i32, i32), state: (u16, bool)) -> Vec<u8> {
     let d = if kind < 4 { KEYBOARD } else { POINTER } as i32;
     let w = W::default().h(kind as i32).h(d).w(now).w(n as u32).w(ROOT).w(on).w(child);
-    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).h(1).h(0).h(d).h(0).w(0), state), state))
+    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).h(1).h(0).h(d).h(0).w(0), state), state.0))
 }
 /// The pointer or the keyboard comes or goes.
 #[allow(clippy::too_many_arguments)]
-pub fn comes(kind: u8, mode: u8, how: u8, now: u32, on: u32, at: (i32, i32), o: (i32, i32), focus: bool, state: u16) -> Vec<u8> {
+pub fn comes(kind: u8, mode: u8, how: u8, now: u32, on: u32, at: (i32, i32), o: (i32, i32), focus: bool, state: (u16, bool)) -> Vec<u8> {
     let d = if kind > 8 { KEYBOARD } else { POINTER } as i32;
     let w = W::default().h(kind as i32).h(d).w(now).h(d).u8(mode).u8(how).w(ROOT).w(on).w(0);
-    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(focus as u8).h(1), state), state))
+    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(focus as u8).h(1), state), state.0))
 }
 /// The same without a window: only that it happened, and how far the pointer went.
 fn raw(kind: u8, n: u8, now: u32, by: Option<(i32, i32)>) -> Vec<u8> {
@@ -48,6 +48,8 @@ fn raw(kind: u8, n: u8, now: u32, by: Option<(i32, i32)>) -> Vec<u8> {
 }
 
 impl<D: Desktop> Server<D> {
+    /// Whether a program takes the third level for a second group, as those do that don't know of XKEYBOARD.
+    pub fn grouped(&mut self, who: u32) -> bool { self.client(who).is_some_and(|c| !c.keys_of.there) }
     /// The kinds of event a program chose for one of its windows, or for the root, from the pointer or the keyboard.
     pub fn chosen(&mut self, who: u32, id: u32, device: u16) -> u32 {
         let Some(c) = self.client(who).filter(|c| !c.chosen.is_empty()) else { return 0 };
@@ -73,7 +75,7 @@ impl<D: Desktop> Server<D> {
             // The first version's questions: which version there is, and which devices, of which it knows none.
             1 => self.answer(who, reply(1, W::default().h(2).h(0).u8(1))),
             2 => self.answer(who, reply(2, W::default())),
-            40 => { let (id, d) = (r.u32()?, r.u16()?); if d != POINTER { return Err((DEVICE, d as u32)); } self.mine(who, id)?; let (child, at, o, state) = self.where_is(who, id); self.answer(who, reply(0, held(shifts(fine(fine(W::default().w(ROOT).w(child), at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(0).h(1), state), state))) }
+            40 => { let (id, d) = (r.u32()?, r.u16()?); if d != POINTER { return Err((DEVICE, d as u32)); } self.mine(who, id)?; let ((child, at, o, state), g) = (self.where_is(who, id), self.grouped(who)); self.answer(who, reply(0, held(shifts(fine(fine(W::default().w(ROOT).w(child), at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(0).h(1), (state, g)), state))) }
             41 => { self.say("a program would like to move the pointer, which it can't".into()); Ok(()) }
             // Pointers of another shape don't show, nothing is ever held back, and there is nothing to delete.
             42 | 53 | 58 => Ok(()),

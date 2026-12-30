@@ -15,13 +15,23 @@ mod keys;
 #[path = "../system/userland/src/bin/xserver/proto.rs"]
 #[allow(dead_code)]
 mod proto;
+#[path = "../system/userland/src/bin/xserver/present.rs"]
+#[allow(dead_code)]
+mod present;
+#[path = "../system/userland/src/bin/xserver/randr.rs"]
+#[allow(dead_code)]
+mod randr;
 #[path = "../system/userland/src/bin/xserver/tree.rs"]
 #[allow(dead_code)]
 mod tree;
 #[path = "../system/userland/src/bin/xserver/xi.rs"]
 #[allow(dead_code)]
 mod xi;
+#[path = "../system/userland/src/bin/xserver/xkb.rs"]
+#[allow(dead_code)]
+mod xkb;
 use std::collections::BTreeMap;
+use proto::{PRESENT, RANDR, XKB};
 use tree::{Desktop, Server};
 
 // ---- a desktop that remembers ----
@@ -821,7 +831,7 @@ fn xinput_says_what_there_is() {
     let r = p.ask(&mut s, q(98, 0).h(15).h(0).b(b"XInputExtension"));
     assert_eq!(r[8..12], [1, XI, 64, 128]);
     let r = p.ask(&mut s, q(99, 0));
-    assert_eq!((r[1], &r[32..60]), (3, &b"\x0cBIG-REQUESTS\x0fXInputExtension"[..28]));
+    assert_eq!((r[1], &r[32..60]), (6, &b"\x0cBIG-REQUESTS\x0fXInputExtension"[..28]));
     // The older version's question comes first. Then the lower of what is asked for and what there is.
     let r = p.ask(&mut s, q(XI, 1).h(15).h(0).b(b"XInputExtension"));
     assert_eq!((r[1], u16at(&r, 8), r[12]), (1, 2, 1));
@@ -2234,7 +2244,7 @@ fn xfixes_tells_who_has_what() {
     let r = b.p.ask(&mut s, q(98, 0).h(6).h(0).b(b"XFIXES"));
     assert_eq!(r[8..12], [1, FIXES, 81, 133]);
     let list = b.p.ask(&mut s, q(99, 0));
-    assert!(list[1] == 3 && list.windows(7).any(|w| w == b"\x06XFIXES"));
+    assert!(list[1] == 6 && list.windows(7).any(|w| w == b"\x06XFIXES"));
     let mut version = |a, c| { let r = b.p.ask(&mut s, q(FIXES, 0).ws(&[a, c])); (u32at(&r, 8), u32at(&r, 12)) };
     assert_eq!([version(6, 0), version(2, 0), version(1, 3), version(0, 0)], [(2, 0), (2, 0), (1, 3), (0, 0)]);
     let listen = |w: u32, name: u32, mask: u32| q(FIXES, 2).ws(&[w, name, mask]);
@@ -2331,7 +2341,7 @@ fn a_hostile_program_does_no_harm() {
                 if d.n(0, 10) == 0 { let now = s.now + d.n(0, 7000) as u32; s.tick(now); if d.n(0, 3) == 0 { elsewhere(&mut s, "x"); } }
             }
             let op = d.n(0, 256) as u8;
-            let op = if op > 240 { FIXES } else if op > 200 { XI } else if op > 135 { d.n(1, 78) as u8 } else { op };
+            let op = if op > 240 { [FIXES, RANDR, XKB, PRESENT][op as usize % 4] } else if op > 200 { XI } else if op > 135 { d.n(1, 78) as u8 } else { op };
             let mut r = q(op, if op == XI { d.n(38, 64) } else if d.n(0, 2) == 0 { d.n(0, 4) } else { d.n(0, 256) } as u8);
             for _ in 0..d.n(0, 14) { r = r.w(match d.n(0, 10) { 0..=4 => p.base + d.n(0, 9) as u32, 5 => good.base + d.n(0, 4) as u32, 6 | 7 => odd[d.n(0, odd.len() as i32) as usize], 8 => (d.n(0, 300) | d.n(0, 300) << 16) as u32, _ => d.n(0, i32::MAX) as u32 }); }
             let mut b = r.done();
@@ -2737,5 +2747,373 @@ fn real_programs_draw_their_windows() {
     let mut titles: Vec<&str> = s.desk.wins.values().map(|w| &w.title[..]).collect();
     titles.sort();
     assert_eq!(titles, { let mut t = there.clone(); t.sort(); t });
+    println!("{:?}", s.log);
+}
+
+// ---- the keyboard and the screen, as newer programs ask for them ----
+/// Lets a program made elsewhere talk to the server's core through a socket, and gives what it says.
+fn stranger(s: &mut S, name: &str, args: &[&str]) -> Option<(String, String)> {
+    use std::{io::{Read, Write}, os::unix::net::UnixListener, process::{Command, Stdio}, time::{Duration, Instant}};
+    let _ = std::fs::create_dir_all("/tmp/.X11-unix");
+    let (n, l) = (90..200).find_map(|n| Some((n, UnixListener::bind(format!("/tmp/.X11-unix/X{n}")).ok()?))).expect("no free display");
+    let (at, screen) = (format!("/tmp/.X11-unix/X{n}"), format!(":{n}"));
+    l.set_nonblocking(true).unwrap();
+    let args: Vec<String> = args.iter().map(|a| a.replace("SCREEN", &screen)).collect();
+    let Ok(mut c) = Command::new(name).args(args).env("DISPLAY", &screen).env_remove("XAUTHORITY").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { let _ = std::fs::remove_file(&at); return None };
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut there: Vec<(u32, std::os::unix::net::UnixStream)> = vec![];
+    while c.try_wait().unwrap().is_none() {
+        if Instant::now() > end { let _ = c.kill(); break; }
+        if let Ok((p, _)) = l.accept() { p.set_nonblocking(true).unwrap(); there.push((s.connect().unwrap(), p)); }
+        for (who, p) in &mut there {
+            let mut b = [0; 65536];
+            if let Ok(n) = p.read(&mut b) && n > 0 { s.feed(*who, &b[..n]); }
+            let out: Vec<u8> = s.output(*who).drain(..).collect();
+            let _ = p.write_all(&out);
+        }
+        std::thread::sleep(Duration::from_micros(300));
+    }
+    let _ = std::fs::remove_file(&at);
+    let (mut a, mut b) = (String::new(), String::new());
+    c.stdout.take().unwrap().read_to_string(&mut a).unwrap();
+    c.stderr.take().unwrap().read_to_string(&mut b).unwrap();
+    Some((a, b))
+}
+/// What `XKEYBOARD` says of the keys, read as libX11 and libxkbcommon do.
+struct Map { kinds: Vec<(u8, Vec<(u8, u8)>, u8)>, keys: BTreeMap<u8, (u8, Vec<u32>)>, held: BTreeMap<u8, u8>, named: Vec<u8>, behind: BTreeMap<u8, u16> }
+fn ask_map(full: u16, some: u16, parts: [u8; 14]) -> Q { let p = parts; q(XKB, 8).h(0x100).h(full).h(some).b(&p[..8]).h(p[8] as u16).b(&p[9..13]).b(&[p[13], 0, 0, 0, 0, 0][..4]) }
+fn map(r: &[u8]) -> Map {
+    assert_eq!((r[0], r[1], u32at(r, 4) as usize * 4 + 32, r[10], r[11]), (1, 3, r.len(), 8, 255));
+    let (kinds, syms, acts, does, own, mods, names) = ((r[14], r[15]), (r[17], r[20]), (r[21], r[24]), (r[25], r[26]), (r[28], r[29]), (r[31], r[32]), (r[34], r[35]));
+    let mut at = 40;
+    let mut take = |n: usize| { at += n; &r[at - n..at] };
+    let mut m = Map { kinds: vec![], keys: BTreeMap::new(), held: BTreeMap::new(), named: vec![], behind: BTreeMap::new() };
+    for _ in 0..kinds.1 {
+        let k = take(8);
+        let (by, plain, behind, levels, n) = (k[0], k[1], u16at(k, 2), k[4], k[5]);
+        assert_eq!((by, k[6]), (plain | if behind & 4 != 0 { 0x80 } else { 0 }, 0));
+        m.kinds.push((by, (0..n).map(|_| { let e = take(8); assert_eq!((e[0], e[1]), (1, e[3] | if u16at(e, 4) & 4 != 0 { 0x80 } else { 0 })); assert!(e[2] < levels && e[1] & !by == 0); (e[1], e[2]) }).collect(), levels));
+    }
+    let mut all = 0;
+    for k in 0..syms.1 { let h = take(8); let n = u16at(h, 6); assert_eq!((h[4] as u16 * h[5] as u16, &h[1..4]), (n, &[0; 3][..])); all += n; let s = take(n as usize * 4).chunks(4).map(|s| u32at(s, 0)).collect(); m.keys.insert(syms.0 + k, (h[0], s)); }
+    assert_eq!((all, u16at(r, 22), r[27], r[30]), (u16at(r, 18), 0, 0, 0));
+    assert!(take((acts.1 as usize).div_ceil(4) * 4).iter().all(|b| *b == 0));
+    let _ = (does, own);
+    let named = u16at(r, 38).count_ones() as usize;
+    m.named = take(named.div_ceil(4) * 4)[..named].to_vec();
+    let n = r[33] as usize;
+    for k in take((n * 2).div_ceil(4) * 4)[..n * 2].chunks(2) { assert!(k[0] >= mods.0 && k[0] - mods.0 < mods.1); m.held.insert(k[0], k[1]); }
+    for k in take(r[36] as usize * 4).chunks(4) { assert!(k[0] >= names.0 && k[0] - names.0 < names.1); m.behind.insert(k[0], u16at(k, 2)); }
+    assert_eq!(at, r.len());
+    m
+}
+impl Map {
+    /// The sign of a key with these shift keys held. Where a key doesn't go by Caps Lock, the library makes a capital itself.
+    fn gives(&self, key: u8, mods: u8) -> Option<char> {
+        let (kind, signs) = &self.keys[&key];
+        let (by, to, levels) = &self.kinds[*kind as usize];
+        assert!(signs.len() == *levels as usize || signs.is_empty());
+        let c = *signs.get(to.iter().find(|t| t.0 == mods & by).map_or(0, |t| t.1) as usize)?;
+        let c = char::from_u32(match c { 0x20..=0xFF | 0x20AC => c, 0x0100_0000.. => c & 0xFF_FFFF, 0xFFAA..=0xFFBF => c - 0xFF80, _ => return None })?;
+        Some(if mods & 2 != 0 && by & 2 == 0 { let mut u = c.to_uppercase(); let b = u.next()?; if u.next().is_none() { b } else { '\u{1E9E}' } } else { c })
+    }
+}
+/// A program that asks in the new way types what the kernel would, whatever is held, on all keyboards. One that asks in the old way finds the same signs.
+#[test]
+fn both_ways_say_the_same_of_every_key() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let mut seen = 0;
+    for layout in 0..keys::NAMES.len() as u8 {
+        s.input.layout = layout;
+        let r = p.ask(&mut s, ask_map(0xFF, 0, [0; 14]));
+        let m = map(&r);
+        assert_eq!((m.keys.len(), m.named.as_slice()), (248, &[0, 8, 0x80][..]));
+        // The first four kinds are known by their place.
+        assert_eq!(m.kinds[..4].iter().map(|k| (k.0, k.2)).collect::<Vec<_>>(), [(0, 1), (1, 2), (3, 2), (1, 2)]);
+        for scan in 1..=0x58u8 {
+            for held in 0..8 {
+                let (shift, caps, third) = (held & 1 != 0, held & 2 != 0, held & 4 != 0);
+                if third && !keys::has_third(layout) { continue; }
+                let (c, _) = keys::gives(layout, scan, keys::Held { shift, caps, third, ..Default::default() });
+                // The number pad's signs have numbers of their own.
+                if c < ' ' || c == '\x7f' { continue; }
+                assert_eq!(m.gives(scan + 8, shift as u8 | (caps as u8) << 1 | (third as u8) << 7), Some(c), "{} key {scan:#x} shift {shift} caps {caps} third {third}: {:x?}", keys::NAMES[layout as usize], m.keys[&(scan + 8)]);
+                seen += 1;
+            }
+        }
+        // The old way: the same signs, and the same keys that shift. Only the key for the third level has another name.
+        let (old, shifts) = table(&mut s, &mut p);
+        for (k, (_, signs)) in &m.keys {
+            let o = old[*k as usize];
+            if o[0] == 0xFF7E { assert_eq!((*k, signs.as_slice()), (108, &[0xFE03][..])); continue; }
+            for (i, sign) in o.iter().enumerate() { if *sign != 0 && !(i == 1 && o[1] == o[0]) { assert_eq!(signs.get(i), Some(sign), "{layout} {k} {o:x?} {signs:x?}"); } }
+        }
+        let flat: BTreeMap<u8, u8> = shifts.iter().enumerate().flat_map(|(b, k)| k.iter().map(move |k| (*k, 1 << b))).collect();
+        assert_eq!(m.held, flat);
+        assert_eq!(m.behind, flat.iter().filter(|k| *k.1 > 7).map(|(k, b)| (*k, if *b == 8 { 2 } else { 4 })).collect());
+    }
+    println!("{seen} signs");
+    assert!(seen > 3000);
+}
+/// A program may ask for some parts, and for some keys.
+#[test]
+fn parts_of_the_keyboard() {
+    let mut s = server();
+    s.input.layout = 2;
+    let p = P::new(&mut s);
+    let only = |s: &mut S, some: u16, parts: [u8; 14]| map(&p.ask(s, ask_map(0, some, parts)));
+    let m = only(&mut s, 2, [9, 9, 24, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!((m.kinds.len(), m.keys.keys().copied().collect::<Vec<_>>(), m.held.len(), m.named.len()), (0, vec![24, 25], 0, 0));
+    let m = only(&mut s, 0x45, [2, 1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 50, 13, 0]);
+    assert_eq!((m.kinds.len(), m.keys.len(), m.held, m.named), (1, 0, BTreeMap::from([(50, 1), (62, 1)]), vec![8]));
+    let mut no = |full, some, parts| p.error(&mut s, ask_map(full, some, parts));
+    // More keys or kinds than there are, a part that is no part, and one both whole and not.
+    assert_eq!([no(0, 2, [0, 0, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), no(0, 2, [0, 0, 200, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), no(0, 1, [9, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), no(0x100, 0, [0; 14]), no(2, 2, [0; 14])], [2, 2, 2, 2, 8]);
+    assert_eq!(no(0, 2, [0, 0, 200, 56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+}
+/// Names, lamps, how it repeats, what is held: the rest of what libraries ask first.
+#[test]
+fn what_else_there_is_to_know_of_the_keyboard() {
+    let mut s = server();
+    s.input.layout = 2;
+    let mut p = P::new(&mut s);
+    let name = |s: &mut S, a: u32| { let r = p.ask(s, q(17, 0).w(a)); String::from_utf8(r[32..32 + u16at(&r, 8) as usize].to_vec()).unwrap() };
+    assert_eq!(p.ask(&mut s, q(98, 0).h(9).h(0).b(b"XKEYBOARD"))[8..12], [1, XKB, 85, 137]);
+    // Version 1 there is, version 2 there isn't.
+    assert_eq!([1, 2].map(|v| p.ask(&mut s, q(XKB, 0).h(v).h(0))[1]), [1, 0]);
+    let r = p.ask(&mut s, q(XKB, 17).h(0x100).h(0).w(!0));
+    // All fourteen kinds of name but those of what there is none of.
+    let which = u32at(&r, 8);
+    assert_eq!((which, r[12], r[13], r[14], r[15], u16at(&r, 16), r[18], r[19], u32at(&r, 20)), (0x3FFF, 8, 255, 9, 1, 7, 8, 248, 1));
+    assert_eq!(r.len(), 32 + u32at(&r, 4) as usize * 4);
+    let levels: usize = u16at(&r, 26) as usize;
+    let atoms = |from: usize, n: usize| (0..n).map(|i| u32at(&r, from + i * 4)).collect::<Vec<_>>();
+    let first: Vec<_> = atoms(32, 15).into_iter().map(|a| name(&mut s, a)).collect();
+    assert_eq!((&first[0][..], &first[2][..], &first[6..10]), ("evdev", "German", &["ONE_LEVEL", "TWO_LEVEL", "ALPHABETIC", "KEYPAD"].map(String::from)[..]));
+    let counts = &r[32 + 60..32 + 60 + 9];
+    assert_eq!(counts.iter().map(|n| *n as usize).sum::<usize>(), levels);
+    let rest = 32 + 60 + 12 + levels * 4;
+    let last: Vec<_> = atoms(rest, 5).into_iter().map(|a| name(&mut s, a)).collect();
+    assert_eq!(last, ["Caps Lock", "NumLock", "Alt", "LevelThree", "German"]);
+    let of = |key: usize| std::str::from_utf8(&r[rest + 20 + (key - 8) * 4..][..4]).unwrap().trim_end_matches('\0');
+    assert_eq!([9, 24, 36, 38, 65, 66, 94, 108, 111, 118, 135].map(of), ["ESC", "AD01", "RTRN", "AC01", "SPCE", "CAPS", "LSGT", "RALT", "UP", "INS", "COMP"]);
+    assert_eq!(rest + 20 + 248 * 4, r.len());
+    // Repeating after 500 ms, every 33. One group. A lamp for Caps Lock. A held key comes as presses only.
+    let c = p.ask(&mut s, q(XKB, 6).h(0x100).h(0));
+    assert_eq!((c.len(), c[9], u16at(&c, 20), u16at(&c, 22)), (92, 1, 500, 33));
+    let lamps = p.ask(&mut s, q(XKB, 13).h(0x100).h(0).w(3));
+    assert_eq!((lamps.len(), u32at(&lamps, 8), lamps[16], lamps[36]), (56, 3, 2, 2));
+    assert_eq!(p.ask(&mut s, q(XKB, 21).h(0x100).h(0).ws(&[1, 1, 0, 0, 0]))[8..16], [1, 0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(p.ask(&mut s, q(XKB, 10).h(0x100).h(0x100).h(0).h(0)).len(), 48);
+    assert_eq!(p.ask(&mut s, q(XKB, 24).h(0x100).h(0).b(&[0; 4]).h(0).h(0))[1], 3);
+    // Another keyboard there isn't, and this one can't be changed.
+    assert_eq!([2, 0, 0x200].map(|d| p.error(&mut s, q(XKB, 4).h(d).h(0))), [137; 3]);
+    // 23 has room for a no in its answer: nothing found, nothing loaded.
+    let no = p.ask(&mut s, q(XKB, 23).h(0x100).h(0).h(0).b(&[1, 0]).ws(&[0; 2]));
+    assert_eq!((no.len(), no[1], &no[8..12], u32at(&no, 12)), (32, 3, &[8, 255, 0, 0][..], 0));
+    assert_eq!([9, 11, 14, 16, 18, 20].map(|n| p.error(&mut s, q(XKB, n).h(0x100).h(0).ws(&[0; 24]))), [10; 6]);
+    // What the core's requests take without doing it ends nobody here either: most programs end at any error.
+    assert_eq!([5, 7].map(|n| p.error(&mut s, q(XKB, n).h(0x100).h(0).ws(&[0; 24]))), [0; 2]);
+    assert_eq!([22, 25, 101].map(|n| p.error(&mut s, q(XKB, n).h(0x100).h(0).ws(&[0; 24]))), [1; 3]);
+    // The lamp by its name, and one that isn't there.
+    let lamp = |s: &mut S, name: u32| { let r = p.ask(s, q(XKB, 15).h(0x100).h(0).h(0).h(0).w(name)); assert_eq!((r.len(), u32at(&r, 8)), (32, name)); (r[12], r[14], r[20], r[28]) };
+    let caps = u32at(&p.ask(&mut s, q(16, 0).h(9).h(0).b(b"Caps Lock")), 8);
+    assert_eq!([caps, 1].map(|n| lamp(&mut s, n)), [(1, 1, 2, 1), (0, 0, 0, 0)]);
+    assert_eq!([p.error(&mut s, q(XKB, 3).h(0x100).h(0).ws(&[0; 5])), p.error(&mut s, q(XKB, 99)), p.error(&mut s, q(XKB, 8).h(0x100))], [0, 1, 16]);
+    p.next += 1;
+}
+/// The shift keys as events: to whoever asked, only with the keyboard, after the key that did it, and nobody learns of another's.
+#[test]
+fn shift_keys_are_told_to_the_one_with_the_keyboard() {
+    let mut s = server();
+    s.input.layout = 2;
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let state = |mask: u16| q(XKB, 1).h(0x100).h(4).h(0).h(0).h(0).h(0).h(mask).h(mask);
+    p.fine(&mut s, state(0x3FFF));
+    o.fine(&mut s, state(0x3FFF));
+    let w = shown(&mut s, &mut p, KEYS);
+    let short = |e: &Vec<u8>| if e[0] & 127 == 85 { (e[0], e[1], e[9], e[10], e[12], e[28], e[29]) } else { (e[0], e[1], u16at(e, 28) as u8, 0, 0, 0, 0) };
+    let mut key = |s: &mut S, kind: u32, scan: u32, mods: u32| { happens(s, 1, kind, &[scan, 0, mods, 2]); p.hear(s).iter().map(short).collect::<Vec<_>>() };
+    // Shift down: its own event, then the news, with the key and that it went down. Then a key, without news.
+    assert_eq!(key(&mut s, 1, 42, 1), [(2, 50, 0, 0, 0, 0, 0), (85, 2, 1, 1, 0, 50, 2)]);
+    assert_eq!(key(&mut s, 1, 30, 1), [(2, 38, 1, 0, 0, 0, 0)]);
+    assert_eq!(key(&mut s, 6, 42, 0), [(3, 50, 1, 0, 0, 0, 0), (85, 2, 0, 0, 0, 50, 3)]);
+    // Caps Lock is locked and not held, and right Alt is the fifth.
+    assert_eq!(key(&mut s, 1, 58, 16)[1], (85, 2, 2, 0, 2, 66, 2));
+    assert_eq!(key(&mut s, 6, 58, 16).len(), 1);
+    assert_eq!(key(&mut s, 1, 0xB8, 24)[1], (85, 2, 0x82, 0x80, 2, 108, 2));
+    // Nothing of all that was for the other one, nor does it learn by asking.
+    assert!(o.hear(&mut s).is_empty());
+    assert_eq!(o.ask(&mut s, q(XKB, 4).h(0x100).h(0))[8..12], [0; 4]);
+    // It gets the keyboard, and hears what is down before its first key.
+    let v = o.window(&mut s, ROOT, [0, 0, 50, 50], EVENTS, &[KEYS]);
+    o.map(&mut s, v);
+    let e = o.hear(&mut s);
+    assert_eq!(e.iter().filter(|e| e[0] == 85).map(short).collect::<Vec<_>>(), [(85, 2, 0x82, 0x80, 2, 0, 0)]);
+    assert_eq!(o.ask(&mut s, q(XKB, 4).h(0x100).h(0))[8..12], [0x82, 0x80, 0, 2]);
+    // Both are let go there. The first one hears that when it has the keyboard again.
+    p.hear(&mut s);
+    happens(&mut s, 2, 6, &[0xB8, 0, 0, 2]);
+    assert!(p.hear(&mut s).is_empty());
+    happens(&mut s, 1, 1, &[30, 0, 0, 2]);
+    let e: Vec<_> = p.hear(&mut s).iter().map(short).collect();
+    assert_eq!(e, [(85, 2, 0, 0, 0, 0, 0), (2, 38, 0, 0, 0, 0, 0)]);
+    let _ = w;
+    // Who asked for a part of it only hears of that part, and who takes it back hears nothing.
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(4).h(0).h(0).h(0).h(0).h(0x3FFF).h(8));
+    let mut n = |scan: u32, mods: u32| { happens(&mut s, 1, 1, &[scan, 0, mods, 2]); p.hear(&mut s).len() };
+    assert_eq!([n(42, 1), n(58, 17)], [1, 2]);
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(4).h(4).h(0).h(0).h(0));
+    happens(&mut s, 1, 6, &[58, 0, 0, 2]);
+    assert_eq!(p.hear(&mut s).len(), 1);
+}
+/// Buttons too are told as the older question tells them: not those that are pressed in another program's window.
+#[test]
+fn a_button_elsewhere_is_not_told_with_the_shift_keys() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    let v = o.window(&mut s, ROOT, [0, 0, 50, 50], EVENTS, &[KEYS]);
+    o.map(&mut s, v);
+    shown(&mut s, &mut p, KEYS | CLICKS);
+    let buttons = |s: &mut S, p: &P| { let (new, old) = (p.ask(s, q(XKB, 4).h(0x100).h(0)), p.ask(s, q(38, 0).w(ROOT))); (u16at(&new, 24) >> 8, u16at(&old, 24) >> 8) };
+    happens(&mut s, 2, 3, &[5, 5, 0]);
+    assert_eq!((buttons(&mut s, &p), buttons(&mut s, &o)), ((1, 1), (0, 0)));
+}
+/// A name that the server gives in an answer is its own from then on, also when a program had made it first: it goes with nobody.
+#[test]
+fn names_in_answers_stay() {
+    let mut s = server();
+    let (a, b) = (P::new(&mut s), P::new(&mut s));
+    let all: [&[u8]; 5] = [b"AXIOM", b"evdev", b"LevelThree", b"Caps Lock", b"US"];
+    let make = |s: &mut S, p: &P, n: &[u8]| u32at(&p.ask(s, q(16, 0).h(n.len() as u16).h(0).b(n)), 8);
+    let made = all.map(|n| make(&mut s, &a, n));
+    b.ask(&mut s, q(RANDR, 42).w(ROOT).w(1));
+    b.ask(&mut s, q(XKB, 17).h(0x100).h(0).w(0x3FFF));
+    s.gone(a.who);
+    let c = P::new(&mut s);
+    for i in 0..40 { make(&mut s, &c, format!("evil{i}").as_bytes()); }
+    for (n, id) in all.iter().zip(made) { let r = b.ask(&mut s, q(17, 0).w(id)); assert_eq!((r[0], &r[32..32 + n.len()]), (1, *n)); }
+}
+/// Another keyboard: told to those that asked, before the first key of it. What comes behind the masks is as wide as the kind has details.
+#[test]
+fn a_new_keyboard_in_the_new_way() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    // As GTK, Qt and winit ask: new keyboard, map and state, and as many others with them as there are.
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(0xFFF).h(0).h(0).h(0x87).h(0x87).h(1).h(1).h(0x3FFF).h(0x3FFF).ws(&[0; 6]).h(0).h(0).b(&[0; 6]).h(0).h(0).h(0).h(0));
+    happens(&mut s, 1, 1, &[0x15, 0, 0, 2]);
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (e[0], e[1])).collect::<Vec<_>>(), [(85, 0), (85, 1), (34, 0), (34, 0), (2, 29)]);
+    assert_eq!((&e[0][8..14], u16at(&e[0], 16)), (&[3, 3, 8, 255, 8, 255][..], 1));
+    assert_eq!((e[1][8], u16at(&e[1], 10), e[1][12], e[1][13]), (3, 0x87, 8, 255));
+    // A kind that isn't one, one switched off that wasn't named, and masks that are cut off.
+    assert_eq!([p.error(&mut s, q(XKB, 1).h(0x100).h(0x1000).h(0).h(0).h(0).h(0)), p.error(&mut s, q(XKB, 1).h(0x100).h(0).h(4).h(0).h(0).h(0)), p.error(&mut s, q(XKB, 1).h(0x100).h(4).h(0).h(0).h(0).h(0))], [8, 8, 16]);
+    // XInput's group is for those that don't know of all this.
+    p.fine(&mut s, choose(w, 1, 0b1100));
+    let mut told = |s: &mut S| { happens(s, 1, 1, &[0x10, 0, 8, 2]); let e = p.hear(s); let e = e.iter().find(|e| e[0] == 35).unwrap(); (u32at(e, 72), e[76..80].to_vec()) };
+    assert_eq!(told(&mut s), (0x80, vec![1, 0, 0, 1]));
+    s.feed(p.who, &q(XKB, 0).h(1).h(0).done());
+    assert_eq!(told(&mut s), (0x80, vec![0; 4]));
+}
+/// One screen, one place where it goes out, one size: what is asked first, and that all parts name each other.
+#[test]
+fn there_is_one_screen() {
+    let mut s = server();
+    let p = P::new(&mut s);
+    assert_eq!(p.ask(&mut s, q(98, 0).h(5).h(0).b(b"RANDR"))[8..12], [1, RANDR, 89, 140]);
+    assert_eq!([(1, 5), (1, 6), (1, 2), (2, 0), (0, 9)].map(|(a, b)| { let r = p.ask(&mut s, q(RANDR, 0).ws(&[a, b])); (u32at(&r, 8), u32at(&r, 12)) }), [(1, 5), (1, 5), (1, 2), (1, 5), (0, 9)]);
+    for n in [8, 25] {
+        let r = p.ask(&mut s, q(RANDR, n).w(ROOT));
+        assert_eq!((r.len(), [16, 18, 20, 22].map(|i| u16at(&r, i))), (32 + 4 + 4 + 32 + 8, [1, 1, 1, 8]));
+        assert_eq!((u32at(&r, 40), u16at(&r, 44), u16at(&r, 46), &r[72..80]), (0x23, 1280, 800, &b"1280x800"[..]));
+        // The rate comes from the clock and the size of a whole picture.
+        assert_eq!(u32at(&r, 48) as f64 / (u16at(&r, 56) as f64 * u16at(&r, 64) as f64), 60.0);
+        let (crtc, output) = (u32at(&r, 32), u32at(&r, 36));
+        let o = p.ask(&mut s, q(RANDR, 9).ws(&[output, 0]));
+        assert_eq!((u32at(&o, 12), u32at(&o, 16), u32at(&o, 20), [26, 28, 30, 32, 34].map(|i| u16at(&o, i)), u32at(&o, 36), u32at(&o, 40), &o[44..49]), (crtc, 339, 212, [1, 1, 1, 0, 5], crtc, 0x23, &b"AXIOM"[..]));
+        let c = p.ask(&mut s, q(RANDR, 20).ws(&[crtc, 0]));
+        assert_eq!(([12, 14, 16, 18].map(|i| u16at(&c, i)), u32at(&c, 20), u32at(&c, 32), u32at(&c, 36), c.len()), ([0, 0, 1280, 800], 0x23, output, output, 40));
+    }
+    assert_eq!(u32at(&p.ask(&mut s, q(RANDR, 31).w(ROOT)), 8), 0x22);
+    let m = p.ask(&mut s, q(RANDR, 42).w(ROOT).b(&[1, 0, 0, 0]));
+    assert_eq!((m.len(), u32at(&m, 12), u32at(&m, 16), m[36], u16at(&m, 38), u16at(&m, 44), u16at(&m, 46), u32at(&m, 48), u32at(&m, 56)), (60, 1, 1, 1, 1, 1280, 800, 339, 0x22));
+    let info = p.ask(&mut s, q(RANDR, 5).w(ROOT));
+    assert_eq!((info.len(), u16at(&info, 32), u16at(&info, 34), u16at(&info, 42)), (32 + 8 + 4, 1280, 800, 60));
+    assert_eq!((p.ask(&mut s, q(RANDR, 27).w(0x21)).len(), p.ask(&mut s, q(RANDR, 28).w(0x21)).len(), p.ask(&mut s, q(RANDR, 6).w(ROOT))[8..16].to_vec()), (96, 36, vec![0, 5, 32, 3, 0, 5, 32, 3]));
+    p.fine(&mut s, q(RANDR, 4).w(ROOT).h(7).h(0));
+    // What there isn't, what can't be changed, what doesn't exist, and too little.
+    assert_eq!([p.error(&mut s, q(RANDR, 9).ws(&[1, 0])), p.error(&mut s, q(RANDR, 20).ws(&[1, 0])), p.error(&mut s, q(RANDR, 25).w(5)), p.error(&mut s, q(RANDR, 25))], [140, 141, 3, 16]);
+    assert_eq!([7, 12, 13, 14, 16, 17, 18, 19, 26, 43, 44].map(|n| p.error(&mut s, q(RANDR, n).ws(&[ROOT, 0, 0, 0, 0, 0, 0]))), [10; 11]);
+    assert_eq!([1, 3, 33, 45, 46].map(|n| p.error(&mut s, q(RANDR, n).w(ROOT))), [1; 5]);
+    // Some have room for a no in their answer. Two are taken and do nothing: how bright the colours are, and which screen is the first.
+    assert_eq!([2, 21, 29].map(|n| { let r = p.ask(&mut s, q(RANDR, n).ws(&[ROOT, 0, 0, 0, 0, 0, 0])); (r[1], r.len()) }), [(3, 32); 3]);
+    assert_eq!([24, 30].map(|n| p.error(&mut s, q(RANDR, n).ws(&[0x21, 0]))), [0; 2]);
+}
+/// What Vulkan's library asks before it draws. It hears of its window's size, and nobody of another's.
+#[test]
+fn present_tells_a_windows_size() {
+    let mut s = server();
+    let (mut p, mut o) = (P::new(&mut s), P::new(&mut s));
+    assert_eq!(p.ask(&mut s, q(98, 0).h(7).h(0).b(b"Present"))[8..12], [1, PRESENT, 0, 0]);
+    assert_eq!([(1, 4), (1, 0), (0, 7)].map(|(a, b)| { let r = p.ask(&mut s, q(PRESENT, 0).ws(&[a, b])); (u32at(&r, 8), u32at(&r, 12)) }), [(1, 0), (1, 0), (0, 7)]);
+    let w = shown(&mut s, &mut p, 0);
+    assert_eq!(p.ask(&mut s, q(PRESENT, 4).w(w))[8..12], [0; 4]);
+    let id = p.id();
+    p.fine(&mut s, q(PRESENT, 3).ws(&[id, w, 7]));
+    let size = |p: &P, s: &mut S, n: u32| { p.say(s, q(12, 0).w(w).h(12).h(0).ws(&[n, 90])); p.hear(s) };
+    let e = size(&p, &mut s, 120);
+    assert_eq!((e.len(), e[0].len(), e[0][0], e[0][1], u16at(&e[0], 8), u32at(&e[0], 12), u32at(&e[0], 16), u16at(&e[0], 24), u16at(&e[0], 26), u16at(&e[0], 32), u16at(&e[0], 34)), (1, 40, 35, PRESENT, 0, id, w, 120, 90, 120, 90));
+    // The same number for another window, somebody else's window, news there is none of, and pictures shown this way.
+    let v = p.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
+    let other = o.id();
+    assert_eq!([p.error(&mut s, q(PRESENT, 3).ws(&[id, v, 1])), o.error(&mut s, q(PRESENT, 3).ws(&[other, w, 1])), p.error(&mut s, q(PRESENT, 3).ws(&[id, w, 16])), p.error(&mut s, q(PRESENT, 1).ws(&[0; 17])), p.error(&mut s, q(PRESENT, 3).w(id))], [8, 3, 2, 1, 16]);
+    p.fine(&mut s, q(PRESENT, 3).ws(&[id, w, 0]));
+    assert!(size(&p, &mut s, 130).is_empty());
+    // So many and no more. What was asked about a window goes with it.
+    let ids: Vec<u32> = (0..65).map(|_| p.id()).collect();
+    assert_eq!(ids.iter().map(|i| p.error(&mut s, q(PRESENT, 3).ws(&[*i, v, 1]))).filter(|e| *e != 0).collect::<Vec<_>>(), [11]);
+    p.fine(&mut s, q(4, 0).w(v));
+    assert!(s.client(p.who).unwrap().shows.is_empty());
+}
+/// Whatever is asked of the three, and however much is missing: an answer of the length it says, an error, or nothing.
+#[test]
+fn nonsense_about_keyboard_and_screen_does_no_harm() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    let mut d = Dice(0x0BAD_CAFE_1234_5678);
+    let mut kinds = [0usize; 3];
+    for i in 0..60_000 {
+        let (op, most) = [(XKB, 26), (RANDR, 47), (PRESENT, 6)][d.n(0, 3) as usize];
+        let mut r = q(op, d.n(0, most) as u8);
+        if op == XKB && d.n(0, 4) != 0 { r = r.h(0x100).h(if d.n(0, 2) == 0 { d.n(0, 0x100) } else { d.n(0, 0x10000) } as u16); }
+        for _ in 0..d.n(0, 12) { r = match d.n(0, 6) { 0 => r.w(w), 1 => r.w(ROOT), 2 => r.w(d.n(0x20, 0x25) as u32), 3 => r.w(d.n(0, 0x4000) as u32), 4 => r.w(!0), _ => r.b(&[d.n(0, 256) as u8, d.n(0, 256) as u8, d.n(0, 256) as u8, d.n(0, 256) as u8]) }; }
+        assert!(s.feed(p.who, &r.done()));
+        for a in p.hear(&mut s) { kinds[match a[0] { 0 => 0, 1 => 1, _ => 2 }] += 1; assert!(a.len() < 8000); }
+        if i % 50 == 0 { s.input.layout = d.n(0, 256) as u8; happens(&mut s, 1, [1, 6][d.n(0, 2) as usize], &[[42, 58, 30, 0xB8][d.n(0, 4) as usize], 0, d.n(0, 32) as u32, d.n(0, 12) as u32]); }
+    }
+    println!("{kinds:?}");
+    assert!(kinds.iter().all(|k| *k > 500), "{kinds:?}");
+}
+/// The libraries of X11 itself read the keyboard and the screen. A keymap that they take as a whole, for every layout.
+#[test]
+fn real_programs_read_the_keyboard() {
+    let mut s = server();
+    let missing = |n: &str| { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{n} is missing"); println!("SKIPPED: {n} is missing"); };
+    let mut all = std::collections::HashSet::new();
+    for (layout, sign) in ["key <AD06> {         [               y,", "key <AE03> {         [               3,        sterling", "key <AD06> {         [               z,", "key <AD01> {         [               a,", "ntilde", "ccedilla", "egrave", "aring", "oslash", "oslash"].iter().enumerate() {
+        s.input.layout = layout as u8;
+        let Some((said, bad)) = stranger(&mut s, "xkbcomp", &["-xkb", "SCREEN", "-"]) else { return missing("xkbcomp") };
+        assert!(said.contains(sign) && said.contains("modifier_map Mod1 { <LALT>") && said.contains("key <RTRN> {         [          Return ] };") && !bad.contains("Error"), "{layout}\n{bad}\n{said}");
+        assert_eq!(said.contains("ISO_Level3_Shift"), layout > 0);
+        all.insert(said);
+    }
+    assert_eq!(all.len(), 10);
+    // One that would load another keyboard is told that it didn't work, and ends by itself.
+    if let Some((_, bad)) = stranger(&mut s, "setxkbmap", &["us"]) { assert!(bad.contains("Error loading new keyboard description"), "{bad}"); }
+    // Not everywhere, and what it reads is looked at above.
+    if let Some((said, _)) = stranger(&mut s, "xrandr", &[]) { assert!(said.contains("AXIOM connected primary 1280x800+0+0 339mm x 212mm\n   1280x800      60.00*+"), "{said}"); }
     println!("{:?}", s.log);
 }

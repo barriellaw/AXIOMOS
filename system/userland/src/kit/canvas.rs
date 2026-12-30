@@ -75,6 +75,8 @@ pub fn fitting(look: &Look, wide: i32, s: &str) -> String {
     for (i, l) in s.char_indices() {
         if x + dots <= wide { keep = i; }
         x += text::advance(look, None, Which::Char(l));
+        // Not even the dots go in.
+        if x > wide && dots > wide { return String::new(); }
         if x > wide { return format!("{}...", &s[..keep]); }
     }
     s.into()

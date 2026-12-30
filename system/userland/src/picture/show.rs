@@ -26,6 +26,13 @@ impl View {
         (self.x, self.y) = (place(self.w, self.x, tw, nw), place(self.h, self.y, th, nh));
         self.settle();
     }
+    /// The window has another size. All of the picture stays all of it; otherwise its size and what is in the middle stay.
+    pub fn window(&mut self, w: i32, h: i32) {
+        let all = self.scale <= self.least();
+        (self.x, self.y) = (self.x.saturating_add((w - self.w) / 2), self.y.saturating_add((h - self.h) / 2));
+        (self.w, self.h) = (w.max(1), h.max(1));
+        self.to(if all { self.least() } else { self.scale });
+    }
     /// How large the picture is on the screen.
     pub fn size(&self) -> (i64, i64) { let of = |n: i64| ((n as f64 * self.scale).round() as i64).max(1); (of(self.pw), of(self.ph)) }
     /// In the middle where there is room, otherwise without a gap at a side.

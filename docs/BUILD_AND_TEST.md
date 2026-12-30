@@ -257,7 +257,7 @@ Compiles `name.rs` directly: every byte, every pair, cut-off letters and 100,000
 ### `tests/kit.rs`
 
 Compiles `kit/ui.rs` and what it draws with directly and hands it the kernel's events: each control with keys and mouse, a list of a billion lines, a picture moved by hand, and `anything_at_all`,
-300 made-up apps with 60 events each. What is drawn afterwards has to be what is drawn a second time. `colours_are_the_desktops` compares `look.rs` with `desktop.rs`.
+300 made-up apps with 60 events each. What is drawn afterwards has to be what is drawn a second time. `what_nobody_has_seen_is_not_answered` presses Enter twice before anything is drawn. `colours_are_the_desktops` compares `look.rs` with `desktop.rs`.
 
 ### `tests/pictures.rs`
 

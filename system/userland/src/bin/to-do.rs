@@ -19,7 +19,7 @@ fn main() {
         ui.heading(&format!("{} things to do", things.len()));
         ui.row(|ui| {
             ui.text("new", &mut new);
-            if (ui.button("Add") || ui.key(Key::Enter)) && !new.is_empty() { things.push(std::mem::take(&mut new)); }
+            if (ui.button("Add") || ui.key(Key::Enter)) && !new.is_empty() { things.push(std::mem::take(&mut new)); ui.focus("new"); }
             if ui.button("Done") && at < things.len() { things.remove(at); }
         });
         ui.list("things", things.len(), &mut at, |i| things[i].clone());

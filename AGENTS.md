@@ -275,6 +275,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `viewer` opens only ordinary files, never waits for one on the thread that answers its window, and lets go of a picture before it reads the next.
 - In `kit`, only `mod.rs` makes system calls, and nothing may panic whatever an app says or a person does. An app's function runs several times for an event: a control answers yes only in `Pass::Hear`, with the places that
   were drawn. What `Ui` keeps between two calls goes when its control goes (`measure`), or it grows for ever. A picture's dots are kept in `Seen`, one for each picture, or the last one is shown under the next one's name.
+  What waits is heard only while every control is where the person saw it (`moved`); no event may go round `hear_all`.
 - In `unpack`, only `main.rs` makes system calls. Nothing in the other two files, nor in `squeeze.rs`, may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
   For an AppImage `Image::open` in `squash.rs` does that, with a lie in `a_harmful_file_system_is_refused`. Whatever several files may share there needs a limit on how often it is unpacked, not only on what comes out.

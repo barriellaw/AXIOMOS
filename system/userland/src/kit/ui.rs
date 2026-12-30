@@ -67,16 +67,18 @@ pub struct Ui {
     /// Puts a text on the clipboard and says whether it is there.
     copy: fn(&str) -> bool,
     pass: Pass, event: Event, margin: i32,
-    nodes: Vec<Node>, inside: Vec<usize>, next: usize, wrong: bool, seen: HashSet<u64>,
+    nodes: Vec<Node>, inside: Vec<usize>, next: usize, wrong: bool, seen: HashMap<u64, u32>,
+    /// The controls aren't where they were when the window was drawn. Which one the app wants to have the keys. When it wants to be called, said while it heard something.
+    moved: bool, wish: Option<String>, soon: Option<u64>,
     /// Which control has the keys, and which the mouse went down in.
-    focus: u64, held: u64, mouse: (i32, i32), went: (i32, i32), down: Vec<u8>, taken: bool, asked: bool,
+    focus: u64, held: u64, mouse: (i32, i32), /** The kernel doesn't say where a wheel was turned, and a window can open under a mouse that rests. */ known: bool, went: (i32, i32), down: Vec<u8>, taken: bool, asked: bool,
     edits: HashMap<u64, Edit>, tops: HashMap<u64, (usize, usize)>, open: Option<Open>, /** Whose list lay open when the event came. Closing it is all that a click beside it does. */ above: Option<u64>, over: Option<(Rect, Vec<String>, usize)>,
 }
 type Frame<'a> = &'a mut dyn FnMut(&mut Ui);
 impl Ui {
     pub fn new(w: i32, h: i32, copy: fn(&str) -> bool) -> Ui {
-        Ui { canvas: Canvas::new(w, h), stale: true, ended: false, title: None, wake: None, copy, pass: Pass::Measure, event: Event::Nothing, margin: MARGIN, nodes: vec![], inside: vec![], next: 0, wrong: false, seen: HashSet::new(),
-            focus: 0, held: 0, mouse: (0, 0), went: (0, 0), down: vec![], taken: false, asked: false, edits: HashMap::new(), tops: HashMap::new(), open: None, above: None, over: None }
+        Ui { canvas: Canvas::new(w, h), stale: true, ended: false, title: None, wake: None, copy, pass: Pass::Measure, event: Event::Nothing, margin: MARGIN, nodes: vec![], inside: vec![], next: 0, wrong: false, seen: HashMap::new(), moved: false, wish: None, soon: None,
+            focus: 0, held: 0, mouse: (0, 0), known: false, went: (0, 0), down: vec![], taken: false, asked: false, edits: HashMap::new(), tops: HashMap::new(), open: None, above: None, over: None }
     }
 
     // ---- for whoever runs the app ----
@@ -93,7 +95,8 @@ impl Ui {
             }
             2 => Event::Move { x, y },
             3 if e[4] == 1 => Event::Down { x, y, double: e[5] != 0 },
-            4 if e[4] == 1 => Event::Up { x, y },
+            // Told once, when the last button is up, and with the number of the right one if that was down too.
+            4 => Event::Up { x, y },
             5 => Event::Close,
             6 => { self.down.retain(|k| *k != e[2] as u8); return None; }
             7 => Event::Wheel(x),
@@ -103,11 +106,22 @@ impl Ui {
     }
     /// Whether this means that the text on the clipboard should come with `Paste` instead.
     pub fn pastes(&self, e: &Event) -> bool { matches!(e, Event::Key(p) if p.key() == Some(Key::Ctrl('v'))) && self.has_keys() == Some(Kind::Text) && self.open.is_none() }
+    /// All that waits, or a mouse that never rests would keep the window from changing. But when something is in another place now, or is something else, the person has to see that before more is heard:
+    /// they pressed Enter for what they saw.
+    pub fn hear_all(&mut self, next: &mut dyn FnMut() -> Option<[u32; 6]>, clip: &mut dyn FnMut() -> Option<String>, frame: Frame) {
+        for _ in 0..256 {
+            if self.ended || self.moved { return; }
+            let Some(e) = next() else { return };
+            let Some(mut e) = self.read(e) else { continue };
+            if self.pastes(&e) { e = match clip() { Some(s) => Event::Paste(s), None => continue } }
+            self.hear(e, frame);
+        }
+    }
     /// One event, with everything in its place afterwards.
     pub fn hear(&mut self, e: Event, frame: Frame) {
         match e {
-            Event::Move { x, y } => { self.went = (x - self.mouse.0, y - self.mouse.1); self.mouse = (x, y); if self.held == 0 { return; } }
-            Event::Down { x, y, .. } | Event::Up { x, y } => self.mouse = (x, y),
+            Event::Move { x, y } => { self.went = (x - self.mouse.0, y - self.mouse.1); (self.mouse, self.known) = ((x, y), true); if self.held == 0 { return; } }
+            Event::Down { x, y, .. } | Event::Up { x, y } => (self.mouse, self.known) = ((x, y), true),
             Event::Size(w, h) => self.canvas = Canvas::new(w.clamp(1, 4096), h.clamp(1, 4096)),
             _ => {}
         }
@@ -144,12 +158,16 @@ impl Ui {
     }
     fn measure(&mut self, frame: Frame) {
         let before: Vec<u64> = self.with_keys().map(|n| n.0).collect();
+        let places = |ui: &Ui| ui.nodes.iter().filter(|n| n.id != 0).map(|n| (n.id, n.at)).collect::<Vec<_>>();
+        let were = places(self);
         self.run(Pass::Measure, frame);
         let all = Rect { x: 0, y: 0, w: self.canvas.w, h: self.canvas.h }.less(self.margin);
         self.lay(0, all);
+        self.moved |= were != places(self);
         let now: Vec<u64> = self.with_keys().map(|n| n.0).collect();
         // A button that says something else now is another one. What stands in its place gets the keys.
         if !now.contains(&self.focus) { let i = before.iter().position(|id| *id == self.focus).unwrap_or(0); self.focus = now.get(i.min(now.len().max(1) - 1)).copied().unwrap_or(0); }
+        if let Some(id) = self.wish.take() && let Some(id) = [Kind::Text, Kind::List, Kind::Button, Kind::Check, Kind::Choose].iter().map(|k| Self::name(*k, &id, 0)).find(|id| now.contains(id)) { self.focus = id; }
         if self.open.as_ref().is_some_and(|o| !now.contains(&o.id)) { self.open = None; }
         let here: HashSet<u64> = self.nodes.iter().map(|n| n.id).collect();
         self.edits.retain(|id, _| here.contains(id));
@@ -176,7 +194,8 @@ impl Ui {
                 self.canvas.text_in(&PLAIN, line.x + 8, line.y + 3, line.w - 16, l, if i == at { 0xFFFFFF } else { TEXT });
             }
         }
-        self.stale = false;
+        self.wake = [self.wake, self.soon.take()].into_iter().flatten().min();
+        (self.stale, self.moved) = (false, false);
     }
     /// The controls and where they are.
     pub fn places(&self) -> Vec<(Kind, Rect)> { self.nodes.iter().filter_map(|n| match n.what { What::Control(k) => Some((k, n.at)), _ => None }).collect() }
@@ -204,7 +223,8 @@ impl Ui {
             let n = &self.nodes[k];
             let (a, b) = if row { (n.w, n.h) } else { (n.h, n.w) };
             long = long.saturating_add(a).saturating_add(if loose || n.loose() { 0 } else { GAP });
-            wide = wide.max(b);
+            // Space beside things makes nothing higher.
+            wide = wide.max(if n.loose() { 0 } else { b });
             grow = (grow.0 | n.grow.0, grow.1 | n.grow.1);
             loose = n.loose();
         }
@@ -217,6 +237,8 @@ impl Ui {
         let kids: Vec<usize> = self.kids(i).collect();
         let n = &self.nodes[i];
         let grows = |n: &Node| if row { n.grow.0 } else { n.grow.1 };
+        // A row that is too long takes it from its words, which end in three dots then, or a long name would push the button behind it out of the window.
+        let mut over = if row { (n.w - at.w).max(0) } else { 0 };
         let (left, share) = ((if row { at.w - n.w } else { at.h - n.h }).max(0), kids.iter().filter(|k| grows(&self.nodes[**k])).count() as i32);
         let (mut place, mut loose, mut given) = (if row { at.x } else { at.y }, true, 0);
         for k in kids {
@@ -224,6 +246,7 @@ impl Ui {
             if !loose && !n.loose() { place += GAP; }
             loose = n.loose();
             let mut long = if row { n.w } else { n.h };
+            if n.what == What::Words { let less = over.min(long); (long, over) = (long - less, over - less); }
             if grows(n) { long += left / share + (given < left % share) as i32; given += 1; }
             let whole = matches!(n.what, What::Row | What::Column);
             let r = if row { let h = if whole || n.grow.1 { at.h } else { n.h.min(at.h) }; Rect { x: place, y: at.y + (at.h - h) / 2, w: long, h } } else { Rect { x: at.x, y: place, w: if whole || n.grow.0 { at.w } else { n.w.min(at.w) }, h: long } };
@@ -245,9 +268,12 @@ impl Ui {
     }
     /// The second button with the same words is another one.
     fn id(&mut self, kind: Kind, name: &str) -> u64 {
-        for n in 0u32.. { let mut h = DefaultHasher::new(); (kind as u8, name, n).hash(&mut h); let id = h.finish().max(1); if self.seen.insert(id) { return id; } }
-        0
+        let id = Self::name(kind, name, 0);
+        let n = self.seen.entry(id).or_insert(0);
+        *n += 1;
+        if *n == 1 { id } else { Self::name(kind, name, *n) }
     }
+    fn name(kind: Kind, name: &str, n: u32) -> u64 { let mut h = DefaultHasher::new(); (kind as u8, name, n).hash(&mut h); h.finish().max(1) }
     /// How wide words may be before they go on in the next line.
     fn wide(&self) -> i32 { (self.canvas.w - 2 * self.margin).max(1) }
 
@@ -264,6 +290,8 @@ impl Ui {
             _ => self.typed(id).is_some_and(|p| !p.again && matches!(p.key(), Some(Key::Enter | Key::Char(' ')))),
         }
     }
+    /// Whether the wheel is turned over this. While nobody knows where the mouse is: `else_`.
+    fn under(&self, r: Rect, else_: bool) -> bool { if self.known { r.has(self.mouse.0, self.mouse.1) } else { else_ } }
     fn border(&self, id: u64) -> u32 { if self.focus == id { ACCENT } else { EDGE } }
 
     // ---- what an app says ----
@@ -272,14 +300,14 @@ impl Ui {
     pub fn row(&mut self, f: impl FnOnce(&mut Ui)) { self.begin(What::Row); f(self); self.end(); }
     /// Things below each other, as they are without it.
     pub fn column(&mut self, f: impl FnOnce(&mut Ui)) { self.begin(What::Column); f(self); self.end(); }
-    pub fn space(&mut self, px: i32) { self.thing(0, What::Gap, px.max(0), px.max(0), (false, false)); }
+    pub fn space(&mut self, px: i32) { self.thing(0, What::Gap, px.clamp(0, 4096), px.clamp(0, 4096), (false, false)); }
     /// Takes what is left, or shares it with others that do.
     pub fn fill(&mut self) {
         let row = match self.pass { Pass::Measure => self.inside.last().is_some_and(|i| self.nodes[*i].what == What::Row), _ => false };
         self.thing(0, What::Spring, 0, 0, (row, !row));
     }
     /// How much is left free at the window's sides. 0 for a picture that fills it.
-    pub fn margin(&mut self, px: i32) { self.margin = px.max(0); }
+    pub fn margin(&mut self, px: i32) { self.margin = px.clamp(0, 4096); }
     fn words(&mut self, s: &str, bold: bool) {
         if self.pass == Pass::Hear { return; }
         let look = if bold { BOLD } else { PLAIN };
@@ -323,9 +351,12 @@ impl Ui {
         let all = self.thing(id, What::Control(Kind::Choose), before + (widest + 48).max(96), HIGH, (false, false));
         let field = Rect { x: all.x + before, w: all.w - before, ..all };
         let n = among.len();
+        // The app may have emptied it while it lay open.
+        if n == 0 { self.open.take_if(|o| o.id == id); }
+        if n == 0 && self.pass == Pass::Draw { self.canvas.text(&PLAIN, all.x, all.y + 5, s, MUTED); self.canvas.framed(field, 8, self.border(id), PANEL); }
         if n == 0 { return false; }
+        *at = (*at).min(n - 1);
         let old = *at;
-        *at = old.min(n - 1);
         // The list lies below, or above where there is more room.
         let (above, below) = (field.y - 4, self.canvas.h - field.y - field.h - 4);
         let shown = n.min(((above.max(below) - 8) / LINE).max(1) as usize);
@@ -382,13 +413,16 @@ impl Ui {
         // Where a click goes: to the nearer side of a letter.
         let nearest = |x: i32| { let mut p = inner.x - e.left; for (i, c) in t.char_indices() { let w = text::advance(&PLAIN, None, Which::Char(c)); if x < p + w / 2 { return i; } p += w; } t.len() };
         match event {
-            Event::Down { x, y, double } if at.has(x, y) => { (self.focus, self.held) = (id, id); let i = nearest(x); (e.caret, e.other) = if double { (t.len(), 0) } else { (i, i) }; }
+            // Whoever clicks twice may move a little, and has all of it chosen nevertheless.
+            Event::Down { x, y, double } if at.has(x, y) => { (self.focus, self.held) = (id, if double { 0 } else { id }); let i = nearest(x); (e.caret, e.other) = if double { (t.len(), 0) } else { (i, i) }; }
             Event::Move { x, .. } if self.held == id => e.caret = nearest(x),
             _ => {}
         }
         let mut put = |t: &mut String, e: &mut Edit, new: &str| {
             let (a, b) = (e.caret.min(e.other), e.caret.max(e.other));
-            let room = MOST.saturating_sub(t.chars().count() - t[a..b].chars().count());
+            // The app may have put more there. As much as is taken away always goes in.
+            let gone = t[a..b].chars().count();
+            let room = MOST.saturating_sub(t.chars().count() - gone).max(gone);
             let new: String = new.trim_end_matches(['\n', '\r']).chars().map(|c| if c.is_control() { ' ' } else { c }).take(room).collect();
             changed |= t[a..b] != new;
             t.replace_range(a..b, &new);
@@ -445,7 +479,7 @@ impl Ui {
         let (mut top, old) = self.tops.get(&id).copied().unwrap_or((0, usize::MAX));
         top = top.min(n - shown);
         let bar = Rect { x: inner.x + inner.w - BAR, w: if n > shown { BAR } else { 0 }, ..inner };
-        let (mut went, event) = (None, self.heard(id).clone());
+        let (mut went, mut shows, event) = (None, false, self.heard(id).clone());
         let dragged = |y: i32| ((y - bar.y).clamp(0, bar.h) as u128 * (n - shown) as u128 / bar.h.max(1) as u128) as usize;
         match event {
             Event::Down { x, y, .. } if bar.has(x, y) => { (self.focus, self.held) = (id, id); top = dragged(y); }
@@ -455,7 +489,7 @@ impl Ui {
                 if i < n && i < top + shown { *at = i; if double { went = Some(i); } }
             }
             Event::Move { y, .. } if self.held == id => top = dragged(y),
-            Event::Wheel(by) if place.has(self.mouse.0, self.mouse.1) => top = top.saturating_add_signed(3 * by as isize).min(n - shown),
+            Event::Wheel(by) if self.under(place, self.focus == id) => top = top.saturating_add_signed(3 * by as isize).min(n - shown),
             _ => {}
         }
         if let Some(p) = self.typed(id) && n > 0 {
@@ -469,9 +503,11 @@ impl Ui {
                 Some(Key::Enter) if !p.again => went = Some(*at),
                 _ => {}
             }
+            // Also when it was scrolled away and stays the one it was.
+            shows = true;
         }
         // Whoever chooses another line, the person or the app, wants to see it. Whoever only scrolls doesn't.
-        let follow = if self.pass == Pass::Draw { *at != old } else { *at != given };
+        let follow = if self.pass == Pass::Draw { *at != old } else { *at != given || shows };
         if follow && n > 0 { top = top.clamp((*at + 1).saturating_sub(shown), *at); }
         if self.pass == Pass::Draw {
             let border = self.border(id);
@@ -500,12 +536,15 @@ impl Ui {
             (Pass::Hear, Fit::Seen(s)) => match *self.heard(id) {
                 Event::Down { x, y, .. } if at.has(x, y) => self.held = id,
                 Event::Move { .. } if self.held == id => if let Some(v) = &mut s.view { let by = v.drag(self.went.0, self.went.1); s.by = (s.by.0 + by.0, s.by.1 + by.1); },
-                Event::Wheel(by) if at.has(self.mouse.0, self.mouse.1) => s.zoom(1.25f64.powi(-by.clamp(-20, 20))),
+                Event::Wheel(by) if self.under(at, true) => s.zoom(1.25f64.powi(-by.clamp(-20, 20))),
                 _ => {}
             },
             (Pass::Draw, Fit::Whole) => { let mut px = dots(at); show::draw(p, &View::new(at.w, at.h, p), [0, 0, at.w, at.h], PANEL, &mut px); self.canvas.place(at, &px); }
             (Pass::Draw, Fit::Seen(s)) => {
-                if s.view.is_none_or(|v| (v.w, v.h) != (at.w.max(1), at.h.max(1))) { (s.view, s.px, s.all) = (Some(View::new(at.w, at.h, p)), dots(at), true); }
+                if s.view.is_none_or(|v| (v.w, v.h) != (at.w.max(1), at.h.max(1))) {
+                    let v = match s.view { Some(mut v) => { v.window(at.w, at.h); v } None => View::new(at.w, at.h, p) };
+                    (s.view, s.px, s.all) = (Some(v), dots(at), true);
+                }
                 let Some(v) = &s.view else { return };
                 // Only what came into view is worked out anew: a large picture takes a tenth of a second.
                 if std::mem::take(&mut s.all) { show::draw(p, v, [0, 0, at.w, at.h], PANEL, &mut s.px); } else if s.by != (0, 0) { show::moved(p, v, s.by, PANEL, &mut s.px); }
@@ -522,8 +561,10 @@ impl Ui {
     /// Whether the person wants to close the window. An app that doesn't ask ends then; one that asks ends with `close`.
     pub fn on_close(&mut self) -> bool { self.asked = true; self.pass == Pass::Hear && self.event == Event::Close }
     pub fn close(&mut self) { self.ended = true; }
-    /// Calls the app again after so many milliseconds, unless something else happens first.
-    pub fn wake_in(&mut self, ms: u64) { if self.pass == Pass::Draw { self.wake = Some(self.wake.map_or(ms, |w| w.min(ms))); } }
+    /// Calls the app again after so many milliseconds, unless something else happens first. Once: a clock says it each time, not only in the answer that starts it.
+    pub fn wake_in(&mut self, ms: u64) { match self.pass { Pass::Draw => self.wake = Some(self.wake.map_or(ms, |w| w.min(ms))), Pass::Hear => self.soon = Some(self.soon.map_or(ms, |w| w.min(ms))), Pass::Measure => {} } }
+    /// Gives the keys to the control with this name or these words. Only in an answer, or nobody can take them away again.
+    pub fn focus(&mut self, id: &str) { if self.pass == Pass::Hear { self.wish = Some(id.into()); } }
     /// What the window is called, once it shows what this frame says.
     pub fn title(&mut self, s: &str) { self.title = Some(s.into()); }
 }

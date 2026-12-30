@@ -83,7 +83,7 @@ fn things_are_where_they_belong() {
     ui.draw(&mut |ui| ui.row(|ui| for id in ["a", "b", "c"] { ui.text(id, &mut String::new()); }));
     let t = nth(&ui, Kind::Text, 2);
     assert_eq!((nth(&ui, Kind::Text, 0).x, t.x + t.w), (16, 584));
-    for wide in 0..90 { let s = canvas::fitting(&look::PLAIN, wide, "A longer name"); assert!(canvas::width(&look::PLAIN, &s) <= wide.max(canvas::width(&look::PLAIN, "...")), "{wide}: {s}"); }
+    for wide in -9..90 { let s = canvas::fitting(&look::PLAIN, wide, "A longer name"); assert!(canvas::width(&look::PLAIN, &s) <= wide.max(0), "{wide}: {s}"); }
     // Too small for all of it: nothing breaks, and nothing is drawn outside.
     for (w, h) in [(1, 1), (30, 500), (500, 30), (90, 90)] { let mut ui = new(w, h); ui.draw(&mut frame); assert_eq!(ui.canvas.px.len(), (w * h) as usize); }
 }
@@ -379,6 +379,147 @@ fn a_picture_is_moved_by_hand() {
     ui.hear(Event::Wheel(20), &mut f);
     ui.draw(&mut f);
     assert_eq!([is(&ui, 99, 99), is(&ui, 100, 100)], [0, 0xFFFF]);
+}
+// ---- what a reviewer found ----
+
+/// Whoever presses Enter twice has seen one question, not two.
+#[test]
+fn what_nobody_has_seen_is_not_answered() {
+    let (asks, gone, rows) = (Cell::new(false), Cell::new(false), Cell::new(3));
+    let mut f = |ui: &mut Ui| {
+        if !asks.get() { if ui.button("Clear") { asks.set(true); } } else { ui.label("Really?"); if ui.button("Delete all") { gone.set(true); } }
+        for _ in 0..rows.get() { if ui.button("x") { rows.set(rows.get() - 1); break; } }
+    };
+    let key = |down: bool| [1, if down { 1 } else { 6 }, 0x1C, 13, 0, 0];
+    let mut ui = new(300, 300);
+    ui.draw(&mut f);
+    let mut waits: std::collections::VecDeque<_> = [key(true), key(false), key(true), key(false)].into();
+    ui.hear_all(&mut || waits.pop_front(), &mut || None, &mut f);
+    assert_eq!((asks.get(), gone.get(), waits.len()), (true, false, 3));
+    ui.draw(&mut f);
+    ui.hear_all(&mut || waits.pop_front(), &mut || None, &mut f);
+    assert!(gone.get() && waits.is_empty());
+    let (x, y) = middle(nth(&ui, Kind::Button, 1));
+    let mut waits: std::collections::VecDeque<_> = [3, 4, 3, 4].map(|k| [1, k, x as u32, y as u32, 1, 0]).into();
+    ui.draw(&mut f);
+    ui.hear_all(&mut || waits.pop_front(), &mut || None, &mut f);
+    assert_eq!((rows.get(), waits.len()), (2, 2));
+    // Where nothing moves, all of it is heard at once, and what is on the clipboard comes with it.
+    let t = RefCell::new(String::new());
+    let mut f = |ui: &mut Ui| { ui.text("t", &mut t.borrow_mut()); };
+    let mut ui = new(300, 300);
+    ui.draw(&mut f);
+    let mut waits: std::collections::VecDeque<_> = [('a', 0), ('b', 0), ('\x16', 2), ('c', 0)].map(|(c, with)| [1, 1, 0x10 + c as u32 % 7, c as u32, with, 0]).into();
+    ui.hear_all(&mut || waits.pop_front(), &mut || Some("-".into()), &mut f);
+    assert_eq!(*t.borrow(), "ab-c");
+}
+#[test]
+fn an_open_choice_that_is_emptied_lets_go() {
+    let (n, at, yes) = (Cell::new(3), Cell::new(9), Cell::new(0));
+    let mut f = |ui: &mut Ui| { let mut a = at.get(); let new = ui.choose("One", &["a", "b", "c"][..n.get()], &mut a); at.set(a); if new { yes.set(yes.get() + 100); } if ui.button("Go") { yes.set(yes.get() + 1); } };
+    let mut ui = new(300, 200);
+    ui.draw(&mut f);
+    let (c, b) = (nth(&ui, Kind::Choose, 0), middle(nth(&ui, Kind::Button, 0)));
+    // Nobody chose, although the number was too large.
+    assert_eq!((at.get(), yes.get()), (2, 0));
+    click(&mut ui, c.x + c.w - 9, c.y + 9, false, &mut f);
+    n.set(0);
+    ui.hear(Event::Nothing, &mut f);
+    ui.draw(&mut f);
+    click(&mut ui, b.0, b.1, false, &mut f);
+    assert_eq!(yes.get(), 1);
+}
+#[test]
+fn the_kernel_says_once_that_all_buttons_are_up() {
+    let mut ui = new(100, 100);
+    for which in [1, 2] { assert_eq!(ui.read([1, 4, 5, 6, which, 0]), Some(Event::Up { x: 5, y: 6 })); }
+    assert_eq!(ui.read([1, 3, 5, 6, 2, 0]), None);
+}
+#[test]
+fn space_and_long_names_keep_to_themselves() {
+    let mut ui = new(300, 400);
+    ui.draw(&mut |ui| { ui.row(|ui| { ui.button("A"); ui.space(100); ui.button("B"); }); ui.row(|ui| { ui.column(|ui| { ui.button("C"); ui.space(150); ui.button("D"); }); ui.button("E"); }); });
+    let b = [0, 1, 2, 3, 4].map(|n| nth(&ui, Kind::Button, n));
+    assert_eq!((b[0].y, b[1].x - b[0].x - b[0].w, b[2].y), (16, 100, 56));
+    assert_eq!((b[3].y - b[2].y - b[2].h, b[4].x - b[2].x - b[2].w), (150, 10));
+    // What stands behind words can always be reached, also when there are two that are too long.
+    for name in ["n".repeat(90), "a b ".repeat(40)] {
+        let mut ui = new(300, 100);
+        ui.draw(&mut |ui| ui.row(|ui| { ui.label(&name); ui.label(&name); ui.button("Delete"); }));
+        let b = nth(&ui, Kind::Button, 0);
+        assert_eq!((b.x + b.w, b.w), (284, 76));
+    }
+    for px in [i32::MIN, i32::MAX] { let mut ui = new(300, 100); ui.draw(&mut |ui| { ui.margin(px); ui.space(px); ui.space(px); ui.button("A"); }); }
+}
+#[test]
+fn a_clock_begun_by_a_button_and_keys_given_back() {
+    let t = RefCell::new(String::new());
+    let mut f = |ui: &mut Ui| ui.row(|ui| { ui.text("new", &mut t.borrow_mut()); if ui.button("Add") { ui.focus("new"); ui.wake_in(700); ui.wake_in(900); } });
+    let mut ui = new(300, 100);
+    ui.draw(&mut f);
+    let (x, y) = middle(nth(&ui, Kind::Button, 0));
+    click(&mut ui, x, y, false, &mut f);
+    ui.draw(&mut f);
+    assert_eq!(ui.wake, Some(700));
+    ui.draw(&mut f);
+    assert_eq!(ui.wake, None);
+    types(&mut ui, "milk", &mut f);
+    assert_eq!(*t.borrow(), "milk");
+    // Two clicks, and the mouse moved a little: all of it is chosen.
+    let r = nth(&ui, Kind::Text, 0);
+    ui.hear(Event::Down { x: r.x + 20, y: r.y + 9, double: true }, &mut f);
+    ui.hear(Event::Move { x: r.x + 21, y: r.y + 9 }, &mut f);
+    ui.hear(Event::Up { x: r.x + 21, y: r.y + 9 }, &mut f);
+    types(&mut ui, "X", &mut f);
+    assert_eq!(*t.borrow(), "X");
+    // Longer than a person could type: a letter still takes the place of what is chosen.
+    t.replace("z".repeat(5000));
+    press(&mut ui, 0x1E, '\x01', 2, &mut f);
+    press(&mut ui, RIGHT.0, RIGHT.1, 0, &mut f);
+    press(&mut ui, LEFT.0, LEFT.1, 1, &mut f);
+    types(&mut ui, "e", &mut f);
+    assert!(t.borrow().len() == 5000 && t.borrow().ends_with("ze"));
+}
+#[test]
+fn a_wheel_under_a_mouse_that_rests() {
+    let p = picture::Picture { w: 400, h: 400, px: vec![0xFF00FF00; 160_000], whole: true };
+    let (seen, below) = (RefCell::new(Seen::default()), Cell::new(false));
+    let mut f = |ui: &mut Ui| { ui.picture(&p, Fit::Seen(&mut seen.borrow_mut())); if below.get() { ui.label("Saved."); } };
+    let mut ui = new(300, 200);
+    ui.draw(&mut f);
+    let wide = |ui: &Ui| ui.canvas.px[60 * 300..61 * 300].iter().filter(|c| **c == 0xFF00).count();
+    assert_eq!(wide(&ui), 168);
+    ui.hear(Event::Wheel(-1), &mut f);
+    ui.draw(&mut f);
+    assert_eq!(wide(&ui), 210);
+    // Something comes below it: it stays as large as it was. And all of it stays all of it.
+    below.set(true);
+    ui.hear(Event::Nothing, &mut f);
+    ui.draw(&mut f);
+    assert_eq!(wide(&ui), 210);
+    seen.borrow_mut().fit();
+    ui.hear(Event::Nothing, &mut f);
+    ui.draw(&mut f);
+    assert_eq!(wide(&ui), 138);
+    below.set(false);
+    ui.hear(Event::Nothing, &mut f);
+    ui.draw(&mut f);
+    assert_eq!(wide(&ui), 168);
+    below.set(true);
+    ui.hear(Event::Nothing, &mut f);
+    ui.draw(&mut f);
+    assert_eq!(wide(&ui), 138);
+    // A list that was scrolled away shows its line again before Enter opens it.
+    let mut f = |ui: &mut Ui| { ui.list("l", 100, &mut 0, |i| format!("{i}")); };
+    let mut ui = new(300, 200);
+    ui.draw(&mut f);
+    let first = ui.canvas.px.clone();
+    ui.hear(Event::Wheel(9), &mut f);
+    ui.draw(&mut f);
+    assert!(ui.canvas.px != first);
+    press(&mut ui, HOME.0, HOME.1, 0, &mut f);
+    ui.draw(&mut f);
+    assert!(ui.canvas.px == first);
 }
 /// Whatever happens in whatever order, and whatever an app says: nothing panics, and what is drawn is what would be drawn anew.
 #[test]

@@ -76,10 +76,12 @@ impl Ui {
     pub fn picture(&mut self, p: &Picture, how: Fit);     // Fit::Whole, or Fit::Seen(&mut Seen): moved by hand
     pub fn key(&mut self, k: Key) -> bool; pub fn again(&self) -> bool;
     pub fn close(&mut self); pub fn wake_in(&mut self, ms: u64); pub fn on_close(&mut self) -> bool;
+    pub fn focus(&mut self, id: &str);                    // in an answer: gives the keys to that control
 }
 ```
 
 - `run` waits for events and the bell with `poll` on `WIN_WAIT`. All that waits is heard, 256 events at most, then the window is drawn once.
+  Hearing ends sooner when a control is in another place than the person saw it, or is another one: two quick presses of Enter must not answer a question that was never on the screen.
   Nothing is drawn while nothing happens, and a mouse that moves without a button pressed is nothing.
 - **The app's function runs up to three times for an event.** It hears it, and only then does a button say yes, with the places
   that the person saw. Then everything is measured, by then with what the event has changed. Then it is drawn. Whatever an app
@@ -87,16 +89,18 @@ impl Ui {
   and drawn again, three times at most.
 - Things have 10 between them and 16 around them, except beside `space` and `fill`. `fill` shares what is left with lists, text boxes and
   pictures, which grow by themselves. A label goes on in the next line at the window's width.
+  A row that is too long takes it from its labels, which end in three dots then: what stands behind a long name can be reached.
 - A control is known by its kind and its words, or its `id`; the second with the same words is another one. When the one with the keys is gone,
   what stands in its place has them, so a button that says `Stop` after `Start` keeps them.
 - `list` asks only for the lines in view and answers a line that was double-clicked or entered. A text box is one line of 4,096 letters at most, with
-  Shift, the mouse, and Ctrl+A, C, X and V. What the clipboard didn't take isn't cut. `choose` opens a list inside the window, and a click beside it only closes that.
+  Shift, the mouse, and Ctrl+A, C, X and V. Two clicks choose all of it, also when the mouse moves a little. What the clipboard didn't take isn't cut. `choose` opens a list inside the window, and a click beside it only closes that.
 - Tab and Shift+Tab go through controls, Space and Enter press, arrows move in lists. The one
   with the keys has a border in the accent colour. `key` hears what that one has no use for: Enter in a text box, letters beside a button.
   `Key::Char` is what was typed, `Key::Ctrl` goes by the letter on the key, `Key::Place` by the key's number.
 - `on_close` is true in the frame after event 5. If the app doesn't call it in that frame, `run`
   ends the program.
-- Event 9 (spec 29) changes the size. Without it, sizes are fixed.
+- `wake_in` counts once, also in an answer. So a clock says it each time.
+- Event 9 (spec 29) changes the size. Without it, sizes are fixed. A picture whose place changes its size keeps how large it is and what is in the middle.
 - A window that can't be made: print why and exit 1.
 
 ### Pictures
@@ -113,6 +117,7 @@ because it refuses only what is more than all there is, gives the rest when it i
 read the file, less 32 MB, and has let go of the old picture by then. Under 2 seconds on this computer. At most 100 scans
 of a JPEG are read, and at most 20 million blocks in all of them: 2,000 empty ones fit into a few kilobytes. The packed data of a PNG may
 have 500,000 blocks that bring codes of their own, and its pieces are never kept in a list: a file can have ten million.
+That many blocks cuts a grainy picture of about 25 million dots or more that was written with zlib's smallest buffers (`memLevel` 1 and 2), which no program we know of does; with the usual 8 it is whole.
 
 **Damage.** What there is, is shown, the rest is `0xFF808080`, and `whole` is false; the viewer says so. With not one
 whole line (PNG), group of blocks (JPEG) or dot (GIF, BMP) the picture is damaged. A cut progressive JPEG or interlaced

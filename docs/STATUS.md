@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 623 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 629 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, and of `0290ba6`, with `prctl`, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -513,6 +513,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - The picture viewer shows the first picture of a GIF only, and takes no notice of colour profiles, so a photo with a wide one looks a little pale. No WebP, SVG, HEIC, AVIF or TIFF. Its window can't be made larger (29), and nothing
   prints, copies or changes a picture. At most 16,384 dots on a side, 67 million in all, and files of 128 MB. Two viewers that open very large pictures at the same moment can both think that there is memory enough; then AXIOM ends one of them.
+- A PNG of some 25 million dots or more that was written with zlib's smallest buffers can be cut at the end: at most 500,000 packed blocks are read, or a harmful file would take seconds. The viewer says that it isn't whole.
 - An app made with the kit has one window of a fixed size (29), text boxes of one line, and AXIOM's own letters in one size. Files, Notes, Monitor and Settings are still in the kernel.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
   (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on the chosen keyboard can be typed (ten to choose from), and none that takes two keys, such as `é` on a German one or `ê` on a French one (59). In Windows

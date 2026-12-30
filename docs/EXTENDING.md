@@ -175,7 +175,7 @@ fn main() {
         ui.heading(&format!("{} things to do", things.len()));
         ui.row(|ui| {
             ui.text("new", &mut new);
-            if (ui.button("Add") || ui.key(Key::Enter)) && !new.is_empty() { things.push(std::mem::take(&mut new)); }
+            if (ui.button("Add") || ui.key(Key::Enter)) && !new.is_empty() { things.push(std::mem::take(&mut new)); ui.focus("new"); }
             if ui.button("Done") && at < things.len() { things.remove(at); }
         });
         ui.list("things", things.len(), &mut at, |i| things[i].clone());
@@ -196,7 +196,11 @@ What the example can't show:
 - Say what is there, always. `if wrong { ui.label(..) }` is fine, but `a && ui.button("Go")` takes the button away while `a` isn't true, and `ui.button("Go") && a` leaves it there.
 - `row` puts things beside each other, `fill` takes what is left between them. Lists, text boxes and pictures grow by themselves.
 - What takes long belongs into another thread, or the window doesn't answer and AXIOM offers to end it. The thread calls `kit::ring()` when it has something. `viewer.rs` does that.
-- `ui.wake_in(1000)` calls the function again in a second, for a clock. It has to be said each time.
+- `ui.wake_in(1000)` calls the function again in a second, once. A clock says it each time, outside of any `if ui.button(..)`: `if started.is_some() { ui.wake_in(1000); }`.
+- A button's words are its name. One that counts, `Stop (9)`, is another button a second later, and a click that began on the old one is lost: put what changes into a label.
+- After a click a button has the keys. `ui.focus("new")` in the answer gives them back to the text box.
+- Words in a row that is too long are cut, with three dots. By themselves they go on in the next line.
+- When the window closes the program ends at once: a thread that is writing is cut off, and a `BufWriter` isn't emptied.
 - An app that has something to lose asks `if ui.on_close()`, says what would be lost, and ends with `ui.close()`. One that doesn't ask ends at once.
 - `docs/specs/35-app-kit.md` lists all there is, under "The kit".
 

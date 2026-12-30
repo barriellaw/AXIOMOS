@@ -2435,20 +2435,23 @@ fn the_app_that_the_guide_shows() {
     k.r.click(x as u32 - 5, y as u32 + 8, 1);
     shows(&mut k, "The app", &["3 things to do"], &draw::BOLD);
     shows(&mut k, "The app", &["milk", "bread", "tea"], &draw::UI);
+    // The box has the keys again after the click.
+    k.keys("e g g ret");
+    shows(&mut k, "The app", &["4 things to do"], &draw::BOLD);
     keep_picture(&mut k, "to-do");
     let (x, y) = shown(&k.r.picture(), "bread", &draw::UI).unwrap();
     k.r.click(x as u32 + 30, y as u32 + 8, 1);
     let (x, y) = shown(&k.r.picture(), "Done", &draw::UI).unwrap();
     k.r.click(x as u32 - 5, y as u32 + 8, 1);
-    shows(&mut k, "The app", &["2 things to do"], &draw::BOLD);
+    shows(&mut k, "The app", &["3 things to do"], &draw::BOLD);
     k.keys("alt+f4");
-    goes(&mut k, "2 things to do");
+    goes(&mut k, "3 things to do");
     k.keys("slash a x i o m slash t o minus d o ret");
-    shows(&mut k, "The app again", &["2 things to do"], &draw::BOLD);
-    shows(&mut k, "The app again", &["milk", "tea"], &draw::UI);
+    shows(&mut k, "The app again", &["3 things to do"], &draw::BOLD);
+    shows(&mut k, "The app again", &["milk", "tea", "egg"], &draw::UI);
     assert!(shown(&k.r.picture(), "bread", &draw::UI).is_none());
     k.keys("alt+f4");
-    goes(&mut k, "2 things to do");
+    goes(&mut k, "3 things to do");
     k.keys("alt+f4");
     k.menu(0);
     k.off("turning off after the app");

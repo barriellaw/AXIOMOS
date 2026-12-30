@@ -17,11 +17,12 @@ pub fn ring() { syscall(1, [bell() as u64, &1u64 as *const u64 as u64, 8, 0, 0, 
 pub fn run(title: &str, w: u32, h: u32, mut frame: impl FnMut(&mut Ui)) -> ! {
     let win = syscall(WIN_CREATE, [cstr(title).as_ptr() as u64, w as u64, h as u64, 0, 0, 0]);
     let (events, bell) = (syscall(WIN_WAIT, [0; 6]), bell());
+    if win == -22 { eprintln!("A window can't be {w} x {h}."); std::process::exit(1); }
     if win <= 0 || events < 0 || bell < 0 { eprintln!("There can't be another window now. Close something and try again."); std::process::exit(1); }
     let mut ui = Ui::new(w as i32, h as i32, |s| clip_set(s).is_ok());
     let (mut called, mut due) = (title.to_string(), None::<Instant>);
     loop {
-        if ui.stale {
+        if ui.stale && !ui.ended {
             ui.draw(&mut frame);
             if !ui.ended { syscall(WIN_PAINT, [win as u64, ui.canvas.px.as_ptr() as u64, 0, 0, 0, 0]); }
             // A point in time, not a stretch of it: a mouse that keeps moving would begin the stretch again and again.
@@ -35,14 +36,7 @@ pub fn run(title: &str, w: u32, h: u32, mut frame: impl FnMut(&mut Ui)) -> ! {
         // Rounded up, or the last part of a millisecond is spent asking.
         let left = due.map_or(u64::MAX, |d| d.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000).min(i32::MAX as u128) as u64);
         syscall(7, [wait.as_mut_ptr() as u64, 2, left, 0, 0, 0]);
-        // All that waits is heard before anything is drawn, but a mouse that never rests doesn't keep the window from changing.
-        let mut e = [0u32; 6];
-        for _ in 0..256 {
-            if ui.ended || syscall(WIN_EVENT, [e.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) != 1 { break; }
-            let Some(mut e) = ui.read(e) else { continue };
-            if ui.pastes(&e) { e = match clip_get() { Ok((s, _)) => Event::Paste(s), Err(_) => continue } }
-            ui.hear(e, &mut frame);
-        }
+        ui.hear_all(&mut || { let mut e = [0u32; 6]; (syscall(WIN_EVENT, [e.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 1).then_some(e) }, &mut || clip_get().ok().map(|(s, _)| s), &mut frame);
         let rung = wait[1] >> 48 != 0;
         if rung { syscall(0, [bell as u64, &mut 0u64 as *mut u64 as u64, 8, 0, 0, 0]); }
         if !ui.ended && (rung || due.is_some_and(|d| d <= Instant::now())) { ui.hear(Event::Nothing, &mut frame); }

@@ -21,7 +21,7 @@ Where this list and the rest of this page disagree, this list is right.
 5. **Places on the screen are made up,** as the desktop doesn't say where a window is. They fit together, so menus open where they belong.
    A menu belongs to the window it names itself (`WM_TRANSIENT_FOR`), or else the one in front, or else the newest.
 6. **Programs can't reach each other.** Pictures, keys, windows and properties of another program are refused as if they weren't there, apart from
-   what a selection needs. Spec 51 asks for this.
+   what a selection needs. Spec 51 asks for this. A process that a program started itself may draw in that one's window, and not read it: spec 46, stage 3.
 
 What the desktop really sends, which the table under "Window events" didn't have right:
 
@@ -267,8 +267,8 @@ Whatever is copied is never written to the server's log. Work for it counts like
 
 ### XInput 2, as it is built
 
-- Version 2.0, whatever higher one is asked for. No touch, no gestures, no smooth scrolling: the wheel is buttons 4 and 5. Device 2 is the pointer and 3 the
-  keyboard, and there are no others behind them.
+- Up to version 2.2 since stage 3 of 46 (2.0 before). No touch, no gestures, no smooth scrolling: the wheel is buttons 4 and 5. Device 2 is the pointer, 3 the
+  keyboard, and 4 the mouse behind the pointer, which events only name as where they come from.
 - For each window, an event goes out in one way only: through XInput if the program chose that kind for that window and device, or else as the
   core event. A button held or a grab stays with the way it began.
 - "Raw" events, asked for at the root, tell a program what happened in its own windows and nowhere else. On other systems they tell everything, also

@@ -145,7 +145,7 @@ today, since programs take that as "no such call" and go another way. One that o
   the pixmap. Such a buffer can't change its size, so the server maps it, after comparing `lseek` with stride times height.
 - **The server never touches a page that a program can take away.** A shared piece could shrink between a check and the reading, and the server would end for everyone.
     MIT-SHM therefore answers 1.1, without `AttachFd`. The fence's file: the server itself puts `F_SEAL_SHRINK` on it, then checks that it holds 4 bytes, then maps it; if it can't be sealed, `BadMatch`. Programs don't seal it: `libxshmfence` on this PC
-  makes it with the flag that allows sealing and leaves it so. `memfd_create` and `fcntl` learn seals here.
+  makes it with the flag that allows sealing and leaves it so. `memfd_create` and `fcntl` know seals since stage 3 of 46.
 - **Present 1.2:** `Pixmap` waits for its fence, whose number is looked at on every beat, since it is a futex in memory and no file gets ready. Then it calls `DMA_BUF_IOCTL_SYNC` on the buffer's file, opened not to wait, and waits for that in `epoll`: the server has one thread. Then it copies, then sends `CompleteNotify` and `IdleNotify`. Until 87 the beat is
   60 a second by the clock, and `QueryCapabilities` answers 0.
 - **GLX 1.4, direct drawing only:** the requests that ask for versions, names and configurations, contexts, windows and

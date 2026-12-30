@@ -95,6 +95,7 @@ with a warning. That is used while building the first stages and never in a buil
 | `apps/brave/recipe.toml`, `apps/artcraft-launcher/recipe.toml`, `apps/libreoffice/recipe.toml` | **new**. Version, addresses, sums, licence, files, needs |
 | `apps/brave/build.sh` | **new**. Builds in a container on a host; prints the sums |
 | `src/apps.rs` | **new**. `cargo run -- --apps`: fetches or finds what the recipes name, checks it, puts it on the disk |
+| `system/userland/src/bin/{seals,hello-x}.rs`, `winrun/kernel.rs`, `src/image.rs` | Stage 3: what tests use, the first thread that ends, the libraries |
 | `system/userland/src/bin/xserver/{tree,xi,main}.rs` | Stage 3: a program of several processes, XInput 2.2, the first list of devices |
 | `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
 | `src/image.rs` | `add_libraries`: what programs made with winit load by name |
@@ -206,6 +207,62 @@ larger, most of it LLVM, and only when such a program is on it.
 Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds; a click and
 a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
 
+**Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22, also 4, which asks for large
+pages. The name is read (14; 22 when longer than 249 bytes) and kept nowhere. Its mode is 0777, or 0666 with 8. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else.
+
+| Seal | From then on, error 1 for |
+|---|---|
+| 1 | any new seal. There from the start unless 2 or 8 was asked for |
+| 2 | making it shorter |
+| 4 | making it longer, also by writing: the whole pages of a write that lie before the end still go in, and 1 comes when there are none. `fallocate` past the end gets 1 also where it would change no length (mode 1) |
+| 8 | writing, clearing, and a new shared place in memory that can be written. Its length may still change. It can't be added (16, busy) while any program has a shared place that it may write to, also one that is only read now but was made through a number opened for writing |
+| 16 | the same, but the places that are there go on, and one of them that is only read now can still be made writable |
+| 32 | changing whether it is a program (`fchmod`). There from the start with 8. Added to memory that is one, it means 2, 4, 8 and 16 too: all of them or none, so 16 (busy) counts here as well |
+
+Adding needs a number opened for writing (1, asked first of all), and other bits are 22. A shared place made after seal 8 or 16 can never be made writable (`mprotect`: 13), and doesn't count as busy. A seal is never taken away. Between programs that
+share memory this is a promise: whoever checks it and then reads twice relies on it. So every way to a file's bytes goes past the seals, before it changes anything: `write_at`, `truncate`, `zero` and `replace` in `fs.rs`, `fallocate` in `sys.rs`, and the pages.
+Who has a place is found by looking through the places of all programs, which `/proc` did at every look until now.
+
+**A number opened again.** Opening `/proc/self/fd/N`, `/proc/<own number>/fd/N`, `/dev/fd/N`, `/dev/stdin`, `/dev/stdout` or `/dev/stderr` gives a file or a folder a new opening, with the rights asked for, at its beginning, as Linux does. Until now the first and the third were
+the same opening, with the old rights: Brave asks this way for one that can only read, looks, and stops. The last three led to whichever program had looked at `/proc` last, and `echo x > /dev/stdout` into a pipe replaced that name with a file, for everybody. What isn't a file (a pipe, a terminal, a
+socket) stays the same opening. The flags count as in any `open`: a file isn't a folder (20), a folder isn't written (21), no link followed (40), nothing there before (17), emptied when asked. The new opening keeps the old one's path, by which `mmap` knows what is kept on a disk.
+A number that isn't open is 2. It is written in one way only: no zeros before it, no sign, and none above 32 bits.
+**So a number that can only read protects nothing:** whoever has it can open it again for writing, here as on Linux. Only seals do.
+
+**A program's threads.** `/proc/N/task/M` with `comm`, `stat` and `status` (with `Tgid` and `NSpid`), for each thread M that hasn't ended. The folder `task` counts as many links as threads and two more (`stat`, or `fstat` on it), by which programs find out whether they have only one.
+A folder held open shows what was there when it was opened. Writing there is refused (13): it would be lost, and `pthread_setname_np` would say that it had worked. Error 12 when there isn't memory for the list.
+`/proc` is made anew at each look. From now on a look fills only the folder of the program it leads to, `task` only when it leads there, and of the threads only the one it leads to. Before, each look cost everything about all programs.
+Windows programs whose first thread ends (`ExitThread`) waited for this folder to have one thread, and ended at once as there was none. `winrun` counts the program's own threads now: the one that plays a sound isn't one.
+
+**The window server.**
+
+- XInput gives the lower of the version asked for and 2.2. What is new there is touch screens and turning wheels smoothly, and no device here has either, which its lists say. Brave takes no mouse events at all below 2.2. A touch that is waited for (kind 4) is taken and never begins.
+- **From 2.1 on, Qt 5 turns the wheel only for a device of the kind "slave pointer".** So there is a third one: 4, the mouse, with the pointer's five buttons and two directions. Every event of the pointer says that it comes from it. Events may be chosen for it, but what happens is told as the pointer's (2) alone.
+- The first version's list of devices names 2 and 3, without saying what they can do. Brave ends when it is empty.
+- **A program can be several processes,** and a browser draws from one of its own. So 07's rule, that programs can't reach each other, gets one exception: a connection may *look at the size of* and *draw in* a window of its own process or of one that started it, up to 15 back.
+  That is `GetGeometry`, `GetWindowAttributes`, `QueryTree` (without what lies in it), `CreateGC`, and as the place drawn **on**: `CopyArea`, `CopyPlane`, 64 to 72 and 74 to 77. `ChangeWindowAttributes` is taken when it asks for nothing but to hear of the window's size, and nothing is told.
+  Everything else stays refused as if the window weren't there: `GetImage` (73), copying *from* it, a picture made for it (53), its keys, its properties, other windows made in it, changing or closing it. The other way round nothing is allowed: a browser can't draw in what it started, nor two programs that one shell started in each other.
+  So a program that a browser starts can draw over the browser's window, as it could end it. It can't read it.
+- Drawing after the window has gone is error 9, as on every X server. Whoever draws from another process has to expect that anyway.
+- Which process a connection is comes from the kernel (`SO_PEERCRED`), and who started it from `/proc/N/stat`, read from the last `)` on, because a program chooses what is before it. It is asked once for a connection, when it first names a window of another one. If one in between had ended by then, the line ends there: orphans get another parent.
+  Numbers of processes are never given out again, so the answer stays right. The core asks `Desktop` for it.
+
+**The libraries.** A program that carries the name `libxkbcommon-x11.so.0` in it, but in no list, opens its windows as this one does: winit, which most window programs written in Rust use. `add_libraries` then puts beside it
+`libX11.so.6`, `libX11-xcb.so.1`, `libXcursor.so.1`, `libXi.so.6`, `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, and, where it also has `vkGetInstanceProcAddr` in it, `libvulkan.so.1`, `libvulkan_lvp.so` and its file in `/usr/share/vulkan/icd.d`
+(the library's own name isn't in the launcher in one piece). Wherever `libxkbcommon.so.0` goes, the folder `/usr/share/X11/xkb` goes too, with one small file: the library doesn't start without it and reads nothing there. That makes the start-up disk about 200 MB
+larger, most of it LLVM, and only when such a program is on it.
+
+**Waiting for a time far ahead.** Mesa waits for the next picture until a time that is nearly 300 years ahead. A time that a program gives is never allowed to run over in the kernel, or it is over at once.
+
+**Known and left:** the launcher brings its own title bar and gets AXIOM's too; a window higher than what is free ends behind the taskbar; a click carries no shift keys, so the program that gets the keyboard by one hears first of those at the last key, and of the right ones before the next.
+
+**Done when** the window shows its list of apps as on Linux, a click and a word typed into its search box do what they do there, also on a German keyboard, and closing it ends it with 0.
+
+### Brave's window (stage 3)
+
+Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds; a click and
+a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
+
 **Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22. The name is
 read (14; 22 when longer than 249 bytes) and kept nowhere. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else.
 
@@ -244,7 +301,7 @@ a path goes into it, and only that program's: otherwise each look at `/proc` wou
 | Missing | What Brave does then |
 |---|---|
 | A shared place in memory for writing, of a file that is kept (error 19) | Has no store on the disk for what it fetched: everything is fetched again |
-| `inotify` (253), `mincore` (27), `clone3` (435), `rseq` (334), `pkey_alloc` (330), `landlock` (444), `recvmmsg` (299), `name_to_handle_at` (303), `sched_*` (143, 145), `readahead`-like calls | Goes another way. `mincore` is asked for hundreds of times, each a line in the kernel's log |
+| `inotify` (253), `mincore` (27), `clone3` (435), `rseq` (334), `pkey_alloc` (330), `landlock` (444), `recvmmsg` (299), `name_to_handle_at` (303), `sched_*` (143, 145), `readahead`-like calls | Goes another way. `mincore` is asked for hundreds of times |
 | `ptrace` (101) | Can't report its own crashes |
 | `/proc/N/oom_score_adj`, `/sys`, netlink sockets, D-Bus, `udev` | Says so in its messages |
 | The extensions `GLX`, `DRI3`, `RENDER`, `MIT-SHM`, `SYNC`, `SHAPE`, `XTEST`, `MIT-SCREEN-SAVER`, all at once | Draws by the processor, with `PutImage` |
@@ -353,6 +410,10 @@ When AXIOM is only being tried, they run from the image.
 - `the_launcher_opens`: as under "Done when" of stage 2. Skipped where `/usr/bin/artcraft-launcher` is missing.
 - `brave_shows_a_page`: as under "Done when" of stage 3, the server being one inside AXIOM. Skipped where `/opt/brave.com/brave` is missing.
 - `seals_hold`: every seal, alone and together, against everything it forbids, compared with this computer's Linux through a small program; also with a second program that has the memory.
+- `a_number_is_opened_again`, `a_program_lists_its_threads`: compared with this computer's Linux in the same way.
+- `a_programs_first_thread_ends_before_the_others`: a worker, and a sound that never ends.
+- `the_wheel_scrolls_in_…`: the wheel in `kdialog`, `zenity` and `yad`, which go by XInput's version each in its own way.
+- `a_programs_own_helper_draws_in_its_window`: the same inside AXIOM, with one whose name looks as if the first had started it.
 - `tests/xserver.rs`: a process, one it started and one it didn't, each with every request there is on the first one's window.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
   and from a second thread; compared with Linux.

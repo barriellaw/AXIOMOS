@@ -32,14 +32,14 @@ mod xi;
 mod xkb;
 use std::collections::BTreeMap;
 use proto::{PRESENT, RANDR, XKB};
-use tree::{Desktop, Server};
+use tree::{Desktop, MAKERS, Server};
 
 // ---- a desktop that remembers ----
 #[derive(Default, Clone)]
 struct Win { title: String, w: u16, h: u16, menu: Option<(u64, i32, i32)>, px: Vec<u32>, paints: usize }
 impl Win { fn at(&self, x: usize, y: usize) -> u32 { self.px[y * self.w as usize + x] } }
 #[derive(Default)]
-struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool }
+struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool, /** Who started which process, and how often that was asked. */ family: BTreeMap<i32, i32>, asked: std::cell::Cell<u32> }
 impl Desktop for Desk {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64> {
         if self.full { return None; }
@@ -53,6 +53,7 @@ impl Desktop for Desk {
     fn close(&mut self, win: u64) { self.wins.remove(&win).unwrap(); }
     fn copied(&mut self) -> (u64, usize) { (self.clip.0, self.clip.1.len()) }
     fn text(&mut self) -> Option<String> { Some(self.clip.1.clone()) }
+    fn makers(&self, process: i32) -> Vec<i32> { self.asked.set(self.asked.get() + 1); std::iter::successors(Some(process), |p| self.family.get(p).copied()).take(MAKERS).collect() }
     fn copy(&mut self, text: &str) -> Option<u64> { if self.no_room && !text.is_empty() { return None; } assert!(text.len() <= 1 << 20); self.clip = (self.clip.0 + 1, text.into()); Some(self.clip.0) }
 }
 type S = Server<Desk>;
@@ -527,6 +528,88 @@ fn programs_cannot_touch_each_other() {
     assert_eq!((again, c.error(&mut s, q(60, 0).w(og))), (own, 13));
     assert_eq!(c.error(&mut s, q(1, 0).w(again).w(ROOT).hs(&[0, 0, 5, 5]).h(0).h(1).w(0).w(0)), 14);
 }
+/// Every request that names a window, for a window of another connection: `on` is an own picture of 24 bits, `g` and `one` are for it and for one of one bit.
+/// First those that look at its size or draw on it, then all others.
+fn about(b: &mut P, w: u32, own: u32, on: u32, one: u32, g: u32) -> [Vec<(&'static str, Q)>; 2] {
+    let id = b.id();
+    let (at, area) = ([0, 0, 5, 5], [0, 0, 1, 1, 3, 3]);
+    [vec![
+        ("attributes", q(3, 0).w(w)), ("size", q(14, 0).w(w)), ("tree", q(15, 0).w(w)), ("hear of its size", q(2, 0).w(w).w(EVENTS).w(STRUCTURE)), ("hear nothing", q(2, 0).w(w).w(EVENTS).w(0)), ("gc", q(55, 0).w(id).w(w).w(0)),
+        ("copy to", q(62, 0).w(on).w(w).w(g).hs(&area)), ("plane to", q(63, 0).w(one).w(w).w(g).hs(&area).w(1)), ("point", q(64, 0).w(w).w(g).hs(&[1, 1])), ("line", q(65, 0).w(w).w(g).hs(&at)), ("segment", q(66, 0).w(w).w(g).hs(&at)),
+        ("rectangle", q(67, 0).w(w).w(g).hs(&at)), ("arc", q(68, 0).w(w).w(g).hs(&at).hs(&[0, 90])), ("polygon", q(69, 0).w(w).w(g).b(&[0; 4]).hs(&[0, 0, 5, 0, 5, 5])), ("fill", q(70, 0).w(w).w(g).hs(&at)), ("fill arc", q(71, 0).w(w).w(g).hs(&at).hs(&[0, 90])),
+        ("put", q(72, 2).w(w).w(g).hs(&[1, 1, 0, 0]).b(&[0, 24, 0, 0]).w(7)), ("text", q(74, 0).w(w).w(g).hs(&[1, 9]).b(&[1, 0, b'a', 0])), ("text 16", q(75, 0).w(w).w(g).hs(&[1, 9]).b(&[1, 0, 0, b'a'])), ("image text", q(76, 1).w(w).w(g).hs(&[1, 9]).b(b"a")), ("image text 16", q(77, 1).w(w).w(g).hs(&[1, 9]).b(&[0, b'a'])),
+    ], vec![
+        ("inside", q(1, 0).w(id + 1000).w(w).hs(&at).h(0).h(1).w(0).w(0)), ("background", q(2, 0).w(w).w(BACK).w(1)), ("keys", q(2, 0).w(w).w(EVENTS).w(KEYS)), ("size and keys", q(2, 0).w(w).w(EVENTS).w(STRUCTURE | KEYS)), ("size and more", q(2, 0).w(w).w(BACK | EVENTS).w(1).w(STRUCTURE)),
+        ("properties change", q(2, 0).w(w).w(EVENTS).w(PROPERTY)), ("what lies in it", q(2, 0).w(w).w(EVENTS).w(SUBSTRUCTURE)), ("end", q(4, 0).w(w)), ("end those in it", q(5, 0).w(w)), ("move away", q(7, 0).w(w).w(own).hs(&[0, 0])), ("move into", q(7, 0).w(own).w(w).hs(&[0, 0])),
+        ("map", q(8, 0).w(w)), ("map those in it", q(9, 0).w(w)), ("unmap", q(10, 0).w(w)), ("unmap those in it", q(11, 0).w(w)), ("configure", q(12, 0).w(w).h(4).h(0).w(9)), ("circulate", q(13, 0).w(w)),
+        ("set", q(18, 0).w(w).ws(&[39, 31, 8, 1]).b(b"x")), ("delete", q(19, 0).w(w).w(39)), ("get", q(20, 0).w(w).ws(&[39, 0, 0, 9])), ("list", q(21, 0).w(w)), ("own what is copied", q(22, 0).w(w).ws(&[1, 0])), ("ask for it", q(24, 0).w(w).ws(&[1, 31, 39, 0])),
+        ("send", q(25, 0).w(w).w(0).b(&[2; 32])), ("grab", q(26, 0).w(w).h(4).b(&[1, 1]).ws(&[0, 0, 0])), ("grab a button", q(28, 0).w(w).h(4).b(&[1, 1]).ws(&[0, 0]).b(&[1, 0]).h(0)), ("grab the keyboard", q(31, 0).w(w).w(0).b(&[1, 1, 0, 0])),
+        ("grab a key", q(33, 0).w(w).h(0).b(&[38, 1, 1, 0, 0, 0])), ("moves", q(39, 0).w(w).ws(&[0, 0])), ("give it the keyboard", q(42, 0).w(w).w(0)), ("a picture for it", q(53, 24).w(id + 1001).w(w).h(5).h(5)), ("clear", q(61, 0).w(w).hs(&at)),
+        ("copy from", q(62, 0).w(w).w(on).w(g).hs(&area)), ("copy inside", q(62, 0).w(w).w(w).w(g).hs(&area)), ("plane from", q(63, 0).w(w).w(on).w(g).hs(&area).w(1)), ("read", q(73, 2).w(w).hs(&at).w(!0)), ("choose", choose(w, 2, 1 << 6)), ("rotate", q(114, 0).w(w).h(1).h(0).w(39)),
+    ]]
+}
+/// Browsers draw from a process of their own. It may look at the size of its program's window and draw in it, and nothing else; and nobody else may that.
+#[test]
+fn a_program_can_be_several_processes() {
+    let mut s = server();
+    s.desk.family = [(12, 10), (11, 12), (13, 11), (14, 10), (10, 2), (20, 2)].into();
+    let mut new = |process: i32| { let p = P::new(&mut s); s.client(p.who).unwrap().process = process; p };
+    let (mut a, mut others) = (new(10), [11, 12, 10, 14, 20, 2, 13, 0].map(|n| (n, new(n))));
+    let w = a.window(&mut s, ROOT, [0, 0, 50, 40], BACK, &[5]);
+    let inside = a.window(&mut s, w, [30, 30, 5, 5], BACK, &[6]);
+    a.map(&mut s, inside);
+    a.map(&mut s, w);
+    a.set(&mut s, 0, w, 39, 31, 8, b"mine");
+    a.hear(&mut s);
+    let everything = |s: &mut S, b: &mut P, w: u32| {
+        let own = b.window(s, ROOT, [0, 0, 50, 40], 0, &[]);
+        let [on, one] = [24, 1].map(|depth| { let id = b.id(); b.fine(s, q(53, depth).w(id).w(own).h(20).h(20)); id });
+        let g = b.gc(s, on, 0, &[]);
+        about(b, w, own, on, one, g).map(|l| l.into_iter().partition::<Vec<_>, _>(|(_, r)| b.error(s, Q(r.0.clone())) == 0)).map(|l| [l.0, l.1].map(|l| l.into_iter().map(|r| r.0).collect::<Vec<_>>()))
+    };
+    assert_eq!(s.desk.asked.get(), 0);
+    for (n, b) in &mut others {
+        let [[can, cannot], [others_can, _]] = everything(&mut s, b, w);
+        let none: &[&str] = &[];
+        assert_eq!(if matches!(n, 10..=14) { cannot } else { can }, none, "process {n}");
+        assert_eq!(others_can, none, "process {n}");
+    }
+    // Each connection asked once, but not the one whose process nobody knows.
+    assert_eq!(s.desk.asked.get(), 7);
+    // The other way round nothing is allowed: not in the window of a process it started, nor in one that another started beside it.
+    let theirs = others[0].1.window(&mut s, ROOT, [0, 0, 50, 40], 0, &[]);
+    assert!(everything(&mut s, &mut a, theirs).iter().all(|l| l[0].is_empty()));
+    assert!(everything(&mut s, &mut others[3].1, theirs).iter().all(|l| l[0].is_empty()));
+    // The root isn't anybody's.
+    assert!([q(70, 0).w(ROOT).w(theirs + 3).hs(&[0, 0, 5, 5]), q(73, 2).w(ROOT).hs(&[0, 0, 5, 5]).w(!0)].into_iter().all(|r| others[0].1.error(&mut s, r) != 0));
+    // What it is told, and where what it draws ends up: in the window, and not over the one inside.
+    let b = &mut others[0].1;
+    a.hear(&mut s);
+    let r = b.ask(&mut s, q(14, 0).w(w));
+    assert_eq!((r[1], u16at(&r, 16), u16at(&r, 18)), (24, 50, 40));
+    let r = b.ask(&mut s, q(15, 0).w(w));
+    assert_eq!((u32at(&r, 12), u16at(&r, 16)), (ROOT, 0));
+    let r = b.ask(&mut s, q(3, 0).w(w));
+    assert_eq!((r[26], u32at(&r, 36)), (2, 0));
+    let g = b.gc(&mut s, w, 4, &[0x123456]);
+    b.fine(&mut s, q(70, 0).w(w).w(g).hs(&[0, 0, 50, 40]));
+    s.flush();
+    let shown = s.desk.wins[&1].clone();
+    assert_eq!([shown.at(1, 1), shown.at(49, 39), shown.at(32, 32)].map(|p| p & 0xFFFFFF), [0x123456, 0x123456, 6]);
+    // It hears of nothing that happens there, whatever it asked for.
+    a.fine(&mut s, q(2, 0).w(w).w(EVENTS).w(STRUCTURE | EXPOSE));
+    b.fine(&mut s, q(2, 0).w(w).w(EVENTS).w(STRUCTURE));
+    // `set` throws away what `a` hears, so that comes first.
+    a.set(&mut s, 0, w, 39, 31, 8, b"other");
+    a.say(&mut s, q(12, 0).w(w).h(4).h(0).w(60));
+    assert_eq!((b.hear(&mut s).len(), kinds(&a.hear(&mut s)).contains(&22)), (0, true));
+    // The next program with the same numbers is somebody else.
+    s.gone(a.who);
+    let mut c = P::new(&mut s);
+    s.client(c.who).unwrap().process = 30;
+    assert_eq!((c.base, c.window(&mut s, ROOT, [0, 0, 5, 5], 0, &[])), (a.base, w));
+    assert_eq!(others[0].1.error(&mut s, q(70, 0).w(w).w(g).hs(&[0, 0, 5, 5])), 9);
+}
 
 // ---- keyboard, mouse and copying ----
 const KEYS: u32 = 1 | 2;
@@ -820,7 +903,7 @@ type Xi = (u16, u16, u32, u32, u32, i32, i32, u32, u32);
 fn xi(e: &[u8]) -> Xi {
     assert_eq!((e[0], e[1], u32at(e, 20), e.len()), (35, XI, ROOT, 84), "{e:?}");
     // One group of buttons, no other values, and the device it comes from. The keys that shift are those held and those that lock.
-    assert_eq!((u16at(e, 48), u16at(e, 50), u16at(e, 52)), (1, 0, u16at(e, 10)));
+    assert_eq!((u16at(e, 48), u16at(e, 50), u16at(e, 52)), (1, 0, if u16at(e, 10) == 2 { 4 } else { 3 }));
     assert_eq!(u32at(e, 72), u32at(e, 60) | u32at(e, 64) | u32at(e, 68));
     (u16at(e, 8), u16at(e, 10), u32at(e, 16), u32at(e, 24), u32at(e, 28), u32at(e, 40) as i32 >> 16, u32at(e, 44) as i32 >> 16, u32at(e, 80), u32at(e, 72))
 }
@@ -836,9 +919,13 @@ fn xinput_says_what_there_is() {
     let r = p.ask(&mut s, q(XI, 1).h(15).h(0).b(b"XInputExtension"));
     assert_eq!((r[1], u16at(&r, 8), r[12]), (1, 2, 1));
     let mut version = |a, b| { let r = p.ask(&mut s, q(XI, 47).h(a).h(b)); (r[0], u16at(&r, 8), u16at(&r, 10)) };
-    assert_eq!([version(2, 4), version(2, 0), version(3, 1)], [(1, 2, 0); 3]);
+    assert_eq!([version(2, 4), version(2, 0), version(3, 1), version(2, 1), version(2, 2), version(9, 0)], [(1, 2, 2), (1, 2, 0), (1, 2, 2), (1, 2, 1), (1, 2, 2), (1, 2, 2)]);
     assert_eq!(p.error(&mut s, q(XI, 47).h(1).h(9)), 2);
-    // One pointer and one keyboard, which belong together.
+    // The first version's list has the same two and says nothing of what they can do: no classes, no kinds with a name. Brave ends when it is empty.
+    let r = p.ask(&mut s, q(XI, 2));
+    assert_eq!((r[1], u32at(&r, 4), &r[8..32]), (2, 12, &[&[2][..], &[0; 23]].concat()[..]));
+    assert_eq!(r[32..], [&[0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 13][..], b"AXIOM pointer\x0eAXIOM keyboard", &[0; 3]].concat());
+    // One pointer and one keyboard, which belong together, and the mouse that moves the pointer.
     let mut list = |d: u16| { let r = p.ask(&mut s, q(XI, 48).h(d).h(0)); let mut at = 32; (0..u16at(&r, 8)).map(|_| {
         let (id, kind, with, classes, name, on) = (u16at(&r, at), u16at(&r, at + 2), u16at(&r, at + 4), u16at(&r, at + 6), u16at(&r, at + 8) as usize, r[at + 10]);
         at += 12 + name.next_multiple_of(4);
@@ -847,9 +934,9 @@ fn xinput_says_what_there_is() {
         assert_eq!(on, 1);
         (id, kind, with, have)
     }).collect::<Vec<_>>() };
-    let (mouse, keys) = ((2, 1, 3, vec![1, 2, 2]), (3, 2, 2, vec![0]));
-    assert_eq!([list(0), list(1), list(2), list(3)], [vec![mouse.clone(), keys.clone()], vec![mouse.clone(), keys.clone()], vec![mouse], vec![keys]]);
-    assert_eq!([4, 0xFFFF].map(|d| p.error(&mut s, q(XI, 48).h(d).h(0))), [128; 2]);
+    let (pointer, keys, mouse) = ((2, 1, 3, vec![1, 2, 2]), (3, 2, 2, vec![0]), (4, 3, 2, vec![1, 2, 2]));
+    assert_eq!([list(0), list(1), list(2), list(3), list(4)], [vec![pointer.clone(), keys.clone(), mouse.clone()], vec![pointer.clone(), keys.clone()], vec![pointer], vec![keys], vec![mouse]]);
+    assert_eq!([5, 0xFFFF].map(|d| p.error(&mut s, q(XI, 48).h(d).h(0))), [128; 2]);
     let r = p.ask(&mut s, q(XI, 45).w(0));
     assert_eq!((r[8], u16at(&r, 10)), (1, 2));
     // What a device is called and so on: nothing.

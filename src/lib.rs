@@ -23,6 +23,8 @@ pub const TERMS: &str = env!("AXIOM_TERMS");
 pub const JOBS: &str = env!("AXIOM_JOBS");
 /// The same for what they ask for themselves.
 pub const ASKS: &str = env!("AXIOM_ASKS");
+/// The same for memory with seals, numbers opened again and the list of threads.
+pub const SEALS: &str = env!("AXIOM_SEALS");
 pub const LIMITS: &str = env!("AXIOM_LIMITS");
 pub const RINGS: &str = env!("AXIOM_RINGS");
 pub const PAGES: &str = env!("AXIOM_PAGES");

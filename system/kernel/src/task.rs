@@ -201,6 +201,10 @@ pub fn tasks() -> &'static Vec<Rc<Task>> { TASKS.get() }
 pub fn new_pid() -> i32 { let n = NEXT_PID.get(); *n += 1; *n }
 
 impl Task {
+    /// Whether it has ended: it goes at the end of the round.
+    pub fn over(&self) -> bool { self.done.get() }
+    /// The same as `Proc::state`, for this thread alone.
+    pub fn state(&self) -> (char, &'static str) { if self.proc.stopped.get() != 0 { ('T', "stopped") } else if !self.idle.get() { ('R', "running") } else { ('S', "sleeping") } }
     pub fn space(&self) -> SpaceRef { self.space.borrow().clone() }
     pub fn files(&self) -> Files { self.files.borrow().clone() }
     pub fn set_space(&self, s: Space) {

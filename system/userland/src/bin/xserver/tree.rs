@@ -1,6 +1,6 @@
 //! The X11 server's core: programs and what they own, windows inside windows, names and properties, and the table of
 //! requests. It knows no sockets and no AXIOM: `Desktop` is all it asks for, so tests can run it anywhere. A program never
-//! gets at another's windows, pictures or keys.
+//! gets at another's windows, pictures or keys. Only a process that a program started may draw in that one's window: see `near`.
 use std::{cell::Cell, collections::{BTreeMap, HashMap, HashSet, VecDeque}, rc::Rc};
 use crate::{clip::Copied, draw::*, input::*, proto::*};
 
@@ -16,7 +16,12 @@ pub trait Desktop {
     fn text(&mut self) -> Option<String>;
     /// Puts a text there and gives the new count. None: there is no room for it.
     fn copy(&mut self, text: &str) -> Option<u64>;
+    /// A process, the one that started it, the one that started that, and so on: `MAKERS` at most.
+    fn makers(&self, process: i32) -> Vec<i32>;
 }
+
+/// How far back it is looked who started a program.
+pub const MAKERS: usize = 16;
 
 // ---- limits, because programs are not trusted ----
 const PROGRAMS: usize = 64;
@@ -68,7 +73,7 @@ pub struct Client {
     /// What it wants to hear through XInput: for a window of its own or the root, and a device, a bit for each kind of event.
     pub chosen: BTreeMap<(u32, u16), u32>,
     /// Whether it was ever asked for what it copied, and then whether it wants to know when that has been read. And when it last closed a window.
-    pub copies: Option<bool>, pub closed: Option<u32>, /** What it knows of the keyboard through XKEYBOARD. */ pub keys_of: crate::xkb::Keys, /** The windows whose size it hears of through Present, by the numbers it gave. */ pub shows: BTreeMap<u32, u32>,
+    pub copies: Option<bool>, pub closed: Option<u32>, /** What it knows of the keyboard through XKEYBOARD. */ pub keys_of: crate::xkb::Keys, /** The number of its process, 0 when nobody knows, and those that started it, once somebody wanted to know. */ pub process: i32, makers: std::cell::OnceCell<Vec<i32>>, /** The windows whose size it hears of through Present, by the numbers it gave. */ pub shows: BTreeMap<u32, u32>,
 }
 pub struct Server<D: Desktop> {
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
@@ -113,7 +118,7 @@ impl<D: Desktop> Server<D> {
     }
     pub fn connect(&mut self) -> Option<u32> {
         let who = self.clients.iter().position(|c| c.is_none())?;
-        let mut c = Client { up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new(), copies: None, closed: None, keys_of: Default::default(), shows: BTreeMap::new() };
+        let mut c = Client { process: 0, makers: Default::default(), up: false, big: false, input: vec![], seq: 0, out: VecDeque::new(), over: false, pictures: self.pictures.another(), texts: self.texts.another(), things: 0, names: 0, looked: 0, root: BTreeMap::new(), root_mask: 0, pointer: (0, 0), asked: None, heard: true, grab: None, keys: None, down: [0; 32], waits: vec![], chosen: BTreeMap::new(), copies: None, closed: None, keys_of: Default::default(), shows: BTreeMap::new() };
         // Programs look here for what the window manager does. There is a window that stands for it.
         let list: Vec<u8> = ["_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_WINDOW_TYPE"].iter().flat_map(|n| self.atom(n.as_bytes()).to_le_bytes()).collect();
         let (all, check, name, text) = (self.atom(b"_NET_SUPPORTED"), self.atom(b"_NET_SUPPORTING_WM_CHECK"), self.atom(b"_NET_WM_NAME"), self.atom(b"UTF8_STRING"));
@@ -256,6 +261,20 @@ impl<D: Desktop> Server<D> {
     fn own(&mut self, who: u32, id: u32) -> Res<&mut Window> { if self.owner(id) != who { return Err((WINDOW, id)); } self.window_mut(id).ok_or((WINDOW, id)) }
     fn gc(&self, who: u32, id: u32) -> Res<Gc> { match self.things.get(&id) { Some(Thing { owner, what: What::Gc(g) }) if *owner == who => Ok((**g).clone()), _ => Err((CONTEXT, id)) } }
     fn pix(&self, who: u32, id: u32) -> Res<Pix> { match self.things.get(&id) { Some(Thing { owner, what: What::Picture(p) }) if *owner == who => Ok(p.clone()), _ => Err((PIXMAP, id)) } }
+    /// Whether a window is another connection's of the same program: its own process has it, or one that started it. Browsers draw from a process of
+    /// their own. It may look at the size of such a window and draw in it, and nothing else.
+    fn near(&self, who: u32, id: u32) -> bool {
+        let owner = self.owner(id);
+        if id == ROOT || owner == who || self.window(id).is_none() { return false; }
+        let (Some(Some(c)), Some(Some(o))) = (self.clients.get(who as usize), self.clients.get(owner as usize)) else { return false };
+        // Asking costs a look at every program there is, so a connection asks once. No number is ever given out again.
+        c.process != 0 && o.process != 0 && c.makers.get_or_init(|| self.desk.makers(c.process)).contains(&o.process)
+    }
+    /// The same as `drawable`, for what is drawn on.
+    fn paper(&self, who: u32, id: u32) -> Res<(i32, i32, u8)> {
+        if !self.near(who, id) { return self.drawable(who, id); }
+        self.window(id).filter(|w| !w.only_input).map(|w| (w.w, w.h, 24)).ok_or((MATCH, id))
+    }
     /// Width, height and depth of a window or a picture.
     fn drawable(&self, who: u32, id: u32) -> Res<(i32, i32, u8)> {
         if let Ok(p) = self.pix(who, id) { let p = p.borrow(); return Ok((p.w, p.h, p.depth)); }
@@ -446,7 +465,7 @@ impl<D: Desktop> Server<D> {
     // ---- drawing ----
     /// Draws on a window or a picture. On a window that can't be seen nothing happens.
     fn draw(&mut self, who: u32, id: u32, g: &Gc, f: impl FnOnce(&mut Target) -> Res) -> Res {
-        let (w, h, depth) = self.drawable(who, id)?;
+        let (w, h, depth) = self.paper(who, id)?;
         if depth != g.depth { return Err((MATCH, id)); }
         if let Ok(p) = self.pix(who, id) {
             // Taken out, because the same picture may also be the tile or the mask.
@@ -637,7 +656,10 @@ impl<D: Desktop> Server<D> {
                 continue;
             }
             // Someone who gives a program what was copied may watch the window it goes to.
-            if self.owner(id) != who { if bit == 11 && self.input.lent(who, id) { self.input.watch(who, id, v & ON_PROPERTY != 0); continue; } return Err((WINDOW, id)); }
+            if self.owner(id) != who { if bit == 11 && self.input.lent(who, id) { self.input.watch(who, id, v & ON_PROPERTY != 0); continue; }
+                // It asks to hear when its program's window changes size. Whoever has the window hears of that.
+                if bit == 11 && v & !ON_STRUCTURE == 0 && self.near(who, id) { continue; }
+                return Err((WINDOW, id)); }
             let fill = match bit { 0 | 2 if v > 1 => { let p = self.pix(who, v)?; if p.borrow().depth != 24 { return Err((MATCH, v)); } Some(p) } _ => None };
             let inherits = if bit == 2 && v == 0 { let up = self.mine(who, id)?.parent; Some(self.window(up).map_or(Fill::None, |p| p.edge.clone())) } else { None };
             let w = self.own(who, id)?;
@@ -749,7 +771,7 @@ impl<D: Desktop> Server<D> {
             2 => { let (id, mask) = (r.u32()?, r.u32()?); let v = values(r, mask)?; if self.window(id).is_none() { return Err((WINDOW, id)); } self.attributes(who, id, v) }
             3 => {
                 let id = r.u32()?;
-                let w = if self.input.lent(who, id) { self.window(id).ok_or((WINDOW, id))? } else { self.mine(who, id)? };
+                let w = if self.input.lent(who, id) { self.window(id).ok_or((WINDOW, id))? } else if self.near(who, id) { self.window(id).ok_or((WINDOW, id))? } else { self.mine(who, id)? };
                 let state = if !w.mapped { 0 } else if id == ROOT || self.place(id).is_some_and(|p| p.3) { 2 } else { 1 };
                 let v = W::default().w(VISUAL).h(if w.only_input { 2 } else { 1 }).b(&[w.bit_gravity, w.gravity]).w(!0).w(0).b(&[0, 1, state, w.menu as u8]).w(COLOURS);
                 let (stops, all) = (w.stops, w.mask);
@@ -784,13 +806,13 @@ impl<D: Desktop> Server<D> {
             13 => { let id = r.u32()?; let k = &self.mine(who, id)?.kids; let one = if d == 0 { k.first() } else { k.last() }; match one.copied().filter(|k| self.owner(*k) == who) { Some(k) => self.configure(who, k, &[(6, d as u32 & 1)]), None => Ok(()) } }
             14 => {
                 let id = r.u32()?;
-                let (w, h, depth) = match self.drawable(who, id) { Err((MATCH, _)) => { let w = self.mine(who, id)?; (w.w, w.h, 0) } v => v? };
+                let (w, h, depth) = match self.paper(who, id) { Err((MATCH, _)) => { let w = self.window(id).ok_or((DRAWABLE, id))?; (w.w, w.h, 0) } v => v? };
                 let (x, y, b) = self.window(id).map_or((0, 0, 0), |w| (w.x, w.y, w.border));
                 self.answer(who, reply(depth, W::default().w(ROOT).h(x).h(y).h(w).h(h).h(b)))
             }
             15 => {
                 let id = r.u32()?;
-                let w = self.mine(who, id)?;
+                let w = if self.near(who, id) { self.window(id).ok_or((WINDOW, id))? } else { self.mine(who, id)? };
                 let kids: Vec<u32> = w.kids.iter().copied().filter(|k| self.owner(*k) == who).collect();
                 let v = W::default().w(ROOT).w(w.parent).h(kids.len() as i32).zeros(14);
                 self.answer(who, reply(0, kids.iter().fold(v, |v, k| v.w(*k))))
@@ -866,7 +888,7 @@ impl<D: Desktop> Server<D> {
                 }
             }
             54 => { let id = r.u32()?; self.remove(who, id, PIXMAP, |t| matches!(t, What::Picture(_))) }
-            55 => { let (id, on, mask) = (r.u32()?, r.u32()?, r.u32()?); let v = values(r, mask)?; let depth = self.drawable(who, on)?.2; let mut g = Gc::new(depth); self.change_gc(who, &mut g, v)?; self.add(who, id, What::Gc(Box::new(g))) }
+            55 => { let (id, on, mask) = (r.u32()?, r.u32()?, r.u32()?); let v = values(r, mask)?; let depth = self.paper(who, on)?.2; let mut g = Gc::new(depth); self.change_gc(who, &mut g, v)?; self.add(who, id, What::Gc(Box::new(g))) }
             56 => { let (id, mask) = (r.u32()?, r.u32()?); let v = values(r, mask)?; let mut g = self.gc(who, id)?; let e = self.change_gc(who, &mut g, v); self.set_gc(id, g); e }
             57 => {
                 let (from, to, mask) = (r.u32()?, r.u32()?, r.u32()?);
@@ -985,7 +1007,7 @@ impl<D: Desktop> Server<D> {
         if matches!(op, 62 | 63) {
             let (from, to, gc, sx, sy, dx, dy, w, h) = (r.u32()?, r.u32()?, r.u32()?, r.i()?, r.i()?, r.i()?, r.i()?, r.n()?, r.n()?);
             let plane = if op == 63 { r.u32()? } else { 0 };
-            let (g, a, b) = (self.gc(who, gc)?, self.drawable(who, from)?, self.drawable(who, to)?);
+            let (g, a, b) = (self.gc(who, gc)?, self.drawable(who, from)?, self.paper(who, to)?);
             if op == 62 && a.2 != b.2 { return Err((MATCH, from)); }
             if op == 63 && (plane.count_ones() != 1 || plane & bits(a.2) == 0) { return Err((VALUE, plane)); }
             // Only what lies in both is looked at.
@@ -1016,7 +1038,7 @@ impl<D: Desktop> Server<D> {
             return Ok(());
         }
         let (id, gc) = (r.u32()?, r.u32()?);
-        self.drawable(who, id)?;
+        self.paper(who, id)?;
         let g = self.gc(who, gc)?;
         let r = *r;
         // Points can be counted from the one before instead of from the corner.
@@ -1035,7 +1057,7 @@ impl<D: Desktop> Server<D> {
             72 => {
                 let mut r = r;
                 let (w, h, x, y, left, depth, _) = (r.n()?, r.n()?, r.i()?, r.i()?, r.u8()? as i32, r.u8()?, r.u16()?);
-                let on = self.drawable(who, id)?.2;
+                let on = self.paper(who, id)?.2;
                 if d > 2 { return Err((VALUE, d as u32)); }
                 if d == 0 && depth != 1 || d != 0 && depth != on || d == 2 && left != 0 || left > 31 { return Err((MATCH, id)); }
                 let n = size(d, w + left, h, depth, !0);

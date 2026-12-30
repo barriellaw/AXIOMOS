@@ -369,6 +369,8 @@ impl Space {
         unsafe { for i in 256..512 { *new.add(i) = *k.add(i); } }
         Some(Space { cr3, regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })
     }
+    /// Whether the program could write to this file through its memory, now or after asking for it.
+    pub fn writes(&self, n: &NodeRef) -> bool { self.regions.iter().any(|r| matches!(&r.back, Back::Shared { node, ro: false, .. } if Rc::ptr_eq(node, n))) }
     pub fn find(&self, a: u64) -> Option<&Region> {
         let i = self.regions.partition_point(|r| r.end <= a);
         self.regions.get(i).filter(|r| r.start <= a)

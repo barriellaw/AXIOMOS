@@ -8,6 +8,8 @@ unsafe extern "system" {
     fn GetStdHandle(n: u32) -> usize;
     fn WriteFile(h: usize, p: *const u8, n: u32, done: *mut u32, o: usize) -> i32;
     fn ExitProcess(c: u32) -> !;
+    fn ExitThread(c: u32) -> !;
+    fn CreateThread(s: usize, stack: usize, f: unsafe extern "system" fn(usize) -> u32, a: usize, flags: u32, id: *mut u32) -> usize;
     fn GetCommandLineA() -> *const u8;
     fn GetLastError() -> u32;
     fn GetTickCount64() -> u64;
@@ -329,6 +331,18 @@ unsafe fn many() {
         say!("and again: {}", (0..30).filter(|_| { let mut h = 0; waveOutOpen(&mut h, 0, &format(1, RATE, 1, 16), 0, 0, 0) == 0 && waveOutClose(h) == 0 }).count());
     }
 }
+unsafe extern "system" fn other(_: usize) -> u32 { unsafe { Sleep(400); say!("the other one is done"); 3 } }
+/// A sound that never ends, a second thread, and the first one leaves.
+unsafe fn leaves() -> ! {
+    unsafe {
+        let n = wav(0, 441, 4410);
+        let _ = n;
+        PlaySoundA(&raw const FILE as *const u8, 0, 4 | 1 | 8);
+        CreateThread(0, 0, other, 0, 0, null_mut());
+        say!("the first thread ends");
+        ExitThread(7)
+    }
+}
 unsafe fn second() {
     unsafe {
         let h = open(0, 0, 0);
@@ -345,7 +359,7 @@ extern "system" fn start() -> ! {
     unsafe {
         let (mut p, mut last) = (GetCommandLineA(), 0u8);
         while *p != 0 { if *p == b' ' { last = *p.add(1); } p = p.add(1); }
-        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), b'r' => round::<3>(), b'd' => round::<2>(), b'c' => slowly(), b'n' => chime(), _ => second() }
+        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), b'r' => round::<3>(), b'd' => round::<2>(), b'c' => slowly(), b'n' => chime(), b'l' => leaves(), _ => second() }
         ExitProcess(0)
     }
 }

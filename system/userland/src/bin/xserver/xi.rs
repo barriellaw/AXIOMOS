@@ -1,15 +1,18 @@
 //! XInput 2, the extension that newer programs hear about the mouse and the keyboard through: what there is, who wants to
 //! be told what, and how that looks as bytes. Who gets something is decided in `input`, for both kinds of event at once.
-//! Written from "The X Input Extension", version 2.x. Version 2.0 is what is spoken: no touch, and the wheel is buttons 4 and 5.
+//! Written from "The X Input Extension", version 2.x. Version 2.2 is what is spoken, but there is no touch, and the wheel is buttons 4 and 5.
 use crate::{input::{ANY_MODS, Wants}, proto::*, tree::*};
 
-/// The one pointer and the one keyboard. As the number of a device, 0 stands for all and 1 for all main ones, which is the same here.
+/// The one pointer and the one keyboard. As the number of a device, 0 stands for all and 1 for all main ones.
 pub const POINTER: u16 = 2;
 pub const KEYBOARD: u16 = 3;
+/// The mouse that moves the pointer. Events say that they come from it, and what happens is told as the pointer's alone. Since version 2.1, Qt turns the
+/// wheel only for a device of this kind.
+pub const MOUSE: u16 = 4;
 /// How many windows and devices a program may choose events for, and how many shift keys it may name at once.
 const CHOICES: usize = 4096;
 const SHIFTS: usize = 1024;
-/// Every kind of event version 2.0 has.
+/// Every kind of event that can happen here: those of version 2.0. The later ones are for touch.
 const KINDS: u32 = (1 << 18) - 1;
 
 /// A place in 65536ths, as events have it.
@@ -21,6 +24,9 @@ fn shifts(w: W, (state, grouped): (u16, bool)) -> W { let (s, g) = (state as u32
 fn held(w: W, state: u16) -> W { w.w((state as u32 >> 8 & 31) << 1) }
 /// An event of any length. Its place among the answers is filled in when it is sent.
 fn long(body: W) -> Vec<u8> { let mut v = reply(XI, body); v[0] = 35; v }
+const NAMES: [&[u8]; 3] = [b"AXIOM pointer", b"AXIOM keyboard", b"AXIOM mouse"];
+/// Which device it really came from.
+fn source(d: i32) -> i32 { if d == POINTER as i32 { MOUSE as i32 } else { d } }
 fn device(d: u16, most: u16) -> Res { if d <= most { Ok(()) } else { Err((DEVICE, d as u32)) } }
 /// A mask of any length: the first 32 kinds are all there are.
 fn mask(r: &mut R, n: u16) -> Res<u32> { let b = r.take(n as usize * 4)?; Ok(b.first_chunk().map_or(0, |b| u32::from_le_bytes(*b)) & KINDS) }
@@ -30,19 +36,19 @@ fn mask(r: &mut R, n: u16) -> Res<u32> { let b = r.take(n as usize * 4)?; Ok(b.f
 pub fn does(kind: u8, n: u8, now: u32, on: u32, child: u32, at: (i32, i32), o: (i32, i32), state: (u16, bool)) -> Vec<u8> {
     let d = if kind < 4 { KEYBOARD } else { POINTER } as i32;
     let w = W::default().h(kind as i32).h(d).w(now).w(n as u32).w(ROOT).w(on).w(child);
-    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).h(1).h(0).h(d).h(0).w(0), state), state.0))
+    long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).h(1).h(0).h(source(d)).h(0).w(0), state), state.0))
 }
 /// The pointer or the keyboard comes or goes.
 #[allow(clippy::too_many_arguments)]
 pub fn comes(kind: u8, mode: u8, how: u8, now: u32, on: u32, at: (i32, i32), o: (i32, i32), focus: bool, state: (u16, bool)) -> Vec<u8> {
     let d = if kind > 8 { KEYBOARD } else { POINTER } as i32;
-    let w = W::default().h(kind as i32).h(d).w(now).h(d).u8(mode).u8(how).w(ROOT).w(on).w(0);
+    let w = W::default().h(kind as i32).h(d).w(now).h(source(d)).u8(mode).u8(how).w(ROOT).w(on).w(0);
     long(held(shifts(fine(fine(w, at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(focus as u8).h(1), state), state.0))
 }
 /// The same without a window: only that it happened, and how far the pointer went.
 fn raw(kind: u8, n: u8, now: u32, by: Option<(i32, i32)>) -> Vec<u8> {
     let d = if kind < 4 { KEYBOARD } else { POINTER } as i32;
-    let w = W::default().h(kind as i32 + 11).h(d).w(now).w(n as u32).h(d).h(by.is_some() as i32).w(0).w(0);
+    let w = W::default().h(kind as i32 + 11).h(d).w(now).w(n as u32).h(source(d)).h(by.is_some() as i32).w(0).w(0);
     // Twice: as the pointer went, and as the mouse did.
     long(match by { Some((x, y)) => [x, y, x, y].iter().fold(w.w(3), |w, v| w.w(*v as u32).w(0)), None => w })
 }
@@ -61,8 +67,9 @@ impl<D: Desktop> Server<D> {
         if self.chosen(who, ROOT, if kind < 4 { KEYBOARD } else { POINTER }) >> (kind + 11) & 1 == 1 { let _ = self.answer(who, raw(kind, n, now, by)); }
     }
     fn describe(&mut self, who: u32, w: W, d: u16) -> W {
-        let name: &[u8] = if d == POINTER { b"AXIOM pointer" } else { b"AXIOM keyboard" };
-        let w = w.h(d as i32).h(if d == POINTER { 1 } else { 2 }).h(if d == POINTER { KEYBOARD } else { POINTER } as i32).h(if d == POINTER { 3 } else { 1 }).h(name.len() as i32).u8(1).u8(0).b(name).pad();
+        // Which kind it is, and which one it goes with.
+        let (name, kind, with) = match d { KEYBOARD => (NAMES[1], 2, POINTER), MOUSE => (NAMES[2], 3, POINTER), _ => (NAMES[0], 1, KEYBOARD) };
+        let w = w.h(d as i32).h(kind).h(with as i32).h(if d == KEYBOARD { 1 } else { 3 }).h(name.len() as i32).u8(1).u8(0).b(name).pad();
         let d = d as i32;
         if d == KEYBOARD as i32 { return (8..=255).fold(w.h(0).h(2 + 248).h(d).h(248), |w, k| w.w(k)); }
         // Five buttons without names, then across and down.
@@ -72,9 +79,9 @@ impl<D: Desktop> Server<D> {
     }
     pub fn xinput(&mut self, who: u32, op: u8, r: &mut R) -> Res {
         match op {
-            // The first version's questions: which version there is, and which devices, of which it knows none.
+            // The first version's questions: which version there is, and which devices. Brave ends when there are none. What they can do is said by 48.
             1 => self.answer(who, reply(1, W::default().h(2).h(0).u8(1))),
-            2 => self.answer(who, reply(2, W::default())),
+            2 => self.answer(who, reply(2, [(POINTER, 0), (KEYBOARD, 1)].iter().fold(W::default().u8(2).zeros(23), |w, (d, kind)| w.w(0).u8(*d as u8).u8(0).u8(*kind).u8(0)).u8(13).b(NAMES[0]).u8(14).b(NAMES[1]).pad())),
             40 => { let (id, d) = (r.u32()?, r.u16()?); if d != POINTER { return Err((DEVICE, d as u32)); } self.mine(who, id)?; let ((child, at, o, state), g) = (self.where_is(who, id), self.grouped(who)); self.answer(who, reply(0, held(shifts(fine(fine(W::default().w(ROOT).w(child), at), (at.0.wrapping_sub(o.0), at.1.wrapping_sub(o.1))).u8(1).u8(0).h(1), (state, g)), state))) }
             41 => { self.say("a program would like to move the pointer, which it can't".into()); Ok(()) }
             // Pointers of another shape don't show, nothing is ever held back, and there is nothing to delete.
@@ -89,7 +96,7 @@ impl<D: Desktop> Server<D> {
                 self.mine(who, id)?;
                 // All of it is right, or none of it counts.
                 let mut new = vec![];
-                for _ in 0..n { let (d, n) = (r.u16()?, r.u16()?); let m = mask(r, n)?; device(d, KEYBOARD)?; new.push((d, m)); }
+                for _ in 0..n { let (d, n) = (r.u16()?, r.u16()?); let m = mask(r, n)?; device(d, MOUSE)?; new.push((d, m)); }
                 self.costs(new.len() as u64);
                 let c = self.client(who).ok_or((WINDOW, id))?;
                 for (d, m) in new {
@@ -99,11 +106,11 @@ impl<D: Desktop> Server<D> {
                 }
                 Ok(())
             }
-            47 => { let (a, b) = (r.u16()?, r.u16()?); if a < 2 { return Err((VALUE, a as u32)); } let _ = b; self.answer(who, reply(0, W::default().h(2).h(0))) }
+            47 => { let (a, b) = (r.u16()?, r.u16()?); if a < 2 { return Err((VALUE, a as u32)); } self.answer(who, reply(0, W::default().h(2).h(if a == 2 { b.min(2) } else { 2 } as i32))) }
             48 => {
                 let d = r.u16()?;
-                device(d, KEYBOARD)?;
-                let list: &[u16] = match d { POINTER => &[POINTER], KEYBOARD => &[KEYBOARD], _ => &[POINTER, KEYBOARD] };
+                device(d, MOUSE)?;
+                let list: &[u16] = match d { 0 => &[POINTER, KEYBOARD, MOUSE], 1 => &[POINTER, KEYBOARD], _ => &[d] };
                 let mut w = W::default().h(list.len() as i32).zeros(22);
                 for d in list { w = self.describe(who, w, *d); }
                 self.answer(who, reply(0, w))
@@ -131,10 +138,10 @@ impl<D: Desktop> Server<D> {
                 let list = r.take(mods * 4)?;
                 device(d, KEYBOARD)?;
                 self.mine(who, id)?;
-                if kind > 3 { return Err((VALUE, kind as u32)); }
+                if kind > 4 { return Err((VALUE, kind as u32)); }
                 let n = u8::try_from(n).map_err(|_| (VALUE, n))?;
                 if mods > SHIFTS { return Err((ALLOC, id)); }
-                // One that begins when a window is entered or gets the keyboard is taken and never begins.
+                // One that begins when a window is entered, gets the keyboard or is touched is taken and never begins.
                 if kind < 2 {
                     for b in list.chunks_exact(4) {
                         // The top bit stands for any.
@@ -146,7 +153,7 @@ impl<D: Desktop> Server<D> {
                 // None that couldn't be had.
                 if op == 54 { self.answer(who, reply(0, W::default())) } else { Ok(()) }
             }
-            56 | 59 => { device(r.u16()?, KEYBOARD)?; self.answer(who, reply(0, W::default())) }
+            56 | 59 => { device(r.u16()?, MOUSE)?; self.answer(who, reply(0, W::default())) }
             60 => {
                 let id = r.u32()?;
                 self.mine(who, id)?;

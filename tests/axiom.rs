@@ -77,6 +77,14 @@ fn one_program_is_the_terminal_of_another() { agrees("terms", axiom_host::TERMS,
 #[test]
 fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
 
+/// Memory that programs hand to each other relies on what a seal forbids.
+#[test]
+fn seals_hold() { agrees("seals", axiom_host::SEALS, "seals busy", "another program has it: -16\nit let go: 0\n"); }
+#[test]
+fn a_number_is_opened_again() { agrees("opened", axiom_host::SEALS, "opened", "to read: \"one\" 0 -9 1 then \"two\"\n"); }
+#[test]
+fn a_program_lists_its_threads() { agrees("threads", axiom_host::SEALS, "threads", "four: 6 true\n"); }
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {
@@ -1298,6 +1306,7 @@ fn attack() {
     assert!(waiting.join().unwrap() <= 0);
     // Shared memory: strange places, sizes that wrap around, and files that may not be written.
     let memory = |len: u64| { let f = call!(319, c"m".as_ptr(), 0); assert_eq!(call!(77, f, len), 0); f };
+    seals_against_harm();
     let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
     // How a new process ends that does this.
     // The signal that ended a child, or 0. A check that fails in there has to fail out here too.
@@ -1826,6 +1835,61 @@ fn eats() {
 }
 
 /// Memory that is short, too much of it, or shared with others. The rest of `attack`, by itself because it fills all memory more than once.
+/// What a seal forbids happens in no other way either, also not by the kernel's hand, and numbers and threads are only a program's own.
+fn seals_against_harm() {
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! ask { ($($a:expr),*) => {{ let r = unsafe { syscall($($a as i64),*) }; if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } }} }
+    const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+    for at in [KERNEL, 1u64 << 60, (1 << 47) - 8, 8] { assert_eq!(ask!(319, at, 2), -14); }
+    let sealable = || { let f = ask!(319, c"m".as_ptr(), 2); assert_eq!((ask!(77, f, 8192), ask!(18, f, b"one".as_ptr(), 3, 0)), (0, 3)); f };
+    let has = |f: i64| { let mut b = [0u8; 3]; assert_eq!(ask!(17, f, b.as_mut_ptr(), 3, 0), 3); b };
+    let mut p = [0i32; 2];
+    assert_eq!(ask!(22, p.as_mut_ptr()), 0);
+    let zero = ask!(2, c"/dev/zero".as_ptr(), 0);
+    // The kernel writes where a program may, and nowhere else: into a place that is only read, before and after it was in memory.
+    let f = sealable();
+    assert_eq!(ask!(72, f, 1033, 8), 0);
+    for touched in [false, true] {
+        let at = ask!(9, 0, 8192, 1, 1, f, 0);
+        if touched { assert_eq!(unsafe { (at as *const u8).read_volatile() }, b'o'); }
+        assert_eq!((ask!(0, zero, at, 100), ask!(22, at), ask!(4, c"/".as_ptr(), at), ask!(318, at, 16, 0)), (-14, -14, -14, -14));
+        assert_eq!((ask!(10, at, 8192, 3), ask!(10, at, 8192, 7)), (-13, -13));
+    }
+    assert_eq!(&has(f), b"one");
+    // A read that waits, for a place that goes and is sealed meanwhile.
+    let f = sealable();
+    let (at, end) = (ask!(9, 0, 8192, 3, 1, f, 0), p[0]);
+    let waits = std::thread::spawn(move || ask!(0, end, at, 3));
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(ask!(72, f, 1033, 8), -16);
+    assert_eq!((ask!(11, at, 8192), ask!(72, f, 1033, 8), ask!(9, at, 8192, 1, 0x11, f, 0)), (0, 0, at));
+    assert_eq!(ask!(1, p[1], b"two".as_ptr(), 3), 3);
+    assert_eq!((waits.join().unwrap(), &has(f)), (-14, b"one"));
+    // Many places of one memory, and asking again and again.
+    let f = sealable();
+    let places: Vec<i64> = (0..20_000).map(|_| ask!(9, 0, 4096, 3, 1, f, 0)).take_while(|a| *a > 0).collect();
+    for _ in 0..200 { assert_eq!(ask!(72, f, 1033, 8), -16); }
+    for a in places { ask!(11, a, 4096); }
+    assert_eq!(ask!(72, f, 1033, 8), 0);
+    // Numbers that would be another one if they were cut down, or are written in another way. And another program's.
+    for n in [format!("{}", (1u64 << 32) + f as u64), format!("0{f}"), format!("+{f}"), "-1".into(), "9".repeat(30), format!("{f}x")] {
+        for dir in ["/proc/self/fd", "/dev/fd"] { let at = std::ffi::CString::new(format!("{dir}/{n}")).unwrap(); assert_eq!(ask!(2, at.as_ptr(), 0), -2, "{at:?}"); }
+    }
+    let at = std::ffi::CString::new(format!("/proc/1/fd/{f}")).unwrap();
+    assert!(ask!(2, at.as_ptr(), 0) < 0);
+    // Threads: nothing can be written there, and thousands of looks while many come and go.
+    let at = std::ffi::CString::new(format!("/proc/self/task/{}/comm", ask!(186))).unwrap();
+    for how in [1, 2, 0o1001, 0o101] { assert_eq!(ask!(2, at.as_ptr(), how), -13); }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let looks: Vec<_> = (0..4).map(|_| { let stop = stop.clone(); std::thread::spawn(move || { let mut n = 0u32; while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        // A thread that ends meanwhile is an error for whoever looks, and nothing else.
+        for e in fs::read_dir("/proc/self/task").unwrap().flatten() { for what in ["status", "stat"] { let _ = fs::read(e.path().join(what)); } n += 1; }
+    } n }) }).collect();
+    for _ in 0..20 { let all: Vec<_> = (0..100).map(|_| std::thread::Builder::new().stack_size(64 << 10).spawn(std::thread::yield_now).unwrap()).collect(); for t in all { t.join().unwrap(); } }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(looks.into_iter().map(|t| t.join().unwrap()).sum::<u32>() > 100);
+    for f in [zero as i32, p[0], p[1]] { ask!(3, f); }
+}
 #[test]
 #[ignore = "runs inside AXIOM"]
 #[allow(unused_unsafe)]
@@ -1857,6 +1921,13 @@ fn attack_memory() {
         (at, near)
     };
     let empty = |(at, near): (u64, u64)| assert_eq!((ask!(11, at, total), ask!(11, near, 16 << 20)), (0, 0));
+
+    // No memory to list a program's threads.
+    let full = fill();
+    let mut m = [0u8; 144];
+    assert_eq!((ask!(4, c"/proc/self/task".as_ptr(), m.as_mut_ptr()), ask!(2, c"/proc/self/task".as_ptr(), 0)), (-12, -12));
+    empty(full);
+    assert_eq!(ask!(4, c"/proc/self/task".as_ptr(), m.as_mut_ptr()), 0);
 
     // Settings that there is no memory to read: nothing changes, and afterwards they are read.
     fs::write("/etc/axiom/settings", format!("zone Asia/Tokyo\n#{}", "x".repeat(60 << 10))).unwrap();
@@ -2261,7 +2332,9 @@ struct Desk { c: Child, r: Remote, out: PathBuf, files: Vec<PathBuf> }
 fn desk(name: &str, data: &Path) -> Desk { desk_with(name, data, &[]) }
 fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk { let mut d = desk_starting(name, Some(data), extra, &["-no-reboot"]); d.appears(1); d }
 /// The same with other arguments for the virtual computer, and without waiting for the desktop.
-fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
+fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk { desk_on(axiom_host::Net::Closed, name, data, extra, more) }
+/// The same on another network.
+fn desk_on(net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
     let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
@@ -2269,7 +2342,7 @@ fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more:
     axiom_host::image::add_zones(&mut files).unwrap();
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let c = axiom_host::computer_with(&disk, data).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = axiom_host::computer_on(net, &disk, data).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
@@ -3326,6 +3399,13 @@ fn xclip_copies_and_pastes() {
         until("clip --paste | busybox grep -q aus"), until("! busybox pidof xclip > /dev/null"), until("[ $(clip --paste | busybox wc -c) = 700000 ]"), until("[ $(clip --paste | busybox wc -c) = 0 ]"), until("[ $(clip --paste | busybox wc -c) = 0 ]")), &[("/programs/xclip", Path::new("/usr/bin/xclip"))]);
     has(&t, &["\nvon hier: ß€\n", "UTF8_STRING\n", "\naus xclip: ß€\nneuer\n", "none 1\n700000\n0\n1500000\n0\n"]);
 }
+/// A program of several processes: who started which is asked of the kernel, and only such a one may draw in the first one's window. Nobody may read there.
+#[test]
+fn a_programs_own_helper_draws_in_its_window() {
+    if !ready() { return; }
+    let t = inside("xfamily", "/axiom/xserver &\n/t/hello-x --family &\nbusybox timeout 20 sh -c 'while [ ! -e /tmp/window ]; do busybox usleep 20000; done'\n/t/hello-x --stranger\n/t/hello-x --liar\nrm /tmp/window\n", &[("/t/hello-x", Path::new(axiom_host::HELLO_X))]);
+    has(&t, &["child: draws 0, reads 9\nand its shell\nstranger: draws 9, reads 9\nliar: draws 9, reads 9\n", "script finished with 0"]);
+}
 /// Ten million bytes that mean nothing, half of them from programs that were let in. The server is there afterwards.
 #[test]
 fn garbage_does_not_stop_the_display_server() {
@@ -3518,6 +3598,35 @@ fn a_program_that_asks(name: &str) {
     has(&inside_with(&format!("{name}2"), "busybox cat /home/err /home/said\n", &[], Some(&data)), &["\naxiom\ngave 0\nmouse\ngave 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// Turns the wheel over a long text. Qt and GTK each go by the version of XInput and by the device that an event says it comes from.
+fn a_program_that_is_scrolled(name: &str, asks: &str) {
+    if !ready() { return; }
+    let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
+    let data = save_disk(&format!("{name}w"), 1024);
+    let long: String = (0..400).map(|n| format!("{n} {}\n", "wheel ".repeat(n % 9 + 1))).collect();
+    let mut d = desk_with(&format!("{name}w"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/long", long.as_bytes()), ("/a", format!("/axiom/{name} {asks} 2> /home/err\n").as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a");
+    let (x, top, y) = light(&mut d);
+    let (x, y) = (x as u32 + 120, (top + y) as u32 / 2);
+    d.r.click(x, y, 0);
+    // What lies left and right of the pointer, above and below it.
+    let seen = |d: &mut Desk| { let p = d.r.picture(); (y - 60..y + 60).flat_map(|v| (x - 90..x + 90).map(move |h| (h, v))).filter(|(h, _)| h.abs_diff(x) > 20).map(|(h, v)| p[(v * 1280 + h) as usize * 3]).collect::<Vec<u8>>() };
+    let mut was = seen(&mut d);
+    for turn in ["wheel-down", "wheel-down", "wheel-up"] {
+        for _ in 0..3 { d.r.button(turn, true); d.r.button(turn, false); }
+        loop { let now = seen(&mut d); if now.iter().zip(&was).filter(|(a, b)| a.abs_diff(**b) > 60).count() > 200 { std::thread::sleep(Duration::from_millis(700)); was = seen(&mut d); break; } d.r.wait("the text to move"); }
+    }
+    keep_picture(&mut d, &format!("{name}w"));
+    d.menu(0);
+    d.off("turning off after the wheel");
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn the_wheel_scrolls_in_a_qt_program() { a_program_that_is_scrolled("kdialog", "--textbox /axiom/long 500 400"); }
+#[test]
+fn the_wheel_scrolls_in_a_gtk_program() { a_program_that_is_scrolled("zenity", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
+#[test]
+fn the_wheel_scrolls_in_an_older_gtk_program() { a_program_that_is_scrolled("yad", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
 /// Letters that only a German keyboard has, and those of its third level.
 fn a_program_with_a_german_keyboard(name: &str) {
     if !ready() || !tools() { return; }
@@ -6921,6 +7030,13 @@ fn one_clipboard_for_all_programs() {
     has(&t, &["0\na 0\ngrüße, 世界\nb 0\n1048576\nThis is too much to copy at once: the clipboard holds 1 MB of text.\nc 1\n1048576\nThis isn't text, so it can't be copied.\nd 1\n",
         &format!("{}  -\n", XS), "two\nlines.\ne 0\n0\n", "\nf 2\n", "To copy files, type cp. To copy text, send it to clip: echo hello | clip\ng 1\n"]);
 }
+/// The first thread of a Windows program ends, and the program goes on until the others have. The one that plays its sound for ever is AXIOM's own and doesn't count.
+#[test]
+fn a_programs_first_thread_ends_before_the_others() {
+    if !ready() { return; }
+    let t = inside("firstends", "/programs/sounds.exe l\necho l ended $?\n", &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
+    has(&t, &["the first thread ends\nthe other one is done\nl ended 7\n"]);
+}
 /// The MD5 sum of 1,048,576 times the letter x.
 const XS: &str = "b561f87202d04959e37588ee05cf5b10";
 /// What `sounds.exe` says with each of these letters, and what was heard of it all.
@@ -7240,6 +7356,70 @@ fn cards(d: &mut Desk) -> Vec<usize> {
     let p = d.r.picture();
     let light = |x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c > 90);
     (0..6).filter(|i| (0..76 * 76).filter(|n| light(64 + i % 2 * 610 + n % 76, 214 + i / 2 * 184 + n / 76)).count() > 1500).collect()
+}
+/// Brave from its own package on this computer, with its sandbox off, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
+/// it may be missing even with `AXIOM_NO_SKIP`. `more` goes on the disk too, and `first` runs before it.
+fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&str, &str)]) -> Option<(Desk, PathBuf)> {
+    if !ready() { return None; }
+    let from = Path::new("/opt/brave.com/brave");
+    if !from.join("brave").exists() { println!("SKIPPED: Brave is missing"); return None; }
+    // On the web it fetches lists of what to block, tens of megabytes.
+    let data = save_disk(name, 4096 * 128);
+    let mut all = axiom_host::image::Files::new();
+    axiom_host::image::add_tree(&mut all, from, "/axiom/brave").unwrap();
+    for (at, text) in more { all.insert(at.to_string(), text.as_bytes().to_vec()); }
+    // What it says goes into a file of its own: its crash reporter goes on for a moment after it, and would write over the last line.
+    all.insert("/axiom/b".into(), format!("{first}/axiom/brave/brave --no-sandbox --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n").into_bytes());
+    let extra: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let mut d = desk_on(net, name, Some(&data), &extra, &["-no-reboot"]);
+    d.appears(1);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash b");
+    Some((d, data))
+}
+/// A browser, not by this project: a page from the disk whose script runs, a click and a word typed into it, a link to a page from a server, and closing it.
+#[test]
+fn brave_shows_a_page() {
+    const PAGE: &str = r##"<!doctype html><title>A page</title>
+<style>* { margin: 0 } body { background: #14a03c } div, a, input { position: absolute; left: 100px; top: 100px; width: 200px; height: 100px } div { background: #a01478 } a { left: 500px; background: #5014a0 } input { top: 300px; height: 20px }</style>
+<div id=a></div><input id=i><a href="http://127.0.0.1:8000/next.html"></a><script>
+a.onclick = () => a.style.background = "#1450a0"
+i.oninput = () => { if (i.value == "any") document.body.style.background = "#a0a014" }
+</script>"##;
+    let next = "<!doctype html><title>Another page</title><body style='background: #7814a0'>";
+    let Some((mut d, data)) = brave("brave", axiom_host::Net::Closed, "busybox httpd -f -p 8000 -h /axiom/www &\n", "file:///axiom/page.html", &[("/axiom/page.html", PAGE), ("/axiom/www/next.html", next)]) else { return };
+    let begun = Instant::now();
+    let shows = |d: &mut Desk, c: [u8; 3]| d.r.picture().chunks_exact(3).filter(|p| (0..3).all(|i| p[i].abs_diff(c[i]) < 3)).count() > 10_000;
+    while !shows(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the page"); }
+    println!("the page is there after {:?}", begun.elapsed());
+    // Browsers pass over what is clicked in the first moments of a page, so nobody hits what has only just come. The pointer covers the very place.
+    while d.r.colour(260, 300) != [0x14, 0x50, 0xA0] { d.r.click(333, 325, 1); std::thread::sleep(Duration::from_millis(300)); d.r.wait("what the page does at a click"); }
+    d.r.click(300, 484, 1);
+    d.keys("a n y");
+    while !shows(&mut d, [0xA0, 0xA0, 0x14]) { d.r.wait("what the page does at a word"); }
+    keep_picture(&mut d, "brave");
+    d.r.click(733, 325, 1);
+    while !shows(&mut d, [0x78, 0x14, 0xA0]) { d.r.wait("the page from the server"); }
+    println!("all of it after {:?}", begun.elapsed());
+    d.keys("alt+f4");
+    while shows(&mut d, [0x78, 0x14, 0xA0]) { d.r.wait("the window to go"); }
+    // It writes down what it knows before it ends.
+    std::thread::sleep(Duration::from_millis(2500));
+    d.menu(0);
+    d.off("turning off after Brave");
+    has(&inside_with("brave2", "cat /home/gave\n", &[], Some(&data)), &["gave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Any website, to look at: a picture every three seconds goes where `AXIOM_PICTURES` says.
+#[test]
+#[ignore = "by hand: AXIOM_WEB=https://… AXIOM_PICTURES=folder"]
+fn brave_by_hand() {
+    let Some((mut d, data)) = brave("web", axiom_host::Net::Open, "", &std::env::var("AXIOM_WEB").unwrap(), &[]) else { return };
+    for n in 0..8 { std::thread::sleep(Duration::from_secs(3)); keep_picture(&mut d, &format!("web-{n}")); }
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_secs(3));
+    d.menu(0);
+    println!("{}\n{}", d.off("turning off after the web"), inside_with("web2", "cat /home/said /home/gave\n", &[], Some(&data)));
+    let _ = fs::remove_file(data);
 }
 /// A program made with winit and Vulkan, not by this project: its list of apps, a click, a word typed on a German keyboard, and closing it.
 #[test]

@@ -254,6 +254,8 @@ pub fn add_libraries(files: &mut Files) {
                 }
             }
         }
+        // This one, for keys and certificates, does all its work through others, and says only while it runs that they are missing.
+        if names.iter().any(|n| n == "libnss3.so") { names.extend(["libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so"].map(String::from)); }
         let dir = at.rsplit_once('/').map_or("", |d| d.0);
         for name in interp.into_iter().chain(names.into_iter().filter(|n| !n.contains('/'))) {
             let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
@@ -399,6 +401,12 @@ mod tests {
         }
         // GTK 4 has the library in its list and draws without it. The driver would only take 140 MB.
         if let Ok(b) = fs::read("/usr/bin/zenity") { let mut f = Files::from([("/programs/p".into(), b)]); add_libraries(&mut f); assert!(!f.keys().any(|k| k.contains("lvp") || k.contains("libLLVM"))); }
+        // The library for keys and certificates says only while it runs that it finds no others: Brave has it in its list, and so has `curl` of some systems.
+        if let Ok(b) = fs::read("/usr/lib/x86_64-linux-gnu/libsmime3.so") {
+            let mut f = Files::from([("/programs/p.so".into(), b)]);
+            add_libraries(&mut f);
+            for n in ["libnss3.so", "libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so"] { assert_eq!(has(&f, n), here(n), "{n}"); }
+        }
         // Others, and libraries that carry the name, bring nothing.
         // Its own name counts, not that of a folder.
         if here(all[5]) { assert!(has(&with("/programs/my.software/p", "libxkbcommon-x11.so.0"), all[5])); }

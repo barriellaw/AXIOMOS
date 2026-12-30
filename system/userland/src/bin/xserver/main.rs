@@ -31,6 +31,11 @@ impl tree::Desktop for Screen {
     fn copied(&mut self) -> (u64, usize) { let mut count = 0u64; let n = syscall(CLIP_GET, [0, 0, &mut count as *mut u64 as u64, 0, 0, 0]); (count, n.max(0) as usize) }
     fn text(&mut self) -> Option<String> { clip_get().ok().map(|c| c.0) }
     fn copy(&mut self, text: &str) -> Option<u64> { clip_set(text).ok() }
+    fn makers(&self, process: i32) -> Vec<i32> {
+        // Its name can be anything, also something with brackets, so what comes after the last one counts.
+        let before = |p: i32| { let b = fs::read(format!("/proc/{p}/stat")).ok()?; let end = b.iter().rposition(|c| *c == b')')?; std::str::from_utf8(&b[end + 1..]).ok()?.split_whitespace().nth(1)?.parse().ok() };
+        std::iter::successors(Some(process), |p| before(*p)).take_while(|p| *p > 0).take(tree::MAKERS).collect()
+    }
 }
 
 const IN: u32 = 1;
@@ -86,6 +91,8 @@ fn main() {
                 0 => while let Ok((to, _)) = door.accept() {
                     let _ = to.set_nonblocking(true);
                     let Some(who) = server.connect() else { continue };
+                    let (mut from, mut long) = ([0i32; 3], 12u32);
+                    if syscall(55, [to.as_raw_fd() as u64, 1, 17, from.as_mut_ptr() as u64, &mut long as *mut u32 as u64, 0]) == 0 && let Some(c) = server.client(who) { c.process = from[0]; }
                     poll.set(1, to.as_raw_fd(), IN, who + 2);
                     lines[who as usize] = Some(Line { to, want: IN });
                 },

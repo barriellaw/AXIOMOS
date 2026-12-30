@@ -3,6 +3,8 @@
 //! `hello-x --garbage` sends it ten million random bytes. `hello-x --speed` says how long a large picture takes.
 //! `--copy TEXT` copies and ends, `--paste` prints what is copied. `--forget TEXT` copies, says that it has nothing any more and stays, and `--silent`
 //! copies and never says what: both then wait until AXIOM's clipboard is empty.
+//! `--family` opens a window that a program started by one it starts tries to draw in and to read, as browsers do. Its number is in `/tmp/window` then, until
+//! that file is gone, for `--stranger`, which tries the same, and `--liar`, whose name looks as if that one had started it.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -38,6 +40,12 @@ fn atom(s: &mut UnixStream, name: &str) -> u32 { s.write_all(&request(16, 0, &[n
 
 fn main() {
     let a = std::env::args().nth(1).unwrap_or_default();
+    if a == "--liar" {
+        let family = std::fs::read_to_string("/tmp/window").unwrap().split(' ').nth(1).unwrap().to_string();
+        let name = std::ffi::CString::new(format!("a) S {family} (")).unwrap();
+        assert!(name.as_bytes().len() < 16);
+        userland::syscall(157, [15, name.as_ptr() as u64, 0, 0, 0, 0]);
+    }
     let mut s = connect();
     if a == "--garbage" { return garbage(); }
     let (base, root) = greet(&mut s);
@@ -52,6 +60,9 @@ fn main() {
     let (window, gc) = (base + 1, base + 2);
     if matches!(&a[..], "--copy" | "--forget" | "--silent") { return copy(&mut s, window, root, &a, &std::env::args().nth(2).unwrap_or_default()); }
     if a == "--paste" { return paste(&mut s, window, root); }
+    if a == "--family" { return family(&mut s, window, root); }
+    if a == "--stranger" || a == "--liar" { return helps(&mut s, base, root, &a[2..], std::fs::read_to_string("/tmp/window").unwrap().split(' ').next().unwrap().parse().unwrap()); }
+    if a == "--child" { return helps(&mut s, base, root, &a[2..], std::env::args().nth(2).unwrap().parse().unwrap()); }
     if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
@@ -72,6 +83,31 @@ fn main() {
     }
 }
 
+fn family(s: &mut UnixStream, window: u32, root: u32) {
+    s.write_all(&request(1, 0, &[window, root, 0, 50 << 16 | 50, 1 << 16, 0, 0], &[])).unwrap();
+    s.write_all(&request(43, 0, &[], &[])).unwrap();
+    heard(s);
+    let me = std::env::args().next().unwrap();
+    // The shell has something to do afterwards, so it doesn't become the program itself.
+    std::process::Command::new("/bin/sh").arg("-c").arg(format!("{me} --child {window}; echo and its shell")).status().unwrap();
+    std::fs::write("/tmp/window.new", format!("{window} {}", std::process::id())).unwrap();
+    std::fs::rename("/tmp/window.new", "/tmp/window").unwrap();
+    while std::fs::exists("/tmp/window").unwrap() { std::thread::sleep(Duration::from_millis(20)); }
+}
+/// The errors that drawing in a window and reading from it get, 0 for none.
+fn helps(s: &mut UnixStream, base: u32, root: u32, who: &str, window: u32) {
+    let (own, gc) = (base + 1, base + 2);
+    s.write_all(&request(1, 0, &[own, root, 0, 50 << 16 | 50, 1 << 16, 0, 0], &[])).unwrap();
+    s.write_all(&request(55, 0, &[gc, own, 0], &[])).unwrap();
+    let mut tried = |r: Vec<u8>| {
+        s.write_all(&r).unwrap();
+        s.write_all(&request(43, 0, &[], &[])).unwrap();
+        let mut wrong = 0;
+        // The question's answer says no kind of picture, and one of a picture does.
+        loop { let e = heard(s); let mut more = vec![0; if e[0] == 1 { u32at(&e, 4) as usize * 4 } else { 0 }]; s.read_exact(&mut more).unwrap(); match e[0] { 0 => wrong = e[1], 1 if more.is_empty() => return wrong, _ => {} } }
+    };
+    println!("{who}: draws {}, reads {}", tried(request(70, 0, &[window, gc, 0, 5 << 16 | 5], &[])), tried(request(73, 2, &[window, 0, 5 << 16 | 5, !0], &[])));
+}
 fn copy(s: &mut UnixStream, window: u32, root: u32, how: &str, text: &str) {
     let [clip, targets, utf8] = ["CLIPBOARD", "TARGETS", "UTF8_STRING"].map(|n| atom(s, n));
     s.write_all(&request(1, 0, &[window, root, 0, 10 << 16 | 10, 1 << 16, 0, 0], &[])).unwrap();

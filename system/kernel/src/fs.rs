@@ -1,7 +1,7 @@
 //! Files. The start-up disk's files are read when they are needed (`lazy`) or were all read by the loader, and new or
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
-use core::cell::{Cell, RefCell};
+use core::{cell::{Cell, RefCell}, cmp::Ordering};
 use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,12 +23,21 @@ fn changed() { *CHANGES.get() += 1; }
 /// A file's bytes in whole pages, by page number, so that programs can have the same pages in their memory.
 /// A page that is missing reads as zeros and is made when it is first needed. None is given back before the
 /// file is gone, because programs' page tables may still lead to it.
-#[derive(Default)]
-pub struct Pages { frames: BTreeMap<u64, u64>, len: u64 }
+pub struct Pages { frames: BTreeMap<u64, u64>, len: u64, /** What may never be done to it again, see `seal`. */ seals: u32 }
+impl Default for Pages { fn default() -> Pages { Pages::new(0) } }
 const PAGES_MAX: u64 = 1 << 40;
+/// Seals: no more seals, no shorter, no longer, no writing, no new way to write, no other mode. `SEAL` is there from the start where nobody asked for seals.
+pub const SEAL: u32 = 1;
+pub const SHRINK: u32 = 2;
+pub const GROW: u32 = 4;
+pub const WRITE: u32 = 8;
+pub const LATER: u32 = 16;
+pub const EXEC: u32 = 32;
 impl Pages {
     pub fn len(&self) -> u64 { self.len }
-    pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len } }
+    pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len, seals: SEAL } }
+    /// Memory that takes seals.
+    pub fn sealable(seals: u32) -> Pages { Pages { frames: BTreeMap::new(), len: 0, seals } }
     fn page(&mut self, n: u64) -> Option<u64> {
         if let Some(p) = self.frames.get(&n) { return Some(*p); }
         let p = mem::alloc_user()?;
@@ -185,10 +194,23 @@ impl Node {
         }
     }
     pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_) | Data::Later(_))) }
+    /// Which seals it has. None: it isn't memory of the kind that can have any.
+    pub fn seals(&self) -> Option<u32> { match &*self.kind.borrow() { Kind::File(Data::Shared(p)) => Some(p.seals), _ => None } }
+    /// All that asking for these seals means. One that is a program and stays one may not change either: it would be another program.
+    pub fn implied(&self, new: u32) -> u32 { new | if new & EXEC != 0 && self.mode.get() & 0o111 != 0 { SHRINK | GROW | WRITE | LATER } else { 0 } }
+    pub fn seal(&self, more: u32) {
+        if let Kind::File(Data::Shared(p)) = &mut *self.kind.borrow_mut() { p.seals |= more; }
+    }
+    /// Error 1: a seal forbids it. Whatever is a new way to a file's bytes or its length asks here.
+    pub fn unsealed(&self, by: u32) -> Result<(), i32> { if self.seals().is_some_and(|s| s & by != 0) { Err(1) } else { Ok(()) } }
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i32> {
         // Nothing at a place behind the end stays nothing. It would make the file longer, also longer than the program may.
         if data.is_empty() && self.is_file() { return Ok(0); }
         let end = (off as usize).checked_add(data.len()).ok_or(27)?;
+        self.unsealed(WRITE | LATER)?;
+        // Where it may not become longer, whole pages before its end still go in, as on Linux.
+        let end = if end as u64 > self.len() && self.unsealed(GROW).is_err() { self.len() as usize & !4095 } else { end };
+        let data = data.get(..end.saturating_sub(off as usize)).filter(|d| !d.is_empty()).ok_or(1)?;
         self.change(|v| {
             if end > v.len() { grow(v, end)?; }
             v[off as usize..end].copy_from_slice(data);
@@ -197,6 +219,7 @@ impl Node {
     }
     /// New contents for the same file. Whatever goes wrong, the old ones are still there, and the version says nothing changed.
     pub fn replace(&self, b: Vec<u8>) -> Result<(), i32> {
+        self.unsealed(WRITE | LATER | match (b.len() as u64).cmp(&self.len()) { Ordering::Less => SHRINK, Ordering::Equal => 0, Ordering::Greater => GROW })?;
         let mut k = self.kind.borrow_mut();
         let Kind::File(d) = &mut *k else { return Err(if matches!(*k, Kind::Dir(_)) { 21 } else { 22 }) };
         // Programs may have the pages of a shared file, so it keeps them. With this much room all of them can be made.
@@ -207,11 +230,16 @@ impl Node {
         changed();
         Ok(())
     }
-    pub fn chmod(&self, mode: u32) { self.mode.set(mode & 0o7777); self.touched(); changed(); }
+    pub fn chmod(&self, mode: u32) -> Result<(), i32> {
+        if (self.mode.get() ^ mode) & 0o111 != 0 { self.unsealed(EXEC)?; }
+        self.mode.set(mode & 0o7777); self.touched(); changed();
+        Ok(())
+    }
     /// The version stays: what is in the file didn't change. `save` compares the times too.
     pub fn set_time(&self, ns: u64) { self.mtime.set(ns); self.touched(); changed(); }
     fn touched(&self) { self.ctime.set(unix_ns()); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
+        self.unsealed(if n > self.len() { GROW } else if n < self.len() { SHRINK } else { 0 })?;
         // Nothing of the old contents is needed, and there may be more of them than memory.
         if n == 0 && self.on_disk() { return self.replace(Vec::new()); }
         self.change(|v| {
@@ -223,6 +251,7 @@ impl Node {
     }
     /// Fills a piece of the file with zeros, up to where the file ends.
     pub fn zero(&self, from: u64, to: u64) -> Result<(), i32> {
+        self.unsealed(WRITE | LATER)?;
         let to = to.min(self.len());
         if from >= to { return Ok(()); }
         self.change(|v| { v[from as usize..to as usize].fill(0); Ok(()) }, |p| { p.zero(from, to); Ok(()) })
@@ -290,9 +319,10 @@ pub fn split(path: &str) -> (&str, &str) {
 pub fn absent(name: &str) -> i32 { if name::len(name) > name::LONGEST { 36 } else { 2 } }
 /// Follows links; returns the node and its real path.
 pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
-    if path == "/proc" || path.starts_with("/proc/") { refresh_proc(); }
-    let mut path = path.to_string();
+    let (mut path, mut fresh) = (path.to_string(), false);
     'again: for _ in 0..20 {
+        // Also when a link led there, such as /dev/stdin.
+        if !fresh && (path == "/proc" || path.starts_with("/proc/")) { refresh_proc(&path)?; fresh = true; }
         let mut n = root();
         let mut done = String::new();
         let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
@@ -382,13 +412,36 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Re
     Ok(())
 }
 
+fn bytes(b: Vec<u8>) -> NodeRef { Node::new(Kind::File(Data::Own(b)), 0o444) }
+/// What `insert` does.
+fn folder(m: BTreeMap<String, NodeRef>) -> Kind { for n in m.values() { n.named(); } Kind::Dir(m) }
+/// A name that a program chose, any bytes: as it is, and as `status` has it, where it may not look like more lines.
+fn names(comm: &task::Name) -> (&[u8], Vec<u8>) {
+    let comm = comm.split(|b| *b == 0).next().unwrap_or(&[]);
+    (comm, comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect())
+}
+/// What /proc says of one thread.
+fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
+    let (pr, comm) = (&t.proc, t.comm.get());
+    let ((comm, line), (state, word)) = (names(&comm), t.state());
+    BTreeMap::from_iter([
+        ("comm".to_string(), bytes([comm, b"\n"].concat())),
+        ("stat".into(), bytes([format!("{} (", t.tid).as_bytes(), comm, format!(") {state} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 0 {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
+            pr.ppid.get(), pr.pgid.get(), pr.sid.get(), t.used() / 10_000_000, pr.threads.get(), pr.rss() / 4096).as_bytes()].concat())),
+        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nNSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n",
+            pr.pid, t.tid, pr.ppid.get(), t.tid, pr.rss() >> 10, pr.threads.get()).as_bytes()].concat())),
+    ])
+}
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
 /// into a folder would free its pages while programs still have them mapped.
-fn refresh_proc() {
+/// `path` says what for. The folder of a program is filled only when it leads there, and its threads only when it leads to them: some programs look here
+/// very often, and each look would cost everything about all programs otherwise.
+fn refresh_proc(path: &str) -> Result<(), i32> {
+    let mut want = path.split('/').filter(|p| !p.is_empty()).skip(1);
+    let whose: Option<i32> = match want.next() { Some("self") => task::try_cur().map(|t| t.proc.pid), Some(n) => n.parse().ok(), None => None };
+    let (threads_too, thread_of) = (want.next() == Some("task"), want.next().and_then(|n| n.parse::<i32>().ok()));
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
-    let bytes = |b: Vec<u8>| Node::new(Kind::File(Data::Own(b)), 0o444);
     let file = |s: String| bytes(s.into_bytes());
-    let folder = |m: BTreeMap<String, NodeRef>| { for n in m.values() { n.named(); } Kind::Dir(m) }; // what `insert` does
     let (free, total) = crate::mem::usage();
     let up = arch::now_ns() / 10_000_000;
     let mut m = BTreeMap::new();
@@ -401,10 +454,19 @@ fn refresh_proc() {
     m.insert("stat".into(), file(format!("cpu  0 0 0 {up} 0 0 0 0 0 0\ncpu0 0 0 0 {up} 0 0 0 0 0 0\nbtime {}\n", *EPOCH.get())));
     m.insert("cpuinfo".into(), file("processor\t: 0\nvendor_id\t: AXIOM\nmodel name\t: x86-64 processor\n\n".into()));
     for pr in task::procs() {
-        // The program chose it: any bytes. In `status` it may not look like more lines.
+        if whose != Some(pr.pid) { m.insert(format!("{}", pr.pid), Node::new(Kind::Dir(BTreeMap::new()), 0o555)); continue; }
         let comm = pr.comm.get();
-        let comm = comm.split(|b| *b == 0).next().unwrap_or(&[]);
-        let line: Vec<u8> = comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect();
+        let (comm, line) = names(&comm);
+        // Its folder counts two names more than there are threads. By that, programs find out whether they have only one.
+        let mut threads = BTreeMap::new();
+        if threads_too {
+            let all = || task::tasks().iter().filter(|t| Rc::ptr_eq(&t.proc, &pr) && !t.over());
+            // For each: a folder, its place in the list, and its name. Only one is filled.
+            let each = mem::heap_cost(size_of::<Node>() + 16) + 128;
+            if mem::usage().0 < all().count() as u64 * each + (16 << 20) { return Err(12); }
+            for t in all() { threads.insert(format!("{}", t.tid), Node::new(if thread_of == Some(t.tid) { folder(thread(t)) } else { Kind::Dir(BTreeMap::new()) }, 0o555)); }
+        }
+        let count = threads.len() as u32;
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
@@ -415,17 +477,20 @@ fn refresh_proc() {
             ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
                 pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()).as_bytes()].concat())),
             ("maps".into(), file(pr.maps())),
+            ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fd".into(), {
                 let fd = Node::dir();
                 for (i, f) in pr.open_files() { fd.insert(&format!("{i}"), Node::new(Kind::Link(f), 0o777)); }
                 fd
             }),
         ]);
+        if let Some(t) = d.get("task") { t.links.set(t.links.get() + 1 + count); }
         m.insert(format!("{}", pr.pid), Node::new(folder(d), 0o555));
     }
     if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }
     let old = p.kind.replace(folder(m));
     drop(Node::new(old, 0));
+    Ok(())
 }
 
 // ---- open files ----

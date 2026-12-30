@@ -126,5 +126,5 @@ fn leave() {
     fill(&mut b);
     let left = fs::put(SECRET, Vec::from(b));
     wipe(&mut b);
-    if left && let Ok(n) = fs::lookup(SECRET) { n.chmod(0o600); }
+    if left && let Ok(n) = fs::lookup(SECRET) { let _ = n.chmod(0o600); }
 }

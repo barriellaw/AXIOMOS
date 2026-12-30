@@ -241,9 +241,28 @@ pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
     Ok(fs::normalize(&file(dir)?.path, p))
 }
+/// Which number of the program's own a path names. Paths come here worked out (`normalize`).
+fn number(path: &str) -> Option<u64> {
+    let own = |p: &str| { let (who, n) = p.strip_prefix("/proc/")?.split_once("/fd/")?; (who == "self" || who.parse() == Ok(cur().proc.pid)).then(|| n.to_string()) };
+    let n = match path { "/dev/stdin" => return Some(0), "/dev/stdout" => return Some(1), "/dev/stderr" => return Some(2), p => p.strip_prefix("/dev/fd/").map(String::from).or_else(|| own(p))? };
+    // Numbers are written in one way only, and none is larger than 32 bits: `file` would cut it down to another one.
+    (n == "0" || !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse::<u32>().ok())?.map(u64::from)
+}
 fn open(path: &str, flags: u32, mode: u32) -> Res {
-    if let Some(n) = path.strip_prefix("/proc/self/fd/").or(path.strip_prefix("/dev/fd/")).and_then(|n| n.parse().ok()) { return add_fd(file(n)?, flags & 0o2000000 != 0, 0); }
-    let (mut node, mut real) = match fs::resolve(path, flags & 0o400000 == 0) {
+    // The name of a number is a link, so whoever wants none gets none. With `O_PATH` it is the link that is meant.
+    let by = number(path).filter(|_| flags & 0o10400000 != 0o10400000);
+    let mut found = None;
+    if let Some(n) = by {
+        let o = file(n).map_err(|_| 2)?;
+        if flags & 0o300 == 0o300 { return Err(17); }
+        if flags & 0o400000 != 0 { return Err(40); }
+        match &o.what {
+            // A file is opened anew, with the rights that are asked for now and a place of its own. It needs no name for that.
+            What::Node(n) if n.is_file() || n.is_dir() => found = Some((n.clone(), o.path.clone())),
+            _ => return add_fd(o, flags & 0o2000000 != 0, 0),
+        }
+    }
+    let (mut node, mut real) = match found.map_or_else(|| fs::resolve(path, flags & 0o400000 == 0), Ok) {
         Ok(_) if flags & 0o300 == 0o300 => return Err(17),
         Ok(x) => x,
         Err(2) if flags & 0o100 != 0 => {
@@ -254,6 +273,8 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         Err(e) => return Err(e),
     };
     if node.is_dir() && flags & 3 != 0 { return Err(21); }
+    // What is written there would be lost, and a program that names another thread this way would be told that it did.
+    if flags & 3 != 0 && real.starts_with("/proc/") && real.contains("/task/") { return Err(13); }
     if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
     if matches!(*node.kind.borrow(), Kind::Link(_)) && flags & 0o10000000 == 0 { return Err(40); }
     if matches!(*node.kind.borrow(), Kind::Sock(_)) && flags & 0o10000000 == 0 { return Err(6); }
@@ -273,7 +294,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { 1 } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { n.links.get().max(1) } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
     match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Voice(_) => special(0o020666, 0xE03), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
@@ -292,7 +313,7 @@ fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
     if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().proc.cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
     let p = path_at(dir, &p)?;
     // An open pipe or console seen through its number has no name to look up.
-    if flags & 0x100 == 0 && let Some(o) = p.strip_prefix("/dev/fd/").or(p.strip_prefix("/proc/self/fd/")).and_then(|n| n.parse().ok()).and_then(|n| file(n).ok()) { return Ok(meta_open(&o)); }
+    if flags & 0x100 == 0 && let Some(o) = number(&p).and_then(|n| file(n).ok()) { return Ok(meta_open(&o)); }
     Ok(meta(&fs::resolve(&p, flags & 0x100 == 0)?.0))
 }
 /// The time a program gives a file, in nanoseconds: before 1970 is 1970, and too late is the latest there is. `unit` is how many
@@ -578,7 +599,12 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         if shared && prot & 2 != 0 && (ro || kept) { return Err(if ro { 13 } else { 19 }); }
         match &o.what {
             // A file from the start-up disk that is only read can stay as it is.
-            What::Node(n) if n.is_file() && shared && !(n.on_disk() && (ro || kept)) => { n.share()?; Back::Shared { node: n.clone(), off, ro: ro || kept } }
+            What::Node(n) if n.is_file() && shared && !(n.on_disk() && (ro || kept)) => {
+                let sealed = n.seals().is_some_and(|s| s & (fs::WRITE | fs::LATER) != 0);
+                if sealed && prot & 2 != 0 { return Err(1); }
+                n.share()?;
+                Back::Shared { node: n.clone(), off, ro: ro || kept || sealed }
+            }
             What::Node(n) if n.is_file() => Back::File { node: n.clone(), off, len: n.len().saturating_sub(off).min(len) }, What::Dev(Dev::Zero) => plain(), _ => return Err(19) }
     };
     let sp = cur().space();
@@ -1189,6 +1215,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
                 2 => { fs.borrow_mut()[i].as_mut().unwrap().cloexec = a[2] & 1 != 0; 0 }
                 3 => o.flags.get() as u64,
                 4 => { let k = fs::NONBLOCK | fs::APPEND; o.flags.set(o.flags.get() & !k | a[2] as u32 & k); 0 }
+                1033 => {
+                    let new = a[2] as u32;
+                    if o.flags.get() & 3 == 0 { return Err(1); }
+                    let What::Node(nd) = &o.what else { return Err(22) };
+                    if new & !0x3F != 0 { return Err(22); }
+                    if nd.seals().ok_or(22)? & fs::SEAL != 0 { return Err(1); }
+                    let new = nd.implied(new);
+                    if new & fs::WRITE != 0 && task::procs().iter().any(|p| p.space.borrow().as_ref().is_some_and(|s| s.borrow().writes(nd))) { return Err(16); }
+                    nd.seal(new);
+                    0
+                }
+                1034 => { let What::Node(nd) = &o.what else { return Err(22) }; nd.seals().ok_or(22)? as u64 }
                 5..=7 | 36..=38 => range_lock(a[0], &o, a[1], a[2])?,
                 1031 | 1032 => 65536,
                 _ => return Err(22),
@@ -1220,6 +1258,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if o.flags.get() & 3 == 0 { return Err(9); }
             let What::Node(nd) = &o.what else { return Err(if matches!(o.what, What::Dev(_) | What::Tty(_) | What::Master(_)) { 19 } else { 29 }) };
             let end = off.checked_add(len).ok_or(27)? as u64;
+            // What a seal forbids is asked first of all, or a part would be done.
+            if mode > 1 { nd.unsealed(fs::WRITE | fs::LATER)?; }
+            if mode != 3 && end > nd.len() { nd.unsealed(fs::GROW)?; }
             // Longer first: when there is no room for that, nothing has changed.
             if mode & 1 == 0 && end > nd.len() { resize(nd, end)?; }
             // Mode 1 asks to set room aside, and AXIOM has none to set aside. The rest clear.
@@ -1264,9 +1305,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         235 => set_times(cwd, a[0], a[1], 1_000_000, 0)?,
         261 => set_times(a[0], a[1], a[2], 1_000_000, 0)?,
         132 => { let time = if a[1] == 0 { fs::unix_ns() } else { new_time([get::<[i64; 2]>(a[1])?[1], 0], 1)?.unwrap_or(0) }; fs::lookup(&at(cwd, a[0])?)?.set_time(time); 0 }
-        90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32); 0 }
-        91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32); } 0 }
-        268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32); 0 }
+        90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32)?; 0 }
+        91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32)?; } 0 }
+        268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32)?; 0 }
         92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; pretend(p, n); 0 }
         93 => { file(a[0])?; pretend(p, n); 0 }
         95 => p.umask.replace(a[0] as u32 & 0o777) as u64,
@@ -1403,7 +1444,14 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if early { random::fill(out); } else { random::for_keys(out)?; }
             l as u64
         }
-        319 => add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::new(0))), 0o600)), "memfd".into(), 0, 2), a[1] & 1 != 0, 0)?,
+        319 => {
+            let f = a[1] as u32;
+            if f & !0x1B != 0 || f & 0x18 == 0x18 { return Err(22); }
+            // The name is for whoever looks for faults. AXIOM shows it nowhere, but a wrong one is told.
+            if mem::cstr(a[0]).map_err(|e| if e == 7 { 22 } else { e })?.len() > 249 { return Err(22); }
+            let seals = if f & 8 != 0 { fs::EXEC } else if f & 2 != 0 { 0 } else { fs::SEAL };
+            add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::sealable(seals))), if f & 8 != 0 { 0o666 } else { 0o777 })), "memfd".into(), 0, 2), f & 1 != 0, 0)?
+        }
         324 => { decline(p, n); return Err(38) }
         41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }
         41 => sock::socket(a[0], a[1], a[2])?,

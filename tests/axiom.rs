@@ -2,6 +2,8 @@
 use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
 mod common;
+#[path = "common/made_font.rs"]
+mod made_font;
 use common::*;
 
 #[test]
@@ -4605,6 +4607,126 @@ fn windows_programs_show_text_in_the_size_they_ask_for() {
     let t = inside_with("wsizes2", "cat /home/w\n", &[], Some(&data));
     has(&t, &["kept true\n", "the box: Ägypyt 1<n>fjord<n>Milxli<n>vierz<n>five ["]);
     let _ = fs::remove_file(data);
+}
+
+/// Everything a Windows program hears about a font file is worked out by hand here: 1,000 units are 100 dots.
+#[test]
+fn windows_programs_use_font_files() {
+    if !ready() { return; }
+    let made = |m: made_font::Made| m.file();
+    let (one, bold, other, bad) = (temp("made.ttf"), temp("bold.ttf"), temp("other.ttf"), temp("bad.ttf"));
+    let file = made(Default::default());
+    fs::write(&one, &file).unwrap();
+    fs::write(&bold, made(made_font::Made { style: "Bold", weight: 700, ..Default::default() })).unwrap();
+    fs::write(&other, made(made_font::Made { family: "Other Größe", style: "Italic", slanted: true, ..Default::default() })).unwrap();
+    fs::write(&bad, &file[..file.len() / 2]).unwrap();
+    let t = inside("fonts", "/t/sizes.exe a\necho code $?\nbusybox mkfifo /t/pipe\nbusybox mkdir -p /home/fonts/deeper\ncp /t/made.ttf /t/bad.ttf /home/fonts\ncp /t/bold.ttf /home/fonts/deeper/BOLD.TTF\ncp /t/other.ttf /home/fonts/other.ttf\ncp /t/other.ttf /home/fonts/.hidden.ttf\n\
+        export AXIOM_TRACE=1\n/t/sizes.exe o\necho code $?\n", &[("/t/sizes.exe", &sizes()), ("/t/made.ttf", &one), ("/t/bold.ttf", &bold), ("/t/other.ttf", &other), ("/t/bad.ttf", &bad)]);
+    for p in [one, bold, other, bad] { let _ = fs::remove_file(p); }
+    has(&t, &["added 1 1\n", "face 8 Made Up metrics [100, 80, 20, 0, 10, 50, 100, 400, 0, 96, 96] [ffff0020, 200000, 27000000, 0] long [196, 100]\n",
+        "abc 1 [[5, 50, 5], [14, 48, 8], [5, 55, 6], [2, 68, 20], [10, 30, 10]]\n", "numbers 5 [1, 0, 2, 0, 0, 7]\n", "marked 5 [1, ffff, 2, ffff, ffff, 7]\n",
+        "drawn A [25, 20, 74, 89] hole true\n", "drawn face [30, 10, 109, 89] hole false\n", "by number 1 [25, 20, 74, 89]\n", "apart 1 [25, 20, 174, 89]\n", "to the right 1 [55, 20, 204, 89]\n",
+        "bold [25, 20, 78, 89] weight 700 slant 0 high 100 long 60\n", "slanted [25, 20, 88, 89] weight 400 slant 255 high 100 long 60\n", "wide [30, 20, 129, 89] weight 400 slant 0 high 100 long 120\n", "line [22, 15, 47, 49] weight 400 slant 0 high 50 long 30\n",
+        "measures 0 [50, 70, 5, 70, 60]\n", "bits 560 560 2000\n", "greys 3640 3640 128000\n", "outline -1 -1 0\n",
+        "outline wide 312 0 312 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
+        "outline single 272 0 272 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
+        &format!("data {} 4 -1 -1\n", file.len()), "ranges 28 28 [1c, 0, 8, 3, 10020, 60041, 10078, 0]\n",
+        "other flags 0 removed 1 true 1 false 0 Made Up\n", "still [25, 20, 74, 89]\n", "memory true 1 [25, 20, 74, 89] true\n", "listed 2 removed 1 false 0\n", "nonsense 0 0\n", "own 0 0 -1 -1 2 65\n", "own numbers [41, ffff]\n", "own by number true\n"]);
+    // A letter the file lacks is AXIOM's, as high and on the same line: 125 for the line has letters of 100.
+    let own = draw::Face::of(125, 0, false, false, false);
+    let [l, u, r, b] = ink("Q", &own);
+    let lower = 80 - own.base();
+    has(&t, &[&format!("drawn missing [{l}, {}, {r}, {}]", u + lower, b + lower)]);
+    for p in ["\\dev\\zero", "\\t\\pipe", "\\t", "\\t\\bad.ttf", "\\t\\sizes.exe", "\\t\\none.ttf", "", "\\t\\made.ttf|\\t\\made.ttf", "null"] { has(&t, &[&if p == "null" { "odd null: 0\n".to_string() } else { format!("odd {p}: 0\n") }]); }
+    // The files have no `i`: it is AXIOM's, as high as theirs.
+    let i = width("ii", &draw::Face::of(25, 0, false, false, false));
+    has(&t, &[&format!("there is Made Up kind 4 high 20 and 20 wide {i}\nthere is Other Größe kind 4 high 20 and 20 wide {}\nso many 4\n", width("ii", &draw::Face::of(25, 0, false, true, false)))]);
+    has(&t, &["list Made Up\nthere is Made Up kind 4", "so many 2\nlist Other", "so many 1\n",
+        "which regular: Made Up weight 400 slant 0 A 60\n", "which bold: Made Up weight 700 slant 0 A 60\n", "which nearly: Made Up weight 400 slant 0 A 60\n", "which full: Made Up weight 700 slant 0 A 60\n", "which slanted: Other Größe weight 400 slant 255 A 60\n", "which none: AXIOM weight 400", "which mono: AXIOM Mono weight 400",
+        "[axiom] the font /home/fonts/bad.ttf isn't used: "]);
+    assert_eq!(t.matches("code 0\n").count(), 2, "{t}");
+}
+#[test]
+fn a_font_added_again_and_again_takes_little_memory() {
+    if !ready() { return; }
+    let one = temp("again.ttf");
+    fs::write(&one, made_font::Made::default().file()).unwrap();
+    let t = inside("fonts-often", "/programs/facts with 2 67108864 /axiom/winrun /programs/sizes.exe t\necho code $?\n", &[("/programs/sizes.exe", &sizes()), ("/programs/facts", Path::new(axiom_host::LIMITS)), ("/t/made.ttf", &one)]);
+    let _ = fs::remove_file(one);
+    has(&t, &["often 2000, at most 256, then 0\ncode 0\n"]);
+}
+/// Files with fonts give the box a third choice: a family, and buttons for the one before and the one after.
+#[test]
+fn a_windows_program_asks_for_a_font_from_a_file() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("wpick", 1024);
+    let made = |family, slanted, fixed| made_font::Made { family, slanted, fixed, letters: made_font::letters().into_iter().filter(|l| !slanted || l.code != 'E' as u32).collect(), ..Default::default() }.file();
+    let mut d = desk_with("wpick", &data, &[("/t/sizes.exe", &fs::read(sizes()).unwrap()), ("/home/fonts/a.ttf", &made("Made Up", false, false)), ("/home/fonts/b.ttf", &made("Other Größe", true, false)), ("/home/fonts/c.ttf", &made("Zebra", false, true))]);
+    d.terminal("slash t slash s i z e s dot e x e spc p shift+dot slash h o m e slash w");
+    // The sample begins with an E, which these files draw as a black block: 30 dots wide and 50 high in letters of 100. The slanted one has no E, so there it is AXIOM's.
+    let block = |d: &mut Desk, what: &str, there: bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let p = d.r.picture();
+            let (black, light) = (|x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c < 0x40), |x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c > 0xE0));
+            if (100..600).any(|y| (100..1100).any(|x| black(x, y) && light(x - 1, y) && light(x, y - 1) && light(x + 30, y + 10) && light(x + 10, y + 50) && (0..50).all(|j| (0..30).all(|i| black(x + i, y + j))))) == there { return; }
+            assert!(Instant::now() < end, "{what}: the block isn't {there}\n{}", d.log());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let click = |d: &mut Desk, t: &str| { let (x, y) = shown(&d.r.picture(), t, &draw::UI).unwrap_or_else(|| panic!("no {t}\n{}", d.log())); d.r.click(x as u32 - 5, y as u32 + 10, 1); d.r.point(1100, 700); };
+    shows(&mut d, "The first box", &["Made Up", "Previous", "Next"], &draw::UI);
+    std::thread::sleep(Duration::from_millis(300));
+    keep_picture(&mut d, "font-file");
+    block(&mut d, "The first box", true);
+    d.keys("ret");
+    shows(&mut d, "The second box", &["Made Up"], &draw::UI);
+    std::thread::sleep(Duration::from_millis(300));
+    click(&mut d, "Next");
+    shows(&mut d, "The second box", &["Other Größe"], &draw::UI);
+    block(&mut d, "The second box", false);
+    keep_picture(&mut d, "font-file-next");
+    click(&mut d, "OK");
+    // Only those whose letters are all equally wide. What came in isn't, so AXIOM's own are chosen.
+    shows(&mut d, "The third box", &["Zebra"], &draw::UI);
+    // What came in is slanted, so that is ticked, and a family that isn't is leaned.
+    click(&mut d, "Zebra");
+    block(&mut d, "The third box", false);
+    click(&mut d, "Slanted");
+    block(&mut d, "The third box", true);
+    click(&mut d, "OK");
+    shows(&mut d, "The fourth box", &["Zebra"], &draw::UI);
+    std::thread::sleep(Duration::from_millis(300));
+    // Round: after the last comes the first, and before the first the last.
+    click(&mut d, "Next");
+    shows(&mut d, "The fourth box", &["Made Up"], &draw::UI);
+    click(&mut d, "Previous");
+    shows(&mut d, "The fourth box", &["Zebra"], &draw::UI);
+    click(&mut d, "Ordinary letters");
+    block(&mut d, "The fourth box", false);
+    click(&mut d, "OK");
+    shows(&mut d, "The fifth box", &["Made Up"], &draw::UI);
+    d.keys("esc");
+    std::thread::sleep(Duration::from_millis(500));
+    d.menu(0);
+    d.off("turning off after a font from a file");
+    let t = inside_with("wpick2", "cat /home/w\n", &[], Some(&data));
+    has(&t, &["first: 1 points 750 kind 2400 [-100, 0, 0, 0, 400] [0, 0, 0, 1, 0, 0, 0, 0] Made Up\n", "second: 1 points 750 kind 2400 [-100, 0, 0, 0, 400] [0, 0, 0, 1, 0, 0, 0, 0] Other Größe\n",
+        "third: 1 points 750 kind 2400 [-100, 0, 0, 0, 400] [0, 0, 0, 1, 0, 0, 0, 0] Zebra\n", "fourth: 1 points 750 kind 2", "] AXIOM\nfifth: 0 "]);
+    let _ = fs::remove_file(data);
+}
+/// Whoever opens a font hears what it is and where it belongs.
+#[test]
+fn a_font_that_is_opened_says_where_it_belongs() {
+    if !ready() { return; }
+    let (one, two, three) = (temp("open.ttf"), temp("open.otf"), temp("open.bin"));
+    let file = made_font::Made::default().file();
+    fs::write(&one, &file).unwrap();
+    fs::write(&two, [b"OTTO", &file[4..]].concat()).unwrap();
+    fs::write(&three, [0, 1, 0, 0, 0xFF, 0xFF, 0, 0]).unwrap();
+    let t = inside("open-font", "/t/a.ttf\n/t/b.otf\n/t/c.bin\n", &[("/t/a.ttf", &one), ("/t/b.otf", &two), ("/t/c.bin", &three)]);
+    for p in [one, two, three] { let _ = fs::remove_file(p); }
+    has(&t, &["Windows programs find it once it is in the folder /home/fonts.", "Its letters are stored in a way (PostScript) that AXIOM can't show yet.", "This file isn't a program."]);
 }
 
 /// It used to wait for itself for ever, and the program with it.

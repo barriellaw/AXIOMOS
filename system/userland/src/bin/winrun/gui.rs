@@ -10,6 +10,8 @@ pub mod res;
 pub mod clip;
 #[path = "fonts.rs"]
 pub mod fonts;
+#[path = "outlines.rs"]
+pub mod outlines;
 use fonts::Font;
 #[derive(Clone)] struct Class { name: String, proc: usize, extra: usize, brush: H, menu: usize }
 #[derive(Clone, Copy, PartialEq)] enum Kind { Top, Button, Label, Edit, Plain }
@@ -35,7 +37,7 @@ fn system_colour(i: i32) -> u32 { match i { 5 | 9 | 14 | 20 => 0xFFFFFF, 6 | 7 |
 /// Windows stores colours as blue-green-red; the screen wants the reverse.
 fn swap(c: u32) -> u32 { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF }
 
-use userland::text::letter;
+use userland::text::Which;
 
 /// Somewhere to draw: a window's picture or a bitmap, with an offset and limits.
 struct Area<'a> { px: &'a mut [u32], stride: i32, ox: i32, oy: i32, w: i32, h: i32 }
@@ -44,15 +46,17 @@ impl Area<'_> {
     fn get(&self, x: i32, y: i32) -> u32 { if x >= 0 && y >= 0 && x < self.w && y < self.h { self.px.get(((y + self.oy) * self.stride + x + self.ox) as usize).copied().unwrap_or(0) } else { 0 } }
     fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32) { for y in y0.max(0)..y1.min(self.h) { for x in x0.max(0)..x1.min(self.w) { self.dot(x, y, c); } } }
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32, w: i32) { let n = (x1 - x0).abs().max((y1 - y0).abs()); let r = (w.max(1) - 1) / 2; for i in 0..n.max(1) { let (x, y) = (x0 + (x1 - x0) * i / n.max(1), y0 + (y1 - y0) * i / n.max(1)); if w <= 1 { self.dot(x, y, c) } else { self.fill(x - r, y - r, x - r + w, y - r + w, c) } } }
-    fn text(&mut self, f: &Font, mut x: i32, y: i32, s: &str, c: u32) {
+    fn text(&mut self, f: &Font, x: i32, y: i32, s: &str, c: u32) { self.letters(f, x, y, s.chars().map(|c| (Which::Char(c), None)), c) }
+    /// Letters, and how far to go on after each, if somebody else says so.
+    fn letters(&mut self, f: &Font, mut x: i32, y: i32, s: impl Iterator<Item = (Which, Option<i32>)>, c: u32) {
         let from = x;
-        for ch in s.chars() {
-            let l = letter(&f.look, ch);
+        for (which, room) in s {
+            let l = f.letter(which);
             // Nothing of it can be seen.
             if x.saturating_sub(l.left) < self.w && x.saturating_add(l.w) > 0 {
-                for (i, a) in l.dots.iter().enumerate() { if *a > 0 { let (px, py) = (x - l.left + i as i32 % l.w, y.saturating_add(i as i32 / l.w)); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } }
+                for (i, a) in l.dots.iter().enumerate() { if *a > 0 { let (px, py) = (x - l.left + i as i32 % l.w, y.saturating_add(l.top + i as i32 / l.w)); let o = self.get(px, py); let a = *a as u32; let m = |k: u32| ((o >> k & 255) * (255 - a) + (c >> k & 255) * a) / 255 << k; self.dot(px, py, m(0) | m(8) | m(16)); } }
             }
-            x = x.saturating_add(l.advance);
+            x = x.saturating_add(room.unwrap_or(l.advance));
         }
         for (at, thick) in f.rules() { let y = y.saturating_add(at); self.fill(from, y, x, y.saturating_add(thick), c); }
     }
@@ -266,7 +270,7 @@ unsafe extern "win64" fn control(h: H, m: u32, w: usize, l: isize) -> isize {
     let Some(c) = s.wins.get_mut(&h) else { return 0 };
     let (kind, parent, id, style) = (c.kind, c.parent, c.id, c.style & 15);
     let free = c.enabled && c.style & FIXED == 0;
-    let (font, high) = (c.font, c.font.line());
+    let (font, high) = (c.font.clone(), c.font.line());
     let mut tell = None;
     let mut not = None;
     // The keys for cutting, copying and pasting do what the messages do.
@@ -442,7 +446,7 @@ unsafe fn register(p: usize, wide_text: bool) -> u16 {
 fn class_name(p: usize, w: bool) -> String { if p < 65536 { let s = st(); let i = p.wrapping_sub(0xC001); s.classes.values().nth(i).map(|c| c.name.clone()).unwrap_or_default() } else { unsafe { if w { wstr(p as W) } else { astr(p as A) } } } }
 unsafe fn write_text(dc: H, s: &str, r: *mut [i32; 4], f: u32) -> i32 {
     let mut g = st();
-    let Some(font) = g.dcs.get(&dc).map(|d| d.font) else { return 0 };
+    let Some(font) = g.dcs.get(&dc).map(|d| d.font.clone()) else { return 0 };
     let high = font.line();
     let rc = unsafe { *r };
     let text = if f & 0x800 != 0 { s.to_string() } else { s.replace("&", "") };
@@ -459,15 +463,17 @@ unsafe fn write_text(dc: H, s: &str, r: *mut [i32; 4], f: u32) -> i32 {
     draw(&mut g, dc, |a, d, _| for (i, l) in lines.iter().enumerate() { let w = font.width(l); let x = if f & 1 != 0 { rc[0] + (rc[2] - rc[0] - w) / 2 } else if f & 2 != 0 { rc[2] - w } else { rc[0] }; let y = y + i as i32 * high; if d.opaque { a.fill(x, y, x + w, y + high, swap(d.back)); } a.text(&font, x, y, l, swap(d.text)); });
     h
 }
-fn text_out(dc: H, x: i32, y: i32, s: &str) -> i32 {
+fn text_out(dc: H, x: i32, y: i32, s: &str) -> i32 { text_at(dc, x, y, &s.chars().map(|c| (Which::Char(c), None)).collect::<Vec<_>>()) }
+/// Letters, and how far to go on after each, if the program says so.
+fn text_at(dc: H, x: i32, y: i32, s: &[(Which, Option<i32>)]) -> i32 {
     let mut g = st();
     draw(&mut g, dc, |a, d, _| {
-        let (w, h) = (d.font.width(s), d.font.line());
+        let (w, h) = (s.iter().fold(0i32, |n, (c, room)| n.saturating_add(room.unwrap_or_else(|| d.font.room(*c)))), d.font.line());
         let x = match d.align & 6 { 6 => x.saturating_sub(w / 2), 2 => x.saturating_sub(w), _ => x };
         // The place given is the baseline's, the bottom's or the top's.
         let y = y.saturating_sub(match d.align & 24 { 24 => d.font.base(), 8 => h, _ => 0 });
         if d.opaque { a.fill(x, y, x.saturating_add(w), y.saturating_add(h), swap(d.back)); }
-        a.text(&d.font, x, y, s, swap(d.text));
+        a.letters(&d.font, x, y, s.iter().copied(), swap(d.text));
         1
     }).unwrap_or(0)
 }

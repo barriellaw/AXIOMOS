@@ -91,6 +91,12 @@ fn recognise(name: &str, b: &Peek) -> About {
         if ext == "jar" { return no(Family::Other, "Java program", "It needs Java, which isn't part of AXIOM yet."); }
         return no(Family::Document, "Zip archive", "This is a bundle of files, not a program. The unzip command in the Terminal can open it.");
     }
+    // How many tables a font has, so that not every file with these four bytes is one.
+    let tables = matches!(b.get(4), Some([hi, lo]) if (1..=128).contains(&u16::from_be_bytes([hi, lo])));
+    if b.starts_with(b"OTTO") && tables { return no(Family::Document, "Font", "This is a font, not a program. Its letters are stored in a way (PostScript) that AXIOM can't show yet. Many fonts also come as TrueType files, which work."); }
+    if (b.starts_with(&[0, 1, 0, 0]) || b.starts_with(b"true")) && tables || b.starts_with(b"ttcf") {
+        return no(Family::Document, "Font", "This is a font, not a program. Windows programs find it once it is in the folder /home/fonts. In Terminal, \"mkdir -p /home/fonts\" makes that folder, and \"cp\" copies the font there.");
+    }
     if ext == "dmg" { return no(Family::Mac, "macOS disk image", "macOS programs are planned for a later version of AXIOM."); }
     if b.starts_with(b"!<arch>\ndebian") { return ok(Family::Package, "Linux package (.deb)"); }
     if b.starts_with(b"#!") {

@@ -412,7 +412,6 @@ api! {
     RegisterWindowMessageA(n: A) -> u32 { RegisterWindowMessageW(wide(&astr(n)).as_ptr()) }
     SetViewportOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [d.ox, d.oy]); (d.ox, d.oy) = (x, y); 1 }
     OffsetWindowOrgEx(d: H, x: i32, y: i32, o: *mut [i32; 2]) -> i32 { let mut s = st(); let Some(d) = s.dcs.get_mut(&d) else { return 0 }; give(o, [-d.ox, -d.oy]); d.ox -= x; d.oy -= y; 1 }
-    ExtTextOutW(d: H, x: i32, y: i32, f: u32, r: *const [i32; 4], t: W, n: u32, g: usize) -> i32 { if f & 2 != 0 && !r.is_null() { let r = *r; let mut s = st(); draw(&mut s, d, |a, d, _| a.fill(r[0], r[1], r[2], r[3], swap(d.back))); } if n > 0 { TextOutW(d, x, y, t, n as i32); } 1 }
 }
 extern "win64" fn no() -> usize { 0 }
 /// Why the last box for a file gave none: 0 when the person didn't want one.

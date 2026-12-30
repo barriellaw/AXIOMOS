@@ -4,7 +4,10 @@ use std::arch::asm;
 
 #[path = "../../font/draw.rs"]
 pub mod draw;
+#[path = "../../font/truetype.rs"]
+pub mod truetype;
 pub mod text;
+pub mod typefaces;
 #[path = "../../keys.rs"]
 pub mod keys;
 #[path = "../../zone.rs"]

@@ -423,7 +423,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `dbus_runs_as_a_service` | This computer's `dbus-daemon`, unchanged, answers `dbus-send` through a socket AXIOM holds |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 | `what_is_typed_while_a_disk_is_slow_arrives` | QEMU lets the save disk write only 100 KB a second. A line typed while a large file is being saved arrives whole, although the mouse moves all the time |
-| `keys_and_clicks_keep_their_order` | `slow_rounds` keeps the desktop from its turn for seconds. Keys, a click, 600 movements, a click and keys count in that order |
+| `keys_and_clicks_keep_their_order` | `slow_rounds` keeps the desktop from its turn for seconds. Keys, a click, 600 movements, a press that is let go of elsewhere, and keys count in that order, and the press where it was made |
 | `an_ordinary_mouse_takes_no_key_away` | The same with a mouse that shares the keyboard's line, not QEMU's own pointer. The pointer stays where it belongs |
 | `one_clipboard_for_all_programs` | `clip` and `clip --paste`: 1 MB, one byte more, bytes that aren't text |
 | `text_is_copied_out_of_the_terminal`, `notes_copies_cuts_and_pastes`, `a_shaky_hand_saves_what_is_there` | With the mouse and the keys: from Terminal into Notes, saved and compared, and one step back |

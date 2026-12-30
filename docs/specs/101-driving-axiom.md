@@ -1,6 +1,6 @@
 # 101. An AXIOM that tests and agents can use
 
-**Status:** Stage 1 built 2026-12-30 (`5e0fb22`, `abc68ef`, and the commit after them): `again.sh`, and keys and clicks in their order. Stages 2 to 5 aren't built.
+**Status:** Stage 1 built 2026-12-30 (`5e0fb22`, `abc68ef`, and the last of it): `again.sh`, and keys and clicks in their order. Stages 2 to 5 aren't built.
 **Needs first:** nothing for stages 1 to 4; 58 for pressing controls of programs by name.
 
 ## Why
@@ -136,7 +136,7 @@ A fourth word `busy` keeps every processor of this computer at work beside it, s
 
 - `tests/driven.rs`: quoting there and back with every byte; lines that are too long, cut, or nonsense.
 - `the_line_is_dead_without_its_setting`: bytes on the second port change nothing and nothing answers. The same bytes are answered with the setting, and in both cases they are sent only after `kernel ready`.
-- `keys_and_clicks_keep_their_order`: a program keeps the desktop from its turn for seconds; a key, a click on the button for the menu, two keys, 600 movements, the same click, two keys: the first key after each click closes the menu, all others are typed. **Built.** A key straight after a click isn't tested: when both come between two looks of the kernel at its devices, the key counts first, and nobody can tell any more.
+- `keys_and_clicks_keep_their_order`: a program keeps the desktop from its turn for seconds; a key, a click on the button for the menu, two keys, 600 movements, a press there that is let go of elsewhere, two keys: the first key after each click closes the menu, all others are typed. **Built.** A key straight after a click isn't tested: when both come between two looks of the kernel at its devices, the key counts first, and nobody can tell any more.
 - `settled_tells_the_truth`: `stuck deaf`, which takes no events, is named, and left out when asked. A program of the kit that takes 300 ms to draw isn't settled before: `took` first, then the picture at the `yes` shows the new drawing, and it came within a second. A program that has just printed, and one with the box for files open. A hidden Monitor keeps nobody waiting.
 - `a_lost_click_is_told_apart`: a test's setting makes the kernel drop the third press: the sentence is the first; a button that does nothing: what the test then waits for doesn't come, and the failure names the click and that it was taken.
 - `--drive` and `--do` against each other in one test, `stop` included; the PNG read by AXIOM's own `picture/png.rs`.

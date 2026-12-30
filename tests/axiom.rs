@@ -3464,7 +3464,11 @@ fn keys_and_clicks_keep_their_order() {
         d.r.click(58, 776, 1);
         d.keys("y z");
         for i in 0..600 { d.r.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}}]}}}}", 9000 + i * 20)); }
-        d.r.click(58, 776, 1);
+        // Pressed there, and let go of somewhere else: the press stays where it was.
+        d.r.point(58, 776);
+        d.r.button("left", true);
+        d.r.point(900, 300);
+        d.r.button("left", false);
         d.keys("v w");
         if d.r.picture() == last { break; }
         // It had its turn in between, so this shows nothing. The program runs a few times.

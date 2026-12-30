@@ -155,7 +155,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every address a program supplies goes through `mem::user`, `mem::user_mut`, `mem::get`,
   `mem::put` or `mem::cstr`. After anything that waits, check the buffer again with
   `mem::still`: another thread may have unmapped it.
-- What is typed and what is clicked goes through the one queue in `ps2.rs`, in the order in which it came. A device that brings a third kind puts it there too, and whatever takes long asks for both (`ps2::listen`).
+- What is typed and what is clicked goes through the one queue in `ps2.rs`, in the order in which it came. A device that brings a third kind puts it there too, and whatever takes long asks for both (`ps2::listen`). What is left out for lack of room is a movement, never a press or a release: a click counts where it was made.
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.

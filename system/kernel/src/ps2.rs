@@ -5,10 +5,10 @@ use core::arch::asm;
 const N: usize = 1024;
 /// What came in, in the order in which it came: a click that overtakes the key before it does something else than the person meant.
 #[derive(Clone, Copy)]
-enum In { /** and whether it is from the mouse */ Byte(u8, bool), /** from the virtual computer's pointer */ Pointer([u32; 4]) }
-/// `n`: how far the mouse is in a message; `keep`: whether this one is kept.
-struct Ring { buf: [In; N], r: usize, w: usize, n: usize, keep: bool }
-static RING: Global<Ring> = Global::new(Ring { buf: [In::Byte(0, false); N], r: 0, w: 0, n: 0, keep: false });
+enum In { /** and whether it is from the mouse */ Byte(u8, bool), /** from the virtual computer's pointer, and whether it only says a new place */ Pointer([u32; 4], bool) }
+/// `n`: how far the mouse is in a message; `keep`: whether this one is kept. `held`: the buttons in the pointer's last message.
+struct Ring { buf: [In; N], r: usize, w: usize, n: usize, keep: bool, held: u32 }
+static RING: Global<Ring> = Global::new(Ring { buf: [In::Byte(0, false); N], r: 0, w: 0, n: 0, keep: false, held: 0 });
 static VMMOUSE: Global<bool> = Global::new(false);
 
 impl Ring {
@@ -25,12 +25,14 @@ impl Ring {
     }
     /// Whether there is room for more from a mouse.
     fn room(&self) -> bool { (self.w + N - self.r) % N < N / 2 }
-    /// While there is little room, a movement takes the place of the one before it. So a click still comes in its order, however far the mouse went first.
+    /// While there is little room, a movement takes the place of the movement before it. So a click still comes in its order, however far the mouse went first.
+    /// Never the place of a press or a release: those count where they happened.
     fn point(&mut self, m: [u32; 4]) {
-        // Buttons, and whether it is a place or a way.
-        const SAME: u32 = 0x1_0038;
-        if !self.room() && let In::Pointer(last) = &mut self.buf[(self.w + N - 1) % N] && last[0] & SAME == m[0] & SAME && m[0] & 0x1_0000 == 0 && (last[3], m[3]) == (0, 0) { *last = m; }
-        else { self.put(In::Pointer(m)); }
+        let held = m[0] & 0x38;
+        // A place, not a way, no wheel, and the same buttons as before.
+        let only = m[0] & 0x1_0000 == 0 && m[3] == 0 && held == self.held;
+        self.held = held;
+        if only && !self.room() && let In::Pointer(last, true) = &mut self.buf[(self.w + N - 1) % N] { *last = m; } else { self.put(In::Pointer(m, only)); }
     }
     fn put(&mut self, i: In) { if (self.w + 1) % N != self.r { self.buf[self.w] = i; self.w = (self.w + 1) % N; } }
 }
@@ -125,7 +127,7 @@ pub fn event() -> Option<Event> {
     while let Some(i) = next() {
         let (b, aux) = match i {
             In::Byte(b, aux) => (b, aux),
-            In::Pointer([s, x, y, z]) => {
+            In::Pointer([s, x, y, z], _) => {
                 let b = (s >> 5 & 1 | s >> 3 & 2 | s >> 1 & 4) as u8;
                 return Some(Event::Mouse { abs: s >> 16 & 1 == 0, x: x as i32, y: y as i32, buttons: b, wheel: z as i32 });
             }

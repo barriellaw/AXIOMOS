@@ -408,11 +408,11 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
-- **Tests of the desktop still fail now and then on a busy computer, because they wait for fixed times.** Measured on 2026-12-30 with `again.sh`, 200 runs of each, 16 at once, every processor kept busy, before and after keys and clicks were put in their order:
-  `a_shaky_hand_saves_what_is_there` failed 2 times and then 0, `shift_gives_a_safe_start` 3 and 0, `a_linux_program_opens_a_window` 14 and 0 (it looked at a window that was half drawn; that was the test), `the_desktop_can_be_used_with_a_mouse` 0 and 6,
-  `a_program_is_asked_to_close` 0 and 10. Other virtual computers came and went during the last two, so those numbers can't be compared. The mouse test was therefore run with both kernels in turns, 200 times each: 19 failures before and 21 after. **AXIOM's own fault was in 11 of the 19:** a click overtook a key, the key closed the menu,
+- **Tests of the desktop still fail now and then on a busy computer, because they wait for fixed times.** Measured on 2026-12-30 with every processor kept busy. 200 runs each, 16 at once, before and after keys and clicks were put in their order (`5e0fb22`; the two mends after it change only what happens
+  when hundreds of messages wait): `a_shaky_hand_saves_what_is_there` failed 2 times and then 0, `shift_gives_a_safe_start` 3 and 0, `a_linux_program_opens_a_window` 14 and 0 (it looked at a window that was half drawn; that was the test).
+  Two were run with both kernels in turns, 24 at once, with more virtual computers coming and going. `the_desktop_can_be_used_with_a_mouse`: 19 of 200 failed before, 21 after. **AXIOM's own fault was in 11 of the 19:** a click overtook a key, the key closed the menu,
   and AXIOM wasn't turned off. None of the 21 is of that kind. In 6 and in 19 the line typed before "Turn off" wasn't carried out. With ten more seconds before "Turn off" that happened in 0 of 100 runs, without them in 8 of 100: the test turns AXIOM off too early. Twice each a window took longer than the time there was.
-  Why `a_program_is_asked_to_close` fails isn't shown; Alt+F4 before the program has its window would explain it. Spec 101, stage 2, lets tests ask instead of wait.
+  `a_program_is_asked_to_close`: 21 of 120 before, 13 after, in the same two ways (its second program is never asked, or its first). Why isn't shown; Alt+F4 before the program has its window would explain it. Spec 101, stage 2, lets tests ask instead of wait.
 - A key that is pressed straight after a click can count before it, when a program keeps the kernel busy at that moment: both are found at the same look, and keys are taken first.
 - **A program with many threads can keep the desktop from its turn.** Up to 200 threads that each read 64 MB from `/dev/zero` in one call let nothing on the screen move for 12 seconds, on 2026-12-30. No call gives way in the middle, except those that say so. The pointer stands still, and what is typed and clicked arrives afterwards.
 - `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes
@@ -445,7 +445,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   `a_linux_program_opens_a_window`, which looked at the window before all of it was drawn, with the other test files running beside it.
 - **AXIOM stands still while it waits for a disk.** Programs, the mouse pointer and the screen wait with it, for 10 seconds at most for each
   request. On 2026-12-27 writing back took up to 2.2 seconds, when this computer's own disk was busy. What is typed meanwhile
-  arrives afterwards. There is room for 1,000 bytes, and a key takes two or more; what an ordinary
+  arrives afterwards. There is room for 1,000 bytes, and a key takes two or more; the pointer's movements take half of it at most, and what an ordinary
   mouse did is forgotten first.
 - Tests that type failed in about one run in four with stage 3b of spec 37. Since keys are read while the kernel waits for a disk, sixteen runs in
   a row were clean. How busy this computer's disk was during them wasn't measured.

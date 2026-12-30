@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, rooms::{self, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -102,7 +102,7 @@ fn filtered(n: u64, a: &[u64; 6], f: &mut Frame) -> bool {
         Say::Go => return false,
         Say::Error(e) => { f.rax = -(e as i64) as u64; if t.proc.trace.get() { answered(asks(n, a), Some(-(e as i64))); } }
         // The handler finds the number where it was, and leaves the answer there.
-        Say::Signal(w) => task::forbidden(n, Some(Told { code: 1, error: w as i32, at: f.rip, more: n | (filter::PROCESSOR as u64) << 32 })),
+        Say::Signal(w) => task::forbidden(n, Some(Told { code: 1, error: w as i32, at: f.rip, more: n | (filter::PROCESSOR as u64) << 32, by: 0 })),
         Say::EndThread if task::others(&t.proc) => t.killed.set(Some(31)),
         Say::EndThread | Say::EndProgram => task::forbidden(n, None),
     }
@@ -138,6 +138,8 @@ fn seccomp(t: &task::Task, what: u32, flags: u32, at: u64) -> Res {
     *t.filters.borrow_mut() = Some(new);
     Ok(0)
 }
+/// What the program that is running calls the sender of a signal.
+pub fn heard(told: Told) -> Told { told.heard(|n| n, cur().proc.users.borrow().user()) }
 fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     let t = cur();
     if a.handler >= mem::USER_TOP { return Err(14); }
@@ -150,7 +152,7 @@ fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     user_mut(fp, 512)?.copy_from_slice(&t.fx()[..]);
     sp -= 128;
     let info = sp;
-    put(info, told.record(sig))?;
+    put(info, heard(told).record(sig))?;
     sp -= 304;
     let uc = sp;
     let mask = t.saved_mask.take().unwrap_or(t.mask.get());
@@ -308,10 +310,15 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         Err(e) => return Err(e),
     };
     if node.is_dir() && flags & 3 != 0 { return Err(21); }
-    // What is written there would be lost, and a program that names another thread this way would be told that it did.
-    if flags & 3 != 0 && real.starts_with("/proc/") && real.contains("/task/") { return Err(13); }
+    if let Kind::Map(users, which) = &*node.kind.borrow() && flags & 0o10000000 == 0 {
+        let who = cur().who();
+        if *which == rooms::GROUPS && flags & 3 != 0 && !who.may(users, rooms::ADMIN) { return Err(13); }
+        return add_fd(Open::new(What::Map(users.clone(), *which, who), real, 0, flags & !0o1700), flags & 0o2000000 != 0, 0);
+    }
+    // What is written there would be lost, and a program would be told that it did something. Rooms are looked at by their names only.
+    if real.starts_with("/proc/") && (flags & 3 != 0 || fs::of_a_room(&real)) { return Err(13); }
     if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
-    if matches!(*node.kind.borrow(), Kind::Link(_)) && flags & 0o10000000 == 0 { return Err(40); }
+    if matches!(*node.kind.borrow(), Kind::Link(_) | Kind::Leads(..)) && flags & 0o10000000 == 0 { return Err(40); }
     if matches!(*node.kind.borrow(), Kind::Sock(_)) && flags & 0o10000000 == 0 { return Err(6); }
     let fifo = match &*node.kind.borrow() { Kind::Fifo(p) if flags & 0o10000000 == 0 => Some(p.clone()), _ => None };
     if let Some(p) = fifo { return add_fd(fs::open_fifo(&p, real, flags)?, flags & 0o2000000 != 0, 0); }
@@ -332,12 +339,13 @@ struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64
 fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: n.names_it_has(), size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
-    match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Voice(_) => special(0o020666, 0xE03), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
+    match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Voice(_) => special(0o020666, 0xE03), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), What::Map(..) => special(0o100644, 0), _ => special(0o010600, 0) }
 }
 fn put_stat(a: u64, m: Meta) -> Res {
     let mut s = [0u64; 18];
     (s[0], s[1], s[2]) = (1, m.ino, m.links as u64);
-    s[3] = m.mode as u64;
+    let u = cur().proc.users.borrow();
+    (s[3], s[4]) = (m.mode as u64 | (u.user() as u64) << 32, u.group() as u64);
     (s[5], s[6], s[7], s[8]) = (m.rdev, m.size, 4096, m.size.div_ceil(512));
     for (i, t) in [(9, m.mtime), (11, m.mtime), (13, m.ctime)] { [s[i], s[i + 1]] = split_ns(t); }
     put(a, s)?;
@@ -756,12 +764,15 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
 }
 
 /// Rooms of their own, which AXIOM has none of yet (46), a number of a file for the child, and the caller's parent as its parent. A yes to one of them would be believed.
-const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x1000_0000 | 0x2000_0000 | 0x4000_0000;
+const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x2000_0000 | 0x4000_0000;
+const USERS: u64 = 0x1000_0000;
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
     let t = cur();
     if flags & (ROOMS | 0x1000 | 0x8000) != 0 { decline(&t.proc, 56); return Err(22); }
     // A thread has its program's handlers, and handlers mean nothing in other memory.
     if flags & 0x10800 == 0x10000 || flags & 0x900 == 0x800 { return Err(22); }
+    // Whoever shares a program or a folder with somebody outside a user room would take what it may do in there out with it.
+    if flags & USERS != 0 && flags & 0x1_0200 != 0 { return Err(22); }
     if flags & 0x80000 != 0 && tls >= mem::USER_TOP { return Err(1); }
     let mut nf = *f;
     nf.rax = 0;
@@ -774,7 +785,9 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     if flags & 0x400 == 0 { need += mem::heap_cost(t.files().borrow().len() * size_of::<Option<Fd>>()); }
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
+    if flags & USERS != 0 { need += mem::heap_cost(size_of::<Users>() + 16); }
     if mem::tight(need as usize) { return Err(12); }
+    let users = if flags & USERS != 0 { Some(Users::within(&t.proc.users.borrow())?) } else { None };
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let base = if flags & 0x200 != 0 { t.base() } else { t.base().copy() };
@@ -787,7 +800,8 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
     n.gs.set(t.gs.get());
     n.mask.set(t.mask.get());
-    (n.comm.set(t.comm.get()), n.keeps.set(t.keeps.get()), n.bound.set(t.bound.get()));
+    (n.comm.set(t.comm.get()), n.keeps.set(t.keeps.get()), n.bound.set(t.bound.get()), n.rights.set(t.rights.get()));
+    if let Some(u) = users { n.move_in(u); }
     *n.filters.borrow_mut() = t.filters.borrow().clone();
     if !thread { (proc.comm.set(t.comm.get()), proc.maker.set(t.tid)); }
     t.save_fx();
@@ -860,7 +874,7 @@ fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
             _ => [0; 4],
         };
         put(info, [sig, 0, how])?;
-        put(info.wrapping_add(16), [pid, 0, status])?;
+        put(info.wrapping_add(16), [pid, if matches!(r, Ok(Some(_))) { cur().proc.users.borrow().user() as i32 } else { 0 }, status])?;
     }
     r.map(|_| 0)
 }
@@ -994,8 +1008,11 @@ fn strange(n: u64, a: &[u64; 6]) -> bool {
     let b = a[which] as u32;
     b & !known != 0 || match n { 26 => b & 5 == 5, 332 => b & 0x6000 == 0x6000 || a[3] as u32 >> 31 != 0, 436 => a[0] as u32 > a[1] as u32, _ => false }
 }
+/// What isn't for programs in rooms, whatever they were in before. A user room keeps from the computer itself: from turning it off, its settings and what its kernel says.
+fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() }
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
+    if walled(t, n) { return Err(1); }
     let p = &t.proc;
     if strange(n, &a) { return Err(22); }
     let cwd = AT_CWD as u64;
@@ -1023,7 +1040,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         332 => {
             let m = meta_at(a[0], a[1], a[2])?;
             let mut s = [0u32; 64];
-            (s[0], s[1], s[4], s[7]) = (0x7FF, 4096, m.links, m.mode);
+            (s[0], s[1], s[4], s[5], s[6], s[7]) = (0x7FF, 4096, m.links, p.users.borrow().user(), p.users.borrow().group(), m.mode);
             (s[8], s[10], s[11], s[12]) = (m.ino as u32, m.size as u32, (m.size >> 32) as u32, m.size.div_ceil(512) as u32);
             for (i, t) in [(16, m.mtime), (20, m.mtime), (24, m.ctime), (28, m.mtime)] { let [secs, ns] = split_ns(t); (s[i], s[i + 1], s[i + 2]) = (secs as u32, (secs >> 32) as u32, ns as u32); }
             (s[32], s[33], s[35]) = ((m.rdev >> 8) as u32, (m.rdev & 0xFF) as u32, 1);
@@ -1146,10 +1163,21 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             a[1]
         }
         34 => { while task::doze(u64::MAX).is_ok() {} return Err(4) }
-        // Special rights, such as raw packets: no program has any, and none can be had.
+        // Special rights, such as raw packets. Outside of user rooms no program has any, and none can be had.
         125 | 126 => {
-            let words = match get::<u32>(a[0])? { 0x1998_0330 => 3, 0x2007_1026 | 0x2008_0522 => 6, _ => { put(a[0], 0x2008_0522u32)?; return if a[1] == 0 && n == 125 { Ok(0) } else { Err(22) } } };
-            for i in 0..words { let at = a[1].wrapping_add(i * 4); if n == 125 { put(at, 0u32)?; } else if get::<u32>(at)? != 0 { return Err(1); } }
+            let halves = match get::<u32>(a[0])? { 0x1998_0330 => 1, 0x2007_1026 | 0x2008_0522 => 2, _ => { put(a[0], 0x2008_0522u32)?; return if a[1] == 0 && n == 125 { Ok(0) } else { Err(22) } } };
+            let whose = get::<i32>(a[0].wrapping_add(4))?;
+            let place = |i: u64, k: u64| a[1].wrapping_add(i * 12 + k * 4);
+            if n == 125 {
+                if whose < 0 { return Err(22); }
+                let r = if whose == 0 { t.rights.get() } else { task::tasks().iter().find(|q| q.tid == whose && !q.over()).ok_or(3)?.rights.get() };
+                if a[1] != 0 { for i in 0..halves { for (k, v) in [r.now, r.has, r.heirs].into_iter().enumerate() { put(place(i, k as u64), (v >> (32 * i)) as u32)?; } } }
+            } else {
+                if whose != 0 && whose != t.tid { return Err(1); }
+                let mut w = [0u64; 3];
+                for i in 0..halves { for (k, w) in w.iter_mut().enumerate() { *w |= (get::<u32>(place(i, k as u64))? as u64) << (32 * i); } }
+                t.rights.set(t.rights.get().set(Rights { has: w[1], now: w[0], heirs: w[2] })?);
+            }
             0
         }
         // The kernel's log. Lengths are 32 bits wide, as on Linux.
@@ -1223,7 +1251,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         129 | 297 => {
             let (sig, from) = if n == 129 { (a[1] as i32, a[2]) } else { (a[2] as i32, a[3]) };
             let w: [u64; 16] = get(from)?;
-            let told = Told { code: w[1] as i32, error: (w[0] >> 32) as i32, at: w[2], more: w[3] };
+            let told = Told { code: w[1] as i32, error: (w[0] >> 32) as i32, at: w[2], more: w[3], by: 0 };
             let to = if n == 129 { a[0] } else { a[1] } as i32;
             if n == 297 && (a[0] as i32 <= 0 || to <= 0) { return Err(22); }
             if (told.code >= 0 || told.code == -6) && to != t.tid { return Err(1); }
@@ -1247,7 +1275,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let mut waited = Ok(());
             loop {
                 if t.waiting(which) != 0 { mem::room(a[1], 128)?; }
-                if let Some((sig, told)) = t.take(which) { if a[1] != 0 { put(a[1], told.record(sig))?; } break sig as u64; }
+                if let Some((sig, told)) = t.take(which) { if a[1] != 0 { put(a[1], heard(told).record(sig))?; } break sig as u64; }
                 waited?;
                 if until.is_some_and(|u| arch::now_ns() >= u) { return Err(11); }
                 waited = task::block();
@@ -1327,11 +1355,22 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         157 => ask(t, &a)?,
-        221 | 203 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
-        // Who the program is. There is one user, so doing nothing is right.
-        105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
+        221 | 203 | 141 | 140 | 115 | 273 => { pretend(p, n); 0 }
+        // Who the program is. There is one user, so doing nothing is right, but in a user room only for the number it has there.
+        105 | 106 | 113 | 114 | 117 | 119 => {
+            let (u, group) = (p.users.borrow(), matches!(n, 106 | 114 | 119));
+            let many = match n { 105 | 106 => 1, 113 | 114 => 2, _ => 3 };
+            // Only where there are several, -1 leaves one alone.
+            if a[..many].iter().any(|v| !(u.takes(group, *v as u32) || many > 1 && *v as u32 == u32::MAX)) { return Err(22); }
+            0
+        }
+        116 => {
+            let u = p.users.borrow();
+            if u.up.is_some() && !(u.sets_groups() && t.who().may(&u, 6)) { return Err(1); }
+            0
+        }
         76 | 77 if (a[1] as i64) < 0 => return Err(22),
-        76 => { let nd = fs::lookup(&at(cwd, a[0])?)?; resize(&nd, a[1])?; 0 }
+        76 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if real.starts_with("/proc/") && !nd.is_dir() { return Err(13); } resize(&nd, a[1])?; 0 }
         77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } resize(nd, a[1])?; 0 }
         285 => {
             let (o, mode, off, len) = (file(a[0])?, a[1] as u32, a[2] as i64, a[3] as i64);
@@ -1364,9 +1403,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,
         86 | 265 => {
             let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
-            let nd = fs::resolve(&x, n == 265 && a[4] & 0x400 != 0)?.0;
+            let (nd, real) = fs::resolve(&x, n == 265 && a[4] & 0x400 != 0)?;
             if fs::resolve(&y, false).is_ok() { return Err(17); }
             if nd.is_dir() || matches!(*nd.kind.borrow(), Kind::Dev(Dev::Pts(_))) { return Err(1); }
+            // What is there is made anew at every look, and says who may write it by whose room it is.
+            if real.starts_with("/proc/") { return Err(18); }
             fs::create(&y, nd)?; 0
         }
         88 | 266 => {
@@ -1377,7 +1418,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         89 | 267 => {
             let (pa, b, l) = if n == 89 { (at(cwd, a[0])?, a[1], a[2]) } else { (at(a[0], a[1])?, a[2], a[3]) };
             let nd = fs::resolve(&pa, false)?.0;
-            let Kind::Link(s) = &*nd.kind.borrow() else { return Err(22) };
+            let (Kind::Link(s) | Kind::Leads(s, _)) = &*nd.kind.borrow() else { return Err(22) };
             let s = name::raw(s);
             let k = s.len().min(l as usize);
             user_mut(b, k)?.copy_from_slice(&s[..k]);
@@ -1390,8 +1431,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32)?; 0 }
         91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32)?; } 0 }
         268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32)?; 0 }
-        92 | 94 => { fs::resolve(&at(cwd, a[0])?, false)?; pretend(p, n); 0 }
-        93 => { file(a[0])?; pretend(p, n); 0 }
+        92 | 93 | 94 | 260 => {
+            let [user, group] = match n { 260 => [a[2], a[3]], _ => [a[1], a[2]] }.map(|v| v as u32);
+            match n {
+                93 => { file(a[0])?; }
+                260 => { meta_at(a[0], a[1], a[4])?; }
+                _ => { fs::resolve(&at(cwd, a[0])?, n == 92)?; }
+            }
+            let u = p.users.borrow();
+            if [(false, user), (true, group)].iter().any(|(g, v)| *v != u32::MAX && !u.takes(*g, *v)) { return Err(22); }
+            pretend(p, n);
+            0
+        }
         95 => t.base().umask.replace(a[0] as u32 & 0o777) as u64,
         96 => { if a[0] != 0 { let v = fs::unix_ns(); put(a[0], [v / 1_000_000_000, v % 1_000_000_000 / 1000])?; } 0 }
         201 => { let v = fs::unix_ns() / 1_000_000_000; if a[0] != 0 { put(a[0], v)?; } v }
@@ -1416,7 +1467,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         100 => { if a[0] != 0 { put(a[0], [p.used() / 10_000_000, 0, p.kids.get().0 / 10_000_000, 0])?; } arch::now_ns() / 10_000_000 }
-        102 | 104 | 107 | 108 => 0,
+        102 | 107 => p.users.borrow().user() as u64,
+        104 | 108 => p.users.borrow().group() as u64,
         // Only for oneself and one's children, and only within a session: with a foreign group one could stop others, or have them ended.
         109 => {
             let g = a[1] as i32;
@@ -1439,7 +1491,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             p.pid as u64
         }
         124 => p.sid.get() as u64,
-        118 | 120 => { for x in &a[..3] { put(*x, 0u32)?; } 0 }
+        118 | 120 => { let v = if n == 118 { p.users.borrow().user() } else { p.users.borrow().group() }; for x in &a[..3] { put(*x, v)?; } 0 }
         131 => {
             let (sp, sz) = t.altstack.get();
             if a[1] != 0 { put(a[1], [sp, if sz == 0 { 2 } else { 0 }, sz])?; }
@@ -1557,11 +1609,17 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
         // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
         272 => {
-            if a[0] & !0x600 != 0 { decline(p, n); return Err(22); }
-            // Asked before the files are parted, or half of it would be done.
-            if a[0] & 0x200 != 0 && mem::tight(t.base().cost() as usize) { return Err(12); }
+            if a[0] & !(USERS | 0x600) != 0 { decline(p, n); return Err(22); }
+            let room = a[0] & USERS != 0;
+            if room && task::tasks().iter().any(|o| Rc::ptr_eq(&o.proc, p) && o.tid != t.tid && !o.over()) { return Err(22); }
+            // A user room has a folder of its own: with rights in there, one could move whoever shares it outside.
+            let folder = room || a[0] & 0x200 != 0;
+            // All of it is asked before anything is parted, or half of it would be done.
+            if folder && mem::tight((t.base().cost() + mem::heap_cost(size_of::<Users>() + 16)) as usize) { return Err(12); }
+            let users = if room { Some(Users::within(&p.users.borrow())?) } else { None };
             if a[0] & 0x400 != 0 { own_files(t)?; }
-            if a[0] & 0x200 != 0 { t.unshare_base(); }
+            if folder { t.unshare_base(); }
+            if let Some(u) = users { t.move_in(u); }
             0
         }
         334 | 435 | 434 | 101 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }

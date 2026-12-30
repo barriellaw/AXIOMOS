@@ -2,12 +2,12 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::{cell::{Cell, RefCell}, cmp::Ordering};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, rooms::{self, Rights, Users, Who}, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a voice. */ Dsp, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
 pub enum Data { Disk(&'static [u8]), /** Still on the start-up disk. */ Later(Later), Own(Vec<u8>), /** Once a file is this, it stays this. */ Shared(Pages) }
-pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>) }
+pub enum Kind { File(Data), Dir(BTreeMap<String, NodeRef>), Link(String), Dev(Dev), /** The name of a socket, which may be closed. */ Sock(Weak<Sock>), Fifo(Rc<Pipe>), /** One of the files by which a user room gets its names. */ Map(Rc<Users>, u8), /** A link whose text leads nowhere: what it leads to is here. */ Leads(String, NodeRef) }
 pub struct Node { pub ino: u64, pub ver: Cell<u64>, pub mode: Cell<u32>, /** In nanoseconds. The save disk keeps whole seconds. */ pub mtime: Cell<u64>, /** When anything about it last changed, which programs can't choose. Not on the save disk. */ pub ctime: Cell<u64>, /** How many names lead to it. */ pub links: Cell<u32>, /** Nothing for nearly every file. */ locks: RefCell<Option<Box<Locks>>>, pub kind: RefCell<Kind> }
 pub type NodeRef = Rc<Node>;
 static NEXT_INO: Global<u64> = Global::new(1);
@@ -131,13 +131,16 @@ impl Node {
     pub fn new(kind: Kind, mode: u32) -> NodeRef {
         let n = NEXT_INO.get();
         *n += 1;
-        Rc::new(Node { ino: *n, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), ctime: Cell::new(unix_ns()), links: Cell::new(0), locks: RefCell::new(None), kind: RefCell::new(kind) })
+        Self::numbered(*n, kind, mode)
+    }
+    fn numbered(ino: u64, kind: Kind, mode: u32) -> NodeRef {
+        Rc::new(Node { ino, ver: Cell::new(0), mode: Cell::new(mode), mtime: Cell::new(unix_ns()), ctime: Cell::new(unix_ns()), links: Cell::new(0), locks: RefCell::new(None), kind: RefCell::new(kind) })
     }
     pub fn dir() -> NodeRef { Self::new(Kind::Dir(BTreeMap::new()), 0o755) }
     pub fn is_dir(&self) -> bool { matches!(*self.kind.borrow(), Kind::Dir(_)) }
     pub fn is_file(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(_)) }
     pub fn len(&self) -> u64 {
-        match &*self.kind.borrow() { Kind::File(d) => d.len(), Kind::Link(s) => s.len() as u64, _ => 0 }
+        match &*self.kind.borrow() { Kind::File(d) => d.len(), Kind::Link(s) | Kind::Leads(s, _) => s.len() as u64, _ => 0 }
     }
     /// How much was read: less than asked for only where the file ends. An error is a part the disk didn't give.
     pub fn read_at(&self, off: u64, out: &mut [u8]) -> Result<usize, i32> {
@@ -292,7 +295,7 @@ impl Node {
         Ok(m.keys().cloned().collect())
     }
     pub fn full_mode(&self) -> u32 {
-        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000, Kind::Fifo(_) => 0o010000 }
+        self.mode.get() | match &*self.kind.borrow() { Kind::File(_) | Kind::Map(..) => 0o100000, Kind::Dir(_) => 0o040000, Kind::Link(_) | Kind::Leads(..) => 0o120000, Kind::Dev(_) => 0o020000, Kind::Sock(_) => 0o140000, Kind::Fifo(_) => 0o010000 }
     }
 }
 /// A folder that goes takes itself apart with a list, whoever held it last. Going into each folder in turn would run off
@@ -363,8 +366,9 @@ fn walk(path: &str, follow: bool, any: bool) -> Result<Found, i32> {
                 path = format!("{base}/{}", rest.join("/"));
                 continue 'again;
             }
+            let to = match &*next.kind.borrow() { Kind::Leads(_, to) if follow || it.peek().is_some() => Some(to.clone()), _ => None };
             done = format!("{done}/{p}");
-            n = next;
+            n = to.unwrap_or(next);
         }
         return Ok(Found::Node(n, if done.is_empty() { "/".into() } else { done }));
     }
@@ -457,6 +461,12 @@ fn names(comm: &task::Name) -> (&[u8], Vec<u8>) {
     (comm, comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect())
 }
 /// What a thread has said about its own calls, as `status` has it.
+/// Which rights a thread has, as `status` has it: those it hands on, has, uses, could get at most, and would keep over the start of another program.
+fn rights(r: Rights) -> String { format!("CapInh:\t{:016x}\nCapPrm:\t{:016x}\nCapEff:\t{:016x}\nCapBnd:\t{:016x}\nCapAmb:\t{:016x}\n", r.heirs, r.has, r.now, rooms::ALL, 0) }
+/// The user as `status` has it, called what the program that asks calls it.
+fn users() -> String { let (u, g) = task::try_cur().map_or((0, 0), |t| (t.proc.users.borrow().user(), t.proc.users.borrow().group())); format!("Uid:\t{u}\t{u}\t{u}\t{u}\nGid:\t{g}\t{g}\t{g}\t{g}\n") }
+/// A room by its name: a link whose text is the kind and the number, and behind it a file that has that number.
+fn room(kind: &str, id: u64) -> (String, NodeRef) { (kind.into(), Node::new(Kind::Leads(format!("{kind}:[{id}]"), Node::numbered(id, Kind::File(Data::Own(Vec::new())), 0o444)), 0o777)) }
 fn bounds((bound, n): (bool, usize)) -> String {
     format!("NoNewPrivs:\t{}\nSeccomp:\t{}\nSeccomp_filters:\t{n}\n", bound as u8, if n > 0 { 2 } else { 0 })
 }
@@ -468,12 +478,14 @@ fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
         ("comm".to_string(), bytes([comm, b"\n"].concat())),
         ("stat".into(), bytes([format!("{} (", t.tid).as_bytes(), comm, format!(") {state} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 0 {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
             pr.ppid.get(), pr.pgid.get(), pr.sid.get(), t.used() / 10_000_000, pr.threads.get(), pr.rss() / 4096).as_bytes()].concat())),
-        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nNSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n{}",
-            pr.pid, t.tid, pr.ppid.get(), t.tid, pr.rss() >> 10, pr.threads.get(), bounds(t.bounds())).as_bytes()].concat())),
+        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\n{}NSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n{}{}",
+            pr.pid, t.tid, pr.ppid.get(), users(), t.tid, pr.rss() >> 10, pr.threads.get(), rights(t.rights.get()), bounds(t.bounds())).as_bytes()].concat())),
     ])
 }
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
 /// into a folder would free its pages while programs still have them mapped.
+/// Whether this names a room of a program's.
+pub fn of_a_room(real: &str) -> bool { real.split('/').nth(3) == Some("ns") && real.split('/').nth(4).is_some() }
 /// What a path in `/proc` leads to: which program, whether to its threads, and to which.
 type Wanted = (Option<i32>, bool, Option<i32>);
 fn wanted(path: &str) -> Wanted {
@@ -512,7 +524,9 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
         }
         // The first thread's, or any other's once that one has ended.
         let own = |first: bool| task::tasks().iter().find(|t| Rc::ptr_eq(&t.proc, &pr) && !t.over() && (!first || t.tid == pr.main.get()));
-        let lines = bounds(own(true).or_else(|| own(false)).map_or(pr.bounds.get(), |t| t.bounds()));
+        let one = own(true).or_else(|| own(false));
+        let lines = rights(one.map_or(Rights::NONE, |t| t.rights.get())) + &bounds(one.map_or(pr.bounds.get(), |t| t.bounds()));
+        let map = |which| Node::new(Kind::Map(pr.users.borrow().clone(), which), 0o644);
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.base.borrow().cwd.borrow().clone()), 0o777)),
@@ -520,8 +534,10 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("comm".into(), bytes([comm, b"\n"].concat())),
             ("stat".into(), bytes([format!("{} (", pr.pid).as_bytes(), comm, format!(") {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
                 pr.state().0, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.used() / 10_000_000, pr.kids.get().0 / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096).as_bytes()].concat())),
-            ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n{}",
-                pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get(), lines).as_bytes()].concat())),
+            ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\n{}VmRSS:\t{} kB\nThreads:\t{}\n{}",
+                pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), users(), pr.rss() >> 10, pr.threads.get(), lines).as_bytes()].concat())),
+            ("uid_map".into(), map(rooms::USER)), ("gid_map".into(), map(rooms::GROUP)), ("setgroups".into(), map(rooms::GROUPS)),
+            ("ns".into(), Node::new(folder(BTreeMap::from([room("user", pr.users.borrow().id), room("pid", 4_026_531_836), room("net", 4_026_531_840)])), 0o555)),
             ("maps".into(), file(pr.maps())),
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fd".into(), {
@@ -579,7 +595,7 @@ impl Pipe {
 pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub room: Cell<u64> }
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
-pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** What one program plays. */ Voice(Rc<crate::snd::Voice>), /** What happens to the windows of the program with this number. */ Windows(i32) }
+pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** A user room's names, and who opened it. */ Map(Rc<Users>, u8, Who), /** What one program plays. */ Voice(Rc<crate::snd::Voice>), /** What happens to the windows of the program with this number. */ Windows(i32) }
 pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
@@ -677,11 +693,11 @@ impl Open {
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {
         match &self.what { What::Tty(t) => t.readable(), What::Master(t) => t.pty().is_some_and(|p| p.printed() > 0 || p.hung.get()), What::PipeR(p) | What::PipeRW(p) => !p.buf.borrow().is_empty() || self.hung_up(), What::Event(e) => e.n.get() > 0, What::Epoll(e) => e.any(), What::Timer(t) => t.due(arch::now_ns()) > 0,
-            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) | What::Voice(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) => true }
+            What::Signals(s) => task::cur().waiting(s.get()) != 0, What::Sock(s) => s.ready() & (wait::IN | wait::ERROR | wait::HUNG_UP) != 0, What::Windows(p) => crate::desktop::has_event(*p), What::PipeW(_) | What::Voice(_) => false, What::Dev(Dev::Random) => random::ready(), What::Node(_) | What::Dev(_) | What::Map(..) => true }
     }
     pub fn writable(&self) -> bool {
         match &self.what { What::PipeW(p) | What::PipeRW(p) => p.free() > 0 || p.readers.get() == 0, What::Event(e) => e.n.get() < EVENT_MAX, What::Sock(s) => s.ready() & (wait::OUT | wait::ERROR) != 0,
-            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Voice(v) => v.room() >= v.block(), What::Node(_) | What::Dev(_) => true }
+            What::PipeR(_) | What::Epoll(_) | What::Timer(_) | What::Signals(_) | What::Windows(_) => false, What::Tty(t) => t.closed.get() || t.pty().is_none_or(|p| p.room() >= PIECE), What::Master(t) => t.takes_keys(), What::Voice(v) => v.room() >= v.block(), What::Node(_) | What::Dev(_) | What::Map(..) => true }
     }
     pub fn hung_up(&self) -> bool { match &self.what { What::PipeR(p) => p.writers.get() == 0 && p.came[1].get() != self.off.get(), What::Tty(t) => t.closed.get(), What::Master(t) => t.pty().is_some_and(|p| p.hung.get()), _ => false } }
     /// Waits until ready, unless the file is non-blocking or a signal arrives.
@@ -701,6 +717,14 @@ impl Open {
                 let got = n.read_at(at.unwrap_or(self.off.get()), out)?;
                 if at.is_none() { self.off.set(self.off.get() + got as u64); }
                 got
+            }
+            What::Map(u, which, who) => {
+                let (text, from) = (u.text(*which, &who.users), at.unwrap_or(self.off.get()).min(4096) as usize);
+                let rest = text.as_bytes().get(from..).unwrap_or(&[]);
+                let n = rest.len().min(out.len());
+                out[..n].copy_from_slice(&rest[..n]);
+                if at.is_none() { self.off.set(self.off.get() + n as u64); }
+                n
             }
             What::Dev(Dev::Zero | Dev::Full) => { out.fill(0); out.len() }
             What::Dev(Dev::Random) => {
@@ -763,7 +787,7 @@ impl Open {
                 let mut n = 0;
                 for o in out.as_chunks_mut::<128>().0 {
                     let Some((sig, told)) = task::cur().take(s.get()) else { break };
-                    for (to, v) in o.as_chunks_mut::<4>().0.iter_mut().zip(told.file(sig)) { *to = v.to_le_bytes(); }
+                    for (to, v) in o.as_chunks_mut::<4>().0.iter_mut().zip(crate::sys::heard(told).file(sig)) { *to = v.to_le_bytes(); }
                     n += 128;
                 }
                 n
@@ -784,6 +808,12 @@ impl Open {
                 let w = n.write_at(off, &data[..room.min(data.len() as u64) as usize])?;
                 if at.is_none() { self.off.set(off + w as u64); }
                 Ok(w)
+            }
+            What::Map(u, which, who) => {
+                let from = at.unwrap_or(self.off.get());
+                u.write(*which, who, &task::cur().who(), from, data)?;
+                if at.is_none() { self.off.set(from + data.len() as u64); }
+                Ok(data.len())
             }
             What::Dev(Dev::Full) => Err(28),
             What::Dev(_) => Ok(data.len()),

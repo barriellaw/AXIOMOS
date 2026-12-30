@@ -253,10 +253,10 @@ extern "C" fn trap(f: &mut Frame) {
         };
         // What the program's own handler is told: where, or which instruction it was.
         let told = match f.vec {
-            14 => Told { code: if why == mem::Fault::Nothing { 1 } else { 2 }, error: 0, at: read_cr2(), more: 0 },
-            0 => Told { code: 1, error: 0, at: f.rip, more: 0 },
-            16 | 19 => Told { code: task::cur().sum_trouble(f.vec == 19), error: 0, at: f.rip, more: 0 },
-            6 => Told { code: 2, error: 0, at: f.rip, more: 0 },
+            14 => Told { code: if why == mem::Fault::Nothing { 1 } else { 2 }, error: 0, at: read_cr2(), more: 0, by: 0 },
+            0 => Told { code: 1, error: 0, at: f.rip, more: 0, by: 0 },
+            16 | 19 => Told { code: task::cur().sum_trouble(f.vec == 19), error: 0, at: f.rip, more: 0, by: 0 },
+            6 => Told { code: 2, error: 0, at: f.rip, more: 0, by: 0 },
             _ => Told::SYSTEM,
         };
         task::fault(f, sig, what, told);

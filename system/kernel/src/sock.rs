@@ -76,6 +76,8 @@ static DRAINED: Global<u64> = Global::new(0);
 
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
 fn of(o: &Open) -> Result<&Rc<Sock>, i32> { if let What::Sock(s) = &o.what { Ok(s) } else { Err(88) } }
+/// What the program that asks calls the user and the group of all programs.
+fn users() -> [[u8; 4]; 2] { let u = task::cur().proc.users.borrow(); [u.user(), u.group()].map(|n| n.to_le_bytes()) }
 fn me() -> i32 { task::cur().proc.pid }
 
 impl Sock {
@@ -475,8 +477,12 @@ fn passed(a: u64, len: u64) -> Result<Vec<OpenRef>, i32> {
         let len = len as usize;
         match (level, what) {
             (1, 1) => for i in 0..(len - 16) / 4 { if files.len() == FILES_MOST { return Err(22); } files.push(sys::file(n(16 + i * 4) as u64)?); },
-            // Who sends it. The kernel knows that better.
-            (1, 2) if len == 28 => {}
+            // Who sends it. The kernel says that by itself, and nobody may say anything else.
+            (1, 2) if len == 28 => {
+                let [user, group] = users().map(u32::from_le_bytes);
+                if (n(20), n(24)) != (user, group) { return Err(if task::cur().proc.users.borrow().up.is_some() { 22 } else { 1 }); }
+                if n(16) as i32 != me() { return Err(1); }
+            }
             (1, _) => return Err(22),
             _ => {}
         }
@@ -500,13 +506,14 @@ pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
     let g = recv(o, &v, flags as u32, &|| { user_mut(m, 56)?; user_mut(control, room)?; user_mut(name, name_room).map(|_| ()) })?;
     let named = match &g.from { Some(n) if name != 0 => give(of(o)?, name, name_room, Some(n))?, _ => 0 };
     put(m + 8, named)?;
+    let [user, group] = users();
     let (out, mut at, mut short) = (user_mut(control, room)?, 0, 0);
     let mut item = |what: u32, data: &[u8], at: &mut usize| {
         let head = [&(16 + data.len() as u64).to_le_bytes()[..], &1u32.to_le_bytes(), &what.to_le_bytes(), data].concat();
         out[*at..*at + head.len()].copy_from_slice(&head);
         *at = (*at + head.len().next_multiple_of(8)).min(out.len());
     };
-    if of(o)?.who.get() { if room >= 28 { item(2, &[g.pid.to_le_bytes(), [0; 4], [0; 4]].concat(), &mut at) } else { short = CONTROL_CUT } }
+    if of(o)?.who.get() { if room >= 28 { item(2, &[g.pid.to_le_bytes(), user, group].concat(), &mut at) } else { short = CONTROL_CUT } }
     let fits = (room - at).saturating_sub(16) / 4;
     let mut fds = Vec::new();
     for f in &g.files {
@@ -552,7 +559,7 @@ pub fn option(o: &OpenRef, level: u64, what: u64, a: u64, lenp: u64) -> Res {
         4 => one(s.err.get() as u32),
         7 | 8 => one(MOST as u32),
         16 => one(s.who.get() as u32),
-        17 => { let p = s.peer_pid.get(); let no = if p == 0 { [255; 4] } else { [0; 4] }; [p.to_le_bytes(), no, no].concat() }
+        17 => { let p = s.peer_pid.get(); let [user, group] = if p == 0 { [[255; 4]; 2] } else { users() }; [p.to_le_bytes(), user, group].concat() }
         n @ (20 | 21) => { let t = s.patience[n as usize - 20].get(); [t / 1_000_000_000, t % 1_000_000_000 / 1000].iter().flat_map(|n| n.to_le_bytes()).collect() }
         30 => one(s.backlog.get().is_some() as u32),
         39 => one(1),

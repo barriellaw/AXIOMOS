@@ -130,11 +130,11 @@ impl Open {
             What::Windows(_) => (crate::desktop::events_seen(), 0),
             What::Voice(v) => (0, v.played.get()),
             What::Dev(Dev::Random) => (crate::random::ready() as u64, 0),
-            What::Node(_) | What::Dev(_) => (0, 0),
+            What::Node(_) | What::Dev(_) | What::Map(..) => (0, 0),
         }
     }
     /// Files, folders and most devices never make anyone wait, and epoll refuses them, as on Linux.
-    fn waitable(&self) -> bool { match &self.what { What::Node(_) => false, What::Dev(d) => *d == Dev::Random && self.path == "/dev/random", _ => true } }
+    fn waitable(&self) -> bool { match &self.what { What::Node(_) | What::Map(..) => false, What::Dev(d) => *d == Dev::Random && self.path == "/dev/random", _ => true } }
 }
 
 /// `at` is when it fires next, in nanoseconds since the start, and stays there until the firing is read. 0 means off. `now` is always the

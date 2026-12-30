@@ -44,7 +44,7 @@ fn walk() -> Vec<(String, NodeRef)> {
         for (name, n) in node.list() {
             let p = format!("{path}/{name}");
             if unsaved(&p) { continue; }
-            let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) => continue };
+            let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) | Kind::Map(..) | Kind::Leads(..) => continue };
             if !allowed(kind, p.len() as u64, if kind == FOLDER { 0 } else { n.len() }) {
                 if !core::mem::replace(SKIPPED.get(), true) { note(LONG); }
                 continue;
@@ -69,7 +69,7 @@ fn each(mut f: impl FnMut(&str, &Node)) {
         let Some((name, n)) = next else { way.pop(); continue };
         (path.push('/'), path.push_str(&name));
         *last = Some(name);
-        let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) => continue };
+        let kind = match &*n.kind.borrow() { Kind::File(_) => FILE, Kind::Dir(_) => FOLDER, Kind::Link(_) => LINK, Kind::Dev(_) | Kind::Sock(_) | Kind::Fifo(_) | Kind::Map(..) | Kind::Leads(..) => continue };
         if unsaved(&path) || !allowed(kind, path.len() as u64, if kind == FOLDER { 0 } else { n.len() }) { continue; }
         f(&path, &n);
         if kind == FOLDER { way.push((n, path.len(), None)); }

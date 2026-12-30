@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -67,6 +67,8 @@ pub struct Proc {
     pub adopts: Cell<bool>,
     /// The kernel started it, for a person or for itself. What it starts doesn't get this.
     first: Cell<bool>,
+    /// The user room it is in.
+    pub users: RefCell<Rc<Users>>,
 }
 /// What a thread calls itself: at most 15 bytes, and zeros.
 pub type Name = [u8; 16];
@@ -191,6 +193,8 @@ pub struct Task {
     pub dies: Cell<i32>,
     /// What it said about rights: to keep them when the user changes, and never to get new ones. There are none here.
     pub keeps: Cell<bool>, pub bound: Cell<bool>,
+    /// Which rights it has in its user room.
+    pub rights: Cell<Rights>,
     /// The filters over its calls. Its children and new threads get them, and nobody takes them away.
     pub filters: RefCell<Option<Rc<crate::filter::Lists>>>,
     /// The range of a file it waits for.
@@ -198,6 +202,9 @@ pub struct Task {
 }
 static TASKS: Global<Vec<Rc<Task>>> = Global::new(Vec::new());
 static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
+static OUTSIDE: Global<Option<Rc<Users>>> = Global::new(None);
+/// The user room that all others are in.
+fn outside() -> Rc<Users> { OUTSIDE.get().get_or_insert_with(Users::outermost).clone() }
 static CUR: Global<Option<Rc<Task>>> = Global::new(None);
 static SCHED_SP: Global<u64> = Global::new(0);
 static SLICE: Global<u32> = Global::new(0);
@@ -224,6 +231,9 @@ impl Task {
     pub fn bounds(&self) -> (bool, usize) { (self.bound.get(), self.filters.borrow().as_ref().map_or(0, |f| f.count)) }
     pub fn space(&self) -> SpaceRef { self.space.borrow().clone() }
     pub fn files(&self) -> Files { self.files.borrow().clone() }
+    pub fn who(&self) -> Who { Who { users: self.proc.users.borrow().clone(), now: self.rights.get().now } }
+    /// Goes into a new user room, where it has all rights.
+    pub fn move_in(&self, users: Rc<Users>) { *self.proc.users.borrow_mut() = users; self.rights.set(Rights::ALL); self.keeps.set(false); }
     pub fn base(&self) -> Rc<Base> { self.base.borrow().clone() }
     /// Whether it stands for its program: it is the only thread, or the first. `/proc` shows that one's files and folder.
     fn alone(&self) -> bool { self.proc.main.get() == self.tid || self.proc.threads.get() == 1 }
@@ -360,7 +370,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>) -> Rc<Proc> {
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
         stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false), heard: Cell::new(1),
         limits: Cell::new(from.map_or_else(limits, |f| f.limits.get())), first: Cell::new(false),
-        comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false),
+        comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false), users: RefCell::new(from.map_or_else(outside, |f| f.users.borrow().clone())),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -380,7 +390,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, base: Rc<Bas
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), waits: Waits::new(tid), broke: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files), base: RefCell::new(base),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), rights: Cell::new(Rights::NONE), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files), base: RefCell::new(base),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());

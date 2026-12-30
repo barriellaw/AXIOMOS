@@ -34,6 +34,7 @@ mod notes;
 mod pci;
 mod ps2;
 mod random;
+mod rooms;
 mod save;
 mod settings;
 mod signal;

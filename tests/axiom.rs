@@ -95,7 +95,7 @@ fn filters_hold() {
     agrees("filters-ends", axiom_host::FILTERS, "ends odd", "all at once after exec: 0\n");
     if !ready() { return; }
     let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
-    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
+    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
         not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
@@ -103,6 +103,41 @@ fn filters_hold() {
 /// Which programs and threads have one folder, one root and one mask for new files, and when they part. A browser puts itself into an empty root through a helper that shares them.
 #[test]
 fn folders_are_shared() { agrees("rooms-folders", axiom_host::ROOMS, "folders", "a thread that doesn't share: 0, then /tmp 22\n"); }
+
+/// What a program in a user room is called, by every call that says it, who writes the maps, and which rights it has. From user_namespaces(7) and
+/// capabilities(7): this computer gives a program in a new user room no rights, so nothing can be compared.
+#[test]
+fn user_rooms() {
+    if !ready() { return; }
+    let t = inside("rooms-users", "/programs/rooms users\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
+    has(&unlogged(&t), &[r#"outside: [0, 0, 0, 0] [0, 0, 0, 0, 0, 0] stat [0, 0] statx [0, 0] peer [0, 0] signal 0 ["Uid: 0 0 0 0", "Gid: 0 0 0 0"] | [0, 0, 0] | 0 0 4294967295 allow
+a new room: 0, [65534, 65534, 65534, 65534] [65534, 65534, 65534, 65534, 65534, 65534] stat [65534, 65534] statx [65534, 65534] peer [65534, 65534] signal 65534 ["Uid: 65534 65534 65534 65534", "Gid: 65534 65534 65534 65534"]
+  [1ffffffffff, 1ffffffffff, 0] |  |  allow
+another before the map: -1
+the maps: [-1, -22, -22, -1] [4, 9, 9] [-1, -1, -1]
+with them: [1000, 1001, 1000, 1001] [1000, 1000, 1000, 1001, 1001, 1001] stat [1000, 1001] statx [1000, 1001] peer [1000, 1001] signal 1000 ["Uid: 1000 1000 1000 1000", "Gid: 1001 1001 1001 1001"]
+  1000 0 1 | 1001 0 1 deny
+setting them: [(0, -22), (0, -22), (0, -22)] [(0, -22), (0, -22), (0, -22)]
+groups: -1 0
+giving away: [0, -22, 0, -22]
+another room: [0, 4, -1, 9], Some("[5, 65534, 5, 65534] [5, 5, 5, 65534, 65534, 65534]")
+started: [1000, 1000, 1000, 1000] [0, 0, 0]
+started: [0, 0, 0, 0] [1ffffffffff, 1ffffffffff, 0]
+started: [0, 0, 0, 0] [200000, 200000, 0]
+rights: [0, -1, -1, -1] then [200001, 200000, 0]
+a thread has its own: [0, 0, 0], [200001, 200000, 0]
+without them: [-1300, -1]
+from outside: [4, 5, 5] 7 0 1
+called now: 7 8
+it ended: 0
+not together: [-22, -22] -22
+deep: 32, then [-28, 4, -1, -1]
+others in /proc: [-1300, -1300, -1300, -200]
+in pieces: [-22, -22, 4, -22]
+not in a user room: [-1, -1, -1]
+code 0
+"#]);
+}
 
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]

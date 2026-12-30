@@ -249,6 +249,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     t.load_fx();
     let phdr = elf.segs.iter().find(|s| s.ty == 6).map(|s| s.va + bias)
         .or_else(|| elf.segs.iter().find(|s| s.ty == 1 && s.off <= elf.phoff && elf.phoff < s.off + s.fsz).map(|s| s.va + elf.phoff - s.off + bias)).unwrap_or(0);
+    let (user, group) = { let u = t.proc.users.borrow(); t.rights.set(t.rights.get().started(&u, t.bound.get())); (u.user() as u64, u.group() as u64) };
     let build = || -> Result<u64, i32> {
         let mut p = mem::USER_TOP - 16;
         let mut push = |b: &[u8]| { p -= b.len() as u64 + 1; let m = mem::user_mut(p, b.len() + 1)?; m[..b.len()].copy_from_slice(b); m[b.len()] = 0; Ok::<u64, i32>(p) };
@@ -259,7 +260,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
         let random = push(&seed)?;
         let av = argv.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;
         let ev = envp.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;
-        let aux = [(3, phdr), (4, 56), (5, elf.segs.len() as u64), (6, 4096), (7, base), (8, 0), (9, elf.entry + bias), (11, 0), (12, 0), (13, 0), (14, 0),
+        let aux = [(3, phdr), (4, 56), (5, elf.segs.len() as u64), (6, 4096), (7, base), (8, 0), (9, elf.entry + bias), (11, user), (12, user), (13, group), (14, group),
             (15, platform), (16, 0x078B_FBFF), (17, 100), (23, 0), (25, random), (31, execfn), (0, 0)];
         let mut w = vec![argv.len() as u64];
         w.extend(av); w.push(0); w.extend(ev); w.push(0);

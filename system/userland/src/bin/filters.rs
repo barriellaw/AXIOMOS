@@ -305,8 +305,8 @@ fn odd() {
 }
 /// What is AXIOM's own, or can't be asked of every Linux.
 fn own() {
-    println!("rooms: {:?}", [0x2_0000u64, 0x200_0000, 0x400_0000, 0x800_0000, 0x1000_0000, 0x2000_0000, 0x4000_0000, 0x7000_0000, 0x1000, 0x8000].map(|f| call!(56, f | 17, 0, 0, 0, 0)));
-    println!("rooms, by itself: {:?}", [0x2_0000u64, 0x80, 0x200_0000, 0x400_0000, 0x800_0000, 0x1000_0000, 0x2000_0000, 0x4000_0000, 1].map(|f| call!(272, f)));
+    println!("rooms: {:?}", [0x2_0000u64, 0x200_0000, 0x400_0000, 0x800_0000, 0x2000_0000, 0x4000_0000, 0x7000_0000, 0x1000, 0x8000].map(|f| call!(56, f | 17, 0, 0, 0, 0)));
+    println!("rooms, by itself: {:?}", [0x2_0000u64, 0x80, 0x200_0000, 0x400_0000, 0x800_0000, 0x2000_0000, 0x4000_0000, 1].map(|f| call!(272, f)));
     println!("by itself: {} {}", call!(272, 0), call!(272, 0x400));
     // Some Linux kernels take this for call 39 of another kind of program.
     println!("no other kinds of numbers: {}", call!(39 | 0x4000_0000));

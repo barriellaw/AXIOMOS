@@ -4,6 +4,11 @@ extern crate alloc;
 #[path = "../system/font/draw.rs"]
 #[allow(dead_code)]
 mod draw;
+#[path = "../system/font/truetype.rs"]
+#[allow(dead_code)]
+mod truetype;
+#[path = "common/made_font.rs"]
+mod made_font;
 #[path = "../system/font/font.rs"]
 #[allow(dead_code)]
 mod font;
@@ -473,4 +478,233 @@ fn selecting_never_goes_wrong() {
 #[test]
 fn a_paste_is_only_text() {
     for (from, to) in [("a\r\nb\nc", "a\rb\rc"), ("\tx\u{1b}[201~\u{3}\u{7f}\u{9b}é世", "\tx[201~é世"), ("\0", ""), ("\n", "\r")] { assert_eq!(term::pasted(from), to); }
+}
+
+// ---- font files ----
+use made_font::{Made, Shape, SAME};
+use truetype::{About, Ink, Size};
+fn read(b: &[u8]) -> impl Fn(usize, usize) -> Option<Vec<u8>> { move |at, n| b.get(at..at.checked_add(n)?).map(|b| b.to_vec()) }
+fn about(b: &[u8], n: usize) -> Result<About, &'static str> { truetype::describe(&read(b), b.len(), n) }
+fn plain(dots: i64) -> Size { Size { up: dots * 64, across: dots * 64, lean: false, bold: 0 } }
+const WHOLE: [i32; 4] = [4096; 4];
+fn ink(b: &[u8], a: &About, c: char, s: &Size) -> Ink { a.draw(b, a.number(b, c), s, WHOLE).unwrap_or_else(|| panic!("{c:?} can't be drawn")) }
+/// How much of the dot at this place is covered: across from the letter's place, up from the baseline.
+fn dot(i: &Ink, x: i32, y: i32) -> u8 { let (x, y) = (x + i.left, i.up - 1 - y); if (0..i.w).contains(&x) && (0..i.h).contains(&y) { i.dots[(y * i.w + x) as usize] } else { 0 } }
+
+#[test]
+fn a_font_file_says_what_is_in_it() {
+    let b = Made::default().file();
+    let a = about(&b, 0).unwrap();
+    assert_eq!((a.family.as_str(), a.style.as_str(), a.full.as_str(), a.weight, a.slanted, a.fixed, a.unit, a.reach(), a.symbols), ("Made Up", "Regular", "Made Up Regular", 400, false, false, 1000, (800, 200), false));
+    assert_eq!((&a.families[..], &a.fulls[..]), (&["made up".to_string()][..], &["made up regular".to_string()][..]));
+    assert_eq!("ABCDEF x😀é\u{1F601}\u{FFFF}".chars().map(|c| a.number(&b, c)).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0]);
+    assert_eq!((a.room(&b, 1), a.room(&b, 5), a.room(&b, 6), a.room(&b, 60000)), ((600, 50), (500, 100), (500, -1800), (1000, 0)));
+    assert_eq!((a.part(&b, None).map(|p| p.len()), a.part(&b, Some(*b"head")).map(|p| p.len()), a.part(&b, Some(*b"GSUB"))), (Some(b.len()), Some(54), None));
+    // A font of symbols has its letters at F000 and up. They are found by either.
+    let b = Made { symbols: true, ..Default::default() }.file();
+    let a = about(&b, 0).unwrap();
+    assert_eq!((a.symbols, a.number(&b, 'B'), a.number(&b, '\u{F042}'), a.number(&b, '\u{142}')), (true, 2, 2, 0));
+    // Two in one file. Names of 40 letters are found by their first 31.
+    let b = made_font::together(&[Made::default(), Made { family: "The Family With Quite A Long Name Indeed", weight: 700, slanted: true, ..Default::default() }]);
+    assert_eq!(truetype::fonts(&read(&b)), Ok(2));
+    let (a, z) = (about(&b, 0).unwrap(), about(&b, 1).unwrap());
+    assert_eq!((a.family.as_str(), z.families[0].as_str(), z.weight, z.slanted), ("Made Up", "the family with quite a long na", 700, true));
+    assert_eq!(z.number(&b, 'C'), 3);
+    assert!(about(&b, 2).is_err());
+}
+
+#[test]
+fn outlines_become_dots() {
+    let b = Made::default().file();
+    let a = about(&b, 0).unwrap();
+    // 100 dots for 1,000 units: every edge lies between two dots, so each is covered or not.
+    let s = plain(100);
+    let i = ink(&b, &a, 'A', &s);
+    assert_eq!((i.left, i.up, i.w, i.h), (-5, 70, 50, 70));
+    for y in -5..80 { for x in -5..70 { let on = (5..55).contains(&x) && (0..70).contains(&y) && !((15..45).contains(&x) && (10..60).contains(&y)); assert_eq!(dot(&i, x, y), if on { 255 } else { 0 }, "A {x} {y}"); } }
+    // Where two overlap there is no hole.
+    let i = ink(&b, &a, 'C', &s);
+    for y in -5..80 { for x in -5..70 { let on = (5..35).contains(&x) && (0..70).contains(&y) || (20..60).contains(&x) && (20..50).contains(&y); assert_eq!(dot(&i, x, y), if on { 255 } else { 0 }, "C {x} {y}"); } }
+    // A at half its size 40 up; C at half, upside down, 40 across and 35 up.
+    let i = ink(&b, &a, 'D', &plain(200));
+    for (x, y, on) in [(6, 81, true), (54, 149, true), (30, 115, false), (54, 150, false), (85, 1, true), (85, 69, true), (85, 70, false), (120, 35, true), (120, 19, false), (120, 50, false), (110, 19, true), (141, 35, false)] { assert_eq!(dot(&i, x, y) == 255, on, "D {x} {y}"); }
+    // The table for widths says where the ink begins.
+    let i = ink(&b, &a, 'E', &s);
+    assert_eq!((i.left, i.w), (-10, 30));
+    // Half a dot is half covered: 50 units are 0.5 dots with 10.
+    let i = ink(&b, &a, 'A', &plain(10));
+    assert_eq!((dot(&i, 0, 0), dot(&i, 5, 0), dot(&i, 1, 0), dot(&i, 1, 3), dot(&i, 2, 3)), (128, 128, 255, 128, 0));
+    assert_eq!(ink(&b, &a, ' ', &s).dots.len(), 0);
+    // What lies left of the frame still counts for what is right of it, and nothing goes wrong above or below.
+    let i = a.draw(&b, 6, &s, [20, 30, 25, 0]).unwrap();
+    assert_eq!((i.left, i.up, i.w, i.h), (20, 25, 50, 15));
+    assert!(i.dots.iter().all(|d| *d == 255));
+    // Wider and leaning. The baseline stays.
+    let i = ink(&b, &a, 'x', &Size { bold: 3, ..s });
+    assert_eq!((i.left, i.w, dot(&i, 42, 5), dot(&i, 43, 5)), (-10, 33, 255, 0));
+    let i = ink(&b, &a, 'x', &Size { lean: true, ..s });
+    assert_eq!((dot(&i, 10, 0) > 200, dot(&i, 10, 39), dot(&i, 18, 39) > 200, dot(&i, 46, 39) > 200, dot(&i, 42, 0)), (true, 0, true, true, 0));
+    // Twice as wide as high.
+    let i = ink(&b, &a, 'x', &Size { across: 200 * 64, ..s });
+    assert_eq!((i.left, i.w, i.h), (-20, 60, 40));
+}
+
+/// What `ffmpeg` makes of these letters with FreeType and no hinting: for each its ink, without the rows and columns around it that have only a trace.
+fn others(font: &std::path::Path, letters: &[char], size: i64) -> Option<Vec<(usize, usize, Vec<u8>)>> {
+    let (w, h) = (size as usize * 4, size as usize * 4);
+    let dir = font.parent()?;
+    // One picture below the other.
+    let filters: Vec<String> = letters.iter().enumerate().map(|(i, c)| { let f = dir.join(format!("{size}-{i}.txt")); std::fs::write(&f, c.to_string()).unwrap(); format!("drawtext=fontfile={}:textfile={}:expansion=none:fontsize={size}:fontcolor=white:x={}:y={}:y_align=baseline:ft_load_flags=no_hinting", font.display(), f.display(), w / 4, i * h + h / 2) }).collect();
+    let o = std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", &format!("color=black:s={w}x{}", h * letters.len()), "-frames:v", "1", "-vf", &format!("format=rgb24,{}", filters.join(",")), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).output().ok()?;
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    // In colours, because the greys of films go from 16 to 235 only.
+    let grey: Vec<u8> = o.stdout.chunks(3).map(|c| c[0]).collect();
+    assert_eq!(grey.len(), w * h * letters.len());
+    Some(grey.chunks(w * h).map(|p| trimmed(p, w)).collect())
+}
+fn trimmed(p: &[u8], w: usize) -> (usize, usize, Vec<u8>) {
+    let on: Vec<(usize, usize)> = p.iter().enumerate().filter(|(_, d)| **d > 8).map(|(i, _)| (i % w, i / w)).collect();
+    let Some(x0) = on.iter().map(|p| p.0).min() else { return (0, 0, vec![]) };
+    let (x1, y0, y1) = (on.iter().map(|p| p.0).max().unwrap(), on[0].1, on[on.len() - 1].1);
+    (x1 + 1 - x0, y1 + 1 - y0, (y0..=y1).flat_map(|y| p[y * w + x0..=y * w + x1].iter().copied()).collect())
+}
+#[test]
+fn letters_look_as_others_draw_them() {
+    let dir = std::env::temp_dir().join(format!("axiom-letters-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (made, real) = (dir.join("made.ttf"), dir.join("real.ttf"));
+    std::fs::write(&made, Made::default().file()).unwrap();
+    let there = std::fs::copy("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", &real).is_ok();
+    for (font, text, far) in [(&made, "ABCDE", 20), (&real, "aegSß8@Åж€", 20)] {
+        if font == &real && !there { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "no DejaVu Sans here"); println!("SKIPPED: no DejaVu Sans"); continue; }
+        let b = std::fs::read(font).unwrap();
+        let a = about(&b, 0).unwrap();
+        let letters: Vec<char> = text.chars().collect();
+        for size in [9, 12, 20, 36, 60, 160] {
+            let Some(theirs) = others(font, &letters, size) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "no ffmpeg here"); println!("SKIPPED: no ffmpeg"); return };
+            for (c, (w, h, p)) in letters.iter().zip(theirs) {
+                let i = ink(&b, &a, *c, &plain(size));
+                let ours = trimmed(&i.dots, i.w as usize);
+                // At an edge there may be just enough ink for one and not for the other.
+                let mut best = (255, u64::MAX);
+                for dy in -1i32..=1 { for dx in -1i32..=1 {
+                    let at = |p: &[u8], w: usize, h: usize, x: i32, y: i32| if x >= 0 && y >= 0 && x < w as i32 && y < h as i32 { p[y as usize * w + x as usize] } else { 0 };
+                    let d = (-1..=h as i32).flat_map(|y| (-1..=w as i32).map(move |x| (x, y))).map(|(x, y)| at(&p, w, h, x, y).abs_diff(at(&ours.2, ours.0, ours.1, x + dx, y + dy)) as u64);
+                    let all: Vec<u64> = d.collect();
+                    best = best.min((*all.iter().max().unwrap(), all.iter().sum()));
+                } }
+                assert!(w.abs_diff(ours.0) <= 1 && h.abs_diff(ours.1) <= 1 && best.0 <= far, "{c} at {size}: {w}x{h} there, {}x{} here, off by {best:?}", ours.0, ours.1);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Asks a file for everything there is, whatever it says.
+fn use_all(b: &[u8]) { use_at(b, &[plain(20), Size { lean: true, bold: 9, up: 200 * 64, across: 800 * 64 }]) }
+fn use_at(b: &[u8], sizes: &[Size]) {
+    for n in 0..truetype::fonts(&read(b)).unwrap_or(0).min(3) {
+        let Ok(a) = about(b, n) else { continue };
+        for c in "ABCDEFx 😀é\u{F041}\u{FFFF}".chars() {
+            let g = a.number(b, c);
+            assert!(g < a.count);
+            a.room(b, g);
+            for s in sizes {
+                if let Some(i) = a.draw(b, g, s, [200, 800, 200, 100]) { assert!(i.w <= 1000 && i.h <= 300 && i.dots.len() == (i.w * i.h) as usize); }
+            }
+        }
+        a.draw(b, usize::MAX, &plain(20), WHOLE);
+        a.room(b, usize::MAX);
+        a.reach();
+        for tag in [*b"glyf", *b"head", *b"none"] { a.part(b, Some(tag)); }
+    }
+}
+#[test]
+fn a_damaged_font_file_does_no_harm() {
+    let few = [Size { lean: true, bold: 2, ..plain(12) }];
+    let use_few = |b: &[u8]| use_at(b, &few);
+    let begin = std::time::Instant::now();
+    let good = Made::default().file();
+    for n in 0..good.len() { use_few(&good[..n]); }
+    // Every byte, and every two of them, says something else.
+    for i in 0..good.len() { for v in [0, 1, 0x7F, 0x80, 0xFF] { let mut b = good.clone(); b[i] = v; use_few(&b); if i % 2 == 0 && i + 1 < b.len() { b[i + 1] = v; use_few(&b); } } }
+    let two = made_font::together(&[Made::default(), Made { symbols: true, ..Default::default() }]);
+    let mut x = 88172645463325252;
+    for round in 0..100000 { let mut b = if round % 4 == 0 { two.clone() } else { good.clone() }; for _ in 0..1 + chance(&mut x) % 12 { let i = chance(&mut x) % b.len(); b[i] = chance(&mut x) as u8; } use_few(&b); }
+    println!("{:?}", begin.elapsed());
+    assert!(begin.elapsed().as_secs() < 60, "{:?}", begin.elapsed());
+}
+/// Changes a number in one of the tables.
+fn lie(tag: &[u8; 4], at: usize, v: &[u8]) -> Vec<u8> {
+    let mut t = Made::default().tables();
+    let b = &mut t.iter_mut().find(|t| t.0 == tag).unwrap().1;
+    b[at..at + v.len()].copy_from_slice(v);
+    made_font::file(&t, 0)
+}
+#[test]
+fn lies_in_a_font_file_are_refused() {
+    let no = |b: Vec<u8>, why: &str| { let a = about(&b, 0); use_all(&b); assert!(a.as_ref().is_err_and(|e| e.contains(why)), "{:?} {why}", a.err()) };
+    no(vec![], "too short");
+    no(b"OTTO12345678".to_vec(), "PostScript");
+    no(b"MZ\x90\0\0\0\0\0\0\0\0\0".to_vec(), "isn't a TrueType");
+    for unit in [0u16, 15, 16385, 0xFFFF] { no(lie(b"head", 18, &unit.to_be_bytes()), "makes no sense"); }
+    no(lie(b"head", 50, &[0, 2]), "damaged");
+    no(lie(b"maxp", 4, &[0, 0]), "no letters");
+    no(lie(b"hhea", 34, &[0, 0]), "how wide");
+    no(lie(b"cmap", 2, &[0, 0]), "list of letters");
+    no(lie(b"cmap", 2, &[0xFF, 0xFF]), "list of letters");
+    no(lie(b"name", 2, &[0, 0]), "no name");
+    for (i, tag) in [b"head", b"hhea", b"maxp", b"hmtx", b"loca", b"glyf", b"cmap", b"name"].iter().enumerate() { let mut t = Made::default().tables(); t.retain(|t| t.0 != *tag); no(made_font::file(&t, 0), "missing"); assert!(i < 8); }
+    // Without the two that only say more, all goes by the others.
+    let mut t = Made::default().tables();
+    t.retain(|t| t.0 != b"OS/2" && t.0 != b"post");
+    let b = made_font::file(&t, 0);
+    let a = about(&b, 0).unwrap();
+    assert_eq!((a.reach(), a.weight, a.fixed, a.of_os2(2)), ((800, 200), 400, false, 0));
+    // A font in a file of several that is that file itself.
+    let mut two = made_font::together(&[Made::default()]);
+    two[12..16].copy_from_slice(&[0; 4]);
+    no(two, "isn't a TrueType");
+    for n in [0u32, 65, u32::MAX] { let mut two = made_font::together(&[Made::default()]); two[8..12].copy_from_slice(&n.to_be_bytes()); no(two, "no fonts, or too many"); }
+
+    // Lies that only take a letter away.
+    let gone = |b: Vec<u8>, c: char, there: char| { let a = about(&b, 0).unwrap(); assert!(a.draw(&b, a.number(&b, c), &plain(20), WHOLE).is_none(), "{c} is drawn"); assert!(a.draw(&b, a.number(&b, there), &plain(20), WHOLE).is_some_and(|i| i.w > 0), "{there} isn't"); };
+    let made = Made::default().tables();
+    let glyf = |i: usize| { let l = &made.iter().find(|t| t.0 == b"loca").unwrap().1; u32::from_be_bytes(l[i * 4..i * 4 + 4].try_into().unwrap()) as usize };
+    // Its place goes backwards, or past the end.
+    gone(lie(b"loca", 4, &u32::MAX.to_be_bytes()), 'A', 'C');
+    gone(lie(b"loca", 8, &[0; 4]), 'A', 'C');
+    // Ends of outlines that go down, too many points, too many outlines, instructions without end.
+    gone(lie(b"glyf", glyf(1) + 10, &[0, 9]), 'A', 'C');
+    gone(lie(b"glyf", glyf(1) + 12, &[0xFF, 0xFE]), 'A', 'C');
+    gone(lie(b"glyf", glyf(1), &[0x7F, 0xFF]), 'A', 'C');
+    gone(lie(b"glyf", glyf(1) + 14, &[0xFF, 0xFF]), 'A', 'C');
+    // Parts that aren't there, that are the letter itself, or that are joined by the numbers of points.
+    gone(lie(b"glyf", glyf(4) + 12, &[0xFF, 0xFF]), 'D', 'A');
+    gone(lie(b"glyf", glyf(4) + 12, &[0, 4]), 'D', 'A');
+    gone(lie(b"glyf", glyf(4) + 10, &[0, 0xA1]), 'D', 'A');
+    // An outline further away than numbers go.
+    let far = |m| { let mut l = made_font::letters(); for i in 0..7 { l.push(made_font::Letter { code: 0x100 + i, advance: 500, begins: None, shape: Shape::Joined(vec![(if i == 0 { 1 } else { 9 + i as u16 }, m, 30000, 30000)]) }); } Made { letters: l, ..Default::default() }.file() };
+    use_all(&far([32767; 4]));
+    let b = far(SAME);
+    let a = about(&b, 0).unwrap();
+    assert!(a.draw(&b, a.number(&b, '\u{101}'), &Size { across: 800 * 64, ..plain(200) }, [200, 800, 200, 100]).is_none());
+}
+#[test]
+fn a_letter_has_a_budget() {
+    // Each level asks for the one below 40 times.
+    let mut l = made_font::letters();
+    for i in 0..8u16 { l.push(made_font::Letter { code: 0x100 + i as u32, advance: 500, begins: Some(0), shape: Shape::Joined(vec![(if i == 0 { 1 } else { 9 + i }, SAME, 0, 0); 40]) }); }
+    // As many points as there may be, up and down over the whole height; and one more than that.
+    for n in [8192, 8193] { l.push(made_font::Letter { code: 0x110 + n - 8192, advance: 500, begins: None, shape: Shape::Outlines(vec![(0..n).map(|i| ((i % 977) as i16, if i % 2 == 0 { -200 } else { 800 }, i % 3 == 0)).collect()]) }); }
+    let b = Made { letters: l, ..Default::default() }.file();
+    let a = about(&b, 0).unwrap();
+    let begin = std::time::Instant::now();
+    let huge = |c| a.draw(&b, a.number(&b, c), &Size { lean: true, bold: 8, ..plain(200) }, [600, 2400, 600, 600]);
+    assert!(huge('\u{100}').is_some_and(|i| i.w > 0));
+    for i in 1..8 { assert!(huge(char::from_u32(0x100 + i).unwrap()).is_none()); }
+    assert!(huge('\u{110}').is_some());
+    assert!(huge('\u{111}').is_none());
+    println!("{:?}", begin.elapsed());
+    assert!(begin.elapsed().as_millis() < 2000, "{:?}", begin.elapsed());
 }

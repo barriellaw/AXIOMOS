@@ -5,8 +5,8 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 590 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, and of `0a02708`, with packages, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 602 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, and of `0290ba6`, with `prctl`, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run

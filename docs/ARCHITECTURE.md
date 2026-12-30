@@ -422,11 +422,19 @@ gives every program `DISPLAY=:0`.
   It also has XFIXES, which tells programs that something was copied.
 - All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.
 
+## Pictures
+
+`system/userland/src/picture/` reads PNG, JPEG, GIF (the first picture) and BMP into dots of 32 bits. Nothing shows them yet: the viewer is the next stage of 35.
+
+- Rows are drawn as they come. A PNG is unpacked through a window of 32 KB, and a JPEG in one scan keeps two rows of blocks. Only a JPEG that comes in rounds is kept whole.
+- `read` is told how much memory there is. AXIOM gives memory when it is used, not when it is asked for, so a program that asks for too much is ended, not refused.
+- What is missing is grey, and `whole` says so. After damage a JPEG goes on at its next restart marker.
+
 ## Packages
 
 `system/userland/src/bin/unpack/`.
 
-- `squeeze.rs` has the decompressors, `boxes.rs` the archives, the `control` file, the header of an `.rpm` and the record, and `squash.rs` the file system in an AppImage. None makes a system call, and `tests/squeeze.rs`
+- `system/userland/src/squeeze.rs` has the decompressors, which PNG uses too, `boxes.rs` the archives, the `control` file, the header of an `.rpm` and the record, and `squash.rs` the file system in an AppImage. None makes a system call, and `tests/squeeze.rs`
   includes all three. Everything they read was downloaded: sizes are compared with what is there, never believed.
 - `main.rs` checks the whole package (`plan`) before it changes anything. A file is made as `.part` and gets its name when it is whole, since AXIOM can be
   turned off at any time. `/axiom/unpack` is locked meanwhile, so a second package waits.

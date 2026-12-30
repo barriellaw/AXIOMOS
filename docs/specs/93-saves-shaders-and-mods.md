@@ -44,7 +44,7 @@ top. What it writes goes to a layer of its own. Turning a mod off is leaving its
 | File | Change |
 |---|---|
 | `system/kernel/src/rooms.rs` | From 89. The kind `overlay`, by 47's contract |
-| `system/userland/src/bin/unpack/boxes.rs`, `system/userland/src/bin/unpack/squeeze.rs` | From 19, which has neither: readers for `.zip` and `.7z` |
+| `system/userland/src/bin/unpack/boxes.rs`, `system/userland/src/squeeze.rs` | From 19, which has neither: readers for `.zip` and `.7z` |
 | `system/kernel/src/fs.rs` | Looking up, listing and writing in layers. 47's `/linux` and 73's trials use the same: whoever comes first writes it once |
 | `system/userland/src/bin/games/saves.rs` | **new**. Before and after playing; bringing back |
 | `system/userland/src/bin/games/mods.rs` | **new**. The list of mods, their order, what overlaps |

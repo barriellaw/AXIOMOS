@@ -21,7 +21,7 @@ jobs:
       - name: Install the virtual computer and the programs the tests compare with
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 ovmf busybox-static bc jq ripgrep socat x11-apps xclip xvfb fonts-dejavu-core kcalc kdialog console-setup zenity yad xz-utils zstd fdisk tzdata openssl dbus-daemon dbus-bin dbus-session-bus-common alsa-utils libasound2-plugins ffmpeg rpm cpio squashfs-tools
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 ovmf busybox-static bc jq ripgrep socat x11-apps xclip xvfb fonts-dejavu-core kcalc kdialog console-setup zenity yad xz-utils zstd fdisk tzdata openssl dbus-daemon dbus-bin dbus-session-bus-common alsa-utils libasound2-plugins ffmpeg rpm cpio squashfs-tools imagemagick libjpeg-turbo-progs
       - name: Use the processor directly when this runner allows it
         run: |
           if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; echo "KVM is on"; else echo "No KVM: emulation, much slower"; fi

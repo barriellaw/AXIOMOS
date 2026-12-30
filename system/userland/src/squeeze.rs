@@ -50,11 +50,29 @@ fn copy(out: &mut Vec<u8>, b: &[u8], limit: usize) -> Result<(), &'static str> {
 
 // ---- gzip ----
 
-/// Bits from the low end of each byte on.
-struct Bits<'a> { b: &'a [u8], at: usize, hold: u64, n: u32 }
+/// Bits from the low end of each byte on. `more`: the pieces that follow this one, when a file has it in several.
+struct Bits<'a> { b: &'a [u8], at: usize, hold: u64, n: u32, more: &'a [&'a [u8]] }
 impl Bits<'_> {
+    fn new<'a>(b: &'a [u8], more: &'a [&'a [u8]]) -> Bits<'a> { Bits { b, at: 0, hold: 0, n: 0, more } }
     fn fill(&mut self) {
-        while self.n <= 56 && self.at < self.b.len() { self.hold |= (self.b[self.at] as u64) << self.n; self.at += 1; self.n += 8; }
+        loop {
+            while self.n <= 56 && self.at < self.b.len() { self.hold |= (self.b[self.at] as u64) << self.n; self.at += 1; self.n += 8; }
+            if self.n > 56 || !self.further() { return; }
+        }
+    }
+    /// Goes on to the next piece, if there is one.
+    fn further(&mut self) -> bool { let Some((b, more)) = self.more.split_first() else { return false }; (self.b, self.at, self.more) = (b, 0, more); true }
+    /// Whole bytes that aren't packed, as they are.
+    fn plain(&mut self, mut n: usize, out: &mut Vec<u8>, limit: usize) -> Result<(), &'static str> {
+        // Some were read ahead.
+        while n > 0 && self.n > 0 { copy(out, &[self.hold as u8], limit)?; (self.hold, self.n, n) = (self.hold >> 8, self.n - 8, n - 1); }
+        while n > 0 {
+            if self.at == self.b.len() && !self.further() { return Err(CUT); }
+            let k = n.min(self.b.len() - self.at);
+            copy(out, &self.b[self.at..self.at + k], limit)?;
+            (self.at, n) = (self.at + k, n - k);
+        }
+        Ok(())
     }
     /// Beyond the end there are zeros; `skip` notices.
     fn skip(&mut self, n: u32) -> Result<(), &'static str> { if n > self.n { return Err(CUT); } self.hold >>= n; self.n -= n; Ok(()) }
@@ -114,7 +132,33 @@ const BACKS: [(u16, u8); 30] = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), 
 
 /// Adds what is packed at the start of `input` to `out`, and says how many bytes that took.
 fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'static str> {
-    let (mut b, start) = (Bits { b: input, at: 0, hold: 0, n: 0 }, out.len());
+    let mut b = Bits::new(input, &[]);
+    blocks(&mut b, out, limit, usize::MAX, &mut |_| true)?;
+    Ok(b.at - b.n as usize / 8)
+}
+/// The same for a file that has it in several pieces, with zlib's wrapping, and without keeping what comes out: `to` gets it bit by bit, also what came before a mistake, and says whether it wants more.
+/// The sum at the end isn't looked at: whoever has pieces has sums of them.
+pub fn zlib_in_parts(pieces: &[&[u8]], to: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), &'static str> {
+    let (mut b, mut out, mut told) = (Bits::new(&[], pieces), Vec::with_capacity(PART + (1 << 16)), 0);
+    zlib([b.take(8)? as u8, b.take(8)? as u8])?;
+    let r = blocks(&mut b, &mut out, usize::MAX, PART, &mut |o| {
+        if !to(&o[told..]) { return false; }
+        // Nothing reaches further back than this.
+        o.drain(..o.len() - BACK);
+        told = BACK;
+        true
+    });
+    // Whoever has enough doesn't care how it goes on.
+    if r != Err(ENOUGH) && !to(&out[told..]) { return Ok(()); }
+    if r == Err(ENOUGH) { Ok(()) } else { r }
+}
+/// How much is handed on at once, and how far back something may be repeated from.
+const PART: usize = 1 << 17;
+const BACK: usize = 1 << 15;
+const ENOUGH: &str = "it isn't needed";
+/// Calls `full` whenever `out` has `mark` bytes, and stops when that says no.
+fn blocks(b: &mut Bits, out: &mut Vec<u8>, limit: usize, mark: usize, full: &mut dyn FnMut(&mut Vec<u8>) -> bool) -> Result<(), &'static str> {
+    let start = out.len();
     // The codes that are always the same are made once: a megabyte can ask for them 800,000 times.
     let mut fixed = None;
     loop {
@@ -125,9 +169,8 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
                 b.skip(b.n % 8)?;
                 let (n, m) = (b.take(16)?, b.take(16)?);
                 if n ^ m != 0xFFFF { return Err(BAD); }
-                let at = b.at - b.n as usize / 8;
-                copy(out, input.get(at..at + n).ok_or(CUT)?, limit)?;
-                (b.at, b.hold, b.n) = (at + n, 0, 0);
+                b.plain(n, out, limit)?;
+                if out.len() >= mark && !full(out) { return Err(ENOUGH); }
                 if last { break; }
                 continue;
             }
@@ -142,7 +185,7 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
                 for i in &[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15][..k] { l[*i] = b.take(3)? as u8; }
                 let (c, mut all) = (Codes::new(&l)?, Vec::with_capacity(320));
                 while all.len() < n + m {
-                    let (v, times) = match c.next(&mut b)? { 16 => (*all.last().ok_or(BAD)?, 3 + b.take(2)?), 17 => (0, 3 + b.take(3)?), 18 => (0, 11 + b.take(7)?), v => (v as u8, 1) };
+                    let (v, times) = match c.next(b)? { 16 => (*all.last().ok_or(BAD)?, 3 + b.take(2)?), 17 => (0, 3 + b.take(3)?), 18 => (0, 11 + b.take(7)?), v => (v as u8, 1) };
                     all.resize(all.len() + times, v);
                 }
                 if all.len() > n + m || all[256] == 0 { return Err(BAD); }
@@ -152,13 +195,14 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
             _ => return Err(BAD),
         };
         loop {
-            match signs.next(&mut b)? {
+            if out.len() >= mark && !full(out) { return Err(ENOUGH); }
+            match signs.next(b)? {
                 s @ 0..256 => { if out.len() >= limit { return Err(BIG); } out.push(s as u8); }
                 256 => break,
                 s => {
                     let (l, e) = *LENGTHS.get(s - 257).ok_or(BAD)?;
                     let l = l as usize + b.take(e as u32)?;
-                    let (d, e) = *BACKS.get(backs.next(&mut b)?).ok_or(BAD)?;
+                    let (d, e) = *BACKS.get(backs.next(b)?).ok_or(BAD)?;
                     let d = d as usize + b.take(e as u32)?;
                     again(out, start, d, l, limit)?;
                 }
@@ -166,7 +210,7 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
         }
         if last { break; }
     }
-    Ok(b.at - b.n as usize / 8)
+    Ok(())
 }
 pub fn gunzip(input: &[u8], limit: usize) -> Out {
     let (mut out, mut b) = (Vec::new(), input);
@@ -188,10 +232,10 @@ pub fn gunzip(input: &[u8], limit: usize) -> Out {
     }
 }
 
+fn zlib(h: [u8; 2]) -> Result<(), &'static str> { if h[0] & 15 != 8 || h[0] >> 4 > 7 || (h[0] as u32 * 256 + h[1] as u32) % 31 != 0 || h[1] & 32 != 0 { Err("it isn't packed with zlib") } else { Ok(()) } }
 /// The same with zlib's wrapping (RFC 1950), which SquashFS calls gzip. Nothing may follow.
 pub fn unzlib(input: &[u8], limit: usize) -> Out {
-    let h = input.get(..2).ok_or(CUT)?;
-    if h[0] & 15 != 8 || h[0] >> 4 > 7 || (h[0] as u32 * 256 + h[1] as u32) % 31 != 0 || h[1] & 32 != 0 { return Err("it isn't packed with zlib"); }
+    zlib(*input.first_chunk().ok_or(CUT)?)?;
     let mut out = Vec::new();
     let end = 2 + inflate(&input[2..], &mut out, limit)?;
     let sum = input.get(end..end + 4).ok_or(CUT)?;
@@ -458,7 +502,7 @@ impl States {
     fn one(sign: u8) -> States { States { log: 0, all: vec![(sign, 0, 0)] } }
     /// How often each sign comes, as a piece states it. Says also how many bytes that took.
     fn read(b: &[u8], most_log: u32, signs: usize) -> Result<(States, usize), &'static str> {
-        let mut r = Bits { b, at: 0, hold: 0, n: 0 };
+        let mut r = Bits::new(b, &[]);
         let log = r.take(4)? as u32 + 5;
         if log > most_log { return Err(BAD); }
         let (mut left, mut shares) = (1i32 << log, Vec::with_capacity(signs));

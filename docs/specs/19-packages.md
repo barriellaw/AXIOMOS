@@ -78,7 +78,7 @@ run from there, which is what the format is for.
 |---|---|
 | `system/userland/src/bin/unpack/main.rs` | **new**. Command line, the three package kinds, placing files, the record |
 | `system/userland/src/bin/unpack/boxes.rs` | **new**. Readers for `ar`, `tar`, `cpio` and the `.rpm` header |
-| `system/userland/src/bin/unpack/squeeze.rs` | **new**. Decompressors. No imports from the rest, so a host test can include it |
+| `system/userland/src/squeeze.rs` | **new**. Decompressors. No imports from the rest, so a host test can include it |
 | `system/userland/src/bin/unpack/squash.rs` | **new**, stage 4. The file system in an AppImage, read through a function that `main.rs` gives it |
 | `system/kernel/src/exec.rs` | `Family::Package`; `identify` returns it for each kind once its stage is built, with labels `Linux package (.deb)`, `Linux package (.rpm)`, `AppImage`; `exec` routes it to `/axiom/unpack` |
 | `system/kernel/src/desktop.rs` | `badge` gets an arm |

@@ -254,6 +254,12 @@ wrap around, and programs that wait for each other in a circle.
 
 Compiles `name.rs` directly: every byte, every pair, cut-off letters and 100,000 random names come back as they were, and no two are kept as one.
 
+### `tests/pictures.rs`
+
+Compiles `picture/` and `squeeze.rs` directly. About 800 JPEGs made by `cjpeg` and 530 files made by ImageMagick (`magick`, or `convert` in older versions) come out as ImageMagick
+reads them, to the last dot. PNG, GIF and BMP are also made by the test itself, with the odd things that no tool writes. 12,000 cut or changed files do no harm: memory is
+counted, and each may take 2 seconds. Versions 6.9 and 7.1 were compared; the older one reads 16-bit BMP one off and its own run-length files wrongly.
+
 ### `tests/squeeze.rs`
 
 Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd`, `tar`, `cpio`, `rpmbuild` and `mksquashfs` pack comes back; a changed or cut file is an

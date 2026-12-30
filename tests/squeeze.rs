@@ -2,7 +2,7 @@
 //! tools pack has to come back, and nonsense must neither stop the program nor make it take more than it may.
 use std::{io::{Read, Write}, process::{Command, Stdio}};
 
-#[path = "../system/userland/src/bin/unpack/squeeze.rs"]
+#[path = "../system/userland/src/squeeze.rs"]
 #[allow(dead_code)]
 mod squeeze;
 #[path = "../system/userland/src/bin/unpack/boxes.rs"]

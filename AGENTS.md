@@ -43,7 +43,9 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
-| `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and three files without system calls, `boxes` (archives, headers, the record), `squash` (the file system in an AppImage) and `squeeze` (gzip, zlib, xz, zstd) |
+| `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, headers, the record) and `squash` (the file system in an AppImage) |
+| `system/userland/src/squeeze.rs` | Decompressors for `unpack` and for PNG: gzip, zlib, xz, zstd. No system calls |
+| `system/userland/src/picture/` | Reads pictures (35): `png`, `jpeg`, `gif`, `bmp`. No system calls. Never in the kernel |
 | `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
 | `system/userland/src/bin/fetch/` | Gets a file from a website it is sure of: `main` (the connection, the file) and `http` (addresses and answers), which makes no system calls |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
@@ -66,6 +68,7 @@ Deeper reference, read when the task needs it:
 | `tests/settings.rs` | The settings file's text and changing it, names of zones, the list of places, and what the clock says, without QEMU |
 | `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
 | `tests/services.rs` | Service files, their order, what the watcher does when, time zones and when a job is due, without QEMU |
+| `tests/pictures.rs` | Pictures of every kind against ImageMagick and libjpeg, dot for dot, and damaged ones, without QEMU |
 | `tests/squeeze.rs` | Unpacks what this computer's tools pack, and throws nonsense at `unpack`'s readers, without QEMU |
 | `tests/xserver.rs` | Uses the X11 server's core, compares its drawing with Xvfb, and throws nonsense at it, without QEMU |
 | `tests/packets.rs` | Throws damaged packets and a bad line at `net/wire.rs` and `net/tcp.rs`, without QEMU |
@@ -117,6 +120,7 @@ cargo test --test xserver         # only Linux programs' windows (no QEMU needed
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
 cargo test --test font            # only the lettering, font files and the terminal's cells (no QEMU needed)
+cargo test --test pictures        # only reading pictures (no QEMU needed)
 cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
@@ -263,7 +267,9 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   lines. A program only tests need goes in with `inside`'s extra files.
 - `/proc` is made anew at every look, by filling the folder there. Never turn an existing node into another kind: a file's
   pages would be freed while programs have them mapped. Say what a list costs with `mem::heap_cost`, not a guess.
-- In `unpack`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file says so.
+- `picture/` imports nothing but `squeeze`, has no `unsafe` and never gets into the kernel. Nothing in it may panic, run over, loop for ever or take memory because a file says so: `fits` and `room` are asked first,
+  and what is kept besides the picture is counted. Whatever is newly believed from a picture needs a lie about it in `tests/pictures.rs`. A JPEG's numbers are libjpeg's to the last bit, or there is nothing to compare with.
+- In `unpack`, only `main.rs` makes system calls. Nothing in the other two files, nor in `squeeze.rs`, may panic, loop for ever or take memory because a file says so.
   `plan` checks everything and changes nothing; whatever is new goes there first, with a harmful package in `a_harmful_package_does_nothing`.
   For an AppImage `Image::open` in `squash.rs` does that, with a lie in `a_harmful_file_system_is_refused`. Whatever several files may share there needs a limit on how often it is unpacked, not only on what comes out.
   A folder of an AppImage in `/tmp` is deleted only by whoever has its lock, and after its own lock was free only if its number is still the same.

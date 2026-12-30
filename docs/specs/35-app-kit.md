@@ -1,6 +1,6 @@
 # 35. A kit for AXIOM's own apps, and a picture viewer
 
-**Status:** Not built.
+**Status:** Stage 1 is built: `picture` reads PNG, JPEG, GIF and BMP. Nothing shows them yet.
 **Needs first:** nothing. 30 gives it letters in every size; until then it uses today's.
 29's event 9 lets its windows change size.
 
@@ -49,7 +49,7 @@ write, with a comparison on this computer as the check.
 | `system/userland/src/kit/canvas.rs` | **new**. Drawing: rectangles, rounded ones, lines, text, pictures. The kernel's `gfx.rs` is the pattern; it can't be shared as it is, because it lives on kernel types |
 | `system/userland/src/kit/look.rs` | **new**. Colours and sizes, the same as `desktop.rs` uses |
 | `system/userland/src/picture/` | **new**. `mod.rs`, `png.rs`, `jpeg.rs`, `gif.rs`, `bmp.rs`. Imports nothing but `squeeze`, no system calls, no `unsafe` |
-| `system/userland/src/squeeze.rs` | **new**, but only its place: it comes from `bin/unpack/`, because PNG needs it too, with a way to unpack from several pieces and hand on what comes out: a PNG can hold twice its picture |
+| `system/userland/src/squeeze.rs` | From `bin/unpack/`, because PNG needs it too, with a way to unpack from several pieces and hand on what comes out: a PNG can hold twice its picture |
 | `system/userland/src/bin/viewer.rs` | **new**. Put at `/axiom/viewer`, not `/programs`: the tests count menu lines |
 | `system/kernel/src/exec.rs` | `Family::Picture`, from the first bytes |
 | `system/kernel/src/desktop.rs` | `Desk::run` starts `/axiom/viewer` for it; `badge` |
@@ -92,14 +92,16 @@ impl Ui {
 ### Pictures
 
 `pub struct Picture { pub w: u32, pub h: u32, pub px: Vec<u32>, pub whole: bool }`, `0xAARRGGBB`.
-`pub fn read(b: &[u8]) -> Result<Picture, String>`; `pub fn size(b: &[u8]) -> Option<(u32, u32)>`, the same size
+`pub fn read(b: &[u8], room: usize) -> Result<Picture, String>`; `pub fn size(b: &[u8]) -> Option<(u32, u32)>`, the same size
 without reading it, or nothing where `read` says why not; `pub fn kind(b: &[u8]) -> Option<Kind>` from 28 bytes.
 
 **What it may take.** At most 16,384 on a side and 67,108,864 dots (8192 x 8192), checked before any memory is asked
 for, and at most 300,000,000 bytes besides the file, the picture itself included. So nothing is unpacked whole, and a
 progressive JPEG, whose numbers must be kept to the end, reaches 42 million dots with the usual sampling and 30 million
-with all colours. Memory that isn't there is an answer, not an end. Under 2 seconds on this computer. At most 100 scans
-of a JPEG are read, and at most 40 million blocks in all of them: 2,000 empty ones fit into a few kilobytes.
+with all colours. `room` is how much memory there is: asking the kernel says nothing,
+because it gives memory when it is used and ends the program when there is none. The viewer takes `MemAvailable` after it
+read the file, less 32 MB, and has let go of the old picture by then. Under 2 seconds on this computer. At most 100 scans
+of a JPEG are read, and at most 20 million blocks in all of them: 2,000 empty ones fit into a few kilobytes.
 
 **Damage.** What there is, is shown, the rest is `0xFF808080`, and `whole` is false; the viewer says so. With not one
 whole line (PNG), group of blocks (JPEG) or dot (GIF, BMP) the picture is damaged. A cut progressive JPEG or interlaced
@@ -116,7 +118,7 @@ PNG shows what its rounds gave, coarser where the later ones are missing.
   stored at half the width or height enlarged smoothly (3/4 of the nearer, 1/4 of the farther). Correct readers that
   enlarge in another way differ by up to 97, so "nearly the same" would test nothing.
   JFIF, or Adobe's mark with 1 or 2, means YCbCr, Adobe's 0 or parts called `R`, `G`, `B` mean RGB, anything else YCbCr.
-- **GIF:** the first picture, on its screen, which is made larger where that picture lies outside, as browsers do.
+- **GIF:** the first picture, on its screen, which is made larger where that picture lies outside.
   What it doesn't cover is see-through.
 - **BMP:** 1, 4, 8, 16, 24, 32 bits, `RLE8`, `RLE4`, either way up; headers of 12, 40, 52, 56, 64, 108 and 124 bytes.
   The fourth byte counts only when a mask names it and it isn't 0 everywhere. Dots passed over have colour 0.

@@ -3,7 +3,7 @@
 //! says what to take out. docs/specs/19-packages.md has the rules; `boxes.rs`, `squash.rs` and `squeeze.rs` read the formats.
 mod boxes;
 mod squash;
-mod squeeze;
+use userland::squeeze;
 use boxes::*;
 use std::{collections::{HashMap, HashSet}, fs, io::{self, Read, Write}, os::{fd::AsRawFd, unix::{ffi::OsStrExt, fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::{CommandExt, ExitStatusExt}}}, path::{Path, PathBuf}, sync::atomic::{AtomicI32, Ordering::SeqCst}, time::{Duration, SystemTime}};
 use userland::syscall;

@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 653 passed, 18 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 654 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, and of `d827e24`, with the launcher's window, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -407,11 +407,14 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   place (`pread`) answers 11 instead of 29.
 - A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
-- `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
-  from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
 - Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
-- On 2026-12-30, `the_desktop_can_be_used_with_a_mouse` failed twice (not turned off from the menu; once in a whole run, once with `AXIOM_READ_ALL=1`) and `shift_gives_a_safe_start` once, in a whole run (typed text was lost). Alone, the first passed 420 of 420 times, 30 at once, and both 24 of 24. All tests of `tests/axiom.rs`
-  passed eight times in a row, four times with Brave's test among them and four times without. So it isn't load alone, and nobody knows what it is. A test that isn't turned off now leaves a picture of the screen in `target/axiom-stuck.ppm`. Spec 101.
+- **Tests of the desktop still fail now and then on a busy computer, because they wait for fixed times.** Measured on 2026-12-30 with `again.sh`, 200 runs of each, 16 at once, every processor kept busy, before and after keys and clicks were put in their order:
+  `a_shaky_hand_saves_what_is_there` failed 2 times and then 0, `shift_gives_a_safe_start` 3 and 0, `a_linux_program_opens_a_window` 14 and 0 (it looked at a window that was half drawn; that was the test), `the_desktop_can_be_used_with_a_mouse` 0 and 6,
+  `a_program_is_asked_to_close` 0 and 10. Other virtual computers came and went during the last two, so those numbers can't be compared. The mouse test was therefore run with both kernels in turns, 200 times each: 19 failures before and 21 after. **AXIOM's own fault was in 11 of the 19:** a click overtook a key, the key closed the menu,
+  and AXIOM wasn't turned off. None of the 21 is of that kind. In 6 and in 19 the line typed before "Turn off" wasn't carried out. With ten more seconds before "Turn off" that happened in 0 of 100 runs, without them in 8 of 100: the test turns AXIOM off too early. Twice each a window took longer than the time there was.
+  Why `a_program_is_asked_to_close` fails isn't shown; Alt+F4 before the program has its window would explain it. Spec 101, stage 2, lets tests ask instead of wait.
+- A key that is pressed straight after a click can count before it, when a program keeps the kernel busy at that moment: both are found at the same look, and keys are taken first.
+- **A program with many threads can keep the desktop from its turn.** Up to 200 threads that each read 64 MB from `/dev/zero` in one call let nothing on the screen move for 12 seconds, on 2026-12-30. No call gives way in the middle, except those that say so. The pointer stands still, and what is typed and clicked arrives afterwards.
 - `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes
   down, and the test lets go of it 50 ms later, when AXIOM can be off already. Every test that turns off through the menu does it that way (`Remote::click`).
 - **Any program in AXIOM can change whom AXIOM trusts** by writing `/axiom/roots.pem` or `/etc/ssl/certs`, as it can change every other file, until there are accounts (50) and permissions (51).
@@ -454,8 +457,6 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - **Typed letters can get lost while AXIOM saves.** The kernel stands still until the save disk has answered, and QEMU holds only 16 bytes of keys. Seen on
   2026-12-27 with 28 virtual computers at once: tests that type a line failed in 7 of 112 runs, before and after spec 27 alike. Pictures of three show missing letters, about when the
   first save is due. That the save is the cause isn't proven. A slow disk would do the same to a person. Not fixed.
-- `a_linux_program_opens_a_window` failed twice on 2026-12-27 in another way, with 18 virtual computers at once: the window's top row had its colour, lower
-  spots didn't. A picture taken while the window was half drawn would explain it. That isn't proven, and it wasn't seen before spec 27.
 - In 1 of the last 9 runs of all tests on 2026-12-27 five tests ran out of time together. One of them uses neither QEMU nor the kernel, so the computer
   itself probably stood still for a while; a later watch saw its disk take half a second for 4 KB.
 - A start-up file that can't be read keeps its old name when it is moved, and AXIOM says so. When the save disk then has to be written anew and would lose
@@ -501,11 +502,6 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   processor time. The task number, 8212 of about 8,256, puts it in a child process of the last part, which checks that
   all memory comes back. A child that fails there never ends, hence the wait. Error 105 (little memory) or 24 (too many
   open files) would fit; the number wasn't kept. The test prints it now.
-- `a_shaky_hand_saves_what_is_there` failed once in a run of all tests on 2026-12-29: AXIOM wasn't turned off from the menu, as in the next point. It passed 36 of 36 times after that, twelve at once.
-- Two tests of the desktop failed once each on 2026-12-26. `a_program_is_asked_to_close`, in a run of all tests: its first program was never asked. No
-  file was lost (2 saves on the disk, 3 in a good run). `the_desktop_can_be_used_with_a_mouse`, with 24 more virtual computers running beside all
-  tests: AXIOM didn't turn off from the menu. A click in the menu that was missed would explain both. That isn't proven: 372 more runs of the first,
-  also with far too few processors, didn't show it again.
 - On 2026-12-27 `attack` failed once on GitHub: after its last part 4 kB less was free than before. It passed 40 of 40 times on the owner's computer,
   and 560 further rounds of that part lost nothing. The kernel never gives back the pages its small objects once needed, so a rare new peak would
   explain it. That isn't proven. Spec 48, stage 7. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.

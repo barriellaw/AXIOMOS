@@ -191,6 +191,8 @@ pub fn init(tsc_hz: u64) {
     wrmsr(0xC000_0081, 0x08 << 32 | 0x10 << 48);
     wrmsr(0xC000_0082, syscall_entry as *const () as u64);
     wrmsr(0xC000_0084, 0x40700);
+    // `sysenter`, the older way in, leads nowhere: a program that tries it has done something impossible.
+    wrmsr(0x174, 0);
     // The memory-type table as the processor starts with it, except that slot 4 is write-combining, for the screen.
     wrmsr(0x277, 0x0007_0401_0007_0406);
     outb(0x21, 0xFF);

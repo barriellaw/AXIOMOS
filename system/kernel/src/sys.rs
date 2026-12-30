@@ -1,8 +1,8 @@
 //! System calls: the Linux interface, so unmodified Linux programs work, plus a few of
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
-use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -17,8 +17,10 @@ pub fn explain(n: i32) -> &'static str {
 }
 
 pub extern "C" fn syscall(f: &mut Frame) {
-    let n = f.rax;
+    // 32 bits, for everybody alike: a filter that saw another number than the one that is carried out would hold nobody.
+    let n = f.rax as u32 as u64;
     let a = [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9];
+    if filtered(n, &a, f) { leave(f); return; }
     let asked = if cur().proc.trace.get() { asks(n, &a) } else { None };
     let r = call(n, a, f);
     let gone = r.is_ok() && matches!(n, 15 | 59 | 60 | 231 | 322); // nobody is left to get the answer
@@ -85,6 +87,52 @@ pub fn leave(f: &mut Frame) {
         if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig) } else { task::exit_all(sig) } continue; }
         match deliver(f, sig, told, a) { Ok(()) => return, Err(12) => task::no_memory(), Err(_) => task::exit_all(11) }
     }
+}
+/// The program's own filters, before anything else is done or looked at (46). Yes: the call isn't made, and its answer is there.
+fn filtered(n: u64, a: &[u64; 6], f: &mut Frame) -> bool {
+    let t = cur();
+    let Some(l) = t.filters.borrow().clone() else { return false };
+    let mut about: filter::About = [n as u32, filter::PROCESSOR, f.rip as u32, (f.rip >> 32) as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (to, a) in about[4..].chunks_exact_mut(2).zip(a) { (to[0], to[1]) = (*a as u32, (*a >> 32) as u32); }
+    match filter::says(l.answer(&about)) {
+        Say::Go => return false,
+        Say::Error(e) => { f.rax = -(e as i64) as u64; if t.proc.trace.get() { answered(asks(n, a), Some(-(e as i64))); } }
+        // The handler finds the number where it was, and leaves the answer there.
+        Say::Signal(w) => task::forbidden(n, Some(Told { code: 1, error: w as i32, at: f.rip, more: n | (filter::PROCESSOR as u64) << 32 })),
+        Say::EndThread if t.proc.threads.get() > 1 => t.killed.set(Some(31)),
+        Say::EndThread | Say::EndProgram => task::forbidden(n, None),
+    }
+    true
+}
+/// `seccomp`: a program forbids itself calls. The errors come in Linux's order: programs find out by them whether there are filters. Nobody counts as an
+/// administrator, though everybody is user 0 until there are accounts (50): that would switch the rule off.
+fn seccomp(t: &task::Task, what: u32, flags: u32, at: u64) -> Res {
+    match what {
+        1 if flags & !(1 | 4 | 16) == 0 => {}
+        2 if flags == 0 => return if filter::known(get(at)?) { Ok(0) } else { Err(95) },
+        _ => return Err(22),
+    }
+    let [len, from]: [u64; 2] = get(at)?;
+    let len = len as u16 as usize;
+    if len == 0 || len > filter::MOST { return Err(22); }
+    if !t.bound.get() { return Err(13); }
+    if from == 0 { return Err(22); }
+    let older = t.filters.borrow().clone();
+    // The list, a mark for each step while it is checked, and where the others lie.
+    let places = if flags & 1 != 0 { older.as_ref().map_or(0, |o| o.count * 8) } else { 0 };
+    if mem::tight(3 * mem::heap_cost(len * size_of::<filter::Step>()) as usize + mem::heap_cost(places) as usize) { return Err(12); }
+    // Copied once, and the copy is what is checked and kept: another thread can write there.
+    let steps: Box<[filter::Step]> = user(from, len * 8)?.chunks_exact(8).map(|b| filter::Step { code: u16::from_le_bytes([b[0], b[1]]), yes: b[2], no: b[3], k: u32::from_le_bytes([b[4], b[5], b[6], b[7]]) }).collect();
+    if !filter::check(&steps) { return Err(22); }
+    if !filter::Lists::fits(len, older.as_ref()) { return Err(12); }
+    let others = || task::tasks().iter().filter(|o| flags & 1 != 0 && Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid && !o.over() && o.killed.get().is_none());
+    // All of them or none: one with a list that this thread doesn't have would lose it.
+    let known = if flags & 1 != 0 { older.as_ref().map(|o| o.places()).unwrap_or_default() } else { Box::default() };
+    if let Some(o) = others().find(|o| o.filters.borrow().as_ref().is_some_and(|f| !f.is_in(&known))) { return if flags & 16 != 0 { Err(3) } else { Ok(o.tid as u64) }; }
+    let new = filter::Lists::add(steps, older);
+    for o in others() { o.bound.set(true); *o.filters.borrow_mut() = Some(new.clone()); }
+    *t.filters.borrow_mut() = Some(new);
+    Ok(0)
 }
 fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     let t = cur();
@@ -701,8 +749,11 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
     }
 }
 
+/// Rooms of their own, which AXIOM has none of yet (46), a number of a file for the child, and the caller's parent as its parent. A yes to one of them would be believed.
+const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x1000_0000 | 0x2000_0000 | 0x4000_0000;
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
     let t = cur();
+    if flags & (ROOMS | 0x1000 | 0x8000) != 0 { decline(&t.proc, 56); return Err(22); }
     if flags & 0x80000 != 0 && tls >= mem::USER_TOP { return Err(1); }
     let mut nf = *f;
     nf.rax = 0;
@@ -727,6 +778,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     n.gs.set(t.gs.get());
     n.mask.set(t.mask.get());
     (n.comm.set(t.comm.get()), n.keeps.set(t.keeps.get()), n.bound.set(t.bound.get()));
+    *n.filters.borrow_mut() = t.filters.borrow().clone();
     if !thread { (proc.comm.set(t.comm.get()), proc.maker.set(t.tid)); }
     t.save_fx();
     n.fx().copy_from_slice(&t.fx()[..]);
@@ -1118,8 +1170,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         200 | 234 => {
-            let (id, sig) = if n == 200 { (a[0], a[1]) } else { (a[1], a[2]) };
-            let q = task::tasks().iter().find(|q| q.tid as u64 == id).ok_or(3)?;
+            // Only a thread of the program that is named: a filter lets a program do this with its own number, and nobody else's threads.
+            let (of, id, sig) = if n == 200 { (None, a[0] as i32, a[1]) } else { (Some(a[0] as i32), a[1] as i32, a[2] as u32 as u64) };
+            if id <= 0 || of.is_some_and(|p| p <= 0) { return Err(22); }
+            let q = task::tasks().iter().find(|q| q.tid == id && of.is_none_or(|p| q.proc.pid == p)).ok_or(3)?;
             if sig > 64 { return Err(22); }
             if sig > 0 { q.raise(sig as i32, Told::by(-6, p.pid)); }
             0
@@ -1459,7 +1513,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         54 => sock::set_option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
-        334 | 435 | 434 | 101 | 317 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
+        317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
+        // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
+        272 => match a[0] { 0 => 0, 0x400 => { let s = t.files().borrow().len() * size_of::<Option<Fd>>(); if mem::tight(mem::heap_cost(s) as usize) { return Err(12); } t.unshare_files(p.main.get() == t.tid || p.threads.get() == 1); 0 } _ => { decline(p, n); return Err(22) } },
+        334 | 435 | 434 | 101 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----
         0xA000 => desktop::win_create(&text(a[0])?, a[1] as i32, a[2] as i32, a[3], a[4] as i32, a[5] as i32)?,
@@ -1529,7 +1586,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     })
 }
 /// `prctl`: what a thread sets and asks about itself. Each does what it says or is refused, because programs build their safety on the answer. Nobody
-/// has special rights, and there are no filters yet: 22 comes before any address is looked at, since programs take 14 for "there are". See 46.
+/// has special rights. See 46.
 fn ask(t: &task::Task, a: &[u64; 6]) -> Res {
     let (p, v) = (&t.proc, a[1]);
     let flag = |c: &core::cell::Cell<bool>| if v > 1 { Err(22) } else { c.set(v == 1); Ok(0) };
@@ -1548,6 +1605,8 @@ fn ask(t: &task::Task, a: &[u64; 6]) -> Res {
             0
         }
         16 => { put(v, t.comm.get())?; 0 }
+        21 => if t.filters.borrow().is_some() { 2 } else { 0 },
+        22 if v == 2 => seccomp(t, 1, 0, a[2])?,
         // Rights are counted by asking until there is no such number.
         23 if v <= 40 => 0,
         24 | 28 => return Err(1),

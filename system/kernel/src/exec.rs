@@ -229,7 +229,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
 
     // ---- no way back from here ----
     for o in task::tasks().iter().filter(|o| alloc::rc::Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid) { o.killed.set(Some(0)); }
-    t.unshare_files();
+    t.unshare_files(true);
     let gone: Vec<_> = t.files().borrow_mut().iter_mut().filter_map(|s| s.take_if(|s| s.cloexec)).collect();
     crate::sys::shut(gone);
     for a in t.proc.actions.borrow_mut().iter_mut() { if a.handler != 1 { *a = Default::default(); } }

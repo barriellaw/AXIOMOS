@@ -70,6 +70,8 @@ fn agrees(name: &str, program: &str, parts: &str, known: &str) {
     let here = String::from_utf8(here.stdout).unwrap();
     has(&here, &[known]);
     let t = inside(name, &format!("echo start\n/programs/facts {parts}\necho code $?\n"), &[("/programs/facts", Path::new(program))]);
+    // The kernel's own messages come on the same line, between those of the program.
+    let t: String = t.split_inclusive('\n').filter(|l| !l.starts_with("[axiom] ")).collect();
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
 #[test]
@@ -85,17 +87,29 @@ fn a_number_is_opened_again() { agrees("opened", axiom_host::SEALS, "opened", "t
 #[test]
 fn a_program_lists_its_threads() { agrees("threads", axiom_host::SEALS, "threads", "four: 6 true\n"); }
 
+/// A program that forbids itself something is held to it, as on Linux. Every browser's pages sit behind that.
+#[test]
+fn filters_hold() {
+    agrees("filters", axiom_host::FILTERS, "arguments lists answers signal", "answer 4711, ran 31, saw [1f, 1234, 1, 1, 6e, c000003e, 6e, 1]\n");
+    agrees("filters-heirs", axiom_host::FILTERS, "heirs together threads", "another program's thread: [-3, -3, -3]\n");
+    if !ready() { return; }
+    let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
+    has(&t, &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\n\
+        not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
+        "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
+}
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {
     agrees("asks", axiom_host::ASKS, "flags names", "lines about memory: 1\n");
     agrees("asks-family", axiom_host::ASKS, "signals makers children", "signal 17 for the one handed on true, code 1, status 5\n");
     if !ready() { return; }
-    // Linux answers these otherwise: nobody has rights in AXIOM, and there are no filters yet.
+    // Linux answers these otherwise: nobody has rights in AXIOM.
     let t = inside("asks-own", "/programs/asks list\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
-    has(&t, &["filters: -22 -22 -22 -22 -22 -38\nstill answered: true\nrights: [(0, -1), (0, -1), (-22, -1), (-22, -1), (-22, -1)]\ncounted with 23: 41\ncounted with 47: 41\nbits: 0 -1 16 -1\n\
+    has(&t, &["filters: 0 -14 -13 -14 -22 -13\nstill answered: true\nrights: [(0, -1), (0, -1), (-22, -1), (-22, -1), (-22, -1)]\ncounted with 23: 41\ncounted with 47: 41\nbits: 0 -1 16 -1\n\
         rights that stay: [0, -22, -1, -22, 0, -22, 0, -22, -22, -22, -22, -22]\n\
-        answered otherwise than 22: [1, 2, 3, 4, 7, 8, 15, 16, 23, 24, 27, 28, 36, 37, 39]\ncode 0"]);
+        answered otherwise than 22: [1, 2, 3, 4, 7, 8, 15, 16, 21, 23, 24, 27, 28, 36, 37, 39]\ncode 0"]);
     assert!(!t.contains("told yes to system call 157"), "{t}");
     let t = inside("asks-crowd", "/programs/asks crowd\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
     has(&t, &["ended with 0: [\"ended with 11\"]\ntop, true: 300, left 0\nbottom, true: 300, left 0\nall, true: 300, left 0\ntop, false: 300, left 0\nbottom, false: 300, left 0\nall, false: 300, left 0\n\
@@ -1115,7 +1129,51 @@ fn attack() {
         if n == 15 { for i in 0..14 { unsafe { *((m as u64 + 4096 - 14 + i) as *mut u8) = b'x'; } } }
         assert_eq!(call!(157, n, at), -1, "{n} {at:x}");
     } }
-    for n in [22u64, 21, 59, 0x53564D41] { for at in [KERNEL as u64, m as u64 + 4090, 0] { assert_eq!((call!(157, n, 2, at, at, at), std::io::Error::last_os_error().raw_os_error()), (-1, Some(22))); } }
+    for n in [59u64, 0x53564D41] { for at in [KERNEL as u64, m as u64 + 4090, 0] { assert_eq!((call!(157, n, 2, at, at, at), std::io::Error::last_os_error().raw_os_error()), (-1, Some(22))); } }
+    // A filter over one's own calls: descriptions and lists in the kernel, over the end of memory and of lengths that wrap, and lists that lead or look elsewhere.
+    // Then the most there can be, by many programs at once, and all of them let go of.
+    // A check that fails in there would end only its thread, and the program would seem to have been well.
+    let child = |f: &dyn Fn()| { let p = call!(57); if p == 0 { call!(157, 38, 1, 0, 0, 0); let well = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok(); call!(231, !well as i32); } p };
+    let ended = |p: i64| { let mut s = 0i32; call!(61, p, &raw mut s, 0, 0); s };
+    const GOES: u64 = 0x7FFF_0000_0000_0006;
+    let fails = |r: i64, e: i32| assert_eq!((r, std::io::Error::last_os_error().raw_os_error()), (-1, Some(e)));
+    assert_eq!(ended(child(&|| {
+        for at in [KERNEL as u64, KERNEL as u64 - 2, NOWHERE as u64, m as u64 + 4081, u64::MAX - 3] { fails(call!(317, 1, 0, at), 14); fails(call!(157, 22, 2, at, 0, 0), 14); fails(call!(317, 2, 0, at + 13 * (at == m as u64 + 4081) as u64), 14); }
+        for at in [KERNEL as u64, KERNEL as u64 - 8, m as u64 + 4096 - 8, u64::MAX - 7] { let l = [2u64, at]; fails(call!(317, 1, 0, l.as_ptr()), 14); }
+        let list = |l: &[u64]| { let d = [l.len() as u64, l.as_ptr() as u64]; call!(317, 1, 0, d.as_ptr()) };
+        for bad in [5 | 1u64 << 32, 5 | (u32::MAX as u64) << 32, 0x15 | 200 << 16, 0x15 | 200 << 24, 0x20 | 64 << 32, 0x20 | (u32::MAX as u64 - 3) << 32, 0x60 | 16 << 32, 2 | 16 << 32, 2 | (u32::MAX as u64) << 32] { fails(list(&[bad, GOES]), 22); }
+        fails(list(&[GOES; 4097]), 22);
+        fails(list(&[GOES & 0xFFFF_FFFF_0000_0000]), 22);
+    })), 0);
+    let kids: Vec<i64> = (0..24).map(|_| child(&|| { let (l, mut n) = (GOES, 0); let d = [1u64, &raw const l as u64]; while call!(317, 1, 0, d.as_ptr()) == 0 { n += 1; } assert_eq!(n, 3641); })).collect();
+    for k in kids { assert_eq!(ended(k), 0); }
+    // The answer is a signal, and its handler lies in the kernel; and a list that forbids the end and the way back from a handler.
+    assert_eq!(ended(child(&|| { call!(157, 4, 0, 0, 0, 0); let a = [KERNEL as u64, 0x0400_0004, 0, 0]; call!(13, 31, a.as_ptr(), 0, 8);
+        let l = [0x20u64, 0x15 | 1 << 24 | 110 << 32, 6 | 0x3_0000 << 32, GOES]; let d = [4u64, l.as_ptr() as u64]; assert_eq!(call!(317, 1, 0, d.as_ptr()), 0); call!(110); })) & 127, 11);
+    // What a program had for filters is free again, also when one of them ended it: 24 with 32,000 steps each, eight times over.
+    let left = || std::fs::read_to_string("/proc/meminfo").unwrap().lines().find_map(|l| l.strip_prefix("MemFree:").map(|l| l.trim_end_matches("kB").trim().parse::<i64>().unwrap())).unwrap();
+    let mut steps = vec![0x20u64; 4094];
+    steps.extend([6 | 0x8000_0000 << 32, GOES]);
+    steps[0] = 0x20;
+    steps[1] = 0x15 | 1 << 24 | 110 << 32;
+    steps[2] = 6 | 0x8000_0000 << 32;
+    let round = || for _ in 0..24 { assert_eq!(ended(child(&|| { let d = [4096u64, steps.as_ptr() as u64]; while call!(317, 1, 0, d.as_ptr()) == 0 {} call!(110); })) & 127, 31); };
+    round();
+    let before = left();
+    for _ in 0..8 { round(); }
+    assert!(before - left() < 4096, "{} kB are gone", before - left());
+    // Another program's thread is not one's own, whatever is said. And a number of more than 32 bits is the call that its lower half says.
+    let kid = child(&|| { call!(34); });
+    fails(call!(234, call!(39), kid, 9), 3);
+    fails(call!(234, 1, kid, 9), 3);
+    assert_eq!((call!(62, kid, 0), call!(39i64 | 1 << 40)), (0, call!(39)));
+    call!(62, kid, 9);
+    assert_eq!(ended(kid) & 127, 9);
+    // The other ways into a kernel that there are on Linux.
+    for way in 0..3 {
+        let s = ended(child(&|| { call!(157, 4, 0, 0, 0, 0); unsafe { match way { 0 => std::arch::asm!("int 0x80", inout("rax") 20u64 => _), 1 => std::arch::asm!("sysenter", inout("rax") 39u64 => _, out("rcx") _, out("rdx") _), _ => { std::mem::transmute::<u64, extern "C" fn()>(0xFFFF_FFFF_FF60_0000)() } } } }));
+        assert!(matches!(s & 127, 4 | 11), "{way}: {s}");
+    }
     assert_eq!(fs::read("/proc/self/comm").unwrap(), b"attack\n");
     // Paths that go nowhere for a long time: refused by their length, before the kernel keeps them. Memory that ends before the path does.
     let slow = |n: usize| std::ffi::CString::new("./".repeat(n / 2)).unwrap();
@@ -1999,6 +2057,14 @@ fn attack_memory() {
     let empty = |(at, near): (u64, u64)| assert_eq!((ask!(11, at, total), ask!(11, near, 16 << 20)), (0, 0));
 
     // No memory to list a program's threads.
+    // A list for a filter stays in the kernel's memory.
+    let (goes, no) = (0x7FFF_0000_0000_0006u64, 22);
+    let list = [1u64, &raw const goes as u64];
+    assert_eq!(ask!(157, 38, 1, 0, 0, 0), 0);
+    let full = fill();
+    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400), ask!(317, 1, 2, list.as_ptr())), (-12, -12, -no));
+    empty(full);
+    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400)), (0, 0));
     let full = fill();
     let mut m = [0u8; 144];
     assert_eq!((ask!(4, c"/proc/self/task".as_ptr(), m.as_mut_ptr()), ask!(2, c"/proc/self/task".as_ptr(), 0)), (-12, -12));
@@ -2376,6 +2442,10 @@ fn traced() {
     let p = call!(57);
     if p == 0 { call!(21, c"/tmp/from-the-child".as_ptr(), 0, 0, 0); call!(60, 5, 0, 0, 0); }
     call!(61, p, 0, 0, 0);
+    // A call that its own filter answers is shown too.
+    let p = call!(57);
+    if p == 0 { let l = [0x20u64, 0x15 | 1 << 24 | 110 << 32, 6 | 0x5_0009 << 32, 6 | 0x7FFF_0000 << 32]; let d = [4u64, l.as_ptr() as u64]; call!(157, 38, 1, 0, 0, 0); call!(317, 1, 0, d.as_ptr()); call!(110, 0, 0, 0, 0); call!(60, 6, 0, 0, 0); }
+    call!(61, p, 0, 0, 0);
     // Paths that aren't there to be read: in the kernel, nowhere, off the end of memory, and longer than any may be.
     let m = call!(9, 0, 8192, 3, 0x22, -1i64, 0);
     assert_eq!(call!(11, m + 4096, 4096), 0);
@@ -2393,7 +2463,7 @@ fn calls_can_be_traced() {
     let (during, after) = rest.split_once("no longer\n").unwrap();
     has(before, &["traced and still here"]);
     has(during, &["traced and still here", ") 2(\"/tmp/not?there\", 0x0, 0x0, 0x0) = -2\n", &format!("(0xffffffffffffff9c, \"/{}\", 0x0, 0x0) = -2\n", &"long".repeat(50)[..79]),
-        "\"/tmp/from-the-child\", 0x0, 0x0, 0x0) = -2\n", " 60(0x5, 0x0, 0x0, 0x0) = ?\n", " 2(0xffffffff80000000, 0x4d, 0x0, 0x0) = -14\n", " 2(0x1000000000000000, 0x4d, 0x0, 0x0) = -14\n",
+        "\"/tmp/from-the-child\", 0x0, 0x0, 0x0) = -2\n", " 60(0x5, 0x0, 0x0, 0x0) = ?\n", " 110(0x0, 0x0, 0x0, 0x0) = -9\n", " 2(0xffffffff80000000, 0x4d, 0x0, 0x0) = -14\n", " 2(0x1000000000000000, 0x4d, 0x0, 0x0) = -14\n",
         "[trace] hello-windows.exe(", "Hello from a Windows program!"]);
     // The two that can't be told by their address.
     assert_eq!(during.lines().filter(|l| l.contains(", 0x4d, 0x0, 0x0) = -") && !l.contains('"')).count(), 4, "{during}");

@@ -29,6 +29,8 @@ pub const JOBS: &str = env!("AXIOM_JOBS");
 pub const ASKS: &str = env!("AXIOM_ASKS");
 /// The same for memory with seals, numbers opened again and the list of threads.
 pub const SEALS: &str = env!("AXIOM_SEALS");
+/// The same for a program's filter over its own calls.
+pub const FILTERS: &str = env!("AXIOM_FILTERS");
 pub const LIMITS: &str = env!("AXIOM_LIMITS");
 pub const RINGS: &str = env!("AXIOM_RINGS");
 pub const PAGES: &str = env!("AXIOM_PAGES");

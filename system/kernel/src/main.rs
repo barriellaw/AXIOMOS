@@ -12,6 +12,7 @@ mod desktop;
 mod dev;
 mod driven;
 mod exec;
+mod filter;
 mod fs;
 #[path = "../../font/draw.rs"]
 mod draw;

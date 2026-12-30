@@ -181,6 +181,8 @@ pub struct Task {
     pub dies: Cell<i32>,
     /// What it said about rights: to keep them when the user changes, and never to get new ones. There are none here.
     pub keeps: Cell<bool>, pub bound: Cell<bool>,
+    /// The filters over its calls. Its children and new threads get them, and nobody takes them away.
+    pub filters: RefCell<Option<Rc<crate::filter::Lists>>>,
     /// The range of a file it waits for.
     pub wants: RefCell<Option<(NodeRef, Range)>>, space: RefCell<SpaceRef>, files: RefCell<Files>,
 }
@@ -217,9 +219,10 @@ impl Task {
         *self.proc.space.borrow_mut() = Some(s.clone());
         *self.space.borrow_mut() = s;
     }
-    pub fn unshare_files(&self) {
+    /// `alone`: it is the program's only thread, or the first. `/proc` shows that one's files.
+    pub fn unshare_files(&self, alone: bool) {
         let f = Rc::new(RefCell::new(self.files().borrow().clone()));
-        *self.proc.files.borrow_mut() = Some(f.clone());
+        if alone { *self.proc.files.borrow_mut() = Some(f.clone()); }
         *self.files.borrow_mut() = f;
     }
     /// Sends a signal to this thread only.
@@ -357,7 +360,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), waits: Waits::new(tid), broke: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -632,12 +635,29 @@ fn finish(status: i32) {
 static PARKED: Global<Option<(SpaceRef, Files)>> = Global::new(None);
 pub fn reap(pid: i32) { PROCS.get().remove(&pid); }
 
+/// A signal that the thread can't put off: it goes to its handler now. No: there is none, or it doesn't want to hear of it, and then the program ends.
+fn forced(sig: i32, told: Told) -> bool {
+    let t = cur();
+    let hears = t.proc.actions.borrow()[sig as usize].handler > 1 && t.mask.get() & bit(sig) == 0;
+    if hears { t.waits.put_first(sig, told); t.broke.set(bit(sig)); }
+    hears
+}
+/// A filter over its own calls said no to call `n`, and that this ends it, or that signal 31 tells it.
+pub fn forbidden(n: u64, told: Option<Told>) {
+    if told.is_some_and(|t| forced(31, t)) { return; }
+    let p = &cur().proc;
+    log_passing!("[axiom] {} (pid {}) ended by its own filter at system call {n}", p.plain_name(), p.pid);
+    let story = format!("{} tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", p.name());
+    // A browser has a program for each page. Only one that a shell started says it in the terminal: a person's has a group of its own, and a script's has the shell as its parent.
+    if (p.pgid.get() == p.pid || p.ppid.get() == p.sid.get()) && let Some(tty) = &*p.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
+    *p.story.borrow_mut() = story;
+    exit_all(31);
+}
 /// A program did something impossible. Its own handler gets a chance; otherwise only
 /// that program ends, and the console says why.
 pub fn fault(f: &Frame, sig: i32, what: &str, told: Told) {
     let t = cur();
-    let a = t.proc.actions.borrow()[sig as usize];
-    if a.handler > 1 && t.mask.get() & 1 << (sig - 1) == 0 { t.waits.put_first(sig, told); t.broke.set(bit(sig)); return; }
+    if forced(sig, told) { return; }
     let addr = if f.vec == 14 { arch::read_cr2() } else { 0 };
     log_passing!("[axiom] {} (pid {}) fault vec {} err {:#x} rip {:#x} addr {:#x} rsp {:#x}", t.proc.plain_name(), t.proc.pid, f.vec, f.err, f.rip, addr, f.rsp);
     close(sig, what);

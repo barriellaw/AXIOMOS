@@ -456,6 +456,11 @@ fn names(comm: &task::Name) -> (&[u8], Vec<u8>) {
     let comm = comm.split(|b| *b == 0).next().unwrap_or(&[]);
     (comm, comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect())
 }
+/// What a thread has said about its own calls, as `status` has it.
+fn bounds(t: &task::Task) -> String {
+    let n = t.filters.borrow().as_ref().map_or(0, |f| f.count);
+    format!("NoNewPrivs:\t{}\nSeccomp:\t{}\nSeccomp_filters:\t{n}\n", t.bound.get() as u8, if n > 0 { 2 } else { 0 })
+}
 /// What /proc says of one thread.
 fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
     let (pr, comm) = (&t.proc, t.comm.get());
@@ -464,8 +469,8 @@ fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
         ("comm".to_string(), bytes([comm, b"\n"].concat())),
         ("stat".into(), bytes([format!("{} (", t.tid).as_bytes(), comm, format!(") {state} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 0 {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
             pr.ppid.get(), pr.pgid.get(), pr.sid.get(), t.used() / 10_000_000, pr.threads.get(), pr.rss() / 4096).as_bytes()].concat())),
-        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nNSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n",
-            pr.pid, t.tid, pr.ppid.get(), t.tid, pr.rss() >> 10, pr.threads.get()).as_bytes()].concat())),
+        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nNSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n{}",
+            pr.pid, t.tid, pr.ppid.get(), t.tid, pr.rss() >> 10, pr.threads.get(), bounds(t)).as_bytes()].concat())),
     ])
 }
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
@@ -506,6 +511,9 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             if mem::usage().0 < all().count() as u64 * each + (16 << 20) { return Err(12); }
             for t in all() { threads.insert(format!("{}", t.tid), Node::new(if thread_of == Some(t.tid) { folder(thread(t)) } else { Kind::Dir(BTreeMap::new()) }, 0o555)); }
         }
+        // The first thread's, or any other's once that one has ended.
+        let own = |first: bool| task::tasks().iter().find(|t| Rc::ptr_eq(&t.proc, &pr) && (!first || t.tid == pr.main.get() && !t.over()));
+        let lines = own(true).or_else(|| own(false)).map_or(String::new(), |t| bounds(t));
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
@@ -513,8 +521,8 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("comm".into(), bytes([comm, b"\n"].concat())),
             ("stat".into(), bytes([format!("{} (", pr.pid).as_bytes(), comm, format!(") {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
                 pr.state().0, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.used() / 10_000_000, pr.kids.get().0 / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096).as_bytes()].concat())),
-            ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
-                pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()).as_bytes()].concat())),
+            ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n{}",
+                pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get(), lines).as_bytes()].concat())),
             ("maps".into(), file(pr.maps())),
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fd".into(), {

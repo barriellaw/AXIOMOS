@@ -38,8 +38,8 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
@@ -67,6 +67,7 @@ Deeper reference, read when the task needs it:
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, what the terminal does with wide ones, and font files, also damaged ones, without QEMU. Writes all letters to `target/letters.ppm` |
+| `tests/filter.rs` | Filters that programs put over their own calls: `filter.rs` in the kernel beside this computer's Linux, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/settings.rs` | The settings file's text and changing it, names of zones, the list of places, and what the clock says, without QEMU |
 | `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
@@ -134,6 +135,7 @@ cargo test --test services        # only service files, the watcher's rules, tim
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
 cargo test --test keys            # only keyboard layouts (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
+cargo test --test filter          # only filters over a program's own calls, beside this computer's Linux (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cargo test --test sound           # only converting and mixing sound (no QEMU needed)
 cargo test --test names           # only names that aren't text (no QEMU needed)
@@ -199,7 +201,11 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - In `winrun` the program's threads are counted in `THREADS`, never by `/proc`. A thread that is AXIOM's own starts with `own_thread` or the standard library, or the program waits for it for ever when its first thread leaves.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
-- An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused. Filters are 22 before any address is looked at: programs take 14 for "there are filters".
+- An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused.
+- A program's filters (`filter.rs`) are asked first in `syscall`, before anything looks at the call, with the 32-bit number that is then carried out. A new way into the kernel, or a second look at a register, goes round them.
+  What a filter lets through must be safe by itself: a call that takes a program's or a thread's number checks that it belongs to the program that is named. `clone` and `unshare` refuse what they don't do: a yes would be believed.
+  Whatever makes a thread hands the caller's `filters` and `bound` on. Nobody counts as an administrator there before 50, though all are user 0.
+  `filter.rs` imports nothing from the kernel and never panics or loops because of a list. Whatever is newly believed from a list is compared with Linux in `tests/filter.rs`.
 - When a program ends, who takes over its children is found once, all of them are moved, and only then are signals sent. Thousands can end in one round of `run_all`, in which nobody else has a turn: `finish` may walk
   through all programs or threads a few times, but never once for each child, group or thread (only the first 18 in `send` does).
 - A signal is sent only through `task::send` (`signal_proc`, `signal_group`, `Task::raise`), never by setting a bit, and never while `PROCS` is walked. Nothing it calls may use `task::cur()`:

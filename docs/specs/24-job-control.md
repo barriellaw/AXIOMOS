@@ -192,7 +192,7 @@ program but the watcher (1)*: whoever may end a program may also limit it. Every
 
 **Threads and programs.** All threads in AXIOM are counted, and programs that ended and weren't waited for, against the limit of the one that calls. 4096 for everybody would be no protection: a small program takes about 0.5 MB, and memory would be
 gone first. When all of it is used, 64 more are there for whoever has to put things right*: the watcher, and programs that the kernel started itself, such as the shell of a new terminal, up to 8 children each, also counting those that ended and that nobody asked about: otherwise one program that never asks uses up all 64. The mark comes
-from `task::spawn`, isn't inherited, and has nothing to do with the parent: orphans have parent 0 too.
+from `task::spawn`, isn't inherited, and has nothing to do with the parent: orphans have parent 0 too. Children that such a program took over (`prctl` 36) count among its 8.
 
 **`clone` asks for everything before it makes anything:** first the count (11), then `mem::tight` (12) for all it copies: the stack in the kernel, the command line, the table of files, the
 regions and, without flag `0x100`, the pages that are its own. Shared ones aren't copied and don't count. Until 2026-12-28 it didn't ask, and 24,000 threads stopped the kernel. A bad address for the new thread's number is ignored, as on Linux; it left a program without threads that never ended.

@@ -70,8 +70,7 @@ shorter path in the kernel, with the same interface.
 |---|---|
 | 59 | `(59, 1, start, length, flag address)` turns it on for this thread; `(59, 0, 0, 0, 0)` off. Other shapes: 22. The stretch must not wrap |
 | 15, 16 | Set and get the thread's name, 16 bytes |
-| 1, 2, 3, 4, 38, 39 | As answered now, until someone needs more |
-| other | Error 22. Today every option answers 0 |
+| others | As 46, stage 1, answers them |
 
 At a call, if it is on, and the instruction isn't in the stretch, read the flag byte through
 `mem::get` (address 0 counts as 1): 0 lets the call through; 1 sends signal 31; anything else

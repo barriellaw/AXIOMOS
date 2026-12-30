@@ -1,7 +1,7 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
 **Status:** Not built.
-**Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC.
+**Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
 ## Why
@@ -106,9 +106,38 @@ with a warning. That is used while building the first stages and never in a buil
 
 ### `prctl` tells the truth
 
-Known: 1, 2 (signal when the parent ends), 3, 4 (may be looked into), 15, 16 (name), 22 (filter),
-23, 24 (rights), 36, 37 (take over children), 38, 39 (no new rights), 47. Each does what it says.
-Anything else: 22. **This stage stands alone and should be built at once.**
+As `man 2 prctl` says, for a program without special rights. Looked at on Linux 7.0 on 2026-12-30. The request is an `int`, what comes with it 64 bits wide.
+Arguments that a request doesn't use are looked at only by 38, 39 and 47: programs leave rubbish in the others.
+
+| Request | Answer | Belongs to; what `fork`, a new thread and `exec` do with it |
+|---|---|---|
+| 1, 2: a signal when the parent ends | 0 (none) to 64, else 22 | thread; 0, 0, kept |
+| 3, 4: may be looked into | 1 at first. 4 takes 0 and 1, else 22 | memory, so a `vfork` child changes it for both; kept, the same, 1 |
+| 7, 8: keep rights when the user changes | 8 takes 0 and 1, else 22 | thread; kept, kept, 0 |
+| 15, 16: name | At most 15 bytes, any but 0; the rest is cut. A bad address: 14, and the name stays. 16 writes 16 bytes | thread; the calling thread's, the same, the last part of the path that was asked for |
+| 21, 22: filter | **22 until stage 4, before any address is looked at.** Browsers ask with a bad address, and take 14 for "there are filters" | |
+| 23, 24: rights it may ever have | 23: 0 for 0 to 40, else 22: programs count the rights until they are refused. 24: 1, always | |
+| 27, 28: bits about rights | 27: 16 when 8 is on, else 0. 28: 1 | |
+| 36, 37: take over children | 36: anything but 0 is on | program; off, the same, kept |
+| 38, 39: no new rights | 38: only (1, 0, 0, 0), else 22. Never taken back | thread; kept, kept, kept |
+| 47: rights that stay | The last two not 0: 22. 1 and 3: 0 for 0 to 40, else 22. 2: 1 for these. 4, with 0 behind it: 0. Others: 22 | |
+
+Anything else: 22, as a Linux built without it says. `ping` and `setpriv` end when 8 is refused, `bwrap` when 38 is, Perl when 15 is.
+
+**The signal (1)** comes when the *thread* that made the program ends, not only when the parent does. Another living thread of the parent then
+counts as its maker. When all end at once, it comes once. It goes to the whole program, once for each of its threads that asked, with code 0 and the parent's number.
+It stays asked for: it comes again when the one that took it over ends. Asked for too late, it never comes.
+
+**Children (36)** go to the nearest living ancestor of the one that ended that asked for it; without one they have no parent (0; Linux has 1 there, which
+is a gap). Those that have already ended go too: the new parent gets signal 17 for them and can wait for them, and when it ignores 17 they are gone. Who takes over is found
+once for each program that ends, and no signal is sent while the table of programs is walked. The new parent of a stopped group can still let it go on.
+
+**The name** shows in `/proc/N/comm`, `stat` and `status`, and nowhere else: windows, messages and the log go by the program's file, or a program could call itself something else in
+AXIOM's own words. It is the main thread's, also after that thread or the program has ended. In `status` a line end is `\n` and `\` is `\\`, or a name could be a line of its own there. It needn't be text: cut at
+15 bytes, a letter can be cut in half. Who reads these files reads bytes.
+
+**4 with 0** promises that nobody attaches to the program and that its memory isn't written to a file when it breaks. AXIOM does neither for anybody. Linux also hides `maps`, `fd`, `exe`
+and `cwd` in `/proc` from other people's programs, but not from user 0, and that is everybody here until 50.
 
 ### The filter (`seccomp`, 317 and `prctl` 22)
 
@@ -200,8 +229,8 @@ When AXIOM is only being tried, they run from the image.
 
 ## Tests
 
-- `prctl_tells_the_truth`: each request, compared with this computer's Linux through a small
-  program.
+- `prctl_tells_the_truth`: names, signals, children and flags compared with this computer's Linux through a small
+  program; what is only true here (rights, filters, and each number from 0 to 100) against a list.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
   and from a second thread; compared with Linux.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints

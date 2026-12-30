@@ -43,7 +43,7 @@ in the terminal is AXIOM's own and asks `/axiom/sign-in`.
 |---|---|
 | `system/kernel/src/task.rs` | `Proc` gets real, effective and saved user and group, and groups, which `getgroups` (115) then tells |
 | `system/kernel/src/fs.rs` | One function, `may(node, who, what)`, asked by `resolve`, `create` and everything that changes a name |
-| `system/kernel/src/sys.rs` | 102, 104 to 108, 113 to 120 and 90 to 95 become real; `kill`, `ptrace` and `/proc/N` check; `0xA014` `ACCOUNT` |
+| `system/kernel/src/sys.rs` | `prctl` (46, stage 1): a change of user takes back 1 and sets 4 to 0, 4 hides `/proc/N` from other users, 8, 23, 24, 28 and 47 get a meaning; 102, 104 to 108, 113 to 120 and 90 to 95 become real; `kill`, `ptrace` and `/proc/N` check; `0xA014` `ACCOUNT` |
 | `system/kernel/src/sock.rs` | Rights on a socket's name; who is at the other end (`SO_PEERCRED`) tells the truth |
 | `system/kernel/src/desktop.rs` | One desktop for each session; the lock; the system's own question window |
 | `system/userland/src/bin/sign-in.rs` | **new**. Accounts, passwords, the welcome screen's work |

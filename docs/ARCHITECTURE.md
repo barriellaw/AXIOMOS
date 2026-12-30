@@ -12,7 +12,7 @@ is itself an ordinary Linux program:
 Linux program  ─────────────────────────────►  kernel (Linux system calls)
 Windows .exe   ──►  /axiom/winrun  ──────────►  kernel
 DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kernel
-.deb package   ──►  /axiom/unpack  ──────────►  kernel, then the program in it
+.deb .rpm AppImage ► /axiom/unpack  ─────────►  kernel, then the program in it
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
@@ -226,7 +226,7 @@ axiom/kernel.elf          kernel
 axiom/shell               command line (also /bin/sh)
 axiom/winrun              Windows translator
 axiom/dosrun              DOS translator
-axiom/unpack              opens .deb packages (also /bin/unpack)
+axiom/unpack              opens .deb and .rpm packages and AppImages (also /bin/unpack)
 axiom/links               symbolic links to create at start
 axiom/files               where every file lies on the disk; written by src/image.rs, layout in system/list.rs
 bin/busybox               copied from this computer when it has one
@@ -425,11 +425,13 @@ gives every program `DISPLAY=:0`.
 
 `system/userland/src/bin/unpack/`.
 
-- `squeeze.rs` has the decompressors and `boxes.rs` the archives, the `control` file and the record. Neither makes a system call, and `tests/squeeze.rs`
-  includes both. Everything they read was downloaded: sizes are compared with what is there, never believed.
+- `squeeze.rs` has the decompressors, `boxes.rs` the archives, the `control` file, the header of an `.rpm` and the record, and `squash.rs` the file system in an AppImage. None makes a system call, and `tests/squeeze.rs`
+  includes all three. Everything they read was downloaded: sizes are compared with what is there, never believed.
 - `main.rs` checks the whole package (`plan`) before it changes anything. A file is made as `.part` and gets its name when it is whole, since AXIOM can be
   turned off at any time. `/axiom/unpack` is locked meanwhile, so a second package waits.
 - The record in `/var/lib/axiom/packages` is written first and marked finished last. One that isn't finished is taken out when the package is opened again.
+- An AppImage goes another way: nothing is placed and there is no record. `squash.rs` reads it through a function, never whole, and checks all its lists before `main.rs` writes a file. Its folder in `/tmp` is locked (`flock`), and the program
+  inherits the lock. Closing a window ends `unpack` with 9, so it can't clean up then, and a program may go on after its starter: the next AppImage deletes each such folder whose lock can be had.
 - `statfs` tells how much the save disk can still keep (`save::space`), not how much memory is free. A package that doesn't fit is refused: once the
   save disk is full, nothing of the person's is saved either.
 

@@ -1,6 +1,6 @@
 # 19. Installer packages and AppImages
 
-**Status:** Built. Stages 1, 2 and 5 on 2026-12-27 (`b77af90`, `3445154`, `c79d9f4`, `ae31a0f`, `5733121`), stages 3 (`ed1b26c`) and 4 (`0ba3055`) on 2026-12-29.
+**Status:** Built. Stages 1, 2 and 5 on 2026-12-27 (`b77af90`, `3445154`, `c79d9f4`, `ae31a0f`, `5733121`), stages 3 (`ed1b26c`) and 4 (`0ba3055`, `19c8be6`) on 2026-12-29.
 **Needs first:** nothing. Without spec 05 an unpacked program lasts until power-off.
 
 ## Where what was built differs

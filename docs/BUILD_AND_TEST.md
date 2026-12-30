@@ -256,7 +256,7 @@ Compiles `name.rs` directly: every byte, every pair, cut-off letters and 100,000
 
 ### `tests/squeeze.rs`
 
-Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd` and `tar` pack comes back; a changed or cut file is an
+Compiles `unpack`'s decoders and archive readers directly. What this computer's `gzip`, `xz`, `zstd`, `tar`, `cpio`, `rpmbuild` and `mksquashfs` pack comes back; a changed or cut file is an
 error; 100,000 to 200,000 spoiled inputs for each do no harm. For whoever changes a decoder, ten million for each, in about 20 seconds with 16 processors:
 `cargo test --test squeeze ten_million -- --ignored`.
 

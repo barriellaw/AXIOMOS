@@ -38,7 +38,7 @@ from one.
 | Letters that take two keys can't be typed, and only time zone, clock and keyboard can be set in a window | `has_dead` in `system/keys.rs`. `Page` in `desktop.rs` |
 | Four named Windows programs fail | `docs/STATUS.md`: WordPad, Task Manager, Wine's `find`, signtool |
 | DOS has had no outside program, has no mouse and no sound | `docs/STATUS.md`. `int 33h` in `dosrun/main.rs` answers "no mouse" |
-| Windows scripts, WebAssembly, `.rpm` packages and AppImages are refused | `exec::identify` |
+| Windows scripts and WebAssembly are refused | `exec::identify` |
 | The security review is unfinished | `AGENTS.md`, "Kernel" |
 | Notes has no undo; Files can't rename, copy or delete | `desktop.rs`. Spec 28, stages 2 to 4 |
 | Programs can't be stopped and continued; limits are ignored | `sys::leave` skips signal 19. Arms 97 and 302 |
@@ -150,7 +150,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 16 | [DOS completeness](specs/16-dos.md) | none; 10 for sound | medium, then large | No outside DOS program has been tried |
 | 17 | [Windows scripts](specs/17-windows-scripts.md) | none | small | Many Windows programs start from a `.bat` |
 | 18 | [WebAssembly](specs/18-webassembly.md) | none | medium | A whole kind of program for one self-contained translator |
-| 19 | [Packages and AppImages](specs/19-packages.md) | none; 05 to keep them | medium | Stages 1, 2 and 5 (`.deb`) built 2026-12-27. Next: `.rpm`, stage 3 |
+| 19 | [Packages and AppImages](specs/19-packages.md) | none; 05 to keep them | medium | **Built 2026-12-29**: `.deb` and `.rpm` packages, and AppImages |
 | 20 | [Finish the security review](specs/20-security-review.md) | none | medium | AXIOM is "safe for trusted programs only" until this is done |
 | 21 | [Testing and diagnosis](specs/21-testing.md) | none | small | **Built 2026-12-26** |
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
@@ -258,8 +258,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: the rest of 19 (packages), the last thing 46 (a browser) waits for; then 35, on which 57, 58, 59 and most pages stand. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stages 1 and 2 of 64, stage 1 of 28, 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: stage 1 of 46, which is small and ends an untrue answer that browsers build their safety on; then 35, on which 57, 58, 59 and most pages stand; then the rest of 46 (a browser), which waits for nothing any more but 40, and that only on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+of 37, stages 1 and 2 of 64, stage 1 of 28 and 30 are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -288,7 +288,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 16 | Stages 1 to 3 | none | Sound can come along: 10 is built |
 | 17 | All stages | `desktop.rs` | Little contact with others |
 | 18 | All stages | `desktop.rs` | Little contact with others |
-| 19 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Little contact with others. The kernel's part is done but for `identify` |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
 | 25 | Stages 1 to 4 | none |  |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
@@ -299,6 +298,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 35 | Stages 1 to 4 | `desktop.rs` | 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
+| 46 | Stage 1, then the launcher's window | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Stage 1 is small and needs nothing else |
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
@@ -311,13 +311,13 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
-**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 19. The one exception, stage 1 of
+**Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 
 With several agents, a first round that meets rarely: 32, 49, 18, 62 (stage 1)
-and 36. Then 07, 19, 28 and 35.
+and 36. Then 28 and 35.
 
 ## Decisions that shape several specs
 

@@ -3684,7 +3684,7 @@ fn large_app_images_fit_or_say_so() {
     let one = |mb| app(vec![("AppRun", run()), ("z", zeros(mb))]);
     let eight = app(["AppRun", "z1", "z2", "z3", "z4", "z5", "z6", "z7", "z8"].into_iter().enumerate().map(|(i, n)| (n, if i == 0 { run() } else { zeros(90) })).collect());
     let (a, b, c) = (one(430), one(700), app(vec![("AppRun", run()), ("z1", zeros(300)), ("z2", zeros(280))]));
-    let t = with_files("large", "echo A\n/programs/a\n/programs/eight\n/programs/c\n/programs/b\necho code $?\necho B\nbusybox ls -A /tmp\n", &[("/programs/a", &a), ("/programs/b", &b), ("/programs/c", &c), ("/programs/eight", &eight)], None);
+    let t = with_files("largeapps", "echo A\n/programs/a\n/programs/eight\n/programs/c\n/programs/b\necho code $?\necho B\nbusybox ls -A /tmp\n", &[("/programs/a", &a), ("/programs/b", &b), ("/programs/c", &c), ("/programs/eight", &eight)], None);
     has(part(&t, "A", "B"), &[&format!("{}\n{}\n{}\n", 430 << 20, 720 << 20, 580 << 20), "b needs 1400 MB, and AXIOM has memory for ", " MB. It wasn't started.\ncode 1\n"]);
     assert!(!t[t.find("\nB\n").unwrap()..].contains(".app"), "{t}");
 }

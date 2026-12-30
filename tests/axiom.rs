@@ -2414,7 +2414,17 @@ impl Desk {
     }
     /// Says what the kernel said until then.
     fn off(mut self, what: &str) -> String {
-        assert!(ended(&mut self.c, limit()), "AXIOM didn't finish: {what}\n{}", self.log());
+        let end = Instant::now() + limit();
+        while self.c.try_wait().unwrap().is_none() && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
+        if self.c.try_wait().unwrap().is_none() {
+            // What is on the screen says more than the log.
+            self.r.end = Instant::now() + limit();
+            self.r.picture();
+            ended(&mut self.c, Duration::ZERO);
+            let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/axiom-stuck.ppm");
+            let _ = fs::copy(&self.r.shot, &to);
+            panic!("AXIOM didn't finish: {what} (the screen is in {})\n{}", to.display(), self.log());
+        }
         let t = fs::read_to_string(&self.out).unwrap_or_default();
         assert!(!t.contains("panic") && !t.contains("crash"), "{t}");
         t
@@ -3615,7 +3625,8 @@ fn a_program_that_is_scrolled(name: &str, before: &str, asks: &str) {
     if !ready() { return; }
     let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
     let data = save_disk(&format!("{name}w"), 1024);
-    let long: String = (0..400).map(|n| format!("{n} {}\n", "wheel ".repeat(n % 9 + 1))).collect();
+    // As long as chance has it: lines that repeat look the same again after some turns.
+    let long: String = (0..400u32).map(|n| format!("{n} {}\n", "wheel ".repeat((n.wrapping_mul(2_654_435_769) >> 28) as usize + 1))).collect();
     let mut d = desk_with(&format!("{name}w"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/long", long.as_bytes()), ("/a", format!("{before}/axiom/{name} {asks} 2> /home/err\n").as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash a");
     let (x, top, y) = light(&mut d);

@@ -51,9 +51,9 @@ fn copy(out: &mut Vec<u8>, b: &[u8], limit: usize) -> Result<(), &'static str> {
 // ---- gzip ----
 
 /// Bits from the low end of each byte on. `more`: the pieces that follow this one, when a file has it in several.
-struct Bits<'a> { b: &'a [u8], at: usize, hold: u64, n: u32, more: &'a [&'a [u8]] }
-impl Bits<'_> {
-    fn new<'a>(b: &'a [u8], more: &'a [&'a [u8]]) -> Bits<'a> { Bits { b, at: 0, hold: 0, n: 0, more } }
+struct Bits<'a, 'm> { b: &'a [u8], at: usize, hold: u64, n: u32, more: &'m mut dyn Iterator<Item = &'a [u8]> }
+impl<'a, 'm> Bits<'a, 'm> {
+    fn new(b: &'a [u8], more: &'m mut dyn Iterator<Item = &'a [u8]>) -> Bits<'a, 'm> { Bits { b, at: 0, hold: 0, n: 0, more } }
     fn fill(&mut self) {
         loop {
             while self.n <= 56 && self.at < self.b.len() { self.hold |= (self.b[self.at] as u64) << self.n; self.at += 1; self.n += 8; }
@@ -61,7 +61,7 @@ impl Bits<'_> {
         }
     }
     /// Goes on to the next piece, if there is one.
-    fn further(&mut self) -> bool { let Some((b, more)) = self.more.split_first() else { return false }; (self.b, self.at, self.more) = (b, 0, more); true }
+    fn further(&mut self) -> bool { let Some(b) = self.more.next() else { return false }; (self.b, self.at) = (b, 0); true }
     /// Whole bytes that aren't packed, as they are.
     fn plain(&mut self, mut n: usize, out: &mut Vec<u8>, limit: usize) -> Result<(), &'static str> {
         // Some were read ahead.
@@ -132,16 +132,17 @@ const BACKS: [(u16, u8); 30] = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), 
 
 /// Adds what is packed at the start of `input` to `out`, and says how many bytes that took.
 fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'static str> {
-    let mut b = Bits::new(input, &[]);
-    blocks(&mut b, out, limit, usize::MAX, &mut |_| true)?;
+    let mut none = std::iter::empty();
+    let mut b = Bits::new(input, &mut none);
+    blocks(&mut b, out, limit, usize::MAX, usize::MAX, &mut |_| true)?;
     Ok(b.at - b.n as usize / 8)
 }
 /// The same for a file that has it in several pieces, with zlib's wrapping, and without keeping what comes out: `to` gets it bit by bit, also what came before a mistake, and says whether it wants more.
-/// The sum at the end isn't looked at: whoever has pieces has sums of them.
-pub fn zlib_in_parts(pieces: &[&[u8]], to: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), &'static str> {
+/// The sum at the end isn't looked at: whoever has pieces has sums of them. The pieces are asked for one after another, because there can be millions.
+pub fn zlib_in_parts<'a>(pieces: &mut dyn Iterator<Item = &'a [u8]>, to: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), &'static str> {
     let (mut b, mut out, mut told) = (Bits::new(&[], pieces), Vec::with_capacity(PART + (1 << 16)), 0);
     zlib([b.take(8)? as u8, b.take(8)? as u8])?;
-    let r = blocks(&mut b, &mut out, usize::MAX, PART, &mut |o| {
+    let r = blocks(&mut b, &mut out, usize::MAX, PART, OWN, &mut |o| {
         if !to(&o[told..]) { return false; }
         // Nothing reaches further back than this.
         o.drain(..o.len() - BACK);
@@ -156,8 +157,10 @@ pub fn zlib_in_parts(pieces: &[&[u8]], to: &mut dyn FnMut(&[u8]) -> bool) -> Res
 const PART: usize = 1 << 17;
 const BACK: usize = 1 << 15;
 const ENOUGH: &str = "it isn't needed";
-/// Calls `full` whenever `out` has `mark` bytes, and stops when that says no.
-fn blocks(b: &mut Bits, out: &mut Vec<u8>, limit: usize, mark: usize, full: &mut dyn FnMut(&mut Vec<u8>) -> bool) -> Result<(), &'static str> {
+/// The most blocks with codes of their own in a picture. Each costs a microsecond or two, however little is in it, and packers begin one after thousands of signs.
+const OWN: usize = 1_000_000;
+/// Calls `full` whenever `out` has `mark` bytes, and stops when that says no. `most`: how many blocks may bring their own codes.
+fn blocks(b: &mut Bits, out: &mut Vec<u8>, limit: usize, mark: usize, mut most: usize, full: &mut dyn FnMut(&mut Vec<u8>) -> bool) -> Result<(), &'static str> {
     let start = out.len();
     // The codes that are always the same are made once: a megabyte can ask for them 800,000 times.
     let mut fixed = None;
@@ -179,6 +182,7 @@ fn blocks(b: &mut Bits, out: &mut Vec<u8>, limit: usize, mark: usize, full: &mut
                 fixed.as_ref().ok_or(BAD)?
             }
             2 => {
+                most = most.checked_sub(1).ok_or(BIG)?;
                 let (n, m, k) = (b.take(5)? + 257, b.take(5)? + 1, b.take(4)? + 4);
                 if n > 286 || m > 30 { return Err(BAD); }
                 let mut l = [0; 19];
@@ -502,7 +506,8 @@ impl States {
     fn one(sign: u8) -> States { States { log: 0, all: vec![(sign, 0, 0)] } }
     /// How often each sign comes, as a piece states it. Says also how many bytes that took.
     fn read(b: &[u8], most_log: u32, signs: usize) -> Result<(States, usize), &'static str> {
-        let mut r = Bits::new(b, &[]);
+        let mut none = std::iter::empty();
+        let mut r = Bits::new(b, &mut none);
         let log = r.take(4)? as u32 + 5;
         if log > most_log { return Err(BAD); }
         let (mut left, mut shares) = (1i32 << log, Vec::with_capacity(signs));

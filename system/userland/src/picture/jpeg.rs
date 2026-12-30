@@ -387,7 +387,9 @@ fn open(b: &[u8]) -> Result<(File<'_>, Scan, usize), &'static str> {
     let first = first.ok_or(DAMAGED)?;
     let keep = f.rounds || first.parts.len() < f.parts.len();
     let kept = if keep { f.blocks() * size_of::<Block>() } else { 0 };
-    if kept + f.head.w * f.head.h * 4 > super::MOST { return Err(super::BIG); }
+    // The rows that are worked on, too.
+    let rows: usize = f.parts.iter().map(|p| p.across * 8 * p.v * 8 * 2).sum();
+    if kept + rows + f.head.w * f.head.h * 4 > super::MOST { return Err(super::BIG); }
     Ok((f, first, kept))
 }
 pub fn head(b: &[u8]) -> Result<Head, &'static str> { open(b).map(|f| f.0.head) }

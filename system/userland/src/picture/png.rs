@@ -99,7 +99,7 @@ fn rgb_grey(o: &mut u32, a: u8, g: u8) { *o = u32::from_be_bytes([a, g, g, g]); 
 pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
     let f = head(b).ok_or(DAMAGED)?;
     let mut r = Rows { f, p: Picture::new(f.w, f.h, room)?, colours: vec![], clear: None, round: 0, y: 0, line: vec![], before: vec![], have: 0 };
-    let (mut at, mut data) = (33, vec![]);
+    let mut at = 33;
     while let Some(h) = b.get(at..at + 8) {
         let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
         let c = &b[at + 8..b.len().min(at + 8 + n)];
@@ -117,7 +117,6 @@ pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
             b"PLTE" => r.colours = c.chunks_exact(3).take(256).map(|c| u32::from_be_bytes([0xFF, c[0], c[1], c[2]])).collect(),
             b"tRNS" if f.kind == 3 => for (o, a) in r.colours.iter_mut().zip(c) { *o = *o & 0xFF_FFFF | (*a as u32) << 24; },
             b"tRNS" => { let v = |i: usize| c.get(2 * i..2 * i + 2).map_or(0, |c| u16::from_be_bytes([c[0], c[1]])); if c.len() >= 2 { r.clear = Some([v(0), v(1), v(2)]); } }
-            b"IDAT" if !c.is_empty() => data.push(c),
             b"IEND" => break,
             _ => {}
         }
@@ -125,8 +124,17 @@ pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
     }
     if f.kind == 3 && r.colours.is_empty() { return Err(DAMAGED); }
     r.begin();
+    // The data, up to where the look at the pieces above ended. They are looked for again and not kept in a list: there can be ten million in a file, of one byte each.
+    let (end, mut next) = (at, 33);
+    let mut data = std::iter::from_fn(|| loop {
+        if next >= end { return None; }
+        let (h, from) = (b.get(next..next + 8)?, next + 8);
+        let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
+        next = from + n + 4;
+        if &h[4..] == b"IDAT" { return Some(&b[from..b.len().min(from + n)]); }
+    });
     // What came before a mistake is drawn.
-    let _ = squeeze::zlib_in_parts(&data, &mut |b| r.take(b));
+    let _ = squeeze::zlib_in_parts(&mut data, &mut |b| r.take(b));
     if r.round == 0 && r.y == 0 { return Err(DAMAGED); }
     if f.lines && !r.p.whole { r.coarse(); }
     Ok(r.p)

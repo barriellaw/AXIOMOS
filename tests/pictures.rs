@@ -35,11 +35,13 @@ fn read(b: &[u8]) -> Result<picture::Picture, String> {
             assert_eq!(size, Some((p.w, p.h)));
             assert!(took < 300_000_000, "{took} bytes for {} x {}", p.w, p.h);
         }
-        Err(_) if size.is_none() => assert!(took < 1 << 20, "{took} bytes for a picture that is refused"),
-        Err(_) => {}
+        Err(_) if size.is_some() => assert!(took < 300_000_000, "{took} bytes for a picture that is damaged"),
+        Err(_) => assert!(took < 1 << 20, "{took} bytes for a picture that is refused"),
     }
     r
 }
+/// The most memory that reading it took with little room.
+fn taken(b: &[u8], room: usize) -> usize { let had = HAS.with(|h| { h.set((h.get().0, h.get().0)); h.get().0 }); let _ = picture::read(b, room); HAS.with(|h| h.get().1) - had }
 /// How long this thread has worked. The other tests run at the same time, so a clock would tell of them.
 fn worked() -> Duration { Duration::from_nanos(std::fs::read_to_string("/proc/thread-self/schedstat").unwrap().split(' ').next().unwrap().parse().unwrap()) }
 /// The tool is `magick`, or `convert` in older versions.
@@ -339,7 +341,12 @@ fn bmps_of_all_kinds() {
     // Two alike, one as it is, the next row, one passed over, and an end that comes early.
     assert!(is(runs(8, 1, &[2, 1, 0, 3, 0, 1, 1, 0, 0, 0, 0, 2, 1, 0, 9, 1, 0, 1]), 4, &[a, b, b, b, b, b, a, b]));
     assert!(is(runs(4, 2, &[3, 0x10, 0, 0, 0, 3, 0x01, 0x10, 1, 0x10, 0, 1]), 4, &[a, b, b, b, b, a, b, a]));
-    assert!(!is(runs(8, 1, &[2, 1, 0]), 4, &[a, a, a, a, b, b, a, a]));
+    // Cut: what lies behind the last place is missing, and what was passed over isn't.
+    assert!(!is(runs(8, 1, &[2, 1, 0]), 4, &[GREY, GREY, GREY, GREY, b, b, GREY, GREY]));
+    assert!(!is(runs(8, 1, &[1, 1, 0, 0, 0, 2, 2, 0, 1, 1]), 4, &[a, a, b, GREY, b, a, a, a]));
+    for f in [runs(8, 1, &[2]), runs(8, 1, &[0, 3]), bmp(40, 1, 1, 24, 0, &[], &[1]), bmp(40, 1, 1, 32, 0, &[], &[1, 2, 3])] { assert_eq!(read(&f).err().as_deref(), Some(DAMAGED)); }
+    // Nobody is told a size that `read` then refuses.
+    for way in [4, 5, 9] { assert_eq!(picture::size(&bmp(40, 1, 1, 24, way, &[], &dots)), None); }
     // OS/2's: 12 bytes, and colours of 3.
     assert!(is([&b"BM"[..], &[0; 8], &[32, 0, 0, 0, 12, 0, 0, 0, 2, 0, 1, 0, 1, 0, 1, 0, 3, 2, 1, 6, 5, 4, 0x40, 0, 0, 0]].concat(), 2, &[a, b]));
     for f in [bmp(40, 1, i32::MIN, 24, 0, &[], &dots), bmp(40, 1, 1 << 14 | 1, 24, 0, &[], &dots)] { assert_eq!(read(&f).err().as_deref(), Some(BIG)); }
@@ -391,6 +398,10 @@ fn lies_about_the_size_cost_nothing() {
     }
     // A progressive one needs more. Nothing here is asked for that isn't there either.
     for b in [part(8000, 8000, 3, 0xC2), part(8000, 8000, 3, 0xC0)] { assert_eq!(read(&b).err().as_deref(), Some(BIG)); }
+    // The rows that are worked on count too: this one stays below the limit only without them.
+    let mut b = part(16384, 1824, 3, 0xC2);
+    for i in [82, 85, 88] { b[i] = 0x44; }
+    assert_eq!(read(&b).err().as_deref(), Some(BIG));
     for (n, kind) in [(2, 0xC0), (4, 0xC0), (1, 0xC3), (1, 0xC9), (3, 0xCA)] { assert_eq!(read(&part(8, 8, n, kind)).err().as_deref(), Some(JPEG), "{n} {kind:x}"); }
     let b = png(100, 100, 8, 0, &[], &[0; 10100]);
     assert_eq!(picture::read(&b, 39999).err().as_deref(), Some(FULL));
@@ -412,6 +423,42 @@ fn packed(head: Vec<u8>, row: Vec<u8>, n: usize) -> Vec<u8> {
     std::thread::spawn(move || for _ in 0..n { i.write_all(&row).unwrap(); });
     // gzip has 10 bytes in front, zlib 2.
     [head, piece(b"IDAT", &[&[0x78, 1], &c.wait_with_output().unwrap().stdout[10..]].concat())].concat()
+}
+/// Two ways to make a small file cost much: very many pieces, and very many blocks that each bring their own codes and give nothing, or one byte.
+#[test]
+fn a_png_in_a_million_pieces() {
+    let (head, z) = (png_head(1, 1, 8, 2, false), zlib(&[0, 1, 2, 3]));
+    let b = [head, z.chunks(1).flat_map(|c| [piece(b"IDAT", c), piece(b"IDAT", b"").repeat(50_000)].concat()).collect(), piece(b"IDAT", &[0]).repeat(1_000_000)].concat();
+    assert_eq!(read(&b).unwrap().px, [0xFF010203]);
+    let took = taken(&b, 1 << 20);
+    assert!(took < 1 << 20, "{took}");
+}
+#[test]
+fn a_png_of_a_million_blocks() {
+    for gives in [false, true] {
+        let mut bits = Vec::new();
+        let mut put = |v: u32, n: u32| for i in 0..n { bits.push(v >> i & 1); };
+        // 257 codes and 1 for places. Of the codes for lengths only 0, 1 and 18 are there: 1 bit for "many zeros", 2 for the others.
+        let block = |put: &mut dyn FnMut(u32, u32)| {
+            for (v, n) in [(0, 1), (2, 2), (0, 5), (0, 5), (14, 4)] { put(v, n); }
+            for sign in [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1] { put(match sign { 18 => 1, 0 | 1 => 2, _ => 0 }, 3); }
+            // The byte 0 and the end have a bit each: one, 255 zeros, one, and one zero for places.
+            for (v, n) in [(3, 2), (0, 1), (127, 7), (0, 1), (106, 7), (3, 2), (1, 2)] { put(v, n); }
+            if gives { put(0, 1); }
+            put(1, 1);
+        };
+        for _ in 0..8 { block(&mut put); }
+        let eight: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |a, (i, b)| a | (*b as u8) << i)).collect();
+        assert_eq!(bits.len() % 8, 0);
+        let b = [png_head(8000, 8000, 8, 0, false), piece(b"IDAT", &[&[0x78, 1][..], &eight.repeat(500_000)].concat())].concat();
+        let t = worked();
+        let r = read(&b);
+        let t = worked() - t;
+        println!("{} MB in {t:?}", b.len() >> 20);
+        // Something came out of the first ones, or the blocks aren't what they should be.
+        assert_eq!(r.map(|p| (p.whole, p.px[0])).ok(), gives.then_some((false, 0xFF00_0000)));
+        assert!(t < Duration::from_secs(4), "{t:?}");
+    }
 }
 /// The largest there is, and nothing is taken for it that isn't needed.
 #[test]

@@ -1,5 +1,5 @@
 //! BMP: 1, 4, 8, 16, 24 and 32 bits, RLE8 and RLE4, either way up. The headers of Windows and the first of OS/2.
-use super::{Picture, BLACK, BMP, DAMAGED};
+use super::{Picture, BLACK, BMP, DAMAGED, GREY};
 
 fn two(b: &[u8], at: usize) -> Option<usize> { Some(u16::from_le_bytes(*b.get(at..)?.first_chunk()?) as usize) }
 fn four(b: &[u8], at: usize) -> Option<u32> { Some(u32::from_le_bytes(*b.get(at..)?.first_chunk()?)) }
@@ -24,18 +24,29 @@ fn head(b: &[u8]) -> Option<Head> {
     Some(Head { w: usize::try_from(w).ok()?, h: h.unsigned_abs() as usize, up: h > 0, bits, way, from, masks, colours: if bits > 8 { vec![] } else { colours(b, at, 4, if used == 0 { most } else { used.min(most) }) } })
 }
 fn colours(b: &[u8], at: usize, each: usize, n: usize) -> Vec<u32> { b.get(at..).unwrap_or(&[]).chunks_exact(each).take(n).map(|c| u32::from_be_bytes([0xFF, c[2], c[1], c[0]])).collect() }
-pub fn size(b: &[u8]) -> Option<(usize, usize)> { head(b).map(|h| (h.w, h.h)) }
-
-pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
+/// The head of one that can be shown.
+fn known(b: &[u8]) -> Result<Head, &'static str> {
     let f = head(b).ok_or(DAMAGED)?;
     let ok = match f.way { 0 => matches!(f.bits, 1 | 4 | 8 | 16 | 24 | 32), 1 => f.bits == 8, 2 => f.bits == 4, 3 | 6 => matches!(f.bits, 16 | 32), _ => false } && (f.up || !matches!(f.way, 1 | 2));
-    if matches!(f.way, 4 | 5) { return Err(BMP); }
-    if !ok { return Err(DAMAGED); }
+    if matches!(f.way, 4 | 5) { Err(BMP) } else if ok { Ok(f) } else { Err(DAMAGED) }
+}
+pub fn size(b: &[u8]) -> Option<(usize, usize)> { known(b).ok().map(|h| (h.w, h.h)) }
+
+pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
+    let f = known(b)?;
     let mut p = Picture::new(f.w, f.h, room)?;
-    let data = b.get(f.from.max(18)..).filter(|d| !d.is_empty()).ok_or(DAMAGED)?;
+    let data = b.get(f.from.max(18)..).filter(|d| d.len() >= f.bits.div_ceil(8)).ok_or(DAMAGED)?;
     let place = |y: usize| if f.up { f.h - 1 - y } else { y } * f.w;
     let colour = |i: usize| f.colours.get(i).copied().unwrap_or(BLACK);
-    if matches!(f.way, 1 | 2) { p.whole = runs(data, &f, &mut p, &place, &colour).is_some(); return Ok(p); }
+    if matches!(f.way, 1 | 2) {
+        let (mut x, mut y) = (0, 0);
+        // What is passed over has the first colour, and what lies behind the place where a cut file ends is missing.
+        p.px.fill(colour(0));
+        p.whole = runs(data, &f, &mut p, &place, &colour, &mut x, &mut y).is_some();
+        if (x, y) == (0, 0) && !p.whole { return Err(DAMAGED); }
+        if !p.whole { for y0 in y..f.h { p.px[place(y0)..][..f.w][if y0 == y { x.min(f.w) } else { 0 }..].fill(GREY); } }
+        return Ok(p);
+    }
     let wide = (f.w * f.bits).div_ceil(32) * 4;
     // A mask's bits, however many, as 0 to 255.
     let part = |v: u32, m: u32| -> u32 { if m == 0 { return 0; } let (v, most) = (((v & m) >> m.trailing_zeros()) as u64, (m >> m.trailing_zeros()) as u64); ((v * 255 + most / 2) / most).min(255) as u32 };
@@ -58,25 +69,23 @@ pub fn read(b: &[u8], room: usize) -> Result<Picture, &'static str> {
     p.whole = data.len() >= wide * (f.h - 1) + (f.w * f.bits).div_ceil(8);
     Ok(p)
 }
-/// Ends at the first thing that makes no sense.
-fn runs(b: &[u8], f: &Head, p: &mut Picture, place: &dyn Fn(usize) -> usize, colour: &dyn Fn(usize) -> u32) -> Option<()> {
-    let (mut at, mut x, mut y, four) = (0, 0, 0, f.way == 2);
-    // What is passed over has the first colour.
-    p.px.fill(colour(0));
+/// Ends at the first thing that makes no sense. `x` and `y` say how far it came.
+fn runs(b: &[u8], f: &Head, p: &mut Picture, place: &dyn Fn(usize) -> usize, colour: &dyn Fn(usize) -> u32, x: &mut usize, y: &mut usize) -> Option<()> {
+    let (mut at, four) = (0, f.way == 2);
     let mut put = |x: &mut usize, y: usize, c: u8| { if *x < f.w { p.px[place(y) + *x] = colour(c as usize); } *x += 1; };
-    while y < f.h {
+    while *y < f.h {
         let (n, c) = (*b.get(at)? as usize, *b.get(at + 1)?);
         at += 2;
         match (n, c) {
-            (0, 0) => (x, y) = (0, y + 1),
+            (0, 0) => (*x, *y) = (0, *y + 1),
             (0, 1) => break,
-            (0, 2) => { (x, y) = (x + *b.get(at)? as usize, y + *b.get(at + 1)? as usize); at += 2; }
+            (0, 2) => { (*x, *y) = (*x + *b.get(at)? as usize, *y + *b.get(at + 1)? as usize); at += 2; }
             (0, n) => {
                 let n = n as usize;
-                for i in 0..n { let c = *b.get(at + if four { i / 2 } else { i })?; put(&mut x, y, if !four { c } else if i % 2 == 0 { c >> 4 } else { c & 15 }); }
+                for i in 0..n { let c = *b.get(at + if four { i / 2 } else { i })?; put(x, *y, if !four { c } else if i % 2 == 0 { c >> 4 } else { c & 15 }); }
                 at += if four { n.div_ceil(2) } else { n }.next_multiple_of(2);
             }
-            _ => for i in 0..n { put(&mut x, y, if !four { c } else if i % 2 == 0 { c >> 4 } else { c & 15 }); },
+            _ => for i in 0..n { put(x, *y, if !four { c } else if i % 2 == 0 { c >> 4 } else { c & 15 }); },
         }
     }
     Some(())

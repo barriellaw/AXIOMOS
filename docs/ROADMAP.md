@@ -333,7 +333,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 | 97 | Stages 1 to 3; 4 in QEMU | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 3 stays off until the owner has published the address |
-| 98 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Read the rules for `lazy.rs` and `blk.rs` in `AGENTS.md` first |
+| 98 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Read the rules for `lazy.rs` and `blk.rs` in `AGENTS.md` first |
 | 99 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Whoever builds 88 or 73 should know of it |
 | 100 | Stages 1 to 5 | none | Hardly meets anybody. What it finds is work for others |
 | 101 | Stages 1 to 4 | `desktop.rs` | Stage 1 is small and helps every other row |

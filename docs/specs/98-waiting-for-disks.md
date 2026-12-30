@@ -37,26 +37,28 @@ Turned down: switching tasks inside `Disk::ask`. The header of `blk.rs` gives on
 | File | Change |
 |---|---|
 | `system/kernel/src/blk.rs` | Requests that are begun and collected later; several slots |
-| `system/kernel/src/virtio.rs` | A queue of up to 256, not 128: a full request has 18 parts, so only 7 fit |
+| `system/kernel/src/virtio.rs` | A queue of up to 256, not 128: a full request has 18 parts, so only 7 fit. `send` and `done` keep the list of parts in a fixed place: they take a `Vec` today, and `done` is now called from the tick |
 | `system/kernel/src/lazy.rs` | `warm`; the list of pieces on their way |
 | `system/kernel/src/task.rs` | `on_own_stack()`; the turn ends when a piece has landed |
 | `system/kernel/src/arch.rs` | The tick calls `blk::poll`; a page fault keeps its address; the stack pointer |
 | `system/kernel/src/mem.rs` | `user_fault` asks for its piece first |
 | `system/kernel/src/fs.rs` | One reader at a time for the place in an open file; where the last read ended |
 | `system/kernel/src/sys.rs`, `system/kernel/src/exec.rs` | Reading, `sendfile` and its kin, `execve`: `warm` before the work |
-| `system/kernel/src/main.rs` | `blk::poll` in the loop; the message about a silent disk |
+| `system/kernel/src/main.rs` | `blk::poll` in the loop; giving up a silent disk |
+| `system/kernel/src/desktop.rs` | The words after a title; the message |
 | `src/lib.rs`, `tests/axiom.rs` | A slow disk, below |
 
 ## Contracts
 
 ### `blk`
 
-- `begin(disk, sector, len) -> Option<Ticket>`: a read of at most what one slot of that disk holds. None: no slot is free. `poll()`: looks at every disk and marks what is done. `collect(ticket, out: &[u64]) -> Option<Result<(), i32>>`: None while it isn't; copies into the pages and frees the slot. None of them asks for memory, waits or logs: the tick calls `poll`.
-- **Slots:** 8 for each disk, each with a page for the header and the answer and 16 for data, taken at the start and never freed. A disk with a shorter queue gets fewer, at least 2. A disk without `PARTS` takes one page for each request: its slots hold 4 KB, there are 64 of them, and a piece of 64 KB is 16 tickets.
+- `begin(disk, sector, len) -> Result<Option<Ticket>, i32>`: a read of at most what one slot of that disk holds. `Ok(None)`: no slot is free, ask again. An error: the disk was given up, or this lies past its end; `warm` then answers true, and the old way gives the error. `poll()`: looks at every disk and marks what is done or late. `collect(ticket, out: &[u64]) -> Option<Result<(), i32>>`: None while it isn't; copies into the pages and frees the slot. None of them asks for memory, waits or logs: the tick calls `poll`.
+- **Slots:** 8 for each disk, each with a page for the header and the answer and 16 for data, taken at the start and never freed. A disk with a shorter queue gets fewer. A disk without `PARTS` takes one page for each request: its slots hold 4 KB, there are 64 of them, and a piece of 64 KB is 16 tickets. **A piece is begun whole or not at all:** the free slots are counted first, or two readers with half a piece each would wait for each other. Where fewer than two whole pieces fit, `begin` always gives an error (95), and everything on that disk goes the old way.
 - **One slot is kept for requests on the spot** (`read`, `read_pages`, `write`, `flush`, whose shape stays): `begin` says None before it is touched. Otherwise somebody who has to wait on the spot could wait for a slot that only a program can free, and no program runs.
 - **What `Queue::done` gives a request on the spot may belong to somebody else:** it marks that slot and goes on waiting for its own. Between two looks it holds no reference into `DISKS`. It never calls `landed`.
 - `flush` and `write` begin only when no write is under way. Reads may be.
-- **10 seconds for each request,** counted from its beginning. After that the disk is given up as now, and everything under way on it answers 5. Its slots aren't used again: the device could still write into them.
+- **A disk is given up after 10 seconds in which it answered nothing at all,** counted from its last answer or from the beginning of its oldest request, whichever is later. `poll` takes every answer before it looks at the time. Counted for each request, a slow disk with a full queue would be lost for good while it still answers.
+- `poll` only marks that. **The main loop, or whoever waits on the spot, gives the disk up:** it stops the device, which can take a second, logs it, and answers 5 for all that was under way. Its slots aren't used again: the device could still write into them.
 - The generator hears `random::moment` when an answer is seen, as today.
 
 ### `lazy::warm(file: Later, from: u64, len: u64, ahead: u32) -> bool`
@@ -64,7 +66,8 @@ Turned down: switching tasks inside `Disk::ask`. The header of `blk.rs` gives on
 True: go on, whatever happened. False: the thread is to end (`Task::dying`), so give up. `from` and `len` are cut to the file's end first.
 
 1. **Not on the thread's own stack: true at once.** `task::on_own_stack()` is whether there is a current task **and** the stack pointer lies in its `stack`. `task::spawn` runs `exec` on the boot stack with a current task set, which is why `try_cur` alone isn't enough.
-2. For each piece that isn't in the table, at most 8 for one call: is it among those on their way (`COMING`)? Else `room()` for its pages, then `begin`. No memory: true, and the old way does it. **No slot: the pages go back, and it waits for one with others running,** it doesn't go the old way.
+2. For each piece that isn't in the table, at most 8 for one call: is it among those on their way (`COMING`)? Else `room()` for its pages, then `begin`. No memory: wait for those that were begun (3), then true, and the old way does the rest. **No slot: the pages go back, and it waits for one with others running,** it doesn't go the old way.
+   **Who waits for a slot stands in a line, for each disk.** A free slot goes to the one that has waited longest, and nobody reads ahead while somebody waits. Without that the threads that come first in `run_all` take every slot again, and the last never gets one: a small model with four readers gave the fourth nothing at all. Who ends while waiting leaves the line.
 3. Wait with `task::yield_now(true)` **until none of these requests is in `COMING` any more, whatever became of them.** Never "until the piece is there": a read can have failed, and a piece that came can have been given back already. This is a wait that goes round `rest` on purpose: neither a signal nor a stop cuts a read from a file short, as on Linux; signal 9 does.
 4. A larger read is a loop of `warm` for 8 pieces and work, in the arm.
 
@@ -78,37 +81,41 @@ True: go on, whatever happened. False: the thread is to end (`Task::dying`), so 
 | Where | What with |
 |---|---|
 | Read, `pread`, `readv` (0, 17, 19), from an `Open` on a `Data::Later` | Offset and length, piece by piece |
-| 40, 326, and the first change to a start-up file, which reads all of it | The whole file, 8 pieces at a time, before anything is borrowed. When it is larger than what the cache may keep, that is no use: then not at all |
+| 40, 326 | From the place, at most the 1 MB that `copy` takes at once. After the wait the place and the length are read again |
+| The first change to a start-up file, which reads all of it | The whole file, 8 pieces at a time, before anything is borrowed. Not when it is cut to nothing, which reads nothing. When it is larger than what the cache may keep, that is no use: then not at all |
 | A page fault, in `arch.rs` and in `user_fault`, before the space is borrowed for `fault` | A short look says whether the page is one of a file that isn't there. **The look is let go before the wait,** and the fault is worked out from the beginning afterwards: another thread may have unmapped it. False: as when the thread is ended there today |
 | `exec` when a program asks for it | The first 4 KB; then, inside, what `PT_INTERP` names, at a place where nothing is held |
 | Everything else, above all `mem::user` on memory that is a file, saving, and the desktop | Nothing. The old way |
 
 - **The address of a page fault is read once,** from CR2, before anything can wait, and handed on. Today it is read again behind (`arch.rs`, `task.rs`, `sys.rs`); by then another program's fault may have changed it.
-- **A read that moves the place in the file is one at a time for each `Open`:** in a loop with waits two threads, or a parent and its child, would else get every other piece. Others wait until it is done; `pread` doesn't. The same for `readv`.
+- **A read that moves the place in the file is one at a time for each `Open`:** in a loop with waits two threads, or a parent and its child, would else get every other piece. `pread` takes no turn.
+  - **Whatever uses the file's own place takes the turn:** 0, 19, 1, 20, 8 (`lseek`), and 40 and 326 without an address. An `lseek` in the middle would else be undone when the read sets the place at its end.
+  - Others wait as `warm` does: only signal 9 ends it. A stopped program keeps nobody waiting: its thread finishes the piece it waits for, writes the place and lets the turn go before it rests.
+  - When a later piece can't be read, the answer is what was read before it, and the error only when that is nothing.
 - The program's buffer goes through `mem::user_mut` again after each wait.
 
 ### What a person sees
 
-After 1 second of waiting for a disk that program's window has ` (reading from the disk)` after its title, until it goes on. When the start-up disk is given up, once: title `The disk stopped answering`, text `The disk with your programs has stopped answering. Save what you can to another place and restart.` It is put aside and shown by the main loop, as `TELL` is.
+After 1 second of waiting for a disk that program's own window has ` (reading from the disk)` after its title, until it goes on; for a program in front in a Terminal, that Terminal's. An X11 program's window belongs to `xserver`, which isn't the one that waits: it shows nothing. When the start-up disk is given up, once: title `The disk stopped answering`, text `The disk with your programs has stopped answering. Save what you can to another place and restart.` It is put aside and shown by the main loop, as `TELL` is.
 
 ## Stages
 
-1. **Slots, `begin`, `poll`, `collect`,** `on_own_stack`, the address of a fault. Nothing uses them but the old way, which now begins and waits. Everything passes as before; `blk::self_check` gets as many reads at once as there are slots.
+1. **Slots, `begin`, `poll`, `collect`,** `on_own_stack`, the address of a fault. Nothing uses them but the old way, which now begins and waits. Everything passes as before; `blk::self_check` gets one read at once fewer than there are slots.
 2. **`warm` for page faults and reading.** Measured before and after.
 3. **Reading ahead.** Kept only where the numbers below get better.
 
 ## Done when
 
 - With a disk that takes 200 ms for each request, a program that reads 20 MB and one that counts: the counter does at least nine tenths of what it does alone, and the pointer moves at least 30 times a second.
-- Three programs that read at once keep a fourth from nothing.
+- Four programs that read all the time get the same share, give or take a tenth, whichever started first.
 - Starting a large program (`kcalc`) from an ordinary disk takes no longer than before.
 
 ## Tests
 
 - **A slow disk:** QEMU slows it when the desktop is there, over QMP with `block_set_io_throttle`, as `typed_while_slow` does; from the start it would slow the firmware and the loader as well. `iops` 5 counts requests, so 64 KB is one. Almost no bytes a second is a disk that has stopped answering.
-- `a_slow_disk_stops_only_who_reads`: the programs above; ten threads that fault in the same piece (one request, by the kernel's own count); a thread that is killed while it waits, whose program ends within one request's time; more readers than slots, and a save among them.
-- `a_disk_that_stops_answering`, with all slots under way: every reader gets 5 or signal 7 with 27's sentence, and the desktop goes on. With `blkdebug`, which gives errors: the same, for that piece alone.
-- `two_read_one_file`: a parent and its child read by the same number: every byte comes once, and each answer is one stretch of the file.
+- `a_slow_disk_stops_only_who_reads`: the programs above; ten threads that fault in the same piece (one request, by a line this stage adds to the log when AXIOM turns off: `disks: <n> reads begun, <m> on the spot`); a thread that is killed while it waits, whose program ends within one request's time; more readers than slots, and a save among them; **three that read for ever and a fourth that starts last and has to finish.**
+- `a_disk_that_stops_answering`, with all slots under way: every reader gets 5 or signal 7 with 27's sentence, also one that begins to read only afterwards, and the desktop goes on. A disk that needs 1.5 seconds for each request isn't given up. With `blkdebug`, which gives errors: the same, for that piece alone.
+- `two_read_one_file`: a parent and its child read by the same number: every byte comes once, and each answer is one stretch of the file. One of them calls `lseek` meanwhile, and one is stopped and continued.
 - Everything once with `AXIOM_READ_ALL=1`, and once with 96 MB of memory, where there is seldom room to keep a piece.
 - `attack`: a mapped start-up file read by one thread while another unmaps it, cuts the file short, and forks; two programs that fault all the time at different addresses, one of them at a bad one: the sentence names its own address; `readv` with 1,024 parts across 40 pieces; `pread` with a buffer that is unmapped while its piece is on its way.
 

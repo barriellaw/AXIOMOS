@@ -48,12 +48,14 @@ write, with a comparison on this computer as the check.
 | `system/userland/src/kit/mod.rs` | **new**. `run`, `Ui`, the controls |
 | `system/userland/src/kit/canvas.rs` | **new**. Drawing: rectangles, rounded ones, lines, text, pictures. The kernel's `gfx.rs` is the pattern; it can't be shared as it is, because it lives on kernel types |
 | `system/userland/src/kit/look.rs` | **new**. Colours and sizes, the same as `desktop.rs` uses |
-| `system/userland/src/picture/` | **new**. `mod.rs`, `png.rs`, `jpeg.rs`, `gif.rs`, `bmp.rs`. No system calls |
+| `system/userland/src/picture/` | **new**. `mod.rs`, `png.rs`, `jpeg.rs`, `gif.rs`, `bmp.rs`. Imports nothing but `squeeze`, no system calls, no `unsafe` |
+| `system/userland/src/squeeze.rs` | **new**, but only its place: it comes from `bin/unpack/`, because PNG needs it too, with a way to unpack from several pieces and hand on what comes out: a PNG can hold twice its picture |
 | `system/userland/src/bin/viewer.rs` | **new**. Put at `/axiom/viewer`, not `/programs`: the tests count menu lines |
 | `system/kernel/src/exec.rs` | `Family::Picture`, from the first bytes |
 | `system/kernel/src/desktop.rs` | `Desk::run` starts `/axiom/viewer` for it; `badge` |
 | `docs/EXTENDING.md` | "A desktop app" gets the kit first, the kernel second |
 | `tests/pictures.rs` | **new**. Includes `picture` by `#[path]` |
+| `build.rs`, `.github/workflows/test.yml` | The viewer on the disk; `imagemagick` and `libjpeg-turbo-progs` for the tests |
 
 ## Contracts
 
@@ -89,29 +91,77 @@ impl Ui {
 
 ### Pictures
 
-`pub struct Picture { pub w: u32, pub h: u32, pub px: Vec<u32> }`, `0xAARRGGBB`.
-`pub fn read(b: &[u8]) -> Result<Picture, String>`; `pub fn size(b: &[u8]) -> Option<(u32, u32)>`.
+`pub struct Picture { pub w: u32, pub h: u32, pub px: Vec<u32>, pub whole: bool }`, `0xAARRGGBB`.
+`pub fn read(b: &[u8]) -> Result<Picture, String>`; `pub fn size(b: &[u8]) -> Option<(u32, u32)>`, the same size
+without reading it, or nothing where `read` says why not; `pub fn kind(b: &[u8]) -> Option<Kind>` from 28 bytes.
 
-- At most 16,384 on a side and 64 million dots, checked **before** any memory is asked for.
-- PNG: all colour kinds and depths, interlaced, `PLTE`, `tRNS`; sums checked; other pieces
-  skipped. The unpacker stops at the size the header promises.
-- JPEG: baseline and progressive, 8 bits, grey and colour, all usual samplings, restarts, and
-  the turn in `Exif`. Four colours (print) and arithmetic coding are refused.
-- GIF: the first picture. BMP: 1, 4, 8, 16, 24, 32 bits, `RLE8`, `RLE4`, either way up.
-- A picture that ends too early gives what there is, with the rest grey, if its header is good.
+**What it may take.** At most 16,384 on a side and 67,108,864 dots (8192 x 8192), checked before any memory is asked
+for, and at most 300,000,000 bytes besides the file, the picture itself included. So nothing is unpacked whole, and a
+progressive JPEG, whose numbers must be kept to the end, reaches 42 million dots with the usual sampling and 30 million
+with all colours. Memory that isn't there is an answer, not an end. Under 2 seconds on this computer. At most 100 scans
+of a JPEG are read, and at most 40 million blocks in all of them: 2,000 empty ones fit into a few kilobytes.
+
+**Damage.** What there is, is shown, the rest is `0xFF808080`, and `whole` is false; the viewer says so. With not one
+whole line (PNG), group of blocks (JPEG) or dot (GIF, BMP) the picture is damaged. A cut progressive JPEG or interlaced
+PNG shows what its rounds gave, coarser where the later ones are missing.
+
+- **PNG:** all colour kinds and depths, interlaced, `PLTE`, `tRNS`. 16 bits become 8 by rounding. A wrong sum in `IHDR`
+  or `PLTE`, or a piece nobody knows whose name begins with a capital, is damage. In `IDAT` it is the end of the data.
+  Any other piece is passed over, packed or not. The sum at the end of the packed data, a missing `IEND` and data beyond
+  the last line don't matter.
+- **JPEG:** baseline and progressive, 8 bits, grey and three colours, restarts, and the turn in `Exif` (tag `0x0112` of
+  the first list; `size` and `read` both turn). Refused: two or four colours, arithmetic coding, lossless, 12 bits, a
+  height that comes later, sampling that isn't a whole ratio. After damage it goes on at the next restart marker.
+  Every number is worked out as libjpeg does without options, to the last bit: whole-number transform, and colours
+  stored at half the width or height enlarged smoothly (3/4 of the nearer, 1/4 of the farther). Correct readers that
+  enlarge in another way differ by up to 97, so "nearly the same" would test nothing.
+  JFIF, or Adobe's mark with 1 or 2, means YCbCr, Adobe's 0 or parts called `R`, `G`, `B` mean RGB, anything else YCbCr.
+- **GIF:** the first picture, on its screen, which is made larger where that picture lies outside, as browsers do.
+  What it doesn't cover is see-through.
+- **BMP:** 1, 4, 8, 16, 24, 32 bits, `RLE8`, `RLE4`, either way up; headers of 12, 40, 52, 56, 64, 108 and 124 bytes.
+  The fourth byte counts only when a mask names it and it isn't 0 everywhere. Dots passed over have colour 0.
+- A colour number past the end of a palette is black. No palette where one is needed is damage. Colour profiles are ignored.
 - Messages: `This picture is damaged.`, `This picture is too big to show here.`,
-  `This kind of JPEG picture can't be shown yet.`
+  `This kind of JPEG picture can't be shown yet.`, `This kind of BMP picture can't be shown yet.` (a JPEG or PNG inside),
+  `This isn't a picture AXIOM can show.`, `There isn't enough free memory to show this picture.`
+
+### What a file is
+
+`identify` gives a picture `Family::Picture`, the label `PNG picture`, `JPEG picture`, `GIF picture` or `BMP picture`,
+and **always a problem**: `This is a picture, not a program. Double-click it in Files to look at it.` Without one `exec`
+would hand it to `/bin/sh`, and in `/programs` it would become a line in the menu. PNG is known by its 8 bytes, JPEG by
+`FF D8 FF`, GIF by `GIF87a` or `GIF89a`; BMP by `BM`, one of the header sizes at 14, and one plane (at 22 for size 12,
+otherwise at 26), because texts begin with "BM" too, and DOS programs may. All four are asked for before endings are, so
+the name doesn't matter. In `desktop.rs` whatever treats `Document` as nothing bad (four places in `redraw`) does so for
+`Picture`; the line below the list says `PNG picture, 14 KB. Double-click to look at it.` `Desk::run` looks for `Picture`
+before it looks at `problem`. The kernel reads no more of a picture than its first bytes.
 
 ### The viewer
 
-`/axiom/viewer PATH`. Fits the picture to the window, never above its own size. `+`, `-` and the
-wheel zoom, `0` fits, `1` shows its own size, dragging moves it, left and right go to the next
-picture in the folder by name, Escape closes. See-through parts show a chequered ground. The
-title is the name and the size: `cat.png  800 x 600`.
+`/axiom/viewer PATH`. Words that begin with `--` are kept free (72 needs `--wallpaper`).
+
+- **The window comes first** and says `Opening cat.png...`. A second thread reads and decodes; the first goes on answering
+  `WIN_EVENT`. All waiting keys are taken before the next picture is begun, the last wish counts, and never more than one is
+  decoded at a time. Otherwise people double-click again, a held key makes a queue, and closing brings "isn't answering".
+- **Its size** is the first picture's, at least 320 x 240, at most the screen less 40 across and 120 down, and stays when
+  another picture comes. Programs' windows can't be resized until 29.
+- Fits the picture to the window, never above its own size. `+`, `-` and the wheel zoom by 5/4, from fitting up to 32
+  times, `0` fits, `1` shows its own size, dragging moves it, Escape closes. `+` and `-` go by the letter; `0` and `1` by
+  the letter or the key's place, because French keyboards need Shift there. Smaller takes the average of the dots that
+  fall together, larger repeats them. The made-ready picture is kept, so that dragging doesn't work it out again.
+- See-through parts show a chequered ground. The title is the name and the size: `cat.png  800 x 600`, with
+  `(incomplete)` behind it when not `whole`. A name is shown without control characters and with at most 60 letters.
+- **Left and right** go to the next picture in the folder. Names are listed anew at each press and sorted as Files does,
+  then by their bytes. Files are opened one after another, without waiting (a pipe waits for ever) and only ordinary
+  ones, until the first bytes are a picture's. At either end it stays.
+- **What can't be shown** leaves the window open with the sentence in its middle, and the same goes to the error output as
+  `cat.png: This picture is damaged.` The arrow keys go on. It ends with 1 only when it can't make a window or got no name.
+- A file is read whole, never mapped, and closed: a picture that is replaced meanwhile isn't mixed with the new one. One
+  over 128 MB is refused before it is read.
 
 ## Stages
 
-1. **`picture` with its host test.**
+1. **`picture` with its host test.** Then `system/userland` has it, and nothing shows it yet.
 2. **The viewer without the kit**, and double-clicking. A person can look at pictures.
 3. **The kit**, with the viewer moved onto it.
 4. **`docs/EXTENDING.md`**, with an app of 30 lines that a test builds and runs.
@@ -123,13 +173,22 @@ title is the name and the size: `cat.png  800 x 600`.
 
 ## Tests
 
-- `tests/pictures.rs`: read files made by a tool on this computer (`magick`, `ffmpeg`,
-  `python3`, whichever is there; `SKIPPED` otherwise) and compare: PNG, GIF and BMP the same
-  dots, JPEG within 3 for each colour. Then each cut at 200 places and with random bytes
-  changed: no panic, no more than 300 MB, under 2 seconds each.
-- `the_desktop_can_be_used_with_a_mouse`: a red BMP written by a script; open it from Files; look
-  for red.
-- `trouble_is_explained_and_stays_contained`: a damaged PNG.
+- **The same dots.** What `magick` (`convert` in older versions) and `cjpeg` make is read by `picture` and by `magick`, and
+  no dot differs, except in what can't be seen: PNG in all kinds and depths, plain and interlaced; JPEG baseline and
+  progressive, grey, RGB, restarts, every sampling, every turn, one scan for each colour; GIF; BMP in all depths; sizes
+  from 1 x 1 on. `SKIPPED` without the tools.
+- **Made by the test itself,** so that the right dots are known without any tool: a GIF whose picture is smaller than its
+  screen or outside, BMP with masks, top-down and with runs that skip, palettes that are too short, `tRNS` with 16 bits.
+- **Cuts:** what is above the cut is right, below it is grey, and it isn't `whole`. After damage a JPEG goes on at the marker.
+- **Changed bytes,** 2,000 for each kind: no panic, never more than the memory above (counted for each thread, as in
+  `tests/xserver.rs`), under 2 seconds each. For a PNG the sums are made right again afterwards, or nothing behind them is
+  ever reached.
+- **Lies:** too large, 0 on a side, each refused having asked for less than 1 MB; 2,000 scans.
+- `a_picture_opens_with_a_double_click`: a BMP with four colours in its corners, in `/home`, because other tests count
+  lines in `/programs`. Each colour is where it belongs. Right shows a damaged PNG's sentence, right again a JPEG; a pipe
+  lies between. Escape closes.
+- `a_picture_is_told_from_a_text`: a text that begins with "BMW" opens in Notes, and a `.com` that begins with `BM` runs.
+- `trouble_is_explained_and_stays_contained`: a picture that is typed as a program, and `/axiom/viewer` with a damaged one.
 - No new system calls, so no `attack` steps.
 
 ## Open questions

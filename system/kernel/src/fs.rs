@@ -386,7 +386,8 @@ pub fn init(epoch: u64, files: impl Iterator<Item = (&'static str, Data)>) -> Re
 /// into a folder would free its pages while programs still have them mapped.
 fn refresh_proc() {
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
-    let file = |s: String| Node::new(Kind::File(Data::Own(s.into_bytes())), 0o444);
+    let bytes = |b: Vec<u8>| Node::new(Kind::File(Data::Own(b)), 0o444);
+    let file = |s: String| bytes(s.into_bytes());
     let folder = |m: BTreeMap<String, NodeRef>| { for n in m.values() { n.named(); } Kind::Dir(m) }; // what `insert` does
     let (free, total) = crate::mem::usage();
     let up = arch::now_ns() / 10_000_000;
@@ -400,15 +401,19 @@ fn refresh_proc() {
     m.insert("stat".into(), file(format!("cpu  0 0 0 {up} 0 0 0 0 0 0\ncpu0 0 0 0 {up} 0 0 0 0 0 0\nbtime {}\n", *EPOCH.get())));
     m.insert("cpuinfo".into(), file("processor\t: 0\nvendor_id\t: AXIOM\nmodel name\t: x86-64 processor\n\n".into()));
     for pr in task::procs() {
+        // The program chose it: any bytes. In `status` it may not look like more lines.
+        let comm = pr.comm.get();
+        let comm = comm.split(|b| *b == 0).next().unwrap_or(&[]);
+        let line: Vec<u8> = comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect();
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
             ("cmdline".into(), Node::new(Kind::File(Data::Own(pr.cmdline.borrow().clone())), 0o444)),
-            ("comm".into(), file(format!("{}\n", pr.name()))),
-            ("stat".into(), file(format!("{} ({}) {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
-                pr.pid, pr.name(), pr.state().0, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.used() / 10_000_000, pr.kids.get().0 / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096))),
-            ("status".into(), file(format!("Name:\t{}\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
-                pr.name(), pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()))),
+            ("comm".into(), bytes([comm, b"\n"].concat())),
+            ("stat".into(), bytes([format!("{} (", pr.pid).as_bytes(), comm, format!(") {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
+                pr.state().0, pr.ppid.get(), pr.pgid.get(), pr.sid.get(), pr.used() / 10_000_000, pr.kids.get().0 / 10_000_000, pr.threads.get(), pr.rss(), pr.rss() / 4096).as_bytes()].concat())),
+            ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmRSS:\t{} kB\nThreads:\t{}\n",
+                pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), pr.rss() >> 10, pr.threads.get()).as_bytes()].concat())),
             ("maps".into(), file(pr.maps())),
             ("fd".into(), {
                 let fd = Node::dir();

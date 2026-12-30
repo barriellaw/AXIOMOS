@@ -77,6 +77,35 @@ fn one_program_is_the_terminal_of_another() { agrees("terms", axiom_host::TERMS,
 #[test]
 fn whose_terminal_it_is() { agrees("terms-whose", axiom_host::TERMS, "sizes owning leaving ended numbers", "in front, when the leader has ended: \"1+18\"\n"); }
 
+/// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
+#[test]
+fn prctl_tells_the_truth() {
+    agrees("asks", axiom_host::ASKS, "flags names", "lines about memory: 1\n");
+    agrees("asks-family", axiom_host::ASKS, "signals makers children", "signal 17 for the one handed on true, code 1, status 5\n");
+    if !ready() { return; }
+    // Linux answers these otherwise: nobody has rights in AXIOM, and there are no filters yet.
+    let t = inside("asks-own", "/programs/asks list\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
+    has(&t, &["filters: -22 -22 -22 -22 -22 -38\nstill answered: true\nrights: [(0, -1), (0, -1), (-22, -1), (-22, -1), (-22, -1)]\ncounted with 23: 41\ncounted with 47: 41\nbits: 0 -1 16 -1\n\
+        rights that stay: [0, -22, -1, -22, 0, -22, 0, -22, -22, -22, -22, -22]\n\
+        answered otherwise than 22: [1, 2, 3, 4, 7, 8, 15, 16, 23, 24, 27, 28, 36, 37, 39]\ncode 0"]);
+    assert!(!t.contains("told yes to system call 157"), "{t}");
+    let t = inside("asks-crowd", "/programs/asks crowd\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
+    has(&t, &["ended with 0: [\"ended with 11\"]\ntop, true: 300, left 0\nbottom, true: 300, left 0\nall, true: 300, left 0\ntop, false: 300, left 0\nbottom, false: 300, left 0\nall, false: 300, left 0\n\
+        until there were no more: true\nthe others go on: true true\nended with 0\nroom again: ended with 5\ncode 0"]);
+}
+/// A service chooses its name, and what `services` says about its memory comes from the same file.
+#[test]
+fn a_name_says_nothing_about_memory() {
+    if !ready() { return; }
+    let of = |name: &str| { let (at, b) = service(name, "", ""); (at, String::from_utf8(b).unwrap().replace("/t/serves ", &format!("/t/asks poses {name}")).into_bytes()) };
+    let t = with_services("poses", "/axiom/services watch /t/half.service /t/lines.service &\nbusybox sleep 1\nservices\n", &[of("half"), of("lines"), ("/t/asks".into(), fs::read(axiom_host::ASKS).unwrap())], None);
+    for name in ["half", "lines"] {
+        let l = t.lines().find(|l| l.starts_with(name)).unwrap_or_else(|| panic!("{t}"));
+        let memory: f64 = l.split(" MB").next().unwrap().rsplit(' ').next().unwrap().parse().unwrap_or_else(|_| panic!("{l}"));
+        assert!(l.contains(" on ") && memory > 0.1, "{l}");
+    }
+}
+
 /// A program and those it starts have one memory until somebody writes, and nobody can tell, except by how little it takes.
 #[test]
 fn memory_is_shared_until_written() {
@@ -1043,6 +1072,14 @@ fn attack() {
     assert_eq!((call!(103, 3, KERNEL, 4096), call!(103, 3, NOWHERE, 4096), call!(103, 3, m + 4090, 100)), (-1, -1, -1));
     assert_eq!((call!(103, 3, m, 1u64 << 40), call!(103, 3, m, -1i64), call!(103, 3, 0, 10), call!(103, 99, m, 10)), (0, -1, -1, -1));
     assert_eq!((call!(103, 3, m, 100), call!(103, 10)), (100, 262144));
+    // `prctl`: names and answers in the kernel, nowhere, and over the end of memory. Nothing of them is believed before all of it was there.
+    assert_eq!(call!(157, 15, c"attack".as_ptr()), 0);
+    for (n, room) in [(2u64, 4u64), (15, 15), (16, 16), (37, 4)] { for at in [KERNEL as u64, KERNEL as u64 - 2, NOWHERE as u64, u64::MAX, m as u64 + 4096 - room + 1] {
+        if n == 15 { for i in 0..14 { unsafe { *((m as u64 + 4096 - 14 + i) as *mut u8) = b'x'; } } }
+        assert_eq!(call!(157, n, at), -1, "{n} {at:x}");
+    } }
+    for n in [22u64, 21, 59, 0x53564D41] { for at in [KERNEL as u64, m as u64 + 4090, 0] { assert_eq!((call!(157, n, 2, at, at, at), std::io::Error::last_os_error().raw_os_error()), (-1, Some(22))); } }
+    assert_eq!(fs::read("/proc/self/comm").unwrap(), b"attack\n");
     // Paths that go nowhere for a long time: refused by their length, before the kernel keeps them. Memory that ends before the path does.
     let slow = |n: usize| std::ffi::CString::new("./".repeat(n / 2)).unwrap();
     let why = || std::io::Error::last_os_error().raw_os_error();

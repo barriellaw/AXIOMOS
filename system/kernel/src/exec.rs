@@ -166,6 +166,9 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     let t = task::cur();
     let cwd = t.proc.cwd.borrow().clone();
     let mut path = fs::normalize(&cwd, path);
+    // The name it was asked for by, not that of a translator or of what a link leads to.
+    let mut comm = task::Name::default();
+    for (to, b) in comm[..15].iter_mut().zip(name::raw(path.rsplit('/').next().unwrap_or(""))) { *to = b; }
     let oops = |n: i32| (n, format!("{}", crate::sys::explain(n)));
     let mut hops = 0;
     let (node, real, elf) = loop {
@@ -230,6 +233,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     t.drop_timers();
     t.proc.parent_waits.set(false);
     t.proc.execed.set(true);
+    (t.comm.set(comm), t.proc.comm.set(comm), t.proc.main.set(t.tid), t.keeps.set(false));
     t.proc.trace.set(envp.iter().any(|e| e == b"AXIOM_TRACE=calls"));
     t.clear_tid.set(0);
     t.altstack.set((0, 0));

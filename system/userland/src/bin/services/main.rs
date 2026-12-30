@@ -492,7 +492,7 @@ impl Watcher {
         c.until = until;
     }
     fn table(&self) -> Vec<String> {
-        let memory = |i: usize| self.live.get(i).filter(|l| l.pid > 0).and_then(|l| fs::read_to_string(format!("/proc/{}/status", l.pid)).ok()).and_then(|t| t.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok())).unwrap_or(0) * 1024;
+        let memory = |i: usize| self.live.get(i).filter(|l| l.pid > 0).and_then(|l| fs::read(format!("/proc/{}/status", l.pid)).ok()).and_then(|t| String::from_utf8_lossy(&t).lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok())).unwrap_or(0) * 1024;
         self.w.rows().iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", r.name, match r.state { State::On => "on", State::Waiting => "waiting", State::Off => "off", State::Ended => "ended", State::GivenUp => "given-up" }, r.since, memory(r.i), r.next.map_or("-".into(), |t| t.to_string()),
             match r.whose { Whose::Axiom => "AXIOM's", Whose::Admin => "the administrator's", Whose::App => "an app's", Whose::Person => "yours" }, r.says)).chain(self.w.refused().iter().map(|r| format!("-\t{r}"))).chain(self.own.then(|| format!("-\t{SAFE}"))).collect()
     }

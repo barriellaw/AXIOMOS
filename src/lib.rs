@@ -21,6 +21,8 @@ pub const LOCALS: &str = env!("AXIOM_LOCALS");
 /// The same for one program that is the terminal of another.
 pub const TERMS: &str = env!("AXIOM_TERMS");
 pub const JOBS: &str = env!("AXIOM_JOBS");
+/// The same for what they ask for themselves.
+pub const ASKS: &str = env!("AXIOM_ASKS");
 pub const LIMITS: &str = env!("AXIOM_LIMITS");
 pub const RINGS: &str = env!("AXIOM_RINGS");
 pub const PAGES: &str = env!("AXIOM_PAGES");

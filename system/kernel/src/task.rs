@@ -44,9 +44,19 @@ pub struct Proc {
     pub execed: Cell<bool>,
     /// What it may have. See `limits`.
     pub limits: Cell<Limits>,
+    /// The name its first thread has or had. Only `/proc` shows it: a program chooses it. See `name`.
+    pub comm: Cell<Name>,
+    /// The number of its first thread, or of the one that started the program it is now.
+    pub main: Cell<i32>,
+    /// The thread of its parent that made it. When that one ends, another counts as that.
+    pub maker: Cell<i32>,
+    /// Takes over the children of programs below it that end.
+    pub adopts: Cell<bool>,
     /// The kernel started it, for a person or for itself. What it starts doesn't get this.
     first: Cell<bool>,
 }
+/// What a thread calls itself: at most 15 bytes, and zeros.
+pub type Name = [u8; 16];
 /// The signals that stop a program: 19 to 22.
 const STOPS: u64 = 15 << 18;
 /// What `Proc::report` says when a program goes on.
@@ -163,6 +173,11 @@ pub struct Task {
     pub futex: Cell<u64>, cpu_ns: Cell<u64>,
     /// Gets no turn before this time, unless a signal comes. See `doze`.
     pub wake_at: Cell<u64>,
+    pub comm: Cell<Name>,
+    /// The signal it wants when whoever made its program ends. 0: none.
+    pub dies: Cell<i32>,
+    /// What it said about rights: to keep them when the user changes, and never to get new ones. There are none here.
+    pub keeps: Cell<bool>, pub bound: Cell<bool>,
     /// The range of a file it waits for.
     pub wants: RefCell<Option<(NodeRef, Range)>>, space: RefCell<SpaceRef>, files: RefCell<Files>,
 }
@@ -315,6 +330,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
         stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false),
         limits: Cell::new(from.map_or_else(limits, |f| f.limits.get())), first: Cell::new(false),
+        comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false),
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -334,7 +350,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), waits: Waits::new(tid), broke: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), space: RefCell::new(space), files: RefCell::new(files),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());
@@ -518,6 +534,27 @@ pub fn exit_thread(status: i32) -> ! {
     finish(status);
     loop { yield_now(false); }
 }
+/// A thread of this program that goes on.
+fn goes_on(p: &Proc) -> Option<i32> { TASKS.get().iter().find(|t| core::ptr::eq(&*t.proc, p) && !t.done.get() && t.killed.get().is_none() && t.tid != cur().tid).map(|t| t.tid) }
+/// Who takes over the children of a program that has ended: the nearest above it that wanted that.
+fn adopter(p: &Proc) -> Option<(i32, i32)> {
+    let mut above = proc(p.ppid.get());
+    while let Some(a) = above {
+        if let Some(t) = goes_on(&a).filter(|_| a.adopts.get()) { return Some((a.pid, t)); }
+        above = proc(a.ppid.get());
+    }
+    None
+}
+/// The signals that children of this program asked for, all of them or those that one thread made.
+fn mourners(p: &Proc, maker: Option<i32>) -> Vec<(Rc<Proc>, i32)> {
+    TASKS.get().iter().filter(|t| t.dies.get() != 0 && !t.done.get() && t.proc.ppid.get() == p.pid && maker.is_none_or(|m| t.proc.maker.get() == m)).map(|t| (t.proc.clone(), t.dies.get())).collect()
+}
+/// A program has ended: its parent hears of it, and if that never asks, nothing is kept.
+fn ended(p: &Proc, status: i32) {
+    let wanted = proc(p.ppid.get()).is_some_and(|pp| { let a = pp.actions.borrow()[17]; pp.exited.get().is_none() && a.handler != 1 && a.flags & 2 == 0 });
+    if status & 127 == 0 { tell(p, 1, status >> 8 & 255) } else { tell(p, 2, status & 127) }
+    if !wanted { PROCS.get().remove(&p.pid); }
+}
 fn finish(status: i32) {
     let t = cur();
     if t.clear_tid.get() != 0 {
@@ -528,11 +565,17 @@ fn finish(status: i32) {
     p.threads.set(p.threads.get() - 1);
     p.parent_waits.set(false);
     // Let go of memory and files now; a waiting parent only needs the exit status.
-    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0) })), Files::default()));
+    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })), Files::default()));
     arch::load_cr3(mem::kernel_cr3());
     *t.space.borrow_mut() = empty.0.clone();
     // Files are let go only when no table of them is in use: the last end of a pseudo-terminal reaches other programs.
     drop(t.files.replace(empty.1.clone()));
+    // Another thread counts as the maker of what this one made. If none goes on, the last one tells all children, once.
+    if let Some(heir) = goes_on(&p) {
+        let all = mourners(&p, Some(t.tid));
+        for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.maker.get() == t.tid) { c.maker.set(heir); }
+        for (c, sig) in all { signal_proc(&c, sig, Told::by(0, p.pid)); }
+    }
     if p.threads.get() == 0 {
         t.drop_timers();
         p.most.set(p.most());
@@ -547,16 +590,19 @@ fn finish(status: i32) {
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
         crate::desktop::program_gone(p.pid);
         p.exited.set(Some(status));
-        for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid) { c.ppid.set(0); }
+        let all = mourners(&p, None);
+        let kids: Vec<_> = PROCS.get().values().filter(|c| c.ppid.get() == p.pid).cloned().collect();
+        let (pid, tid) = if kids.is_empty() { None } else { adopter(&p) }.unwrap_or((0, 0));
+        for c in &kids { (c.ppid.set(pid), c.maker.set(tid)); }
         PROCS.get().retain(|_, c| c.exited.get().is_none() || c.ppid.get() != 0);
+        for (c, sig) in all { signal_proc(&c, sig, Told::by(0, p.pid)); }
+        if pid != 0 { for c in &kids { if let Some(s) = c.exited.get() { ended(c, s); } } }
         // Nobody would ever let these go on again.
         for g in held {
             let stopped = PROCS.get().values().any(|c| c.pgid.get() == g && c.stopped.get() != 0 && c.exited.get().is_none());
             if stopped && orphaned(g) { for s in [1, 18] { signal_group(g, s, Told::SYSTEM); } }
         }
-        let wanted = proc(p.ppid.get()).is_some_and(|pp| { let a = pp.actions.borrow()[17]; pp.exited.get().is_none() && a.handler != 1 && a.flags & 2 == 0 });
-        if status & 127 == 0 { tell(&p, 1, status >> 8 & 255) } else { tell(&p, 2, status & 127) }
-        if !wanted { PROCS.get().remove(&p.pid); }
+        ended(&p, status);
     }
     t.done.set(true);
 }

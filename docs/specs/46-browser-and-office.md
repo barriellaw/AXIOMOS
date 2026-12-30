@@ -116,11 +116,11 @@ Arguments that a request doesn't use are looked at only by 38, 39 and 47: progra
 | 7, 8: keep rights when the user changes | 8 takes 0 and 1, else 22 | thread; kept, kept, 0 |
 | 15, 16: name | At most 15 bytes, any but 0; the rest is cut. A bad address: 14, and the name stays. 16 writes 16 bytes | thread; the calling thread's, the same, the last part of the path that was asked for |
 | 21, 22: filter | **22 until stage 4, before any address is looked at.** Browsers ask with a bad address, and take 14 for "there are filters" | |
-| 23, 24: rights it may ever have | 23: 0 for 0 to 40, else 22: programs count the rights until they are refused. 24: 1, always | |
-| 27, 28: bits about rights | 27: 16 when 8 is on, else 0. 28: 1 | |
+| 23, 24: rights it may ever have | 23: 0 for 0 to 40, else 22: programs count the rights until they are refused. 24: error 1, always | |
+| 27, 28: bits about rights | 27: 16 when 8 is on, else 0. 28: error 1 | |
 | 36, 37: take over children | 36: anything but 0 is on | program; off, the same, kept |
 | 38, 39: no new rights | 38: only (1, 0, 0, 0), else 22. Never taken back | thread; kept, kept, kept |
-| 47: rights that stay | The last two not 0: 22. 1 and 3: 0 for 0 to 40, else 22. 2: 1 for these. 4, with 0 behind it: 0. Others: 22 | |
+| 47: rights that stay | The last two not 0: 22. 1 and 3: 0 for 0 to 40, else 22. 2: error 1 for these. 4, with 0 behind it: 0. Others: 22 | |
 
 Anything else: 22, as a Linux built without it says. `ping` and `setpriv` end when 8 is refused, `bwrap` when 38 is, Perl when 15 is.
 

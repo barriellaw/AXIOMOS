@@ -713,6 +713,8 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
     n.gs.set(t.gs.get());
     n.mask.set(t.mask.get());
+    (n.comm.set(t.comm.get()), n.keeps.set(t.keeps.get()), n.bound.set(t.bound.get()));
+    if !thread { (proc.comm.set(t.comm.get()), proc.maker.set(t.tid)); }
     t.save_fx();
     n.fx().copy_from_slice(&t.fx()[..]);
     if flags & 0x200000 != 0 { n.clear_tid.set(ctid); }
@@ -1205,7 +1207,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             while !nd.locks(|l| l.whole(me, how & 2 != 0)) { if how & 4 != 0 { return Err(11); } task::block()?; }
             0
         }
-        221 | 203 | 157 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
+        157 => ask(t, &a)?,
+        221 | 203 | 141 | 140 | 115 | 260 | 273 => { pretend(p, n); 0 }
         // Who the program is. There is one user, so doing nothing is right.
         105 | 106 | 116 | 117 | 119 | 113 | 114 => 0,
         76 | 77 if (a[1] as i64) < 0 => return Err(22),
@@ -1488,6 +1491,38 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,
         0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
         _ => { log_passing!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }
+    })
+}
+/// `prctl`: what a thread sets and asks about itself. Each does what it says or is refused, because programs build their safety on the answer. Nobody
+/// has special rights, and there are no filters yet: 22 comes before any address is looked at, since programs take 14 for "there are". See 46.
+fn ask(t: &task::Task, a: &[u64; 6]) -> Res {
+    let (p, v) = (&t.proc, a[1]);
+    let flag = |c: &core::cell::Cell<bool>| if v > 1 { Err(22) } else { c.set(v == 1); Ok(0) };
+    Ok(match a[0] as u32 {
+        1 if v <= 64 => { t.dies.set(v as i32); 0 }
+        2 => { put(v, t.dies.get())?; 0 }
+        3 => !t.space().borrow().shy as u64,
+        4 if v <= 1 => { t.space().borrow_mut().shy = v == 0; 0 }
+        7 => t.keeps.get() as u64,
+        8 => flag(&t.keeps)?,
+        15 => {
+            let mut n = task::Name::default();
+            for i in 0..15 { match get::<u8>(v.wrapping_add(i as u64))? { 0 => break, b => n[i] = b } }
+            t.comm.set(n);
+            if p.main.get() == t.tid { p.comm.set(n); }
+            0
+        }
+        16 => { put(v, t.comm.get())?; 0 }
+        // Rights are counted by asking until there is no such number.
+        23 if v <= 40 => 0,
+        24 | 28 => return Err(1),
+        27 => (t.keeps.get() as u64) << 4,
+        36 => { p.adopts.set(v != 0); 0 }
+        37 => { put(v, p.adopts.get() as i32)?; 0 }
+        38 if a[1..5] == [1, 0, 0, 0] => { t.bound.set(true); 0 }
+        39 if a[1..5] == [0; 4] => t.bound.get() as u64,
+        47 if a[3..5] == [0; 2] => match (v, a[2]) { (1 | 3, 0..=40) | (4, 0) => 0, (2, 0..=40) => return Err(1), _ => return Err(22) },
+        _ => { decline(p, 157); return Err(22) }
     })
 }
 /// Which program was politely declined what, and which was told yes when nothing was done, each once.

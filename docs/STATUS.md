@@ -572,7 +572,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   A filter written for Linux that names what is forbidden and lets the rest go doesn't cover AXIOM's own calls: with files and signals forbidden, a program could still read and set the clipboard. One that names what is allowed does.
 - A child made with `CLONE_FS` or `CLONE_SIGHAND`, but not as a thread, has its own folder and its own handlers. Linux shares them. The folder comes with spec 46, stage 4b.
 - Only the calls that `filters odd` asks were compared with Linux for bits nobody knows. Others may still ignore some.
-- Without KVM, 300 programs that end and hand on their children keep all others waiting for 100 to 146 ms (`others_go_on_when_many_end` allows 100). Measured on 2026-12-30, the same before stage 4a of spec 46.
+- Without KVM, 300 programs that end at once keep all others waiting for 100 to 146 ms when they hand on their children, and for about 130 when each has 3,641 filters. `others_go_on_when_many_end` allows 100, so it fails there. Measured on 2026-12-30; the first was the same before stage 4a of spec 46.
 - A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.
 - A program without a parent has 0 as its parent's number; on Linux that is 1. One that looks for 1 to find out that its parent has ended doesn't notice.
 - `execveat` with an empty path and the number of an open file (`fexecve`) answers 2; Linux starts that file. Run on 2026-12-30.

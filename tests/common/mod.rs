@@ -327,4 +327,75 @@ pub fn deb_of(control: &str, data: &[u8], ending: &str) -> Vec<u8> {
     }
     d
 }
+/// A `cpio` archive as `rpm` packs it: of several names for one file only the last has the data.
+pub fn cpio_of(all: &[Piece]) -> Vec<u8> {
+    let mut t = vec![];
+    let mut put = |name: &str, f: [usize; 5], data: &[u8]| {
+        let [number, mode, names, time, size] = f;
+        t.extend(format!("070701{number:08x}{mode:08x}{:08x}{:08x}{names:08x}{time:08x}{size:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{name}\0", 0, 0, 8, 1, 0, 0, name.len() + 1, 0).bytes());
+        t.resize(t.len().next_multiple_of(4), 0);
+        t.extend(data);
+        t.resize(t.len().next_multiple_of(4), 0);
+    };
+    let first = |p: &Piece| if p.0 == b'1' { p.3.to_string() } else { p.1.to_string() };
+    for (i, p) in all.iter().enumerate() {
+        let same: Vec<usize> = (0..all.len()).filter(|k| matches!(all[*k].0, b'0' | b'1') && first(&all[*k]) == first(p)).collect();
+        let (kind, names, data) = match p.0 {
+            b'5' => (0o040000, 2, &b""[..]),
+            b'2' => (0o120000, 1, p.3.as_bytes()),
+            b'3' => (0o020000, 1, &b""[..]),
+            _ => (0o100000, same.len(), if same.last() == Some(&i) { all[same[0]].4 } else { b"" }),
+        };
+        put(p.1, [same.first().map_or(i, |s| *s) + 1, kind | p.2 as usize, names, 1_000_000_000, data.len()], data);
+    }
+    put("TRAILER!!!", [0, 0, 1, 0, 0], b"");
+    t
+}
+/// One of an `.rpm`'s headers. Kind 4 is numbers, 6 a text, 8 several.
+pub fn rpm_header(tags: &[(u32, u32, &[&str])]) -> Vec<u8> {
+    let (mut list, mut data) = (vec![], vec![]);
+    for (tag, kind, all) in tags {
+        if *kind == 4 { data.resize(data.len().next_multiple_of(4), 0); }
+        for n in [*tag, *kind, data.len() as u32, all.len() as u32] { list.extend(n.to_be_bytes()); }
+        for s in *all { if *kind == 4 { data.extend(s.parse::<u32>().unwrap().to_be_bytes()); } else { data.extend(s.bytes()); data.push(0); } }
+    }
+    [&[0x8E, 0xAD, 0xE8, 1, 0, 0, 0, 0][..], &(tags.len() as u32).to_be_bytes(), &(data.len() as u32).to_be_bytes(), &list, &data].concat()
+}
+/// An `.rpm` with these tags. The header in front, a signature, uses the same numbers for other things.
+pub fn rpm_of(tags: &[(u32, u32, &[&str])], payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![0xED, 0xAB, 0xEE, 0xDB, 3, 0, 0, 0, 0, 1];
+    f.resize(96, 0);
+    f.extend(rpm_header(&[(1000, 4, &["77"]), (1004, 6, &["x"])]));
+    f.resize(f.len().next_multiple_of(8), 0);
+    [f, rpm_header(tags), payload.to_vec()].concat()
+}
+pub fn rpm(name: &str, version: &str, all: &[Piece]) -> Vec<u8> {
+    rpm_of(&[(1000, 6, &[name]), (1001, 6, &[version]), (1002, 6, &["1"]), (1021, 6, &["linux"]), (1022, 6, &["x86_64"]), (1047, 8, &[name, "libown.so.1()(64bit)"]), (1049, 8, &["/bin/sh", "rpmlib(CompressedFileNames)", "config(x)", "(a if b)", "libown.so.1()(64bit)", "libc.so.6()(64bit)", "libc.so.6(GLIBC_2.34)(64bit)", "libone"]), (1125, 6, &["gzip"])], &gz(&cpio_of(all)))
+}
+/// SHA-256, for what tools here pack with one. AXIOM's own is in `system/crypto`, which this crate doesn't use.
+pub fn sha256(b: &[u8]) -> [u8; 32] {
+    // The first 32 bits behind the point of the square and cube roots of the first primes.
+    let root = |p: u64, cube: bool| { let (mut lo, mut hi) = (0u128, 1u128 << 36); while hi - lo > 1 { let m = (lo + hi) / 2; if if cube { m * m * m <= (p as u128) << 96 } else { m * m <= (p as u128) << 64 } { lo = m } else { hi = m } } lo as u32 };
+    let primes: Vec<u64> = (2..312).filter(|n| (2..*n).all(|d| n % d != 0)).collect();
+    let k: Vec<u32> = primes.iter().map(|p| root(*p, true)).collect();
+    let mut h: Vec<u32> = primes[..8].iter().map(|p| root(*p, false)).collect();
+    let mut m = b.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 { m.push(0); }
+    m.extend((b.len() as u64 * 8).to_be_bytes());
+    for c in m.chunks(64) {
+        let mut w: Vec<u32> = c.chunks(4).map(|x| u32::from_be_bytes(x.try_into().unwrap())).collect();
+        for i in 16..64 { let (a, b) = (w[i - 15], w[i - 2]); w.push(w[i - 16].wrapping_add(a.rotate_right(7) ^ a.rotate_right(18) ^ a >> 3).wrapping_add(w[i - 7]).wrapping_add(b.rotate_right(17) ^ b.rotate_right(19) ^ b >> 10)); }
+        let mut v = h.clone();
+        for i in 0..64 {
+            let (a, e) = (v[0], v[4]);
+            let x = v[7].wrapping_add(e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25)).wrapping_add(e & v[5] ^ !e & v[6]).wrapping_add(k[i]).wrapping_add(w[i]);
+            let y = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)).wrapping_add(a & v[1] ^ a & v[2] ^ v[1] & v[2]);
+            v.rotate_right(1);
+            (v[4], v[0]) = (v[4].wrapping_add(x), x.wrapping_add(y));
+        }
+        for i in 0..8 { h[i] = h[i].wrapping_add(v[i]); }
+    }
+    h.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<_>>().try_into().unwrap()
+}
 pub fn deb(name: &str, version: &str, all: &[Piece]) -> Vec<u8> { deb_of(&format!("Package: {name}\nVersion: {version}\nArchitecture: amd64\nDepends: libc6 (>= 2.35), libone | libtwo\n"), &gz(&tar_of(all)), ".gz") }

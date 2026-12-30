@@ -1,10 +1,10 @@
-//! What is in a package: `ar` and `tar` archives, the `control` file, `.desktop` files, and the record of what was placed.
+//! What is in a package: `ar`, `tar` and `cpio` archives, the `control` file, the header of an `.rpm`, `.desktop` files, and the record of what was placed.
 //! Everything read here was downloaded. Nothing makes a system call or panics, and sizes are compared with what is
 //! there before they are used.
-use std::{collections::HashSet, fmt::Write};
+use std::{collections::{HashMap, HashSet}, fmt::Write};
 
 #[derive(Debug, PartialEq, Clone)]
-pub enum Bad { Damaged(&'static str), Unsafe(&'static str) }
+pub enum Bad { Damaged(&'static str), Unsafe(&'static str), /** Packed in a way AXIOM doesn't know, and its name. */ Unknown(&'static str) }
 use Bad::*;
 pub const OUTSIDE: &str = "it tries to write outside its own folders";
 pub const UNSHOWN: &str = "it has a name that can't be shown";
@@ -20,6 +20,8 @@ pub const LENGTH: usize = 1000;
 /// The longest part of a path that AXIOM's kernel takes, in bytes.
 const PART: usize = 255;
 const CUT: Bad = Damaged("it ends too early");
+const HEADER: Bad = Damaged("a header in it makes no sense");
+const SILENT: Bad = Damaged("it doesn't say what it is");
 const NUMBER: Bad = Damaged("a number in it makes no sense");
 
 /// Text that can stand in a line of the record and on the screen.
@@ -38,12 +40,14 @@ pub fn fitting(b: &[u8]) -> Result<String, Bad> { clean(b).and_then(|p| if p.spl
 /// Whether a package may call itself this. It becomes the name of a file.
 pub fn named(s: &str) -> bool { (1..=100).contains(&s.len()) && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._".contains(&b)) }
 
+fn versioned(s: &str) -> bool { (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._:~^".contains(&b)) }
+
 pub fn members(b: &[u8]) -> Result<Vec<(&str, &[u8])>, Bad> {
     let mut b = b.strip_prefix(b"!<arch>\n").ok_or(Damaged("it doesn't begin like a package"))?;
     let mut all = Vec::new();
     while !b.is_empty() {
         let (h, rest) = b.split_at_checked(60).ok_or(CUT)?;
-        if &h[58..] != b"`\n" { return Err(Damaged("a header in it makes no sense")); }
+        if &h[58..] != b"`\n" { return Err(HEADER); }
         let size = std::str::from_utf8(&h[48..58]).ok().and_then(|s| s.trim_end().parse::<usize>().ok()).ok_or(NUMBER)?;
         let (data, rest) = rest.split_at_checked(size).ok_or(CUT)?;
         all.push((shown(&h[..16])?.trim_end().trim_end_matches('/'), data));
@@ -63,6 +67,8 @@ fn number(b: &[u8]) -> Result<u64, Bad> {
     let s = std::str::from_utf8(until_zero(b)).map_err(|_| NUMBER)?.trim_matches(' ');
     if s.is_empty() { Ok(0) } else { u64::from_str_radix(s, 8).map_err(|_| NUMBER) }
 }
+/// Where a link leads. It may be anywhere: nothing is placed through a link of the package's own.
+fn leads(b: &[u8]) -> Result<String, Bad> { let t = shown(b)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } Ok(t.into()) }
 pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
     let (mut all, mut at) = (Vec::new(), 0usize);
     // What came before an entry and belongs to it: its long name, its long target, its size.
@@ -87,7 +93,7 @@ pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
                 let mut r = data;
                 while !r.is_empty() {
                     // "27 path=some/name\n", where 27 counts the whole line.
-                    let bad = || Damaged("a header in it makes no sense");
+                    let bad = || HEADER;
                     let gap = r.iter().take(21).position(|c| *c == b' ').ok_or_else(bad)?;
                     let n = std::str::from_utf8(&r[..gap]).ok().and_then(|s| s.parse::<usize>().ok()).filter(|n| *n > gap + 1 && *n <= r.len()).ok_or_else(bad)?;
                     let line = r[gap + 1..n].strip_suffix(b"\n").ok_or_else(bad)?;
@@ -112,7 +118,7 @@ pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
             b'0' | 0 if name.ends_with(b"/") => What::Folder,
             b'0' | b'7' | 0 => What::File(data),
             b'1' => What::Hard(fitting(to)?),
-            b'2' => { let t = shown(to)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } What::Link(t.into()) }
+            b'2' => What::Link(leads(to)?),
             b'5' => What::Folder,
             _ => return Err(Unsafe(STRANGE)),
         };
@@ -123,7 +129,39 @@ pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
     Ok(all)
 }
 
-/// From the package's `control` file. `size` is what it says of itself, in bytes.
+/// The archive in an `.rpm`.
+pub fn cpio(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
+    let (mut all, mut at) = (Vec::<Entry>::new(), 0usize);
+    // Files with several names: where the first of them is in `all`. Only the last has the data, and `plan` needs it at the first.
+    let mut same: HashMap<[usize; 3], usize> = HashMap::new();
+    loop {
+        match b.get(at..at + 6).ok_or(CUT)? { b"070701" | b"070702" => {} b"07070X" => return Err(Unknown("rpm 6")), _ => return Err(HEADER) }
+        let h = b.get(at + 6..at + 110).ok_or(CUT)?;
+        let mut f = [0usize; 13];
+        for (f, h) in f.iter_mut().zip(h.chunks(8)) { for c in h { *f = *f << 4 | (*c as char).to_digit(16).ok_or(NUMBER)? as usize; } }
+        let [number, mode, _, _, names, time, size, major, minor, _, _, len, _] = f;
+        if !(1..=4096).contains(&len) { return Err(NUMBER); }
+        let name = b.get(at + 110..at + 110 + len).ok_or(CUT)?.strip_suffix(&[0]).ok_or(HEADER)?;
+        if name == b"TRAILER!!!" { return Ok(all); }
+        let start = (at + 110 + len).next_multiple_of(4);
+        let data = b.get(start..).and_then(|r| r.get(..size)).ok_or(CUT)?;
+        at = (start + size).next_multiple_of(4);
+        let path = fitting(name)?;
+        let mut what = match mode & 0o170000 { 0o040000 => What::Folder, 0o100000 => What::File(data), 0o120000 => What::Link(leads(data)?), _ => return Err(Unsafe(STRANGE)) };
+        if path.is_empty() { if matches!(what, What::Folder) { continue; } return Err(Unsafe(UNSHOWN)); }
+        if all.len() == MANY { return Err(Unsafe(CROWD)); }
+        if names > 1 && matches!(what, What::File(_)) {
+            let first = *same.entry([number, major, minor]).or_insert(all.len());
+            if let Some(Entry { path, what: What::File(d), .. }) = all.get_mut(first) {
+                if d.is_empty() { *d = data; } else if !data.is_empty() && *d != data { return Err(Damaged("two things in it are one file and differ")); }
+                what = What::Hard(path.clone());
+            }
+        }
+        all.push(Entry { path, mode: mode as u32, time: time as u64, what });
+    }
+}
+
+/// What a package says of itself. `size` is in bytes.
 pub struct Control { pub name: String, pub version: String, pub made_for: String, pub size: u64, pub needs: Vec<String> }
 pub fn control(b: &[u8]) -> Result<Control, Bad> {
     let t = String::from_utf8_lossy(b);
@@ -133,9 +171,9 @@ pub fn control(b: &[u8]) -> Result<Control, Bad> {
         else if let Some((k, v)) = l.split_once(':') { fields.push((k, v.trim().into())); }
     }
     let get = |k: &str| fields.iter().find(|f| f.0.eq_ignore_ascii_case(k)).map(|f| f.1.as_str());
-    let must = |k| get(k).ok_or(Damaged("it doesn't say what it is"));
+    let must = |k| get(k).ok_or(SILENT);
     let (name, version, made_for) = (must("Package")?, must("Version")?, must("Architecture")?);
-    if !named(name) || !(1..=100).contains(&version.len()) || !version.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-._:~".contains(&b)) || !named(made_for) { return Err(Unsafe(NAMELESS)); }
+    if !named(name) || !versioned(version) || !named(made_for) { return Err(Unsafe(NAMELESS)); }
     let (mut needs, mut known) = (Vec::new(), HashSet::new());
     for n in get("Depends").unwrap_or("").split(',') {
         // "libvulkan1 (>= 1.2) | libegl1:any" in the words of a person.
@@ -144,6 +182,67 @@ pub fn control(b: &[u8]) -> Result<Control, Bad> {
         if !n.is_empty() && known.insert(n.clone()) { needs.push(n); }
     }
     Ok(Control { name: name.into(), version: version.into(), made_for: made_for.into(), size: get("Installed-Size").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).saturating_mul(1024), needs })
+}
+/// A list of numbered facts: 16 bytes for each, which say what kind it is and where in `data` it begins.
+struct Tags<'a> { list: &'a [u8], data: &'a [u8] }
+fn big(b: &[u8], at: usize) -> Option<usize> { Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize) }
+impl<'a> Tags<'a> {
+    /// The one at the start of `b`, and how long it is.
+    fn read(b: &'a [u8]) -> Result<(Tags<'a>, usize), Bad> {
+        let h = b.get(..16).ok_or(CUT)?;
+        if h[..4] != [0x8E, 0xAD, 0xE8, 1] { return Err(HEADER); }
+        let (n, size) = (big(h, 8).ok_or(CUT)?, big(h, 12).ok_or(CUT)?);
+        if n > 65535 || size > 256 << 20 { return Err(NUMBER); }
+        let (list, rest) = b[16..].split_at_checked(n * 16).ok_or(CUT)?;
+        Ok((Tags { list, data: rest.get(..size).ok_or(CUT)? }, 16 + n * 16 + size))
+    }
+    fn find(&self, tag: usize, kinds: &[usize]) -> Result<Option<(&'a [u8], usize, usize)>, Bad> {
+        let Some(e) = self.list.chunks(16).find(|e| big(e, 0) == Some(tag)) else { return Ok(None) };
+        let [kind, at, n] = [4, 8, 12].map(|i| big(e, i).unwrap_or(0));
+        if !kinds.contains(&kind) || n == 0 { return Err(HEADER); }
+        Ok(Some((self.data.get(at..).ok_or(CUT)?, n, kind)))
+    }
+    fn number(&self, tag: usize) -> Result<Option<u64>, Bad> {
+        let Some((b, _, kind)) = self.find(tag, &[4, 5])? else { return Ok(None) };
+        b.get(..if kind == 4 { 4 } else { 8 }).ok_or(CUT).map(|b| Some(b.iter().fold(0, |a, c| a << 8 | *c as u64)))
+    }
+    fn texts(&self, tag: usize) -> Result<Vec<&'a [u8]>, Bad> {
+        let Some((mut b, n, _)) = self.find(tag, &[6, 8, 9])? else { return Ok(Vec::new()) };
+        // Each takes a byte at least, so this ends.
+        let mut all = Vec::new();
+        for _ in 0..n { let end = b.iter().position(|c| *c == 0).ok_or(CUT)?; all.push(&b[..end]); b = &b[end + 1..]; }
+        Ok(all)
+    }
+    fn text(&self, tag: usize) -> Result<Option<String>, Bad> { Ok(self.texts(tag)?.first().map(|t| String::from_utf8_lossy(t).into_owned())) }
+}
+/// An `.rpm` up to its archive. `ending` is how that is packed, as the end of a file's name; `sum` is the SHA-256 it must have.
+pub struct Rpm<'a> { pub says: Control, pub system: String, /** A program's text, to be made into one. */ pub source: bool, pub packed: &'a [u8], pub ending: String, pub sum: Option<String> }
+pub fn rpm(b: &[u8]) -> Result<Rpm<'_>, Bad> {
+    let lead = b.get(..96).ok_or(CUT)?;
+    // A signature, which numbers things differently.
+    let at = 96 + Tags::read(&b[96..])?.1.next_multiple_of(8);
+    let (t, n) = Tags::read(b.get(at..).ok_or(CUT)?)?;
+    let packed = &b[at + n..];
+    let must = |tag| t.text(tag)?.ok_or(SILENT);
+    let (name, made_for, system) = (must(1000)?, must(1022)?, must(1021)?);
+    let epoch = t.number(1003)?.filter(|e| *e > 0).map_or(String::new(), |e| format!("{e}:"));
+    let version = format!("{epoch}{}-{}", must(1001)?, must(1002)?);
+    if !named(&name) || !versioned(&version) || !named(&made_for) || !named(&system) { return Err(Unsafe(NAMELESS)); }
+    if t.text(1124)?.is_some_and(|k| k != "cpio") { return Err(Damaged("it isn't an .rpm package of a kind AXIOM knows")); }
+    let (own, mut known, mut needs) = (t.texts(1047)?.into_iter().collect::<HashSet<_>>(), HashSet::new(), Vec::new());
+    for n in t.texts(1049)? {
+        // "libc.so.6(GLIBC_2.34)(64bit)" in the words of a person. Some are about `rpm` itself, or choices for it to make.
+        if own.contains(n) || [&b"/"[..], b"(", b"rpmlib(", b"config(", b"rtld("].iter().any(|p| n.starts_with(p)) { continue; }
+        let n = String::from_utf8_lossy(n.split(|c| *c == b'(').next().unwrap_or(&[])).into_owned();
+        if named(&n) && known.insert(n.clone()) { needs.push(n); }
+    }
+    let ending = match packed {
+        [0x1F, 0x8B, ..] => ".gz".into(), [0xFD, b'7', b'z', b'X', b'Z', 0, ..] => ".xz".into(), [0x28, 0xB5, 0x2F, 0xFD, ..] => ".zst".into(), [b'0', b'7', b'0', b'7', b'0', ..] => String::new(),
+        _ => format!(".{}", t.text(1125)?.filter(|n| named(n)).ok_or(Damaged("its packed data makes no sense"))?),
+    };
+    let sum = if t.number(5093)? == Some(8) { t.text(5092)? } else { None };
+    let size = match t.number(5009)? { Some(n) => n, None => t.number(1009)?.unwrap_or(0) };
+    Ok(Rpm { says: Control { name, version, made_for, size, needs }, system, source: lead[6..8] == [0, 1] || t.find(1106, &[4, 6, 8, 9])?.is_some(), packed, ending, sum })
 }
 /// The program a `.desktop` file starts.
 pub fn starter(b: &[u8]) -> Option<String> {

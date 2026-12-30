@@ -13,6 +13,8 @@ use boxes::*;
 use common::{skip, temp};
 use squeeze::*;
 
+/// `unxz` with this computer's SHA-256.
+fn unxz(b: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> { squeeze::unxz(b, limit, common::sha256) }
 type Decoder = fn(&[u8], usize) -> Result<Vec<u8>, &'static str>;
 
 struct Dice(u64);
@@ -83,15 +85,17 @@ fn gzip_comes_back() {
 #[test]
 fn nonsense_in_gzip_does_no_harm() { nonsense(gunzip, &seeds("gzip", &[&["-1"], &["-9"]]), 200_000, 1); }
 
-const XZ: &[&[&str]] = &[&["-c"], &["-0"], &["-9"], &["-9e", "-C", "crc32"], &["-1", "-C", "none"], &["-T2", "--block-size=70000"], &["--x86", "--lzma2=preset=6"], &["--lzma2=preset=1,lc=0,lp=3,pb=0"], &["--lzma2=preset=6,lc=1,lp=2,pb=4"]];
+const XZ: &[&[&str]] = &[&["-c"], &["-0"], &["-9"], &["-9e", "-C", "crc32"], &["-1", "-C", "none"], &["-T2", "--block-size=70000"], &["--x86", "--lzma2=preset=6"], &["--lzma2=preset=1,lc=0,lp=3,pb=0"], &["--lzma2=preset=6,lc=1,lp=2,pb=4"], &["-2", "-C", "sha256"]];
 const ZSTD: &[&[&str]] = &[&["-c", "-q"], &["-q", "-1", "--no-check"], &["-q", "-19"], &["-q", "--ultra", "-22"], &["-q", "--fast=5"], &["-q", "-3", "--long=27"]];
 #[test]
 fn xz_comes_back() {
     gives_back(unxz, "xz", XZ);
-    for (args, why) in [(&["-C", "sha256"][..], "it uses a kind of checksum AXIOM doesn't have"), (&["--delta=dist=4", "--lzma2"], "it uses a filter AXIOM doesn't have")] { if let Some(p) = through("xz", args, b"hello") { assert_eq!(unxz(&p, 100), Err(why)); } }
-    let Some(mut p) = through("xz", &["-C", "crc32"], &samples()[6][..5000]) else { return };
-    p[2000] ^= 1; // noise is stored as it is, so only the checksum can tell
-    assert_eq!(unxz(&p, 5000), Err("its checksum doesn't fit"));
+    for (args, why) in [(&["--delta=dist=4", "--lzma2"][..], "it uses a filter AXIOM doesn't have")] { if let Some(p) = through("xz", args, b"hello") { assert_eq!(unxz(&p, 100), Err(why)); } }
+    for sum in ["crc32", "crc64", "sha256"] {
+        let Some(mut p) = through("xz", &["-C", sum], &samples()[6][..5000]) else { return };
+        p[2000] ^= 1; // noise is stored as it is, so only the checksum can tell
+        assert_eq!(unxz(&p, 5000), Err("its checksum doesn't fit"), "{sum}");
+    }
 }
 #[test]
 fn zstd_comes_back() {
@@ -175,6 +179,115 @@ fn names_are_cleaned_or_refused() {
     assert_eq!(fitting("Ź".repeat(128).as_bytes()), Err(Bad::Unsafe(LONG)));
     for a in [&b"a\nb"[..], b"a\tb", b"a\x7f", b"\x1b[2J", b"a\xff", "a\u{85}b".as_bytes()] { assert_eq!(clean(a), Err(Bad::Unsafe(UNSHOWN)), "{a:?}"); }
 }
+/// What `rpmbuild` packs comes out as `rpm2cpio` and `cpio` see it.
+#[test]
+fn rpm_packages_are_read_as_rpm_writes_them() {
+    let dir = temp("rpm");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = "Name: made\nVersion: 1.0^git2\nRelease: 3\nEpoch: 2\nSummary: x\nLicense: x\nRequires: libone, (a if b)\nProvides: own\nRequires: own\n%description\nx\n%install\nmkdir -p %{buildroot}/usr/share/made/empty; cd %{buildroot}/usr/share/made\n\
+        seq 1 40000 > a; ln a b; ln a z; : > none; printf 123 > odd; ln none none2; ln -s ../a link; echo x > 'Źdźbło 世'; echo ghost > ghost; cp /bin/true run; chmod 4755 run\n%files\n%ghost /usr/share/made/ghost\n%attr(4755,root,root) /usr/share/made/run\n\
+        %dir /usr/share/made\n%dir /usr/share/made/empty\n/usr/share/made/a\n/usr/share/made/b\n/usr/share/made/z\n/usr/share/made/n*\n/usr/share/made/odd\n/usr/share/made/link\n/usr/share/made/Ź*\n";
+    std::fs::write(dir.join("made.spec"), spec).unwrap();
+    for (way, name) in [("w9.gzdio", ""), ("w6.xzdio", ""), ("w7T0.xzdio", ""), ("w19.zstdio", ""), ("w.ufdio", ""), ("w9.bzdio", "bzip2"), ("w9.lzdio", "lzma")] {
+        let top = dir.join(way);
+        let o = Command::new("rpmbuild").arg("-bb").arg(dir.join("made.spec")).env("HOME", &dir).args(["--define", &format!("_topdir {}", top.display()), "--define", &format!("_binary_payload {way}"), "--define", "debug_package %{nil}", "--define", "__os_install_post %{nil}", "--define", "_build_id_links none", "--target", "x86_64-linux"]).output();
+        let Ok(o) = o else { return skip("There's no rpmbuild on this computer") };
+        assert!(o.status.success(), "{way}: {}", String::from_utf8_lossy(&o.stderr));
+        let file = top.join("RPMS/x86_64/made-1.0^git2-3.x86_64.rpm");
+        let to = top.join("ours");
+        let (ok, said) = unpack(&["--to".as_ref(), to.as_os_str(), file.as_os_str()]);
+        if !name.is_empty() { assert!(!ok && said.ends_with(&format!("is packed in a way AXIOM can't open yet ({name}).\n")), "{way}: {said}"); continue; }
+        assert!(ok && said.starts_with("made 2:1.0^git2-3: 9 files added to "), "{way}: {said}");
+        let theirs = top.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        let o = Command::new("sh").args(["-c", "rpm2cpio \"$0\" | cpio -idm --quiet"]).arg(&file).current_dir(&theirs).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let look = |d: &std::path::Path| { let o = Command::new("sh").args(["-c", "find . -mindepth 1 -printf '%P %y %l ' -a \\( -type f -printf '%m %T@ %n ' -exec md5sum {} \\; -o -printf '\n' \\) | sort"]).current_dir(d).output().unwrap(); String::from_utf8(o.stdout).unwrap() };
+        let (a, b) = (look(&to), look(&theirs));
+        // What asks for another person's rights is never kept.
+        assert_eq!(a, b.replace(" 4755 ", " 755 "), "{way}");
+        assert!(a.contains("Źdźbło 世") && a.contains("/z f  644") && !a.contains("ghost") && a.lines().count() == 13, "{a}");
+        // A changed byte anywhere in the payload is noticed, whatever it is packed with.
+        let mut bad = std::fs::read(&file).unwrap();
+        let n = bad.len();
+        bad[n - 3000] ^= 1;
+        std::fs::write(&file, bad).unwrap();
+        let (ok, said) = unpack(&["--list".as_ref(), file.as_os_str()]);
+        assert!(!ok && said.ends_with("is damaged: its checksum doesn't fit.\n"), "{way}: {said}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn an_rpm_says_what_it_is() {
+    use common::rpm_of;
+    let all: Vec<(u32, u32, &[&str])> = vec![(1000, 6, &["made"]), (1001, 6, &["1.0^a"]), (1002, 6, &["2"]), (1021, 6, &["linux"]), (1022, 6, &["noarch"]), (1009, 4, &["5000"]), (1047, 8, &["made", "lib.so.1()(64bit)"]),
+        (1049, 8, &["/bin/sh", "rpmlib(X)", "config(made)", "rtld(GNU_HASH)", "(a if b)", "lib.so.1()(64bit)", "libc.so.6(GLIBC_2.34)(64bit)", "libc.so.6()(64bit)", "bash", "../../x"]), (1125, 6, &["gzip"])];
+    let with = |tag: u32, kind: u32, v: &'static [&'static str]| { let mut t: Vec<_> = all.iter().filter(|t| t.0 != tag).copied().collect(); t.push((tag, kind, v)); rpm_of(&t, b"\x1f\x8b") };
+    let without = |tag: u32| rpm_of(&all.iter().filter(|t| t.0 != tag).copied().collect::<Vec<_>>(), b"");
+    let b = with(1125, 6, &["gzip"]);
+    let r = rpm(&b).unwrap();
+    assert_eq!((r.says.name.as_str(), r.says.version.as_str(), r.says.made_for.as_str(), r.says.size, r.system.as_str(), r.source, r.ending.as_str(), r.packed), ("made", "1.0^a-2", "noarch", 5000, "linux", false, ".gz", &b"\x1f\x8b"[..]));
+    assert_eq!(r.says.needs, ["libc.so.6", "bash"]);
+    assert_eq!(rpm(&with(1003, 4, &["0"])).unwrap().says.version, "1.0^a-2");
+    assert_eq!(rpm(&with(1003, 4, &["7"])).unwrap().says.version, "7:1.0^a-2");
+    assert!(rpm(&with(1106, 4, &["1"])).unwrap().source);
+    let mut lead = b.clone();
+    lead[7] = 1;
+    assert!(rpm(&lead).unwrap().source);
+    for (way, ending) in [(&b"\x28\xb5\x2f\xfd"[..], ".zst"), (b"\xfd7zXZ\0", ".xz"), (b"070701", ""), (b"BZh", ".gzip")] { assert_eq!(rpm(&rpm_of(&all, way)).unwrap().ending, ending); }
+    for tag in [1000, 1001, 1002, 1021, 1022] { assert!(matches!(rpm(&without(tag)), Err(Bad::Damaged(_))), "{tag}"); }
+    for (tag, kind, v) in [(1000, 6, &["../x"][..]), (1000, 6, &[".x"]), (1001, 6, &["1/2"]), (1022, 6, &["a b"])] { assert_eq!(rpm(&with(tag, kind, v)).err(), Some(Bad::Unsafe(NAMELESS)), "{tag} {v:?}"); }
+    // Of another kind than it must be, and an archive of another kind.
+    for (tag, kind, v) in [(1000, 4, &["7"][..]), (1003, 6, &["7"]), (1049, 4, &["1"]), (1124, 6, &["drpm"])] { assert!(matches!(rpm(&with(tag, kind, v)), Err(Bad::Damaged(_))), "{tag} {kind}"); }
+    // Counts, sizes and places that lie. The second header begins behind the first, which is padded to 8.
+    let at = 96 + common::rpm_header(&[(1000, 4, &["77"]), (1004, 6, &["x"])]).len().next_multiple_of(8);
+    for (i, v) in [(8, u32::MAX), (8, 65536), (12, u32::MAX), (12, 1 << 30), (16 + 8, u32::MAX), (16 + 8, 1 << 20), (16 + 12, 0)] {
+        let mut l = b.clone();
+        l[at + i..][..4].copy_from_slice(&u32::to_be_bytes(v));
+        assert!(matches!(rpm(&l), Err(Bad::Damaged(_))), "{i} {v}");
+    }
+    // A text without an end, and a list that says it has more than there are.
+    let end = |tags: &[(u32, u32, &[&str])]| { let mut h = common::rpm_header(tags); h.pop(); [&b[..at], &h[..]].concat() };
+    let mut last = all.clone();
+    last.push((1106, 6, &["x"]));
+    assert!(rpm(&[&b[..at], &common::rpm_header(&last)[..]].concat()).is_ok());
+    let needs: Vec<_> = all.iter().filter(|t| t.0 != 1049).chain(all.iter().filter(|t| t.0 == 1049)).copied().collect();
+    let mut short = end(&needs);
+    assert!(rpm(&short).is_err());
+    short = [&b[..at], &common::rpm_header(&needs)[..]].concat();
+    assert!(rpm(&short).is_ok());
+    let count = at + 16 + 16 * (needs.len() - 1) + 12;
+    short[count..count + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(rpm(&short).is_err());
+}
+/// One file with several names has its data at the last, and `plan` wants it at the first.
+#[test]
+fn cpio_archives_are_read() {
+    use common::cpio_of;
+    let t = cpio_of(&[(b'5', "./usr/", 0o755, "", b""), (b'0', "./usr/a", 0o4755, "", b"data!"), (b'0', "usr/none", 0o600, "", b""), (b'1', "./usr/b", 0o644, "./usr/a", b""), (b'2', "./usr/l", 0o777, "../a", b""), (b'1', "./usr/c", 0o644, "./usr/a", b""), (b'1', "usr/none2", 0o600, "usr/none", b"")]);
+    let all = cpio(&t).unwrap();
+    let see: Vec<String> = all.iter().map(|e| format!("{} {:o} {} {}", e.path, e.mode & 0o7777, e.time, match &e.what { What::Folder => "folder".into(), What::File(b) => format!("file {}", String::from_utf8_lossy(b)), What::Link(t) => format!("link {t}"), What::Hard(t) => format!("hard {t}") })).collect();
+    assert_eq!(see, ["usr 755 1000000000 folder", "usr/a 4755 1000000000 file data!", "usr/none 600 1000000000 file ", "usr/b 644 1000000000 hard usr/a", "usr/l 777 1000000000 link ../a", "usr/c 644 1000000000 hard usr/a", "usr/none2 600 1000000000 hard usr/none"]);
+    // Everything after the archive's end is ignored; without the end it was cut off.
+    assert!(cpio(&[&t[..], b"junk"].concat()).is_ok());
+    for cut in [0, 5, 109, 112, t.len() - 124, t.len() - 1 - 120] { assert!(cpio(&t[..cut]).is_err(), "{cut}"); }
+    let one = cpio_of(&[(b'0', "x", 0o644, "", b"y")]);
+    let change = |at: usize, to: &[u8]| { let mut b = one.clone(); b[at..at + to.len()].copy_from_slice(to); cpio(&b).map(|v| v.len()) };
+    assert_eq!(change(0, b"070702"), Ok(1));
+    assert_eq!(change(0, b"07070X"), Err(Bad::Unknown("rpm 6")));
+    // A sign, a blank and a letter aren't digits. Names: none, too long, without an end, with a zero inside.
+    for (at, to) in [(6, &b"+0000001"[..]), (6, b" 0000001"), (54, b"0000000g"), (54, b"FFFFFFFF"), (94, b"00000000"), (94, b"00001001"), (94, b"FFFFFFFF"), (111, b"x"), (14, b"0000C1A4"), (0, b"070703")] { assert!(change(at, to).is_err(), "{at} {to:?}"); }
+    assert_eq!(change(14, b"000021A4"), Err(Bad::Unsafe(STRANGE)));
+    // Two names that both have data, but not the same.
+    let two = |a: &[u8], b: &[u8]| { let mut t = cpio_of(&[(b'0', "x", 0o644, "", a), (b'0', "y", 0o644, "", b)]); let second = 112 + a.len().next_multiple_of(4); for at in [0, second] { t[at + 6..at + 14].copy_from_slice(b"00000009"); t[at + 38..at + 46].copy_from_slice(b"00000002"); } cpio(&t).map(|v| matches!(v[1].what, What::Hard(_))) };
+    assert_eq!((two(b"one", b"one"), two(b"one", b"")), (Ok(true), Ok(true)));
+    assert!(two(b"one", b"two").is_err());
+    // Some tools give every file the same number, and each has one name.
+    let mut t = cpio_of(&[(b'0', "x", 0o644, "", b"one"), (b'0', "y", 0o644, "", b"two")]);
+    t[116 + 6..116 + 14].copy_from_slice(b"00000001");
+    assert!(matches!(cpio(&t).unwrap()[1].what, What::File(b"two")));
+}
 /// `unpack` itself, on this computer. What it said, and whether all went well.
 fn unpack(args: &[&std::ffi::OsStr]) -> (bool, String) {
     let o = Command::new(axiom_host::UNPACK).args(args).output().unwrap();
@@ -249,6 +362,19 @@ fn members_are_found() {
     let m = members(&deb).unwrap();
     assert_eq!(m, [("debian-binary", &b"2.0\n"[..]), ("control.tar", b"abc"), ("_gpgorigin", b"?"), ("data.tar.xz", b"defg")]);
     assert!(members(&deb[..deb.len() - 1]).is_err() && members(b"!<arch>\nxx").is_err() && members(b"nothing").is_err());
+}
+#[test]
+fn nonsense_in_rpm_does_no_harm() {
+    let pieces: &[common::Piece] = &[(b'5', "d", 0o755, "", b""), (b'0', "d/f", 0o644, "", b"text"), (b'1', "d/g", 0o644, "d/f", b""), (b'2', "l", 0o777, "d/f", b"")];
+    let (file, list) = (common::rpm("a", "1", pieces), common::cpio_of(pieces));
+    let mut d = Dice(5);
+    for _ in 0..200_000 {
+        let (mut r, mut c) = (file.clone(), list.clone());
+        for _ in 0..1 + d.below(4) { let i = 96 + d.below(500); r[i] = if d.below(2) == 0 { d.next() as u8 } else { [0, 1, 4, 6, 8, 9, 255][d.below(7)] }; }
+        for _ in 0..1 + d.below(3) { let i = d.below(c.len()); c[i] = if d.below(3) == 0 { d.next() as u8 } else { b"0123456789abcdefFX"[d.below(18)] }; }
+        if d.below(4) == 0 { let n = d.below(r.len()); r.truncate(n); let n = d.below(c.len()); c.truncate(n); }
+        let _ = (rpm(&r).map(|r| r.packed.len()), cpio(&c));
+    }
 }
 #[test]
 fn nonsense_in_boxes_does_no_harm() {

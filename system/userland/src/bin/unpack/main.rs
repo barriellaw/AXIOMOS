@@ -1,4 +1,4 @@
-//! Opens installer packages (`.deb` so far): places what is in one, starts its program, and takes it out again.
+//! Opens installer packages (`.deb` and `.rpm`): places what is in one, starts its program, and takes it out again.
 //! The whole package is checked before the first file is placed, nothing that is there is ever written over, and a record
 //! says what to take out. docs/specs/19-packages.md has the rules; `boxes.rs` and `squeeze.rs` read the formats.
 mod boxes;
@@ -24,16 +24,18 @@ fn main() {
         ["--installed"] => inside().and_then(|_| installed()),
         ["--remove", name] => inside().and_then(|_| remove(name)),
         [file, ..] if !file.starts_with("--") => inside().and_then(|_| run(Path::new(&args[0]), &args[1..])),
-        _ => Err("Use:\n  unpack FILE              put a .deb package's files in place and start its program\n  unpack --list FILE       show what is in it\n  unpack --to FOLDER FILE  only unpack it, into a folder\n  unpack --installed       name the packages whose files are in place\n  unpack --remove NAME     take one out again".into()),
+        _ => Err("Use:\n  unpack FILE              put a package's files in place and start its program\n  unpack --list FILE       show what is in it\n  unpack --to FOLDER FILE  only unpack it, into a folder\n  unpack --installed       name the packages whose files are in place\n  unpack --remove NAME     take one out again".into()),
     };
     if let Err(why) = done { eprintln!("{why}"); std::process::exit(1); }
 }
 
-/// `data` says where in `whole` the packed files are: a second copy of a large package wouldn't fit in memory.
-struct Package { file: String, says: Control, whole: Vec<u8>, data: std::ops::Range<usize>, ending: String }
+/// `data` says where in `whole` the packed files are: a second copy of a large package wouldn't fit in memory. `read` knows the archive in them.
+struct Package { file: String, says: Control, whole: Vec<u8>, data: std::ops::Range<usize>, ending: String, read: for<'a> fn(&'a [u8]) -> Result<Vec<Entry<'a>>, Bad> }
+const RPM: [u8; 4] = [0xED, 0xAB, 0xEE, 0xDB];
 /// The last part of a path, for messages.
 fn short(p: &Path) -> String { p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().chars().filter(|c| !c.is_control()).collect() }
-fn wrong(file: &str, b: Bad) -> String { match b { Bad::Damaged(w) => format!("{file} is damaged: {w}."), Bad::Unsafe(w) => format!("{file} isn't safe to unpack: {w}.") } }
+fn wrong(file: &str, b: Bad) -> String { match b { Bad::Damaged(w) => format!("{file} is damaged: {w}."), Bad::Unsafe(w) => format!("{file} isn't safe to unpack: {w}."), Bad::Unknown(w) => unknown(file, w) } }
+fn unknown(file: &str, way: &str) -> String { format!("{file} is packed in a way AXIOM can't open yet ({way}).") }
 impl Package {
     fn open(path: &Path) -> Result<Package, String> {
         let file = short(path);
@@ -42,6 +44,18 @@ impl Package {
         if needs > free { return Err(format!("{file} needs {} MB, and AXIOM has memory for {} MB. Nothing was added.", needs.div_ceil(MB), free / MB)); }
         let b = fs::read(path).map_err(unread)?;
         let bad = |b| wrong(&file, b);
+        // Where a part of the file is in it.
+        let within = |d: &[u8]| { let at = d.as_ptr() as usize - b.as_ptr() as usize; at..at + d.len() };
+        let other = |what: &str, name: &str| Err(format!("{file} was made for a different {what} ({name})."));
+        if b.starts_with(&RPM) {
+            let r = rpm(&b).map_err(bad)?;
+            if r.source { return Err(format!("{file} holds a program's source text, not the program. Look for the same name without .src.")); }
+            if r.system != "linux" { return other("system", &r.system); }
+            if !["x86_64", "noarch"].contains(&r.says.made_for.as_str()) { return other("kind of processor", &r.says.made_for); }
+            if r.sum.is_some_and(|s| s != crypto::sum(&[r.packed]).iter().map(|b| format!("{b:02x}")).collect::<String>()) { return Err(bad(Bad::Damaged("its checksum doesn't fit"))); }
+            let (data, ending, says) = (within(r.packed), r.ending, r.says);
+            return Ok(Package { says, data, ending, file, whole: b, read: cpio });
+        }
         let all = members(&b).map_err(bad)?;
         if !all.first().is_some_and(|m| m.0 == "debian-binary" && m.1.starts_with(b"2.")) { return Err(bad(Bad::Damaged("it isn't a .deb package of a kind AXIOM knows"))); }
         let find = |what: &str| all.iter().find_map(|(n, d)| n.strip_prefix(what).filter(|r| r.is_empty() || r.starts_with('.')).map(|r| (r, *d))).ok_or_else(|| bad(Bad::Damaged("a part of it is missing")));
@@ -50,15 +64,14 @@ impl Package {
         let about = tar(&about).map_err(bad)?;
         let says = about.iter().find_map(|e| match e.what { What::File(b) if e.path == "control" => Some(b), _ => None }).ok_or_else(|| bad(Bad::Damaged("a part of it is missing")))?;
         let says = control(says).map_err(bad)?;
-        if !["amd64", "all"].contains(&says.made_for.as_str()) { return Err(format!("{file} was made for a different kind of processor ({}).", says.made_for)); }
+        if !["amd64", "all"].contains(&says.made_for.as_str()) { return other("kind of processor", &says.made_for); }
         let (ending, data) = find("data.tar")?;
-        let at = data.as_ptr() as usize - b.as_ptr() as usize;
-        let (data, ending) = (at..at + data.len(), ending.to_string());
+        let (data, ending) = (within(data), ending.to_string());
         drop(all);
-        Ok(Package { says, data, ending, file, whole: b })
+        Ok(Package { says, data, ending, file, whole: b, read: tar })
     }
     /// The archive inside, if it fits.
-    fn tar(&self, room: &Room) -> Result<Vec<u8>, String> {
+    fn unpacked(&self, room: &Room) -> Result<Vec<u8>, String> {
         if self.says.size > room.least() { return Err(room.short(&self.file, Some(self.says.size))); }
         plain(&self.file, &self.ending, &self.whole[self.data.clone()], room.least() as usize)?.map_err(|w| if w == squeeze::BIG { room.short(&self.file, None) } else { wrong(&self.file, Bad::Damaged(w)) })
     }
@@ -68,9 +81,9 @@ fn plain(file: &str, ending: &str, b: &[u8], limit: usize) -> Result<Result<Vec<
     Ok(match ending {
         "" => if b.len() > limit { Err(squeeze::BIG) } else { Ok(b.to_vec()) },
         ".gz" => squeeze::gunzip(b, limit),
-        ".xz" => squeeze::unxz(b, limit),
+        ".xz" => squeeze::unxz(b, limit, |b| crypto::sum(&[b])),
         ".zst" => squeeze::unzstd(b, limit),
-        _ => return Err(format!("{file} is packed in a way AXIOM can't open yet ({}).", ending.trim_start_matches('.'))),
+        _ => return Err(unknown(file, ending.trim_start_matches('.'))),
     })
 }
 
@@ -303,6 +316,7 @@ fn run(path: &Path, args: &[std::ffi::OsString]) -> Result<(), String> {
         [one] => {
             // Asked first, because `exec` hands what the kernel refuses to the shell, which would read a program as a script.
             if let Some(why) = userland::explain(&one.1) { return Err(format!("{}: {why}", one.0)); }
+            if wrapped(Path::new(&one.1)) { return Err(format!("{}: {WRAPPED}", one.0)); }
             Err(format!("{} can't be started: {}.", one.0, std::process::Command::new(&one.1).args(args).exec()))
         }
         [] if r.lines.iter().any(|l| fs::symlink_metadata(l.path()).is_err()) => Err(format!("Some of its files are gone. To start afresh: unpack --remove {name}, then open the package again.")),
@@ -317,8 +331,8 @@ fn run(path: &Path, args: &[std::ffi::OsString]) -> Result<(), String> {
 fn place(p: &Package, others: &HashSet<String>) -> Result<Record, String> {
     let (name, version, root) = (&p.says.name, &p.says.version, Path::new("/"));
     let room = Room::at(root);
-    let t = p.tar(&room)?;
-    let plan = tar(&t).and_then(|t| plan(&t, root, others)).map_err(|b| wrong(&p.file, b))?;
+    let t = p.unpacked(&room)?;
+    let plan = (p.read)(&t).and_then(|t| plan(&t, root, others)).map_err(|b| wrong(&p.file, b))?;
     let mut r = Record { name: name.clone(), version: version.clone(), finished: false, lines: plan.steps.iter().map(|s| &s.line).chain(&plan.shared).cloned().collect() };
     // What can't be read back could never be taken out.
     if Record::read(&r.write()).as_ref() != Some(&r) { return Err(wrong(&p.file, Bad::Unsafe(UNSHOWN))); }
@@ -338,6 +352,21 @@ fn place(p: &Package, others: &HashSet<String>) -> Result<Record, String> {
         say!("It may also need: {}{}.", n[..n.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() });
     }
     Ok(r)
+}
+const WRAPPED: &str = "it is another package, not a program.";
+/// Whether starting this would open a package again. One that holds itself would do that for ever.
+fn wrapped(p: &Path) -> bool {
+    let mut p = p.to_path_buf();
+    // A script's program may be a script too. The kernel gives up after a few.
+    for _ in 0..8 {
+        let mut b = Vec::new();
+        if !fs::metadata(&p).is_ok_and(|m| m.is_file()) || fs::File::open(&p).and_then(|f| f.take(4096).read_to_end(&mut b)).is_err() { return false; }
+        if b.starts_with(b"!<arch>\ndebian") || b.starts_with(&RPM) || b.starts_with(b"\x7fELF") && b.get(8..10) == Some(b"AI") { return true; }
+        let Some(l) = b.strip_prefix(b"#!") else { return false };
+        let l = l.split(|c| *c == b'\n').next().unwrap_or(&[]).trim_ascii();
+        p = PathBuf::from(std::ffi::OsStr::from_bytes(l.split(|c| c.is_ascii_whitespace()).next().unwrap_or(&[])));
+    }
+    false
 }
 /// What to call a program, and where it is.
 type Program = (String, String);
@@ -374,9 +403,9 @@ fn list(path: &Path) -> Result<(), String> {
     let p = Package::open(path)?;
     // Nothing is placed, so only memory counts.
     let memory = Room::at(Path::new("/")).memory;
-    let t = p.tar(&Room { kept: memory, memory, lasts: false })?;
+    let t = p.unpacked(&Room { kept: memory, memory, lasts: false })?;
     let mut out = io::BufWriter::new(io::stdout());
-    for e in tar(&t).map_err(|b| wrong(&p.file, b))? {
+    for e in (p.read)(&t).map_err(|b| wrong(&p.file, b))? {
         let _ = match &e.what { What::Folder => writeln!(out, "{}/", e.path), What::File(_) => writeln!(out, "{}", e.path), What::Link(to) | What::Hard(to) => writeln!(out, "{} -> {to}", e.path) };
     }
     Ok(())
@@ -384,8 +413,8 @@ fn list(path: &Path) -> Result<(), String> {
 fn to(folder: &Path, p: &Package) -> Result<(), String> {
     fs::create_dir_all(folder).map_err(|e| format!("{} can't be used: {e}.", folder.display()))?;
     let room = Room::at(folder);
-    let t = p.tar(&room)?;
-    let plan = tar(&t).and_then(|t| plan(&t, folder, &HashSet::new())).map_err(|b| wrong(&p.file, b))?;
+    let t = p.unpacked(&room)?;
+    let plan = (p.read)(&t).and_then(|t| plan(&t, folder, &HashSet::new())).map_err(|b| wrong(&p.file, b))?;
     if plan.size() > room.kept { return Err(room.short(&p.file, Some(plan.size()))); }
     // Nothing that is there, and nothing that the package brings, has this name.
     let root = folder.canonicalize().map_err(|e| format!("{} can't be used: {e}.", folder.display()))?;

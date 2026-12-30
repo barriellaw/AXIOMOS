@@ -3611,12 +3611,36 @@ fn packages_are_opened_and_taken_out() {
     has(part(&t, "E", "F"), &["hello-package 2.0: 4 files added.\n2 were already here", "Hello from a Linux program!"]);
     let _ = fs::remove_file(data);
 }
+/// A program that needs a library of its own, which Fedora's packages put where the loader from this computer doesn't look.
+#[test]
+fn rpm_packages_are_opened_too() {
+    if !ready() || !tools() { return; }
+    let dir = temp("own");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("lib.c"), "#include <stdio.h>\nvoid own(const char *s) { printf(\"its own library says %s\\n\", s); }\n").unwrap();
+    fs::write(dir.join("own.c"), "void own(const char *);\nint main(int n, char **a) { own(n > 1 ? a[1] : \"hello\"); return 7; }\n").unwrap();
+    let ok = Command::new("sh").args(["-c", "cc -shared -fPIC -Wl,-soname,libown.so.1 -o libown.so.1 lib.c && cc -o own own.c ./libown.so.1"]).current_dir(&dir).status().unwrap();
+    assert!(ok.success());
+    let (lib, own, libc) = (fs::read(dir.join("libown.so.1")).unwrap(), fs::read(dir.join("own")).unwrap(), fs::read("/bin/true").unwrap());
+    fs::remove_dir_all(&dir).unwrap();
+    let package = rpm("own", "1.0^git1", &[(b'5', "./usr/lib64", 0o755, "", b""), (b'0', "./usr/lib64/libown.so.1", 0o755, "", &lib), (b'0', "./usr/bin/own", 0o755, "", &own), (b'1', "./usr/bin/own-too", 0o755, "./usr/bin/own", b""), (b'2', "./usr/share/own", 0o777, "../bin/own", b"")]);
+    // A package whose program is a package of the same name would start itself for ever.
+    let inner = deb("loop", "1", &[]);
+    let (holds, script) = (deb("loop", "1", &[(b'0', "usr/bin/loop", 0o755, "", &inner)]), deb("loop2", "1", &[(b'0', "usr/share/x", 0o755, "", &inner), (b'0', "usr/bin/loop2", 0o755, "", b"#!/usr/share/x\n")]));
+    let files: &[(&str, &[u8])] = &[("/programs/own.rpm", &package), ("/programs/libc", &libc), ("/programs/loop.deb", &holds), ("/programs/loop2.deb", &script)];
+    let t = with_files("rpm", "echo A\n/programs/own.rpm there\necho code $?\necho B\nown\nunpack --installed\nbusybox stat -c '%h %Y %n' /usr/bin/own-too\nunpack --list /programs/own.rpm\nunpack --remove own\nbusybox ls -d /usr/lib64 /usr/lib/libown.so.1\necho C\n/programs/loop.deb\necho code $?\n/programs/loop.deb\necho D\n/programs/loop2.deb\necho E\n", files, None);
+    has(part(&t, "A", "B"), &["own 1.0^git1-1: 4 files added.\n", "It may also need: libc.so.6, libone.\n", "its own library says there\n", "code 7\n"]);
+    has(part(&t, "B", "C"), &["its own library says hello\n", "own 1.0^git1-1\n", "2 1000000000 /usr/bin/own-too\n", "usr/bin/own-too -> usr/bin/own\n", "own: 4 files removed.\n", "\n/usr/lib64\n", "libown.so.1: No such file"]);
+    has(part(&t, "C", "D"), &["loop: it is another package, not a program.\ncode 1\nloop: it is another package, not a program.\n"]);
+    has(part(&t, "D", "E"), &["loop2: it is another package, not a program.\n"]);
+}
 #[test]
 fn a_harmful_package_does_nothing() {
     if !ready() || !tools() { return; }
     let good: Piece = (b'0', "usr/bin/good", 0o755, "", b"#!/bin/sh\necho it ran\n");
     let bad = |all: &[Piece]| deb("bad", "1", &[&[good], all].concat());
     let outside = "isn't safe to unpack: it tries to write outside its own folders.";
+    fn about(made_for: &'static str, system: &'static str) -> Vec<(u32, u32, &'static [&'static str])> { vec![(1000, 6, &["bad"]), (1001, 6, &["1"]), (1002, 6, &["1"]), (1021, 6, Vec::leak(vec![system])), (1022, 6, Vec::leak(vec![made_for]))] }
     let all: Vec<(&str, Vec<u8>, &str)> = vec![
         ("up", bad(&[(b'0', "../../axiom/kernel.elf", 0o644, "", b"x")]), outside),
         ("link", bad(&[(b'2', "x", 0o777, "/etc", b""), (b'0', "x/passwd", 0o644, "", b"x")]), outside),
@@ -3640,6 +3664,20 @@ fn a_harmful_package_does_nothing() {
         ("twice", bad(&[(b'0', "usr/a", 0o644, "", b"x"), (b'0', "./usr/a", 0o644, "", b"y")]), "is damaged: two things in it have the same name."),
         ("both", bad(&[(b'0', "usr/a", 0o644, "", b"x"), (b'0', "usr/a/b", 0o644, "", b"y")]), "is damaged: two things in it have the same name."),
         ("folders", { let n: Vec<String> = (0..5000).map(|i| format!("{i}/{}x", "a/".repeat(46))).collect(); bad(&n.iter().map(|n| (b'0', &n[..], 0o644, "", &b""[..])).collect::<Vec<_>>()) }, "isn't safe to unpack: it holds more files and folders than AXIOM can keep track of."),
+        ("rpm-up", rpm("bad", "1", &[good, (b'0', "../../axiom/kernel.elf", 0o644, "", b"x")]), outside),
+        ("rpm-link", rpm("bad", "1", &[good, (b'2', "x", 0o777, "/etc", b""), (b'0', "x/passwd", 0o644, "", b"x")]), outside),
+        ("rpm-line", rpm("bad", "1", &[good, (b'0', "usr/a\nf\t/etc/passwd", 0o644, "", b"x")]), "isn't safe to unpack: it has a name that can't be shown."),
+        ("rpm-device", rpm("bad", "1", &[good, (b'3', "usr/a", 0o666, "", b"")]), "isn't safe to unpack: it holds something that isn't a file, a folder or a link."),
+        ("rpm-name", rpm("../../x", "1", &[good]), "isn't safe to unpack: it doesn't have a proper name."),
+        ("rpm-cut", { let mut f = rpm("bad", "1", &[good]); f.truncate(f.len() - 100); f }, "is damaged: it ends too early."),
+        ("rpm-bomb", rpm_of(&about("x86_64", "linux"), &bomb(1 << 30)), "and the save disk has room for 11 MB. Nothing was added."),
+        ("rpm-lie", rpm_of(&[&about("x86_64", "linux")[..], &[(1009, 4, &["1000000000"])]].concat(), &gz(&cpio_of(&[good]))), "needs 954 MB, and the save disk has room for 11 MB. Nothing was added."),
+        ("rpm-sum", rpm_of(&[&about("x86_64", "linux")[..], &[(5092, 8, &["00"]), (5093, 4, &["8"])]].concat(), &gz(&cpio_of(&[good]))), "is damaged: its checksum doesn't fit."),
+        ("rpm-arm", rpm_of(&about("aarch64", "linux"), &gz(&cpio_of(&[good]))), "was made for a different kind of processor (aarch64)."),
+        ("rpm-system", rpm_of(&about("x86_64", "solaris"), &gz(&cpio_of(&[good]))), "was made for a different system (solaris)."),
+        ("rpm-source", rpm_of(&[&about("x86_64", "linux")[..], &[(1106, 4, &["1"])]].concat(), &gz(&cpio_of(&[good]))), "holds a program's source text, not the program. Look for the same name without .src."),
+        ("rpm-new", rpm_of(&about("x86_64", "linux"), &gz(b"07070X00000000")), "is packed in a way AXIOM can't open yet (rpm 6)."),
+        ("rpm-odd", rpm_of(&[&about("x86_64", "linux")[..], &[(1125, 6, &["bzip2"])]].concat(), b"BZh9"), "is packed in a way AXIOM can't open yet (bzip2)."),
         ("odd", deb_of("Package: bad\nVersion: 1\nArchitecture: all\n", b"x", ".rar"), "is packed in a way AXIOM can't open yet (rar)."),
     ];
     let data = save_disk("harm", 32 << 10);

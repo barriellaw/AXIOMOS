@@ -105,6 +105,8 @@ fn main() {
         if let Ok(o) = Command::new(b).arg("--list").output() { for a in String::from_utf8_lossy(&o.stdout).lines().filter(|a| *a != "busybox") { links += &format!("/bin/{a} /bin/busybox\n"); } }
     }
     links += "/bin/sh /axiom/shell\n/bin/axiom /axiom/shell\n/bin/winrun /axiom/winrun\n/bin/dosrun /axiom/dosrun\n/bin/unpack /axiom/unpack\n/bin/services /axiom/services\n/bin/fetch /axiom/fetch\n/bin/beep /axiom/beep\n/bin/clip /axiom/clip\n/usr/lib/ssl/certs /etc/ssl/certs\n";
+    // Fedora's packages have their libraries there, and the loader from this computer doesn't look there.
+    links += "/usr/lib64 /usr/lib\n";
     fs::write(disk.join("axiom/links"), links).unwrap();
     fs::create_dir_all(disk.join("axiom/licences")).unwrap();
     fs::write(disk.join("axiom/licences/crypto.txt"), licences(&sys.join("crypto/vendor"))).unwrap();

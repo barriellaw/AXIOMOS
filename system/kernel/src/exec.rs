@@ -83,7 +83,7 @@ fn recognise(name: &str, b: &Peek) -> About {
         Some(0xCFFAEDFE | 0xCEFAEDFE | 0xFEEDFACF | 0xFEEDFACE | 0xCAFEBABE) => return no(Family::Mac, "macOS program", "macOS programs are planned for a later version of AXIOM."),
         Some(0x0061736D) => return no(Family::Other, "WebAssembly program", "AXIOM doesn't have a WebAssembly translator yet."),
         Some(0xD0CF11E0) if ext == "msi" => return no(Family::Windows, "Windows installer package", "AXIOM can't open installer packages yet. If the program has a portable .exe version, try that."),
-        Some(0xEDABEEDB) => return no(Family::Linux, "Linux installer package (.rpm)", "AXIOM can't open installer packages yet. The program inside may still work on its own."),
+        Some(0xEDABEEDB) => return ok(Family::Package, "Linux package (.rpm)"),
         _ => {}
     }
     if b.starts_with(b"PK\x03\x04") {

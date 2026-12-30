@@ -29,6 +29,9 @@ pub fn crc32(b: &[u8]) -> u32 {
     !c
 }
 
+/// SHA-256, which comes from whoever calls: nothing is imported here.
+pub type Sha256 = fn(&[u8]) -> [u8; 32];
+
 /// Repeats `len` bytes from `back` bytes ago. What is repeated may reach into what is being written. `start` is where this
 /// stream's own output begins: it can't reach further back.
 fn again(out: &mut Vec<u8>, start: usize, back: usize, len: usize, limit: usize) -> Result<(), &'static str> {
@@ -345,14 +348,14 @@ fn x86(b: &mut [u8]) {
         }
     }
 }
-pub fn unxz(input: &[u8], limit: usize) -> Out {
+pub fn unxz(input: &[u8], limit: usize, sha256: Sha256) -> Out {
     let (mut out, mut at) = (Vec::new(), 0);
     loop {
         let h = input.get(at..at + 12).ok_or(CUT)?;
         if h[..7] != *b"\xFD7zXZ\0\0" { return Err("it isn't packed with xz"); }
         if u32_at(h, 8)? != crc32(&h[6..8]) { return Err(SUM); }
         let flags = [h[6], h[7]];
-        let check = match h[7] { 0 => 0, 1 => 4, 4 => 8, _ => return Err(KIND) };
+        let check = match h[7] { 0 => 0, 1 => 4, 4 => 8, 10 => 32, _ => return Err(KIND) };
         at += 12;
         let mut blocks = Vec::new();
         while *input.get(at).ok_or(CUT)? != 0 {
@@ -379,7 +382,7 @@ pub fn unxz(input: &[u8], limit: usize) -> Out {
             let end = data + took.next_multiple_of(4);
             if input.get(data + took..end).ok_or(CUT)?.iter().any(|b| *b != 0) { return Err(BAD); }
             let sum = input.get(end..end + check).ok_or(CUT)?;
-            if match check { 4 => sum != crc32(&out[start..]).to_le_bytes(), 8 => sum != crc64(&out[start..]).to_le_bytes(), _ => false } { return Err(SUM); }
+            if match check { 4 => sum != crc32(&out[start..]).to_le_bytes(), 8 => sum != crc64(&out[start..]).to_le_bytes(), 32 => sum != sha256(&out[start..]), _ => false } { return Err(SUM); }
             blocks.push(((n + 4 + took + check) as u64, (out.len() - start) as u64));
             at = end + check;
         }

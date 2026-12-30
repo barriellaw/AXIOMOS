@@ -318,7 +318,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
-| 46 | Stage 4, the filter and rooms | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Stages 1 to 3 are built. Security work: a mistake there is worse than none of it |
+| 46 | Stage 4, the filter (4a), then rooms (4b) | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Also `signal.rs`, `sock.rs`, `exec.rs`, `net/`. 76 needs only 4a. Stages 1 to 3 are built. Security work: a mistake there is worse than none of it |
 | 48 | Stages 1, 2 and 7 | `desktop.rs`, `mem.rs` | Stage 1 only measures. Stage 7: the kernel's heap gives pages back |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 59 | Stages 1 to 4 | `sys.rs` | Large. Touches every text a person sees, so agree with whoever changes one |

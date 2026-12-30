@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. The rest is not built. Stage 4 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. The rest is not built. Stage 4 is next, in two halves; its contracts were written anew on 2026-12-30 after a fresh reader found that the rooms couldn't be built from them.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -99,8 +99,10 @@ with a warning. That is used while building the first stages and never in a buil
 | `system/userland/src/bin/xserver/{tree,xi,main}.rs` | Stage 3: a program of several processes, XInput 2.2, the first list of devices |
 | `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
 | `src/image.rs` | `add_libraries`: what programs made with winit load by name |
-| `system/kernel/src/filter.rs` | **new**. Runs a program's filter over its calls |
-| `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `clone3`, `sendmmsg`, `recvmmsg`, `mincore`, `inotify`, `chroot` |
+| `system/kernel/src/filter.rs` | **new**, 4a. Checks a filter's list and runs it. Imports nothing |
+| `system/kernel/src/{signal,sock,exec,main}.rs`, `net/` | 4a: signal 31. 4b: numbers and users as the reader sees them, each room's own network |
+| `system/userland/src/bin/as-person.rs` | **new**, 4b. Starts a program as user 1000 of a user room, until 50 |
+| `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `chroot` |
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
 | `system/kernel/src/fs.rs` | `/proc/self/maps`, `smaps`, `mountinfo`, `/proc/N/task/M/...`, a small `/sys` |
 | `system/kernel/src/desktop.rs` | What opens a link and an `.html` file |
@@ -119,7 +121,7 @@ Arguments that a request doesn't use are looked at only by 38, 39 and 47: progra
 | 3, 4: may be looked into | 1 at first. 4 takes 0 and 1, else 22 | memory, so a `vfork` child changes it for both; kept, the same, 1 |
 | 7, 8: keep rights when the user changes | 8 takes 0 and 1, else 22 | thread; kept, kept, 0 |
 | 15, 16: name | At most 15 bytes, any but 0; the rest is cut. A bad address: 14, and the name stays. 16 writes 16 bytes | thread; the calling thread's, the same, the last part of the path that was asked for |
-| 21, 22: filter | **22 until stage 4, before any address is looked at.** Browsers ask with a bad address, and take 14 for "there are filters" | |
+| 21, 22: filter | See stage 4a. Until then 22, before any address is looked at: browsers ask with a bad address, and take 14 for "there are filters" | |
 | 23, 24: rights it may ever have | 23: 0 for 0 to 40, else 22: programs count the rights until they are refused. 24: error 1, always | |
 | 27, 28: bits about rights | 27: 16 when 8 is on, else 0. 28: error 1 | |
 | 36, 37: take over children | 36: anything but 0 is on | program; off, the same, kept |
@@ -265,28 +267,74 @@ Its sandbox is off in all of this, so **this isn't a browser for anybody yet**, 
 
 **Done when** Brave shows a page from the disk whose script runs, does what the page says at a click and at a typed word, follows a link to a page from a server, and ends with 0 when its window is closed; and, by hand, a page from a real secure website.
 
-### The filter (`seccomp`, 317 and `prctl` 22)
+### The filter (stage 4a: `seccomp` 317, `prctl` 21 and 22)
 
-- The program gives a list of "classic BPF" instructions; the kernel checks it once (at most 4096,
-  jumps only forwards and inside, loads only from the 64-byte description of the call) and runs it
-  before each call. Several: all run, the strictest answer wins.
-- Answers: allow, an error number, a signal (31) with the call's details, end the thread, end the
-  program, and tell a listener (17 means "not offered").
-- **All threads at once** (flag 1, `TSYNC`): Firefox asked for it each time, some times with flag
-  4 (`SPEC_ALLOW`). 1: every thread of the program gets the filter, or none does and the answer is
-  the number of the thread that has another one. 4: accepted, changes nothing. Flags 2 (`LOG`) and
-  8 (`NEW_LISTENER`): 22 until something needs them.
-- Needs "no new rights" first, or `admin`. Passed on by `fork`, `clone` and `exec`. Never taken
-  away.
-- The kernel's own numbers (`0xA00B` and on) pass the filter like any other call.
+A program gives a list of "classic BPF" instructions, and the kernel runs it before each of the program's calls. Everything here was asked of Linux 7.0 on 2026-12-30
+unless it says "AXIOM's own".
 
-### Rooms (`unshare`, `clone` flags)
+- **The number of a call is 32 bits** (`eax`), cut once at the entry, and that one value goes to the filter, the trace, the call and a new start of it. Until now all 64 counted: a filter would have seen another call than the one that was made.
+- **The filter comes before anything else about a call,** also `rt_sigreturn` and `exit`, and before its arguments are looked at. A call that is started anew after a signal goes through it again, with its own number (AXIOM's own: Linux shows 219). All of AXIOM's own numbers pass it too, from `0xA000` on.
+- **The list is copied into the kernel once; the copy is checked and kept.** 1 to 4096 instructions, jumps only forwards and inside, the last one a `return`, no cell read that nobody wrote. Loads only from the 64 bytes about the call (number, `0xC000003E`, address behind the call, six arguments), 4 bytes at an offset that 4 divides.
+  Codes taken, all others 22: `00 01 02 03 04 05 06 07 0c 14 15 16 1c 1d 20 24 25 2c 2d 34 35 3c 3d 44 45 4c 4d 54 5c 64 6c 74 7c 80 81 84 87 a4 ac`. `80` and `81` give 64. A constant 0 to divide by, a shift by 32 or more, a cell above 15: 22. Dividing by X = 0 while it runs: the answer is 0, the end of the thread.
+- **Errors, in this order:** operation or flags 22; address of the description 14; length 22; no "no new rights" 13; address of the list 22 when it is null, else 14; the list 22; no room 12. So `prctl(22, 2, 0)` and `seccomp(1, 0, 0)` are 14 whatever else is true: programs take that for "there are filters".
+  **13 for everybody without `prctl` 38 until 50:** every program is user 0, and "the administrator may" would switch the rule off.
+- **All lists run, the strictest answer wins:** end the program, end the thread, signal, error, listener, tracer, log, allow. Of equals the newest list's number counts. An answer that nobody knows ends the program.
 
-User (`0x10000000`), process numbers (`0x20000000`), network (`0x40000000`), and `chroot` inside a
-user room. Mount rooms (`0x20000`): 89, stage 2. Other kinds: 22. In a user room a program has all rights over that room and none
-outside. Its map of users (`/proc/N/uid_map`) can be written once, with one line for the user who
-made it; `/proc/N/gid_map` likewise, after `deny` was written to `/proc/N/setgroups`. A room in a room maps
-the numbers of the one round it: `bwrap` makes such a second one. At most 32 deep: 28. A network room starts with nothing in it, not even a way to itself.
+| Answer | What happens |
+|---|---|
+| End the program; end the thread | As if by signal 31. When it was the last thread, the program ended by 31 |
+| Signal | Signal 31 with code 1; the lower 16 bits as its error; the address behind the call; the number and `0xC000003E`. In the registers that the handler gets, `rax` holds the number, and what it leaves there is the call's answer. Blocked or without a handler, also ignored: it ends the program |
+| Error | The lower 16 bits, at most 4095. 0: the call isn't made and answers 0 |
+| Listener, tracer | 38: there is neither |
+| Log | Allowed |
+
+- **`seccomp` operation 1** takes the flags 1 (`TSYNC`: all threads of the program at once), 4 (changes nothing) and 16 (with 1: a failure is 3 instead of a thread's number). Operation 2 says 0 for an answer that does what it says and 95 for listener, tracer and what nobody knows.
+  Strict mode (operation 0, `prctl(22, 1)`), flags 2 and 8, operation 3 and anything else: 22, AXIOM's own.
+- **`TSYNC`:** every thread gets the caller's lists and "no new rights", or none does and the answer is the number of a thread whose lists aren't among the caller's. All are looked at before one is changed. A thread that waits in a call hears of it at its next one.
+- A list belongs to a thread. `fork`, a new thread and `exec` hand it on, with "no new rights"; it is shared, never copied, and never taken away. What the kernel itself starts gets none. Letting go of a long chain goes in a loop, never by `Drop` within `Drop`: the kernel's stack is small.
+- The new length and, for each list in force, its length and 8 more: at most 32,768 together, else 12. That is what one call can cost: about 50 microseconds here.
+- `prctl(21)`: 0 without a list; with one, 2, when the list lets it be asked.
+- `/proc/N/status` gets `NoNewPrivs`, `Seccomp` (0 or 2) and `Seccomp_filters`.
+
+**What a filter lets through must be safe by itself,** and three calls weren't: `tgkill` (234) never compared its first argument, so a page allowed to signal its own threads could have ended any thread in AXIOM: 3 when the thread isn't that program's, and 22 for numbers below 1.
+`clone` said yes to rooms (`0x2000000`, `0x4000000`, `0x8000000`, `0x20000`, `0x10000000` to `0x40000000`) and made none, and dropped `CLONE_PIDFD` (0x1000) and `CLONE_PARENT` (0x8000): all of them 22 now, until 4b makes the three it needs. `unshare` (272) is 22 for all rooms too, **never 38:** Chromium ends at that. It does 0 and `0x400` (its own table of files).
+
+There are no other ways into the kernel: `int 0x80`, `sysenter` and the page for old programs aren't there, and `attack` says so from now on.
+
+**Done when** `filters_hold` says the same here and in AXIOM, except for what is AXIOM's own above; `attack` holds; and Brave without its sandbox still passes its test. Brave can't prove this half: with its sandbox on it asks for a room first and stops.
+
+### Rooms (stage 4b)
+
+**What Brave needs, read in Chromium's source at 159.0.8154.113** (Brave's changes to it weren't read). It stops as user 0. It tries a user room in a child, with maps, gives up its rights, and makes a second one inside without any. Its zygote gets a user, a process and a network room in one `clone`; is number 1 there; makes another user room; puts itself into an empty root through a helper that
+shares its root and memory; keeps `/proc` open from before; and makes each page's process in a process room of its own, where that is number 1 too. **`brave://sandbox` proves nothing about rooms:** its rows come from variables that the browser sets itself once `clone` said yes.
+
+**A user room protects no file and no other program.** It gives rights over itself and changes what users are called. What it can't do from then on, error 1: turn off (`0xA006`), the settings (`0xA00E`), read the kernel's messages (103). Everything else the outer user may do goes on, as on Linux. Walls are only: a process room, a network room, an empty root and a filter.
+**In each of the first three all of AXIOM's own calls answer 1**, but for the clock's page (`0xA00A`): the clipboard, message boxes, windows and the box for files are neither files nor numbers nor sockets, so nothing else would stop them.
+
+**Flags.** User (`0x10000000`), process numbers (`0x20000000`), network (`0x40000000`), in `clone`, alone and together; user, network and the shared folder (`0x200`) also in `unshare`. `unshare` of process numbers and every other room: 22. Together with a new thread or, for a user room, `CLONE_FS`: 22. `unshare` of a user room with more than one thread: 22.
+Process and network rooms need the right 21 in one's newest user room (1); a user room needs none. In an empty root a new user room is 1. More than 32 deep: 28. `setns`, `clone3`: 38. Mount rooms: 89, stage 2.
+
+**Process numbers.** In the kernel a number is the outermost one, as today. It is translated only where a program reads or names one, by that program's room, at that moment: what waits in a queue keeps the outermost one. Out of sight is 0 when read and 3 when named. Numbers are never used again, in no room.
+Places: 39, 186, 218, 110, the answers of 56 to 58 with `ptid` (the caller's) and `ctid` (the child's), 61, 247, 62 (-1: the caller's room without number 1), 200, 234, 129, 297, 109, 111, 112, 121, 124, a terminal's group and session, 302, 203, 204, timers told to a thread, `F_GETLK`, `SO_PEERCRED`, `SCM_CREDENTIALS` both ways (a number not one's own: 1), `si_pid`.
+`/proc` shows outermost numbers until 89 can mount another, and to a program in a process room only what lies in it. That is asked at each step and each listing for whoever reads: there is one node for all.
+
+**Number 1** of a room takes over its orphans, also when somebody outside asked for them (36). Signals from inside that it has no handler for are dropped, 9 and 19 too; from outside only 9 and 19 work without one. **A fault, or a filter's answer, always ends it:** every page's process is a number 1. With it ends everything in its room, deeper ones too, before `wait4` tells of it; `clone` into that room is 12.
+
+**Users.** `/proc/N/uid_map`, `gid_map` and `setgroups` are open files of their own kind: a write reaches the room. Until 4b every other write into `/proc` went into a node that the next look threw away; now it is 13. One line, length 1, in one write from the start; the number inside may be another than the one outside. Written by whoever is in the room or in the one round it as the user who made it, asked of who opened the file and of who writes.
+`gid_map` needs `deny` in `setgroups` first (1). Twice: 1. More lines, a range, pieces: 22. A number that isn't there outside: 1. Without a map a program is 65534.
+What says who one is, all alike: 102, 104, 107, 108, 118, 120, 115, `stat` and `statx`, `/proc/N/status`, both socket ways, `si_uid`, the start-up values 11 to 14, 125. `setuid` and its kin: 0 for the number one has, else 22. `chown` to a number without a map: 22. A file belongs to the outermost user, whoever made it.
+Rights (125, 126) belong to a thread, for its own room. A new room gives all; `exec` takes them unless one is user 0 inside.
+
+**Networks.** A new room has nothing in it. A socket belongs to the room in which it was made, wherever it is handed. Ways out: 101. Names without a file are each room's own; those with a file go across, as on Linux.
+
+**The empty root.** `chroot` to `/proc/self/fdinfo`, with the right 18, puts the caller and whoever shares its root (`CLONE_FS`) where nothing is and nothing can be made: `/`, `.` and `..` there are an empty folder, every name is 2, making one 13. There is no way back. **Any other `chroot`: 1.** Working folders are kept as text here, and a general one on top of text would leak: 89, stage 2, builds it with nodes.
+A folder opened before works on, as on Linux: whoever goes in closes such folders first. The kernel's own look-ups (settings, saving, `/bin/sh`) never go by a program's root: the caller of `walk` hands it over.
+Also there: `/proc/N/ns/{user,pid,net}` (found, read as a link, never opened: 13) and `/proc/N/fdinfo`.
+
+**Who starts Brave.** `/axiom/as-person PROGRAM …` makes a user room with both maps `1000 0 1`, sets `HOME` and `USER`, and starts the program there. It is needed because every program is user 0 until 50, and goes with it. That a map may name the outer user 0 is an exception for the same time. It protects nothing: the browser itself, its GPU and its network process can do what any program in AXIOM can. What is won is that *pages* sit behind rooms and a filter.
+
+**Done when** the text of `brave://sandbox` says `You are adequately sandboxed.`, `Namespace`, and yes for numbers, network, Seccomp-BPF and TSYNC (no twice for Yama, truly); a page's process has `Seccomp: 2` and other rooms than the terminal in `/proc`; `brave_shows_a_page` passes with the sandbox on; **a hostile program that takes Chromium's steps itself finds no way out,** with rooms alone and with both; and ending the zygote's number 1 leaves nobody of its room behind.
+Rooms can't be compared with this computer's Linux, which gives a program in a new user room no rights. The answers come from the manual pages, each with its place, and the same test program runs on a Linux in QEMU when somebody has an image of one.
 
 ### Files these programs read
 
@@ -337,7 +385,7 @@ When AXIOM is only being tried, they run from the image.
 2. **The launcher's window** in AXIOM, with spec 07. The smallest of the three, so the first.
 3. **Brave without its sandbox**, from Brave's own package on this computer, only to find what is
    missing. One page from the disk, then the web.
-4. **The filter, then rooms.** Brave with its sandbox: `brave://sandbox` says so.
+4. **The filter (4a), then rooms (4b).** Brave with its sandbox: `brave://sandbox` says so, and a hostile program can't get out.
 5. **The launcher installs and starts a Craft app** as an AppImage.
 6. **LibreOffice** opens, changes and saves a text and a table. Its files open the same on Linux.
 7. **The Brave recipe**: built from source, sums recorded, that build used in all tests.
@@ -370,11 +418,13 @@ When AXIOM is only being tried, they run from the image.
 - `a_programs_own_helper_draws_in_its_window`: the same inside AXIOM, with one whose name looks as if the first had started it.
 - `tests/xserver.rs`: a process, one it started and one it didn't, each with every request there is on the first one's window.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
-  and from a second thread; compared with Linux.
+  and from a second thread; every wrong argument; signal 31 to the last register; compared with Linux.
+- `tests/filter.rs`, without QEMU: lists made at random never panic and never take more steps than they are long; this computer's Linux takes and refuses the same ones.
+- `a_room_holds`: the hostile program of 4b.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.
-- `attack`: seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list that changes
-  while it is read (41); rooms made 10,000 deep; `uid_map` written twice.
+- `attack`: seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
+  rooms made 10,000 deep, `uid_map` written twice (4b).
 
 ## Open questions
 

@@ -29,7 +29,7 @@ can only be built on Linux.
 
 **A normal Linux tree in a folder, not AXIOM pretending to be Debian.** `/linux/<name>/` holds a
 small distribution's files, made from its published image. `linux` in the terminal steps into it
-with `chroot` (spec 46). Compilers and libraries come from there with the distribution's own tools,
+with `chroot`, which 89, stage 2, builds: 46 has only an empty root. Compilers and libraries come from there with the distribution's own tools,
 and AXIOM's own disk stays clean.
 
 Copying every tool's support files by hand (spec 11) was turned down for this: a compiler has
@@ -55,6 +55,7 @@ small files, and the result can be checked: same bytes as on Linux (62).
   one in AXIOM's own recipe for it (`apps/debian/recipe.toml`, **new**), unpacks to
   `/linux/debian`. `linux` alone enters the last one used. `/home` is the same inside; `/programs`
   is there read-only.
+- **Not settled (2026-12-30):** `apt` fetches as a user of its own and `podman` wants a range of users, and 46's rooms know one user. Whoever builds stage 2 adds ranges to the maps there, or says that `apt` runs with its sandbox off.
 - Inside, the person is `root` of that room only (46, user rooms). `apt install` works and changes
   nothing outside `/linux/debian`.
 - **`ptrace`** requests: trace me, attach, seize, continue, step, look at and change memory and

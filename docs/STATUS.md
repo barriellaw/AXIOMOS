@@ -127,6 +127,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - On every test run where it is installed, **Brave** 1.101.68 from its own package, **with its sandbox off** (46, stage 3; only to find what is missing, so not a browser for anybody): a page from the disk after about 2 s, its script at a click and at a typed word, a link to a page from a server inside AXIOM, and closing it. Also without KVM.
   By hand on 2026-12-30, over the real Internet: `https://example.com` and `https://getaxiomos.org`.
 - Filters over a program's own calls (46, stage 4a), on every test run: the program `filters` prints the same inside AXIOM as on this computer's Linux 7.0, and `filter.rs` takes, refuses and answers 4,000 random lists as that Linux does.
+- 39 calls are asked with each single bit that a flag can have, and how programs with several threads end is compared, also after `exec`: the same as on Linux 7.0, but for the bits named in spec 46, stage 4a.
 - The wheel in `kdialog`, `zenity` and `yad`, on every test run. Memory with seals, numbers of files opened again and the list of threads answer as this computer's Linux does, compared on every test run by the program `seals`. With KVM the list is there in
   0.7 seconds, without in 7. It has no network in that test, and nothing was installed with it.
 - Those programs say on their error output what they miss and go on: OpenGL, D-Bus, icons (`yad`). One font, DejaVu Sans, so no letters that
@@ -568,6 +569,10 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - A program can put filters over its own calls (46, stage 4a), but can't shut itself into a room: no rooms for users, program numbers or the network, and no empty root. `clone` and `unshare` refuse them. So no browser's sandbox works yet. Spec 46, stage 4b.
   No filter asks another program for its answer (the listener), none is told to a tracer, and there is no strict mode: each is refused. What a filter only wants noted ("log") is let through and not noted.
   Only AXIOM's own test programs have used filters. No browser has: Brave asks for a room first.
+  A filter written for Linux that names what is forbidden and lets the rest go doesn't cover AXIOM's own calls: with files and signals forbidden, a program could still read and set the clipboard. One that names what is allowed does.
+- A child made with `CLONE_FS` or `CLONE_SIGHAND`, but not as a thread, has its own folder and its own handlers. Linux shares them. The folder comes with spec 46, stage 4b.
+- Only the calls that `filters odd` asks were compared with Linux for bits nobody knows. Others may still ignore some.
+- Without KVM, 300 programs that end and hand on their children keep all others waiting for 100 to 146 ms (`others_go_on_when_many_end` allows 100). Measured on 2026-12-30, the same before stage 4a of spec 46.
 - A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.
 - A program without a parent has 0 as its parent's number; on Linux that is 1. One that looks for 1 to find out that its parent has ended doesn't notice.
 - `execveat` with an empty path and the number of an open file (`fexecve`) answers 2; Linux starts that file. Run on 2026-12-30.

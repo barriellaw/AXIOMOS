@@ -92,9 +92,10 @@ fn a_program_lists_its_threads() { agrees("threads", axiom_host::SEALS, "threads
 fn filters_hold() {
     agrees("filters", axiom_host::FILTERS, "arguments lists answers signal", "answer 4711, ran 31, saw [1f, 1234, 1, 1, 6e, c000003e, 6e, 1]\n");
     agrees("filters-heirs", axiom_host::FILTERS, "heirs together threads", "another program's thread: [-3, -3, -3]\n");
+    agrees("filters-ends", axiom_host::FILTERS, "ends odd", "all at once after exec: 0\n");
     if !ready() { return; }
     let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
-    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\n\
+    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
         not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
@@ -1150,7 +1151,7 @@ fn attack() {
     // The answer is a signal, and its handler lies in the kernel; and a list that forbids the end and the way back from a handler.
     assert_eq!(ended(child(&|| { call!(157, 4, 0, 0, 0, 0); let a = [KERNEL as u64, 0x0400_0004, 0, 0]; call!(13, 31, a.as_ptr(), 0, 8);
         let l = [0x20u64, 0x15 | 1 << 24 | 110 << 32, 6 | 0x3_0000 << 32, GOES]; let d = [4u64, l.as_ptr() as u64]; assert_eq!(call!(317, 1, 0, d.as_ptr()), 0); call!(110); })) & 127, 11);
-    // What a program had for filters is free again, also when one of them ended it: 24 with 32,000 steps each, eight times over.
+    // What a program had for filters is free again, also when one of them ended it: 24 with 7 lists of 4,096 steps each, one after the other, eight times over.
     let left = || std::fs::read_to_string("/proc/meminfo").unwrap().lines().find_map(|l| l.strip_prefix("MemFree:").map(|l| l.trim_end_matches("kB").trim().parse::<i64>().unwrap())).unwrap();
     let mut steps = vec![0x20u64; 4094];
     steps.extend([6 | 0x8000_0000 << 32, GOES]);
@@ -1166,7 +1167,7 @@ fn attack() {
     let kid = child(&|| { call!(34); });
     fails(call!(234, call!(39), kid, 9), 3);
     fails(call!(234, 1, kid, 9), 3);
-    assert_eq!((call!(62, kid, 0), call!(39i64 | 1 << 40)), (0, call!(39)));
+    assert_eq!((call!(61, kid, 0, 1, 0), call!(39i64 | 1 << 40)), (0, call!(39)));
     call!(62, kid, 9);
     assert_eq!(ended(kid) & 127, 9);
     // The other ways into a kernel that there are on Linux.
@@ -2062,9 +2063,9 @@ fn attack_memory() {
     let list = [1u64, &raw const goes as u64];
     assert_eq!(ask!(157, 38, 1, 0, 0, 0), 0);
     let full = fill();
-    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400), ask!(317, 1, 2, list.as_ptr())), (-12, -12, -no));
+    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400), ask!(436, 900, 901, 2), ask!(317, 1, 2, list.as_ptr())), (-12, -12, -12, -no));
     empty(full);
-    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400)), (0, 0));
+    assert_eq!((ask!(317, 1, 0, list.as_ptr()), ask!(272, 0x400), ask!(436, 900, 901, 2)), (0, 0, 0));
     let full = fill();
     let mut m = [0u8; 144];
     assert_eq!((ask!(4, c"/proc/self/task".as_ptr(), m.as_mut_ptr()), ask!(2, c"/proc/self/task".as_ptr(), 0)), (-12, -12));
@@ -2444,7 +2445,9 @@ fn traced() {
     call!(61, p, 0, 0, 0);
     // A call that its own filter answers is shown too.
     let p = call!(57);
-    if p == 0 { let l = [0x20u64, 0x15 | 1 << 24 | 110 << 32, 6 | 0x5_0009 << 32, 6 | 0x7FFF_0000 << 32]; let d = [4u64, l.as_ptr() as u64]; call!(157, 38, 1, 0, 0, 0); call!(317, 1, 0, d.as_ptr()); call!(110, 0, 0, 0, 0); call!(60, 6, 0, 0, 0); }
+    if p == 0 { let l = [0x20u64, 0x15 | 1 << 24 | 110 << 32, 6 | 0x5_0009 << 32, 6 | 0x7FFF_0000 << 32]; let d = [4u64, l.as_ptr() as u64]; call!(157, 38, 1, 0, 0, 0); call!(317, 1, 0, d.as_ptr()); call!(110, 0, 0, 0, 0);
+        // And one after which there is no answer.
+        let l = [l[0], l[1], 6 | 0x8000_0000 << 32, l[3]]; let d = [4u64, l.as_ptr() as u64]; call!(317, 1, 0, d.as_ptr()); call!(110, 1, 0, 0, 0); }
     call!(61, p, 0, 0, 0);
     // Paths that aren't there to be read: in the kernel, nowhere, off the end of memory, and longer than any may be.
     let m = call!(9, 0, 8192, 3, 0x22, -1i64, 0);
@@ -2462,7 +2465,7 @@ fn calls_can_be_traced() {
     let (before, rest) = t.split_once("now traced\n").unwrap();
     let (during, after) = rest.split_once("no longer\n").unwrap();
     has(before, &["traced and still here"]);
-    has(during, &["traced and still here", ") 2(\"/tmp/not?there\", 0x0, 0x0, 0x0) = -2\n", &format!("(0xffffffffffffff9c, \"/{}\", 0x0, 0x0) = -2\n", &"long".repeat(50)[..79]),
+    has(during, &["traced and still here", " 110(0x1, 0x0, 0x0, 0x0) = ?\n", ") 2(\"/tmp/not?there\", 0x0, 0x0, 0x0) = -2\n", &format!("(0xffffffffffffff9c, \"/{}\", 0x0, 0x0) = -2\n", &"long".repeat(50)[..79]),
         "\"/tmp/from-the-child\", 0x0, 0x0, 0x0) = -2\n", " 60(0x5, 0x0, 0x0, 0x0) = ?\n", " 110(0x0, 0x0, 0x0, 0x0) = -9\n", " 2(0xffffffff80000000, 0x4d, 0x0, 0x0) = -14\n", " 2(0x1000000000000000, 0x4d, 0x0, 0x0) = -14\n",
         "[trace] hello-windows.exe(", "Hello from a Windows program!"]);
     // The two that can't be told by their address.

@@ -292,16 +292,20 @@ unless it says "AXIOM's own".
   Strict mode (operation 0, `prctl(22, 1)`), flags 2 and 8, operation 3 and anything else: 22, AXIOM's own.
 - **`TSYNC`:** every thread gets the caller's lists and "no new rights", or none does and the answer is the number of a thread whose lists aren't among the caller's. All are looked at before one is changed. A thread that waits in a call hears of it at its next one.
 - A list belongs to a thread. `fork`, a new thread and `exec` hand it on, with "no new rights"; it is shared, never copied, and never taken away. What the kernel itself starts gets none. Letting go of a long chain goes in a loop, never by `Drop` within `Drop`: the kernel's stack is small.
-- The new length and, for each list in force, its length and 8 more: at most 32,768 together, else 12. That is what one call can cost: about 50 microseconds here.
+- The new length and, for each list in force, its length and 8 more: at most 32,768 together, else 12. **This limit is AXIOM's own:** Linux takes as many lists of plain steps, but fewer of lists full of divisions or answers (1 and 3 of 4,096 steps, where AXIOM takes 7). One call costs up to about 90 microseconds here, with divisions.
 - `prctl(21)`: 0 without a list; with one, 2, when the list lets it be asked.
 - `/proc/N/status` gets `NoNewPrivs`, `Seccomp` (0 or 2) and `Seccomp_filters`.
 
 **What a filter lets through must be safe by itself,** and three calls weren't: `tgkill` (234) never compared its first argument, so a page allowed to signal its own threads could have ended any thread in AXIOM: 3 when the thread isn't that program's, and 22 for numbers below 1.
-`clone` said yes to rooms (`0x2000000`, `0x4000000`, `0x8000000`, `0x20000`, `0x10000000` to `0x40000000`) and made none, and dropped `CLONE_PIDFD` (0x1000) and `CLONE_PARENT` (0x8000): all of them 22 now, until 4b makes the three it needs. `unshare` (272) is 22 for all rooms too, **never 38:** Chromium ends at that. It does 0 and `0x400` (its own table of files).
+`clone` said yes to rooms (`0x2000000`, `0x4000000`, `0x8000000`, `0x20000`, `0x10000000` to `0x40000000`) and made none, and dropped `CLONE_PIDFD` (0x1000) and `CLONE_PARENT` (0x8000): all of them 22 now, until 4b makes the three it needs. A thread without its program's memory and handlers, and handlers without the memory, are 22 as on Linux. `unshare` (272) is 22 for all rooms too, **never 38:** Chromium ends at that. It does 0 and `0x400` (its own table of files).
 
 There are no other ways into the kernel: `int 0x80`, `sysenter` and the page for old programs aren't there, and `attack` says so from now on.
 
 **Done when** `filters_hold` says the same here and in AXIOM, except for what is AXIOM's own above; `attack` holds; and Brave without its sandbox still passes its test. Brave can't prove this half: with its sandbox on it asks for a room first and stops.
+Bits that nobody knows are refused as Linux does, because filters are written for that: one that forbids `mprotect` with exactly 5 let 0x105 go by, and AXIOM did it. 39 calls were compared bit by bit on 2026-12-30, and 15 changed. Six things that Linux does and AXIOM doesn't are 22 instead of a yes:
+`madvise` for a child that finds nothing there or lacks the piece (18, 10), a fixed place for `mremap`, `pipe2` with whole messages (0x4000) or for the kernel's news (0x80), and `execveat` that only asks (0x10000).
+
+**How a program ends** is said once, by whoever ends all of it or by its last thread that goes on. Threads that `exec` left behind don't change it. Whoever was ended before its first turn never has one.
 
 ### Rooms (stage 4b)
 

@@ -75,6 +75,11 @@ syscall_entry:
   mov rdi, rsp
   call {sys}
   jmp trap_return
+.global first_turn
+first_turn:
+  mov rdi, rsp
+  call {first}
+  jmp trap_return
 .global switch_stack
 switch_stack:
   push rbp; push rbx; push r12; push r13; push r14; push r15
@@ -96,10 +101,12 @@ isr_table:
 .endr
   .quad isr_ignore
 .text
-"#, trap = sym trap, sys = sym crate::sys::syscall);
+"#, trap = sym trap, sys = sym crate::sys::syscall, first = sym crate::sys::first);
 
 unsafe extern "C" {
     pub fn trap_return();
+    /// Where a new thread begins: what was sent to it meanwhile counts before its first step.
+    pub fn first_turn();
     fn syscall_entry();
     pub fn switch_stack(save: *mut u64, to: u64);
     static isr_table: [u64; 34];

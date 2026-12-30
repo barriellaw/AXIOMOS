@@ -203,7 +203,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
 - An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused.
 - A program's filters (`filter.rs`) are asked first in `syscall`, before anything looks at the call, with the 32-bit number that is then carried out. A new way into the kernel, or a second look at a register, goes round them.
-  What a filter lets through must be safe by itself: a call that takes a program's or a thread's number checks that it belongs to the program that is named. `clone` and `unshare` refuse what they don't do: a yes would be believed.
+  What a filter lets through must be safe by itself: a call that takes a program's number and a thread's (`tgkill`) checks that they belong together. `clone` and `unshare` refuse rooms and what else they don't do: a yes would be believed.
+  A bit that nobody knows, or that would be left undone, is 22: `strange` in `sys.rs` has the calls whose bits are a plain list, and `odd` in `filters.rs` compares them with Linux. A new call with flags goes into both.
+- How a program ends is set once, in `Proc::ends`, by `exit_all`. Ending one thread goes through `exit_one`, which looks whether another goes on, and never through `Proc::threads`: that still counts threads which `exec` left behind.
+  A new thread begins at `first_turn`, so that `leave` looks before its first step. In `finish`, `Proc::files` is handed to a thread that goes on, or a file stays open for nobody.
   Whatever makes a thread hands the caller's `filters` and `bound` on. Nobody counts as an administrator there before 50, though all are user 0.
   `filter.rs` imports nothing from the kernel and never panics or loops because of a list. Whatever is newly believed from a list is compared with Linux in `tests/filter.rs`.
 - When a program ends, who takes over its children is found once, all of them are moved, and only then are signals sent. Thousands can end in one round of `run_all`, in which nobody else has a turn: `finish` may walk

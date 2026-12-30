@@ -423,18 +423,19 @@ fn programs_that_end(depth: i32, childs: i32, adopts: bool, sig: u64) -> u128 {
     for n in up { call!(3, n); }
     most
 }
-/// Programs that each have as many filters over their calls as there may be, one hanging on the other.
+/// Programs that each have as many filters over their calls as there may be, one hanging on the other. Made one after the other: together all would be
+/// ready only at the very end, and `hear` doesn't wait that long.
 fn filters_that_end(childs: i32) -> u128 {
-    let up = line();
+    let (up, next) = (line(), line());
     let first = start(|| {
         call!(109, 0, 0);
-        for _ in 0..childs { start(|| { let goes = 0x7FFF_0000_0000_0006u64; let list = [1u64, &raw const goes as u64]; call!(157, 38, 1, 0, 0, 0); while call!(317, 1, 0, list.as_ptr()) == 0 {} tell(up, me()); loop { call!(34); } }); }
+        for _ in 0..childs { start(|| { let goes = 0x7FFF_0000_0000_0006u64; let list = [1u64, &raw const goes as u64]; call!(157, 38, 1, 0, 0, 0); while call!(317, 1, 0, list.as_ptr()) == 0 {} tell(up, me()); tell(next, 0); loop { call!(34); } }); hear(next); }
         loop { call!(34); }
     });
     let all: Vec<i32> = (0..childs).map(|_| hear(up)).collect();
     let most = longest(|| { kill(-first, 9); }, || all.iter().all(|p| !std::path::Path::new(&format!("/proc/{p}")).exists() || state(*p) == 'Z'));
     while !wait(-1).starts_with("error") {}
-    for n in up { call!(3, n); }
+    for n in up.into_iter().chain(next) { call!(3, n); }
     most
 }
 /// How long everybody else waits meanwhile. The computer may be busy with something else, so the best of three counts.

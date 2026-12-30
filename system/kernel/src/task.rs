@@ -13,7 +13,7 @@ pub struct Action { pub handler: u64, pub flags: u64, pub restorer: u64, pub mas
 pub struct Proc {
     pub pid: i32, pub ppid: Cell<i32>, pub pgid: Cell<i32>, pub sid: Cell<i32>,
     pub cwd: RefCell<String>, pub exe: RefCell<String>, pub cmdline: RefCell<Vec<u8>>, pub umask: Cell<u32>,
-    pub threads: Cell<u32>, pub exited: Cell<Option<i32>>, pub cpu_ns: Cell<u64>,
+    pub threads: Cell<u32>, pub exited: Cell<Option<i32>>, /** How it ends, once that is said: threads that are on their way out don't change it. */ ends: Cell<Option<i32>>, pub cpu_ns: Cell<u64>,
     pub tty: RefCell<Option<Rc<Tty>>>, pub actions: RefCell<Box<[Action; 65]>>, /** Signals for no thread in particular. */ waits: Waits,
     pub space: RefCell<Option<SpaceRef>>, pub files: RefCell<Option<Files>>, pub parent_waits: Cell<bool>,
     /// When the program's alarm rings and how often it rings again, in nanoseconds since the start. 0 means off.
@@ -24,6 +24,8 @@ pub struct Proc {
     next: Cell<(u64, u64)>,
     /// Whether its system calls go to the log.
     pub trace: Cell<bool>,
+    /// What its last thread had said about its own calls, once it has ended.
+    pub bounds: Cell<(bool, usize)>,
     /// The files it holds ranges of.
     pub locked: RefCell<Vec<Weak<Node>>>,
     /// Belongs to the watcher over services: what it starts, and what that starts, ends with it.
@@ -210,6 +212,8 @@ impl Task {
     pub fn over(&self) -> bool { self.done.get() }
     /// The same as `Proc::state`, for this thread alone.
     pub fn state(&self) -> (char, &'static str) { if self.proc.stopped.get() != 0 { ('T', "stopped") } else if !self.idle.get() { ('R', "running") } else { ('S', "sleeping") } }
+    /// What it has said about its own calls: that no program it starts gets more rights, and how many filters there are.
+    pub fn bounds(&self) -> (bool, usize) { (self.bound.get(), self.filters.borrow().as_ref().map_or(0, |f| f.count)) }
     pub fn space(&self) -> SpaceRef { self.space.borrow().clone() }
     pub fn files(&self) -> Files { self.files.borrow().clone() }
     pub fn set_space(&self, s: Space) {
@@ -335,7 +339,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         pid, ppid: Cell::new(ppid), pgid: Cell::new(from.map_or(pid, |f| f.pgid.get())), sid: Cell::new(from.map_or(pid, |f| f.sid.get())),
         cwd: RefCell::new(from.map_or("/home".into(), |f| f.cwd.borrow().clone())), exe: RefCell::new(from.map_or(String::new(), |f| f.exe.borrow().clone())),
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())), umask: Cell::new(from.map_or(0o22, |f| f.umask.get())),
-        threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
+        threads: Cell::new(0), exited: Cell::new(None), ends: Cell::new(None), bounds: Cell::default(), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), waits: Waits::new(0), timers: RefCell::default(), next: Cell::new((u64::MAX, u64::MAX)),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
         stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false), heard: Cell::new(1),
@@ -352,7 +356,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, frame: Frame
     let f = top - size_of::<Frame>() as u64;
     unsafe {
         *(f as *mut Frame) = frame;
-        *((f - 8) as *mut u64) = arch::trap_return as *const () as u64;
+        *((f - 8) as *mut u64) = arch::first_turn as *const () as u64;
     }
     proc.threads.set(proc.threads.get() + 1);
     *proc.space.borrow_mut() = Some(space.clone());
@@ -549,20 +553,24 @@ pub fn alarms() {
 /// Ends every thread of the current program.
 pub fn exit_all(status: i32) {
     let me = cur();
+    if me.proc.ends.get().is_none() { me.proc.ends.set(Some(status)); }
     for t in TASKS.get().iter().filter(|t| Rc::ptr_eq(&t.proc, &me.proc)) { if t.killed.get().is_none() { t.killed.set(Some(status)); } }
 }
+/// Ends the current thread, and with the last one its program. Those that `exec` left behind don't count, though they may still be there.
+pub fn exit_one(status: i32) { let t = cur(); if goes_on(&t.proc).is_some() { t.killed.set(Some(status)) } else { exit_all(status) } }
 /// The current thread stops here for good. Nothing on its stack may still own anything.
 pub fn exit_thread(status: i32) -> ! {
     finish(status);
     loop { yield_now(false); }
 }
 /// A thread of this program that goes on.
-fn goes_on(p: &Proc) -> Option<i32> { TASKS.get().iter().find(|t| core::ptr::eq(&*t.proc, p) && !t.done.get() && t.killed.get().is_none() && t.tid != cur().tid).map(|t| t.tid) }
+fn goes_on(p: &Proc) -> Option<&'static Rc<Task>> { TASKS.get().iter().find(|t| core::ptr::eq(&*t.proc, p) && !t.done.get() && t.killed.get().is_none() && t.tid != cur().tid) }
+pub fn others(p: &Proc) -> bool { goes_on(p).is_some() }
 /// Who takes over the children of a program that has ended: the nearest above it that wanted that.
 fn adopter(p: &Proc) -> Option<(i32, i32)> {
     let mut above = proc(p.ppid.get());
     while let Some(a) = above {
-        if a.adopts.get() && let Some(t) = goes_on(&a) { return Some((a.pid, t)); }
+        if a.adopts.get() && let Some(t) = goes_on(&a) { return Some((a.pid, t.tid)); }
         above = proc(a.ppid.get());
     }
     None
@@ -593,14 +601,23 @@ fn finish(status: i32) {
     arch::load_cr3(mem::kernel_cr3());
     *t.space.borrow_mut() = empty.0.clone();
     // Files are let go only when no table of them is in use: the last end of a pseudo-terminal reaches other programs.
-    drop(t.files.replace(empty.1.clone()));
+    let had = t.files.replace(empty.1.clone());
+    // What the program is said to have open is a thread's that goes on. This one's own would stay open for nobody.
+    let of = p.files.borrow().as_ref().is_some_and(|f| Rc::ptr_eq(f, &had));
+    let old = if of { goes_on(&p).and_then(|o| p.files.replace(Some(o.files()))) } else { None };
+    drop((had, old));
+    // Here and not at the end of the round: thousands of lists let go of at once would leave the sound card waiting.
+    let bounds = t.bounds();
+    drop(t.filters.take());
     // Another thread counts as the maker of what this one made. If none goes on, the last one tells all children, once.
     if let Some(heir) = goes_on(&p) {
         let all = mourners(&p, Some(t.tid));
-        for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.maker.get() == t.tid) { c.maker.set(heir); }
+        for c in PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.maker.get() == t.tid) { c.maker.set(heir.tid); }
         for (c, sig) in all { signal_proc(&c, sig, Told::by(0, p.pid)); }
     }
     if p.threads.get() == 0 {
+        let status = p.ends.get().unwrap_or(status);
+        p.bounds.set(bounds);
         t.drop_timers();
         p.most.set(p.most());
         *p.space.borrow_mut() = None;

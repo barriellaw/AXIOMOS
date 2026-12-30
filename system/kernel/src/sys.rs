@@ -16,6 +16,8 @@ pub fn explain(n: i32) -> &'static str {
         13 => "That isn't a program.", 20 => "Part of that path isn't a folder.", 21 => "That's a folder, not a file.", 28 => "There isn't enough space left.", 36 => "That name is too long. AXIOM keeps names of up to 255 bytes, about 255 plain letters.", _ => "The program couldn't be started." }
 }
 
+/// A new thread begins. It may have been ended already, or been sent a signal: it would do one call before anybody looked.
+pub extern "C" fn first(f: &mut Frame) { leave(f) }
 pub extern "C" fn syscall(f: &mut Frame) {
     // 32 bits, for everybody alike: a filter that saw another number than the one that is carried out would hold nobody.
     let n = f.rax as u32 as u64;
@@ -94,12 +96,14 @@ fn filtered(n: u64, a: &[u64; 6], f: &mut Frame) -> bool {
     let Some(l) = t.filters.borrow().clone() else { return false };
     let mut about: filter::About = [n as u32, filter::PROCESSOR, f.rip as u32, (f.rip >> 32) as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (to, a) in about[4..].chunks_exact_mut(2).zip(a) { (to[0], to[1]) = (*a as u32, (*a >> 32) as u32); }
-    match filter::says(l.answer(&about)) {
+    let say = filter::says(l.answer(&about));
+    if t.proc.trace.get() && matches!(say, Say::Signal(_) | Say::EndThread | Say::EndProgram) { answered(asks(n, a), None); }
+    match say {
         Say::Go => return false,
         Say::Error(e) => { f.rax = -(e as i64) as u64; if t.proc.trace.get() { answered(asks(n, a), Some(-(e as i64))); } }
         // The handler finds the number where it was, and leaves the answer there.
         Say::Signal(w) => task::forbidden(n, Some(Told { code: 1, error: w as i32, at: f.rip, more: n | (filter::PROCESSOR as u64) << 32 })),
-        Say::EndThread if t.proc.threads.get() > 1 => t.killed.set(Some(31)),
+        Say::EndThread if task::others(&t.proc) => t.killed.set(Some(31)),
         Say::EndThread | Say::EndProgram => task::forbidden(n, None),
     }
     true
@@ -712,7 +716,9 @@ pub fn futex_wake(a: u64, n: u32) -> u64 {
 }
 fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
     if a >= mem::USER_TOP { return Err(14); }
-    match op & 0x7F {
+    // One bit says that only this program waits there, another which clock counts. Only 9 knows that one.
+    let op = op as u32 as u64 & !0x80;
+    match if op & 0xFF == 9 { op & !0x100 } else { op } {
         0 | 9 => {
             if get::<u32>(a)? != v { return Err(11); }
             let until = if op & 0x7F == 9 && ts != 0 {
@@ -754,6 +760,8 @@ const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x1000_0000
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
     let t = cur();
     if flags & (ROOMS | 0x1000 | 0x8000) != 0 { decline(&t.proc, 56); return Err(22); }
+    // A thread has its program's handlers, and handlers mean nothing in other memory.
+    if flags & 0x10800 == 0x10000 || flags & 0x900 == 0x800 { return Err(22); }
     if flags & 0x80000 != 0 && tls >= mem::USER_TOP { return Err(1); }
     let mut nf = *f;
     nf.rax = 0;
@@ -962,9 +970,32 @@ fn sleep_until(until: u64, rem: u64) -> Res {
 fn clock(id: u64) -> u64 { match id { 0 | 5 => fs::unix_ns(), 2 => cur().proc.used(), 3 => cur().used(), _ => arch::now_ns() } }
 fn split_ns(n: u64) -> [u64; 2] { [n / 1_000_000_000, n % 1_000_000_000] }
 
+/// The thread gets its own table of files.
+fn own_files(t: &task::Task) -> Result<(), i32> {
+    let s = t.files().borrow().len() * size_of::<Option<Fd>>();
+    if mem::tight(mem::heap_cost(s) as usize) { return Err(12); }
+    t.unshare_files(t.proc.main.get() == t.tid || t.proc.threads.get() == 1);
+    Ok(())
+}
+/// Whether it is asked with something that nobody knows, or that AXIOM would leave undone. Linux refuses the first too, and filters are written for that:
+/// one that forbids a call with exactly these bits lets the same with a strange one more go by.
+fn strange(n: u64, a: &[u64; 6]) -> bool {
+    let (which, known) = match n {
+        26 => (2, 7), 260 => (4, 0x1100), 262 | 332 => (if n == 262 { 3 } else { 2 }, 0x7900), 263 => (2, 0x200), 265 => (4, 0x1400), 292 => (2, 0o2000000), 293 => (1, 0o2004000), 322 => (4, 0x1100), 436 => (2, 6),
+        // Of these, the whole number counts.
+        10 => return a[2] & !(15 | 1 << 24) != 0,
+        25 => return a[3] & !1 != 0,
+        // To say yes to what programs trust in, such as that a child finds nothing there (18), and not do it, would be worse than a no.
+        28 => return !matches!(a[2] as u32, 0..=4 | 8 | 12..=17 | 20 | 21),
+        _ => return false,
+    };
+    let b = a[which] as u32;
+    b & !known != 0 || match n { 26 => b & 5 == 5, 332 => b & 0x6000 == 0x6000 || a[3] as u32 >> 31 != 0, 436 => a[0] as u32 > a[1] as u32, _ => false }
+}
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     let p = &t.proc;
+    if strange(n, &a) { return Err(22); }
     let cwd = AT_CWD as u64;
     let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &path(x)?) };
     Ok(match n {
@@ -975,9 +1006,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         85 => { room_for(1)?; open(&at(cwd, a[0])?, 0o1101, a[1] as u32)? }
         3 => close(a[0])?,
         436 => {
+            // First a table of its own (2): what is closed then is still open for the other threads.
+            if a[2] & 2 != 0 { own_files(t)?; }
             let fs = t.files();
             let mut gone = Vec::new();
-            for (_, s) in fs.borrow_mut().iter_mut().enumerate().filter(|(i, _)| (a[0]..=a[1]).contains(&(*i as u64))) { if a[2] & 4 == 0 { gone.extend(s.take()); } else if let Some(s) = s { s.cloexec = true; } }
+            for (_, s) in fs.borrow_mut().iter_mut().enumerate().filter(|(i, _)| (a[0] as u32..=a[1] as u32).contains(&(*i as u32))) { if a[2] & 4 == 0 { gone.extend(s.take()); } else if let Some(s) = s { s.cloexec = true; } }
             shut(gone);
             0
         }
@@ -1016,9 +1049,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if a[0] % 4096 != 0 { return Err(22); }
             let (sp, end, prot) = (t.space(), a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
             let mut s = sp.borrow_mut();
+            // Down to where the stack begins (1 << 24). Nothing else grows that way here.
+            let from = if a[2] & 1 << 24 == 0 { a[0] } else { s.find(a[0]).filter(|r| r.end == mem::USER_TOP).ok_or(22)?.start };
             // What was only reserved, or only read, counts from now on. The stack never does.
-            if prot & W != 0 { let end = end.min(exec::STACK); possible(s.unasked(a[0], end))?; within(&s, 0, s.private(a[0], end, false))?; }
-            s.protect(a[0], end, prot)?;
+            if prot & W != 0 { let end = end.min(exec::STACK); possible(s.unasked(from, end))?; within(&s, 0, s.private(from, end, false))?; }
+            s.protect(from, end, prot)?;
             0
         }
         11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])).filter(|e| *e <= mem::USER_TOP).ok_or(22)?; t.space().borrow_mut().remove(a[0], e); 0 }
@@ -1093,7 +1128,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         24 => { task::yield_now(false); 0 }
         25 => mremap(a[0], a[1], a[2], a[3])?,
         // Bytes of a shared file are in the file at once. Asked to wait until they are on the disk (4), nothing does.
-        26 | 28 => { if n == 26 && a[2] & 4 != 0 { pretend(p, n); } if n == 28 && a[2] == 4 { let e = a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP); t.space().borrow_mut().discard(mem::down(a[0]), e); } 0 }
+        26 | 28 => { if n == 26 && a[2] & 4 != 0 { pretend(p, n); } if n == 28 && a[2] as u32 == 4 { let e = a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP); t.space().borrow_mut().discard(mem::down(a[0]), e); } 0 }
         32 => add_fd(file(a[0])?, false, 0)?,
         33 | 292 => {
             let o = file(a[0])?;
@@ -1152,8 +1187,12 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         57 => clone(f, 17, 0, 0, 0, 0)?,
         58 => clone(f, 0x4111, 0, 0, 0, 0)?,
         59 => do_exec(&at(cwd, a[0])?, a[1], a[2], f)?,
-        322 => do_exec(&at(a[0], a[1])?, a[2], a[3], f)?,
-        60 => { t.killed.set(Some((a[0] as i32 & 0xFF) << 8)); 0 }
+        322 => {
+            let from = at(a[0], a[1])?;
+            if a[4] & 0x100 != 0 && matches!(*fs::resolve(&from, false)?.0.kind.borrow(), Kind::Link(_)) { return Err(40); }
+            do_exec(&from, a[2], a[3], f)?
+        }
+        60 => { task::exit_one((a[0] as i32 & 0xFF) << 8); 0 }
         231 => { task::exit_all((a[0] as i32 & 0xFF) << 8); 0 }
         61 => wait4(a[0] as i32, a[1], a[2], a[3])?,
         247 => waitid(a[0], a[1] as i32, a[2], a[3], a[4])?,
@@ -1323,7 +1362,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,
         86 | 265 => {
             let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
-            let nd = fs::resolve(&x, false)?.0;
+            let nd = fs::resolve(&x, n == 265 && a[4] & 0x400 != 0)?.0;
             if fs::resolve(&y, false).is_ok() { return Err(17); }
             if nd.is_dir() || matches!(*nd.kind.borrow(), Kind::Dev(Dev::Pts(_))) { return Err(1); }
             fs::create(&y, nd)?; 0
@@ -1402,7 +1441,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         131 => {
             let (sp, sz) = t.altstack.get();
             if a[1] != 0 { put(a[1], [sp, if sz == 0 { 2 } else { 0 }, sz])?; }
-            if a[0] != 0 { let v: [u64; 3] = get(a[0])?; t.altstack.set(if v[1] & 2 != 0 { (0, 0) } else { (v[0], v[2]) }); }
+            if a[0] != 0 { let v: [u64; 3] = get(a[0])?; if v[1] as u32 & 0x7FFF_FFFF > 2 { return Err(22); } t.altstack.set(if v[1] & 2 != 0 { (0, 0) } else { (v[0], v[2]) }); }
             0
         }
         137 | 138 => {
@@ -1515,7 +1554,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Known, and politely declined: programs fall back to something else.
         317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
         // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
-        272 => match a[0] { 0 => 0, 0x400 => { let s = t.files().borrow().len() * size_of::<Option<Fd>>(); if mem::tight(mem::heap_cost(s) as usize) { return Err(12); } t.unshare_files(p.main.get() == t.tid || p.threads.get() == 1); 0 } _ => { decline(p, n); return Err(22) } },
+        272 => match a[0] { 0 => 0, 0x400 => { own_files(t)?; 0 } _ => { decline(p, n); return Err(22) } },
         334 | 435 | 434 | 101 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }
 
         // ---- AXIOM's own ----

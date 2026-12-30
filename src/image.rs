@@ -177,6 +177,8 @@ pub fn add_folder(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
     walk(files, &dir.canonicalize()?, dir, at)
 }
 
+/// What names the driver that lets the processor draw for Vulkan. Mesa calls it the one or the other, also within one Ubuntu.
+const DRIVER: [&str; 2] = ["/usr/share/vulkan/icd.d/lvp_icd.json", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"];
 /// The shared libraries a Linux program asks for, found the way Linux finds them.
 fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
     let u = |o: usize, n: usize| b.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
@@ -241,10 +243,16 @@ pub fn add_libraries(files: &mut Files) {
         let Some((interp, mut names, paths)) = needed(&data) else { continue };
         // Programs made with winit, as most in Rust with a window are, load what they need for it by name, and have it in no list.
         let says = |n: &str| data.windows(n.len()).any(|w| w == n.as_bytes());
-        if !at.contains(".so") && !names.iter().any(|n| n.starts_with("libxkbcommon")) && says("libxkbcommon-x11.so.0") {
+        if !at.rsplit('/').next().unwrap().contains(".so") && !names.iter().any(|n| n.starts_with("libxkbcommon")) && says("libxkbcommon-x11.so.0") {
             names.extend(["libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6", "libxkbcommon.so.0", "libxkbcommon-x11.so.0"].map(String::from));
-            // The name of Vulkan's library isn't there in one piece, but this one is.
-            if says("vkGetInstanceProcAddr") { names.push("libvulkan.so.1".into()); }
+            // The name of Vulkan's library isn't there in one piece, but this one is. It draws through drivers, which files in a folder name.
+            // This one lets the processor draw: there is no graphics card here. It is large, so whoever only has the library in its list, as GTK 4, does without.
+            if says("vkGetInstanceProcAddr") {
+                names.push("libvulkan.so.1".into());
+                for at in DRIVER.into_iter().chain(["/lib/x86_64-linux-gnu/libvulkan_lvp.so"]) {
+                    if !files.contains_key(at) && (at.ends_with("json") || library(Path::new(at))) && let Ok(b) = fs::read(at) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
+                }
+            }
         }
         let dir = at.rsplit_once('/').map_or("", |d| d.0);
         for name in interp.into_iter().chain(names.into_iter().filter(|n| !n.contains('/'))) {
@@ -259,13 +267,6 @@ pub fn add_libraries(files: &mut Files) {
             if files.contains_key(&to) { continue; }
             if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
             // Qt opens windows through this one, looks for it here, and has it in no list. It needs libraries of its own.
-            // Vulkan draws through drivers, which files in a folder name. This one lets the processor draw: there is no graphics card here.
-            const DRIVER: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
-            if name == "libvulkan.so.1" && !files.contains_key(DRIVER) && let Ok(b) = fs::read(DRIVER) {
-                files.insert(DRIVER.into(), b);
-                let (at, own) = ("/lib/x86_64-linux-gnu/libvulkan_lvp.so", "/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so");
-                if !files.contains_key(at) && library(Path::new(own)) && let Ok(b) = fs::read(own) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
-            }
             const WINDOWS: &str = "/usr/lib/x86_64-linux-gnu/qt5/plugins/platforms/libqxcb.so";
             // ALSA, most programs' way to sound, plays through /dev/dsp with this one: /etc/asound.conf says so. It does nothing without its own settings.
             if name == "libasound.so.2" { for at in ["/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so", "/usr/share/alsa/alsa.conf"] {
@@ -384,8 +385,23 @@ mod tests {
         let f = with("/programs/p", "libxkbcommon-x11.so.0 vkGetInstanceProcAddr");
         assert_eq!(has(&f, "libvulkan.so.1"), here("libvulkan.so.1"));
         // It draws through a driver that a file names. Without that, the program would find nothing to draw with.
-        if here("libvulkan.so.1") && here("libvulkan_lvp.so") { assert!(has(&f, "libvulkan_lvp.so") && f.keys().any(|k| k.contains("libLLVM")) && f["/usr/share/vulkan/icd.d/lvp_icd.json"].windows(16).any(|w| w == b"libvulkan_lvp.so")); }
+        if here("libvulkan.so.1") && here("libvulkan_lvp.so") {
+            assert!(has(&f, "libvulkan_lvp.so") && f.keys().any(|k| k.contains("libLLVM")));
+            let says: Vec<_> = f.iter().filter(|(k, _)| k.contains("/icd.d/")).collect();
+            assert!(!says.is_empty() && says.iter().all(|(k, b)| DRIVER.contains(&k.as_str()) && b.windows(16).any(|w| w == b"libvulkan_lvp.so")), "{:?}", f.keys());
+        }
+        // Also when another program brought the library itself along before.
+        if here("libvulkan.so.1") && here("libvulkan_lvp.so") {
+            let mut f = with("/programs/p", "libxkbcommon-x11.so.0 vkGetInstanceProcAddr");
+            f.retain(|k, _| !k.contains("lvp"));
+            add_libraries(&mut f);
+            assert!(has(&f, "libvulkan_lvp.so"));
+        }
+        // GTK 4 has the library in its list and draws without it. The driver would only take 140 MB.
+        if let Ok(b) = fs::read("/usr/bin/zenity") { let mut f = Files::from([("/programs/p".into(), b)]); add_libraries(&mut f); assert!(!f.keys().any(|k| k.contains("lvp") || k.contains("libLLVM"))); }
         // Others, and libraries that carry the name, bring nothing.
+        // Its own name counts, not that of a folder.
+        if here(all[5]) { assert!(has(&with("/programs/my.software/p", "libxkbcommon-x11.so.0"), all[5])); }
         for (at, more) in [("/programs/p", "vkGetInstanceProcAddr"), ("/lib/libp.so.1", "libxkbcommon-x11.so.0")] { let f = with(at, more); assert!(!has(&f, all[5]) && !f.keys().any(|k| k.contains("xkb") || k.contains("vulkan")), "{at}"); }
     }
     #[test]

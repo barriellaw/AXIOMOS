@@ -2946,6 +2946,9 @@ fn shift_keys_are_told_to_the_one_with_the_keyboard() {
     // Nothing of all that was for the other one, nor does it learn by asking.
     assert!(o.hear(&mut s).is_empty());
     assert_eq!(o.ask(&mut s, q(XKB, 4).h(0x100).h(0))[8..12], [0; 4]);
+    let caps = u32at(&o.ask(&mut s, q(16, 0).h(9).h(0).b(b"Caps Lock")), 8);
+    let lamp = |s: &mut S, p: &P| (u32at(&p.ask(s, q(XKB, 12).h(0x100).h(0)), 8), p.ask(s, q(XKB, 15).h(0x100).h(0).h(0).h(0).w(caps))[13]);
+    assert_eq!((lamp(&mut s, &p), lamp(&mut s, &o)), ((1, 1), (0, 0)));
     // It gets the keyboard, and hears what is down before its first key.
     let v = o.window(&mut s, ROOT, [0, 0, 50, 50], EVENTS, &[KEYS]);
     o.map(&mut s, v);
@@ -2979,6 +2982,11 @@ fn a_button_elsewhere_is_not_told_with_the_shift_keys() {
     let buttons = |s: &mut S, p: &P| { let (new, old) = (p.ask(s, q(XKB, 4).h(0x100).h(0)), p.ask(s, q(38, 0).w(ROOT))); (u16at(&new, 24) >> 8, u16at(&old, 24) >> 8) };
     happens(&mut s, 2, 3, &[5, 5, 0]);
     assert_eq!((buttons(&mut s, &p), buttons(&mut s, &o)), ((1, 1), (0, 0)));
+    // Nor with a shift key's event: only the one that has the button hears of it.
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(4).h(0).h(4).h(0).h(0));
+    p.hear(&mut s);
+    happens(&mut s, 2, 1, &[42, 0, 1, 2]);
+    assert_eq!(p.hear(&mut s).iter().filter(|e| e[0] == 85).map(|e| u16at(e, 24)).collect::<Vec<_>>(), [0x100]);
 }
 /// A name that the server gives in an answer is its own from then on, also when a program had made it first: it goes with nobody.
 #[test]
@@ -3008,8 +3016,19 @@ fn a_new_keyboard_in_the_new_way() {
     assert_eq!(e.iter().map(|e| (e[0], e[1])).collect::<Vec<_>>(), [(85, 0), (85, 1), (34, 0), (34, 0), (2, 29)]);
     assert_eq!((&e[0][8..14], u16at(&e[0], 16)), (&[3, 3, 8, 255, 8, 255][..], 1));
     assert_eq!((e[1][8], u16at(&e[1], 10), e[1][12], e[1][13]), (3, 0x87, 8, 255));
+    // Also whoever only asked about one part of the map: signs, or what the shift keys are.
+    assert_eq!(e[1][14..].iter().copied().take(16).collect::<Vec<_>>(), [0, 9, 8, 248, 0, 0, 0, 0, 0, 0, 8, 248, 8, 248, 0, 0]);
+    for (part, layout) in [(1, 3), (2, 2), (4, 3), (0x80, 2)] {
+        p.fine(&mut s, q(XKB, 1).h(0x100).h(2).h(0).h(0).h(0xFF).h(part));
+        happens(&mut s, 1, 1, &[0x15, 0, 0, layout]);
+        assert_eq!(p.hear(&mut s).iter().filter(|e| e[..2] == [85, 1]).count(), 1, "{part}");
+    }
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(2).h(0).h(0).h(0xFF).h(0x87));
     // A kind that isn't one, one switched off that wasn't named, and masks that are cut off.
     assert_eq!([p.error(&mut s, q(XKB, 1).h(0x100).h(0x1000).h(0).h(0).h(0).h(0)), p.error(&mut s, q(XKB, 1).h(0x100).h(0).h(4).h(0).h(0).h(0)), p.error(&mut s, q(XKB, 1).h(0x100).h(4).h(0).h(0).h(0).h(0))], [8, 8, 16]);
+    // Bells, lamps and what they do have details of four bytes, the last ones of one or two. One that ends within them is cut off too.
+    assert_eq!([(5, 0), (6, 8)].map(|(n, zeros)| p.error(&mut s, q(XKB, 1).h(0x100).h(0xF38).h(0).h(0).h(0).h(0).ws(&[0; 6][..n]).b(&[0; 12][..zeros]))), [16, 16]);
+    p.fine(&mut s, q(XKB, 1).h(0x100).h(0xF38).h(0).h(0).h(0).h(0).ws(&[0; 6]).b(&[0; 12]));
     // XInput's group is for those that don't know of all this.
     p.fine(&mut s, choose(w, 1, 0b1100));
     let mut told = |s: &mut S| { happens(s, 1, 1, &[0x10, 0, 8, 2]); let e = p.hear(s); let e = e.iter().find(|e| e[0] == 35).unwrap(); (u32at(e, 72), e[76..80].to_vec()) };
@@ -3037,6 +3056,9 @@ fn there_is_one_screen() {
         assert_eq!(([12, 14, 16, 18].map(|i| u16at(&c, i)), u32at(&c, 20), u32at(&c, 32), u32at(&c, 36), c.len()), ([0, 0, 1280, 800], 0x23, output, output, 40));
     }
     assert_eq!(u32at(&p.ask(&mut s, q(RANDR, 31).w(ROOT)), 8), 0x22);
+    let mut o = P::new(&mut s);
+    let other = o.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
+    assert_eq!([4, 5, 6, 8, 25, 31, 32, 42].map(|n| p.error(&mut s, q(RANDR, n).ws(&[other, 0]))), [3; 8]);
     let m = p.ask(&mut s, q(RANDR, 42).w(ROOT).b(&[1, 0, 0, 0]));
     assert_eq!((m.len(), u32at(&m, 12), u32at(&m, 16), m[36], u16at(&m, 38), u16at(&m, 44), u16at(&m, 46), u32at(&m, 48), u32at(&m, 56)), (60, 1, 1, 1, 1, 1280, 800, 339, 0x22));
     let info = p.ask(&mut s, q(RANDR, 5).w(ROOT));
@@ -3065,6 +3087,13 @@ fn present_tells_a_windows_size() {
     let size = |p: &P, s: &mut S, n: u32| { p.say(s, q(12, 0).w(w).h(12).h(0).ws(&[n, 90])); p.hear(s) };
     let e = size(&p, &mut s, 120);
     assert_eq!((e.len(), e[0].len(), e[0][0], e[0][1], u16at(&e[0], 8), u32at(&e[0], 12), u32at(&e[0], 16), u16at(&e[0], 24), u16at(&e[0], 26), u16at(&e[0], 32), u16at(&e[0], 34)), (1, 40, 35, PRESENT, 0, id, w, 120, 90, 120, 90));
+    // Two windows, each with its own number and place.
+    let (b, two) = (p.window(&mut s, w, [7, 8, 20, 20], 0, &[]), p.id());
+    p.fine(&mut s, q(PRESENT, 3).ws(&[two, b, 1]));
+    p.say(&mut s, q(12, 0).w(b).h(15).h(0).ws(&[11, 13, 21, 22]));
+    let e = p.hear(&mut s);
+    assert_eq!(e.iter().map(|e| (u32at(e, 12), u32at(e, 16), [20, 22, 24, 26].map(|i| u16at(e, i)))).collect::<Vec<_>>(), [(two, b, [11, 13, 21, 22])]);
+    p.fine(&mut s, q(PRESENT, 3).ws(&[two, b, 0]));
     // The same number for another window, somebody else's window, news there is none of, and pictures shown this way.
     let v = p.window(&mut s, ROOT, [0, 0, 9, 9], 0, &[]);
     let other = o.id();
@@ -3112,8 +3141,8 @@ fn real_programs_read_the_keyboard() {
     }
     assert_eq!(all.len(), 10);
     // One that would load another keyboard is told that it didn't work, and ends by itself.
-    if let Some((_, bad)) = stranger(&mut s, "setxkbmap", &["us"]) { assert!(bad.contains("Error loading new keyboard description"), "{bad}"); }
+    if let Some((_, bad)) = stranger(&mut s, "setxkbmap", &["us"]) { assert!(bad.contains("Error loading new keyboard description"), "{bad}"); } else { println!("SKIPPED: setxkbmap is missing"); }
     // Not everywhere, and what it reads is looked at above.
-    if let Some((said, _)) = stranger(&mut s, "xrandr", &[]) { assert!(said.contains("AXIOM connected primary 1280x800+0+0 339mm x 212mm\n   1280x800      60.00*+"), "{said}"); }
+    if let Some((said, _)) = stranger(&mut s, "xrandr", &[]) { assert!(said.contains("AXIOM connected primary 1280x800+0+0 339mm x 212mm\n   1280x800      60.00*+"), "{said}"); } else { println!("SKIPPED: xrandr is missing"); }
     println!("{:?}", s.log);
 }

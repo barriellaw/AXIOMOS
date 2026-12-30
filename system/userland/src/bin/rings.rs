@@ -637,6 +637,20 @@ fn far() {
         println!("{name}: far {:?}, no time {:?}", [[i64::MAX, 0], [9223372036, 854_775], [18_446_744_074, 0]].map(|t| wait(i, t)), [[-1, 0], [0, -1]].map(|t| wait(i, t)));
     }
     println!("too many small ones: {:?}", [0, 1, 2, 4, 5, 6, 7, 8].map(|i| wait(i, [0, 1_000_000_000]).0));
+    // `select` adds the whole seconds among the small ones first, also those below nothing.
+    println!("select, odd: {:?}", [[-1, 1_050_000], [1, -1_000_000], [1, -1_000_001], [0, 2_000_000 - 1_950_000], [i64::MAX, 1_000_000]].map(|t| wait(3, t)));
+    // Timers: far away first, and near first and then far away. `t` is what to ring every, and when first, in seconds and small ones.
+    // Two that ring with one signal at the same moment may ring once, so each has its own.
+    catch(10);
+    let (timer, file) = (make(1, &event(10, 0, 0)), call!(283, 1, 0o4000));
+    for t in [[0, 0, i64::MAX, 0], [0, 0, 18_446_744_074, 0], [i64::MAX, 0, 0, 10_000], [18_446_744_074, 0, 0, 10_000]] {
+        let small = [t[0], t[1], t[2], t[3] * 1000];
+        let set = [call!(38, 0, &raw const t, 0), call!(223, timer, 0, &raw const small, 0), call!(286, file, 0, &raw const small, 0)];
+        for _ in 0..4 { call!(35, &raw const *&[0i64, 20_000_000], 0); }
+        let mut n = 0u64;
+        println!("timers {t:?}: {set:?}, rang {}, {} {n}", told().len(), call!(0, file, &raw mut n, 8));
+        call!(38, 0, &raw const *&[0i64; 4], 0);
+    }
 }
 fn main() {
     for a in std::env::args().skip(1) {

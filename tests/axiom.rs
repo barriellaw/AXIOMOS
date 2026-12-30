@@ -7245,6 +7245,7 @@ fn cards(d: &mut Desk) -> Vec<usize> {
 #[test]
 fn the_launcher_opens() {
     if !ready() { return; }
+    // Few have it, GitHub's computers neither, so this one may be missing even with `AXIOM_NO_SKIP`.
     let Ok(program) = fs::read("/usr/bin/artcraft-launcher") else { println!("SKIPPED: artcraft-launcher is missing"); return };
     let data = save_disk("launcher", 4096 * 4);
     let mut d = desk_with("launcher", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/axiom/launcher", &program), ("/axiom/a", b"/axiom/launcher 2> /home/said\necho gave $? >> /home/said\n")]);

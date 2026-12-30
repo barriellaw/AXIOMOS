@@ -932,7 +932,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         7 => poll(a[0], a[1], after_ms(a[2]))?,
         271 => { let d = deadline(a[2])?; if a[3] != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[3])?); } poll(a[0], a[1], d)? }
-        23 => { let d = if a[4] == 0 { None } else { let [s, u]: [u64; 2] = get(a[4])?; if u as i64 <= -1 { return Err(22); } Some(arch::now_ns().saturating_add(span([s.saturating_add(u / 1_000_000), u % 1_000_000], 1_000_000)?)) }; select(a[0], [a[1], a[2], a[3]], d)? }
+        23 => { let d = if a[4] == 0 { None } else { let [s, u]: [i64; 2] = get(a[4])?; Some(arch::now_ns().saturating_add(span([s.wrapping_add(u / 1_000_000) as u64, (u % 1_000_000) as u64], 1_000_000)?)) }; select(a[0], [a[1], a[2], a[3]], d)? }
         270 => {
             let d = deadline(a[4])?;
             if a[5] != 0 { let m: u64 = get(a[5])?; if m != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(m)?); } }

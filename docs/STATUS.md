@@ -5,8 +5,8 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 629 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, and of `0290ba6`, with `prctl`, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 643 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, and of `93fc600`, with the kit for apps, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -120,11 +120,13 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   `zenity --entry` (GTK 4) and `yad --entry` (GTK 3) give back the word typed into them, after Enter and after a click on OK. `kdialog --inputbox` (Qt 5) does after Enter. `kcalc` is also ended from outside
   with its menu open, and `zenity` behind it goes on.
 - Ran by hand: `xev`, `xmessage` (two programs at once), and `ffplay` (SDL), which played its test picture.
-- No other program made with Qt or GTK has been tried. With `kcalc` open, 38 MB less memory is free, and with `zenity` beside it another 26 MB. `kcalc` shows
+- No program made with Qt or GTK besides these four has been tried. With `kcalc` open, 38 MB less memory is free, and with `zenity` beside it another 26 MB. `kcalc` shows
   itself in less than a second.
 - They get error 38 for `rseq` (334) and `clone3` (435), as every program made with this computer's C library does, and go on.
-- Those programs say on their error output what they miss and go on: XKEYBOARD, RANDR, OpenGL, D-Bus, icons (`yad`). One font, DejaVu Sans, so no letters that
-  it lacks, such as Chinese. A GTK 3 program started with an emptied environment crashes at the first key (spec 07, stage 4).
+- On every test run where it is installed, the **ArtCraft launcher** 0.21.3 (Rust: egui, winit, wgpu with Vulkan drawn by the processor) shows its list of apps, finds one by what is typed on a German keyboard, and closes. With KVM the list is there in
+  0.7 seconds, without in 7. It has no network in that test, and nothing was installed with it.
+- Those programs say on their error output what they miss and go on: OpenGL, D-Bus, icons (`yad`). One font, DejaVu Sans, so no letters that
+  it lacks, such as Chinese.
 - A picture of 1024 by 768 takes 31 ms from the program to the desktop, 49 at most.
 - Limits: a person can't resize a window (spec 29). `xeyes` sees the mouse only over its own window. The mouse pointer never changes shape (spec 72).
   One font. A program started from Programs also gets a terminal. One program can take all 64
@@ -210,7 +212,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - Opening one places its files, starts its program and says how to take it out again (`unpack --remove NAME`). The second time it only starts.
 - By hand on 2026-12-27, with packages not made for AXIOM. **rclone** 1.75.0 (91 MB): `rclone version` ran 0.5 seconds after Enter, and at once the second time;
   taken out, all its room was free again. **caca-utils** (zstd): placed; `img2txt` names the library it lacks, `libImlib2.so.1`. **ArtCraft launcher** 0.21.3: placed;
-  it lacks `libgcc_s.so.1`. **wkhtmltox** (xz): refused, because its 137 MB don't fit on the save disk.
+  it lacked `libgcc_s.so.1`. Put on the disk by the workshop, with what it needs, it runs since 2026-12-30 (see "Linux, with windows"). **wkhtmltox** (xz): refused, because its 137 MB don't fit on the save disk.
   **Zoom** (290 MB) and **Docker Desktop** (432 MB): refused with the reason, and what was written after that was still there at the next start.
 - `unpack` is a Linux program: on this computer it unpacks 39 of 39 real packages for this processor exactly as `dpkg-deb` does.
 - `.rpm`, by hand on 2026-12-29: **bookscraft** 0.1.0 was placed, started and taken out. Its program asks for `libX11.so.6` and ends. Unpacked here it is the same as `rpm2cpio` and `cpio` make it.
@@ -538,7 +540,13 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - Without a card, a program that has only very little sound ahead can take longer than its sound lasts. Windows programs with two or three parts of 23 ms take the right time; shorter parts (4 of 12 ms took 1.7 times as long before the last mends) and programs that write to `/dev/dsp` themselves weren't measured again.
 - `PlaySound` plays no WAV files with 24 or 32 bits, and no packed ones. The DOS speaker can stay up to 300 ms late after this computer was busy, until the tune pauses.
 - After Control+C a program is still heard for up to half a second, a Windows program for 200 ms.
-- Of Linux programs made with Qt or GTK, only `kcalc`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.
+- **The test `notes_asks_before_it_writes_over` fails on a very busy computer** (seen 2026-12-30, twice of two with 56 busy programs on 28 processors, and with the code of the day before too): Notes doesn't ask about changes after `z` and Alt+F4. The test types right after its clicks without waiting for a window, which may be all;
+  whether a person can lose a key that way hasn't been looked for. `prctl_tells_the_truth` failed once in nine runs that day: two processes of `asks children` print without waiting for each other, and this computer's Linux printed them the other way round.
+- **The ArtCraft launcher's window** (spec 46): it brings a title bar of its own and gets AXIOM's too. It is 752 rows high where 712 are free, so its lower edge lies behind the taskbar; the desktop doesn't make windows fit, and "maximize" does nothing. Its libraries, Vulkan's and LLVM among
+  them, add about 200 MB to the start-up disk of whoever adds it. Installed inside AXIOM from its package it would lack them. It asks for call 144 (`sched_setscheduler`), gets error 38 and goes on.
+- **`XKEYBOARD`, `RANDR`, `Present`:** nothing can be changed through them. Showing a picture with `Present` and waiting for the right moment aren't there (84). `_XKB_RULES_NAMES` isn't on the root window, so `setxkbmap -query` always says `us`. After a click into another window its program first hears of the shift keys as they
+  were at the last key, and of the right ones before the next. GTK programs make `É` of `é` with Caps Lock on `fr`, Qt programs and the launcher don't.
+- Of Linux programs made with Qt or GTK, only `kcalc`, `kdialog`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
   a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.

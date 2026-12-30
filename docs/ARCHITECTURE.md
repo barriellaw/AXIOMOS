@@ -426,11 +426,17 @@ gives every program `DISPLAY=:0`.
 
 `system/userland/src/picture/` reads PNG, JPEG, GIF (the first picture) and BMP into dots of 32 bits. `show.rs` beside it says how one lies in a window, and makes the dots for that. None of it is in the kernel.
 
-- Rows are drawn as they come. A PNG is unpacked through a window of 32 KB, and a JPEG in one scan keeps two rows of blocks. Only a JPEG that comes in rounds is kept whole.
+- Rows are drawn as they come. A PNG is unpacked through a window of 32 KB, and a JPEG in one scan keeps two rows of blocks. Only a JPEG whose colours or numbers come in several rounds is kept whole.
 - `read` is told how much memory there is. AXIOM refuses only a request for more than all there is. The rest it gives when it is used, and ends the program when none is left.
 - What is missing is grey, and `whole` says so. After damage a JPEG goes on at its next restart marker.
 - `/axiom/viewer` shows them. `identify` knows a picture by its first bytes (`Family::Picture`, always with a problem, because it can't be run), and `Desk::run` starts the viewer with its path. One thread answers the window, the other reads,
-  one picture at a time, and the old one is let go of before the next is read.
+  one picture at a time, and the old one is let go of before the next is read. Meanwhile the window keeps the dots it showed.
+
+## Apps with a window of their own
+
+`system/userland/src/kit/` is for apps that don't live in the kernel; the viewer is the first. An app is one function that says what is in its window, and `kit::run` calls it after each event: to hear it, to
+measure, and to draw. `ui.rs` holds the controls and keeps between two calls only who has the keys, how far lists are scrolled and where carets are; it makes no system calls. `canvas.rs` draws,
+`look.rs` has the desktop's colours. `mod.rs` waits for the window's events, a time and other threads (`ring`) in one `poll`, and shows the whole window anew when something changed.
 
 ## Packages
 

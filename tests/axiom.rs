@@ -2389,6 +2389,37 @@ fn small_jpeg() -> Vec<u8> {
     let table = |which: u8, sign: u8| part(0xC4, &[&[which, 1][..], &[0; 15], &[sign]].concat());
     [&[0xFF, 0xD8][..], &part(0xDB, &[&[0][..], &[1; 64]].concat()), &part(0xC0, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]), &table(0, 8), &table(0x10, 0), &part(0xDA, &[1, 1, 0, 0, 63, 0]), &[0x7F, 0xBF, 0xFF, 0xD9]].concat()
 }
+/// What `kit::run` does with the kernel: the time, another thread's bell, the clipboard, the question before the end, and nothing at all while nothing happens.
+#[test]
+fn an_app_made_with_the_kit() {
+    if !ready() { return; }
+    let data = save_disk("kit", 2048);
+    let stuck = fs::read(axiom_host::STUCK).unwrap();
+    let mut k = desk_with("kit", &data, &[("/axiom/stuck", &stuck)]);
+    k.terminal("slash a x i o m slash s t u c k spc k i t spc slash h o m e slash s a i d");
+    // A mouse that never rests over the window doesn't hold up its clock.
+    std::thread::sleep(Duration::from_millis(500));
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end { for x in [600, 640, 680] { k.r.point(x, 420); } }
+    shows(&mut k, "The app", &["Tick 5"], &draw::BOLD);
+    shows(&mut k, "The app", &["It rang"], &draw::UI);
+    // Cut out, and put in twice.
+    k.keys("a b c ctrl+a ctrl+x ctrl+v ctrl+v left d");
+    shows(&mut k, "The app", &["Typed: abcabdc"], &draw::UI);
+    keep_picture(&mut k, "kit");
+    // Nothing happens for a while. An app that is asked all the time would be asked many thousand times now.
+    std::thread::sleep(Duration::from_secs(2));
+    k.keys("alt+f4");
+    shows(&mut k, "The app", &["Sure?"], &draw::BOLD);
+    k.keys("tab ret");
+    goes(&mut k, "Sure?");
+    k.keys("b u s y b o x spc c a t spc slash h o m e slash s a i d ret");
+    shows(&mut k, "Terminal", &["abcabdc, at rest, on time"], &draw::MONO);
+    k.keys("alt+f4");
+    k.menu(0);
+    k.off("turning off after the kit");
+    let _ = fs::remove_file(data);
+}
 /// Files in /home open as a person expects, whatever they are called, and the arrow keys pass over what is no picture, also a pipe, which would wait for ever.
 #[test]
 fn a_picture_opens_with_a_double_click() {
@@ -2440,6 +2471,12 @@ fn a_picture_opens_with_a_double_click() {
     k.keys("left");
     shows(&mut k, "The one before", &["D  8 x 8"], &draw::BOLD);
     k.keys("right");
+    shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
+    // Two at once where only one is left: the second is pressed while the first is read, and leads nowhere.
+    k.keys("left");
+    shows(&mut k, "The one before", &["D  8 x 8"], &draw::BOLD);
+    let right = |down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"right\"}}}}}}");
+    k.r.events(&[true, false, true, false].map(right).join(","));
     shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
     // Three at once, while the first is still being looked for, lead to the third.
     let key = |down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"left\"}}}}}}");

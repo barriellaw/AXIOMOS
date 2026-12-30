@@ -166,7 +166,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; Windows file locks aren't real |
 | 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
 | 34 | [FreeBSD programs](specs/34-freebsd.md) | none; 22 helps; 11 for programs that need more files | large | The nearest system AXIOM still refuses |
-| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | Stages 1 and 2 (the picture viewer) are built. Every app lives in the kernel for want of it |
+| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | Stages 1 to 3 (the picture viewer, the kit) are built. Every app but the viewer still lives in the kernel |
 | 36 | [Care of saved files, and giving AXIOM to someone](specs/36-saved-files-and-sharing.md) | 05 | small | No copy exists of the owner's files |
 
 ### Gate 1: a techie can use it every day
@@ -295,7 +295,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
 | 32 | All stages | none | Only `winrun`. The locks it needs are in 23 |
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
-| 35 | Stages 3 and 4 | `desktop.rs` | Stages 1 and 2 are built. 57, 58 and most pages wait for it |
+| 35 | Stage 4 | `desktop.rs` | Stages 1 to 3 are built. 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
 | 46 | Stage 2, the launcher's window | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Stage 1 is built |

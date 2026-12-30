@@ -254,10 +254,15 @@ wrap around, and programs that wait for each other in a circle.
 
 Compiles `name.rs` directly: every byte, every pair, cut-off letters and 100,000 random names come back as they were, and no two are kept as one.
 
+### `tests/kit.rs`
+
+Compiles `kit/ui.rs` and what it draws with directly and hands it the kernel's events: each control with keys and mouse, a list of a billion lines, a picture moved by hand, and `anything_at_all`,
+300 made-up apps with 60 events each. What is drawn afterwards has to be what is drawn a second time. `colours_are_the_desktops` compares `look.rs` with `desktop.rs`.
+
 ### `tests/pictures.rs`
 
 Compiles `picture/` and `squeeze.rs` directly. About 800 JPEGs made by `cjpeg` and 530 files made by ImageMagick (`magick`, or `convert` in older versions) come out as ImageMagick
-reads them, to the last dot. PNG, GIF and BMP are also made by the test itself, with the odd things that no tool writes. 12,000 cut or changed files do no harm: memory is
+reads them, to the last dot. PNG, GIF and BMP are also made by the test itself, with the odd things that no tool writes. 15,600 cut or changed files do no harm: memory is
 counted, and each may take 2 seconds. Versions 6.9 and 7.1 were compared; the older one reads 16-bit BMP one off and its own run-length files wrongly.
 
 ### `tests/squeeze.rs`
@@ -454,6 +459,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `packages_share_and_let_go` | Two packages with the same file: the last one taken out deletes it. The longest path, 495 folders deep, and a record that says while taking out that only a part is there |
 | `a_package_that_cannot_be_kept_is_refused` | Too large for the save disk: refused, and what is written later is still saved |
 | `a_package_opens_with_the_mouse` | A double click on a `.deb` opens a window with its program. `AXIOM_PICTURES=FOLDER` keeps a picture |
+| `an_app_made_with_the_kit` | `stuck kit`: the time, a bell from another thread, cutting and pasting, a question before it ends, and that it isn't asked while nothing happens. `AXIOM_PICTURES=FOLDER` keeps a picture |
 | `a_picture_opens_with_a_double_click` | A BMP in Files, larger, dragged, and with the arrow keys past a pipe to a damaged PNG and a JPEG. `AXIOM_PICTURES=FOLDER` keeps pictures |
 | `a_picture_that_memory_is_too_small_for` | 50 million dots with 256 MB: the viewer says so and goes on to the next |
 | `a_picture_is_told_from_a_text` | A text and a DOS program that begin with "BM" are what they are |

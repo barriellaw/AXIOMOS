@@ -2,7 +2,8 @@
 //! asked to close, and stays. `stuck deaf` has one and never reads what happens to it. `stuck share FILE` makes the file's
 //! bytes ones that programs share, `stuck wait` tells how waiting for a window's events goes, `stuck two FILE` has two windows, a
 //! red one and a green one, waits for both with epoll, and writes down which one is asked to close and which ones heard that Alt was let go, `stuck fill FOLDER` makes files there until no more fit.
-use std::{fs, os::fd::AsRawFd, time::Duration};
+//! `stuck kit FILE` behaves well: an app made with the kit, which waits for the time and for another thread, asks before it ends, and writes down what was typed and how often it was asked what is there.
+use std::{fs, os::fd::AsRawFd, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 use userland::*;
 
 fn main() {
@@ -51,6 +52,26 @@ fn main() {
             for k in [1 << 20, 1 << 16] { while fs::write(format!("{to}/{n}"), &b[..k]).is_ok() { n += 1; } }
             syscall(0xA0FF, [0; 6]); // there is no such call, and the kernel says so in its log, where the test looks
         }
-        _ => panic!("stuck answer FILE, stuck deaf, stuck wait, stuck two FILE, stuck share FILE or stuck fill FOLDER"),
+        ["kit", file] => {
+            static RUNG: AtomicBool = AtomicBool::new(false);
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(5)); RUNG.store(true, Relaxed); kit::ring(); });
+            let start = std::time::Instant::now();
+            let (mut t, mut calls, mut asks, mut waits, mut last, mut longest) = (String::new(), 0, false, false, start, Duration::ZERO);
+            kit::run("Kit", 400, 200, |ui| {
+                calls += 1;
+                let n = (start.elapsed().as_millis() / 600).min(5);
+                // How long it had to wait for one of its times, whatever else went on.
+                if waits { longest = longest.max(last.elapsed()); }
+                (waits, last) = (n < 5, std::time::Instant::now());
+                if waits { ui.wake_in(200); }
+                ui.heading(&format!("Tick {n}"));
+                ui.label(if RUNG.load(Relaxed) { "It rang" } else { "Quiet" });
+                ui.text("t", &mut t);
+                ui.label(&format!("Typed: {t}"));
+                if ui.on_close() { asks = true; ui.title("Sure?"); }
+                if asks && ui.button("End it") { fs::write(file, format!("{t}, {}, {}\n", if calls < 2000 { "at rest" } else { "never at rest" }, if longest < Duration::from_millis(1500) { "on time" } else { "late" })).unwrap(); ui.close(); }
+            })
+        }
+        _ => panic!("stuck answer FILE, stuck deaf, stuck wait, stuck two FILE, stuck share FILE, stuck fill FOLDER or stuck kit FILE"),
     }
 }

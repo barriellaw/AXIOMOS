@@ -201,6 +201,10 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   the two of 8000 by 8000 said that there isn't enough, and the others opened.
 - On this computer `picture` gives the same dots as ImageMagick for 1,300 files made for the test, and for 816 pictures from this computer's own folders.
 
+**Apps of AXIOM's own outside the kernel**
+
+- The kit for them (35) has text, buttons, boxes to tick, one of several, a text box, lists and pictures, by mouse and by keys. The picture viewer is made with it, and so is a small app that the tests use inside AXIOM.
+
 **Installer packages (`.deb`, `.rpm`) and AppImages**
 
 - Opening one places its files, starts its program and says how to take it out again (`unpack --remove NAME`). The second time it only starts.
@@ -508,7 +512,8 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
 - The picture viewer shows the first picture of a GIF only, and takes no notice of colour profiles, so a photo with a wide one looks a little pale. No WebP, SVG, HEIC, AVIF or TIFF. Its window can't be made larger (29), and nothing
-  prints, copies or changes a picture. At most 16,384 dots on a side, 67 million in all, and files of 128 MB.
+  prints, copies or changes a picture. At most 16,384 dots on a side, 67 million in all, and files of 128 MB. Two viewers that open very large pictures at the same moment can both think that there is memory enough; then AXIOM ends one of them.
+- An app made with the kit has one window of a fixed size (29), text boxes of one line, and AXIOM's own letters in one size. Files, Notes, Monitor and Settings are still in the kernel.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
   (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on the chosen keyboard can be typed (ten to choose from), and none that takes two keys, such as `é` on a German one or `ê` on a French one (59). In Windows
   programs a font file that has them helps (30). Spec 59.

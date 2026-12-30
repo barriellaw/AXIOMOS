@@ -1,6 +1,6 @@
 # 30. Text at any size, in more alphabets
 
-**Status:** Stages 1 and 2 built 2026-12-27 (`b81df2f`, `cf1d936`, `d151df3`), stage 3 on 2026-12-29 (`e6ea0e1` and those after it). Stage 4 isn't.
+**Status:** Built 2026-12-29: letters and sizes (`b81df2f`, `cf1d936`, `d151df3`, 2026-12-27), sizes for Windows programs (`e6ea0e1`), font files.
 **Needs first:** nothing.
 **Needed by:** 46, 58, 59 and what follows from them. 33 and 35 look better with it.
 
@@ -20,6 +20,9 @@ keyboards type.
   Space ticks it, arrows go between choices, and Shift with Tab goes back.
 - Lines and blocks keep strokes of whole dots, so at chosen sizes they are thinner or thicker than the letters beside them.
 - The sheet of sizes is `target/sizes.ppm`. Looked at on 2026-12-29, from 11 to 60.
+- The reader of font files differs from FreeType, both without hinting, by at most 17 of 255 anywhere from 9 to 160 dots; the test allows 20.
+- The worst letter that is allowed takes less than 25 ms, one that asks for more ends at once. 300 fonts in `/usr/share/fonts` are looked through in less than half a second inside AXIOM.
+- What only a font file can answer is in `winrun/outlines.rs`. `ExtTextOut` is there too.
 
 ## Why
 
@@ -180,18 +183,18 @@ Stage 4:
   **Only the program that adds a font sees it,** also where Windows would show it to all. Fonts from memory and those added with 0x20 aren't listed.
 - **Removed while it is used:** areas, controls and fonts already made keep it. New ones don't find it.
 - **Which file.** AXIOM's two names are never a file's. Then come the program's own files, `/home/fonts`, `/usr/share/fonts`. A name counts without capitals, by its first 31 units: the family's in any language, then the full name.
-  A leading `@` (letters for upright columns) is left out. Within a family first the right slant, then the nearest weight; at the same distance the first by path. A name that no file has goes by stage 3.
+  A leading `@` (letters for upright columns) is left out. A path is kept whole, so that it means the same file after the program went to another folder. Within a family first the right slant, then the nearest weight; at the same distance the first by path. A name that no file has goes by stage 3.
 - **Bold and slanted** are made when the family has neither: bold (asked for 600 or more, and the file has less) is `max(1, letters / 24)` dots wider to the right, slanted leans by 0.2. The advance stays.
-- **Height.** `A` and `D` are `usWinAscent` and `usWinDescent`; if both are 0, those of `hhea`; if they are too, 3/4 and 1/4. Below 0 the letters are `-height` high and the line is `(A + D) * letters / unitsPerEm`, rounded; above 0 the other way round. 0 is a line of 20.
+- **Height.** `A` and `D` are `usWinAscent` and `usWinDescent`; if both are 0, those of `hhea`; if they are too, 3/4 and 1/4. Below 0 the letters are `-height` high and the line is `(A + D) * letters / unitsPerEm`, rounded; above 0 the largest letters whose line isn't higher. 0 is a line of 20.
   Letters are held to 1 to 200, the line to 1 to 600, one by the other. Width: across it is scaled so that `xAvgCharWidth` (without one, the advance of `x`) is as wide.
 - **What a program hears.** `GetTextMetrics`: ascent `A`, descent the rest, internal leading the line without the letters, external leading what `hhea` leaves over, average and widest advance, first and last letter of `OS/2`; weight and slant as drawn; pitch and family 0x27, or 0x36 when all are equally wide.
-  `GetTextFace` gives the family's name. `GetCharABCWidthsW/A`: what is free before the ink, the ink (at least 1), and the rest, which make the advance. `GetOutlineTextMetricsW/A`: 232 bytes and the four names, whose places count from the start; too little room gives 0.
+  `GetTextFace` gives the family's name. `GetCharABCWidthsW/A`: what is free before the ink, the ink (at least 1), and the rest, which make the advance. `GetOutlineTextMetricsW/A`: 232 bytes and the four names, whose places count from the start; with too little room for all, what fits, and no places of names: many programs ask for the 232 bytes alone.
   `GetGlyphOutlineW/A`: measures, one bit, and 5, 17 or 65 greys, in rows of whole four bytes, by letter or by number, never turned. Outlines themselves: -1. `GetGlyphIndicesW/A`, `GetFontData`, `GetFontUnicodeRanges` answer from the file; `GetKerningPairsW/A`: none.
   With AXIOM's own letters all of these say no, as Windows does for a font that isn't TrueType, but for `GetGlyphIndices` and `GetFontUnicodeRanges`: there a letter's number is what it is in UTF-16.
   A letter of two units has no number, as in Windows.
-- **`ExtTextOutW/A`** draws by numbers of letters (0x10), and puts each letter where the program's distances say, for every font. A distance counts for one unit; grounds and alignment go by their sum.
-- **Letters the file lacks** are AXIOM's own, as high (160 at most), on the same baseline; then the box. No letter number 0. `text.rs` decides that in one place, for drawing and measuring.
-- **Listing:** without a name each family once, with one each of its fonts; kind 4 for files.
+- **`ExtTextOutW/A`** draws by numbers of letters (0x10), puts each letter where the program's distances say, and draws nothing outside of the rectangle with 4, for every font. A distance counts for one unit; grounds and alignment go by their sum.
+- **Letters the file lacks** are AXIOM's own, as high (160 at most), as much wider when a width was asked for, on the same baseline; also in what `GetCharABCWidths` and `GetGlyphOutline` say; then the box. No letter number 0. `text.rs` decides that in one place, for drawing and measuring.
+- **Listing:** without a name each family once, with one each of its fonts; kind 4 for files. With the alphabets the file says it has; when a program asks for one alphabet, only those that have it.
 - **`ChooseFont`** has a third choice beside ordinary and equally wide letters when there are files: a family's name, with buttons for the one before and the one after. The family that came in is chosen, and is what goes back. When a program wants letters of equal width only, only such families are there.
 - Fonts are looked for before a lock on the state is taken. Order: the state, then `typefaces.rs`, then what was drawn. Files are read with none of them held.
 

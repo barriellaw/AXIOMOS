@@ -500,6 +500,14 @@ fn a_font_file_says_what_is_in_it() {
     assert_eq!("ABCDEF x😀é\u{1F601}\u{FFFF}".chars().map(|c| a.number(&b, c)).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0]);
     assert_eq!((a.room(&b, 1), a.room(&b, 5), a.room(&b, 6), a.room(&b, 60000)), ((600, 50), (500, 100), (500, -1800), (1000, 0)));
     assert_eq!((a.part(&b, None).map(|p| p.len()), a.part(&b, Some(*b"head")).map(|p| p.len()), a.part(&b, Some(*b"GSUB"))), (Some(b.len()), Some(54), None));
+    // Some fonts say how far they reach down with a sign before it.
+    let b = Made { high: [905, -212], ..Default::default() }.file();
+    assert_eq!(about(&b, 0).unwrap().reach(), (905, 212));
+    // In a file with several, a font begins at its own list of tables, and `ttcf` means all of the file.
+    let b = made_font::together(&[Made::default(), Made::default()]);
+    let a = about(&b, 1).unwrap();
+    assert!(a.part(&b, None).is_some_and(|p| p[..4] == [0, 1, 0, 0] && p.len() < b.len() / 2 + 20));
+    assert_eq!(a.part(&b, Some(*b"ttcf")).map(|p| p.len()), Some(b.len()));
     // A font of symbols has its letters at F000 and up. They are found by either.
     let b = Made { symbols: true, ..Default::default() }.file();
     let a = about(&b, 0).unwrap();
@@ -697,6 +705,9 @@ fn a_letter_has_a_budget() {
     for i in 0..8u16 { l.push(made_font::Letter { code: 0x100 + i as u32, advance: 500, begins: Some(0), shape: Shape::Joined(vec![(if i == 0 { 1 } else { 9 + i }, SAME, 0, 0); 40]) }); }
     // As many points as there may be, up and down over the whole height; and one more than that.
     for n in [8192, 8193] { l.push(made_font::Letter { code: 0x110 + n - 8192, advance: 500, begins: None, shape: Shape::Outlines(vec![(0..n).map(|i| ((i % 977) as i16, if i % 2 == 0 { -200 } else { 800 }, i % 3 == 0)).collect()]) }); }
+    // Blanks, which have no points or outlines: only their number can be too much. 7 is the space.
+    let blanks = l.len() as u16;
+    for (i, part) in [7, blanks].into_iter().enumerate() { l.push(made_font::Letter { code: 0x120 + i as u32, advance: 500, begins: Some(0), shape: Shape::Joined(vec![(part, SAME, 0, 0); 40]) }); }
     let b = Made { letters: l, ..Default::default() }.file();
     let a = about(&b, 0).unwrap();
     let begin = std::time::Instant::now();
@@ -705,6 +716,8 @@ fn a_letter_has_a_budget() {
     for i in 1..8 { assert!(huge(char::from_u32(0x100 + i).unwrap()).is_none()); }
     assert!(huge('\u{110}').is_some());
     assert!(huge('\u{111}').is_none());
+    assert!(huge('\u{120}').is_some());
+    assert!(huge('\u{121}').is_none());
     println!("{:?}", begin.elapsed());
     assert!(begin.elapsed().as_millis() < 2000, "{:?}", begin.elapsed());
 }

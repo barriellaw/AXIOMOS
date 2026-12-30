@@ -6,7 +6,7 @@ pub enum Shape { Outlines(Vec<Vec<(i16, i16, bool)>>), Joined(Vec<(u16, [i16; 4]
 /// `begins`: where the ink is said to begin, if that isn't where the outline does.
 #[derive(Clone)]
 pub struct Letter { pub code: u32, pub advance: u16, pub begins: Option<i16>, pub shape: Shape }
-pub struct Made { pub family: &'static str, pub style: &'static str, pub weight: u16, pub slanted: bool, pub fixed: bool, pub symbols: bool, pub letters: Vec<Letter> }
+pub struct Made { pub family: &'static str, pub style: &'static str, pub weight: u16, pub slanted: bool, pub fixed: bool, pub symbols: bool, pub letters: Vec<Letter>, /** How far above and below the baseline a line reaches, as Windows is told. */ pub high: [i16; 2] }
 
 pub fn block(x0: i16, y0: i16, x1: i16, y1: i16) -> Vec<(i16, i16, bool)> { vec![(x0, y0, true), (x0, y1, true), (x1, y1, true), (x1, y0, true)] }
 fn hole(x0: i16, y0: i16, x1: i16, y1: i16) -> Vec<(i16, i16, bool)> { let mut b = block(x0, y0, x1, y1); b.reverse(); b }
@@ -32,7 +32,7 @@ pub fn letters() -> Vec<Letter> {
         l('😀', 1000, None, Shape::Outlines(vec![block(100, 0, 900, 800)])),
     ]
 }
-impl Default for Made { fn default() -> Made { Made { family: "Made Up", style: "Regular", weight: 400, slanted: false, fixed: false, symbols: false, letters: letters() } } }
+impl Default for Made { fn default() -> Made { Made { family: "Made Up", style: "Regular", weight: 400, slanted: false, fixed: false, symbols: false, letters: letters(), high: [800, 200] } } }
 
 fn n16(v: impl IntoIterator<Item = i32>) -> Vec<u8> { v.into_iter().flat_map(|v| (v as u16).to_be_bytes()).collect() }
 fn n32(v: impl IntoIterator<Item = u32>) -> Vec<u8> { v.into_iter().flat_map(u32::to_be_bytes).collect() }
@@ -96,10 +96,13 @@ impl Made {
         let bold = self.weight >= 600;
         let mut os2 = n16([3, 500, self.weight as i32, 5, 0]);
         os2.extend(n16([650, 600, 0, 75, 650, 600, 0, 350, 50, 300, 0]));
+        os2.resize(42, 0);
+        os2.extend(n16([0, 0x201]));
         os2.resize(58, 0);
         os2.extend(b"AXIO");
-        os2.extend(n16([self.slanted as i32 | (bold as i32) << 5 | if self.slanted || bold { 0 } else { 0x40 }, 0x20, 0xFFFF, 800, -200, 0, 800, 200]));
-        os2.resize(86, 0);
+        os2.extend(n16([self.slanted as i32 | (bold as i32) << 5 | if self.slanted || bold { 0 } else { 0x40 }, 0x20, 0xFFFF, 800, -200, 0, self.high[0] as i32, self.high[1] as i32]));
+        // Letters for western Europe and Cyrillic.
+        os2.extend(n16([0, 5, 0, 0]));
         os2.extend(n16([400, 700, 0, 32, 1]));
         let mut head = n32([0x10000, 0, 0, 0x5F0F3CF5]);
         head.extend(n16([3, 1000]));

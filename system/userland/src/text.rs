@@ -46,7 +46,7 @@ impl Kept {
 /// A letter that is asked for by what it means, or by its number in a font file.
 #[derive(Clone, Copy)] pub enum Which { Char(char), Number(usize) }
 /// Where a letter comes from: a file, or AXIOM's own lettering if there is none or it lacks the letter. The only place that decides it: what is measured and what is drawn must agree.
-fn source<'a>(f: Option<&'a File>, w: Which) -> Result<(&'a File, usize), char> {
+pub fn source<'a>(f: Option<&'a File>, w: Which) -> Result<(&'a File, usize), char> {
     match (w, f) {
         (Which::Char(c), Some(f)) => match f.number(c) { 0 => Err(c), g => Ok((f, g)) },
         (Which::Number(g), Some(f)) if g > 0 && g < f.about.count => Ok((f, g)),
@@ -57,7 +57,11 @@ fn source<'a>(f: Option<&'a File>, w: Which) -> Result<(&'a File, usize), char> 
 /// AXIOM's letters as high as those of a file, and how much lower they begin to stand on the same baseline. They are never higher than 160.
 fn lent(l: &Look, f: Option<&File>) -> (Look, i32) {
     let Some(f) = f else { return (*l, 0) };
-    let own = Look { line: ((5 * l.letters + 2) / 4).clamp(6, 200), bold: l.bold || f.about.weight >= 600, slanted: l.slanted || f.about.slanted, fixed: f.about.fixed, ..PLAIN };
+    let mut own = Look { line: ((5 * l.letters + 2) / 4).clamp(6, 200), bold: l.bold || f.about.weight >= 600, slanted: l.slanted || f.about.slanted, fixed: f.about.fixed, ..PLAIN };
+    if l.wide != 0 {
+        let (s, x) = (f.size(l.letters, l.wide, false, false), draw::advance(STROKES, draw::place(STROKES, 'x'), &face(&own)) as i64);
+        own.wide = ((x * s.across + s.up / 2) / s.up).clamp(1, 2 * own.line as i64) as i32;
+    }
     (own, f.base(l.letters) - face(&own).base())
 }
 fn own(l: &Look, c: char) -> Letter {

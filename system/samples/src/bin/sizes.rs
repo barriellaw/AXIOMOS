@@ -9,6 +9,7 @@ unsafe extern "system" {
     fn WriteFile(h: usize, p: *const u8, n: u32, done: *mut u32, o: usize) -> i32;
     fn ExitProcess(c: u32) -> !;
     fn Sleep(ms: u32);
+    fn SetCurrentDirectoryW(p: W) -> i32;
     fn CreateFileW(p: W, a: u32, s: u32, x: usize, d: u32, f: u32, t: usize) -> usize;
     fn ReadFile(h: usize, p: *mut u8, n: u32, done: *mut u32, o: usize) -> i32;
     fn GetCommandLineA() -> *const u8;
@@ -75,6 +76,7 @@ unsafe extern "system" {
     fn GetCharABCWidthsW(d: usize, a: u32, z: u32, to: *mut [i32; 3]) -> i32;
     fn GetFontData(d: usize, tag: u32, from: u32, to: *mut u8, n: u32) -> u32;
     fn GetFontUnicodeRanges(d: usize, to: *mut u32) -> u32;
+    fn GetTextCharset(d: usize) -> i32;
     fn ExtTextOutW(d: usize, x: i32, y: i32, f: u32, r: *const [i32; 4], t: W, n: u32, g: *const i32) -> i32;
 }
 #[link(name = "comdlg32", kind = "raw-dylib")]
@@ -108,6 +110,8 @@ unsafe fn font(h: i32, w: i32, bold: i32, slanted: u32, pitch: u32, name: &str) 
 unsafe fn paper(w: i32, h: i32) -> usize { unsafe { let d = CreateCompatibleDC(0); SelectObject(d, CreateCompatibleBitmap(d, w, h)); PatBlt(d, 0, 0, w, h, 0xFF0062); d } }
 unsafe fn ink(d: usize, w: i32, h: i32) -> [i32; 4] { let mut b = [w, h, -1, -1]; for y in 0..h { for x in 0..w { if unsafe { GetPixel(d, x, y) } != 0xFFFFFF { b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]; } } } b }
 
+/// How many fonts there are for an alphabet, and whether each says that it is for it and has the bit for western Europe.
+extern "system" fn letters_for(a: *const Asked, m: *const [u32; 25], _: u32, l: isize) -> i32 { unsafe { if (*a).b[3] as isize == l && (*m)[23] & 1 == 1 { SEEN.fetch_add(1, SeqCst); } else { SEEN.fetch_add(100, SeqCst); } } 1 }
 static SEEN: AtomicI32 = AtomicI32::new(0);
 /// Told about each font there is. Makes one of them and measures with it, as programs do.
 extern "system" fn told(a: *const Asked, m: *const [u32; 15], kind: u32, l: isize) -> i32 {
@@ -371,6 +375,14 @@ fn adds() {
         say!("abc {} {abc:?}", { GetCharABCWidthsW(d, 'A' as u32, 'E' as u32, abc.as_mut_ptr()) });
         let (t, n) = wide("A?B\u{1F600}");
         let mut g = [7u16; 6];
+        let mut q = [[0; 3]; 1];
+        GetCharABCWidthsW(d, 'Q' as u32, 'Q' as u32, q.as_mut_ptr());
+        let mut o = [0i32; 5];
+        GetGlyphOutlineW(d, 'Q' as u32, 0, &mut o, 0, core::ptr::null_mut(), &[65536, 0, 0, 65536]);
+        clean();
+        out(d, 20, 10, "Q");
+        let i = ink(d, 300, 140);
+        say!("lent {} {} {}", q[0].iter().sum::<i32>() == long(d, "Q")[0], q[0][..2] == [i[0] - 20, i[2] + 1 - i[0]], o == [i[2] + 1 - i[0], i[3] + 1 - i[1], i[0] - 20, 90 - i[1], long(d, "Q")[0]]);
         say!("numbers {} {g:?}", GetGlyphIndicesW(d, t.as_ptr(), n, g.as_mut_ptr(), 0));
         say!("marked {} {g:x?}", { GetGlyphIndicesW(d, t.as_ptr(), n, g.as_mut_ptr(), 1) });
         for (what, s) in [("A", "A"), ("face", "\u{1F600}"), ("missing", "Q")] { clean(); out(d, 20, 10, s); say!("drawn {what} {:?} hole {}", ink(d, 300, 140), GetPixel(d, 50, 55) == 0xFFFFFF); }
@@ -382,16 +394,19 @@ fn adds() {
         SetTextAlign(d, 2);
         say!("to the right {} {:?}", ExtTextOutW(d, 250, 10, 0, core::ptr::null(), wide("AA").0.as_ptr(), 2, [100, 100].as_ptr()), ink(d, 300, 140));
         SetTextAlign(d, 0);
+        clean();
+        ExtTextOutW(d, 20, 10, 4, &[30, 25, 60, 70], wide("AA").0.as_ptr(), 2, core::ptr::null());
+        say!("cut off {:?}", ink(d, 300, 140));
         for (what, f) in [("bold", font(-100, 0, 700, 0, 0, "Made Up")), ("slanted", font(-100, 0, 400, 1, 0, "Made Up")), ("wide", font(-100, 100, 400, 0, 0, "Made Up")), ("line", font(50, 0, 400, 0, 0, "Made Up"))] {
             clean();
             SelectObject(d, f);
             GetTextMetricsW(d, &mut m);
             out(d, 20, 10, "A");
             say!("{what} {:?} weight {} slant {} high {} long {}", ink(d, 300, 140), m[7], m[13] & 0xFF, m[0], long(d, "A")[0]);
+            say!("{what} lent {}", long(d, "Q")[0]);
         }
         SelectObject(d, font(-100, 0, 400, 0, 0, "Made Up"));
         let b = &mut *(&raw mut ANSWER);
-        let mut o = [0i32; 5];
         say!("measures {} {o:?}", { GetGlyphOutlineW(d, 'A' as u32, 0, &mut o, 0, core::ptr::null_mut(), &[65536, 0, 0, 65536]) });
         for (what, how) in [("bits", 1), ("greys", 6), ("outline", 2)] {
             b.fill(0);
@@ -399,10 +414,17 @@ fn adds() {
             let k = GetGlyphOutlineW(d, 1, how | 0x80, &mut o, 4000, b.as_mut_ptr(), &[65536, 0, 0, 65536]);
             say!("{what} {} {} {}", n as i32, k as i32, if how == 1 { b.iter().map(|b| b.count_ones()).sum::<u32>() } else { b.iter().map(|b| *b as u32).sum() });
         }
+        b.fill(0);
+        GetGlyphOutlineW(d, 1, 0x81, &mut o, 4000, b.as_mut_ptr(), &[65536, 0, 0, 65536]);
+        say!("first row {:x?}, turned {}, a blank {} {o:?}", &b[..8], GetGlyphOutlineW(d, 1, 0x80, &mut o, 0, core::ptr::null_mut(), &[0, 65536, -65536, 0]) as i32, { GetGlyphOutlineW(d, ' ' as u32, 0, &mut o, 0, core::ptr::null_mut(), &[65536, 0, 0, 65536]) });
+        say!("no matrix {}", GetGlyphOutlineW(d, 65, 0, &mut o, 0, core::ptr::null_mut(), core::ptr::null()) as i32);
         for (what, all) in [("wide", true), ("single", false)] {
             b.fill(0);
             let ask = |n, p| if all { GetOutlineTextMetricsW(d, n, p) } else { GetOutlineTextMetricsA(d, n, p) };
             let (n, few) = (ask(0, 0), ask(100, b.as_mut_ptr() as usize));
+            b.fill(0xAA);
+            let plain = ask(232, b.as_mut_ptr() as usize);
+            say!("only the numbers {plain} {} {:?} {}", b[0], &b[200..232] == &[0; 32], b[232]);
             let k = ask(4000, b.as_mut_ptr() as usize);
             let at = if all { 0 } else { 4 };
             let number = |o: usize| (b.as_ptr().add(o) as *const i32).read_unaligned();
@@ -412,6 +434,7 @@ fn adds() {
         let head = u32::from_le_bytes(*b"head");
         let mut r = [0u32; 32];
         say!("data {} {} {} {}", GetFontData(d, 0, 0, core::ptr::null_mut(), 0), GetFontData(d, head, 50, b.as_mut_ptr(), 100), GetFontData(d, head, 55, b.as_mut_ptr(), 100) as i32, GetFontData(d, u32::from_le_bytes(*b"nope"), 0, b.as_mut_ptr(), 100) as i32);
+        say!("ends {} {}", GetFontData(d, head, 0, b.as_mut_ptr(), 0), GetFontData(d, head, 54, b.as_mut_ptr(), 100) as i32);
         say!("ranges {} {} {:x?}", GetFontUnicodeRanges(d, core::ptr::null_mut()), GetFontUnicodeRanges(d, r.as_mut_ptr()), &r[..8]);
         // It goes with the second removal, and whoever uses it goes on.
         let found = || { let d = CreateCompatibleDC(0); SelectObject(d, font(-100, 0, 400, 0, 0, "Made Up")); face(d).1[0] == 'M' as u16 };
@@ -419,6 +442,18 @@ fn adds() {
         clean();
         out(d, 20, 10, "A");
         say!("still {:?}", ink(d, 300, 140));
+        // With 0x20 a program wants it for itself alone: it is found, but not listed.
+        for f in [0x10, 0x30] {
+            AddFontResourceExW(p.as_ptr(), f, 0);
+            SEEN.store(0, SeqCst);
+            EnumFontFamiliesExW(d, &Asked { n: [0; 5], b: [0; 8], name: wide("Made Up").0[..32].try_into().unwrap() }, told as *const () as usize, 1, 0);
+            say!("with {f:x} found {} listed {} removed {}", found(), SEEN.load(SeqCst), RemoveFontResourceExW(p.as_ptr(), f, 0));
+        }
+        // The same name in another folder is another file, and one file is the same by any of its names.
+        SetCurrentDirectoryW(wide("\\t").0.as_ptr());
+        let one = AddFontResourceW(wide("made.ttf").0.as_ptr());
+        SetCurrentDirectoryW(wide("\\").0.as_ptr());
+        say!("folders {one} {} {} {}", AddFontResourceW(wide("made.ttf").0.as_ptr()), RemoveFontResourceExW(p.as_ptr(), 0, 0), found());
         // From memory, which the program may use for something else afterwards.
         let mut n = 0;
         let f = &mut *(&raw mut FILE);
@@ -464,14 +499,29 @@ fn odd() {
     unsafe {
         for p in ["\\dev\\zero", "\\t\\pipe", "\\t", "\\t\\bad.ttf", "\\t\\sizes.exe", "\\t\\none.ttf", "", "\\t\\made.ttf|\\t\\made.ttf"] { say!("odd {p}: {}", AddFontResourceW(wide(p).0.as_ptr())); }
         say!("odd null: {}", AddFontResourceW(core::ptr::null()));
-        let d = CreateCompatibleDC(0);
+        let d = paper(200, 140);
         for name in ["", "Made Up", "Other Größe"] { say!("list {name}"); SEEN.store(0, SeqCst); EnumFontFamiliesExW(d, &Asked { n: [0; 5], b: [0; 8], name: wide(name).0[..32].try_into().unwrap() }, told as *const () as usize, 1, 0); say!("so many {}", SEEN.load(SeqCst)); }
+        for set in [0, 204, 161, 2, 128] {
+            SEEN.store(0, SeqCst);
+            EnumFontFamiliesExW(d, &Asked { n: [0; 5], b: [0, 0, 0, set, 0, 0, 0, 0], name: [0; 32] }, letters_for as *const () as usize, set as isize, 0);
+            say!("letters {set}: {}", SEEN.load(SeqCst));
+        }
+        // Its lines are 1,117 units high. The letters are the largest that fit.
+        for h in [20, 10, 16] { SelectObject(d, font(h, 0, 400, 1, 0, "Other Größe")); let mut m = [0u32; 15]; GetTextMetricsW(d, &mut m); say!("fits {h}: {} letters {} charset {}", m[0], m[0] - m[3], GetTextCharset(d)); }
+        // Two fonts in one file.
+        let (all, mut k) = (AddFontResourceW(wide("\\t\\two.ttc").0.as_ptr()), 0);
+        for name in ["Erste", "Zweite"] { SelectObject(d, font(20, 0, 400, 0, 0, name)); k += (GetFontData(d, 0, 0, core::ptr::null_mut(), 0) < GetFontData(d, u32::from_le_bytes(*b"ttcf"), 0, core::ptr::null_mut(), 0)) as i32; }
+        say!("two in one {all} {k}");
         for (what, w, i, name) in [("regular", 400, 0, "Made Up"), ("bold", 700, 0, "MADE UP"), ("nearly", 500, 0, "@Made Up"), ("full", 400, 0, "Made Up Bold"), ("slanted", 400, 1, "Other Größe"), ("none", 400, 0, "Nobody"), ("mono", 400, 0, "AXIOM Mono")] {
             SelectObject(d, font(-100, 0, w, i, 0, name));
             let (mut m, mut t) = ([0u32; 15], [0u16; 32]);
             GetTextMetricsW(d, &mut m);
             GetTextFaceW(d, 32, t.as_mut_ptr());
             say!("which {what}: {} weight {} slant {} A {}", Wide(&t), m[7], m[13] & 0xFF, long(d, "A")[0]);
+            PatBlt(d, 0, 0, 200, 140, 0xFF0062);
+            SetBkMode(d, 1);
+            out(d, 20, 10, "A");
+            say!("drawn {what} {:?}", ink(d, 200, 140));
         }
     }
 }

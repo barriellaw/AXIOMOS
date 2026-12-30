@@ -143,15 +143,17 @@ impl About {
     pub fn of_post(&self, at: usize) -> i64 { i16_at(&self.post, at).unwrap_or(0) }
     /// How far letters reach above the baseline and below it, as Windows sees it, in units.
     pub fn reach(&self) -> (i64, i64) {
-        let u = |at: usize| u16_at(&self.os2, at).unwrap_or(0) as i64;
-        let (a, d) = (u(74), u(76));
+        // Some fonts write the second with a sign, though it has none.
+        let (a, d) = (self.of_os2(74) as u16 as i64, self.of_os2(76).abs());
         if a + d > 0 { return (a, d); }
         let (a, d) = (self.of_hhea(4).max(0), (-self.of_hhea(6)).max(0));
         if a + d > 0 { (a, d) } else { (self.unit - self.unit / 4, self.unit / 4) }
     }
     /// Some whole table, by its name, or the whole file.
     pub fn part<'a>(&self, data: &'a [u8], tag: Option<[u8; 4]>) -> Option<&'a [u8]> {
-        let Some(tag) = tag else { return Some(data) };
+        // One font of several goes from its own list of tables to the file's end; `ttcf` is all of such a file.
+        let Some(tag) = tag else { return data.get(self.start..) };
+        if tag == *b"ttcf" { return data.starts_with(b"ttcf").then_some(data); }
         let n = u16_at(data, self.start + 4)?.min(128);
         let r = data.get(self.start + 12..)?.as_chunks::<16>().0.iter().take(n).find(|r| r[..4] == tag)?;
         let from = u32_at(r, 8)?;

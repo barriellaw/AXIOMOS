@@ -4618,22 +4618,30 @@ fn windows_programs_use_font_files() {
     let file = made(Default::default());
     fs::write(&one, &file).unwrap();
     fs::write(&bold, made(made_font::Made { style: "Bold", weight: 700, ..Default::default() })).unwrap();
-    fs::write(&other, made(made_font::Made { family: "Other Größe", style: "Italic", slanted: true, ..Default::default() })).unwrap();
+    fs::write(&other, made(made_font::Made { family: "Other Größe", style: "Italic", slanted: true, high: [905, 212], ..Default::default() })).unwrap();
+    let two = temp("two.ttc");
+    fs::write(&two, made_font::together(&[made_font::Made { family: "Erste", ..Default::default() }, made_font::Made { family: "Zweite", ..Default::default() }])).unwrap();
     fs::write(&bad, &file[..file.len() / 2]).unwrap();
     let t = inside("fonts", "/t/sizes.exe a\necho code $?\nbusybox mkfifo /t/pipe\nbusybox mkdir -p /home/fonts/deeper\ncp /t/made.ttf /t/bad.ttf /home/fonts\ncp /t/bold.ttf /home/fonts/deeper/BOLD.TTF\ncp /t/other.ttf /home/fonts/other.ttf\ncp /t/other.ttf /home/fonts/.hidden.ttf\n\
-        export AXIOM_TRACE=1\n/t/sizes.exe o\necho code $?\n", &[("/t/sizes.exe", &sizes()), ("/t/made.ttf", &one), ("/t/bold.ttf", &bold), ("/t/other.ttf", &other), ("/t/bad.ttf", &bad)]);
-    for p in [one, bold, other, bad] { let _ = fs::remove_file(p); }
+        export AXIOM_TRACE=1\n/t/sizes.exe o\necho code $?\n", &[("/t/sizes.exe", &sizes()), ("/t/made.ttf", &one), ("/t/bold.ttf", &bold), ("/t/other.ttf", &other), ("/t/bad.ttf", &bad), ("/t/two.ttc", &two)]);
+    for p in [one, bold, other, bad, two] { let _ = fs::remove_file(p); }
     has(&t, &["added 1 1\n", "face 8 Made Up metrics [100, 80, 20, 0, 10, 50, 100, 400, 0, 96, 96] [ffff0020, 200000, 27000000, 0] long [196, 100]\n",
         "abc 1 [[5, 50, 5], [14, 48, 8], [5, 55, 6], [2, 68, 20], [10, 30, 10]]\n", "numbers 5 [1, 0, 2, 0, 0, 7]\n", "marked 5 [1, ffff, 2, ffff, ffff, 7]\n",
         "drawn A [25, 20, 74, 89] hole true\n", "drawn face [30, 10, 109, 89] hole false\n", "by number 1 [25, 20, 74, 89]\n", "apart 1 [25, 20, 174, 89]\n", "to the right 1 [55, 20, 204, 89]\n",
         "bold [25, 20, 78, 89] weight 700 slant 0 high 100 long 60\n", "slanted [25, 20, 88, 89] weight 400 slant 255 high 100 long 60\n", "wide [30, 20, 129, 89] weight 400 slant 0 high 100 long 120\n", "line [22, 15, 47, 49] weight 400 slant 0 high 50 long 30\n",
         "measures 0 [50, 70, 5, 70, 60]\n", "bits 560 560 2000\n", "greys 3640 3640 128000\n", "outline -1 -1 0\n",
-        "outline wide 312 0 312 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
-        "outline single 272 0 272 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
+        "outline wide 312 100 312 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
+        "outline single 272 100 272 unit 1000 up 80 down -20 box [-180, 80, 100, -20]\n name Made Up\n name Made Up\n name Regular\n name Made Up Regular\n",
         &format!("data {} 4 -1 -1\n", file.len()), "ranges 28 28 [1c, 0, 8, 3, 10020, 60041, 10078, 0]\n",
+        "lent true true true\n", "cut off [30, 25, 59, 69]\n", "no matrix -1\n", "only the numbers 232 232 true 170\n", "ends 54 -1\n", "folders 1 0 1 false\n",
+        "letters 0: 4\n", "letters 204: 4\n", "letters 161: 2\n", "letters 2: 0\n", "letters 128: 0\n", "fits 20: 20 letters 18 charset 0\n", "fits 10: 10 letters 9 charset 0\n", "fits 16: 16 letters 14 charset 0\n", "two in one 2 2\n",
+        "first row [ff, ff, ff, ff, ff, ff, c0, 0], turned -1, a blank 0 [1, 1, 0, 0, 30]\n", "with 10 found true listed 1 removed 1\n", "with 30 found true listed 0 removed 1\n",
         "other flags 0 removed 1 true 1 false 0 Made Up\n", "still [25, 20, 74, 89]\n", "memory true 1 [25, 20, 74, 89] true\n", "listed 2 removed 1 false 0\n", "nonsense 0 0\n", "own 0 0 -1 -1 2 65\n", "own numbers [41, ffff]\n", "own by number true\n"]);
     // A letter the file lacks is AXIOM's, as high and on the same line: 125 for the line has letters of 100.
     let own = draw::Face::of(125, 0, false, false, false);
+    // Wider letters are lent wider too: twice as wide as they are high, so twice AXIOM's own.
+    let x = width("x", &own);
+    has(&t, &[&format!("bold lent {}\n", width("Q", &draw::Face::of(125, 0, true, false, false))), &format!("wide lent {}\n", width("Q", &draw::Face::of(125, 2 * x, false, false, false)))]);
     let [l, u, r, b] = ink("Q", &own);
     let lower = 80 - own.base();
     has(&t, &[&format!("drawn missing [{l}, {}, {r}, {}]", u + lower, b + lower)]);
@@ -4643,14 +4651,19 @@ fn windows_programs_use_font_files() {
     has(&t, &[&format!("there is Made Up kind 4 high 20 and 20 wide {i}\nthere is Other Größe kind 4 high 20 and 20 wide {}\nso many 4\n", width("ii", &draw::Face::of(25, 0, false, true, false)))]);
     has(&t, &["list Made Up\nthere is Made Up kind 4", "so many 2\nlist Other", "so many 1\n",
         "which regular: Made Up weight 400 slant 0 A 60\n", "which bold: Made Up weight 700 slant 0 A 60\n", "which nearly: Made Up weight 400 slant 0 A 60\n", "which full: Made Up weight 700 slant 0 A 60\n", "which slanted: Other Größe weight 400 slant 255 A 60\n", "which none: AXIOM weight 400", "which mono: AXIOM Mono weight 400",
-        "[axiom] the font /home/fonts/bad.ttf isn't used: "]);
+        // Those that are bold and slanted already aren't made so again.
+        "drawn bold [25, 20, 74, 89]\n", "drawn slanted [25, 31, 74, 100]\n",
+        "[axiom] the font /home/fonts/bad.ttf isn't used: ", "[axiom] the font /dev/zero isn't used: it isn't an ordinary file\n", "[axiom] the font /t/pipe isn't used: it isn't an ordinary file\n"]);
     assert_eq!(t.matches("code 0\n").count(), 2, "{t}");
 }
 #[test]
 fn a_font_added_again_and_again_takes_little_memory() {
     if !ready() { return; }
     let one = temp("again.ttf");
-    fs::write(&one, made_font::Made::default().file()).unwrap();
+    // 50 KB each, so that 2,000 are more than the 64 MB a program may keep.
+    let mut file = made_font::Made::default().file();
+    file.resize(50_000, 0);
+    fs::write(&one, file).unwrap();
     let t = inside("fonts-often", "/programs/facts with 2 67108864 /axiom/winrun /programs/sizes.exe t\necho code $?\n", &[("/programs/sizes.exe", &sizes()), ("/programs/facts", Path::new(axiom_host::LIMITS)), ("/t/made.ttf", &one)]);
     let _ = fs::remove_file(one);
     has(&t, &["often 2000, at most 256, then 0\ncode 0\n"]);

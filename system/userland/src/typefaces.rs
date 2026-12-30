@@ -57,7 +57,8 @@ impl File {
     pub fn heights(&self, asked: i32) -> (i32, i32) {
         let (unit, (a, d)) = (self.about.unit, self.about.reach());
         let line = |letters: i64| (((a + d) * letters + unit / 2) / unit).max(1);
-        let letters = |line: i64| (line * unit / (a + d)).clamp(1, LETTERS);
+        // The largest that fit.
+        let letters = |high: i64| { let l = ((high * unit + (a + d) / 2) / (a + d)).clamp(1, LETTERS); if l > 1 && line(l) > high { l - 1 } else { l } };
         let l = if asked < 0 { (asked.unsigned_abs() as i64).min(LETTERS) } else { letters(if asked == 0 { 20 } else { asked as i64 }.min(LINE)) };
         // The other way round first, so that whoever asks for a line gets that very line.
         if asked >= 0 && l > 1 && l < LETTERS { return (if asked == 0 { 20 } else { asked.min(LINE as i32) }, l as i32); }

@@ -145,12 +145,20 @@ fn listed(a: Arc<About>) -> Font {
     Font::from(File::unread(a), asked)
 }
 /// Tells a program's function about each family, or about all fonts of the one it names. Nothing is locked meanwhile: the function may draw.
-unsafe fn list(name: &[u16], proc: usize, l: isize, long: bool) -> i32 {
+unsafe fn list(name: &[u16], letters: u8, proc: usize, l: isize, long: bool) -> i32 {
     if proc == 0 { return 0; }
     let (name, mut last, mut seen) = (truetype::key(&text_of(name)), 1, std::collections::HashSet::new());
     let own = NAMES.iter().enumerate().filter(|(_, n)| name.is_empty() || n.to_lowercase() == name).map(|(i, _)| Font::own(Asked::own(if i == 1 { 18 } else { 20 }, i == 1)));
     let files = typefaces::list().into_iter().filter(|a| if name.is_empty() { seen.insert(truetype::key(&a.family)) } else { a.families.contains(&name) }).map(listed);
-    for f in own.chain(files).collect::<Vec<_>>() {
+    // Windows' numbers for alphabets, and the bit that says a font has one. 1 is any. AXIOM's own letters are European ones.
+    let bit = match letters { 238 => 1, 204 => 2, 161 => 3, 162 => 4, 177 => 5, 178 => 6, 186 => 7, 163 => 8, 222 => 16, 128 => 17, 134 => 18, 129 => 19, 136 => 20, _ => 0 };
+    for mut f in own.chain(files).collect::<Vec<_>>() {
+        let symbols = f.file.as_ref().is_some_and(|f| f.about.symbols);
+        // What the file says it has: four numbers for parts of Unicode, two for the alphabets. One that says nothing has western letters.
+        let mut has = f.file.as_ref().map_or([1 | 2 | 4 | 1 << 7 | 1 << 9, 0, 0, 0, 0x9F, 0], |f| [42, 46, 50, 54, 78, 82].map(|at| (f.about.of_os2(at) as u16 as u32) << 16 | f.about.of_os2(at + 2) as u16 as u32));
+        if has[4] == 0 && has[5] == 0 { has[4] = if symbols { 1 << 31 } else { 1 }; }
+        if letters != 1 && if letters == 2 { !symbols } else { symbols || has[4] >> bit & 1 == 0 } { continue; }
+        f.asked.b[3] = if symbols { 2 } else if letters == 1 { 0 } else { letters };
         // Behind the usual parts come the full name and the style, and room for all that newer forms have.
         let mut v = f.asked.bytes(long);
         let (full, style, script) = f.file.as_ref().map_or((f.name(), "Regular", ""), |f| (&f.about.full, &f.about.style, if f.about.symbols { "Symbol" } else { "Western" }));
@@ -162,6 +170,8 @@ unsafe fn list(name: &[u16], proc: usize, l: isize, long: bool) -> i32 {
         }
         let mut m = f.metrics(long);
         if let Some(f) = &f.file { let (a, d) = f.about.reach(); m.extend([f.about.slanted as u32 | if f.about.weight >= 600 { 0x20 } else if f.about.slanted { 0 } else { 0x40 }, f.about.unit as u32, (a + d) as u32, f.average() as u32].iter().flat_map(|n| n.to_le_bytes())); }
+        m.resize(if long { 76 } else { 72 }, 0);
+        m.extend(has.iter().flat_map(|n| n.to_le_bytes()));
         let (mut a, mut b) = ([0u64; 64], [0u64; 32]);
         unsafe { copy(&v, a.as_mut_ptr() as usize); copy(&m, b.as_mut_ptr() as usize); }
         let told: extern "win64" fn(usize, usize, u32, isize) -> i32 = unsafe { std::mem::transmute(proc) };
@@ -320,14 +330,15 @@ api! {
     GetCharWidth32A(d: H, a: u32, b: u32, to: *mut i32) -> i32 { widths(d, a, b, to, false) }
     GetCharWidthW(d: H, a: u32, b: u32, to: *mut i32) -> i32 { widths(d, a, b, to, true) }
     GetCharWidthA(d: H, a: u32, b: u32, to: *mut i32) -> i32 { widths(d, a, b, to, false) }
+    GetTextCharset(d: H) -> i32 { if of(d).file.is_some_and(|f| f.about.symbols) { 2 } else { 0 } }
     GetTextFaceW(d: H, n: i32, to: usize) -> i32 { face(d, n, to, true) }
     GetTextFaceA(d: H, n: i32, to: usize) -> i32 { face(d, n, to, false) }
-    EnumFontFamiliesExW(d: H, p: usize, f: usize, l: isize, z: u32) -> i32 { list(&if p == 0 { [0; 32] } else { name_at(p + 28) }, f, l, true) }
-    EnumFontFamiliesExA(d: H, p: usize, f: usize, l: isize, z: u32) -> i32 { list(&if p == 0 { [0; 32] } else { short_name_at(p + 28) }, f, l, false) }
-    EnumFontFamiliesW(d: H, n: usize, f: usize, l: isize) -> i32 { list(&name_at(n), f, l, true) }
-    EnumFontFamiliesA(d: H, n: usize, f: usize, l: isize) -> i32 { list(&short_name_at(n), f, l, false) }
-    EnumFontsW(d: H, n: usize, f: usize, l: isize) -> i32 { list(&name_at(n), f, l, true) }
-    EnumFontsA(d: H, n: usize, f: usize, l: isize) -> i32 { list(&short_name_at(n), f, l, false) }
+    EnumFontFamiliesExW(d: H, p: usize, f: usize, l: isize, z: u32) -> i32 { list(&if p == 0 { [0; 32] } else { name_at(p + 28) }, if p == 0 { 1 } else { rd(p + 23) }, f, l, true) }
+    EnumFontFamiliesExA(d: H, p: usize, f: usize, l: isize, z: u32) -> i32 { list(&if p == 0 { [0; 32] } else { short_name_at(p + 28) }, if p == 0 { 1 } else { rd(p + 23) }, f, l, false) }
+    EnumFontFamiliesW(d: H, n: usize, f: usize, l: isize) -> i32 { list(&name_at(n), 1, f, l, true) }
+    EnumFontFamiliesA(d: H, n: usize, f: usize, l: isize) -> i32 { list(&short_name_at(n), 1, f, l, false) }
+    EnumFontsW(d: H, n: usize, f: usize, l: isize) -> i32 { list(&name_at(n), 1, f, l, true) }
+    EnumFontsA(d: H, n: usize, f: usize, l: isize) -> i32 { list(&short_name_at(n), 1, f, l, false) }
     GetDialogBaseUnits() -> i32 { 20 << 16 | 8 }
     ChooseFontW(p: usize) -> i32 { choose(p, true) }
     ChooseFontA(p: usize) -> i32 { choose(p, false) }

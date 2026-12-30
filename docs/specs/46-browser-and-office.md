@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. The rest is not built. Stage 3 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. The rest is not built. Stage 4 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -204,7 +204,7 @@ larger, most of it LLVM, and only when such a program is on it.
 
 ### Brave's window (stage 3)
 
-Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds; a click and
+Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds (1.8 as it is built); a click and
 a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
 
 **Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22, also 4, which asks for large

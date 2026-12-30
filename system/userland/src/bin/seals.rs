@@ -75,6 +75,14 @@ fn busy() {
     let (ro, own) = (map(r, 1, 1), map(f, 3, 2));
     println!("opened to read, and one's own: {} {}", add(f, 8), seals(f));
     println!("what is one's own is written: {}", unsafe { *(own as *mut u8) = 9; (*(own as *const u8), *(ro as *const u8)) == (9, 7) });
+    // An end in the middle of a page, over which is written. What comes with a refusal is a part or nothing.
+    let long = |f: i64| fs::File::open(format!("/proc/self/fd/{f}")).unwrap().metadata().unwrap().len();
+    for (n, at) in [(6000, 0), (100, 4950), (904, 4096), (1000, 4096), (6000, PAGE), (1, 5000), (1, 9000)] {
+        let f = sealed(2, 0);
+        call!(77, f, 5000);
+        add(f, 4);
+        println!("{n} at {at} of 5000: {} {}", call!(18, f, [5u8; 6000].as_ptr(), n, at), long(f));
+    }
     // A place that is only read, from before and from afterwards.
     let f = sealed(2, 0);
     let before = map(f, 1, 1);

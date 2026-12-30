@@ -447,6 +447,11 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `the_launcher_opens` | The ArtCraft launcher (egui, winit, Vulkan drawn by the processor): its list, a search typed on a German keyboard, closing. Skipped without `/usr/bin/artcraft-launcher`, also with `AXIOM_NO_SKIP=1` |
+| `brave_shows_a_page` | Brave from `/opt/brave.com/brave`, sandbox off, a profile of its own: a page from the disk, a click, a word, a link to BusyBox' web server, closing. Skipped without it, also with `AXIOM_NO_SKIP=1`. `AXIOM_WEB=https://… AXIOM_PICTURES=folder cargo test --test axiom brave_by_hand -- --ignored --nocapture` opens a real website and keeps pictures |
+| `seals_hold`, `a_number_is_opened_again`, `a_program_lists_its_threads` | `seals` prints the same here and inside AXIOM: every seal against every way to change memory, names of numbers, the list of threads. `seals PART` runs one part: `seals`, `busy`, `opened`, `threads` |
+| `a_programs_own_helper_draws_in_its_window` | `hello-x --family`, the helper it starts, and two strangers, one of which has a name that looks like the family's |
+| `the_wheel_scrolls_in_a_qt_program` and two more | `kdialog`, `zenity` and `yad` with a long text |
+| `a_programs_first_thread_ends_before_the_others` | `sounds.exe l`: `ExitThread` on the first thread while another works and a sound plays for ever |
 | `far_ahead_is_not_over` | Waiting until a time centuries ahead, in five ways, isn't over at once |
 | `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |
 | `a_program_asks_for_a_file`, `a_box_for_a_file_means_what_it_shows`, `a_box_for_a_file_takes_nothing_by_surprise`, `a_service_asks_nobody_for_a_file` | `waits pick` asks. What is typed there, the question before a file is replaced, and everything that can end the wait |

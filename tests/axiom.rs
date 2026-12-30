@@ -1856,6 +1856,8 @@ fn seals_against_harm() {
         assert_eq!((ask!(10, at, 8192, 3), ask!(10, at, 8192, 7)), (-13, -13));
     }
     assert_eq!(&has(f), b"one");
+    // Clearing behind the end makes a file longer first, and then it would be too late. Linux doesn't offer that for such memory.
+    for mode in [0x10, 0x11, 3] { assert_eq!((ask!(285, f, mode, 4096, 12288), ask!(8, f, 0, 2)), (-1, 8192)); }
     // A read that waits, for a place that goes and is sealed meanwhile.
     let f = sealable();
     let (at, end) = (ask!(9, 0, 8192, 3, 1, f, 0), p[0]);

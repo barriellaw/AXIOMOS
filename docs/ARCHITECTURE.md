@@ -194,7 +194,9 @@ The same `identify` feeds the Programs window's labels and the `EXPLAIN` system 
 - `/axiom/links` is a text file written by `build.rs`: one link per line, `where what`.
   `fs::init` turns each into a symbolic link. This is how `/bin/sh` and the BusyBox commands
   appear.
-- `/proc` is refreshed on demand (`refresh_proc`).
+- `/proc` is refreshed on demand (`refresh_proc`), and only what the path leads to: one program's folder, one thread's. The others are there with nothing in them until somebody looks into them.
+- `/dev/stdin`, `/dev/fd/N` and `/proc/self/fd/N` never go through `/proc`: `number` in `sys.rs` knows them, and `open` makes a new opening of the file.
+- Memory from `memfd_create` can be sealed (`Pages::seals`): what a seal forbids is asked with `Node::unsealed`.
 
 ## Keeping files
 
@@ -420,6 +422,7 @@ gives every program `DISPLAY=:0`.
 - `clip.rs` joins what X11 programs copy to AXIOM's clipboard. X11 only knows who *has* something. So the server asks whoever copies, at once, and puts the text on AXIOM's clipboard; when somebody else
   copies, it takes the selection away from the X11 program and answers in its place, through a window of its own (`COPIER`). It looks at the clipboard's count each time it wakes, before anything else.
   It also has XFIXES, which tells programs that something was copied.
+- A program can be several processes, as browsers are. `near` in `tree.rs` says whether a window belongs to a process that this one comes from; then it may be drawn on and measured, nothing else. `Desktop::makers` finds out who started whom.
 - `xkb.rs` tells newer programs about the keyboard (XKEYBOARD): the same signs, and besides them what Caps Lock does with each key, which the core's requests can't say. Shift keys are told as events, only to the program with the keyboard. `randr.rs` has the one
   screen (RANDR). `present.rs` has the beginning of Present: Vulkan's library asks for it before it draws, and libxcb ends the connection of whoever asks for an extension that isn't there. Nothing can be changed through any of them.
 - All windows of X11 programs belong to one AXIOM program, the server. `ask_close` therefore asks the window itself.

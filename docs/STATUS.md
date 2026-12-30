@@ -123,7 +123,10 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - No program made with Qt or GTK besides these four has been tried. With `kcalc` open, 38 MB less memory is free, and with `zenity` beside it another 26 MB. `kcalc` shows
   itself in less than a second.
 - They get error 38 for `rseq` (334) and `clone3` (435), as every program made with this computer's C library does, and go on.
-- On every test run where it is installed, the **ArtCraft launcher** 0.21.3 (Rust: egui, winit, wgpu with Vulkan drawn by the processor) shows its list of apps, finds one by what is typed on a German keyboard, and closes. With KVM the list is there in
+- On every test run where it is installed, the **ArtCraft launcher** 0.21.3 (Rust: egui, winit, wgpu with Vulkan drawn by the processor) shows its list of apps, finds one by what is typed on a German keyboard, and closes.
+- On every test run where it is installed, **Brave** 1.101.68 from its own package, **with its sandbox off** (46, stage 3; only to find what is missing, so not a browser for anybody): a page from the disk after about 2 s, its script at a click and at a typed word, a link to a page from a server inside AXIOM, and closing it. Also without KVM.
+  By hand on 2026-12-30, over the real Internet: `https://example.com` and `https://getaxiomos.org`.
+- The wheel in `kdialog`, `zenity` and `yad`, on every test run. Memory with seals, numbers of files opened again and the list of threads answer as this computer's Linux does, compared on every test run by the program `seals`. With KVM the list is there in
   0.7 seconds, without in 7. It has no network in that test, and nothing was installed with it.
 - Those programs say on their error output what they miss and go on: OpenGL, D-Bus, icons (`yad`). One font, DejaVu Sans, so no letters that
   it lacks, such as Chinese.
@@ -544,9 +547,14 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   whether a person can lose a key that way hasn't been looked for. `prctl_tells_the_truth` failed once in nine runs that day: two processes of `asks children` print without waiting for each other, and this computer's Linux printed them the other way round.
 - **The ArtCraft launcher's window** (spec 46): it brings a title bar of its own and gets AXIOM's too. It is 752 rows high where 712 are free, so its lower edge lies behind the taskbar; the desktop doesn't make windows fit, and "maximize" does nothing. Its libraries, Vulkan's and LLVM among
   them, add about 200 MB to the start-up disk of whoever adds it. Installed inside AXIOM from its package it would lack them. It asks for call 144 (`sched_setscheduler`), gets error 38 and goes on.
+- **Brave** (46, stage 3): with its sandbox on it hasn't been tried. It keeps nothing of what it fetched, because a kept file can't be mapped shared for writing (error 19). No sound was tried, no download, no film, no second window. Its window is higher than the free space, like the launcher's. It fetches lists of what to block, tens of megabytes: on a save disk of 128 MB AXIOM said that it was full.
+  Its libraries for certificates are brought along only when they are on the computer that makes the disk. Each program that a browser starts can draw over the browser's window (not read it).
+- **A number opened only to name a file (`O_PATH`) can be read** in AXIOM; on Linux that is error 9. Found on 2026-12-30, older than that.
+- `mincore` (27) isn't there. Brave asks for it hundreds of times.
+- `memfd_create` with 4 (large pages) is refused with 22, which is what programs expect where there are none.
 - **`XKEYBOARD`, `RANDR`, `Present`:** nothing can be changed through them. Showing a picture with `Present` and waiting for the right moment aren't there (84). `_XKB_RULES_NAMES` isn't on the root window, so `setxkbmap -query` always says `us`. After a click into another window its program first hears of the shift keys as they
   were at the last key, and of the right ones before the next. GTK programs make `É` of `é` with Caps Lock on `fr`, Qt programs and the launcher don't.
-- Of Linux programs made with Qt or GTK, only `kcalc`, `kdialog`, `zenity` and `yad` have run. Larger ones will ask for more. Specs 46 and 66.
+- Of Linux programs made with Qt or GTK, only `kcalc`, `kdialog`, `zenity` and `yad` have run, and Brave, which brings its own. Larger ones will ask for more. Specs 46 and 66.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
   a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.
@@ -554,7 +562,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.
 - A program without a parent has 0 as its parent's number; on Linux that is 1. One that looks for 1 to find out that its parent has ended doesn't notice.
 - `execveat` with an empty path and the number of an open file (`fexecve`) answers 2; Linux starts that file. Run on 2026-12-30.
-- One thread can't give another a name: there is no `/proc/self/task`. What is written to `/proc/N/comm` is lost, though the program is told yes (run on 2026-12-30): the files there are made anew at each look.
+- One thread can't give another a name: writing to `/proc/self/task/N/comm` is refused (13). What is written to `/proc/N/comm` is lost, though the program is told yes (run on 2026-12-30): the files there are made anew at each look.
 - No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - **Every program can read and replace what is on the clipboard**, also one in the background, and nobody is told. Spec 51. Don't leave a password there: `clip < /dev/null` empties it.

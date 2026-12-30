@@ -195,10 +195,14 @@ Includes `net/wire.rs` and `net/tcp.rs` directly. Millions of random and damaged
 and two TCP ends exchange data through a line that loses, doubles, reorders and delays, always in the same way.
 QEMU's network does none of that, so only this test tries it.
 
+### `tests/driven.rs`
+
+The words on the line on which AXIOM can be asked what is on its screen (101): every question, nonsense and lines that are too long, quoting with every byte, and answers in pieces.
+
 ### `tests/docs.rs`
 
 Reads `docs/` and nothing else. Every spec has its sections in order; links lead somewhere; status and
-needs are the same in the specs and in `docs/ROADMAP.md`, without circles; call numbers, window
+needs are the same in the specs and in `docs/ROADMAP.md`, without circles; tests don't sleep in more places than before; call numbers, window
 events and permissions are given out once; every file a spec wants to change exists or is made by a
 spec; and "What can be started now" lists exactly what can. When it fails it names the line to change. After
 building a stage, change the spec's status and the roadmap's row together.
@@ -507,9 +511,10 @@ On the reference machine the whole suite takes about a minute and a half with KV
 - **The kernel should refuse something**: add a step to `attack`. It runs as a Linux program
   inside AXIOM and uses raw system calls through the `call!` macro. Then check, by undoing your
   kernel change, that the step fails without it.
-- **Something on the desktop**: follow `the_desktop_can_be_used_with_a_mouse`. Wait on a pixel
-  colour instead of sleeping, and build the disk from `SYSTEM` alone so that items are where
-  the clicks expect. Coordinates assume 1280 by 800.
+- **Something on the desktop**: follow `the_desktop_can_be_used_with_a_mouse`, and build the disk from `SYSTEM` alone so that items are where
+  the clicks expect. Coordinates assume 1280 by 800. Don't sleep; `tests/docs.rs` counts the sleeps, and their number may only fall. `click`, `keys` and `menu` come back when AXIOM is through with them. What a program makes of it can take longer:
+  `until_waits` after a command in Terminal, `until_window("Title")` after starting something with a window, `shows` and `goes` for words on the screen. For what only time brings (a clock, a question after five seconds) there is `pass(ms, why)`.
+  A window that never finishes with its events goes into `but`, or everything that waits for `settled` fails and names it. `blind` sends without asking: for what has to come in while AXIOM is busy.
 - **A new 8086 instruction**: add a `same!("asm text", [bytes], mask)` line in
   `tests/processor.rs`.
 
@@ -568,6 +573,8 @@ Use it before you call a failure luck. A lost click and a slow computer look the
 
 ### When a test fails
 
+- A test of the desktop says what AXIOM itself knows, under `What AXIOM says itself:`: the last click and what was on the screen before and after it, how much came in (`took`), the windows, and what it isn't through with. `the click never reached AXIOM` means the way to AXIOM; a click that was taken and changed nothing means AXIOM, or the
+  place that was clicked at.
 - `missing: <text>` followed by AXIOM's output: read the output. The kernel's own lines start
   with `[axiom]`.
 - `AXIOM didn't finish`: it hung or did not power off. Rerun that one test with

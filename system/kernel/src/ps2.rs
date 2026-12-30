@@ -19,6 +19,7 @@ impl Ring {
         if self.n == 0 {
             if b & 8 == 0 { return false; } // out of step: wait for the start of a message
             self.keep = self.room();
+            TOOK.get().lost += !self.keep as u64;
         }
         self.n = (self.n + 1) % if WHEEL.get().0 { 4 } else { 3 };
         self.keep
@@ -34,7 +35,7 @@ impl Ring {
         self.held = held;
         if only && !self.room() && let In::Pointer(last, true) = &mut self.buf[(self.w + N - 1) % N] { *last = m; } else { self.put(In::Pointer(m, only)); }
     }
-    fn put(&mut self, i: In) { if (self.w + 1) % N != self.r { self.buf[self.w] = i; self.w = (self.w + 1) % N; } }
+    fn put(&mut self, i: In) { if (self.w + 1) % N != self.r { self.buf[self.w] = i; self.w = (self.w + 1) % N; } else { TOOK.get().lost += 1; } }
 }
 /// Called from the tick: moves what waits into our own queue. Keys first: which of what was typed and clicked between two of these came first, nobody
 /// can say any more. The tick isn't served in the middle of a system call, so that can be as long as the longest one.
@@ -70,6 +71,29 @@ pub fn raw() -> Option<(u8, bool)> {
     if s & 1 == 0 || s == 0xFF { return None; }
     let b = inb(0x60);
     (s & 0x20 == 0 && b & 0x7F != 0).then_some((b & 0x7F, b < 0x80))
+}
+/// What `event` has handed on since the start, for whoever asks from outside (101). `moves`: messages with another place than the last. `lost`: what there was no room for.
+#[derive(Clone, Copy)]
+pub struct Took { pub moves: u64, pub downs: u64, pub ups: u64, pub wheels: u64, pub keys: u64, pub lost: u64, place: (bool, i32, i32), held: u8 }
+impl Took {
+    pub fn all(&self) -> u64 { self.moves + self.downs + self.ups + self.wheels + self.keys }
+    fn mouse(&mut self, abs: bool, x: i32, y: i32, buttons: u8, wheel: i32) {
+        self.moves += if abs { (self.place != (abs, x, y)) as u64 } else { (x != 0 || y != 0) as u64 };
+        self.downs += (buttons & !self.held).count_ones() as u64;
+        self.ups += (self.held & !buttons).count_ones() as u64;
+        self.wheels += (wheel != 0) as u64;
+        (self.place, self.held) = ((abs, x, y), buttons);
+    }
+}
+static TOOK: Global<Took> = Global::new(Took { moves: 0, downs: 0, ups: 0, wheels: 0, keys: 0, lost: 0, place: (true, -1, -1), held: 0 });
+pub fn took() -> Took { *TOOK.get() }
+/// Which press is lost on purpose; 0: none.
+static LOSE: Global<u64> = Global::new(0);
+pub fn lose(n: u64) { *LOSE.get() = n; }
+/// Whether something was typed or clicked that nobody has asked for yet: here, at the keyboard, or with the virtual computer.
+pub fn waits() -> bool {
+    let (q, s) = (RING.get(), inb(0x64));
+    q.r != q.w || s & 1 != 0 && s != 0xFF || *VMMOUSE.get() && vmware(40, 0)[0] & 0xFFFF >= 4
 }
 fn next() -> Option<In> { let q = RING.get(); if q.r == q.w { return None; } let v = q.buf[q.r]; q.r = (q.r + 1) % N; Some(v) }
 fn ready() { for _ in 0..100_000 { if inb(0x64) & 2 == 0 { break; } } }
@@ -129,6 +153,9 @@ pub fn event() -> Option<Event> {
             In::Byte(b, aux) => (b, aux),
             In::Pointer([s, x, y, z], _) => {
                 let b = (s >> 5 & 1 | s >> 3 & 2 | s >> 1 & 4) as u8;
+                let t = TOOK.get();
+                if *LOSE.get() != 0 && b & !t.held != 0 && t.downs + 1 == *LOSE.get() { *LOSE.get() = 0; continue; }
+                t.mouse(s >> 16 & 1 == 0, x as i32, y as i32, b, z as i32);
                 return Some(Event::Mouse { abs: s >> 16 & 1 == 0, x: x as i32, y: y as i32, buttons: b, wheel: z as i32 });
             }
         };
@@ -139,7 +166,9 @@ pub fn event() -> Option<Event> {
             s.n = 0;
             let p = s.pkt;
             let (x, y) = (p[1] as i32 - ((p[0] as i32) << 4 & 256), p[2] as i32 - ((p[0] as i32) << 3 & 256));
-            return Some(Event::Mouse { abs: false, x, y: -y, buttons: p[0] & 7, wheel: if WHEEL.get().0 { p[3] as i8 as i32 } else { 0 } });
+            let wheel = if WHEEL.get().0 { p[3] as i8 as i32 } else { 0 };
+            TOOK.get().mouse(false, x, -y, p[0] & 7, wheel);
+            return Some(Event::Mouse { abs: false, x, y: -y, buttons: p[0] & 7, wheel });
         }
         if b == 0xE0 { s.ext = true; continue; }
         if b == 0xE1 || b == 0xFA { continue; }
@@ -156,6 +185,7 @@ pub fn event() -> Option<Event> {
         let third = s.alt[1] && keys::has_third(layout);
         let h = keys::Held { shift: s.shift != [false; 2], ctrl: s.ctrl != [false; 2], alt: s.alt[0] || s.alt[1] && !third, third, caps: s.caps };
         let (ch, text) = keys::gives(layout, code, h);
+        TOOK.get().keys += 1;
         return Some(Event::Key(Key { code, ch, down, ctrl: h.ctrl && !text, alt: h.alt && !text, shift: h.shift, third, caps: h.caps, layout }));
     }
     None

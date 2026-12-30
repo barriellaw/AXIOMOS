@@ -107,6 +107,15 @@ fn tables_are_whole() {
     check(wrong);
 }
 
+/// A test that waits for a time instead of a state fails on a slow day, and nobody knows why (101). The number may fall and never rise: where only time will do, `Remote::pass` says why.
+#[test]
+fn tests_wait_for_states() {
+    let n: usize = fs::read_dir(root().join("tests")).unwrap().map(|f| f.unwrap().path()).chain([root().join("tests/common/mod.rs")])
+        .filter(|p| p.extension().is_some_and(|e| e == "rs") && !p.ends_with("docs.rs")).map(|p| fs::read_to_string(p).unwrap().matches("thread::sleep").count()).sum();
+    assert!(n <= SLEEPS, "there are {n} places in tests/ that sleep, and there were {SLEEPS}");
+    assert!(n + 5 > SLEEPS, "there are only {n} left: write that number down as SLEEPS");
+}
+const SLEEPS: usize = 145;
 #[test]
 fn links_lead_somewhere() {
     let mut files: Vec<PathBuf> = fs::read_dir(root()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();

@@ -63,6 +63,8 @@ impl Epoll {
         self.items.borrow_mut().retain(|i| i.file.strong_count() > 0);
         self.items.borrow().iter().enumerate().filter_map(|(n, i)| i.hit(n)).take(max).collect()
     }
+    /// Whether a program's windows are among what is watched.
+    pub fn windows(&self) -> bool { self.items.borrow().iter().any(|i| i.file.upgrade().is_some_and(|o| matches!(o.what, What::Windows(_)))) }
     /// Reported items go to the end, so that a program asking for a few at a time gets to all of them.
     pub fn took(&self, hits: &[Hit]) {
         let mut items = self.items.borrow_mut();

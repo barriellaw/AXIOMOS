@@ -38,7 +38,7 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
@@ -59,6 +59,7 @@ Deeper reference, read when the task needs it:
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
 | `site/` | The website, getaxiomos.org: pages made from `builds/`, and the Cloudflare Worker for downloads. Uses Bun, not cargo. Ignored here, because it is its own git repository, `barriellaw/axiomossite` on GitHub: commit its changes there, and **never delete it**. `site/README.md` says how to test and publish it. Publish only when the owner asks |
+| `src/line.rs` | Asks a running AXIOM what is on its screen, on the second serial port (101). `system/kernel/src/driven.rs` answers |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |
 | `tests/iso.rs` | Starts AXIOM from an ISO file, as a CD and as a USB stick |
@@ -81,6 +82,7 @@ Deeper reference, read when the task needs it:
 | `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
 | `tests/sound.rs` | Converts and mixes sound with `snd/mix.rs`, without QEMU |
 | `tests/names.rs` | Names that aren't text, kept and given back with `name.rs`, without QEMU |
+| `tests/driven.rs` | The words on that line, without QEMU |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
@@ -119,6 +121,7 @@ cargo test --test acpi_tables     # only reading ACPI tables (no QEMU needed)
 cargo test --test crypto          # only cryptography and random numbers (no QEMU needed)
 cargo test --test fetch           # only what fetch makes of addresses and answers (no QEMU needed)
 cargo test --test kept            # only the messages kept over a restart (no QEMU needed)
+cargo test --test driven          # only the words on the line on which AXIOM can be asked (no QEMU needed)
 cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
@@ -157,6 +160,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `mem::still`: another thread may have unmapped it.
 - What is typed and what is clicked goes through the one queue in `ps2.rs`, in the order in which it came. A device that brings a third kind puts it there too, and whatever takes long asks for both (`ps2::listen`). What is left out for lack of room is a movement, never a press or a release: a click counts where it was made.
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
+- What `driven.rs` says goes out on its own line, never into the log, and it never waits for that port. Whatever the desktop newly keeps for later (a queue, a drawing, a time in which it takes no press) belongs into `unsettled` in `desktop.rs`, or tests go on too early.
+  In tests of the desktop nothing sleeps after an event: `until_waits` after a command in Terminal, `until_window` after starting a program, `pass(ms, why)` where only time will do.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
   What one program is asked to do in another's window, or in the server's `COPIER`, is never an error for it, however late: most programs end at any error. AXIOM's clipboard is changed only through `share`

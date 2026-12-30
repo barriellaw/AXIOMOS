@@ -42,6 +42,9 @@ pub struct Proc {
     pub most: Cell<u64>, pub kids: Cell<(u64, u64)>,
     /// Whether it started a program since it is there. Its parent can't move it into another group then.
     pub execed: Cell<bool>,
+    /// How far it is with the events of its windows. 0: it has taken one. 1: then it asked again and there was none. 2: since then it waits, or has asked once more:
+    /// a program may take all events first and draw afterwards. For `settled` (101).
+    pub heard: Cell<u8>,
     /// What it may have. See `limits`.
     pub limits: Cell<Limits>,
     /// The name its first thread has or had. Only `/proc` shows it: a program chooses it. See `name`.
@@ -332,7 +335,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>) -> Rc<Proc> {
         threads: Cell::new(0), exited: Cell::new(None), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),
         actions: RefCell::new(from.map_or(Box::new([Action::default(); 65]), |f| f.actions.borrow().clone())), waits: Waits::new(0), timers: RefCell::default(), next: Cell::new((u64::MAX, u64::MAX)),
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
-        stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false),
+        stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false), heard: Cell::new(1),
         limits: Cell::new(from.map_or_else(limits, |f| f.limits.get())), first: Cell::new(false),
         comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false),
     });

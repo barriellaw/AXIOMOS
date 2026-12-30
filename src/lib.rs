@@ -7,6 +7,10 @@ pub mod iso;
 pub mod save;
 #[path = "../system/kernel/src/settings/text.rs"]
 pub mod settings;
+/// What is said on the line of a driven AXIOM: the kernel's own file.
+#[path = "../system/kernel/src/driven/words.rs"]
+pub mod words;
+pub mod line;
 pub mod symbol;
 use std::{io, path::{Path, PathBuf}, process::Command};
 

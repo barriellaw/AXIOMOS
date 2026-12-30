@@ -285,14 +285,16 @@ fn children() {
     println!("signal {sig} for the one handed on {}, code {}, status {}", info[4] == q, info[2], info[6]);
     println!("{} and {}, then {}", wait(q), wait(p), wait(-1));
     // Who doesn't care about signal 17 keeps none.
+    // Linux says that there is nobody to wait for a moment before the last trace is gone.
+    let left = |q| { for _ in 0..200 { if state(q) == '-' { return "nothing"; } std::thread::sleep(std::time::Duration::from_millis(5)); } "something" };
     act(17, 1, 0);
     start(|| { act(17, 0, 0); let q = start(|| quit(5)); becomes(q, 'Z'); tell(up, q); quit(3) });
     let q = hear(up);
-    println!("ignored: {}, and there is {} left of it", wait(-1), if state(q) == '-' { "nothing" } else { "something" });
+    println!("ignored: {}, and there is {} left of it", wait(-1), left(q));
     act(17, 0, 2);
     let _p = start(|| { act(17, 0, 0); let q = start(|| quit(5)); becomes(q, 'Z'); tell(up, q); quit(3) });
     let q = hear(up);
-    println!("not kept: {}, and there is {} left of it", wait(-1), if state(q) == '-' { "nothing" } else { "something" });
+    println!("not kept: {}, and there is {} left of it", wait(-1), left(q));
     act(17, 0, 0);
     // Too late, and off again. Whoever is above this program gets the first.
     ask(36, 0);

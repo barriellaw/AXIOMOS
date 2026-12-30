@@ -54,6 +54,8 @@ pub struct Tty {
     pub size: Cell<(u16, u16)>, pub pgrp: Cell<i32>, pub closed: Cell<bool>, pub dirty: Cell<bool>,
     /// Goes up whenever there may be something new to read; see `Open::arrivals`.
     pub arrived: Cell<u64>,
+    /// The round in which a program last looked for something to read and found nothing. For `windows` (101).
+    pub looked: Cell<u64>,
     /// The job that last asked for marked pastes while it was in front, or 0, and the job that began what was printed last.
     marks: Cell<i32>, began: Cell<i32>,
     line: RefCell<Vec<u8>>, /** The letter that comes had no room, so the rest of it goes too. */ cut: Cell<bool>, ready: RefCell<VecDeque<u16>>, pub screen: Screen,
@@ -63,7 +65,7 @@ impl Tty {
         let mut cc = [0u8; 19];
         (cc[0], cc[1], cc[2], cc[3], cc[4], cc[6], cc[10]) = (3, 28, 127, 21, 4, 1, 26);
         Rc::new(Tty { flags: Cell::new([ICRNL | 0x400, OPOST | ONLCR, 0xBF, 0x8A3B]), cc: Cell::new(cc), size: Cell::new((rows, cols)),
-            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), marks: Cell::new(0), began: Cell::new(0), line: RefCell::default(), cut: Cell::new(false), ready: RefCell::default(), screen })
+            pgrp: Cell::new(0), closed: Cell::new(false), dirty: Cell::new(true), arrived: Cell::new(0), looked: Cell::new(0), marks: Cell::new(0), began: Cell::new(0), line: RefCell::default(), cut: Cell::new(false), ready: RefCell::default(), screen })
     }
     /// Asks for all the memory a pseudo-terminal will ever need. False: there isn't enough.
     pub fn reserve(&self) -> bool {
@@ -102,7 +104,12 @@ impl Tty {
     }
     /// Clears the letter before the cursor, which takes this many cells.
     fn rub(&self, cells: usize) { for b in [b"\x08", b" ", b"\x08"] { for _ in 0..cells { self.out(b, 0); } } }
-    pub fn readable(&self) -> bool { !self.ready.borrow().is_empty() || self.closed.get() }
+    /// Every way to wait for a terminal comes through here once a round.
+    pub fn readable(&self) -> bool {
+        let is = !self.ready.borrow().is_empty() || self.closed.get();
+        self.looked.set(if is { 0 } else { crate::driven::round() });
+        is
+    }
     pub fn pending(&self) -> usize { self.ready.borrow().iter().filter(|c| **c != END).count() }
     /// The letter that begins with this byte doesn't fit into the line that is being typed.
     pub fn full(&self, k: u8) -> bool { self.line.borrow().len() + long(k) > LINE_MAX - 1 }

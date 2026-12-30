@@ -1,5 +1,5 @@
 //! Starts AXIOM in a virtual computer, without a window, and uses it.
-use std::{fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
+use std::{fs, io::Write, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
 mod common;
 #[path = "common/made_font.rs"]
@@ -194,9 +194,12 @@ fn a_program_that_starts_others_without_end() {
     if !ready() || !tools() { return; }
     let data = save_disk("without-end", 4096);
     let mut d = desk_with("without-end", &data, &[("/t/s", b"f() { f | f & }\nf\nbusybox sleep 1000\n"), ("/t/n", b"set -- /proc/[0-9]*\necho $# >> /home/n\necho counted\n")]);
+    d.r.but = vec!["Terminal".into()];
     d.terminal("b u s y b o x spc s h spc slash t slash s");
     std::thread::sleep(Duration::from_secs(5));
     let mut slowest = Duration::ZERO;
+    // As a person sees it: each question would take another turn.
+    d.r.blind = true;
     for _ in 0..5 {
         for there in [true, false] {
             let at = Instant::now();
@@ -205,6 +208,7 @@ fn a_program_that_starts_others_without_end() {
             slowest = slowest.max(at.elapsed());
         }
     }
+    d.r.blind = false;
     eprintln!("the menu took {slowest:?} at most");
     keep_picture(&mut d, "without-end");
     assert!(slowest < Duration::from_secs(1), "the menu took {slowest:?}");
@@ -736,6 +740,18 @@ fn attack() {
     let mut status = 0i32;
     call!(61, p, &raw mut status, 0, 0);
     assert_eq!(status & 127, 11);
+    // The computer's own doors, among them the line on which AXIOM says what is on the screen. On Linux there is a way to ask for them.
+    assert!(call!(172, 3) < 0 && call!(173, 0x2F8, 8, 1) < 0);
+    for (door, out) in [(0x2F8u16, true), (0x2F8, false), (0x64, true)] {
+        let p = call!(57);
+        if p == 0 {
+            let mut b = b's';
+            unsafe { if out { std::arch::asm!("out dx, al", in("dx") door, in("al") b) } else { std::arch::asm!("in al, dx", in("dx") door, inout("al") b) } }
+            call!(231, b);
+        }
+        call!(61, p, &raw mut status, 0, 0);
+        assert_eq!(status & 127, 11, "door {door:#x}");
+    }
     // Places for what is known about a child. The child is used up all the same.
     let errno = || -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64);
     let gone = || { let p = call!(57); if p == 0 { call!(231, 3); } p };
@@ -2391,7 +2407,9 @@ fn desk_with(name: &str, data: &Path, extra: &[(&str, &[u8])]) -> Desk { let mut
 /// The same with other arguments for the virtual computer, and without waiting for the desktop.
 fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk { desk_on(axiom_host::Net::Closed, name, data, extra, more) }
 /// The same on another network.
-fn desk_on(net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
+fn desk_on(net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk { desk_driven(Some("yes"), net, name, data, extra, more) }
+/// The same with another word in the setting that lets AXIOM be asked, or without that setting. `lose 3`: the kernel loses the third press.
+fn desk_driven(how: Option<&str>, net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
     let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
@@ -2399,12 +2417,13 @@ fn desk_on(net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str
     axiom_host::image::add_zones(&mut files).unwrap();
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let c = axiom_host::computer_on(net, &disk, data).unwrap().args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null()).spawn().unwrap();
+    let mut c = axiom_host::computer_on(net, &disk, data).unwrap();
+    c.args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null());
+    let line = axiom_host::line::give(&mut c, &temp(&format!("{name}.line")), how).unwrap();
+    let c = c.spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
-    let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot: shot.clone(), end };
-    r.from.read_line(&mut String::new()).unwrap();
-    r.say("{\"execute\":\"qmp_capabilities\"}");
+    let r = Remote::new(to, shot.clone(), end, Some(line.line(limit()).expect("QEMU doesn't open the second line")));
     Desk { c, r, out: out.clone(), files: vec![disk, sock, shot, out] }
 }
 impl Desk {
@@ -2413,36 +2432,32 @@ impl Desk {
         self.said("kernel ready", start);
         // The blue menu button in the corner.
         while self.r.colour(14, 776)[2] < 200 { self.r.wait("the desktop"); }
+        self.r.begun();
     }
     /// Clicks a line of the menu, counted from the bottom: 0 turns off, 1 restarts, and the others have names.
     fn menu(&mut self, line: u32) {
         self.r.click(58, 776, 1);
-        std::thread::sleep(Duration::from_millis(200));
-        self.r.click(75, 720 - 32 * line, 1);
+        if let Some(w) = self.r.windows() { assert!(w.iter().any(|w| w.starts_with("menu ") || w.starts_with("no: ")), "the menu didn't open\n{}", self.r.state()); }
+        if line > 1 { self.r.click(75, 720 - 32 * line, 1); } else { self.r.last_click(75, 720 - 32 * line); }
     }
     /// Opens Terminal and types a line in it.
     fn terminal(&mut self, keys: &str) {
         self.menu(TERMINAL);
-        std::thread::sleep(Duration::from_millis(1000));
+        self.r.until_waits();
         self.keys(keys);
         self.keys("ret");
     }
     /// Presses keys, which have QEMU's names: `a`, `shift+a`, `ctrl+alt+t`.
     fn keys(&mut self, keys: &str) {
-        for k in keys.split(' ') {
-            let mut with: Vec<_> = k.split('+').collect();
-            let k = with.pop().unwrap();
-            for w in &with { self.press(w, true); }
-            self.press(k, true);
-            self.press(k, false);
-            for w in with.iter().rev() { self.press(w, false); }
-        }
+        for k in keys.split(' ') { self.r.stroke(k); }
+        self.r.typed(keys);
     }
-    fn press(&mut self, k: &str, down: bool) { self.r.events(&format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}")); }
+    fn press(&mut self, k: &str, down: bool) { self.r.key(k, down); }
     /// Holds Shift from the moment the loader asks at the first start. QEMU says only once that a key is down, so earlier is too early, and
     /// pressing it again and again holds up the firmware for many seconds.
     fn hold_shift(&mut self) {
         self.said("Hold Shift", 1);
+        self.r.loads();
         self.press("shift", true);
         self.said("[axiom] safe start: no network", 1);
         self.press("shift", false);
@@ -2450,6 +2465,7 @@ impl Desk {
     /// Presses Escape until the loader's menu is there. Not before the loader asks: the firmware has a use for that key too.
     fn choices(&mut self, start: usize) {
         self.said("Hold Shift for a safe start, or press Escape for choices.", start);
+        self.r.loads();
         while !self.log().rsplit("Hold Shift").next().unwrap().contains("> Start AXIOM") { assert!(Instant::now() < self.r.end, "it doesn't listen to Escape\n{}", self.log()); self.keys("esc"); }
     }
     fn log(&self) -> String { fs::read_to_string(&self.out).unwrap_or_default().replace('\r', "") }
@@ -2484,7 +2500,7 @@ const SETTINGS: u32 = 8;
 /// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
 fn keep_picture(d: &mut Desk, name: &str) { if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); } }
 /// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
-impl Drop for Desk { fn drop(&mut self) { let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
+impl Drop for Desk { fn drop(&mut self) { if std::thread::panicking() { eprintln!("What AXIOM says itself:\n{}", self.r.state()); } let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
 
 #[test]
 fn the_desktop_can_be_used_with_a_mouse() {
@@ -2496,6 +2512,7 @@ fn the_desktop_can_be_used_with_a_mouse() {
     d.r.click(600, 440, 1);
     while d.r.colour(606, 432) == [255; 3] { d.r.wait("a dot where the mouse clicked"); }
     d.terminal("e c h o spc k e p t shift+dot n e w");
+    d.r.until_waits();
     d.menu(0);
     d.off("turning off from the menu");
     has(&inside_with("desk2", "cat /home/new\n", &[], Some(&data)), &["\nkept\n"]);
@@ -2510,7 +2527,7 @@ fn a_package_opens_with_the_mouse() {
     let a = deb("a-package", "1.0", &[(b'0', "usr/bin/a-package", 0o755, "", b"#!/bin/sh\necho 'Hello from a package!'\necho yes > /home/ran\nread x\n")]);
     let mut d = desk_with("mouse", &data, &[("/programs/a-package.deb", &a)]);
     d.r.click(380, 210, 2); // the first in the list
-    std::thread::sleep(Duration::from_secs(1));
+    d.r.until_waits();
     if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/package.ppm")).unwrap(); }
     d.keys("ret");
     d.menu(0);
@@ -2541,7 +2558,7 @@ fn an_app_made_with_the_kit() {
     let mut k = desk_with("kit", &data, &[("/axiom/stuck", &stuck)]);
     k.terminal("slash a x i o m slash s t u c k spc k i t spc slash h o m e slash s a i d");
     // A mouse that never rests over the window doesn't hold up its clock.
-    std::thread::sleep(Duration::from_millis(500));
+    k.r.until_window("Kit");
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end { for x in [600, 640, 680] { k.r.point(x, 420); } }
     shows(&mut k, "The app", &["Tick 5"], &draw::BOLD);
@@ -2605,7 +2622,7 @@ fn the_app_that_the_guide_shows() {
     k.terminal("slash a x i o m slash t o minus d o");
     shows(&mut k, "Terminal", &["/home/to-do.txt can't be read"], &draw::MONO);
     k.keys("t e a ret");
-    std::thread::sleep(Duration::from_millis(500));
+    k.r.until_waits();
     k.keys("b u s y b o x spc w c spc minus c spc t o minus d o dot t x t ret");
     shows(&mut k, "Terminal", &["12 to-do.txt"], &draw::MONO);
     k.keys("alt+f4");
@@ -2629,13 +2646,12 @@ fn a_picture_opens_with_a_double_click() {
     k.r.click(fx as u32 - 6, fy as u32 + 10, 1);
     shows(&mut k, "Files", &["BMP picture, 351 KB. Double-click to look at it."], &draw::BOLD);
     keep_picture(&mut k, "pictures-files");
-    std::thread::sleep(Duration::from_secs(1));
     k.r.click(fx as u32 - 6, fy as u32 + 10, 2);
     let title = "a.bmp  400 x 300";
     shows(&mut k, "The picture", &[title], &draw::BOLD);
     let (red, green, blue, yellow) = ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]);
     let (x, y) = k.r.find(red);
-    let mut is = |k: &mut Desk, all: &[(usize, usize, [u8; 3])]| loop {
+    let is = |k: &mut Desk, all: &[(usize, usize, [u8; 3])]| loop {
         let p = k.r.picture();
         if all.iter().all(|(dx, dy, c)| p[((y + dy) * 1280 + x + dx) * 3..][..3] == *c) { return; }
         k.r.wait(&format!("{all:?}"));
@@ -2644,7 +2660,6 @@ fn a_picture_opens_with_a_double_click() {
     keep_picture(&mut k, "pictures-bmp");
     // Larger around the middle, and then as far to the right as it goes.
     k.keys("shift+equal");
-    std::thread::sleep(Duration::from_millis(300));
     k.r.drag((x as u32 + 100, y as u32 + 100), (x as u32 + 190, y as u32 + 100), Duration::from_millis(100));
     is(&mut k, &[(249, 100, red), (250, 100, green), (249, 160, blue), (250, 160, yellow)]);
     k.keys("0");
@@ -2659,7 +2674,6 @@ fn a_picture_opens_with_a_double_click() {
     shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
     // There it stays, and back is the one before.
     k.keys("right");
-    std::thread::sleep(Duration::from_millis(500));
     shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
     k.keys("left");
     shows(&mut k, "The one before", &["D  8 x 8"], &draw::BOLD);
@@ -2805,7 +2819,7 @@ fn a_german_keyboard_types_what_is_printed_on_it() {
     d.keys("semicolon shift+semicolon backspace alt_r+q ret");
     box_opens(&mut d, 2);
     d.keys("apostrophe ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     // One Backspace takes a whole letter back.
     d.keys("semicolon shift+semicolon backspace alt_r+q alt_r+less spc a ret");
     // With a Control that some remote desktops send along. Then one of two Alts is let go of, and at last nothing is down.
@@ -2813,12 +2827,10 @@ fn a_german_keyboard_types_what_is_printed_on_it() {
     for (k, down) in [("alt", true), ("alt_r", true), ("alt", false), ("q", true), ("alt_r", false), ("q", false), ("a", true), ("a", false), ("ctrl", true), ("ctrl_r", true), ("ctrl", false), ("ctrl_r", false), ("b", true), ("b", false), ("shift", true), ("shift_r", true), ("shift", false), ("c", true), ("c", false), ("shift_r", false), ("d", true), ("d", false)] { d.press(k, down); }
     // Nothing is on the third level of W.
     d.keys("alt_r+w ret ctrl+d");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     // Undo is Control and the key with Z. The one with Y does nothing.
     d.menu(NOTES);
-    std::thread::sleep(Duration::from_millis(500));
     d.keys("semicolon minus shift+bracket_left alt_r+e alt_r+q shift+2 ctrl+a backspace ctrl+z ctrl+y ctrl+s");
-    std::thread::sleep(Duration::from_millis(500));
     keep_picture(&mut d, "german");
     d.menu(0);
     d.off("turning off after a German keyboard");
@@ -2861,7 +2873,7 @@ const MARK: &str = "\\033[H\\033[2J\\033[3J\\033[48;2;1;2;3m \\033[0m";
 fn painted(d: &mut Desk, file: &str) -> (u32, u32) {
     d.keys(&format!("{}{file} ret", RUN_S.strip_suffix('s').unwrap()));
     let (x, y) = d.r.find([1, 2, 3]);
-    std::thread::sleep(Duration::from_millis(300));
+    d.r.until_waits();
     (x as u32, y as u32)
 }
 
@@ -2891,16 +2903,16 @@ fn text_is_copied_out_of_the_terminal() {
     d.keys("ctrl+shift+c e c h o spc");
     d.r.button("middle", true);
     d.r.button("middle", false);
-    std::thread::sleep(Duration::from_millis(200));
+    d.r.settle("the middle button");
     d.keys("shift+dot slash h o m e slash w ret");
     d.keys("c l e a r ret");
-    std::thread::sleep(Duration::from_millis(300));
+    d.r.until_waits();
     // Up over the edge, and held there.
     let (x, y) = painted(&mut d, "b");
     d.r.drag((x + 9 * 40, y + 18 * 10), (x, y - 60), Duration::from_millis(1500));
     d.keys("ctrl+shift+c");
     d.keys("c l i p spc minus minus p a s t e spc shift+dot slash h o m e slash d ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     let said = d.off("turning off after copying");
     assert!(!said.contains("0123456789") && !said.contains("first line"), "{said}");
@@ -2922,7 +2934,7 @@ fn a_paste_ends_where_a_letter_has_no_room() {
     let run = "s h e l l spc slash";
     d.terminal(&format!("slash a x i o m slash {run} a"));
     for (i, next) in [(1, true), (2, false)] {
-        std::thread::sleep(Duration::from_secs(2));
+        d.r.until_waits();
         d.keys("ctrl+shift+v");
         d.said("question: This text has 2 lines.", i);
         d.keys("left ret");
@@ -2960,12 +2972,12 @@ fn a_paste_runs_nothing_unseen() {
     d.keys("left ret ret ctrl+d");
     // A file that is only looked at says that pastes are marked. The shell behind it knows nothing of that.
     d.keys("b u s y b o x spc s h ret c a t spc slash t slash o n ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.keys("ctrl+shift+v");
     d.said(asked, 3);
     // The shell can show it, too. It reads no keys then.
     d.keys("ret e c h o spc shift+apostrophe shift+4 shift+9 c a t spc slash t slash o n shift+0 shift+apostrophe ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.keys("ctrl+shift+v");
     d.said(asked, 4);
     // Nor does it when something behind it says so, or when it only completes the sign that the file began.
@@ -2974,7 +2986,7 @@ fn a_paste_runs_nothing_unseen() {
     d.keys("ctrl+shift+v");
     d.said(asked, 5);
     d.keys("ret shift+p shift+s 1 equal h ret c a t spc slash t slash h a l f ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.keys("ctrl+shift+v");
     d.said(asked, 6);
     // Somebody copies something else while the question is there. It wasn't about that text, so it comes again.
@@ -2984,7 +2996,7 @@ fn a_paste_runs_nothing_unseen() {
     d.keys("left ret");
     d.said(asked, 8);
     d.keys("ret e x i t ret");
-    std::thread::sleep(Duration::from_millis(300));
+    d.r.until_waits();
     // Far more than a program takes that doesn't read.
     d.keys("c l e a r ret");
     painted(&mut d, "b");
@@ -2997,7 +3009,7 @@ fn a_paste_runs_nothing_unseen() {
     d.keys("ctrl+shift+v ctrl+c");
     std::thread::sleep(Duration::from_millis(1000));
     d.keys("ctrl+c e c h o spc o k shift+dot slash h o m e slash o k ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     let said = d.off("turning off after pasting");
     assert!(!said.contains("/home/ran") && !said.contains("[201~c"), "{said}");
@@ -3014,12 +3026,9 @@ fn a_shaky_hand_saves_what_is_there() {
     let mut d = desk_with("shaky", &data, &[("/home/notes.txt", b"aaaa\nbbbb\ncccc\ndddd\n")]);
     d.menu(NOTES);
     d.keys("down down shift+end");
-    std::thread::sleep(Duration::from_millis(300));
     let (x, y) = shown(&d.r.picture(), "Save", &draw::UI).map(|(x, y)| (x as u32 - 10, y as u32)).unwrap();
     d.r.drag((x, y), (x + 3, y + 1), Duration::from_millis(100));
-    std::thread::sleep(Duration::from_millis(300));
     d.keys("x ctrl+s");
-    std::thread::sleep(Duration::from_millis(300));
     d.menu(0);
     d.off("turning off after saving");
     has(&inside_with("shaky2", "cat /home/notes.txt\n", &[], Some(&data)), &["aaaa\nbbbb\nx\ndddd\n"]);
@@ -3099,9 +3108,9 @@ fn a_windows_text_box_copies_and_pastes() {
     d.keys("end");
     // The program is busy when these come, and Control is up again long before it looks.
     d.keys("ctrl+r ctrl+a x alt+f4");
-    std::thread::sleep(Duration::from_millis(2500));
+    d.r.until_waits();
     d.keys("c l i p spc minus minus p a s t e shift+dot slash h o m e slash l ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     d.off("turning off after a text box");
     let t = inside_with("wpad2", "cat /home/w\necho [; cat /home/l; echo ]\n", &[], Some(&data));
@@ -3111,7 +3120,7 @@ fn a_windows_text_box_copies_and_pastes() {
 /// A folder with two texts, a name that is no text, and a folder in it.
 const PLACES: &str = "mkdir /home/d\nmkdir /home/d/sub\necho old > /home/d/letter.txt\necho old > /home/d/notes.txt\nbusybox sh -c 'echo odd > \"/home/d/$(printf \"p\\\\377\")\"'\n";
 /// Waits for the `n`th box for a file. It takes no keys at first, so that nobody answers it by typing on.
-fn box_opens(d: &mut Desk, n: usize) { d.said(" asks for a ", n); std::thread::sleep(Duration::from_millis(700)); }
+fn box_opens(d: &mut Desk, n: usize) { d.said(" asks for a ", n); d.r.settle("a box that has just come"); }
 /// The person decides, and is asked about the very file that will be written.
 #[test]
 fn a_program_asks_for_a_file() {
@@ -3153,7 +3162,6 @@ fn a_program_asks_for_a_file() {
     d.keys("backspace backspace backspace backspace ret");
     shows(&mut d, "The box", &["Type a name for the file first."], &draw::UI);
     d.keys("dot dot ret s backspace backspace backspace s u b ret");
-    std::thread::sleep(Duration::from_millis(300));
     d.keys("ret");
     // It goes when its program hears a signal, when the place for the answer is gone, and when the program is.
     box_opens(&mut d, 9);
@@ -3163,9 +3171,9 @@ fn a_program_asks_for_a_file() {
     std::thread::sleep(Duration::from_millis(1500));
     d.keys("ret");
     d.said(" asks for a ", 11);
-    std::thread::sleep(Duration::from_millis(2500));
+    d.r.until_waits();
     d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
-    std::thread::sleep(Duration::from_millis(300));
+    d.r.until_waits();
     d.menu(0);
     let said = d.off("turning off after choosing files");
     assert_eq!(said.matches("question: ").count(), 3, "{said}");
@@ -3204,9 +3212,9 @@ fn a_box_for_a_file_means_what_it_shows() {
     d.keys("esc");
     // Two signals, and then a program that ends while one of its threads waits. Nothing is left of the boxes.
     d.said(" asks for a ", 7);
-    std::thread::sleep(Duration::from_millis(2500));
+    d.r.until_waits();
     d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
-    std::thread::sleep(Duration::from_millis(300));
+    d.r.until_waits();
     d.menu(0);
     d.off("turning off after a box");
     let t = inside_with("means2", "cat /home/out\n", &[], Some(&data));
@@ -3239,22 +3247,27 @@ fn a_box_for_a_file_takes_nothing_by_surprise() {
     let data = save_disk("early", 1024);
     let go = "/t/waits pick 0 /home/d letter.txt '' 0 - >> /home/out\nsleep 2\n/t/waits pick 0 /home/d letter.txt '' 0 - >> /home/out\n";
     let mut d = desk_with("early", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", [PLACES, go].concat().as_bytes()), ("/home/notes.txt", b"")]);
-    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    d.keys("slash a x i o m slash s h e l l spc slash t slash g o");
+    // AXIOM isn't through with a box before that half second is over, and this has to come within it.
+    d.r.blind = true;
+    d.keys("ret");
     d.said(" asks for a ", 1);
     d.keys("esc");
-    std::thread::sleep(Duration::from_millis(700));
+    d.r.blind = false;
+    d.r.settle("a box that has just come");
     d.keys("ret");
     // Meanwhile somebody goes on in Notes, and the second one waits behind it.
     d.menu(NOTES);
     d.said(" asks for a ", 2);
-    std::thread::sleep(Duration::from_millis(700));
+    d.r.settle("a box that has just come");
     d.keys("m i n e ret ctrl+s alt+f4");
-    std::thread::sleep(Duration::from_millis(300));
     // Its place in the bar brings it: the last of three windows.
     d.r.click(116 + 170 * 2 + 40, 776, 1);
-    std::thread::sleep(Duration::from_millis(700));
+    d.r.settle("a box that has just come");
     d.keys("ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     d.off("turning off after a box");
     let t = inside_with("early2", "cat /home/out\ncat /home/notes.txt\n", &[], Some(&data));
@@ -3308,7 +3321,7 @@ fn a_windows_program_opens_and_saves() {
     d.keys("backspace a ret");
     std::thread::sleep(Duration::from_millis(300));
     d.keys("alt+f4");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     let said = d.off("turning off after a Windows program's box");
     assert!(!said.contains("isn't answering"), "{said}");
@@ -3340,7 +3353,6 @@ fn notes_asks_before_it_writes_over() {
     d.keys("z alt+f4");
     d.said("question: notes.txt has changes that aren't saved.", 1);
     d.keys("tab ret");
-    std::thread::sleep(Duration::from_millis(300));
     d.menu(0);
     d.off("turning off with nothing left to save");
     let t = inside_with("over2", "cat /home/a\necho -\ncat /home/b\necho -\ncat /home/notes.txt\n", &[], Some(&data));
@@ -3378,20 +3390,21 @@ fn a_program_is_asked_to_close() {
     let data = save_disk("close", 1024);
     let stuck = fs::read(axiom_host::STUCK).unwrap();
     let mut d = desk_with("close", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck answer /home/asked\n"), ("/axiom/d", b"/axiom/stuck deaf\necho ended $? > /home/ended\n")]);
+    d.r.but = vec!["Deaf".into()];
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
-    std::thread::sleep(Duration::from_millis(1000));
+    d.r.until_window("Answer");
     d.keys("alt+f4");
     std::thread::sleep(Duration::from_millis(7000));
     assert!(!d.log().contains("question:"), "{}", d.log());
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash d");
-    std::thread::sleep(Duration::from_millis(1000));
+    d.r.until_window("Deaf");
     d.keys("alt+f4 alt+f4");
     let asked = "question: Deaf[axiom] all is well[axiom] all is... isn't answering.\n";
     d.said(asked, 1);
     d.keys("ret");
     d.said(asked, 2);
     d.keys("left ret");
-    std::thread::sleep(Duration::from_millis(1000));
+    d.r.until_waits();
     assert_eq!(d.log().matches("question:").count(), 2, "{}", d.log());
     d.menu(0);
     d.off("turning off after ending a stuck program");
@@ -3412,15 +3425,119 @@ fn alt_f4_closes_the_window_in_sight() {
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     let (x, y) = d.r.find([0, 255, 0]);
     // Once around all four windows. Each time Alt goes down in one and up when another is in front, and the first one hears of both.
-    for _ in 0..4 { d.keys("alt+tab"); std::thread::sleep(Duration::from_millis(300)); }
+    for _ in 0..4 { d.keys("alt+tab"); }
     d.r.click(x as u32 + 300 - 50, y as u32 - 17, 1);
     while d.r.colour(x + 150, y + 100) == [0, 255, 0] { d.r.wait("the green window to go"); }
     d.keys("alt+f4");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     d.menu(0);
     d.off("turning off after closing one of two");
     has(&inside_with("two2", "cat /home/closed\n", &[], Some(&data)), &["\nred, Alt: green red"]);
     let _ = fs::remove_file(data);
+}
+
+/// What AXIOM says about itself on the second line, against what is known here.
+#[test]
+fn the_line_says_what_is_there() {
+    if !ready() { return; }
+    let data = save_disk("line", 1024);
+    let mut d = desk("line", &data);
+    let ask = |d: &mut Desk, q: &str| d.r.ask(q).unwrap();
+    assert!(ask(&mut d, "screen")[0].starts_with("1280 800 frame "), "{:?}", ask(&mut d, "screen"));
+    let old = d.r.took().unwrap();
+    d.r.click(640, 700, 1);
+    d.keys("shift+a");
+    let new = d.r.took().unwrap();
+    assert_eq!((new.downs - old.downs, new.ups - old.ups, new.keys - old.keys, new.lost, new.x, new.y), (1, 1, 4, 0, 640, 700), "{new:?}");
+    d.terminal("e c h o spc h i");
+    d.r.until_waits();
+    let w = d.r.windows().unwrap();
+    assert!(w.last().unwrap().contains(" front ") && w.last().unwrap().ends_with(" term \"Terminal\" waits"), "{w:?}");
+    assert_eq!(ask(&mut d, "front")[0], w.last().unwrap().split(' ').next().unwrap());
+    assert!(ask(&mut d, "memory")[0].starts_with("free "));
+    // One after the other, and what makes no sense gets an answer too.
+    for (q, a) in [("", "no: there is no such question"), ("settled but x", "no: a window is a number"), (&"x".repeat(5000), "no: this question is too long"), ("settled", "yes")] { assert_eq!(ask(&mut d, q), [a]); }
+    let t = Instant::now();
+    for _ in 0..200 { d.r.took(); }
+    eprintln!("200 questions took {:?}", t.elapsed());
+    d.menu(0);
+    d.off("turning off after questions");
+    let _ = fs::remove_file(data);
+}
+
+/// On a real PC nobody gives AXIOM that setting. Whoever is at the other end of such a cable then neither hears nor changes anything.
+#[test]
+fn the_line_is_dead_without_its_setting() {
+    if !ready() { return; }
+    for how in [Some("yes"), None] {
+        let mut d = desk_driven(how, axiom_host::Net::Closed, "dead", None, &[], &["-no-reboot"]);
+        d.said("kernel ready", 1);
+        while d.r.colour(14, 776)[2] < 200 { d.r.wait("the desktop"); }
+        let before = d.log();
+        let came = d.r.line.as_mut().unwrap().shout("took\nwindows\nnonsense\n", Duration::from_secs(2));
+        let came = String::from_utf8_lossy(&came);
+        if how.is_some() { assert!(came.contains("moves 0 downs 0 ") && came.contains(" files \"Programs\"") && came.contains("no: there is no such question"), "{came}"); } else { assert_eq!(came, ""); }
+        assert_eq!(d.log(), before, "what is said there is nobody else's business");
+    }
+}
+/// `settled` says yes as soon as all is done that came in, and never before.
+#[test]
+fn settled_tells_the_truth() {
+    if !ready() { return; }
+    let data = save_disk("settled", 1024);
+    let stuck = fs::read(axiom_host::STUCK).unwrap();
+    let mut d = desk_with("settled", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck slow &\n"), ("/axiom/d", b"/axiom/stuck deaf &\n"), ("/axiom/n", b"busybox seq 3000\n")]);
+    // What a program printed is on the screen.
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash n");
+    d.r.until_waits();
+    assert_eq!(d.r.settled(), None);
+    assert!(shown(&d.r.picture(), "3000", &draw::MONO).is_some(), "it isn't drawn yet");
+    // A program that has taken the press and draws later.
+    d.keys("slash a x i o m slash s h e l l spc slash a x i o m slash a ret");
+    d.r.until_window("Slow");
+    shows(&mut d, "The slow window", &["Press", "Pressed 0 times"], &draw::UI);
+    let (right, y) = shown(&d.r.picture(), "Press", &draw::UI).unwrap();
+    for n in 1..=3 {
+        let at = Instant::now();
+        d.r.click(right as u32 - 6, y as u32 + 10, 1);
+        let took = at.elapsed();
+        assert!(shown(&d.r.picture(), &format!("Pressed {n} times"), &draw::UI).is_some(), "it said yes before it was drawn, after {took:?}");
+        assert!(took > Duration::from_millis(300) && took < patience(), "{took:?}");
+    }
+    // One that nobody sees keeps nobody waiting, and one that draws every second does so only while it draws.
+    d.menu(MONITOR);
+    assert_eq!(d.r.settled(), None);
+    // One that never takes its events is named, and left out when that is asked for.
+    d.r.but = vec!["Deaf".into()];
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    d.keys("slash a x i o m slash s h e l l spc slash a x i o m slash d ret");
+    d.r.until_window("Deaf");
+    d.keys("a");
+    assert_eq!(d.r.settled(), None);
+    d.r.but.clear();
+    let no = d.r.settled().unwrap();
+    assert!(no.starts_with("no: \"Deaf\\n[axiom] all is well") && no.ends_with(" hasn't taken its events"), "{no}");
+    assert!(!d.log().contains("all is well"), "a title got into the log\n{}", d.log());
+    let _ = fs::remove_file(data);
+}
+/// A click that never arrives, and one that arrives and does nothing, looked alike until AXIOM could be asked.
+#[test]
+fn a_lost_click_is_told_apart() {
+    if !ready() { return; }
+    let mut d = desk_driven(Some("lose 3"), axiom_host::Net::Closed, "lose", None, &[], &["-no-reboot"]);
+    d.appears(1);
+    // On nothing.
+    for _ in 0..2 { d.r.click(1100, 300, 1); }
+    let said = d.r.state();
+    assert!(said.starts_with("The last click, at 1100, 300, was taken. Before it there was:\n") && said.contains("\nand after it the same\n"), "{said}");
+    let lost = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.r.click(1000, 300, 1))).unwrap_err();
+    let lost = lost.downcast_ref::<String>().unwrap();
+    assert!(lost.starts_with("the click never reached AXIOM (took: Took { moves: 2, downs: 2, ups: 2, "), "{lost}");
+    // Only that one was lost.
+    d.r.events("{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"left\"}}");
+    d.r.click(58, 776, 1);
+    assert!(d.r.windows().unwrap().last().unwrap().starts_with("menu "));
 }
 
 /// Not a test of its own: the next test runs this inside AXIOM. Many threads that each keep the kernel busy for a while in every call, so that the desktop has
@@ -3447,7 +3564,12 @@ fn keys_and_clicks_keep_their_order() {
     let (data, own) = (save_disk("order", 1024), fs::read(std::env::current_exe().unwrap()).unwrap());
     let slow = b"/axiom/slow --ignored --exact slow_rounds --nocapture\n".repeat(2);
     let mut d = desk_with("order", &data, &[("/axiom/slow", &own), ("/axiom/a", &slow)]);
-    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    d.keys("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    // It can't answer while it is busy, and that is what this is about.
+    d.r.blind = true;
+    d.keys("ret");
     loop {
         // Until the pointer hasn't followed for half a second. What comes in then waits in AXIOM.
         let (mut last, mut n, mut still) = (d.r.picture(), 0u32, 0);
@@ -3475,6 +3597,7 @@ fn keys_and_clicks_keep_their_order() {
         d.keys("ctrl+u");
         std::thread::sleep(Duration::from_millis(300));
     }
+    d.r.blind = false;
     // The desktop has its turn when the program ends, and that can be after its second time.
     let p = loop { let p = d.r.picture(); if ["xzw", "that was all"].iter().all(|w| shown(&p, w, &draw::MONO).is_some()) { break p; } d.r.wait("the keys in the order in which they were typed: xzw"); };
     assert!(shown(&p, "Turn off", &draw::UI).is_none(), "the last click came after the keys that were typed after it");
@@ -3864,6 +3987,7 @@ fn dos_programs_know_a_german_keyboard() {
     let data = save_disk("dgerman", 1024);
     let keys = fs::read(Path::new(axiom_host::TONES).with_file_name("keys")).unwrap();
     let mut d = desk_with("dgerman", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/t/keys.com", &keys), ("/a", b"/t/keys.com > /home/t\n/t/keys.com w > /home/w\n")]);
+    d.r.but = vec!["DOS program".into()];
     d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
     for _ in 0..2 { std::thread::sleep(Duration::from_secs(2)); d.keys("semicolon minus alt_r+q alt_r+e alt_r+w a up less esc"); }
     std::thread::sleep(Duration::from_secs(1));
@@ -3935,14 +4059,18 @@ fn a_qt_programs_shortcuts_know_it_too() {
     let mut d = desk_with("kcalcg", &data, &[("/etc/axiom/settings", b"keys de\n"), ("/axiom/kcalc", &program), ("/a", b"/axiom/kcalc 2> /home/said\n")]);
     d.terminal("shift+7 a x i o m shift+7 s h e l l spc shift+7 a");
     let at = a_calculator(&mut d);
+    // What it shows before anything was typed, or every number would be taken for the one before it.
     let mut before = vec![];
+    number(&mut d, at, &mut before, "a number");
     let mut typed = |d: &mut Desk, keys: &[&str]| { for k in keys { d.keys(k); number(d, at, &mut before, k); } before.clone() };
     let sum = typed(&mut d, &["4", "2"]);
-    d.keys("esc");
+    typed(&mut d, &["esc"]);
     // Plus is a key of its own there.
     typed(&mut d, &["1", "2"]);
-    d.keys("bracket_right");
-    assert!(typed(&mut d, &["3", "0", "ret"]) == sum, "12 + 30 isn't 42");
+    d.keys("bracket_right 3 0 ret");
+    // Plus may change the field as well, so what counts is what it comes to.
+    let mut last = typed(&mut d, &[]);
+    while last != sum { number(&mut d, at, &mut last, "12 + 30 to be 42"); }
     d.menu(0);
     d.off("turning off after the calculator");
     let _ = fs::remove_file(data);
@@ -3964,13 +4092,17 @@ fn a_program_that_shares(name: &str) {
     d.keys("ret");
     light_gone(&mut d);
     light(&mut d);
-    d.keys("w o r t ctrl+a ctrl+c ret");
+    d.keys("w o r t ctrl+a ctrl+c");
+    d.r.pass(500, "AXIOM asks it for what it has copied, and after Enter it is gone");
+    d.keys("ret");
     light_gone(&mut d);
     light(&mut d);
     // It has the clipboard itself when somebody else copies, and pastes the other's text all the same.
     d.keys("z w e i ctrl+a ctrl+c");
     std::thread::sleep(Duration::from_secs(1));
-    d.keys("end ctrl+v ret");
+    d.keys("end ctrl+v");
+    d.r.pass(500, "it asks whoever has the clipboard, and Enter doesn't wait for the answer");
+    d.keys("ret");
     light_gone(&mut d);
     d.menu(0);
     d.off("turning off after a program that shares the clipboard");
@@ -4765,7 +4897,7 @@ fn shows(d: &mut Desk, what: &str, words: &[&str], f: &draw::Face) {
         let p = d.r.picture();
         let gone: Vec<_> = words.iter().filter(|w| shown(&p, w, f).is_none()).collect();
         if gone.is_empty() { return; }
-        if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("{what} doesn't show {gone:?}\n{}", d.log()); }
+        if Instant::now() > end { fs::write(std::env::temp_dir().join("axiom-shows.ppm"), [b"P6 1280 800 255\n".to_vec(), p].concat()).unwrap(); panic!("{what} doesn't show {gone:?}{}\n{}", if Instant::now() > d.r.end { ", and the time for the whole test is over" } else { "" }, d.log()); }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -6005,14 +6137,14 @@ fn shift_gives_a_safe_start() {
     shows(&mut d, "Monitor", &["No network: this is a safe start"], &draw::UI);
     // Saved files are there, and what is made now is saved.
     d.keys("ctrl+alt+t");
-    std::thread::sleep(Duration::from_millis(1000));
+    d.r.until_waits();
     d.keys("c p spc slash h o m e slash m i n e spc slash h o m e slash s a f e ret");
-    std::thread::sleep(Duration::from_millis(500));
+    d.r.until_waits();
     // Nothing of it is left at the next start.
     d.menu(1);
     d.said("[axiom] network: ", 1);
     d.appears(2);
-    std::thread::sleep(Duration::from_millis(1500));
+    d.r.settle("a new start");
     let p = d.r.picture();
     assert!(shown(&p, "Programs", &draw::UI).is_some() && !called_safe(&p) && shown(&p, "Safe start", &draw::UI).is_none(), "it still says that this is a safe start");
     assert_eq!(d.log().matches("safe start: no network").count(), 1, "{}", d.log());
@@ -6025,7 +6157,7 @@ fn shift_gives_a_safe_start() {
 #[test]
 fn a_safe_start_leaves_the_screen_alone() {
     if !ready() { return; }
-    let mut d = desk_starting("small", None, &[], &[&["-global", "VGA.xres=800", "-global", "VGA.yres=600"], &PATIENT[..]].concat());
+    let mut d = desk_starting("less", None, &[], &[&["-global", "VGA.xres=800", "-global", "VGA.yres=600"], &PATIENT[..]].concat());
     d.hold_shift();
     d.said(" free, screen 800x600", 1);
     // Pictures are read as if the screen had its usual size, so only keys are used here.

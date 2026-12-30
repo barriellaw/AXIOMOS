@@ -10,6 +10,7 @@ mod blk;
 mod bootinfo;
 mod desktop;
 mod dev;
+mod driven;
 mod exec;
 mod fs;
 #[path = "../../font/draw.rs"]
@@ -160,6 +161,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         for (part, check) in crypto::known::ALL { match check() { Ok(()) => log!("[axiom] known {part}: right"), Err(what) => log!("[axiom] known {part}: wrong: {what}") } }
         power(false);
     }
+    driven::init(setting("opt/axiom/driven"));
     let mut script = None;
     if let Some(s) = setting("opt/axiom/script") {
         *SCRIPTED.get() = true;
@@ -192,6 +194,7 @@ extern "C" fn start(b: *const BootInfo) -> ! {
         clock::check();
         let more = dev::poll();
         let busy = task::run_all() || more;
+        let busy = driven::poll() || busy;
         if let Some((p, t)) = &script {
             while let Some(c) = tty::serial_read() { t.input(&[c]); }
             if let Some(s) = p.exited.get() { sys::log_declined(); log!("[axiom] script finished with {}", s >> 8); power(false); }

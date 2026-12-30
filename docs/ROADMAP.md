@@ -74,7 +74,7 @@ from one.
 | While a disk is read, everything stands still | `Disk::ask` in `blk.rs`. Spec 98. For saving: 40 |
 | A child can leave its service, and memory limits count each program by itself | `docs/STATUS.md`; `Proc::limits`. Spec 99 |
 | Wrong answers to Linux programs are found one at a time, by hand | Specs 23 and 75; `docs/STATUS.md`. Spec 100 |
-| Tests of the desktop wait for fixed times and fail now and then; without a person nobody can press a button | `docs/STATUS.md`; `Remote::events` in `tests/common/mod.rs`. Spec 101 |
+| Without a person nobody can press a button, and many tests of the desktop still wait for fixed times | `docs/STATUS.md`; `Remote::events` in `tests/common/mod.rs`. Spec 101 |
 | The clipboard holds text only; nothing can be dragged between windows | `CLIP` in `desktop.rs`. Spec 102 |
 | Turning off asks about Notes only | `ask_stop` in `desktop.rs`. Spec 103 |
 | A mistake in Files, Notes, Monitor or Settings stops the computer | They are in `desktop.rs`. Spec 104 |
@@ -208,7 +208,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 98 | [A disk that keeps nobody waiting](specs/98-waiting-for-disks.md) | none; 39 | medium | One slow read stops the whole computer, for up to 10 seconds |
 | 99 | [Groups nobody can leave](specs/99-groups.md) | none; 88, 73, 51 | medium | 48, 63, 73, 78 and 88 each need one, and would each make their own |
 | 100 | [The same answers as Linux](specs/100-same-answers.md) | none; 20 | medium | Makes a list of work by itself: each fault with the few lines that show it |
-| 101 | [An AXIOM that tests and agents can use](specs/101-driving-axiom.md) | none; 58 for stage 5 | medium | Stage 1 built 2026-12-30: `again.sh`, and clicks stay behind the keys typed before them. A test that fails by luck costs everybody who builds. An agent can't look at its own window |
+| 101 | [An AXIOM that tests and agents can use](specs/101-driving-axiom.md) | none; 58 for stage 5 | medium | Stages 1 and 2 built 2026-12-30: `again.sh`, clicks stay behind the keys typed before them, and tests ask AXIOM whether a click arrived and is done with. An agent can't look at its own window |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -336,7 +336,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 98 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Read the rules for `lazy.rs` and `blk.rs` in `AGENTS.md` first |
 | 99 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Whoever builds 88 or 73 should know of it |
 | 100 | Stages 1 to 5 | none | Hardly meets anybody. What it finds is work for others |
-| 101 | Stages 2 to 4 | `desktop.rs`, `sys.rs` | Stage 2 helps every other row |
+| 101 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Stage 4 lets an agent look at its own window |
 | 102 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | 3 to 5 after 28's stage 3 |
 | 103 | Stages 1 to 4 | `desktop.rs`, `gui.rs` |  |
 

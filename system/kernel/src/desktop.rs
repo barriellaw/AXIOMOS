@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log_passing, arch::{self, Global}, exec::{self, Family}, fs, gfx::*, mem, keys, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, settings, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
+use crate::{log_passing, arch::{self, Global}, driven::quoted, exec::{self, Family}, fs, gfx::*, mem, keys, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, settings, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -101,7 +101,7 @@ enum Do { Terminal, Files(String), Notes(String), Monitor, Settings, About, Run(
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
-    wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64,
+    wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64, /** How often the screen was drawn. */ drawn: u64,
     minute: u64, keeps: bool, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
@@ -135,7 +135,7 @@ fn wallpaper(w: i32, h: i32) -> Canvas {
 }
 pub fn init(fb: *mut u32, w: i32, h: i32, stride: usize, bgr: bool) {
     *DESK.get() = Some(Desk { fb, stride, bgr, w, h, wall: wallpaper(w, h), back: Canvas::new(w, h), wins: Vec::new(), next: 1, mx: w / 2, my: h / 2, buttons: 0, drag: Drag::No,
-        menu: None, dirty: true, frame: 0, minute: 0, keeps: false, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0, picked: Vec::new() });
+        menu: None, dirty: true, frame: 0, drawn: 0, minute: 0, keeps: false, click: (0, 0, 0), quiet: Vec::new(), queue: Vec::new(), held: Vec::new(), stopping: None, pull: 0, picked: Vec::new() });
 }
 /// Part of the start-up tree, so it has to be there before saved files are put back.
 pub fn letter() {
@@ -842,7 +842,7 @@ impl Desk {
                 else if ly >= 116 { if let Some(p) = task::procs().get(((ly - 116) / 28) as usize) { *sel = p.pid; } }
             }
             // Whoever clicks twice at a row, or three times, didn't mean what lies there once the list is open.
-            Body::Settings { page, places, sel, top, why, since } => if !right && arch::now_ns() > *since + 450_000_000 {
+            Body::Settings { page, places, sel, top, why, since } => if !right && !just_opened(*since) {
                 *why = "";
                 let (first, high, n) = if *page == Page::Rows { ROWS } else { LIST };
                 if *page != Page::Rows && ly < 38 { if lx > ww - 94 { self.back(id); } }
@@ -1385,7 +1385,56 @@ pub fn tick() {
             message(&format!("{} stopped", p.name()), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
         }
     }
-    if d.dirty { d.dirty = false; d.paint(); d.frame = arch::now_ns() + 12_000_000; crate::tty::state(crate::kept::DESKTOP); }
+    if d.dirty { d.dirty = false; d.paint(); d.drawn += 1; d.frame = arch::now_ns() + 12_000_000; crate::tty::state(crate::kept::DESKTOP); }
+}
+/// Whether a list in Settings opened so recently that a press isn't meant for what lies in it. 0: none has opened yet.
+fn just_opened(since: u64) -> bool { since != 0 && arch::now_ns() <= since + 450_000_000 }
+/// What the line to the outside tells (101).
+pub fn screen() -> String { let d = desk(); format!("{} {} frame {}", d.w, d.h, d.drawn) }
+pub fn drawn() -> u64 { desk().drawn }
+pub fn pointer() -> (i32, i32) { let d = desk(); (d.mx, d.my) }
+pub fn front() -> Option<u64> { desk().focused() }
+/// One line for each window, from the back to the front, and one for the menu when it is open. `waits`: a program in this Terminal has nothing to read and wants something. A title is cut, or many windows would be more than one answer holds.
+pub fn windows() -> String {
+    let d = desk();
+    let front = d.focused();
+    let mut out = String::new();
+    for w in &d.wins {
+        let kind = match &w.body {
+            Body::Term { .. } => "term", Body::Files { .. } => "files", Body::Notes { .. } => "notes", Body::Monitor { .. } => "monitor", Body::Settings { .. } => "settings",
+            Body::About => "about", Body::Message { .. } => "message", Body::Program { .. } => "program", Body::Ask { .. } => "ask",
+        };
+        let how = if w.hidden { " hidden" } else if front == Some(w.id) { " front" } else { "" };
+        // A shell waits for keys when what was typed before is done.
+        let waits = if matches!(&w.body, Body::Term { proc: Some(_), tty, .. } if tty.looked.get() == crate::driven::round()) { " waits" } else { "" };
+        out += &format!("{}{how} {} {} {} {} {kind} {}{waits}\n", w.id, w.x, w.y, w.w, w.h, quoted(&w.title.as_bytes()[..w.title.len().min(200)]));
+    }
+    if d.menu.is_some() { let (x, y, w, h) = d.menu_box(); out += &format!("menu {x} {y} {w} {h}\n"); }
+    out
+}
+/// What isn't done yet of all that came in, in words. None: everything was handled and drawn. The windows in `but` may do what they like.
+pub fn unsettled(but: &[u64]) -> Option<String> {
+    let d = desk();
+    if ps2::waits() || !d.queue.is_empty() || d.stopping.is_some() { return Some("what was typed or clicked last isn't handled yet".into()); }
+    let picking = |pid: i32| d.wins.iter().any(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid));
+    for w in d.wins.iter().filter(|w| !w.hidden && !but.contains(&w.id)) {
+        let why = match &w.body {
+            Body::Term { proc: Some(_), tty, .. } if tty.pending() > 0 => "has keys that its program hasn't read",
+            Body::Term { paste: Some(_), .. } => "hasn't taken all that was pasted",
+            // It has a loop of its own while its box is open, and asks for no events. Nor does one that was stopped.
+            Body::Program { pid, .. } if picking(*pid) || task::proc(*pid).is_none_or(|p| p.stopped.get() != 0) => continue,
+            Body::Program { events, .. } if !events.is_empty() => "hasn't taken its events",
+            Body::Program { pid, .. } if task::proc(*pid).is_some_and(|p| p.heard.get() < 2) => "hasn't finished with its last event",
+            Body::Files { pick: Some(p), .. } if young(p) => "takes no press yet",
+            Body::Settings { since, .. } if just_opened(*since) => "takes no press yet",
+            Body::Term { tty, .. } if tty.dirty.get() => "isn't drawn yet",
+            _ if w.stale => "isn't drawn yet",
+            _ => continue,
+        };
+        return Some(format!("{} {why}", quoted(&w.title.as_bytes()[..w.title.len().min(200)])));
+    }
+    // A window that doesn't count may keep the screen from ever being done.
+    (d.dirty && but.is_empty()).then(|| "the screen isn't drawn yet".into())
 }
 /// Says whether there is a screen to show it on.
 pub fn panic_screen(why: &str) -> bool { stop_screen("AXIOM had to stop", "Something went wrong inside the system itself. AXIOM starts again in 30 seconds, or when you press a key.", why); DESK.get().is_some() }

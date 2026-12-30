@@ -1,5 +1,6 @@
 //! What the test files share: starting AXIOM, running scripts in it, and using its desktop.
 #![allow(dead_code)] // each test file uses its own part of this
+use axiom_host::line::{Line, Silence};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
 pub mod tls;
@@ -64,21 +65,185 @@ pub fn attempt_with(net: axiom_host::Net, name: &str, script: &str, extra: &[(&s
 pub fn has(text: &str, wanted: &[&str]) { for w in wanted { assert!(text.contains(w), "missing: {w}\n--- AXIOM printed ---\n{text}\n{}", axiom_host::symbol::explain(text)); } }
 
 /// The virtual computer's remote control: mouse in, pictures out.
-pub struct Remote { pub to: UnixStream, pub from: BufReader<UnixStream>, pub shot: PathBuf, pub end: Instant }
+pub struct Remote {
+    pub to: UnixStream, pub from: BufReader<UnixStream>, pub shot: PathBuf, pub end: Instant, pub line: Option<Line>,
+    /// Sends what it is told to and asks nothing: for a test of what AXIOM makes of input while it is busy.
+    pub blind: bool,
+    /// How the titles of windows begin that never finish with their events, or print all the time. Nobody waits for them.
+    pub but: Vec<String>,
+    size: (i64, i64), pressed: Option<(Instant, u32, u32)>, /** The last click, and what was there before and after it. */ last: String,
+    /** What AXIOM had taken in when it was last asked, while nothing has been sent since. With a thousand programs a question takes it a third of a second. */ known: Option<Took>,
+}
+/// What AXIOM has taken in since it started.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Took { pub moves: u64, pub downs: u64, pub ups: u64, pub wheels: u64, pub keys: u64, pub lost: u64, pub x: i64, pub y: i64 }
+fn took(l: &str) -> Option<Took> {
+    let w: Vec<_> = l.split(' ').collect();
+    let n = |i: usize| w.get(i)?.parse().ok();
+    Some(Took { moves: n(1)?, downs: n(3)?, ups: n(5)?, wheels: n(7)?, keys: n(9)?, lost: n(11)?, x: w.get(13)?.parse().ok()?, y: w.get(14)?.parse().ok()? })
+}
+/// How long AXIOM may take over one thing before that is a failure.
+pub fn patience() -> Duration { (limit() / 5).max(Duration::from_secs(10)) }
+/// Two presses at one place within this time are a double click.
+const DOUBLE: Duration = Duration::from_millis(460);
 impl Remote {
-    pub fn wait(&self, what: &str) { assert!(Instant::now() < self.end, "too slow: {what}"); std::thread::sleep(Duration::from_millis(30)); }
+    pub fn new(to: UnixStream, shot: PathBuf, end: Instant, line: Option<Line>) -> Remote {
+        let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot, end, line, blind: false, but: vec![], size: (1280, 800), pressed: None, last: String::new(), known: None };
+        r.from.read_line(&mut String::new()).unwrap();
+        r.say("{\"execute\":\"qmp_capabilities\"}");
+        r
+    }
+    pub fn wait(&mut self, what: &str) { assert!(Instant::now() < self.end, "too slow: {what}"); std::thread::sleep(Duration::from_millis(30)); }
     /// Asks for something and gives back the answer.
     pub fn say(&mut self, m: &str) -> String {
+        if m.contains("system_reset") { self.loads(); }
         // It may already have turned off; anything waiting for a picture then runs out of time.
         if writeln!(self.to, "{m}").is_err() { return String::new(); }
         loop { let mut l = String::new(); if self.from.read_line(&mut l).unwrap_or(0) == 0 || l.contains("\"return\"") { return l; } if l.contains("VM not running") { return String::new(); } assert!(!l.contains("\"error\""), "{l}"); }
     }
-    pub fn events(&mut self, e: &str) { self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); std::thread::sleep(Duration::from_millis(50)); }
-    pub fn point(&mut self, x: u32, y: u32) { self.events(&format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{}}}}}", x * 32767 / 1279, y * 32767 / 799)); }
-    pub fn button(&mut self, which: &str, down: bool) { self.events(&format!("{{\"type\":\"btn\",\"data\":{{\"down\":{down},\"button\":\"{which}\"}}}}")); }
-    pub fn click(&mut self, x: u32, y: u32, times: u32) {
+    fn send(&mut self, e: &str) { self.known = None; self.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{e}]}}}}")); }
+    /// Events that nobody waits for. AXIOM gets a moment for them.
+    pub fn events(&mut self, e: &str) { self.send(e); std::thread::sleep(Duration::from_millis(50)); }
+
+    /// Lets time pass, for what neither AXIOM nor its screen can tell.
+    pub fn pass(&mut self, ms: u64, _why: &str) { std::thread::sleep(Duration::from_millis(ms)); }
+
+    // ---- What AXIOM says itself (101) ----
+
+    /// Waits until the AXIOM that has just started can be asked.
+    pub fn begun(&mut self) {
+        let Some(l) = &mut self.line else { return };
+        l.begun(self.end.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("AXIOM never said that it can be asked: {e:?}"));
+        let s = self.ask("screen").expect("AXIOM is gone");
+        let mut n = s[0].split(' ').map_while(|n| n.parse().ok());
+        self.size = (n.next().unwrap(), n.next().unwrap());
+        (self.pressed, self.known) = (None, None);
+    }
+    /// AXIOM's loader has its turn: what would be asked now counts as typed there.
+    pub fn loads(&mut self) { self.known = None; if let Some(l) = &mut self.line { l.restarts(); } }
+    /// None: it can't be asked, because it isn't there yet, has turned off or starts anew.
+    pub fn ask(&mut self, what: &str) -> Option<Vec<String>> {
+        if self.blind { return None; }
+        let l = self.line.as_mut().filter(|l| l.up())?;
+        match l.ask(what, patience()) {
+            Ok(a) => Some(a),
+            Err(Silence::Slow) => panic!("AXIOM doesn't answer ({what}). {}", self.last),
+            Err(_) => None,
+        }
+    }
+    pub fn took(&mut self) -> Option<Took> { let a = self.ask("took")?; Some(took(&a[0]).unwrap_or_else(|| panic!("that makes no sense: {a:?}"))) }
+    /// Waits until AXIOM has taken something in. False: it can't be asked any more.
+    fn until(&mut self, what: &str, ok: impl Fn(&Took) -> bool) -> bool {
+        let end = Instant::now() + patience();
+        loop {
+            let Some(t) = self.took() else { return false };
+            if ok(&t) { self.known = Some(t); return true; }
+            assert!(Instant::now() < end, "{what} never reached AXIOM (took: {t:?}). {}", self.last);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// Sends events, and waits until AXIOM has taken them. Without a line there is only time to go by.
+    fn give(&mut self, e: &str, what: &str, ok: impl Fn(&Took, &Took) -> bool) {
+        let Some(old) = self.before() else { return self.events(e) };
+        self.send(e);
+        self.until(what, |t| ok(&old, t));
+    }
+    fn before(&mut self) -> Option<Took> { if self.blind || !self.line.as_ref()?.up() { return None; } match self.known { None => self.took(), k => k } }
+    /// What is on the screen: a line for each window, from the back to the front, and one for the open menu.
+    pub fn windows(&mut self) -> Option<Vec<String>> { self.ask("windows") }
+    /// Waits until AXIOM is through with what came in. Some: what it isn't through with.
+    pub fn settled(&mut self) -> Option<String> {
+        let mut but = self.left_out()?;
+        let a = loop {
+            let a = self.ask(&if but.is_empty() { "settled".to_string() } else { format!("settled but {}", but.join(" ")) })?;
+            // One of them may have opened since it was looked who they are.
+            let now = self.left_out()?;
+            if a[0] == "yes" || now == but { break a; }
+            but = now;
+        };
+        if a[0] == "yes" { return None; }
+        // It answers no more questions soon, and the firmware would take them for keys.
+        if a[0].contains("AXIOM is turning off") { if let Some(l) = &mut self.line { l.restarts(); } return None; }
+        Some(a[0].clone())
+    }
+    fn left_out(&mut self) -> Option<Vec<String>> {
+        if self.but.is_empty() { return Some(vec![]); }
+        Some(self.windows()?.iter().filter(|w| self.but.iter().any(|b| w.contains(&format!("\"{b}")))).map(|w| w.split(' ').next().unwrap().to_string()).collect())
+    }
+    /// The same, and it has to be so.
+    pub fn settle(&mut self, what: &str) { if let Some(no) = self.settled() { panic!("AXIOM took {what}, and then: {no}\n{}", self.state()); } }
+    /// Waits for a window whose title begins like this, and gives its line.
+    pub fn until_window(&mut self, title: &str) -> String { let t = format!("\"{title}"); self.until_line(|w| w.contains(&t), &format!("the window {title}")) }
+    /// Waits until whoever has the Terminal in front wants to read and there is nothing: what was typed before is done.
+    pub fn until_waits(&mut self) { self.until_line(|w| w.contains(" front ") && w.ends_with("\" waits"), "a Terminal in front, in which something waits for keys"); }
+    fn until_line(&mut self, is: impl Fn(&str) -> bool, what: &str) -> String {
+        loop {
+            let all = self.windows().unwrap_or_else(|| panic!("AXIOM is gone, or can't be asked: {what}"));
+            if let Some(w) = all.iter().rev().find(|w| is(w)) { return w.clone(); }
+            if Instant::now() > self.end { panic!("too slow: {what}\n{}", self.state()); }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    /// For whoever has to find out why a test failed. Never fails itself.
+    pub fn state(&mut self) -> String {
+        let mut out = if self.last.is_empty() { String::new() } else { format!("{}\n", self.last) };
+        let Some(l) = self.line.as_mut().filter(|l| l.up()) else { return out + "AXIOM can't be asked what it shows" };
+        for q in ["took", "windows", "settled"] { match l.ask(q, Duration::from_secs(10)) { Ok(a) => out += &format!("{q}: {}\n", a.join("\n    ")), Err(e) => { out += &format!("{q}: no answer ({e:?})\n"); break; } } }
+        out
+    }
+
+    // ---- What a person does ----
+
+    pub fn point(&mut self, x: u32, y: u32) {
+        let (rx, ry) = (x * 32767 / 1279, y * 32767 / 799);
+        let at = |r: u32, n: i64| (r as i64 * n / 32767).min(n - 1);
+        let (px, py) = (at(rx, self.size.0), at(ry, self.size.1));
+        self.give(&format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{rx}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{ry}}}}}"),
+            &format!("the pointer's way to {x}, {y}"), |_, t| (t.x - px).abs() <= 1 && (t.y - py).abs() <= 1);
+    }
+    fn press_of(which: &str, down: bool) -> String { format!("{{\"type\":\"btn\",\"data\":{{\"down\":{down},\"button\":\"{which}\"}}}}") }
+    pub fn button(&mut self, which: &str, down: bool) {
+        let e = Self::press_of(which, down);
+        // The wheel is a button only to QEMU, and one that nobody lets go of.
+        if which.starts_with("wheel") { return if down { self.give(&e, "the wheel", |old, t| t.wheels > old.wheels) } else { self.send(&e) }; }
+        self.give(&e, if down { "the click" } else { "letting go of the button" }, |old, t| if down { t.downs > old.downs } else { t.ups > old.ups });
+    }
+    pub fn key(&mut self, k: &str, down: bool) {
+        self.give(&Self::key_of(k, down), &format!("the key {k}"), |old, t| t.keys > old.keys);
+    }
+    fn key_of(k: &str, down: bool) -> String { format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"{k}\"}}}}}}") }
+    /// A key, maybe with others held down, like `ctrl+c`. They go out together: the keyboard's own queue has room for that many and not for a whole line.
+    pub fn stroke(&mut self, k: &str) {
+        let all: Vec<_> = k.split('+').collect();
+        let all: Vec<_> = all.iter().map(|k| Self::key_of(k, true)).chain(all.iter().rev().map(|k| Self::key_of(k, false))).collect();
+        let Some(old) = self.before() else { for e in &all { self.events(e); } return };
+        for e in &all { self.send(e); }
+        self.until(&format!("the key {k}"), |t| t.keys >= old.keys + all.len() as u64);
+    }
+    /// After the last of some keys.
+    pub fn typed(&mut self, what: &str) { self.settle(&format!("the keys {what}")); }
+    /// `times` in a row at one place. Afterwards AXIOM is through with it, but maybe not a program that has a display server or `winrun` in between.
+    pub fn click(&mut self, x: u32, y: u32, times: u32) { self.clicks(x, y, times, times > 1); }
+    /// One after which AXIOM may be gone at once. The button is let go without waiting for the press.
+    pub fn last_click(&mut self, x: u32, y: u32) { self.clicks(x, y, 1, true); }
+    fn clicks(&mut self, x: u32, y: u32, times: u32, at_once: bool) {
+        let old = self.windows();
         self.point(x, y);
-        for i in 0..times * 2 { self.button("left", i % 2 == 0); }
+        // A person who clicks twice slowly doesn't mean a double click. Without its sleeps the test would make one.
+        if old.is_some() && let Some((at, px, py)) = self.pressed && px.abs_diff(x) < 12 && py.abs_diff(y) < 12 { std::thread::sleep((at + DOUBLE).saturating_duration_since(Instant::now())); }
+        match self.took() {
+            Some(t) if at_once => {
+                // One command each: QEMU tells only how the buttons are at the end of one.
+                for i in 0..times * 2 { self.send(&Self::press_of("left", i % 2 == 0)); }
+                self.until("the click", |n| n.downs >= t.downs + times as u64 && n.ups >= t.ups + times as u64);
+            }
+            _ => for i in 0..times * 2 { self.button("left", i % 2 == 0); },
+        }
+        self.pressed = Some((Instant::now(), x, y));
+        let Some(old) = old else { return };
+        self.last = format!("The last click, at {x}, {y}, was taken. Before it there was:\n    {}", old.join("\n    "));
+        self.settle(&format!("the click at {x}, {y}"));
+        if let Some(new) = self.windows() { self.last += &format!("\nand after it{}", if new == old { " the same".to_string() } else { format!(":\n    {}", new.join("\n    ")) }); }
     }
     /// From one spot to another with the button down, and `rest` there before it is let go.
     pub fn drag(&mut self, from: (u32, u32), to: (u32, u32), rest: Duration) {
@@ -88,6 +253,7 @@ impl Remote {
         self.point(to.0, to.1);
         std::thread::sleep(rest);
         self.button("left", false);
+        self.settle("letting go of the button");
     }
     /// The colour of one spot on the 1280 by 800 screen.
     pub fn colour(&mut self, x: usize, y: usize) -> [u8; 3] { let i = (y * 1280 + x) * 3; let p = self.picture(); [p[i], p[i + 1], p[i + 2]] }

@@ -316,6 +316,8 @@ guess each new moment from the answers before and after it.
 - `notes.rs` is the text in Notes: lines with their own ends, so that saving changes nothing else. It knows nothing of
   the kernel, and `tests/notes.rs` uses it directly.
   `Program` is a window owned by a running program, painted through AXIOM's own system calls.
+- `driven.rs` answers questions on the second serial port, but only when `opt/axiom/driven` came from outside: what windows there are, what came in, and whether the desktop is through with it (`unsettled` in `desktop.rs`). It is looked at after each
+  round of programs, takes 16 bytes and hands out 256 at most, and never waits for the port. `src/line.rs` asks; the tests of the desktop wait that way instead of for a time. What it says never gets into the log. Spec 101 has the words.
 - The tests assume a 1280 by 800 screen.
 
 ## Checks at start and the clock

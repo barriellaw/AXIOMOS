@@ -230,6 +230,8 @@ impl Heap {
 #[cold] #[inline(never)] fn twice(size: usize) -> ! { panic!("freed twice (size {size})") }
 struct Kernel;
 #[global_allocator] static ALLOC: Kernel = Kernel;
+/// How far the heap has ever reached.
+pub fn heap_bytes() -> u64 { HEAPS.get().next - HEAP }
 /// What `n` bytes on this heap take at most: the next power of two, or whole pages and the tables that map them.
 pub fn heap_cost(n: usize) -> u64 { if n <= 2048 { n.max(16).next_power_of_two() as u64 } else { up(n as u64) + PAGE + n as u64 / 512 } }
 fn class(l: &Layout) -> usize { l.size().max(l.align()).max(16).next_power_of_two().trailing_zeros() as usize - 4 }

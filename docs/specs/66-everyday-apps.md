@@ -47,7 +47,7 @@ store has the others.
 | `apps/first.toml` | **new**. The need, the app, and what kinds of file it opens |
 | `system/kernel/src/desktop.rs` | Print Screen; the frame to choose a part; archives as folders in Files |
 | `system/kernel/src/ps2.rs` | The key: extended `0x37`; with Alt held, plain `0x54`. Check both in QEMU |
-| `system/userland/src/picture/` | From 35. `png.rs` learns to write as well |
+| `system/userland/src/picture/` | From 35. `write.rs` (102, stage 1) writes the PNG; whoever is first makes it |
 | `system/userland/src/bin/shot.rs` | **new**. `/axiom/shot`: turns the kernel's picture into a file, and draws on it |
 | `system/userland/src/bin/unpack/` | From 19: zip and 7z for reading; zip for writing |
 | `docs/STATUS.md` | What each app did in AXIOM, with its version |
@@ -90,7 +90,7 @@ store has the others.
 | Alt and Print Screen | The window in front |
 | Shift and Print Screen | The screen dims; drag a frame, or press a window. Escape leaves |
 
-- Saved as `~/Pictures/Screenshots/2026-12-26 at 14.05.09.png` and put on the clipboard. A notice
+- Saved as `~/Pictures/Screenshots/2026-12-26 at 14.05.09.png` and put on the clipboard as `image/png` (102). A notice
   with the small picture: `Open`, `Draw on it`, `Delete`.
 - `Draw on it`: pen, arrow, box, text, and **`Hide`, which fills with one colour**. Never a blur:
   blurred text can be read again.

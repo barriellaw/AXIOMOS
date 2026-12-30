@@ -142,7 +142,7 @@ Then: `What happened?` One press:
 | `I don't know. It behaves oddly` | 74's question about the day; then 74's lines of kind `trouble`, crashes among them; then the page above |
 
 - **Holding:** `ACCOUNT` op 10, `{ on u32, app u32 }`, only for `/axiom/care`. With 1 and app 0
-  every program stands still, and new ones too, but for a list in the kernel: what draws the
+  every program stands still (the function behind 99's op 5), and new ones too, but for a list in the kernel: what draws the
   desktop, `care`, `backup`, `happened`, `services`, `sign-in`, the reader (58). **What was started
   in Terminal is held as well,** though 51 counts it as Terminal. With 0 the kernel asks `Let <app>
   go on?`, for app 0 `Let all go on?`. It is kept beside the offline byte, so a restart frees

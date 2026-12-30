@@ -169,7 +169,7 @@ gone 73aa... 2027-04-20 lost
   computer's network can keep the new list from it until that key's date, 12 months at most; after
   13 it says `AXIOM's list of keys is old.` Whoever has such a key *and* can write to a computer's
   disk can put a system there that the loader starts, since it doesn't look at `gone`. Dates need a
-  clock: it is never taken to be earlier than the newest signed thing the computer has seen. And
+  clock: it is never taken to be earlier than the newest signed thing the computer has seen (97 has the place for that). And
   former holders, `need` of them together, can make a different next list for computers that haven't
   seen the true one yet.
 - Names of holders are what they choose to be called. Where a key is kept is never written down in the

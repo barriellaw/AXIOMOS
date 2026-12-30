@@ -72,7 +72,7 @@ then uses the free space.
 - **Erasing** also needs a tick: `I have copies of everything I want to keep.` If files were
   found: `There are about 41,000 files on this disk, the newest from yesterday.`
 - **Beside Windows:** its start entry stays. AXIOM's own list at start shows both for 5 seconds.
-  Clock: Windows keeps local time in the PC's clock, and AXIOM notices and leaves it so.
+  Clock: Windows keeps local time in the PC's clock, and AXIOM leaves it so: `pc-clock local` (97).
 - **BitLocker or a Windows that is only asleep:** seen by their marks. `Windows on this disk is
   locked or only asleep. Start Windows, turn it off fully, and come back.`
 

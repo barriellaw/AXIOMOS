@@ -25,7 +25,7 @@
 
 - Themes, animation, laying out by rules beyond rows and columns.
 - Moving Notes, Files or Monitor out of the kernel. Worth doing once the kit has proved itself;
-  Files and Monitor would then need new calls.
+  Files and Monitor would then need new calls. Now 104.
 - Changing pictures. Video. WebP and SVG.
 - A kit in C or for programs written elsewhere: 80, which begins with ordinary Linux programs.
 

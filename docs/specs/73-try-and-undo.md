@@ -82,7 +82,7 @@ press yes, and a program that is refused behaves differently from one that isn't
   notice: `<name> is still running without a window.` `Stop trying`. In the terminal: when every
   program in it has ended; if the one that was named ends first, `try` says
   `2 programs it started are still running. Control+C stops them.` `Stop trying` and Control+C send
-  9 to every member, found by number and not by family.
+  9 to every member, found by number and not by family. With 99 a try is a group, and this is its op 4.
 - **The layer** is `/.tries/<number>/`: `up/` (47's upper folder), `work/`, and `page`, a text file
   that `/axiom/try` writes every 10 seconds and at the end from ops 2 and 3. Only that person's
   `/axiom/try`, and `/axiom/assist` for tries with flag 4, can open the folder. It lies in the set of files `tries` (40), which snapshots leave

@@ -33,7 +33,7 @@ lets a Windows program say "Save changes?". Alt+F4 calls `Desk::close` directly.
 
 ## Out of scope
 
-- Selecting and copying text (spec 13). Dragging files with the mouse.
+- Selecting and copying text (spec 13). Dragging files with the mouse: 102.
 - Other encodings than UTF-8. Such files open for reading only.
 - Previews and pictures (spec 35).
 
@@ -106,7 +106,7 @@ For `Body::Program` it sends event 5. If the program hasn't closed the window 5 
 event 5, ask: `<title> isn't answering.` with `Close it anyway` and `Wait`. "Close it anyway"
 sends signal 9 to the process.
 
-The power call `0xA006` is a program's choice (`reboot` in a script) and doesn't ask.
+The power call `0xA006` is a program's choice (`reboot` in a script) and doesn't ask. Programs other than Notes are asked from 103 on.
 
 ### Editing
 
@@ -120,7 +120,7 @@ free number. All `char`s from 32 up can be typed once spec 14 makes `Key::ch` a 
 | Key | Button | Does |
 |---|---|---|
 | F2 | Rename | The name becomes a text box. Refused if empty, `.` or `..`, holds `/`, is over 255 bytes, or is taken: `There's already something called <name> here.` |
-| Control+C, Control+X | Copy, Cut | Remembers paths inside the desktop, not on spec 13's clipboard |
+| Control+C, Control+X | Copy, Cut | Remembers paths inside the desktop, not on spec 13's clipboard. 102, stage 3 puts them there |
 | Control+V | Paste | Copies or moves here. A taken name gets ` 2` before its last dot |
 | Delete | Delete | Moves to the bin |
 | Control+Shift+N | New folder | `New folder`, then as if F2 was pressed |

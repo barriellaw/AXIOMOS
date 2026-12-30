@@ -114,7 +114,7 @@ reserve; that is what it is for.
 
 ### The random-call program
 
-`/programs/storm SEED COUNT`:
+`/programs/storm SEED COUNT` (it looks for crashes; wrong answers are 100's):
 
 - A fixed pseudo-random sequence from the seed (so a failure can be repeated).
 - Each round: pick a call number from the Linux numbers 0 to 460 and AXIOM's `0xA000` to

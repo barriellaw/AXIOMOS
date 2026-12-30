@@ -6,7 +6,7 @@ from looking for things that seem to work and don't. Items 37 to 62 were written
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
 those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
 what was left out everywhere or listed as in no spec. Items 83 to 96 were written at `694f24f`, so that AXIOM can be
-what people who play games choose. Every item
+what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -70,6 +70,15 @@ from one.
 | A program in front gets no more of the processor than one in the back, and waits end up to 1 ms late | `task::run_all`; `arch::idle`. Spec 90 |
 | Nothing says when a picture was shown; each is copied twice | `win_paint` and `Desk::paint` in `desktop.rs`. Spec 87 |
 | Steam's closed room can't be made | No arms for 155, 165, 166 and 272 in `sys::call`. Spec 89 |
+| Nothing can set the clock, and a PC's clock on local time is taken for UTC | No arm for 227, 159, 164 or 305 in `sys::call`; the loader's `epoch`. Spec 97 |
+| While a disk is read, everything stands still | `Disk::ask` in `blk.rs`. Spec 98. For saving: 40 |
+| A child can leave its service, and memory limits count each program by itself | `docs/STATUS.md`; `Proc::limits`. Spec 99 |
+| Wrong answers to Linux programs are found one at a time, by hand | Specs 23 and 75; `docs/STATUS.md`. Spec 100 |
+| Some tests of the desktop fail now and then, and nobody knows why; without a person nobody can press a button | `docs/STATUS.md`; `Remote::events` in `tests/common/mod.rs`. Spec 101 |
+| The clipboard holds text only; nothing can be dragged between windows | `CLIP` in `desktop.rs`. Spec 102 |
+| Turning off asks about Notes only | `ask_stop` in `desktop.rs`. Spec 103 |
+| A mistake in Files, Notes, Monitor or Settings stops the computer | They are in `desktop.rs`. Spec 104 |
+| Nothing says what fills the disk | `save/mod.rs` says only that it is full. Spec 105 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -106,6 +115,7 @@ Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth
          63 services, stage 4   (24, 43, 44, 50, 51; the rest is built, before 44, 48, 49's keeper, 53, 54, 56, 61)
          65 more PCs, stage 1   (alone)     14, 29 ──► 72 making it yours
          75 calls that say yes  (alone)
+         97 the right time   98 waiting for disks   99 groups   100 same answers   101 driving AXIOM   (each alone)
 
 Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app store ◄── 19, 49
          39, 49, 50 ──► 52 encryption          39, 40, 49 ──► 53 updates ──► 55 installing
@@ -116,6 +126,8 @@ Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app 
          40, 44, 63 ──► 71 two computers                  40, 47, 51 ──► 73 try and undo, 74 what happened
          73, 74 ──► 79 assistants                         52, 53, 54, 57, 74 ──► 78 is it all right?
          35, 56 ──► 80 making apps                        52, 67 ──► 77 fingerprints and cards
+         101 ──► 104 the desktop's apps ◄── 29, 103, 28, 33, 102      39, 40 ──► 105 room on the disk
+         102 pictures, files and dragging   103 turning off   (each alone)
 
 Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
          gate 1, 47 ──► 68 whole systems             44, 63 ──► 76 company networks
@@ -192,6 +204,11 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 65 | [More PCs, and other virtual computers](specs/65-more-computers.md) | none for stage 1; 38, 39, 44 for stage 2; 37 to 45 for stage 4; 41 for stage 5 | large, in pieces | One laptop isn't "anyone"; most people try a new system in a virtual computer first. Stages 4 and 5 are for gate 2 |
 | 72 | [Making it yours](specs/72-making-it-yours.md) | 14, 29; 35, 50, 56 for later stages | medium | Techies set up a computer from a file; an arrow stays an arrow over text |
 | 75 | [Calls that still say yes, and file times](specs/75-calls-that-say-yes.md) | none; 40 to keep creation times | medium | Stage 1 (names) is built. SQLite with a write-ahead log fails in `/home` |
+| 97 | [The right time](specs/97-the-right-time.md) | none; 49 for stage 3; 51 | medium | With a dead battery on the mainboard no certificate counts, and beside Windows every time is hours off |
+| 98 | [A disk that keeps nobody waiting](specs/98-waiting-for-disks.md) | none; 39 | medium | One slow read stops the whole computer, for up to 10 seconds |
+| 99 | [Groups nobody can leave](specs/99-groups.md) | none; 88, 73, 51 | medium | 48, 63, 73, 78 and 88 each need one, and would each make their own |
+| 100 | [The same answers as Linux](specs/100-same-answers.md) | none; 20 | medium | Makes a list of work by itself: each fault with the few lines that show it |
+| 101 | [An AXIOM that tests and agents can use](specs/101-driving-axiom.md) | none; 58 for stage 5 | medium | A test that fails by luck costs everybody who builds. An agent can't look at its own window |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -222,6 +239,10 @@ It also needs 14, 20 and 35.
 | 78 | [Is this computer all right?](specs/78-is-it-all-right.md) | 52, 53, 54, 57, 74; 39, 40, 44, 49, 50, 51, 56, 63, 69 | medium | Six specs can each say what is wrong; nobody answers the question. Nothing helps someone who was tricked |
 | 79 | [An assistant that works for you, within limits](specs/79-assistants.md) | 51, 73, 74; 40, 57, 58, 61, 76 | large | One started in a terminal gets every file and key. Few systems can say what one may touch and take it back |
 | 80 | [Making apps for AXIOM](specs/80-making-apps.md) | 35, 56; 51, 57, 58, 62 | medium | Nobody outside can begin |
+| 102 | [Copying and dragging pictures and files](specs/102-pictures-files-and-dragging.md) | none; 28 for stage 3; 51 | large | A picture can't be pasted into a letter. 66, 51 and 73 count on it |
+| 103 | [Turning off without losing work](specs/103-turning-off-without-losing-work.md) | none; 40, 50, 51, 90 | medium | What isn't saved in any program but Notes is lost without a word |
+| 104 | [Files, Notes, Monitor and Settings as programs](specs/104-the-desktops-apps-as-programs.md) | 101; 29 for stage 2; 103 for stage 3; 28, 33, 102 for stage 4 | large | They run in the kernel: a wrong index in a list stops the computer |
+| 105 | [Room on the disk](specs/105-room-on-the-disk.md) | 39, 40; 35, 28, 57, 63, 50, 56, 73, 93 | medium | 40 keeps earlier versions, and nobody would know why nothing is free |
 
 ### Gate 3: a company can depend on it
 
@@ -298,7 +319,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
 | 46 | Stage 2, the launcher's window | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Stage 1 is built |
-| 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
+| 48 | Stages 1, 2 and 7 | `desktop.rs`, `mem.rs` | Stage 1 only measures. Stage 7: the kernel's heap gives pages back |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 59 | Stages 1 to 4 | `sys.rs` | Large. Touches every text a person sees, so agree with whoever changes one |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
@@ -311,13 +332,22 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 88 | Stages 1 to 3 | `desktop.rs`, `fs.rs`, `gui.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 builds `Proc::family`, `front_family()` and the arm for `PLAY`, which 90's stage 2 needs |
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
+| 97 | Stages 1 to 3; 4 in QEMU | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 3 stays off until the owner has published the address |
+| 98 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Read the rules for `lazy.rs` and `blk.rs` in `AGENTS.md` first |
+| 99 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Whoever builds 88 or 73 should know of it |
+| 100 | Stages 1 to 5 | none | Hardly meets anybody. What it finds is work for others |
+| 101 | Stages 1 to 4 | `desktop.rs` | Stage 1 is small and helps every other row |
+| 102 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | 3 to 5 after 28's stage 3 |
+| 103 | Stages 1 to 4 | `desktop.rs`, `gui.rs` |  |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 
-With several agents, a first round that meets rarely: 32, 49, 18, 62 (stage 1)
+**Of 97 to 105,** 101 and 100 come first: they make what everybody else builds easier to trust. Then 99, before 88, 73 and 48's stage 2 make groupings of their own; then 97 and 98, the riskiest, which touches `mem.rs` and `arch.rs`. Then 103 and 102. 104 waits for 101, and most of it for 29 and 103; 105 for 40.
+
+With several agents, a first round that meets rarely: 101 (stage 1), 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
 
 ## Decisions that shape several specs
@@ -373,8 +403,11 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA022` | `FLOWS` | 74 |
    | `0xA023` | `FRAMES` | 87 |
    | `0xA024` | `PLAY` | 90 |
+   | `0xA025` | `GROUP` | 99 |
+   | `0xA026` | `CLIP_KINDS` | 102 |
+   | `0xA027` | `WIN_FILE` | 104 |
 
-   Take the next free number after `0xA024` for anything new and add it to this table.
+   Take the next free number after `0xA027` for anything new and add it to this table.
 
    Kinds of window event (the second value of what `WIN_EVENT` gives) are given out the same way:
 
@@ -391,6 +424,8 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | 11 | Text from an input method | 59 |
    | 12 | An assistant asks to press or change a control | 58 |
    | 13 | How far the mouse moved while a window holds the pointer, or that it was let go | 88 |
+   | 14 | Something is dragged over the window, dropped on it, or a drag from it is over | 102 |
+   | 15 | The computer is about to turn off, or the person signs out | 103 |
 
    And so are the bits of a page entry the processor leaves to the kernel: 9 "there is a page here"
    (built), 10 "never free this page here"
@@ -478,6 +513,11 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Writing NTFS | A mistake there loses somebody's Windows. Reading is in 55 and 60; exFAT carries files both ways |
 | Firmware of docks and other devices | Each maker has its own way, and a failed one can't be undone. 53 does the PC's own first |
 | Films decoded by the graphics chip | It comes after the chip's driver (85); 92 makes films with it first. The processor does it until then, at the cost of battery |
+| Wayland | X11 serves the programs that have run (decision 5). A second display server in the same words as `xserver` is worth it when a program people need has given X11 up |
+| `io_uring` | A second way to make every call, with its own history of flaws. Programs that use it have another way when it is refused. Again when 47 or 89 shows one that hasn't |
+| DirectSound and WASAPI outside Proton | `winmm` serves the Windows programs that have run. Games come through Proton, which brings its own |
+| Noticing that a virtual computer was copied (`vmgenid`) | Two copies would make the same random numbers for a moment. It matters when many copies of one saved state are started, which nobody does with AXIOM yet. Then a rule for 49 |
+| Certificates that were taken back | Browsers bring their own lists. For `fetch`, updates and the store a list has to come from somewhere every day; 53 can carry one when 62 has somebody who keeps it |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
 | Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
 

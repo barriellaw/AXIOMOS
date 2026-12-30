@@ -1,12 +1,12 @@
 # Status
 
-Last checked 2026-12-29. Update this file when something new runs or stops running. Every
+Last checked 2026-12-30. Update this file when something new runs or stops running. Every
 "ran" line names a program that actually ran inside AXIOM.
 
-## Verified on 2026-12-29
+## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 587 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files. What came after hasn't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 590 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, and of `0a02708`, with packages, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -42,6 +42,10 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 
 - A test program, `jobs`, prints the same on this computer and inside AXIOM: stopping and going on, what the parent hears, `waitid`, the time and memory a child used, groups that nobody can bring back,
   Control+Z, reading, printing and changing a terminal from behind, and `setpgid`.
+- What a program asks about itself (46, stage 1): a test program, `asks`, prints the same here and inside AXIOM: names of threads and programs, also in `/proc`, the signal when a parent or its thread ends, taking over the children of
+  others, and what of it `fork`, threads and `exec` keep. 300 programs in a chain that take over each other's, and one that takes over and never asks. With 5 GB of memory, 3,800 programs that end at once kept everybody else from having a turn for 0.2 s, or 0.5 s when each also
+  wanted signal 18 (measured by hand on 2026-12-30). Run once by hand on 2026-12-30: `capsh --print`, `setpriv` (`--dump`,
+  `--no-new-privs`) and Perl's `$0`. `bwrap` stops at `/proc/sys/kernel/overflowuid`, which isn't there.
 - Control+Z, `jobs`, `fg`, `bg` and Control+C in AXIOM's own shell, on the desktop too, on every test run.
 - Ran once by hand on 2026-12-28, stopped and brought back: `bash` 5.2 and BusyBox `ash` with programs of their own in front and behind, BusyBox `vi`, `vim.tiny`, `less`, and `tmux` 3.4 with a shell in it.
   What bash and `ash` showed is what they show here, but for one line: bash's word that a job is still stopped, in the moment after it was told to end.
@@ -523,9 +527,11 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
   a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.
-- `prctl` (157) answers 0 to everything, also to a program that switches on a filter for its own
-  calls, as browsers do for their sandbox. Run on 2026-12-26: Linux then refuses the call, AXIOM
-  allows it. Spec 46, stage 1.
+- No filters for a program's own calls (`seccomp`), as browsers use for their sandbox. Since 2026-12-30 a program that asks is told so; before, it was told yes. Spec 46, stage 4.
+- A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.
+- A program without a parent has 0 as its parent's number; on Linux that is 1. One that looks for 1 to find out that its parent has ended doesn't notice.
+- `execveat` with an empty path and the number of an open file (`fexecve`) answers 2; Linux starts that file. Run on 2026-12-30.
+- One thread can't give another a name: there is no `/proc/self/task`. What is written to `/proc/N/comm` is lost, though the program is told yes (run on 2026-12-30): the files there are made anew at each look.
 - No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - **Every program can read and replace what is on the clipboard**, also one in the background, and nobody is told. Spec 51. Don't leave a password there: `clip < /dev/null` empties it.

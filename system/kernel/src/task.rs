@@ -438,6 +438,8 @@ fn send(p: &Proc, to: &Waits, sig: i32, told: Option<Told>) {
     if told.is_none() && to.rung.replace(to.rung.get() | bit(sig)) & bit(sig) != 0 { return; }
     // Stopping and going on take each other's place, whoever they wait for.
     let not = match sig { 18 => STOPS, 19..=22 => bit(18), _ => 0 };
+    // One that still waits here did all of what follows: the other kind would have taken it away. Looking through all threads again only costs time.
+    if not != 0 && told.is_some() && to.sent(sig) { return; }
     if not != 0 { for from in threads().map(|t| &t.waits).chain([&p.waits]) { p.forget(from, not); } }
     if let Some(t) = told { to.put(sig, t); }
     // A stopped program does nothing, not even end. Whoever wants it to go on does it for the program.
@@ -459,6 +461,16 @@ fn orphaned(pgid: i32) -> bool {
     !all.values().filter(|p| p.pgid.get() == pgid && p.exited.get().is_none())
         .any(|p| all.get(&p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != pgid && pp.sid.get() == p.sid.get()))
 }
+/// The groups of these programs, in order.
+fn groups(which: impl Fn(&Proc) -> bool) -> Vec<i32> {
+    let mut v: Vec<i32> = PROCS.get().values().filter(|p| which(p)).map(|p| p.pgid.get()).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+/// All groups with a stopped program in them, and all that aren't `orphaned`. Each is found in one walk, because many programs can end at once.
+fn halted() -> Vec<i32> { groups(|p| p.stopped.get() != 0 && p.exited.get().is_none()) }
+fn led() -> Vec<i32> { groups(|p| p.exited.get().is_none() && proc(p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != p.pgid.get() && pp.sid.get() == p.sid.get())) }
 /// Says whether anybody living is in the group. Signal 0 only asks.
 pub fn signal_group(pgid: i32, sig: i32, told: Told) -> bool {
     let to: Vec<_> = PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()).cloned().collect();
@@ -540,14 +552,16 @@ fn goes_on(p: &Proc) -> Option<i32> { TASKS.get().iter().find(|t| core::ptr::eq(
 fn adopter(p: &Proc) -> Option<(i32, i32)> {
     let mut above = proc(p.ppid.get());
     while let Some(a) = above {
-        if let Some(t) = goes_on(&a).filter(|_| a.adopts.get()) { return Some((a.pid, t)); }
+        if a.adopts.get() && let Some(t) = goes_on(&a) { return Some((a.pid, t)); }
         above = proc(a.ppid.get());
     }
     None
 }
-/// The signals that children of this program asked for, all of them or those that one thread made.
+/// The signals that children of this program asked for, all of them or those that one thread made. Each number once for each program: a second one would be
+/// lost behind the first anyway.
 fn mourners(p: &Proc, maker: Option<i32>) -> Vec<(Rc<Proc>, i32)> {
-    TASKS.get().iter().filter(|t| t.dies.get() != 0 && !t.done.get() && t.proc.ppid.get() == p.pid && maker.is_none_or(|m| t.proc.maker.get() == m)).map(|t| (t.proc.clone(), t.dies.get())).collect()
+    let all = TASKS.get().iter().filter(|t| t.dies.get() != 0 && !t.done.get() && t.proc.ppid.get() == p.pid && maker.is_none_or(|m| t.proc.maker.get() == m));
+    BTreeMap::from_iter(all.map(|t| ((t.proc.pid, t.dies.get()), t.proc.clone()))).into_iter().map(|((_, sig), p)| (p, sig)).collect()
 }
 /// A program has ended: its parent hears of it, and if that never asks, nothing is kept.
 fn ended(p: &Proc, status: i32) {
@@ -581,11 +595,9 @@ fn finish(status: i32) {
         p.most.set(p.most());
         *p.space.borrow_mut() = None;
         drop(p.files.take());
-        // Groups that somebody could still let go on.
-        let mut held: Vec<i32> = PROCS.get().values().filter(|c| c.ppid.get() == p.pid && c.exited.get().is_none()).map(|c| c.pgid.get()).chain([p.pgid.get()]).collect();
-        held.sort_unstable();
-        held.dedup();
-        held.retain(|g| !orphaned(*g));
+        // Groups with a stopped program that somebody can still let go on. Mostly there are none. This end changes that only for its own group and its children's.
+        let mut held = halted();
+        if !held.is_empty() { let led = led(); held.retain(|g| led.binary_search(g).is_ok()); }
         leave_terminal(&p);
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
         crate::desktop::program_gone(p.pid);
@@ -598,9 +610,9 @@ fn finish(status: i32) {
         for (c, sig) in all { signal_proc(&c, sig, Told::by(0, p.pid)); }
         if pid != 0 { for c in &kids { if let Some(s) = c.exited.get() { ended(c, s); } } }
         // Nobody would ever let these go on again.
-        for g in held {
-            let stopped = PROCS.get().values().any(|c| c.pgid.get() == g && c.stopped.get() != 0 && c.exited.get().is_none());
-            if stopped && orphaned(g) { for s in [1, 18] { signal_group(g, s, Told::SYSTEM); } }
+        if !held.is_empty() {
+            let (still, led) = (halted(), led());
+            for g in held { if still.binary_search(&g).is_ok() && led.binary_search(&g).is_err() { for s in [1, 18] { signal_group(g, s, Told::SYSTEM); } } }
         }
         ended(&p, status);
     }

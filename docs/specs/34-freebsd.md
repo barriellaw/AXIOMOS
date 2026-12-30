@@ -51,7 +51,7 @@ shorter path in the kernel, with the same interface.
 
 | File | Change |
 |---|---|
-| `system/kernel/src/sys.rs` | `157` leaves the arm that says yes to everything; option 59; the check at the start of a call; `deliver` fills in signal 31 |
+| `system/kernel/src/sys.rs` | Option 59 in `ask`, which answers 22 to it since 46, stage 1; the check at the start of a call; `deliver` fills in signal 31 |
 | `system/kernel/src/task.rs` | `Task::dispatch: Cell<(u64, u64, u64)>`; cleared by `clone` and `exec` |
 | `system/kernel/src/exec.rs` | `Family::Bsd`; `identify`; `exec` routes to `/axiom/bsdrun` |
 | `system/kernel/src/desktop.rs` | `badge` for the family |

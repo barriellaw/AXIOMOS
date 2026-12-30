@@ -93,6 +93,13 @@ fn prctl_tells_the_truth() {
     has(&t, &["ended with 0: [\"ended with 11\"]\ntop, true: 300, left 0\nbottom, true: 300, left 0\nall, true: 300, left 0\ntop, false: 300, left 0\nbottom, false: 300, left 0\nall, false: 300, left 0\n\
         until there were no more: true\nthe others go on: true true\nended with 0\nroom again: ended with 5\ncode 0"]);
 }
+/// Many threads or programs that end at once end in one round, and until then nobody else has a turn, neither the mouse nor sound.
+#[test]
+fn others_go_on_when_many_end() {
+    if !ready() { return; }
+    let t = inside("asks-others", "/programs/asks others\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
+    has(&t, &["threads: no wait\nthreads and 18: no wait\nprograms: no wait\nprograms that take over: no wait\nprograms that take over, and 18: no wait\ncode 0"]);
+}
 /// A service chooses its name, and what `services` says about its memory comes from the same file.
 #[test]
 fn a_name_says_nothing_about_memory() {

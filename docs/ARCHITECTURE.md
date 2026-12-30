@@ -133,7 +133,8 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - Signals 19 to 22 stop a program: all its threads stay in `sys::leave`, or in the middle of the call they wait in, until 18 or 9. `task::send` is the only way a signal gets to a program,
   because 18 and the ones that stop take each other's place. `task::tell` lets the parent know, and `Proc::report` holds what `wait4` and `waitid` haven't told yet.
 - `task::ask_front` is asked before a program reads its own terminal or changes it. Whoever isn't in front (`Tty::pgrp`) is stopped there and asks again later. When the last program that could
-  bring a stopped group back ends, the group gets signals 1 and 18 (`task::orphaned`).
+  bring a stopped group back ends, the group gets signals 1 and 18 (`task::orphaned`). Its children go to the nearest program above it that asked for that with `prctl` (`adopter`), else they have no parent. A child that
+  asked for a signal then gets it when the thread that made it ends (`mourners`). The name in `/proc/N` (`Proc::comm`) is the program's own choice; `Proc::name` is AXIOM's, from its file.
 - A program that does something impossible gets a signal. If it has no handler, only that
   program ends, and `task::fault` tells the console why in plain words.
 

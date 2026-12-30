@@ -255,6 +255,10 @@ fn children() {
     start(|| { act(17, 0, 0); let q = start(|| quit(5)); becomes(q, 'Z'); tell(up, q); quit(3) });
     let q = hear(up);
     println!("ignored: {}, and there is {} left of it", wait(-1), if state(q) == '-' { "nothing" } else { "something" });
+    act(17, 0, 2);
+    let _p = start(|| { act(17, 0, 0); let q = start(|| quit(5)); becomes(q, 'Z'); tell(up, q); quit(3) });
+    let q = hear(up);
+    println!("not kept: {}, and there is {} left of it", wait(-1), if state(q) == '-' { "nothing" } else { "something" });
     act(17, 0, 0);
     // Too late, and off again. Whoever is above this program gets the first.
     ask(36, 0);
@@ -325,6 +329,72 @@ fn crowd() {
     println!("room again: {}", wait(start(|| quit(5))));
 }
 
+/// The longest that this program had no turn, in thousandths of a second, while this happens and until it is over.
+fn longest(does: impl FnOnce(), over: impl Fn() -> bool) -> u128 {
+    does();
+    let mut most = 0;
+    for _ in 0..3000 { let t = std::time::Instant::now(); ms(1); most = most.max(t.elapsed().as_millis()); if over() { break; } }
+    most
+}
+fn small(f: impl FnOnce() + Send + 'static) { std::thread::Builder::new().stack_size(16384).spawn(f).unwrap(); }
+/// Threads that end one after the other, and a child of theirs with many threads that want to hear of it.
+fn threads_that_end(threads: usize, childs: usize, sig: u64) -> u128 {
+    ask(36, 1);
+    let (up, go, top) = (line(), line(), line());
+    let p = start(|| {
+        call!(3, go[1]);
+        let q = start(|| { call!(3, go[0]); for _ in 0..childs { small(move || { ask(1, sig); tell(up, 0); loop { call!(34); } }); } loop { call!(34); } });
+        for _ in 0..childs { hear(up); }
+        for _ in 0..threads { small(move || { tell(up, 0); let mut b = 0u8; call!(0, go[0], &raw mut b, 1); call!(60, 0); }); }
+        for _ in 0..threads { hear(up); }
+        tell(top, q);
+        let mut b = 0u8;
+        call!(0, go[0], &raw mut b, 1);
+        call!(60, 0);
+    });
+    let q = hear(top);
+    ms(50);
+    let most = longest(|| { call!(3, go[1]); }, || state(p) == 'Z');
+    (kill(q, 9), wait(p), wait(q));
+    for n in [up[0], up[1], go[0], top[0], top[1]] { call!(3, n); }
+    most
+}
+/// Programs deep in each other that take over what is below them, and end from the bottom up. The lowest has many children, each in a group of its own, which
+/// want this signal.
+fn programs_that_end(depth: i32, childs: i32, adopts: bool, sig: u64) -> u128 {
+    ask(36, 1);
+    let up = line();
+    fn level(n: i32, childs: i32, adopts: bool, sig: u64, up: [i32; 2]) {
+        ask(36, adopts as u64);
+        if n > 0 {
+            let l = line();
+            start(|| { call!(3, l[0]); level(n - 1, childs, adopts, sig, up); tell(l, 0); call!(3, l[1]); call!(60, 0); });
+            call!(3, l[1]);
+            hear(l);
+            call!(3, l[0]);
+        } else { for _ in 0..childs { start(|| { call!(109, 0, 0); ask(1, sig); tell(up, me()); loop { call!(34); } }); } }
+        // Those started last have their turn last. So the lowest one's goes first when all are ended.
+        small(move || { tell(up, 0); loop { call!(34); } });
+    }
+    let first = start(|| { call!(109, 0, 0); level(depth, childs, adopts, sig, up); call!(60, 0); });
+    let all: Vec<i32> = (0..childs + depth + 1).map(|_| hear(up)).filter(|p| *p > 0).collect();
+    ms(50);
+    let most = longest(|| { kill(-first, 9); }, || state(first) == 'Z');
+    for p in all { kill(p, 9); }
+    while !wait(-1).starts_with("error") {}
+    for n in up { call!(3, n); }
+    most
+}
+/// How long everybody else waits meanwhile. The computer may be busy with something else, so the best of three counts.
+fn others_wait() {
+    let best = |what: &str, f: &dyn Fn() -> u128| { let all = [f(), f(), f()]; let n = *all.iter().min().unwrap(); println!("{what}: {}", if n < 100 { "no wait".into() } else { format!("others had no turn for {n} ms, {all:?}") }); };
+    best("threads", &|| threads_that_end(300, 550, 0));
+    best("threads and 18", &|| threads_that_end(300, 550, 18));
+    best("programs", &|| programs_that_end(300, 500, false, 0));
+    best("programs that take over", &|| programs_that_end(300, 500, true, 0));
+    best("programs that take over, and 18", &|| programs_that_end(300, 500, true, 18));
+}
+
 /// What is only true in AXIOM: nobody has rights there, and there are no filters. See 46, stage 1. Linux ends a program that does this.
 fn list() {
     let code: [u64; 1] = [0x7FFF_0000_0000_0006]; // "allow", as a list of one
@@ -351,5 +421,5 @@ fn main() {
         Some("poses") => { name(if a[2] == "half" { "zwölfter Straßenzug".as_bytes() } else { b"a\nVmRSS:\t9 kB" }); println!("posing"); loop { call!(34); } }
         _ => {}
     }
-    for part in &a[1..] { match part.as_str() { "flags" => flags(), "names" => names(), "signals" => signals(), "makers" => makers(), "children" => children(), "list" => list(), "crowd" => crowd(), _ => panic!("{part}?") } }
+    for part in &a[1..] { match part.as_str() { "flags" => flags(), "names" => names(), "signals" => signals(), "makers" => makers(), "children" => children(), "list" => list(), "crowd" => crowd(), "others" => others_wait(), _ => panic!("{part}?") } }
 }

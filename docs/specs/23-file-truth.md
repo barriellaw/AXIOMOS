@@ -66,7 +66,7 @@ these. The code is in `sys.rs`: arms 316, 285, 73, 72, 21 and 269, and `getdents
 - Every row above, plus `sendfile` (40) and `copy_file_range` (326), which are declined today.
 - File times to the nanosecond while AXIOM is on.
 - `chown` and `setuid` also say yes and do nothing. Making them true needs owners and rights: spec
-  50, stage 1. `prctl` does the same: spec 46, stage 1.
+  50, stage 1. `prctl` did the same until 46, stage 1.
 
 ## Out of scope
 

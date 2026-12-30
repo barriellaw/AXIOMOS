@@ -40,6 +40,8 @@ impl Waits {
     pub const SIZE: usize = size_of::<[Cell<Told>; 64]>();
     pub fn new(of: i32) -> Waits { Waits { of, sent: Cell::new(0), rung: Cell::new(0), who: Box::new([const { Cell::new(Told { code: 0, error: 0, at: 0, more: 0 }) }; 64]) } }
     pub fn bits(&self) -> u64 { self.sent.get() | self.rung.get() }
+    /// Whether one that was sent waits, not only one that rang.
+    pub fn sent(&self, sig: i32) -> bool { self.sent.get() & bit(sig) != 0 }
     pub fn put(&self, sig: i32, told: Told) {
         // As on Linux, whose signals from 32 on don't get lost behind another one.
         let there = if sig < 32 { self.bits() } else { self.sent.get() };

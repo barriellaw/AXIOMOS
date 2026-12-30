@@ -39,7 +39,9 @@ So that several agents, who can't see each other, build without undoing each oth
    a teacher's secret key that every pupil could read. All eight were read a second time after
    mending; in 76, 77, 78, 80, 81 and 82 the new readers again found things that would have stopped
    a builder or done harm. **What was mended after that hasn't been read by anyone new,** and of 01
-   to 74 no such reading is written down.
+   to 74 no such reading is written down. 97 to 105 and stage 7 of 48 were read twice in the same way on 2026-12-30.
+   The second readers found serious faults in eight of the nine: only 97 and 48's stage had none. All were
+   mended. **Nobody new has read them since either:** begin with a reader of your own.
 4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
    `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
    at once can make each other's time limits run out: before you call a test broken, run it alone.

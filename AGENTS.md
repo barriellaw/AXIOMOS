@@ -40,7 +40,7 @@ Deeper reference, read when the task needs it:
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
-| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
+| `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` packages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, the record) and `squeeze` (gzip, xz, zstd) |
@@ -49,6 +49,8 @@ Deeper reference, read when the task needs it:
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
+| `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
+| `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
@@ -59,7 +61,7 @@ Deeper reference, read when the task needs it:
 | `tests/saves.rs` | Throws damaged save disks at `save/format.rs`, without QEMU |
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
-| `tests/font.rs` | Every letter, and what the terminal does with wide ones, without QEMU. Writes them all to `target/letters.ppm` |
+| `tests/font.rs` | Every letter, what the terminal does with wide ones, and font files, also damaged ones, without QEMU. Writes all letters to `target/letters.ppm` |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/settings.rs` | The settings file's text and changing it, names of zones, the list of places, and what the clock says, without QEMU |
 | `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
@@ -114,7 +116,7 @@ cargo test --test saves           # only the save disk's format (no QEMU needed)
 cargo test --test xserver         # only Linux programs' windows (no QEMU needed)
 cargo test --test docs            # only that docs/ agrees with itself (no QEMU needed)
 cargo test --test notes           # only the text in Notes (no QEMU needed)
-cargo test --test font            # only the lettering and the terminal's cells (no QEMU needed)
+cargo test --test font            # only the lettering, font files and the terminal's cells (no QEMU needed)
 cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
@@ -181,6 +183,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
 - In `winrun` a lock that is taken in the head of an `if let` or a `match` is held to the end of its body: `st()` there, and a call in the body that takes it too, and the program hangs for ever.
   Text is drawn and measured only with the font that the drawing area or the control has (`Dc::font`, `Win::font`), never with one looked up by its number: the program may have deleted it.
+- `system/font/truetype.rs` imports nothing, makes no system calls and never gets into the kernel. Nothing in it may panic, run over, loop for ever or take memory because a file says so. Whatever is newly believed from a font needs a lie about it in `lies_in_a_font_file_are_refused`.
+  Font files are read through `typefaces.rs` alone, which never maps them and never waits for one. Letting go of a `File` takes no lock: it can happen anywhere.
+  Whether a letter is the file's or AXIOM's own is decided in `source` in `text.rs`, nowhere else, or a text is measured otherwise than it is drawn.
+  In `winrun` a font that may be a file's is made with `Font::find` before `st()` is taken; under it only `Font::own`.
 - In `winrun/sound.rs` no lock is held while the program is told something, and a header is touched only while it waits: afterwards the program frees it.
 - `mprotect` can fail for lack of memory. In `winrun` its answer is looked at, or a Windows program gets an address it can't write to.
 - What is on the clipboard is never logged, not even with `log_passing!`. Whatever puts text into Notes goes through `put` in `desktop.rs`, which asks for memory first, and a cut
@@ -347,6 +353,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` packages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`).
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
+Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.
 One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.
 The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order

@@ -161,7 +161,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | **Built 2026-12-27** |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
 | 29 | [Window handling and drawing cost](specs/29-windows-and-drawing.md) | none; 28, stage 1 | medium | Programs beyond the tenth can't be found in the menu |
-| 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | Stages 1 to 3 built 2026-12-29: names from most of Europe can be read, and Windows programs choose size, bold and slant. Stage 4: font files |
+| 30 | [Text at any size, in more alphabets](specs/30-text.md) | none | large | **Built 2026-12-29**: names from most of Europe can be read, Windows programs choose size, bold and slant, and use font files |
 | 31 | [Windows registry](specs/31-windows-registry.md) | none; 05 keeps it | medium | Many Windows programs read it before anything else |
 | 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; Windows file locks aren't real |
 | 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
@@ -258,8 +258,8 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: stage 4 of 30 (font files), because 21 specs can't begin before 30 is done. 46 (a browser) then needs only the rest of 19. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stages 1 and 2 of 64, stage 1 of 28, stages 1 to 3 of 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+Suggested order, if one agent works alone: the rest of 19 (packages), the last thing 46 (a browser) waits for; then 35, on which 57, 58, 59 and most pages stand. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+of 37, stages 1 and 2 of 64, stage 1 of 28, 30, and `.deb` packages (19) are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -293,7 +293,6 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 25 | Stages 1 to 4 | none |  |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
-| 30 | Stage 4 | `gui.rs` | Font files. Sizes for Windows programs are built |
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
 | 32 | All stages | none | Only `winrun`. The locks it needs are in 23 |
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
@@ -312,12 +311,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 90 | Stages 1 and 3; 2 after 88's stage 1 | `arch.rs`, `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Stage 1 helps every program |
 | 94 | Stages 1 and 2 | none | Host only. Meets nobody |
 
-**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 30, 19. The one exception, stage 1 of
+**Of 75 to 82,** none goes before the path to gate 1: 37, 49, 19. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
 and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest on 73 and 74; 80, 77 and 81
 widen who can use it.
 
-With several agents, a first round that meets rarely: 32, 49, 30, 18, 62 (stage 1)
+With several agents, a first round that meets rarely: 32, 49, 18, 62 (stage 1)
 and 36. Then 07, 19, 28 and 35.
 
 ## Decisions that shape several specs

@@ -53,6 +53,7 @@ Find out what is missing by running the program from AXIOM's terminal:
    | `crt.rs` | The C runtime: msvcrt, ucrtbase, vcruntime140 |
    | `gui.rs` | user32 and gdi32: windows, messages, controls, drawing |
    | `fonts.rs` | Fonts: what programs ask about them, and the box to choose one (a submodule of `gui`) |
+   | `outlines.rs` | What only font files answer: adding them, numbers of letters, outlines, tables (a submodule of `gui`) |
    | `res.rs` | Resources: menus, dialogs, strings, bitmaps (a submodule of `gui`) |
    | `seh.rs` | Exceptions and unwinding |
    | `net.rs` | ws2_32 and wsock32: sockets, names, socket events |

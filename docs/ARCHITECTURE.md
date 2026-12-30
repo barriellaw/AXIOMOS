@@ -297,6 +297,8 @@ guess each new moment from the answers before and after it.
   compile time from the folder named by `AXIOM_FONTS`. Any other letter is drawn from its strokes by `system/font/draw.rs` when it is first
   needed, and kept. Programs that draw their own windows do the same through `system/userland/src/text.rs`, at any size, bold, slanted or all of one width: `Face::of` works out how. What they
   drew shares 8 MB there, and the look that wasn't used for longest goes first.
+- Font files are read by programs only, never by the kernel: they are a stranger's bytes. `system/font/truetype.rs` reads one and draws its letters, without system calls. `system/userland/src/typefaces.rs` finds them, keeps them within
+  limits and says which goes with a name. `text.rs` decides for each letter whether the file or AXIOM's strokes draw it, once for measuring and drawing. `winrun` is the only one that uses them so far.
 - `tty.rs` is a console as programs see it. Its screen is a window, the serial line, or a queue that another program reads (`Pty`): that
   program holds the controlling end, `What::Master`, from `/dev/ptmx`, and types by writing to it. The other end is a console like any other. A terminal belongs to the session whose leader
   is alive and has it (`task::holder`); nothing else keeps that. `term.rs` is the terminal screen (escape

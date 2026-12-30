@@ -16,7 +16,7 @@
 - A C compiler (`cc`). `ring`, a library for secure connections, has C and assembly in it.
 - `openssl` 3.0 or newer: the other side in the tests of secure connections, which are skipped without it.
 - Optional: `aplay` and `speaker-test` (package `alsa-utils`), `ffplay` (`ffmpeg`) and ALSA's plugin for `/dev/dsp` (`libasound2-plugins`), used by the tests for sound of Linux programs. With the plugin here, Linux programs in `/programs` are heard too.
-- Optional: `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `xclip`, `kcalc`, `kdialog`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `ckbcomp` (`console-setup`), to compare keyboards with. `dbus-daemon` and `dbus-send`, used as a service.
+- Optional: `ffmpeg`, to compare letters of font files with FreeType's. `xeyes`, `xclock` and `xlogo` (package `x11-apps`), `xclip`, `kcalc`, `kdialog`, `zenity`, `yad`, `fonts-dejavu-core` and `Xvfb`, used by the tests for Linux programs with windows. `ckbcomp` (`console-setup`), to compare keyboards with. `dbus-daemon` and `dbus-send`, used as a service.
 
 No cross-compilers and no linker scripts beyond the two in the tree.
 
@@ -237,6 +237,9 @@ Uses `draw.rs`, and the kernel's own `gfx.rs` and `term.rs`, without a virtual c
 drawn ones with them, draws them at all sizes from 6 to 200, bold, slanted, narrow and of equal width (`target/sizes.ppm` shows some), looks for letters that are missing, leave their cell or look like another, throws damaged files at the reader, and writes nonsense
 to a terminal to see that no half of a wide letter is ever left. How many cells a letter takes is compared with this computer's C library.
 
+It also reads font files with `truetype.rs`. `tests/common/made_font.rs` makes small ones, so what must come out is worked out by hand and no one's font is needed. The same files and DejaVu Sans, when it is here, are compared with FreeType, which `ffmpeg` brings
+(without `ffmpeg` that part is skipped). Files cut at every length, with random bytes and with lies about each number that is believed must do no harm, in a time limit.
+
 ### `tests/notes.rs`
 
 Compiles `notes.rs` directly. 20,000 random texts come back byte for byte, and random edits do what they do to a plain
@@ -427,6 +430,8 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `dos_programs_get_bytes_as_they_are` | From a file and from pipes, early and late: bytes from 0x80 up aren't taken for text |
 | `a_paste_ends_where_a_letter_has_no_room` | A line that is one byte short of a letter ends the paste, and its Enter isn't sent |
 | `dos_programs_get_letters_whole` | `keys.com` in a terminal of the test's own, which sends letters in two parts and bytes that aren't text |
+| `windows_programs_get_the_font_they_ask_for`, `windows_programs_show_text_in_the_size_they_ask_for`, `a_windows_program_asks_for_a_font` | `sizes.exe` (`system/samples`; its last letter says what it does): what it hears of AXIOM's lettering against what is drawn, and the box |
+| `windows_programs_use_font_files`, `a_font_added_again_and_again_takes_little_memory`, `a_windows_program_asks_for_a_font_from_a_file` | The same with files made by `tests/common/made_font.rs`, in which 1,000 units are 100 dots: every number is worked out by hand. Also things that aren't fonts |
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `a_gtk_program_shares_the_clipboard`, `an_older_gtk_program_shares_it_too`, `a_qt_program_shares_the_clipboard` | `zenity`, `yad` and `kcalc`, with the keys a person would press |

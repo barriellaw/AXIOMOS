@@ -27,7 +27,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 **The box for files stays.** 13 draws it in the kernel, and 51 gives a program the right to a file because a person chose it there. If a program drew it, that program would decide who gets what, and a second one could look just like it. So `Body::Files` loses copying, renaming and all that 28 adds, and keeps listing and choosing.
 
-**They get nothing that others don't.** Monitor reads `/proc`. Settings writes the file that anybody could write, and says so to the kernel by the call that exists. That keeps the kernel's list of special programs short, and shows at once where the kit or a call isn't good enough for others either. What Files needs from the kernel is what 33 and 57 plan for all.
+**They get nothing that others don't,** but for one thing: only Notes may say which file its window shows (`WIN_FILE`). Monitor reads `/proc`. Settings writes the file that anybody could write, and says so to the kernel by the call that exists. That keeps the kernel's list of special programs short, and shows at once where the kit or a call isn't good enough for others either. What Files needs from the kernel is what 33 and 57 plan for all.
 
 **In the kernel nothing is left as a spare.** Two of each would mean mending everything twice. In a safe start, the Terminal, messages and the box are enough to repair something, and the four are ordinary programs from the start-up disk, which is there or nothing is.
 
@@ -56,7 +56,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 - **From press to window at most 0.3 seconds** (48's target for Notes), measured in QEMU with KVM, on the third start. At most 12 MB of memory that is its own.
 - **One of each, but for Notes and Files.** Pressing `Monitor` twice brings the first to the front. The desktop does it: it knows which process it started for which menu line, and lifts its window while that process lives.
 - **`WIN_FILE(window, path, len)`** (`0xA027`): "this window of mine shows this file"; `len` 0: none. The kernel keeps the path, with links followed, and the file's node if there is one; either being the same counts. **Telling is asking:** when another window has the file already, that one comes to the front, the answer is 1 and nothing is kept; else 0. So two that start at the same moment can't both have it. **Only windows of processes that were started from `/axiom/notes` count,** and only they may call it (else 1): otherwise any program could say
-  that it has a file, and Notes would never open it. Notes makes its window hidden, tells, and ends without having shown it when the answer is 1. It tells again after saving under another name; there a 1 is 28's sentence that the file is open in another window. 103's list takes the file from here.
+  that it has a file, and Notes would never open it. With `window` 0 a Notes that has no window yet claims the file for its process; the claim goes over to its first window, and ends with the process. So Notes asks before anything is on the screen, and ends at once when the answer is 1. While only a claim is there, there is nothing to bring to the front, and the second one ends all the same. It tells again after saving under another name; there a 1 is 28's sentence that the file is open in another window. 103's list takes the file from here.
 - It can't start: the desktop's message as for any program, from `exec::identify` and `task::spawn`. Without memory: `There isn't enough free memory to open <name>.`, which the desktop says now, since the app can't.
 - **When it ends by a mistake** the person reads the kernel's usual sentence, and everything else goes on. That is what this spec is for.
 - **`REPLACE(path, path_len, bytes, len, seen)`** (`0xA028`), for every program: puts these contents into the file **in one step, if it is still the one in `seen`,** `{ number u64, version u64 }`. Otherwise 116, and nothing has changed. Afterwards `seen` has the new version.
@@ -64,7 +64,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
   - It is `Node::replace`, which Notes uses today. **The file stays the same one,** with its number, its mode and its other names, and a program that has it open goes on with it. Links are followed. The right is that to write the file, or the folder when it is new. Memory is asked for first: 12. At most 64 MB: 27.
   - Exchanging two files by `renameat2` was looked at and turned down: a program that has the old file open goes on writing into one that is about to be deleted, and what is written between the exchange and the look at it is lost.
   - Changes through mapped memory raise no version, here as in Notes today. 40 has to keep the version for files that somebody asked about.
-- **`/proc/axiom`**, for everybody, lines of a name and a value: `address`, `received`, `sent` (bytes), `safe-start yes|no`, `keeps yes|no` (`save::keeps`), and `zone`, `clock`, `keys` as they are **in use**.
+- **`/proc/axiom`**, for everybody, lines of a name and a value: `address`, `received`, `sent` (bytes), `safe-start yes|no`, `keeps yes|no` (`save::keeps`), `zone`, `clock`, `keys` as they are **in use**, and `clock-at-start` (97).
 
 ### Monitor
 
@@ -87,7 +87,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 - Only lines in sight are measured and drawn. A file of 4 MB with one line scrolls as smoothly as today's.
 - **Saving goes on being whole and asks before it writes over somebody's change.** Today the look and the write are one step, in which no other program has a turn. It stays one: `REPLACE`, with what Notes saw when it read the file or last saved it. After a 116 comes 28's question, and `Save mine` asks for the present `seen` and writes.
 - **`fsync` comes after that, and its failing changes nothing:** with a full or silent disk the text is in the file, in memory, as it is today, and the desktop says what it says today about the disk. A person who wants to make a text shorter to get room must be able to.
-- Drafts and event 15 as 103 says. **Notes writes its own drafts,** with the number that it got by making the file with "only if it isn't there". At its start the desktop looks into the folder and starts `/axiom/notes --draft <n>` for each, **and once when a Notes ends by a signal,** with 103's `.opening` as the guard against going round; Notes does the renaming to `.opening` and back. The question at closing is the kit's own window.
+- Drafts and event 15 as 103 says. **Notes writes its own drafts,** with the number that it got by making the file with "only if it isn't there". At its start the desktop looks into the folder and starts `/axiom/notes --draft <n>` for each, **and once when a Notes ends by a mistake,** a signal other than 9, with 103's `.opening` as the guard against going round; Notes does the renaming to `.opening` and back. The question at closing is the kit's own window.
 
 ### Files
 
@@ -98,7 +98,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 ## Stages
 
-1. **Settings.** Its window has one size, so it waits for nothing in 29. `/proc/axiom`.
+1. **Settings.** Its window has one size, so it waits for nothing in 29. `/proc/axiom` and `REPLACE`.
 2. **Monitor.** After 29's stage 2: the kit asks for a window that can be made larger.
 3. **Notes,** with `page`. Not before 103's page asks everybody: `ask_stop` finds Notes only while it is in the kernel.
 4. **Files.**
@@ -114,7 +114,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 - The old ones, first of all.
 - `tests/kit.rs`: `page` against `Text` alone, 100,000 random keys and drags, wide letters, a line of 1 MB.
-- `an_app_of_the_desktop_may_crash`: each of the four, by signal 11, 6 and 9, with work in it (after 9 no sentence is expected); Notes' draft comes back at once.
+- `an_app_of_the_desktop_may_crash`: each of the four, by signal 11, 6 and 9, with work in it; Notes' draft comes back at once. After 9, which is what `End program` sends, no sentence is expected, and the draft comes back at the next start.
 - `notes_opens_a_file_once`: twice from Files, from the Terminal, by a link, and while the first is stuck; a program that isn't Notes says it has the file.
 - `notes_asks_before_it_overwrites`: another program that writes the file 10,000 times while Notes saves 100 times: no text of either is lost without a question. It writes in three ways: into the open file, by a new one that is renamed, and with `REPLACE`. A full save disk: a shorter text can be saved.
 - `settings_change_one_line`: as `tests/settings.rs` has it, now from outside, with the file being replaced by somebody else in between.

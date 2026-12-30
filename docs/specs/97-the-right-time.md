@@ -46,7 +46,7 @@ rule for summer. Only what is left over is a clock that runs wrong, and is put r
 
 | File | Change |
 |---|---|
-| `system/kernel/src/fs.rs` | `EPOCH` (whole seconds) becomes the difference in nanoseconds; `unix_ns`; `set_time_of_day` |
+| `system/kernel/src/fs.rs` | The line `clock-at-start` in `/proc/axiom`; `EPOCH` (whole seconds) becomes the difference in nanoseconds; `unix_ns`; `set_time_of_day` |
 | `system/kernel/src/wait.rs` | Timers set to a fixed time of day move with a jump |
 | `system/kernel/src/task.rs` | After a jump: `Proc::plan` for each program, and sleepers look again |
 | `system/kernel/src/sys.rs` | 227, 164, 159, 305; 230 and the futex wait with `0x100` |
@@ -111,7 +111,7 @@ The loader's time counts if it is in 2026 or later, as now. Otherwise it is **a 
 ### By hand
 
 `clock` prints the time, where it is from (`from the network, 3 hours ago`, `set by hand`, `from this PC, not checked`, `a guess: this PC's clock isn't set`) and what `pc-clock` says. `clock set 2026-12-30 14:05` takes local time; an hour that doesn't exist that day (clocks go forward) is refused: `There is no 02:30 on that day: clocks go from 02:00 to 03:00.` One that
-exists twice means the first. Settings: `Date and time`, with day, month, year, hour and minute, `Set`, and `Ask the network`, which starts `/axiom/clock ask` whatever `network-time` says. Setting by hand clears `0x40`.
+exists twice means the first. Settings: `Date and time`, with day, month, year, hour and minute, `Set`, and `Ask the network`, which starts `/axiom/clock ask` whatever `network-time` says. Setting by hand clears `0x40`. `clock set-pc` writes AXIOM's time into the PC's clock at the next turning off, whole and as `pc-clock` says, whatever the quarters are; it asks first: `Is another system on this PC? It will see the new time too.` `Set it`, `Cancel`. In a script `--yes`.
 
 ### The PC's own clock
 

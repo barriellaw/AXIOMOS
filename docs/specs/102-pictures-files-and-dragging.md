@@ -61,7 +61,7 @@ Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 
 
 ### `CLIP_KINDS(op, a, b, c, who)` (`0xA026`)
 
-**`who` says for whom:** 0 for the caller, or the file number of the X11 server's socket to that program, as in 90's `PLAY` op 1. The kernel takes the program from the socket (`peer_pid`, from 88 on the family), so nobody can lie about it, and a process number that was given out again leads to nobody else. All X11 programs' windows belong to one process, `xserver`; without this, what one of them may read all could. It is taken only from the X11 server that the desktop started, else 1; what isn't a connected local socket is 9. Everything below that says "that program" means `who`.
+**`who` says for whom:** 0 for the caller, or the file number of the X11 server's socket to that program, as in 90's `PLAY` op 1. The kernel takes the program from the socket (from 88 on by its family; until then by `peer_pid`, and only while the very process that connected still runs, or its number could have been given to another), so nobody can lie about it. All X11 programs' windows belong to one process, `xserver`; without this, what one of them may read all could. It is taken only from the X11 server that the desktop started, else 1; what isn't a connected local socket is 9. Everything below that says "that program" means `who`.
 
 | op | Does |
 |---|---|

@@ -125,7 +125,7 @@ versions".
    runs.
 3. **In the kernel, read-only,** then writing, for the save disk, behind `--data` with a new kind
    of file.
-4. **The cache.** Files bigger than memory. `stat` and 332 then give the blocks a file really has (105). Reading waits as 98 has it; writing and flushing in the background get the same form, `begin` and `collect`.
+4. **The cache.** Files bigger than memory. `stat` and 332 then give the blocks a file really has (105). A file's version, which 28 and `REPLACE` (104) compare, stays as long as AXIOM runs, also when the file has left the cache: keep it in the tree, or for each file that was asked about. Reading waits as 98 has it; writing and flushing in the background get the same form, `begin` and `collect`.
 5. **Bring the old save disk over.** In a virtual computer: read the old file, write a new one
    beside it, check it, then use it; the old one is renamed and kept. **On a real disk** (39) the
    old format fills the Files partition itself, so there is no "beside": its contents, which fit

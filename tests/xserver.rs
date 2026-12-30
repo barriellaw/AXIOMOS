@@ -1213,6 +1213,8 @@ fn xinput_has_limits() {
     assert_eq!(p.error(&mut s, mods(0xFFFF, 3)), 16);
     big(&mut s, &p);
     assert_eq!(p.error(&mut s, mods(5000, 5000)), 11);
+    // For a touch: taken, though none ever comes. There is no kind after it.
+    assert_eq!([4, 5, 9, 255].map(|kind| p.error(&mut s, q(XI, 55).ws(&[w, 0]).h(2).h(0).b(&[kind, 0, 0, 0]))), [0, 2, 2, 2]);
     assert_eq!(p.error(&mut s, q(XI, 54).ws(&[0, w, 0, 256]).h(3).h(0).h(0).b(&[1, 1, 1, 0, 0, 0])), 2);
     // A long mask is fine, and what it asks for that there isn't is left out.
     p.fine(&mut s, q(XI, 46).w(w).h(1).h(0).h(0).h(3).ws(&[!0, !0, !0]));

@@ -1879,6 +1879,12 @@ fn seals_against_harm() {
     }
     let at = std::ffi::CString::new(format!("/proc/1/fd/{f}")).unwrap();
     assert!(ask!(2, at.as_ptr(), 0) < 0);
+    // One that has ended isn't in the list, also not in the round in which it ended.
+    use std::os::unix::fs::MetadataExt;
+    let links = || fs::metadata("/proc/self/task").unwrap().nlink();
+    let few = links();
+    // Threads have their turns in the order in which they were made, so the later one looks right after the end of the other.
+    for _ in 0..50 { let first = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(2))); assert_eq!(std::thread::spawn(move || { first.join().unwrap(); links() }).join().unwrap(), few + 1); }
     // Threads: nothing can be written there, and thousands of looks while many come and go.
     let at = std::ffi::CString::new(format!("/proc/self/task/{}/comm", ask!(186))).unwrap();
     for how in [1, 2, 0o1001, 0o101] { assert_eq!(ask!(2, at.as_ptr(), how), -13); }

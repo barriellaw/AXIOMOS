@@ -255,6 +255,18 @@ code 0
 "#]);
 }
 
+/// A browser stops when it is the administrator, which every program here is until 50. This starts one as somebody else.
+#[test]
+fn as_person_starts_a_program() {
+    if !ready() { return; }
+    let script = "/axiom/as-person busybox id\n/axiom/as-person /programs/rooms values\n/axiom/as-person busybox sh -c 'echo $HOME $USER $LOGNAME; exit 7'\necho code $?\n/axiom/as-person\necho code $?\n\
+        /axiom/as-person nothing-like-it\necho code $?\n/axiom/as-person /etc/hostname\necho code $?\n/axiom/as-person /tmp\necho code $?\n/axiom/as-person /programs/hello.exe\n/axiom/as-person /axiom/as-person busybox id\necho code $?\nbusybox id -u\n";
+    let t = inside("as-person", script, &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
+    has(&unlogged(&t), &["uid=1000 gid=1000", "started: [1000, 1000, 1000, 1000] [0, 0, 0]\n", "/home person person\ncode 7\n",
+        "as-person starts a program as somebody who isn't the administrator: as-person PROGRAM and what it is to do.\ncode 2\n", "There is no program called nothing-like-it.\ncode 127\n",
+        "/etc/hostname couldn't be started", "code 126\n", "/tmp couldn't be started", "uid=1000 gid=1000", "\n0\n"]);
+}
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {

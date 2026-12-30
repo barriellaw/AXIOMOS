@@ -92,7 +92,7 @@ fn main() {
     let put = |from: PathBuf, to: &str| { let to = disk.join(to); fs::create_dir_all(to.parent().unwrap()).unwrap(); fs::copy(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display())); };
     put(dirs[0].join("loader.efi"), "EFI/BOOT/BOOTX64.EFI");
     put(dirs[1].join("kernel"), "axiom/kernel.elf");
-    for p in ["shell", "winrun", "dosrun", "xserver", "unpack", "services", "fetch", "beep", "clip", "viewer"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
+    for p in ["shell", "winrun", "dosrun", "xserver", "unpack", "services", "fetch", "beep", "clip", "viewer", "as-person"] { put(dirs[2].join(p), &format!("axiom/{p}")); }
     for f in fs::read_dir(sys.join("services")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "service")) { let to = format!("axiom/services.d/{}", f.file_name().unwrap().to_string_lossy()); put(f, &to); }
     put(dirs[2].join("hello-linux"), "programs/hello-linux");
     for p in ["hello-windows", "clicker"] { put(dirs[3].join(format!("{p}.exe")), &format!("programs/{p}.exe")); }

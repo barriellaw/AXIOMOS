@@ -1041,7 +1041,7 @@ fn named(n: i32) -> Result<Rc<task::Proc>, i32> { cur().meant(n).and_then(task::
 fn thread(n: i32) -> Result<(), i32> { let t = cur(); if n == 0 { return Ok(()); } let n = t.meant(n).ok_or(3)?; if task::tasks().iter().any(|q| q.tid == n && !q.over()) { Ok(()) } else { Err(3) } }
 /// What isn't for programs in rooms, whatever they were in before. A user room keeps from the computer itself: from turning it off, its settings and what its kernel says.
 /// In an empty root, a process room and a network room none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
-fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && (t.base().void.get() || t.proc.room.up.is_some() || !t.wires().is_out()) }
+fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || (0xA000..0xB000).contains(&n) && n != 0xA00A && (t.base().void.get() || t.proc.room.up.is_some() || !t.wires().is_out()) }
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     if walled(t, n) { return Err(1); }

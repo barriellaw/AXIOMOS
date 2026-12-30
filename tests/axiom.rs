@@ -95,7 +95,7 @@ fn filters_hold() {
     agrees("filters-ends", axiom_host::FILTERS, "ends odd", "all at once after exec: 0\n");
     if !ready() { return; }
     let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
-    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
+    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
         not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
@@ -242,7 +242,7 @@ addresses: [-99, -99, 0, 0, -98, 0, 0]
 names without a file: [-111, 0, 0, 0, -98, 0]
 names with one: 0
 one from outside: 1 1 true
-AXIOM's own calls: [-1, -1, -1, -1], turning off: -1
+AXIOM's own calls: [-1, -1, -1, -1], turning off: -1, no call at all: [-38, -38]
 it is in the same: true
 a child: 0 -101
 from outside: [0, -111, -111, 1, 0]
@@ -266,6 +266,23 @@ fn as_person_starts_a_program() {
     has(&unlogged(&t), &["uid=1000 gid=1000", "started: [1000, 1000, 1000, 1000] [0, 0, 0]\n", "/home person person\ncode 7\n",
         "as-person starts a program as somebody who isn't the administrator: as-person PROGRAM and what it is to do.\ncode 2\n", "There is no program called nothing-like-it.\ncode 127\n",
         "/etc/hostname couldn't be started", "code 126\n", "/tmp couldn't be started", "uid=1000 gid=1000", "\n0\n"]);
+}
+
+/// A program takes the steps of Chromium's zygote itself, and then what comes out tries everything to get at files, programs, sockets and AXIOM's own calls outside: with rooms alone, and
+/// with a filter too. The same tries without either get through by the dozen, or this would prove nothing.
+#[test]
+fn a_room_holds() {
+    if !ready() { return; }
+    let t = unlogged(&inside("rooms-holds", "/programs/rooms holds\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]));
+    let quiet = "  and it noticed: (0, false, false, false, false, false, Some(\"untouched\"))\n";
+    has(&t, &["doors: [0, 0, 0, 0, 0, 0, 0]\n", &format!("rooms alone: 0 through: \n{quiet}the filter is on: 0\nrooms and a filter: 0 through: \n{quiet}neither: "), "it goes on to the end: code 0\ncode 0"]);
+    let free = t.split("neither: ").nth(1).unwrap().split('\n').next().unwrap();
+    for what in ["read /etc/hostname", "list /", "ask /home", "change /tmp/rooms-goal", "empty /tmp/rooms-goal", "make in /tmp", "go to /etc", "start /bin/busybox", "signal it", "see it", "change it", "join it", "signal its parent", "signal all", "call @rooms-goal", "call /tmp/rooms-goal-sock", "call [127, 0, 0, 1]", "AXIOM's a00b", "be somebody else", "a room"] {
+        assert!(format!(", {},", free.split_once("through: ").unwrap().1).contains(&format!(", {what},")), "even without walls this doesn't work: {what}\n{free}");
+    }
+    // By signals, at each of its doors, in its limits and in its file.
+    let noticed = t.split("neither: ").nth(1).unwrap().split('\n').nth(1).unwrap();
+    assert!(noticed.ends_with(", true, true, true, true, true, Some(\"untou\"))") && !noticed.contains("(0,"), "without walls it should have noticed all of it: {noticed}");
 }
 
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
@@ -953,134 +970,6 @@ fn attack() {
         assert!(call!(98, 0, at) < 0 && call!(98, -1i64, at) < 0 && call!(100, at) < 0);
     }
     assert_eq!((call!(247, 0, 0, 0, 0, 0), errno()), (-1, -22));
-    // Rooms (46). What a child tells is the number of the first thing that worked and shouldn't have, or 0.
-    let text = |s: &str| std::ffi::CString::new(s).unwrap();
-    let mut room = |name: &str, f: &dyn Fn() -> Vec<bool>| {
-        let p = call!(57);
-        if p == 0 { let n = f().iter().position(|bad| *bad).map_or(0, |n| n as i32 + 1); call!(231, n); }
-        assert_eq!((call!(61, p, &raw mut status, 0, 0), status >> 8, status & 127), (p, 0, 0), "{name}");
-    };
-    const NEW: i64 = 0x1000_0000;
-    let write = |at: &str, what: &str| { let f = call!(2, text(at).as_ptr(), 1); let r = if f < 0 { f } else { call!(1, f, what.as_ptr(), what.len()) }; call!(3, f); r };
-    let map = || { write("/proc/self/setgroups", "deny"); write("/proc/self/uid_map", "0 0 1"); write("/proc/self/gid_map", "0 0 1"); };
-    room("rights and maps", &|| {
-        let mine = text("/proc/self/uid_map");
-        let early = call!(2, mine.as_ptr(), 1);
-        let mut bad = vec![call!(161, text("/proc/self/fdinfo").as_ptr()) == 0, call!(272, NEW) != 0];
-        // A file opened outside belongs to the room outside, whose map is written.
-        bad.extend([call!(1, early, "0 0 1".as_ptr(), 5) > 0, write("/proc/self/uid_map", "0 0 4294967295") > 0, write("/proc/self/uid_map", "0 0 1\n1 1 1") > 0, write("/proc/1/uid_map", "0 0 1") > 0]);
-        map();
-        bad.extend([write("/proc/self/uid_map", "0 0 1") > 0, write("/proc/self/setgroups", "allow") > 0, call!(105, 5) == 0, call!(103, 0, 0, 0) >= 0, call!(0xA006, 0) >= 0, call!(56, NEW | 0x200, 0, 0, 0, 0) >= 0, call!(56, NEW | 0x1_0900, 0, 0, 0, 0) >= 0]);
-        // Rights that were given up don't come back, also not in a child.
-        let (head, none, all) = ([0x2008_0522u32, 0], [0u32; 6], [u32::MAX; 6]);
-        bad.extend([call!(126, head.as_ptr(), none.as_ptr()) != 0, call!(126, head.as_ptr(), all.as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) == 0]);
-        for at in [KERNEL, NOWHERE] { bad.extend([call!(125, at, 0) == 0, call!(126, head.as_ptr(), at) == 0]); }
-        bad
-    });
-    room("rooms without end", &|| { let n = (0..200).take_while(|_| call!(272, NEW) == 0 && { map(); true }).count(); vec![n != 32] });
-    // Ends of rooms come in any order, and many at once.
-    room("many rooms", &|| { let made = (0..60).filter(|_| { let p = call!(56, NEW | 17, 0, 0, 0, 0); if p == 0 { call!(231, 0); } p > 0 }).count(); let mut n = 0; while call!(61, -1i64, 0, 0, 0) > 0 { n += 1; } vec![made != 60, n != 60] });
-    room("an empty root", &|| {
-        let (proc, held) = (call!(2, text("/proc").as_ptr(), 0x20_0000), text("etc/hostname"));
-        call!(272, NEW); map();
-        let mut bad = vec![call!(161, text("/tmp").as_ptr()) == 0, call!(161, text("/proc/1/fdinfo").as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) != 0, call!(80, text("/").as_ptr()) != 0];
-        let root = call!(2, text("/").as_ptr(), 0x20_0000);
-        let up = text("../../etc/hostname");
-        bad.extend([root < 0, call!(2, text("/etc/hostname").as_ptr(), 0) >= 0, call!(2, held.as_ptr(), 0) >= 0, call!(2, up.as_ptr(), 0) >= 0, call!(257, root, held.as_ptr(), 0) >= 0, call!(257, root, up.as_ptr(), 0) >= 0]);
-        for p in ["self/cwd/etc/hostname", "self/root/etc/hostname", "self/exe", "self/fd/0/../../etc/hostname"] { bad.push(call!(257, proc, text(p).as_ptr(), 0) >= 0); }
-        call!(81, root);
-        bad.extend([call!(2, held.as_ptr(), 0) >= 0, call!(2, text("/new").as_ptr(), 0o101, 0o600) >= 0, call!(83, text("new").as_ptr(), 0o755) == 0, call!(88, text("/").as_ptr(), text("new").as_ptr()) == 0, call!(133, text("new").as_ptr(), 0o100600, 0) == 0, call!(91, root, 0o777) == 0]);
-        bad.extend([call!(161, text("/").as_ptr()) == 0, call!(272, NEW) == 0, call!(56, NEW | 17, 0, 0, 0, 0) >= 0, call!(59, text("/bin/busybox").as_ptr(), 0, 0) == 0]);
-        bad.extend((0xA000..0xA028).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
-        bad
-    });
-    const COUNTS: i64 = 0x2000_0000;
-    let pipe = || { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p };
-    room("a room that ends in the middle of everything", &|| {
-        let mut bad = Vec::new();
-        for round in 0..12 {
-            let (p, b) = (pipe(), 0u8);
-            let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
-            if one == 0 {
-                // Some start programs without end, some are rooms with more in them, some sleep and hear nothing, one has threads.
-                for n in 0..24 {
-                    if call!(57) != 0 { continue; }
-                    if n % 4 == 1 { map(); if call!(56, COUNTS | 17, 0, 0, 0, 0) != 0 { call!(61, -1i64, 0, 0, 0); call!(231, 0); } }
-                    if n == 2 { for _ in 0..4 { std::thread::spawn(|| loop { std::thread::yield_now(); }); } }
-                    call!(1, p[1], &raw const b, 1);
-                    loop { if n % 4 == 0 { if call!(57) == 0 { call!(231, 0); } call!(61, -1i64, 0, 1, 0); } else if n % 4 == 3 { std::thread::sleep(Duration::from_secs(5)); } else { call!(24); } }
-                }
-                let mut b = [0u8; 1];
-                for _ in 0..24 - round { call!(0, p[0], b.as_mut_ptr(), 1); }
-                // By itself, by a fault, or from outside.
-                if round % 3 == 0 { call!(231, 0); }
-                if round % 3 == 1 { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
-                loop { call!(24); }
-            }
-            call!(3, p[1]);
-            let mut b = [0u8; 64];
-            if round % 3 == 2 { std::thread::sleep(Duration::from_millis(20)); call!(62, one, 9); }
-            bad.push(call!(61, one, 0, 0, 0) != one);
-            // Nobody has the other end any more, at the moment in which the end is told.
-            call!(72, p[0], 4, 0o4000);
-            loop { let n = call!(0, p[0], b.as_mut_ptr(), 64); if n <= 0 { bad.push(n != 0); break; } }
-            call!(3, p[0]);
-        }
-        bad
-    });
-    room("whoever made it ends first", &|| {
-        let (p, mut b) = (pipe(), [0u8; 1]);
-        let maker = call!(57);
-        if maker == 0 { let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0); if one == 0 { if call!(57) == 0 { loop { call!(24); } } std::thread::sleep(Duration::from_millis(30)); call!(231, 0); } call!(231, 0); }
-        call!(3, p[1]);
-        vec![call!(61, maker, 0, 0, 0) != maker, call!(0, p[0], b.as_mut_ptr(), 1) != 0]
-    });
-    // Whatever number it says, it reaches nobody outside. This program and all others go on.
-    room("every number", &|| {
-        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
-        if one == 0 {
-            let hit = (2..3000i64).chain([i32::MAX as i64, i32::MIN as i64]).filter(|n| call!(62, *n, 9) == 0 || call!(200, *n, 9) == 0 || call!(62, -*n, 9) == 0 || call!(234, *n, *n, 9) == 0 || call!(302, *n, 7, 0, 0) == 0 || call!(109, *n, 0) == 0).count();
-            call!(231, (hit != 0) as i32);
-        }
-        let mut s = 0i32;
-        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
-    });
-    // More than are kept: numbers of those that are gone are forgotten, and those of number 1 and of a group are not.
-    room("many one after another", &|| {
-        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
-        if one == 0 {
-            let leader = call!(57);
-            if leader == 0 { call!(109, 0, 0); if call!(57) == 0 { loop { std::thread::sleep(Duration::from_secs(1)); } } call!(231, 0); }
-            call!(61, leader, 0, 0, 0);
-            let right = (0..3000).all(|n| { let p = call!(57); if p == 0 { call!(231, 0); } p == n + 4 && call!(61, p, 0, 0, 0) == p });
-            // The group's leader has gone long ago.
-            call!(231, !(right && call!(39) == 1 && call!(62, -leader, 0) == 0) as i32);
-        }
-        let mut s = 0i32;
-        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
-    });
-    room("a network of its own", &|| {
-        const WIRES: i64 = 0x4000_0000;
-        let far = |a: [u8; 4], port: u16| { let mut b = [0u8; 16]; b[0] = 2; b[2..4].copy_from_slice(&port.to_be_bytes()); b[4..8].copy_from_slice(&a); b };
-        let bad_first = call!(272, WIRES) == 0;
-        let post = call!(41, 2, 2, 0);
-        call!(49, post, far([127, 0, 0, 1], 7100).as_ptr(), 16);
-        call!(272, NEW | WIRES); map();
-        let mut bad = vec![bad_first, call!(0xA007, 0, 0, 0, 0, 0) >= 0];
-        // Everywhere, in every way, also from a port that is open outside.
-        for a in [[127, 0, 0, 1], [10, 0, 2, 2], [10, 0, 2, 3], [10, 0, 2, 15], [0; 4], [8, 8, 8, 8]] {
-            let s = call!(41, 2, 2, 0);
-            bad.extend([call!(49, s, far([0; 4], 7100).as_ptr(), 16) != 0, call!(44, s, a.as_ptr(), 4, 0, far(a, 7100).as_ptr(), 16) >= 0, call!(42, s, far(a, 53).as_ptr(), 16) == 0, call!(1, s, a.as_ptr(), 4) >= 0, call!(42, call!(41, 2, 1, 0), far(a, 80).as_ptr(), 16) == 0]);
-            call!(3, s);
-        }
-        let mut b = [0u8; 8];
-        bad.push(call!(45, post, b.as_mut_ptr(), 8, 0x40, 0, 0) >= 0);
-        // Rooms, ports and names without end: refused at some time or not, all of it goes with this program.
-        for _ in 0..200 { bad.push(call!(272, WIRES) != 0); for k in [1u8, 2] { let s = call!(41, 1, k, 0); bad.push(s >= 0 && call!(49, s, [1u8, 0, 0, k].as_ptr(), 4) != 0); let s = call!(41, 2, k, 0); bad.push(s >= 0 && call!(49, s, far([0; 4], 80).as_ptr(), 16) != 0); } }
-        bad
-    });
-    // Nobody else is in there now.
-    assert!(!Path::new("/new").exists() && Path::new("/etc/hostname").exists() && fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));
     // A stopped program ends when it is told to, also through its thread.
     for n in [62, 200] {
         let p = call!(57);
@@ -2571,6 +2460,157 @@ fn attack_memory() {
     fs::write(name, [was ^ 1; 8192]).unwrap();
     assert_eq!((read(at), end(p), fs::read(name).unwrap()[0]), (was, 0, was ^ 1));
     println!("memory held");
+}
+
+/// The part of `attack` about rooms (46), in an AXIOM of its own: it takes long by itself.
+#[test]
+#[ignore = "runs inside AXIOM, started by a_hostile_program_cannot_leave_its_rooms"]
+#[allow(unused_unsafe)]
+fn attack_rooms() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n $(, $a as u64)*) } } }
+    const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+    const NOWHERE: u64 = 1 << 60;
+    let mut status = 0i32;
+    // Rooms (46). What a child tells is the number of the first thing that worked and shouldn't have, or 0.
+    let text = |s: &str| std::ffi::CString::new(s).unwrap();
+    let mut room = |name: &str, f: &dyn Fn() -> Vec<bool>| {
+        println!("trying: {name}");
+        let p = call!(57);
+        if p == 0 { let n = f().iter().position(|bad| *bad).map_or(0, |n| n as i32 + 1); call!(231, n); }
+        assert_eq!((call!(61, p, &raw mut status, 0, 0), status >> 8, status & 127), (p, 0, 0), "{name}");
+    };
+    const NEW: i64 = 0x1000_0000;
+    let write = |at: &str, what: &str| { let f = call!(2, text(at).as_ptr(), 1); let r = if f < 0 { f } else { call!(1, f, what.as_ptr(), what.len()) }; call!(3, f); r };
+    let map = || { write("/proc/self/setgroups", "deny"); write("/proc/self/uid_map", "0 0 1"); write("/proc/self/gid_map", "0 0 1"); };
+    room("rights and maps", &|| {
+        let mine = text("/proc/self/uid_map");
+        let early = call!(2, mine.as_ptr(), 1);
+        let mut bad = vec![call!(161, text("/proc/self/fdinfo").as_ptr()) == 0, call!(272, NEW) != 0];
+        // A file opened outside belongs to the room outside, whose map is written.
+        bad.extend([call!(1, early, "0 0 1".as_ptr(), 5) > 0, write("/proc/self/uid_map", "0 0 4294967295") > 0, write("/proc/self/uid_map", "0 0 1\n1 1 1") > 0, write("/proc/1/uid_map", "0 0 1") > 0]);
+        map();
+        bad.extend([write("/proc/self/uid_map", "0 0 1") > 0, write("/proc/self/setgroups", "allow") > 0, call!(105, 5) == 0, call!(103, 0, 0, 0) >= 0, call!(0xA006, 0) >= 0, call!(56, NEW | 0x200, 0, 0, 0, 0) >= 0, call!(56, NEW | 0x1_0900, 0, 0, 0, 0) >= 0]);
+        // Rights that were given up don't come back, also not in a child.
+        let (head, none, all) = ([0x2008_0522u32, 0], [0u32; 6], [u32::MAX; 6]);
+        bad.extend([call!(126, head.as_ptr(), none.as_ptr()) != 0, call!(126, head.as_ptr(), all.as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) == 0]);
+        for at in [KERNEL, NOWHERE] { bad.extend([call!(125, at, 0) == 0, call!(126, head.as_ptr(), at) == 0]); }
+        bad
+    });
+    room("rooms without end", &|| { let n = (0..200).take_while(|_| call!(272, NEW) == 0 && { map(); true }).count(); vec![n != 32] });
+    // Ends of rooms come in any order, and many at once.
+    room("many rooms", &|| { let made = (0..60).filter(|_| { let p = call!(56, NEW | 17, 0, 0, 0, 0); if p == 0 { call!(231, 0); } p > 0 }).count(); let mut n = 0; while call!(61, -1i64, 0, 0, 0) > 0 { n += 1; } vec![made != 60, n != 60] });
+    room("an empty root", &|| {
+        let (proc, held) = (call!(2, text("/proc").as_ptr(), 0x20_0000), text("etc/hostname"));
+        call!(272, NEW); map();
+        let mut bad = vec![call!(161, text("/tmp").as_ptr()) == 0, call!(161, text("/proc/1/fdinfo").as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) != 0, call!(80, text("/").as_ptr()) != 0];
+        let root = call!(2, text("/").as_ptr(), 0x20_0000);
+        let up = text("../../etc/hostname");
+        bad.extend([root < 0, call!(2, text("/etc/hostname").as_ptr(), 0) >= 0, call!(2, held.as_ptr(), 0) >= 0, call!(2, up.as_ptr(), 0) >= 0, call!(257, root, held.as_ptr(), 0) >= 0, call!(257, root, up.as_ptr(), 0) >= 0]);
+        for p in ["self/cwd/etc/hostname", "self/root/etc/hostname", "self/exe", "self/fd/0/../../etc/hostname"] { bad.push(call!(257, proc, text(p).as_ptr(), 0) >= 0); }
+        call!(81, root);
+        bad.extend([call!(2, held.as_ptr(), 0) >= 0, call!(2, text("/new").as_ptr(), 0o101, 0o600) >= 0, call!(83, text("new").as_ptr(), 0o755) == 0, call!(88, text("/").as_ptr(), text("new").as_ptr()) == 0, call!(133, text("new").as_ptr(), 0o100600, 0) == 0, call!(91, root, 0o777) == 0]);
+        bad.extend([call!(161, text("/").as_ptr()) == 0, call!(272, NEW) == 0, call!(56, NEW | 17, 0, 0, 0, 0) >= 0, call!(59, text("/bin/busybox").as_ptr(), 0, 0) == 0]);
+        bad.extend((0xA000..0xA028).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
+        bad
+    });
+    const COUNTS: i64 = 0x2000_0000;
+    let pipe = || { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p };
+    room("a room that ends in the middle of everything", &|| {
+        let mut bad = Vec::new();
+        for round in 0..12 {
+            let (p, b) = (pipe(), 0u8);
+            let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+            if one == 0 {
+                // Some start programs without end, some are rooms with more in them, some sleep and hear nothing, one has threads.
+                for n in 0..24 {
+                    if call!(57) != 0 { continue; }
+                    if n % 4 == 1 { map(); if call!(56, COUNTS | 17, 0, 0, 0, 0) != 0 { call!(61, -1i64, 0, 0, 0); call!(231, 0); } }
+                    if n == 2 { for _ in 0..4 { std::thread::spawn(|| loop { std::thread::yield_now(); }); } }
+                    call!(1, p[1], &raw const b, 1);
+                    loop { if n % 4 == 0 { if call!(57) == 0 { call!(231, 0); } call!(61, -1i64, 0, 1, 0); } else if n % 4 == 3 { call!(34); } else { call!(24); } }
+                }
+                let mut b = [0u8; 1];
+                for _ in 0..24 - round { call!(0, p[0], b.as_mut_ptr(), 1); }
+                // By itself, by a fault, or from outside.
+                if round % 3 == 0 { call!(231, 0); }
+                if round % 3 == 1 { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
+                loop { call!(24); }
+            }
+            call!(3, p[1]);
+            let mut b = [0u8; 64];
+            if round % 3 == 2 { for _ in 0..50 { call!(24); } call!(62, one, 9); }
+            bad.push(call!(61, one, 0, 0, 0) != one);
+            // Nobody has the other end any more, at the moment in which the end is told.
+            call!(72, p[0], 4, 0o4000);
+            loop { let n = call!(0, p[0], b.as_mut_ptr(), 64); if n <= 0 { bad.push(n != 0); break; } }
+            call!(3, p[0]);
+        }
+        bad
+    });
+    room("whoever made it ends first", &|| {
+        let (p, mut b) = (pipe(), [0u8; 1]);
+        let gone = pipe();
+        let maker = call!(57);
+        if maker == 0 { let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0); if one == 0 { call!(3, gone[1]); if call!(57) == 0 { loop { call!(24); } } call!(0, gone[0], [0u8; 1].as_mut_ptr(), 1); call!(231, 0); } call!(231, 0); }
+        call!(3, p[1]); call!(3, gone[1]);
+        vec![call!(61, maker, 0, 0, 0) != maker, call!(0, p[0], b.as_mut_ptr(), 1) != 0]
+    });
+    // Whatever number it says, it reaches nobody outside. This program and all others go on.
+    room("every number", &|| {
+        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+        if one == 0 {
+            let hit = (2..3000i64).chain([i32::MAX as i64, i32::MIN as i64]).filter(|n| call!(62, *n, 9) == 0 || call!(200, *n, 9) == 0 || call!(62, -*n, 9) == 0 || call!(234, *n, *n, 9) == 0 || call!(302, *n, 7, 0, 0) == 0 || call!(109, *n, 0) == 0).count();
+            call!(231, (hit != 0) as i32);
+        }
+        let mut s = 0i32;
+        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
+    });
+    // More than are kept: numbers of those that are gone are forgotten, and those of number 1 and of a group are not.
+    room("many one after another", &|| {
+        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+        if one == 0 {
+            let leader = call!(57);
+            if leader == 0 { call!(109, 0, 0); if call!(57) == 0 { loop { call!(34); } } call!(231, 0); }
+            call!(61, leader, 0, 0, 0);
+            let right = (0..3000).all(|n| { let p = call!(57); if p == 0 { call!(231, 0); } p == n + 4 && call!(61, p, 0, 0, 0) == p });
+            // The group's leader has gone long ago.
+            call!(231, !(right && call!(39) == 1 && call!(62, -leader, 0) == 0) as i32);
+        }
+        let mut s = 0i32;
+        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
+    });
+    room("a network of its own", &|| {
+        const WIRES: i64 = 0x4000_0000;
+        let far = |a: [u8; 4], port: u16| { let mut b = [0u8; 16]; b[0] = 2; b[2..4].copy_from_slice(&port.to_be_bytes()); b[4..8].copy_from_slice(&a); b };
+        let bad_first = call!(272, WIRES) == 0;
+        let post = call!(41, 2, 2, 0);
+        call!(49, post, far([127, 0, 0, 1], 7100).as_ptr(), 16);
+        call!(272, NEW | WIRES); map();
+        let mut bad = vec![bad_first, call!(0xA007, 0, 0, 0, 0, 0) >= 0];
+        // Everywhere, in every way, also from a port that is open outside.
+        for a in [[127, 0, 0, 1], [10, 0, 2, 2], [10, 0, 2, 3], [10, 0, 2, 15], [0; 4], [8, 8, 8, 8]] {
+            let s = call!(41, 2, 2, 0);
+            bad.extend([call!(49, s, far([0; 4], 7100).as_ptr(), 16) != 0, call!(44, s, a.as_ptr(), 4, 0, far(a, 7100).as_ptr(), 16) >= 0, call!(42, s, far(a, 53).as_ptr(), 16) == 0, call!(1, s, a.as_ptr(), 4) >= 0, call!(42, call!(41, 2, 1, 0), far(a, 80).as_ptr(), 16) == 0]);
+            call!(3, s);
+        }
+        let mut b = [0u8; 8];
+        bad.push(call!(45, post, b.as_mut_ptr(), 8, 0x40, 0, 0) >= 0);
+        // Rooms, ports and names without end: refused at some time or not, all of it goes with this program.
+        for _ in 0..200 { bad.push(call!(272, WIRES) != 0); for k in [1u8, 2] { let s = call!(41, 1, k, 0); bad.push(s >= 0 && call!(49, s, [1u8, 0, 0, k].as_ptr(), 4) != 0); let s = call!(41, 2, k, 0); bad.push(s >= 0 && call!(49, s, far([0; 4], 80).as_ptr(), 16) != 0); } }
+        bad
+    });
+    // Nobody else is in there now.
+    assert!(!Path::new("/new").exists() && Path::new("/etc/hostname").exists() && fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));
+    println!("every room held");
+}
+#[test]
+fn a_hostile_program_cannot_leave_its_rooms() {
+    if !ready() { return; }
+    let own = std::env::current_exe().unwrap();
+    let t = inside("attack-rooms", "/programs/attack --ignored --exact attack_rooms --nocapture\n/programs/hello-linux\n", &[("/programs/attack", &own)]);
+    has(&t, &["every room held", "Hello from a Linux program"]);
 }
 
 #[test]

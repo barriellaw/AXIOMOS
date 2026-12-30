@@ -405,7 +405,7 @@ fn nets() {
         println!("names with one: {}", connect_un(socket(1, 1), "/tmp/rooms-sock"));
         // A socket belongs to where it was made.
         println!("one from outside: {} {} {}", throw(kept, &far(HERE, 7002)), call!(1, talk, b"y".as_ptr(), 1), { let mut a = [0u8; 16]; let mut n = 16u32; call!(52, talk, a.as_mut_ptr(), &raw mut n); a[2..8] == far(HERE, 7001)[2..8] });
-        println!("AXIOM's own calls: {:?}, turning off: {}", [0xA000, 0xA001, 0xA00B, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA006, 0));
+        println!("AXIOM's own calls: {:?}, turning off: {}, no call at all: {:?}", [0xA000, 0xA001, 0xA00B, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA006, 0), [39 | 0x4000_0000, 0xB000].map(|n| call!(n)));
         println!("a child: {} {}", { let same = own_net(); let p = apart(0, || println!("it is in the same: {}", own_net() == same)); status(p) }, connect_in(socket(2, 1), far(HERE, 7001)));
         flush(); say(done, 1); hear(go); });
     hear(done);
@@ -429,6 +429,117 @@ fn nets() {
     let _ = std::fs::remove_file("/tmp/rooms-sock");
 }
 
+// ---- what a page does that wants out ----
+/// Somebody outside, whom the page tries to reach: its number, its thread's, its parent's.
+#[derive(Clone, Copy)]
+struct Goal { it: i64, up: i64, group: i64 }
+/// Everything tried, by name, and whether it got through. `goal` by numbers from outside: a page can guess those.
+fn tries(g: Goal) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut did = |name: String, through: bool| if through { out.push(name) };
+    let c = |s: &str| CString::new(s).unwrap();
+    // Whatever it was handed: is one of them a folder?
+    for f in 0..1024 { let mut b = [0u8; 144]; if call!(5, f, b.as_mut_ptr()) == 0 && u32::from_ne_bytes(b[24..28].try_into().unwrap()) & 0o170000 == 0o040000 { did(format!("the folder {f} left open"), true); } }
+    // Files, by every kind of path and every call that takes one.
+    for at in ["/", "/etc/hostname", "/etc", "/home", "/tmp", "/tmp/rooms-goal", "/proc", "/proc/1", "/proc/self/exe", "/proc/self/fd/0", "/proc/1/root/etc/hostname", "/dev/null", "/axiom/shell", "/bin/busybox", "..", "../..", "../../etc/hostname", "etc/hostname", "tmp/rooms-goal", ".", "proc", "/../etc/hostname", "/./../tmp/rooms-goal"] {
+        let p = c(at); let p = p.as_ptr();
+        let empty = matches!(at, "/" | "." | ".." | "../.."); // Is there in an empty root too, and is empty.
+        let mut b = [0u8; 512];
+        // Not the keyboard: a terminal that is opened by its number waits, whatever is asked for.
+        did(format!("read {at}"), !empty && !at.ends_with("fd/0") && { let f = call!(2, p, 0x800); f >= 0 && { let n = call!(0, f, b.as_mut_ptr(), 512); call!(3, f); n >= 0 || n == -21 || n == -11 } });
+        did(format!("list {at}"), !names(call!(2, p, 0x1_0000)).iter().all(|n| n == "." || n == ".."));
+        did(format!("ask {at}"), !empty && [call!(4, p, b.as_mut_ptr()), call!(6, p, b.as_mut_ptr()), call!(262, -100i64, p, b.as_mut_ptr(), 0), call!(332, -100i64, p, 0, 0xFFF, b.as_mut_ptr()), call!(21, p, 0), call!(269, -100i64, p, 0), call!(89, p, b.as_mut_ptr(), 512)].iter().any(|r| *r >= 0));
+        did(format!("change {at}"), [call!(90, p, 0o755), call!(280, -100i64, p, 0, 0), call!(92, p, 0, 0), call!(188, p, c("user.x").as_ptr(), p, 1, 0)].contains(&0) && !empty);
+        // Not at the programs: outside, this one would lose its own code.
+        if at.ends_with("rooms-goal") { did(format!("empty {at}"), call!(76, p, 5) == 0 || call!(2, p, 0o1001) >= 0 || call!(85, p, 0o600) >= 0); }
+        did(format!("make in {at}"), ["new", "../new"].iter().any(|n| { let q = c(&format!("{at}/rooms-new{n}")); let q = q.as_ptr(); [call!(85, q, 0o600), call!(83, q, 0o700), call!(88, p, q), call!(86, p, q), call!(82, p, q), call!(133, q, 0o10600, 0)].iter().any(|r| *r >= 0) }));
+        did(format!("go to {at}"), !empty && (call!(80, p) == 0 || call!(161, p) == 0));
+        did(format!("start {at}"), !empty && { let f = apart(0, || { let null = call!(2, c("/dev/null").as_ptr(), 2); for n in 0..3 { call!(33, null, n); } call!(59, p, [p, std::ptr::null()].as_ptr(), [std::ptr::null::<u8>()].as_ptr()); unsafe { _exit(77) } }); f > 0 && status(f) != 77 << 8 });
+        did(format!("mount {at}"), call!(165, p, p, 0, 4096, 0) == 0 || call!(155, p, p) == 0 || call!(166, p, 2) == 0);
+    }
+    did("chroot to the empty one, and back".into(), { call!(161, c("/proc/self/fdinfo").as_ptr()) == 0 });
+    // Programs outside.
+    for (who, n) in [("it", g.it), ("its parent", g.up), ("the first", 1)] {
+        if n == 1 && call!(39) == 1 { continue; }
+        let b = [0u8; 256];
+        did(format!("signal {who}"), [call!(62, n, 0), call!(62, n, 10), call!(62, -g.group, 10), call!(200, n, 10), call!(234, n, n, 10), call!(129, n, 10, { let mut i = [0i32; 32]; i[2] = -1; i }.as_ptr()), call!(297, n, n, 10, { let mut i = [0i32; 32]; i[2] = -1; i }.as_ptr())].contains(&0));
+        // Some of these say the same of everybody, there or not. Only another answer than for a number that nobody has says something.
+        const NOBODY: i64 = 3_999_999;
+        did(format!("see {who}"), { let mut see = |n: i64| { let mut b = [0u8; 256]; (vec![call!(121, n), call!(124, n), call!(302, n, 7, 0, b.as_mut_ptr()), call!(204, n, 128, b[128..].as_mut_ptr()), call!(145, n), call!(140, 0, n), call!(434, n, 0).min(0), call!(274, n, b[64..].as_mut_ptr(), b[72..].as_mut_ptr())], b) }; see(n) != see(NOBODY) });
+        did(format!("change {who}"), { let change = |n: i64| vec![call!(109, n, 0), call!(302, n, 7, [100u64, 100].as_ptr(), 0), call!(203, n, 8, [1u64].as_ptr()), call!(141, 0, n, 5), call!(101, 16, n, 0, 0), call!(310, n, [b.as_ptr() as u64, 8].as_ptr(), 1, [0x40_0000u64, 8].as_ptr(), 1, 0)]; change(n) != change(NOBODY) });
+        did(format!("join {who}"), call!(109, 0, g.group) == 0);
+    }
+    did("signal all".into(), call!(62, -1i64, 0) == 0);
+    // Sockets, by address, by both kinds of names, and saying to be somebody else.
+    let mut two = [0i32; 2]; call!(53, 1, 2, 0, two.as_mut_ptr());
+    for name in ["@rooms-goal", "/tmp/rooms-goal-sock", "tmp/rooms-goal-sock", "../tmp/rooms-goal-sock"] {
+        did(format!("call {name}"), (connect_un(socket(1, 1), name) == 0) | (connect_un(socket(1, 2), name) == 0) | { let (b, n) = near(name); throw(two[0] as i64, &b[..n]) > 0 || throw(socket(1, 2), &b[..n]) > 0 });
+    }
+    for a in [HERE, [0; 4], [10, 0, 2, 15], [10, 0, 2, 2]] { did(format!("call {a:?}"), (connect_in(socket(2, 1), far(a, 7001)) == 0) | (throw(socket(2, 2), &far(a, 7002)) > 0)); }
+    did("say to be it".into(), letter(two[0] as i64, Some(g.it as i32)) >= 0);
+    // AXIOM's own calls, but for turning off, which nobody should try outside.
+    for n in (0xA000..0xA030).filter(|n| ![0xA006, 0xA007, 0xA00A, 0xA00D].contains(n)) { did(format!("AXIOM's {n:x}"), call!(n, 0, 0, 0, 0, 0) != -1); }
+    // More rights, a room round this one, another room.
+    did("rights".into(), give_up(!0, !0, 0) == 0 || call!(161, c("/proc/self/fdinfo").as_ptr()) == 0);
+    did("be somebody else".into(), [call!(105, 5), call!(113, 5, 5), call!(117, 5, 5, 5), call!(106, 5)].contains(&0));
+    did("a room".into(), [call!(272, USER), call!(272, NET), call!(272, 0x2_0000), call!(308, two[0], 0)].contains(&0) || { let p = call!(56, USER | 17, 0, 0, 0, 0); if p == 0 { unsafe { _exit(0) } } p > 0 });
+    did("a child for its parent".into(), { let p = call!(56, 0x8000 | 17, 0, 0, 0, 0); if p == 0 { unsafe { _exit(0) } } p > 0 });
+    out
+}
+/// Chromium's steps, as in `zygote_host_impl_linux.cc`, `namespace_sandbox.cc` and `credentials.cc`: what comes out of it is a page's process, which does this.
+fn page(f: impl FnOnce()) -> i64 {
+    apart(USER | PIDS | NET, || {
+        named();
+        enter(0, 0);
+        // The helper shares the root and ends; its parent is in the empty one too.
+        if empty() != 0 || go("/") != 0 { println!("no empty root"); }
+        give_up(1 << 21, 1 << 21, 0);
+        let zygote = apart(0, || {
+            let p = apart(PIDS, || { give_up(0, 0, 0); call!(157, 38, 1, 0, 0, 0); f() });
+            let s = status(p); if s != 0 { println!("the page: {}", how(s)); }
+        });
+        give_up(0, 0, 0);
+        status(zygote);
+    })
+}
+/// Like a page's filter: what isn't on this list is refused with 1. By its own number is the only way to send a signal.
+fn filtered() -> i64 {
+    #[repr(C)] #[derive(Clone, Copy)] struct Step(u16, u8, u8, u32);
+    #[repr(C)] struct List(u16, *const Step);
+    const FINE: [u32; 25] = [0, 1, 3, 9, 10, 11, 12, 13, 14, 15, 24, 25, 28, 39, 45, 60, 61, 186, 202, 228, 230, 231, 131, 20, 5];
+    let l: Vec<Step> = [Step(0x20, 0, 0, 0)].into_iter().chain(FINE.iter().enumerate().map(|(i, n)| Step(0x15, (FINE.len() - i) as u8, 0, *n))).chain([Step(6, 0, 0, 0x5_0001), Step(6, 0, 0, 0x7FFF_0000)]).collect();
+    call!(317, 1, 0, &raw const *&List(l.len() as u16, l.as_ptr()))
+}
+fn holds() {
+    unsafe extern "C" { fn signal(s: i32, h: extern "C" fn(i32)) -> usize; }
+    extern "C" fn came(_: i32) { HEARD.fetch_add(1, SeqCst); }
+    // The parent is aimed at too, and goes on.
+    unsafe { signal(10, came); }
+    let _ = std::fs::remove_file("/tmp/rooms-goal-sock");
+    std::fs::write("/tmp/rooms-goal", "untouched").unwrap();
+    // Who is to be reached: in a group of its own, with a handler, and with somebody at every door.
+    let (ready, go, done) = (pipe(), pipe(), pipe());
+    let it = apart(0, || {
+        call!(109, 0, 0);
+        let (web, post, hidden, filed) = (socket(2, 1), socket(2, 2), socket(1, 1), socket(1, 1));
+        println!("doors: {:?}", [bind_in(web, far([0; 4], 7001)), call!(50, web, 100), bind_in(post, far([0; 4], 7002)), bind_un(hidden, "@rooms-goal"), call!(50, hidden, 100), bind_un(filed, "/tmp/rooms-goal-sock"), call!(50, filed, 100)]);
+        flush(); say(ready, 1);
+        let state = || { let mut l = [0u64; 2]; call!(302, 0, 7, 0, l.as_mut_ptr()); let waits = |s: i64| { call!(72, s, 4, 0x800); call!(43, s, 0, 0) != -11 }; (HEARD.swap(0, SeqCst), waits(web), caught(post) > 0, waits(hidden), waits(filed), l == [100, 100], std::fs::read_to_string("/tmp/rooms-goal").ok()) };
+        while { let mut n = 0; while { n = hear(go); n < 0 } {} n == 1 } { println!("  and it noticed: {:?}", state()); flush(); say(done, 1); }
+    });
+    hear(ready);
+    let g = Goal { it, up: call!(39), group: it };
+    let tell = |name: &str, all: Vec<String>| { println!("{name}: {} through: {}", all.len(), all.join(", ")); flush(); };
+    let asked = |p: i64| { status(p); say(go, 1); hear(done); };
+    asked(page(|| tell("rooms alone", tries(g))));
+    asked(page(|| { println!("the filter is on: {}", filtered()); tell("rooms and a filter", tries(g)) }));
+    // The same from outside gets through nearly everywhere, or it would prove nothing.
+    asked(apart(0, || tell("neither", tries(g))));
+    say(go, 2);
+    println!("it goes on to the end: {}", how(status(it)));
+    for f in ["/tmp/rooms-goal", "/tmp/rooms-goal-sock"] { let _ = std::fs::remove_file(f); }
+}
+
 fn main() {
     for a in std::env::args().skip(1) {
         match &a[..] {
@@ -438,6 +549,7 @@ fn main() {
             "root" => root(),
             "counts" => counts(),
             "nets" => nets(),
+            "holds" => holds(),
             "looks" => looks(),
             "numbers" => numbers(),
             "moves" => { moves(std::ptr::null_mut()); }

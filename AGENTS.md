@@ -183,11 +183,12 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whatever makes an open file readable or writable raises a count that `Open::arrivals` gives out.
   Without it, a program waiting with edge-triggered epoll hangs.
 - Whatever is a new way to a file's bytes or its length asks `Node::unsealed` before it changes anything. A place in memory that a sealed file must not be written through is made `ro`: `mprotect` goes by that.
-- `/dev/stdin`, `/dev/fd/N` and `/proc/self/fd/N` are known by `number` in `sys.rs` alone, before any link is followed: the links in `/proc` belong to whoever looked there last.
+- A path that may end at one of the program's own numbers (`/dev/stdin`, `/proc/self/fd/N`, a link to them) is looked up with `fs::find`; `resolve` knows only files and folders. The text of those links helps nobody: a pipe has no name.
+  A new file is made where `fs::future` says, never at the path itself: that may be a link.
 - `refresh_proc` fills only what the path leads to. Whatever goes through all programs there shows empty folders for the others; ask `task::procs` instead.
 - In `xserver`, who may draw in another process' window is decided by `near`, and only `paper` and the requests in spec 46 ask it. Whatever reads a window, or changes more than its dots, goes through `drawable`, `mine` or `owner`.
   An event of the pointer names device 4 as where it comes from (`source`): without it Qt's wheel stops.
-- In `winrun` the program's threads are counted in `THREADS`, never by `/proc`: AXIOM has threads of its own there.
+- In `winrun` the program's threads are counted in `THREADS`, never by `/proc`. A thread that is AXIOM's own starts with `own_thread` or the standard library, or the program waits for it for ever when its first thread leaves.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
 - An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused. Filters are 22 before any address is looked at: programs take 14 for "there are filters".

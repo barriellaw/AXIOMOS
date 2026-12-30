@@ -208,7 +208,7 @@ Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-
 a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
 
 **Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22, also 4, which asks for large
-pages. The name is read (14; 22 when longer than 249 bytes) and kept nowhere. Its mode is 0777, or 0666 with 8. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else.
+pages. The name is read (14; 22 when longer than 249 bytes) and kept nowhere. Its mode is 0777, or 0666 with 8. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else, also for an ordinary file that programs share.
 
 | Seal | From then on, error 1 for |
 |---|---|
@@ -224,15 +224,16 @@ share memory this is a promise: whoever checks it and then reads twice relies on
 Who has a place is found by looking through the places of all programs, which `/proc` did at every look until now.
 
 **A number opened again.** Opening `/proc/self/fd/N`, `/proc/<own number>/fd/N`, `/dev/fd/N`, `/dev/stdin`, `/dev/stdout` or `/dev/stderr` gives a file or a folder a new opening, with the rights asked for, at its beginning, as Linux does. Until now the first and the third were
-the same opening, with the old rights: Brave asks this way for one that can only read, looks, and stops. The last three led to whichever program had looked at `/proc` last, and `echo x > /dev/stdout` into a pipe replaced that name with a file, for everybody. What isn't a file (a pipe, a terminal, a
+the same opening, with the old rights: Brave asks this way for one that can only read, looks, and stops. The last three led to whichever program had looked at `/proc` last, and `echo x > /dev/stdout` into a pipe replaced that name with a file, for everybody. The same holds when a person's own link leads to one of these names, so they are looked for each time a link was followed (`walk` in `fs.rs`). What isn't a file (a pipe, a terminal, a
 socket) stays the same opening. The flags count as in any `open`: a file isn't a folder (20), a folder isn't written (21), no link followed (40), nothing there before (17), emptied when asked. The new opening keeps the old one's path, by which `mmap` knows what is kept on a disk.
-A number that isn't open is 2. It is written in one way only: no zeros before it, no sign, and none above 32 bits.
+A number that isn't open is 2, and nothing is made in its place. It is written in one way only, and so is the program's own: no zeros before it, no sign, and none above 32 bits.
+Whoever makes a file through a link that leads nowhere gets the file that the link names; until now the link itself was replaced. With "only something new" (0o300) a link is 17, wherever it leads.
 **So a number that can only read protects nothing:** whoever has it can open it again for writing, here as on Linux. Only seals do.
 
 **A program's threads.** `/proc/N/task/M` with `comm`, `stat` and `status` (with `Tgid` and `NSpid`), for each thread M that hasn't ended. The folder `task` counts as many links as threads and two more (`stat`, or `fstat` on it), by which programs find out whether they have only one.
-A folder held open shows what was there when it was opened. Writing there is refused (13): it would be lost, and `pthread_setname_np` would say that it had worked. Error 12 when there isn't memory for the list.
-`/proc` is made anew at each look. From now on a look fills only the folder of the program it leads to, `task` only when it leads there, and of the threads only the one it leads to. Before, each look cost everything about all programs.
-Windows programs whose first thread ends (`ExitThread`) waited for this folder to have one thread, and ended at once as there was none. `winrun` counts the program's own threads now: the one that plays a sound isn't one.
+A folder held open shows what was there when it was opened, also its count of links, however often somebody looks at `/proc` meanwhile. Writing there is refused (13): it would be lost, and `pthread_setname_np` would say that it had worked. Error 12 when there isn't memory for the list.
+`/proc` is made anew at each look. From now on a look fills only the folder of the program it leads to, `task` only when it leads there, and of the threads only the one it leads to. When a link in `/proc` leads on to another program or to threads (`/proc/self/fd/N/stat`, `/proc/N/cwd/…`), it is filled again for those. Before, each look cost everything about all programs.
+Windows programs whose first thread ends (`ExitThread`) waited for this folder to have one thread, and ended at once as there was none. `winrun` counts the program's own threads now: the one that plays a sound isn't one, nor is the one behind an open sound device.
 
 **The window server.**
 

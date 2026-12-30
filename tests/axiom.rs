@@ -1841,6 +1841,10 @@ fn seals_against_harm() {
     macro_rules! ask { ($($a:expr),*) => {{ let r = unsafe { syscall($($a as i64),*) }; if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } }} }
     const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
     for at in [KERNEL, 1u64 << 60, (1 << 47) - 8, 8] { assert_eq!(ask!(319, at, 2), -14); }
+    for bad in [4, 20, 24, 32, 1 << 31] { assert_eq!(ask!(319, c"m".as_ptr(), bad), -22); }
+    // An ordinary file has none, also while it is shared.
+    let f = ask!(2, c"/tmp/ordinary".as_ptr(), 0o102, 0o600);
+    assert_eq!((ask!(77, f, 4096), ask!(9, 0, 4096, 3, 1, f, 0) > 0, ask!(72, f, 1034, 0), ask!(72, f, 1033, 2)), (0, true, -22, -22));
     let sealable = || { let f = ask!(319, c"m".as_ptr(), 2); assert_eq!((ask!(77, f, 8192), ask!(18, f, b"one".as_ptr(), 3, 0)), (0, 3)); f };
     let has = |f: i64| { let mut b = [0u8; 3]; assert_eq!(ask!(17, f, b.as_mut_ptr(), 3, 0), 3); b };
     let mut p = [0i32; 2];
@@ -3607,12 +3611,12 @@ fn a_program_that_asks(name: &str) {
     let _ = fs::remove_file(data);
 }
 /// Turns the wheel over a long text. Qt and GTK each go by the version of XInput and by the device that an event says it comes from.
-fn a_program_that_is_scrolled(name: &str, asks: &str) {
+fn a_program_that_is_scrolled(name: &str, before: &str, asks: &str) {
     if !ready() { return; }
     let Ok(program) = fs::read(format!("/usr/bin/{name}")) else { assert!(std::env::var_os("AXIOM_NO_SKIP").is_none(), "{name} is missing"); println!("SKIPPED: {name} is missing"); return };
     let data = save_disk(&format!("{name}w"), 1024);
     let long: String = (0..400).map(|n| format!("{n} {}\n", "wheel ".repeat(n % 9 + 1))).collect();
-    let mut d = desk_with(&format!("{name}w"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/long", long.as_bytes()), ("/a", format!("/axiom/{name} {asks} 2> /home/err\n").as_bytes())]);
+    let mut d = desk_with(&format!("{name}w"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/long", long.as_bytes()), ("/a", format!("{before}/axiom/{name} {asks} 2> /home/err\n").as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash a");
     let (x, top, y) = light(&mut d);
     let (x, y) = (x as u32 + 120, (top + y) as u32 / 2);
@@ -3630,11 +3634,12 @@ fn a_program_that_is_scrolled(name: &str, asks: &str) {
     let _ = fs::remove_file(data);
 }
 #[test]
-fn the_wheel_scrolls_in_a_qt_program() { a_program_that_is_scrolled("kdialog", "--textbox /axiom/long 500 400"); }
+fn the_wheel_scrolls_in_a_qt_program() { a_program_that_is_scrolled("kdialog", "", "--textbox /axiom/long 500 400"); }
 #[test]
-fn the_wheel_scrolls_in_a_gtk_program() { a_program_that_is_scrolled("zenity", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
+fn the_wheel_scrolls_in_a_gtk_program() { a_program_that_is_scrolled("zenity", "", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
+/// AXIOM asks GTK 3 to keep to X11's own events. Here it doesn't, so this is about XInput too.
 #[test]
-fn the_wheel_scrolls_in_an_older_gtk_program() { a_program_that_is_scrolled("yad", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
+fn the_wheel_scrolls_in_an_older_gtk_program() { a_program_that_is_scrolled("yad", "busybox env -u GDK_CORE_DEVICE_EVENTS ", "--text-info --width=500 --height=400 --filename=/axiom/long"); }
 /// Letters that only a German keyboard has, and those of its third level.
 fn a_program_with_a_german_keyboard(name: &str) {
     if !ready() || !tools() { return; }
@@ -7042,8 +7047,8 @@ fn one_clipboard_for_all_programs() {
 #[test]
 fn a_programs_first_thread_ends_before_the_others() {
     if !ready() { return; }
-    let t = inside("firstends", "/programs/sounds.exe l\necho l ended $?\n", &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
-    has(&t, &["the first thread ends\nthe other one is done\nl ended 7\n"]);
+    let t = inside("firstends", "/programs/sounds.exe l\necho l ended $?\nbusybox timeout 10 /programs/sounds.exe o\necho o ended $?\n", &[("/programs/sounds.exe", &Path::new(axiom_host::SOCKETS).with_file_name("sounds.exe"))]);
+    has(&t, &["the first thread ends\nthe other one is done\nl ended 7\nthe first thread ends\nthe other one is done\no ended 7\n"]);
 }
 /// The MD5 sum of 1,048,576 times the letter x.
 const XS: &str = "b561f87202d04959e37588ee05cf5b10";
@@ -7379,7 +7384,8 @@ fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&s
     // What it says goes into a file of its own: its crash reporter goes on for a moment after it, and would write over the last line.
     all.insert("/axiom/b".into(), format!("{first}/axiom/brave/brave --no-sandbox --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n").into_bytes());
     let extra: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
-    let mut d = desk_on(net, name, Some(&data), &extra, &["-no-reboot"]);
+    // Read whole at the start, it alone takes half of the usual 1 GB, and what is left isn't enough for a page.
+    let mut d = desk_on(net, name, Some(&data), &extra, if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "2048"] } else { &["-no-reboot"] });
     d.appears(1);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash b");
     Some((d, data))

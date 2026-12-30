@@ -326,33 +326,36 @@ unsafe fn env_block(p: usize, w: bool) -> Option<Vec<(String, String)>> {
 /// How many threads the program has started that are still there. AXIOM's own, such as the one that plays a sound, don't count.
 static THREADS: AtomicU32 = AtomicU32::new(0);
 /// Starts a thread that runs a Windows function.
-pub fn thread(f: usize, arg: usize, stack: usize, suspended: bool) -> (H, u32) {
+pub fn thread(f: usize, arg: usize, stack: usize, suspended: bool) -> (H, u32) { begin(f, arg, stack, suspended, true) }
+/// The same for a thread that is AXIOM's: the program doesn't wait for it when its first one leaves.
+pub fn own_thread(f: usize, arg: usize) -> H { begin(f, arg, 0, false, false).0 }
+fn begin(f: usize, arg: usize, stack: usize, suspended: bool, counts: bool) -> (H, u32) {
     let code = Arc::new(Mutex::new(None));
     let o = Arc::new(Obj::Thread { code: code.clone(), id: AtomicU32::new(0) });
     let (tx, rx) = std::sync::mpsc::channel();
     // Before it is there: the first thread may be leaving.
-    THREADS.fetch_add(1, SeqCst);
+    if counts { THREADS.fetch_add(1, SeqCst); }
     let r = std::thread::Builder::new().stack_size(stack.max(1 << 20) + (256 << 10)).spawn(move || {
         thread_block();
         let _ = tx.send(tid());
-        DONE.with(|d| *d.borrow_mut() = Some(code));
+        DONE.with(|d| *d.borrow_mut() = Some((code, counts)));
         tls_callbacks(2);
         let f: extern "win64" fn(usize) -> u32 = unsafe { std::mem::transmute(f) };
         let r = f(arg);
         end_thread(r)
     });
     let _ = suspended;
-    if r.is_err() { THREADS.fetch_sub(1, SeqCst); set_error(8); return (0, 0); }
+    if r.is_err() { if counts { THREADS.fetch_sub(1, SeqCst); } set_error(8); return (0, 0); }
     let id = rx.recv().unwrap_or(0);
     if let Obj::Thread { id: i, .. } = &*o { i.store(id, SeqCst); }
     (add_arc(o), id)
 }
 type Code = Arc<Mutex<Option<u32>>>;
-thread_local! { static DONE: std::cell::RefCell<Option<Code>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static DONE: std::cell::RefCell<Option<(Code, bool)>> = const { std::cell::RefCell::new(None) }; }
 pub fn end_thread(r: u32) -> ! {
     tls_callbacks(3);
     fls_cleanup();
-    if let Some(c) = DONE.with(|d| d.borrow_mut().take()) { *c.lock().unwrap() = Some(r); changed(); THREADS.fetch_sub(1, SeqCst); loop { syscall(60, [0; 6]); } }
+    if let Some((c, counts)) = DONE.with(|d| d.borrow_mut().take()) { *c.lock().unwrap() = Some(r); changed(); if counts { THREADS.fetch_sub(1, SeqCst); } loop { syscall(60, [0; 6]); } }
     // The first thread leaving ends the program once the others are done.
     loop { if THREADS.load(SeqCst) == 0 { std::process::exit(r as i32); } std::thread::sleep(Duration::from_millis(5)); }
 }

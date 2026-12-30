@@ -195,7 +195,7 @@ The same `identify` feeds the Programs window's labels and the `EXPLAIN` system 
   `fs::init` turns each into a symbolic link. This is how `/bin/sh` and the BusyBox commands
   appear.
 - `/proc` is refreshed on demand (`refresh_proc`), and only what the path leads to: one program's folder, one thread's. The others are there with nothing in them until somebody looks into them.
-- `/dev/stdin`, `/dev/fd/N` and `/proc/self/fd/N` never go through `/proc`: `number` in `sys.rs` knows them, and `open` makes a new opening of the file.
+- `/dev/stdin`, `/dev/fd/N` and `/proc/self/fd/N` end at a number of the program's own. `walk` in `fs.rs` looks for one each time a link was followed; `find` gives what is open there, and `open` makes a new opening when it is a file.
 - Memory from `memfd_create` can be sealed (`Pages::seals`): what a seal forbids is asked with `Node::unsealed`.
 
 ## Keeping files

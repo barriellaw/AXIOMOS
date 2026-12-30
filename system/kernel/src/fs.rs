@@ -23,9 +23,11 @@ fn changed() { *CHANGES.get() += 1; }
 /// A file's bytes in whole pages, by page number, so that programs can have the same pages in their memory.
 /// A page that is missing reads as zeros and is made when it is first needed. None is given back before the
 /// file is gone, because programs' page tables may still lead to it.
-pub struct Pages { frames: BTreeMap<u64, u64>, len: u64, /** What may never be done to it again, see `seal`. */ seals: u32 }
+pub struct Pages { frames: BTreeMap<u64, u64>, len: u64, /** What may never be done to it again, see `seal`. None: it isn't memory that a program asked for by itself. */ seals: Option<u32> }
 impl Default for Pages { fn default() -> Pages { Pages::new(0) } }
 const PAGES_MAX: u64 = 1 << 40;
+/// So many links and more: see `names_it_has`.
+const COUNTS: u32 = 1 << 30;
 /// Seals: no more seals, no shorter, no longer, no writing, no new way to write, no other mode. `SEAL` is there from the start where nobody asked for seals.
 pub const SEAL: u32 = 1;
 pub const SHRINK: u32 = 2;
@@ -35,9 +37,9 @@ pub const LATER: u32 = 16;
 pub const EXEC: u32 = 32;
 impl Pages {
     pub fn len(&self) -> u64 { self.len }
-    pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len, seals: SEAL } }
-    /// Memory that takes seals.
-    pub fn sealable(seals: u32) -> Pages { Pages { frames: BTreeMap::new(), len: 0, seals } }
+    pub fn new(len: u64) -> Pages { Pages { frames: BTreeMap::new(), len, seals: None } }
+    /// Memory that has seals and may take more.
+    pub fn sealable(seals: u32) -> Pages { Pages { frames: BTreeMap::new(), len: 0, seals: Some(seals) } }
     fn page(&mut self, n: u64) -> Option<u64> {
         if let Some(p) = self.frames.get(&n) { return Some(*p); }
         let p = mem::alloc_user()?;
@@ -195,11 +197,11 @@ impl Node {
     }
     pub fn on_disk(&self) -> bool { matches!(*self.kind.borrow(), Kind::File(Data::Disk(_) | Data::Later(_))) }
     /// Which seals it has. None: it isn't memory of the kind that can have any.
-    pub fn seals(&self) -> Option<u32> { match &*self.kind.borrow() { Kind::File(Data::Shared(p)) => Some(p.seals), _ => None } }
+    pub fn seals(&self) -> Option<u32> { match &*self.kind.borrow() { Kind::File(Data::Shared(p)) => p.seals, _ => None } }
     /// All that asking for these seals means. One that is a program and stays one may not change either: it would be another program.
     pub fn implied(&self, new: u32) -> u32 { new | if new & EXEC != 0 && self.mode.get() & 0o111 != 0 { SHRINK | GROW | WRITE | LATER } else { 0 } }
     pub fn seal(&self, more: u32) {
-        if let Kind::File(Data::Shared(p)) = &mut *self.kind.borrow_mut() { p.seals |= more; }
+        if let Kind::File(Data::Shared(Pages { seals: Some(s), .. })) = &mut *self.kind.borrow_mut() { *s |= more; }
     }
     /// Error 1: a seal forbids it. Whatever is a new way to a file's bytes or its length asks here.
     pub fn unsealed(&self, by: u32) -> Result<(), i32> { if self.seals().is_some_and(|s| s & by != 0) { Err(1) } else { Ok(()) } }
@@ -271,6 +273,10 @@ impl Node {
         r
     }
     pub fn unlock(&self, who: Owner) { if self.locks.borrow().is_some() { self.locks(|l| l.release(who)); } }
+    /// How many names it has. A folder has one, but for one of threads, which counts them as Linux does: that stays right while somebody holds it.
+    pub fn names_it_has(&self) -> u32 {
+        match &*self.kind.borrow() { Kind::Dir(m) if self.links.get() >= COUNTS => m.len() as u32 + 2, Kind::Dir(_) => self.links.get().max(1), _ => self.links.get() }
+    }
     fn named(&self) { self.links.set(self.links.get() + 1); self.touched(); }
     fn unnamed(&self) { self.links.set(self.links.get() - 1); self.touched(); }
     pub fn list(&self) -> Vec<(String, NodeRef)> {
@@ -317,12 +323,32 @@ pub fn split(path: &str) -> (&str, &str) {
 }
 /// Why there is nothing with this name: it isn't there, or it's too long to be. Longer ones from an older AXIOM can be there, so look first.
 pub fn absent(name: &str) -> i32 { if name::len(name) > name::LONGEST { 36 } else { 2 } }
+/// What a path leads to: something with a name, and its real path, or what the program has open under a number. That has a name in `/proc`, which is a link
+/// whose text helps nobody: a pipe has no name, and a file may have lost its own.
+pub enum Found { Node(NodeRef, String), Open(OpenRef) }
+/// Which number of the program's own this is, if it is one. They are written in one way only, and none is larger than 32 bits: `file` would cut it down to another one.
+fn number(path: &str) -> Option<u32> {
+    let plain = |n: &str| (n == "0" || !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse::<u32>().ok())?;
+    let (who, n) = path.trim_end_matches('/').strip_prefix("/proc/")?.split_once("/fd/")?;
+    let own = task::try_cur()?.proc.pid;
+    (who == "self" || plain(who)? as i32 == own).then(|| plain(n))?
+}
 /// Follows links; returns the node and its real path.
-pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
-    let (mut path, mut fresh) = (path.to_string(), false);
+pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> { match walk(path, follow, false)? { Found::Node(n, real) => Ok((n, real)), Found::Open(_) => Err(2) } }
+pub fn find(path: &str, follow: bool) -> Result<Found, i32> { walk(path, follow, true) }
+/// `any`: also what is open and no file or folder.
+fn walk(path: &str, follow: bool, any: bool) -> Result<Found, i32> {
+    let (mut path, mut fresh) = (path.to_string(), None);
     'again: for _ in 0..20 {
-        // Also when a link led there, such as /dev/stdin.
-        if !fresh && (path == "/proc" || path.starts_with("/proc/")) { refresh_proc(&path)?; fresh = true; }
+        // Looked at each time a link was followed: it can lead to a number, and to another program's folder.
+        if follow && let Some(n) = number(&path) {
+            let o = crate::sys::file(n.into()).map_err(|_| 2)?;
+            match &o.what { What::Node(n) if n.is_file() || n.is_dir() => return Ok(Found::Node(n.clone(), o.path.clone())), _ if any => return Ok(Found::Open(o)), _ => {} }
+        }
+        if path == "/proc" || path.starts_with("/proc/") {
+            let now = wanted(&path);
+            if fresh != Some(now) { refresh_proc(now)?; fresh = Some(now); }
+        }
         let mut n = root();
         let mut done = String::new();
         let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
@@ -340,7 +366,7 @@ pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> {
             done = format!("{done}/{p}");
             n = next;
         }
-        return Ok((n, if done.is_empty() { "/".into() } else { done }));
+        return Ok(Found::Node(n, if done.is_empty() { "/".into() } else { done }));
     }
     Err(40)
 }
@@ -354,6 +380,16 @@ pub fn place(path: &str) -> Result<(NodeRef, String, String), i32> {
     let (d, real) = resolve(d, true)?;
     if !d.is_dir() { return Err(20); }
     Ok((d, name.to_string(), format!("{}/{name}", real.trim_end_matches('/'))))
+}
+/// Where a file would come to be: links are followed also when the last one leads nowhere. Nothing comes to be in `/proc`.
+pub fn future(path: &str) -> Result<String, i32> {
+    let mut path = path.to_string();
+    for _ in 0..20 {
+        let Ok((n, real)) = resolve(&path, false) else { let real = place(&path)?.2; return if real.starts_with("/proc/") { Err(2) } else { Ok(real) } };
+        let Kind::Link(t) = &*n.kind.borrow() else { return Ok(real) };
+        path = normalize(split(&real).0, t);
+    }
+    Err(40)
 }
 pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
     let (d, name) = parent(path)?;
@@ -434,12 +470,16 @@ fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
 }
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
 /// into a folder would free its pages while programs still have them mapped.
-/// `path` says what for. The folder of a program is filled only when it leads there, and its threads only when it leads to them: some programs look here
-/// very often, and each look would cost everything about all programs otherwise.
-fn refresh_proc(path: &str) -> Result<(), i32> {
+/// What a path in `/proc` leads to: which program, whether to its threads, and to which.
+type Wanted = (Option<i32>, bool, Option<i32>);
+fn wanted(path: &str) -> Wanted {
     let mut want = path.split('/').filter(|p| !p.is_empty()).skip(1);
-    let whose: Option<i32> = match want.next() { Some("self") => task::try_cur().map(|t| t.proc.pid), Some(n) => n.parse().ok(), None => None };
-    let (threads_too, thread_of) = (want.next() == Some("task"), want.next().and_then(|n| n.parse::<i32>().ok()));
+    let whose = match want.next() { Some("self") => task::try_cur().map(|t| t.proc.pid), Some(n) => n.parse().ok(), None => None };
+    (whose, want.next() == Some("task"), want.next().and_then(|n| n.parse().ok()))
+}
+/// The folder of a program is filled only when it leads there, and its threads only when it leads to them: some programs look here
+/// very often, and each look would cost everything about all programs otherwise.
+fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
     let file = |s: String| bytes(s.into_bytes());
     let (free, total) = crate::mem::usage();
@@ -466,7 +506,6 @@ fn refresh_proc(path: &str) -> Result<(), i32> {
             if mem::usage().0 < all().count() as u64 * each + (16 << 20) { return Err(12); }
             for t in all() { threads.insert(format!("{}", t.tid), Node::new(if thread_of == Some(t.tid) { folder(thread(t)) } else { Kind::Dir(BTreeMap::new()) }, 0o555)); }
         }
-        let count = threads.len() as u32;
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
             ("cwd".into(), Node::new(Kind::Link(pr.cwd.borrow().clone()), 0o777)),
@@ -484,7 +523,7 @@ fn refresh_proc(path: &str) -> Result<(), i32> {
                 fd
             }),
         ]);
-        if let Some(t) = d.get("task") { t.links.set(t.links.get() + 1 + count); }
+        if let Some(t) = d.get("task") { t.links.set(COUNTS + 1); }
         m.insert(format!("{}", pr.pid), Node::new(folder(d), 0o555));
     }
     if let Some(t) = task::try_cur() { m.insert("self".into(), Node::new(Kind::Link(format!("{}", t.proc.pid)), 0o777)); }

@@ -2,7 +2,7 @@
 //! computer too and compares, so it prints facts, and no numbers that depend on the computer.
 use std::{ffi::CString, fs, io::Write, sync::mpsc, time::Duration};
 
-unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn fork() -> i32; fn _exit(c: i32) -> !; fn __errno_location() -> *mut i32; }
+unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn fork() -> i32; fn getppid() -> i32; fn _exit(c: i32) -> !; fn __errno_location() -> *mut i32; }
 /// The answer, or the error's number below 0.
 macro_rules! call { ($n:expr $(, $a:expr)*) => {{ let r = unsafe { syscall($n $(, $a as u64)*) }; if r < 0 { -unsafe { *__errno_location() } as i64 } else { r } }} }
 
@@ -165,6 +165,35 @@ fn opened(dir: &str) {
     let said = other(|| { call!(33, l[1], 1); let o = open("/dev/stdout", 0o1101); call!(1, o, b"through".as_ptr(), 7); 0 });
     println!("a pipe: {said} {:?} {:?}", read(l[0] as i64, 20), fs::read_link("/dev/stdout").unwrap());
     println!("only its name: {}", worked(again(f, 0o10000000)));
+    // The same through a person's own link. The link stays, and so does one that leads nowhere: what it names is made.
+    let [log, far, gone] = ["log", "far", "gone"].map(|n| format!("{dir}/{n}"));
+    std::os::unix::fs::symlink("/dev/stdout", &log).unwrap();
+    std::os::unix::fs::symlink("gone", &far).unwrap();
+    let kind = |p: &str| fs::symlink_metadata(p).map_or("nothing", |m| if m.is_symlink() { "a link" } else { "a file" });
+    let l = line();
+    let said = other(|| { call!(33, l[1], 1); let o = open(&log, 0o1101); call!(1, o, b"by link".as_ptr(), 7); 0 });
+    println!("by one's own link: {said} {:?} {}", read(l[0] as i64, 20), kind(&log));
+    println!("with nothing open there: {} {}", other(|| { call!(3, 1); -open(&log, 0o1101) as i32 }), kind(&log));
+    println!("a link to nothing: {} {} {} {}", open(&far, 0), open(&far, 0o301), kind(&far), kind(&gone));
+    println!("made: {} {} {}", worked(open(&far, 0o101)), kind(&far), kind(&gone));
+    println!("a pipe as a folder, and not followed: {} {}", again(l[0] as i64, 0o200000), again(l[0] as i64, 0o400000));
+    let me = std::process::id();
+    println!("other ways to write it: {:?}", ["0", "+", " "].map(|c| open(&format!("/proc/{c}{me}/fd/{f}"), 0)));
+    // Memory has no name to be found by.
+    let m = memory(2);
+    let link = format!("{dir}/memory");
+    std::os::unix::fs::symlink(format!("/proc/self/fd/{m}"), &link).unwrap();
+    let name = CString::new(link.as_str()).unwrap();
+    println!("memory by a link: {} {} {}", worked(open(&link, 2)), call!(90, name.as_ptr(), 0o600), fs::metadata(&link).map_or(0, |m| { use std::os::unix::fs::MetadataExt; m.mode() & 0o777 }));
+    // Folders of /proc that are held, one's own and somebody else's: what is in them is found through any of their names.
+    let ppid = unsafe { getppid() };
+    for at in [format!("/proc/{ppid}"), format!("/proc/{me}/task"), format!("/proc/{me}/task/{me}")] {
+        let d = open(&at, 0o200000);
+        let inside = if at.ends_with("task") { format!("{me}/comm") } else { "comm".into() };
+        let short = CString::new(inside.as_str()).unwrap();
+        println!("held: {} {} {}", worked(open(&format!("/proc/self/fd/{d}/{inside}"), 0)), worked(open(&format!("/dev/fd/{d}/{inside}"), 0)), worked(call!(257, d, short.as_ptr(), 0)));
+        println!("as the folder: {}", other(|| { call!(81, d); let me = std::process::id(); open(&format!("/proc/{me}/cwd/{inside}"), 0).min(0) as i32 }));
+    }
 }
 fn threads() {
     let me = std::process::id();
@@ -184,6 +213,10 @@ fn threads() {
     ids.push(me);
     ids.sort();
     println!("four: {} {}", links("/proc/self/task"), list() == ids);
+    // Held, it says the same however often somebody looks at /proc.
+    let held = fs::File::open("/proc/self/task").unwrap();
+    let count = || { use std::os::unix::fs::MetadataExt; held.metadata().unwrap().nlink() };
+    println!("held: {} {} {}", count(), { for _ in 0..3 { let _ = fs::metadata("/proc/self/stat"); } count() }, { let _ = fs::metadata("/proc/self/task/1"); count() });
     let mut names: Vec<String> = ids.iter().filter(|i| **i != me).map(|i| fs::read_to_string(format!("/proc/{me}/task/{i}/comm")).unwrap()).collect();
     names.sort();
     println!("names: {names:?}");

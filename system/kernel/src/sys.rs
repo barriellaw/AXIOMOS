@@ -241,34 +241,17 @@ pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
     if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().proc.cwd.borrow(), p)); }
     Ok(fs::normalize(&file(dir)?.path, p))
 }
-/// Which number of the program's own a path names. Paths come here worked out (`normalize`).
-fn number(path: &str) -> Option<u64> {
-    let own = |p: &str| { let (who, n) = p.strip_prefix("/proc/")?.split_once("/fd/")?; (who == "self" || who.parse() == Ok(cur().proc.pid)).then(|| n.to_string()) };
-    let n = match path { "/dev/stdin" => return Some(0), "/dev/stdout" => return Some(1), "/dev/stderr" => return Some(2), p => p.strip_prefix("/dev/fd/").map(String::from).or_else(|| own(p))? };
-    // Numbers are written in one way only, and none is larger than 32 bits: `file` would cut it down to another one.
-    (n == "0" || !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse::<u32>().ok())?.map(u64::from)
-}
 fn open(path: &str, flags: u32, mode: u32) -> Res {
-    // The name of a number is a link, so whoever wants none gets none. With `O_PATH` it is the link that is meant.
-    let by = number(path).filter(|_| flags & 0o10400000 != 0o10400000);
-    let mut found = None;
-    if let Some(n) = by {
-        let o = file(n).map_err(|_| 2)?;
-        if flags & 0o300 == 0o300 { return Err(17); }
-        if flags & 0o400000 != 0 { return Err(40); }
-        match &o.what {
-            // A file is opened anew, with the rights that are asked for now and a place of its own. It needs no name for that.
-            What::Node(n) if n.is_file() || n.is_dir() => found = Some((n.clone(), o.path.clone())),
-            _ => return add_fd(o, flags & 0o2000000 != 0, 0),
-        }
-    }
-    let (mut node, mut real) = match found.map_or_else(|| fs::resolve(path, flags & 0o400000 == 0), Ok) {
-        Ok(_) if flags & 0o300 == 0o300 => return Err(17),
-        Ok(x) => x,
+    // With 0o300 only something new will do, and a link is something, wherever it leads.
+    if flags & 0o300 == 0o300 && fs::resolve(path, false).is_ok() { return Err(17); }
+    let (mut node, mut real) = match fs::find(path, flags & 0o400000 == 0) {
+        // By a number or its name, such as /dev/stdin. A file comes as a node: it is opened anew, with the rights that are asked for now and a place of its own.
+        Ok(fs::Found::Open(o)) => { if flags & 0o200000 != 0 { return Err(20); } return add_fd(o, flags & 0o2000000 != 0, 0) }
+        Ok(fs::Found::Node(n, real)) => (n, real),
         Err(2) if flags & 0o100 != 0 => {
-            // Creating through a dangling link creates its target.
-            let n = Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().proc.umask.get());
-            fs::create(path, n)?; fs::resolve(path, true)?
+            // Creating through a link that leads nowhere creates what it names.
+            let at = fs::future(path)?;
+            fs::create(&at, Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().proc.umask.get()))?; fs::resolve(&at, true)?
         }
         Err(e) => return Err(e),
     };
@@ -294,7 +277,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
-fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: if n.is_dir() { n.links.get().max(1) } else { n.links.get() }, size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
+fn meta(n: &NodeRef) -> Meta { Meta { ino: n.ino, mode: n.full_mode(), links: n.names_it_has(), size: match &*n.kind.borrow() { Kind::Link(to) => name::len(to) as u64, _ => n.len() }, mtime: n.mtime.get(), ctime: n.ctime.get(), rdev: match *n.kind.borrow() { Kind::Dev(Dev::Null) => 0x103, Kind::Dev(Dev::Tty) => 0x500, Kind::Dev(Dev::Ptmx) => 0x502, Kind::Dev(Dev::Dsp) => 0xE03, Kind::Dev(Dev::Pts(n)) => 0x8800 + n as u64, Kind::Dev(_) => 0x105, _ => 0 } } }
 fn meta_open(o: &OpenRef) -> Meta {
     let special = |mode, rdev| Meta { ino: Rc::as_ptr(o) as *const u8 as u64 >> 4 & 0xFFFF_FFFF, mode, links: 1, size: 0, mtime: 0, ctime: 0, rdev };
     match &o.what { What::Node(n) => meta(n), What::Tty(t) => t.pty().map_or_else(|| special(0o020620, 0x8800), |p| meta(&p.node)), What::Master(_) => special(0o020666, 0x502), What::Voice(_) => special(0o020666, 0xE03), What::Dev(Dev::Null) => special(0o020666, 0x103), What::Dev(_) => special(0o020666, 0x105), What::Sock(_) => special(0o140777, 0), _ => special(0o010600, 0) }
@@ -313,8 +296,7 @@ fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
     if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().proc.cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
     let p = path_at(dir, &p)?;
     // An open pipe or console seen through its number has no name to look up.
-    if flags & 0x100 == 0 && let Some(o) = number(&p).and_then(|n| file(n).ok()) { return Ok(meta_open(&o)); }
-    Ok(meta(&fs::resolve(&p, flags & 0x100 == 0)?.0))
+    Ok(match fs::find(&p, flags & 0x100 == 0)? { fs::Found::Open(o) => meta_open(&o), fs::Found::Node(n, _) => meta(&n) })
 }
 /// The time a program gives a file, in nanoseconds: before 1970 is 1970, and too late is the latest there is. `unit` is how many
 /// of the smaller parts make a second. None: leave it alone, which only nanoseconds can say.

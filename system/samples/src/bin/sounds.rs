@@ -332,12 +332,13 @@ unsafe fn many() {
     }
 }
 unsafe extern "system" fn other(_: usize) -> u32 { unsafe { Sleep(400); say!("the other one is done"); 3 } }
-/// A sound that never ends, a second thread, and the first one leaves.
-unsafe fn leaves() -> ! {
+/// A sound that never ends or a device that stays open, a second thread, and the first one leaves.
+unsafe fn leaves(device: bool) -> ! {
     unsafe {
-        let n = wav(0, 441, 4410);
-        let _ = n;
-        PlaySoundA(&raw const FILE as *const u8, 0, 4 | 1 | 8);
+        if device { open(0, 0, 0); } else {
+            wav(0, 441, 4410);
+            PlaySoundA(&raw const FILE as *const u8, 0, 4 | 1 | 8);
+        }
         CreateThread(0, 0, other, 0, 0, null_mut());
         say!("the first thread ends");
         ExitThread(7)
@@ -359,7 +360,7 @@ extern "system" fn start() -> ! {
     unsafe {
         let (mut p, mut last) = (GetCommandLineA(), 0u8);
         while *p != 0 { if *p == b' ' { last = *p.add(1); } p = p.add(1); }
-        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), b'r' => round::<3>(), b'd' => round::<2>(), b'c' => slowly(), b'n' => chime(), b'l' => leaves(), _ => second() }
+        match last { b'b' => beeps(), b'p' => plays(), b'w' => waves(), b's' => stops(), b'v' => sides(), b'g' => windows(), b'm' => many(), b'r' => round::<3>(), b'd' => round::<2>(), b'c' => slowly(), b'n' => chime(), b'l' => leaves(false), b'o' => leaves(true), _ => second() }
         ExitProcess(0)
     }
 }

@@ -261,7 +261,7 @@ api! {
         let w = Arc::new(Wave { id, voice, s: Mutex::default(), news: Condvar::new(), volume: AtomicU32::new(VOLUME.load(SeqCst)), to, own, kind });
         let mine = Arc::into_raw(w.clone()) as usize;
         // The program's own function runs on this thread, so it has to be a whole one.
-        let (t, _) = kernel::thread(run as *const () as usize, mine, 0, false);
+        let t = kernel::own_thread(run as *const () as usize, mine);
         if t == 0 { drop(Arc::from_raw(mine as *const Wave)); return 7; }
         kernel::CloseHandle(t);
         if kind == 0x10000 { TELLING.fetch_add(1, SeqCst); }

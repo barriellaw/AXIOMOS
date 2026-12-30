@@ -134,7 +134,7 @@ impl Open {
         }
     }
     /// Files, folders and most devices never make anyone wait, and epoll refuses them, as on Linux.
-    fn waitable(&self) -> bool { match &self.what { What::Node(_) | What::Map(..) => false, What::Dev(d) => *d == Dev::Random && self.path == "/dev/random", _ => true } }
+    fn waitable(&self) -> bool { match &self.what { What::Node(_) | What::Map(..) => false, What::Dev(d) => *d == Dev::Random && self.path.text == "/dev/random", _ => true } }
 }
 
 /// `at` is when it fires next, in nanoseconds since the start, and stays there until the firing is read. 0 means off. `now` is always the

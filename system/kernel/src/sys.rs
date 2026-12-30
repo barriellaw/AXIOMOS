@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What}, rooms::{self, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -289,23 +289,27 @@ fn path(mut a: u64) -> Result<String, i32> {
     }
     Err(36)
 }
-pub fn path_at(dir: u64, p: &str) -> Result<String, i32> {
+pub fn path_at(dir: u64, p: &str) -> Result<Way, i32> {
     if p.is_empty() { return Err(2); }
     if name::folds_long(p) { return Err(36); }
-    if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(fs::normalize(&cur().base().cwd.borrow(), p)); }
-    Ok(fs::normalize(&file(dir)?.path, p))
+    let t = cur();
+    if p.starts_with('/') || dir as i32 == AT_CWD { return Ok(Way::from(&t.base().cwd.borrow(), p, t.eyes())); }
+    let o = file(dir)?;
+    // What else is open has a name that is no path. Taken for one, `..` would lead from it into AXIOM's tree, whatever root the program has.
+    if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); }
+    Ok(Way::from(&o.path, p, t.eyes()))
 }
-fn open(path: &str, flags: u32, mode: u32) -> Res {
+fn open(path: &Way, flags: u32, mode: u32) -> Res {
     // With 0o300 only something new will do, and a link is something, wherever it leads.
-    if flags & 0o300 == 0o300 && fs::resolve(path, false).is_ok() { return Err(17); }
-    let (mut node, mut real) = match fs::find(path, flags & 0o400000 == 0) {
+    if flags & 0o300 == 0o300 && path.resolve(false).is_ok() { return Err(17); }
+    let (mut node, real) = match path.find(flags & 0o400000 == 0) {
         // By a number or its name, such as /dev/stdin. A file comes as a node: it is opened anew, with the rights that are asked for now and a place of its own.
         Ok(fs::Found::Open(o)) => { if flags & 0o200000 != 0 { return Err(20); } return add_fd(o, flags & 0o2000000 != 0, 0) }
         Ok(fs::Found::Node(n, real)) => (n, real),
         Err(2) if flags & 0o100 != 0 => {
             // Creating through a link that leads nowhere creates what it names.
-            let at = fs::future(path)?;
-            fs::create(&at, Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().base().umask.get()))?; fs::resolve(&at, true)?
+            let at = path.future()?;
+            at.create(Node::new(Kind::File(Data::Own(Vec::new())), mode & 0o777 & !cur().base().umask.get()))?; at.resolve(true)?
         }
         Err(e) => return Err(e),
     };
@@ -316,7 +320,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         return add_fd(Open::new(What::Map(users.clone(), *which, who), real, 0, flags & !0o1700), flags & 0o2000000 != 0, 0);
     }
     // What is written there would be lost, and a program would be told that it did something. Rooms are looked at by their names only.
-    if real.starts_with("/proc/") && (flags & 3 != 0 || fs::of_a_room(&real)) { return Err(13); }
+    if real.text.starts_with("/proc/") && (flags & 3 != 0 || fs::of_a_room(&real.text)) { return Err(13); }
     if !node.is_dir() && flags & 0o200000 != 0 { return Err(20); }
     if matches!(*node.kind.borrow(), Kind::Link(_) | Kind::Leads(..)) && flags & 0o10000000 == 0 { return Err(40); }
     if matches!(*node.kind.borrow(), Kind::Sock(_)) && flags & 0o10000000 == 0 { return Err(6); }
@@ -332,7 +336,7 @@ fn open(path: &str, flags: u32, mode: u32) -> Res {
         Some(d) => What::Dev(d),
         None => What::Node(core::mem::replace(&mut node, fs::root())),
     };
-    add_fd(Open::new(what, core::mem::take(&mut real), 0, flags & !0o1700), flags & 0o2000000 != 0, 0)
+    add_fd(Open::new(what, real, 0, flags & !0o1700), flags & 0o2000000 != 0, 0)
 }
 
 struct Meta { ino: u64, mode: u32, links: u32, size: u64, mtime: u64, ctime: u64, rdev: u64 }
@@ -353,10 +357,10 @@ fn put_stat(a: u64, m: Meta) -> Res {
 }
 fn meta_at(dir: u64, p: u64, flags: u64) -> Result<Meta, i32> {
     let p = if p == 0 { String::new() } else { self::path(p)? };
-    if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&fs::lookup(&cur().base().cwd.borrow())?)) } else { Ok(meta_open(&file(dir)?)) }; }
+    if p.is_empty() && flags & 0x1000 != 0 { return if dir as i32 == AT_CWD { Ok(meta(&Way { at: cur().base().cwd.borrow().clone(), eyes: cur().eyes() }.lookup()?)) } else { Ok(meta_open(&file(dir)?)) }; }
     let p = path_at(dir, &p)?;
     // An open pipe or console seen through its number has no name to look up.
-    Ok(match fs::find(&p, flags & 0x100 == 0)? { fs::Found::Open(o) => meta_open(&o), fs::Found::Node(n, _) => meta(&n) })
+    Ok(match p.find(flags & 0x100 == 0)? { fs::Found::Open(o) => meta_open(&o), fs::Found::Node(n, _) => meta(&n) })
 }
 /// The time a program gives a file, in nanoseconds: before 1970 is 1970, and too late is the latest there is. `unit` is how many
 /// of the smaller parts make a second. None: leave it alone, which only nanoseconds can say.
@@ -380,8 +384,8 @@ fn set_times(dir: u64, path: u64, times: u64, unit: i64, flags: u64) -> Res {
     let p = if path == 0 && dir as i32 != AT_CWD { String::new() } else { self::path(path)? };
     let node = if p.is_empty() && (path == 0 || flags & 0x1000 != 0) && dir as i32 != AT_CWD {
         match &file(dir)?.what { What::Node(n) => n.clone(), _ => return Ok(0) }
-    } else { fs::resolve(&path_at(dir, &p)?, flags & 0x100 == 0)?.0 };
-    if let Some(ns) = time { node.set_time(ns); }
+    } else { path_at(dir, &p)?.resolve(flags & 0x100 == 0)?.0 };
+    if let Some(ns) = time { node.set_time(ns)?; }
     Ok(0)
 }
 /// Whether a program may do something with a file. There is one person, who may do everything but run what isn't meant to be run.
@@ -603,7 +607,7 @@ fn mask_while_waiting(a: u64, size: u64) -> Result<(), i32> {
 }
 /// A new open file that has no name. In `flags`, 0o2000000 closes it on exec.
 fn unnamed(what: What, path: &str, flags: u64) -> Res {
-    add_fd(Open::new(what, path.into(), 0, 2 | flags as u32 & fs::NONBLOCK), flags & 0o2000000 != 0, 0)
+    add_fd(Open::new(what, path, 0, 2 | flags as u32 & fs::NONBLOCK), flags & 0o2000000 != 0, 0)
 }
 fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
     if (n as i32) < 0 { return Err(22); }
@@ -642,7 +646,7 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
         let o = file(fd)?;
         if o.flags.get() & 3 == 1 { return Err(13); }
         // Nobody would notice that a program changed a file through its memory, so files that are kept can't be shared for writing.
-        let (ro, kept) = (o.flags.get() & 3 == 0, o.path != "memfd" && !crate::save::unsaved(&o.path));
+        let (ro, kept) = (o.flags.get() & 3 == 0, o.path.text != "memfd" && !crate::save::unsaved(&o.path.text));
         if shared && prot & 2 != 0 && (ro || kept) { return Err(if ro { 13 } else { 19 }); }
         match &o.what {
             // A file from the start-up disk that is only read can stay as it is.
@@ -766,6 +770,8 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
 /// Rooms of their own, which AXIOM has none of yet (46), a number of a file for the child, and the caller's parent as its parent. A yes to one of them would be believed.
 const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x2000_0000 | 0x4000_0000;
 const USERS: u64 = 0x1000_0000;
+/// Not from an empty root: with all rights in a new room one would get out of it again.
+fn new_users(t: &task::Task) -> Result<Rc<Users>, i32> { let u = Users::within(&t.proc.users.borrow()); if t.eyes().void && u.as_ref().err() != Some(&28) { return Err(1); } u }
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
     let t = cur();
     if flags & (ROOMS | 0x1000 | 0x8000) != 0 { decline(&t.proc, 56); return Err(22); }
@@ -787,7 +793,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
     if flags & USERS != 0 { need += mem::heap_cost(size_of::<Users>() + 16); }
     if mem::tight(need as usize) { return Err(12); }
-    let users = if flags & USERS != 0 { Some(Users::within(&t.proc.users.borrow())?) } else { None };
+    let users = if flags & USERS != 0 { Some(new_users(t)?) } else { None };
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let base = if flags & 0x200 != 0 { t.base() } else { t.base().copy() };
@@ -880,7 +886,7 @@ fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
 }
 /// Time and memory as programs get told. Time in the kernel isn't measured apart.
 fn usage((ns, most): (u64, u64)) -> [u64; 18] { let mut r = [0; 18]; (r[0], r[1], r[4]) = (ns / 1_000_000_000, ns / 1000 % 1_000_000, most >> 10); r }
-fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
+fn do_exec(path: Way, av: u64, ev: u64, f: &mut Frame) -> Res {
     // `exec` asks the same, but by then all of it has been copied, and one long text can be in the list any number of times.
     let mut all = 0;
     let mut list = |mut a: u64| -> Result<Vec<Vec<u8>>, i32> {
@@ -893,14 +899,16 @@ fn do_exec(path: &str, av: u64, ev: u64, f: &mut Frame) -> Res {
 }
 /// `flags`: 1 keeps what is at `to`, 2 swaps the two. What is inside what is decided by real paths: through a link, a
 /// folder could end up in itself, where nobody finds it again.
-fn rename(from: &str, to: &str, flags: u32) -> Res {
+fn rename(from: &Way, to: &Way, flags: u32) -> Res {
     if flags > 2 { return Err(22); }
-    let ((fd, fnm, from), (td, tn, to)) = (fs::place(from)?, fs::place(to)?);
+    let ((fd, fnm, from), (td, tn, to)) = (from.place()?, to.place()?);
+    let (from, to) = (from.text, to.text);
     if fs::is_pts(&fd) || fs::is_pts(&td) { return Err(1); }
     // What is in /proc is made anew at every look, so anything moved there would be gone.
     for p in [&from, &to] { if p == "/proc" { return Err(16); } if p.starts_with("/proc/") { return Err(18); } }
     // No path is looked up after this: that would make everything in /proc anew.
     let n = fd.get(&fnm).ok_or_else(|| fs::absent(&fnm))?;
+    if fs::is_empty_root(&td) { return Err(13); }
     let old = td.get(&tn);
     if fs::is_pts(&n) || old.as_ref().is_some_and(fs::is_pts) { return Err(1); }
     if old.is_none() && fs::absent(&tn) == 36 { return Err(36); }
@@ -921,27 +929,27 @@ fn rename(from: &str, to: &str, flags: u32) -> Res {
     td.insert(&tn, n);
     Ok(0)
 }
-fn unlink(path: &str, dir: bool) -> Res {
-    let (d, name, real) = fs::place(path)?;
+fn unlink(path: &Way, dir: bool) -> Res {
+    let (d, name, real) = path.place()?;
     let n = d.get(&name).ok_or_else(|| fs::absent(&name))?;
-    if dir && real == "/proc" { return Err(16); }
+    if dir && real.text == "/proc" { return Err(16); }
     if fs::is_pts(&d) || fs::is_pts(&n) { return Err(1); }
     match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
     d.take(&name);
     Ok(0)
 }
 /// A new file, named pipe or socket's name. Devices are the kernel's own.
-fn mknod(p: &str, mode: u32) -> Res {
-    if fs::resolve(p, false).is_ok() { return Err(17); }
+fn mknod(p: &Way, mode: u32) -> Res {
+    if p.resolve(false).is_ok() { return Err(17); }
     let kind = match mode & 0o170000 { 0 | 0o100000 => Kind::File(Data::Own(Vec::new())), 0o010000 => Kind::Fifo(Default::default()), 0o140000 => Kind::Sock(alloc::rc::Weak::new()), 0o020000 | 0o040000 | 0o060000 => return Err(1), _ => return Err(22) };
-    fs::create(p, Node::new(kind, mode & 0o777 & !cur().base().umask.get()))?;
+    p.create(Node::new(kind, mode & 0o777 & !cur().base().umask.get()))?;
     Ok(0)
 }
-fn mkdir(p: &str, mode: u64) -> Res {
-    if fs::resolve(p, false).is_ok() { return Err(17); }
+fn mkdir(p: &Way, mode: u64) -> Res {
+    if p.resolve(false).is_ok() { return Err(17); }
     let d = Node::dir();
     d.mode.set(mode as u32 & 0o777 & !cur().base().umask.get());
-    fs::create(p, d)?;
+    p.create(d)?;
     Ok(0)
 }
 /// Nanoseconds from the seconds and smaller units a program gave; `unit` is how many of those make a second.
@@ -1009,14 +1017,15 @@ fn strange(n: u64, a: &[u64; 6]) -> bool {
     b & !known != 0 || match n { 26 => b & 5 == 5, 332 => b & 0x6000 == 0x6000 || a[3] as u32 >> 31 != 0, 436 => a[0] as u32 > a[1] as u32, _ => false }
 }
 /// What isn't for programs in rooms, whatever they were in before. A user room keeps from the computer itself: from turning it off, its settings and what its kernel says.
-fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() }
+/// In an empty root none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
+fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && t.eyes().void }
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     if walled(t, n) { return Err(1); }
     let p = &t.proc;
     if strange(n, &a) { return Err(22); }
     let cwd = AT_CWD as u64;
-    let at = |d: u64, x: u64| -> Result<String, i32> { path_at(d, &path(x)?) };
+    let at = |d: u64, x: u64| -> Result<Way, i32> { path_at(d, &path(x)?) };
     Ok(match n {
         0 => read(&file(a[0])?, None, a[1], a[2])?,
         1 => { let o = file(a[0])?; if matches!(o.what, What::Sock(_)) { return Ok(sock::send(&o, &sock::Source::Program(&[(a[1], a[2] as usize)]), None, Vec::new(), 0)? as u64); } o.write(None, user(a[1], a[2].min(1 << 30) as usize)?)? as u64 }
@@ -1216,11 +1225,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         56 => clone(f, a[0], a[1], a[2], a[3], a[4])?,
         57 => clone(f, 17, 0, 0, 0, 0)?,
         58 => clone(f, 0x4111, 0, 0, 0, 0)?,
-        59 => do_exec(&at(cwd, a[0])?, a[1], a[2], f)?,
+        59 => do_exec(at(cwd, a[0])?, a[1], a[2], f)?,
         322 => {
-            let from = at(a[0], a[1])?;
-            if a[4] & 0x100 != 0 && matches!(*fs::resolve(&from, false)?.0.kind.borrow(), Kind::Link(_)) { return Err(40); }
-            do_exec(&from, a[2], a[3], f)?
+            let named = path(a[1])?;
+            // Without a name it is the open file itself. It is found again by where it was: one that has no name any more, or whose name another has by now, is 2.
+            let from = if named.is_empty() && a[4] & 0x1000 != 0 {
+                let o = file(a[0])?;
+                let way = Way { at: o.path.clone(), eyes: t.eyes() };
+                if !matches!(&o.what, What::Node(n) if Rc::ptr_eq(n, &way.lookup()?)) { return Err(2); }
+                way
+            } else { path_at(a[0], &named)? };
+            if a[4] & 0x100 != 0 && matches!(*from.resolve(false)?.0.kind.borrow(), Kind::Link(_)) { return Err(40); }
+            do_exec(from, a[2], a[3], f)?
         }
         60 => { task::exit_one((a[0] as i32 & 0xFF) << 8); 0 }
         231 => { task::exit_all((a[0] as i32 & 0xFF) << 8); 0 }
@@ -1370,7 +1386,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         76 | 77 if (a[1] as i64) < 0 => return Err(22),
-        76 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if real.starts_with("/proc/") && !nd.is_dir() { return Err(13); } resize(&nd, a[1])?; 0 }
+        76 => { let (nd, real) = at(cwd, a[0])?.resolve(true)?; if real.text.starts_with("/proc/") && !nd.is_dir() { return Err(13); } resize(&nd, a[1])?; 0 }
         77 => { let o = file(a[0])?; let What::Node(nd) = &o.what else { return Err(22) }; if o.flags.get() & 3 == 0 { return Err(22); } resize(nd, a[1])?; 0 }
         285 => {
             let (o, mode, off, len) = (file(a[0])?, a[1] as u32, a[2] as i64, a[3] as i64);
@@ -1389,8 +1405,16 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         217 => getdents(&file(a[0])?, a[1], a[2] as usize)?,
-        79 => { let c = name::raw(&t.base().cwd.borrow()); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(&c); m[c.len()] = 0; c.len() as u64 + 1 }
-        80 => { let (nd, real) = fs::resolve(&at(cwd, a[0])?, true)?; if !nd.is_dir() { return Err(20); } *t.base().cwd.borrow_mut() = real; 0 }
+        79 => { let c = name::raw(&t.base().cwd.borrow().shown(t.eyes().void)); if a[1] <= c.len() as u64 { return Err(34); } let m = user_mut(a[0], c.len() + 1)?; m[..c.len()].copy_from_slice(&c); m[c.len()] = 0; c.len() as u64 + 1 }
+        // Only into an empty root (46): a folder of its own for each program is 89, stage 2. The way in is the one that browsers take. There is none out.
+        161 => {
+            let (nd, real) = at(cwd, a[0])?.resolve(true)?;
+            if !nd.is_dir() { return Err(20); }
+            if t.rights.get().now >> 18 & 1 == 0 || real.void || real.text != format!("/proc/{}/fdinfo", p.pid) { return Err(1); }
+            t.base().void.set(true);
+            0
+        }
+        80 => { let (nd, real) = at(cwd, a[0])?.resolve(true)?; if !nd.is_dir() { return Err(20); } *t.base().cwd.borrow_mut() = real; 0 }
         81 => { let o = file(a[0])?; if !matches!(&o.what, What::Node(n) if n.is_dir()) { return Err(20); } *t.base().cwd.borrow_mut() = o.path.clone(); 0 }
         82 => rename(&at(cwd, a[0])?, &at(cwd, a[1])?, 0)?,
         264 | 316 => rename(&at(a[0], a[1])?, &at(a[2], a[3])?, if n == 316 { a[4] as u32 } else { 0 })?,
@@ -1403,21 +1427,21 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         263 => unlink(&at(a[0], a[1])?, a[2] & 0x200 != 0)?,
         86 | 265 => {
             let (x, y) = if n == 86 { (at(cwd, a[0])?, at(cwd, a[1])?) } else { (at(a[0], a[1])?, at(a[2], a[3])?) };
-            let (nd, real) = fs::resolve(&x, n == 265 && a[4] & 0x400 != 0)?;
-            if fs::resolve(&y, false).is_ok() { return Err(17); }
+            let (nd, real) = x.resolve(n == 265 && a[4] & 0x400 != 0)?;
+            if y.resolve(false).is_ok() { return Err(17); }
             if nd.is_dir() || matches!(*nd.kind.borrow(), Kind::Dev(Dev::Pts(_))) { return Err(1); }
             // What is there is made anew at every look, and says who may write it by whose room it is.
-            if real.starts_with("/proc/") { return Err(18); }
-            fs::create(&y, nd)?; 0
+            if real.text.starts_with("/proc/") { return Err(18); }
+            y.create(nd)?; 0
         }
         88 | 266 => {
             let (to, l) = if n == 88 { (path(a[0])?, at(cwd, a[1])?) } else { (path(a[0])?, at(a[1], a[2])?) };
-            if fs::resolve(&l, false).is_ok() { return Err(17); }
-            fs::create(&l, Node::new(Kind::Link(to), 0o777))?; 0
+            if l.resolve(false).is_ok() { return Err(17); }
+            l.create(Node::new(Kind::Link(to), 0o777))?; 0
         }
         89 | 267 => {
             let (pa, b, l) = if n == 89 { (at(cwd, a[0])?, a[1], a[2]) } else { (at(a[0], a[1])?, a[2], a[3]) };
-            let nd = fs::resolve(&pa, false)?.0;
+            let nd = pa.resolve(false)?.0;
             let (Kind::Link(s) | Kind::Leads(s, _)) = &*nd.kind.borrow() else { return Err(22) };
             let s = name::raw(s);
             let k = s.len().min(l as usize);
@@ -1427,16 +1451,16 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         280 => set_times(a[0], a[1], a[2], 1_000_000_000, a[3])?,
         235 => set_times(cwd, a[0], a[1], 1_000_000, 0)?,
         261 => set_times(a[0], a[1], a[2], 1_000_000, 0)?,
-        132 => { let time = if a[1] == 0 { fs::unix_ns() } else { new_time([get::<[i64; 2]>(a[1])?[1], 0], 1)?.unwrap_or(0) }; fs::lookup(&at(cwd, a[0])?)?.set_time(time); 0 }
-        90 => { fs::lookup(&at(cwd, a[0])?)?.chmod(a[1] as u32)?; 0 }
+        132 => { let time = if a[1] == 0 { fs::unix_ns() } else { new_time([get::<[i64; 2]>(a[1])?[1], 0], 1)?.unwrap_or(0) }; at(cwd, a[0])?.lookup()?.set_time(time)?; 0 }
+        90 => { at(cwd, a[0])?.lookup()?.chmod(a[1] as u32)?; 0 }
         91 => { if let What::Node(nd) = &file(a[0])?.what { nd.chmod(a[1] as u32)?; } 0 }
-        268 => { fs::lookup(&at(a[0], a[1])?)?.chmod(a[2] as u32)?; 0 }
+        268 => { at(a[0], a[1])?.lookup()?.chmod(a[2] as u32)?; 0 }
         92 | 93 | 94 | 260 => {
             let [user, group] = match n { 260 => [a[2], a[3]], _ => [a[1], a[2]] }.map(|v| v as u32);
             match n {
                 93 => { file(a[0])?; }
                 260 => { meta_at(a[0], a[1], a[4])?; }
-                _ => { fs::resolve(&at(cwd, a[0])?, n == 92)?; }
+                _ => { at(cwd, a[0])?.resolve(n == 92)?; }
             }
             let u = p.users.borrow();
             if [(false, user), (true, group)].iter().any(|(g, v)| *v != u32::MAX && !u.takes(*g, *v)) { return Err(22); }
@@ -1500,9 +1524,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         137 | 138 => {
             let (free, total) = mem::usage();
-            let path = if n == 137 { fs::resolve(&at(cwd, a[0])?, true)?.1 } else { file(a[0])?.path.clone() };
+            let path = if n == 137 { at(cwd, a[0])?.resolve(true)?.1 } else { file(a[0])?.path.clone() };
+            let path = if path.void { "/proc" } else { &path.text };
             // Where nothing is kept it is a file system in memory, and says so.
-            let (kind, free, total) = match crate::save::space(&path) { Some((f, t)) => (0x858458F6u64, f.min(free), t.min(total)), None => (0x01021994, free, total) };
+            let (kind, free, total) = match crate::save::space(path) { Some((f, t)) => (0x858458F6u64, f.min(free), t.min(total)), None => (0x01021994, free, total) };
             put(a[1], [kind, 4096, total / 4096, free / 4096, free / 4096, 0, 0, 0, 255, 4096, 0, 0, 0, 0, 0])?;
             0
         }
@@ -1584,7 +1609,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             // The name is for whoever looks for faults. AXIOM shows it nowhere, but a wrong one is told.
             if mem::cstr(a[0]).map_err(|e| if e == 7 { 22 } else { e })?.len() > 249 { return Err(22); }
             let seals = if f & 8 != 0 { fs::EXEC } else if f & 2 != 0 { 0 } else { fs::SEAL };
-            add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::sealable(seals))), if f & 8 != 0 { 0o666 } else { 0o777 })), "memfd".into(), 0, 2), f & 1 != 0, 0)?
+            add_fd(Open::new(What::Node(Node::new(Kind::File(Data::Shared(Pages::sealable(seals))), if f & 8 != 0 { 0o666 } else { 0o777 })), "memfd", 0, 2), f & 1 != 0, 0)?
         }
         324 => { decline(p, n); return Err(38) }
         41 | 53 if !matches!(a[0] as u32, 1 | 2) => { decline(p, n); return Err(97) }
@@ -1616,7 +1641,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let folder = room || a[0] & 0x200 != 0;
             // All of it is asked before anything is parted, or half of it would be done.
             if folder && mem::tight((t.base().cost() + mem::heap_cost(size_of::<Users>() + 16)) as usize) { return Err(12); }
-            let users = if room { Some(Users::within(&p.users.borrow())?) } else { None };
+            let users = if room { Some(new_users(t)?) } else { None };
             if a[0] & 0x400 != 0 { own_files(t)?; }
             if folder { t.unshare_base(); }
             if let Some(u) = users { t.move_in(u); }
@@ -1676,7 +1701,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Why a file can't run, in words; empty when it can.
         0xA005 => {
             let path = at(cwd, a[0])?;
-            let s = match fs::lookup(&path) { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => exec::identify(&path, &nd).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
+            let s = match path.lookup() { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => exec::identify(&path.at.text, &nd).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
             let k = s.len().min(a[2] as usize);
             user_mut(a[1], k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64

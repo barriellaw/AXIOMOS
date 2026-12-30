@@ -9,6 +9,7 @@ macro_rules! call { ($n:expr $(, $a:expr)*) => {{ let r = unsafe { syscall($n as
 
 const MEMORY: i32 = 0x100;
 const FOLDER: i32 = 0x200;
+const FILES: i32 = 0x400;
 /// What a thread shares besides.
 const THREAD: i32 = 0x1_0D00;
 const TOLD: i32 = 17;
@@ -144,12 +145,106 @@ fn users() {
 /// The start-up values 11 to 14, and the rights.
 fn values() { unsafe extern "C" { fn getauxval(n: u64) -> u64; } println!("started: {:?} {:x?}", [11, 12, 13, 14].map(|n| unsafe { getauxval(n) }), rights()); }
 
+/// A helper that shares folder and memory goes into an empty root for its maker, as Chromium's does.
+extern "C" fn empties(_: *mut u8) -> i32 { let r = call!(161, c"/proc/self/fdinfo/".as_ptr()); if r != 0 { return -r as i32; } -call!(80, c"/".as_ptr()) as i32 }
+fn empty() -> i32 { with(FOLDER | MEMORY | 0x4000 | TOLD, empties) >> 8 }
+/// The error, or that it worked and what came of it was closed.
+fn tried(r: i64) -> i64 { if r > 2 { call!(3, r); 1 } else { r } }
+fn names(f: i64) -> Vec<String> {
+    let mut b = [0u8; 4096];
+    let (n, mut at, mut v) = (call!(217, f, b.as_mut_ptr(), 4096), 0, Vec::new());
+    while (at as i64) < n { let len = u16::from_le_bytes([b[at + 16], b[at + 17]]) as usize; v.push(b[at + 19..at + len].iter().take_while(|b| **b != 0).map(|b| *b as char).collect()); at += len; }
+    v
+}
+/// What a path does in the calls that take one, from this folder.
+fn paths(dir: i64, p: &str) -> Vec<i64> {
+    let c = CString::new(p).unwrap();
+    let (c, mut b) = (c.as_ptr(), [0u64; 64]);
+    let b = b.as_mut_ptr();
+    vec![tried(call!(257, dir, c, 0)), tried(call!(257, dir, c, 0x20_0000)), call!(262, dir, c, b, 0), call!(262, dir, c, b, 0x100), call!(332, dir, c, 0, 0x7FF, b), call!(269, dir, c, 0), call!(267, dir, c, b, 64), call!(268, dir, c, 0o755),
+        call!(260, dir, c, -1i64, -1i64, 0), call!(280, dir, c, 0, 0)]
+}
+/// The same for those that make something.
+fn makes(dir: i64, p: &str) -> Vec<i64> {
+    let c = CString::new(p).unwrap();
+    let c = c.as_ptr();
+    vec![tried(call!(257, dir, c, 0o101, 0o600)), call!(258, dir, c, 0o700), call!(259, dir, c, 0o100600, 0), call!(259, dir, c, 0o010600, 0), call!(266, c"x".as_ptr(), dir, c)]
+}
+fn root() {
+    // Only with the right, only there, and only what is a folder.
+    let to = |p: &str| { let c = CString::new(p).unwrap(); call!(161, c.as_ptr()) };
+    println!("without a right: {:?}", ["/proc/self/fdinfo", "/", "/tmp", "/nothing", "/etc/hostname"].map(to));
+    other("right", || { enter(1000, 0); println!("elsewhere: {:?}", ["/", "/tmp", "/proc", "/proc/self", "/proc/self/fd", "/nothing", "/etc/hostname", "/proc/self/fdinfo/3"].map(to)); });
+    other("inside", || { enter(1000, 0); go("/tmp");
+        let c = |p: &str| CString::new(p).unwrap();
+        let (proc, etc) = (call!(2, c("/proc").as_ptr(), 0x20_0000), call!(2, c("/etc").as_ptr(), 0x20_0000));
+        let hello = call!(2, c("/programs/rooms").as_ptr(), 0);
+        println!("the helper: {}, now in {}", empty(), place());
+        println!("the root itself: {:?}", ["/", ".", "..", "/..", "/../..", "/."].map(|p| paths(-100, p)));
+        println!("a name in it: {:?}", ["/proc", "/etc/hostname", "etc", "../etc", "/proc/self/fd/0", "/dev/null"].map(|p| paths(-100, p)));
+        println!("taking it away: {:?}", ["/", "/etc", "/proc"].map(|p| { let c = c(p); [call!(263, -100i64, c.as_ptr(), 0), call!(263, -100i64, c.as_ptr(), 0x200)] }));
+        println!("making one: {:?}", ["/x", "x", "/x/y"].map(|p| makes(-100, p)));
+        let f = call!(2, c("/").as_ptr(), 0x20_0000);
+        println!("listed: {:?}, through it: {:?} {:?} {:?}", names(f), paths(f, "etc/hostname"), paths(f, "../etc"), makes(f, "x"));
+        println!("its rights and times: {:?}", [call!(91, f, 0o777), call!(280, f, 0, 0, 0), call!(93, f, -1i64, -1i64)]);
+        let (n, h, moved) = (c("x"), c("hostname"), c("rooms-moved"));
+        println!("moved into it: {:?}", [call!(264, etc, h.as_ptr(), f, n.as_ptr()), call!(265, etc, h.as_ptr(), f, n.as_ptr(), 0), call!(264, f, n.as_ptr(), etc, moved.as_ptr())]);
+        // What was open before works on, as on Linux. A link with a whole path begins at the empty root.
+        println!("an older folder: {:?} {:?}", paths(etc, "hostname"), paths(etc, "../etc/hostname"));
+        println!("older /proc: {:?}", ["self/fd", "self/status", "self/cwd", "self/exe", "self/root", "1/cwd"].map(|p| paths(proc, p)[2]));
+        let mut b = [0u8; 256];
+        println!("read: {:?}", ["self/cwd", "self/exe"].map(|p| { let n = call!(267, proc, c(p).as_ptr(), b.as_mut_ptr(), 256); String::from_utf8_lossy(&b[..n.max(0) as usize]).into_owned() }));
+        println!("by its number: {:?}", [paths(proc, &format!("self/fd/{etc}"))[2], paths(proc, &format!("self/fd/{etc}/hostname"))[2], paths(proc, &format!("self/fd/{f}/etc"))[2]]);
+        println!("back in: {} {}", call!(81, etc), place());
+        println!("from there: {:?} {:?} {:?}", paths(-100, "hostname")[2], paths(-100, "/etc/hostname")[2], paths(-100, "/")[2]);
+        println!("and back: {} {}", go("/"), place());
+        // Names of sockets, starting programs, and what AXIOM itself would look up for one.
+        let mut at = [0u8; 110]; at[0] = 1; at[2..14].copy_from_slice(b"/tmp/.X11-un");
+        println!("sockets: {:?}", [call!(49, call!(41, 1, 1, 0), at.as_ptr(), 14), call!(42, call!(41, 1, 1, 0), at.as_ptr(), 14)]);
+        let none = [std::ptr::null::<u8>()];
+        println!("programs: {:?}", [call!(59, c("/bin/sh").as_ptr(), none.as_ptr(), none.as_ptr()), call!(322, etc, c("../bin/bash").as_ptr(), none.as_ptr(), none.as_ptr(), 0)]);
+        println!("another room, another root: {} {} {}", call!(272, USER), empty(), to("/"));
+        println!("AXIOM's own calls: {:?}", [0xA000, 0xA001, 0xA002, 0xA005, 0xA006, 0xA007, 0xA008, 0xA00B, 0xA00C, 0xA00D, 0xA00E, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)));
+        // A child has it too, and one that shares nothing else.
+        other("child", || println!("a child: {:?} {}", paths(-100, "/etc")[2], place()));
+        // A static program by its number runs, and is as shut in as before.
+        let args = [c("rooms"), c("where"), c("looks")]; let args = args.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect::<Vec<_>>();
+        flush();
+        println!("by its number: {}", call!(322, hello, c("").as_ptr(), args.as_ptr(), none.as_ptr(), 0x1000)); });
+    // The one that goes in alone leaves the others where they are, and the empty folder is empty also for whoever gets it.
+    other("alone", || { enter(1000, 0); go("/tmp"); extern "C" fn alone(_: *mut u8) -> i32 { call!(272, FOLDER); empties(std::ptr::null_mut()) }
+        println!("one that parts first: {}, {} {}", with(FOLDER | TOLD, alone) >> 8, place(), std::path::Path::new("/etc/hostname").exists());
+        extern "C" fn opens(_: *mut u8) -> i32 { empties(std::ptr::null_mut()); call!(2, c"/".as_ptr(), 0x20_0000) as i32 }
+        let f = with(FILES | TOLD, opens) >> 8;
+        println!("handed out: {:?} {:?} {} {}", names(f as i64), paths(f as i64, "etc/hostname")[2], call!(81, f), place());
+        println!("in it, with a root of one's own: {:?} {:?}", paths(-100, "etc")[2], paths(-100, "/etc")[2]); });
+}
+/// A file by its number is that file, not what has its name by now.
+fn numbers() {
+    let c = |p: &str| CString::new(p).unwrap();
+    let args = [c("rooms"), c("where")]; let args = args.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect::<Vec<_>>();
+    let none = [std::ptr::null::<u8>()];
+    std::fs::copy("/programs/rooms", "/tmp/one").unwrap();
+    let f = call!(2, c("/tmp/one").as_ptr(), 0x8_0000);
+    let run = |f: i64| { flush(); let p = unsafe { fork() }; if p == 0 { unsafe { _exit(-call!(322, f, c("").as_ptr(), args.as_ptr(), none.as_ptr(), 0x1000) as i32) } } status(p as i64) };
+    println!("its name is its own: {}", run(f));
+    std::fs::copy("/bin/busybox", "/tmp/two").unwrap();
+    std::fs::rename("/tmp/two", "/tmp/one").unwrap();
+    println!("another has it: {}", run(f));
+    std::fs::remove_file("/tmp/one").unwrap();
+    println!("nobody has it: {}, a pipe: {}", run(f), { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); run(p[0] as i64) });
+}
+fn looks() { println!("it looks: {:?} {:?}", paths(-100, "/etc")[2], paths(-100, ".")[2]); }
+
 fn main() {
     for a in std::env::args().skip(1) {
         match &a[..] {
             "folders" => folders(),
             "users" => users(),
             "values" => values(),
+            "root" => root(),
+            "looks" => looks(),
+            "numbers" => numbers(),
             "moves" => { moves(std::ptr::null_mut()); }
             "where" => println!("{}", place()),
             _ => { println!("rooms: what is {a}?"); std::process::exit(2); }

@@ -4,7 +4,7 @@
 //!
 //! Every call waits first, then checks the program's addresses, then uses a message up: while it
 //! waits, another thread may give the memory back.
-use alloc::{collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::String, vec::Vec};
+use alloc::{collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, net::inet, mem::{self, get, put, user, user_mut}, sys::{self, Res}, task, wait};
 
@@ -226,10 +226,10 @@ fn give(s: &Sock, a: u64, room: usize, name: Option<&Name>) -> Result<u32, i32> 
     Ok(b.len() as u32)
 }
 fn give_address(s: &Sock, a: u64, lenp: u64, name: Option<&Name>) -> Result<(), i32> { address_room(a, lenp)?; let n = give(s, a, get::<u32>(lenp)? as usize, name)?; put(lenp, n) }
-fn full_path(n: &Name) -> Result<String, i32> { sys::path_at(sys::AT_CWD as u64, &crate::name::kept(n)) }
+fn full_path(n: &Name) -> Result<fs::Way, i32> { sys::path_at(sys::AT_CWD as u64, &crate::name::kept(n)) }
 fn find(n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
     let s = if n[0] == 0 { HIDDEN.get().get(n).and_then(|s| s.upgrade()) } else {
-        match &*fs::lookup(&full_path(n)?)?.kind.borrow() { fs::Kind::Sock(s) => s.upgrade(), _ => None }
+        match &*full_path(n)?.lookup()?.kind.borrow() { fs::Kind::Sock(s) => s.upgrade(), _ => None }
     }.filter(|s| !s.closed.get()).ok_or(111)?;
     if s.kind == kind { Ok(s) } else { Err(91) }
 }
@@ -268,8 +268,8 @@ pub fn bind(o: &OpenRef, a: u64, len: u64) -> Res {
         HIDDEN.get().insert(name.clone(), Rc::downgrade(s));
     } else {
         let p = full_path(&name)?;
-        if fs::resolve(&p, false).is_ok() { return Err(98); }
-        fs::create(&p, Node::new(fs::Kind::Sock(Rc::downgrade(s)), 0o777 & !task::cur().base().umask.get()))?;
+        if p.resolve(false).is_ok() { return Err(98); }
+        p.create(Node::new(fs::Kind::Sock(Rc::downgrade(s)), 0o777 & !task::cur().base().umask.get()))?;
     }
     *s.name.borrow_mut() = Some(name);
     Ok(0)

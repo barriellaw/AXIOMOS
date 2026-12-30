@@ -139,6 +139,42 @@ code 0
 "#]);
 }
 
+/// A program that went into an empty root finds nothing by any path, makes nothing, and doesn't get out by what it had open. From chroot(2) and path_resolution(7);
+/// where AXIOM says no to more than Linux, spec 46 says so.
+#[test]
+fn an_empty_root_is_empty() {
+    if !ready() { return; }
+    let t = inside("rooms-root", "/programs/rooms root\n/programs/rooms numbers\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
+    has(&unlogged(&t), &[r#"without a right: [-1, -1, -1, -2, -20]
+elsewhere: [-1, -1, -1, -1, -1, -2, -20, -2]
+the helper: 0, now in / 22
+the root itself: [[1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1]]
+a name in it: [[-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2]]
+taking it away: [[-17, -17], [-2, -2], [-2, -2]]
+making one: [[-13, -13, -13, -13, -13], [-13, -13, -13, -13, -13], [-2, -2, -2, -2, -2]]
+listed: [".", ".."], through it: [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2] [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2] [-13, -13, -13, -13, -13]
+its rights and times: [-1, -1, 0]
+moved into it: [-13, -13, -2]
+an older folder: [1, 1, 0, 0, 0, 0, -22, 0, 0, 0] [1, 1, 0, 0, 0, 0, -22, 0, 0, 0]
+older /proc: [0, 0, -2, -2, -2, -2]
+read: ["(unreachable)/", "/programs/rooms"]
+by its number: [0, -2, -2]
+back in: 0 (unreachable)/etc 22
+from there: 0 -2 0
+and back: 0 / 22
+sockets: [-2, -2]
+programs: [-2, -2]
+another room, another root: -1 2 -1
+AXIOM's own calls: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]
+a child: -2 / 22
+/ 22
+it looks: -2 0
+one that parts first: 0, /tmp 22 true
+handed out: [".", ".."] -2 0 (unreachable)/ 22
+in it, with a root of one's own: -2 0
+"#, "its name is its own: 0\nanother has it: 512\nnobody has it: 512, a pipe: 512\ncode 0\n"]);
+}
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {
@@ -824,6 +860,49 @@ fn attack() {
         assert!(call!(98, 0, at) < 0 && call!(98, -1i64, at) < 0 && call!(100, at) < 0);
     }
     assert_eq!((call!(247, 0, 0, 0, 0, 0), errno()), (-1, -22));
+    // Rooms (46). What a child tells is the number of the first thing that worked and shouldn't have, or 0.
+    let text = |s: &str| std::ffi::CString::new(s).unwrap();
+    let mut room = |name: &str, f: &dyn Fn() -> Vec<bool>| {
+        let p = call!(57);
+        if p == 0 { let n = f().iter().position(|bad| *bad).map_or(0, |n| n as i32 + 1); call!(231, n); }
+        assert_eq!((call!(61, p, &raw mut status, 0, 0), status >> 8, status & 127), (p, 0, 0), "{name}");
+    };
+    const NEW: i64 = 0x1000_0000;
+    let write = |at: &str, what: &str| { let f = call!(2, text(at).as_ptr(), 1); let r = if f < 0 { f } else { call!(1, f, what.as_ptr(), what.len()) }; call!(3, f); r };
+    let map = || { write("/proc/self/setgroups", "deny"); write("/proc/self/uid_map", "0 0 1"); write("/proc/self/gid_map", "0 0 1"); };
+    room("rights and maps", &|| {
+        let mine = text("/proc/self/uid_map");
+        let early = call!(2, mine.as_ptr(), 1);
+        let mut bad = vec![call!(161, text("/proc/self/fdinfo").as_ptr()) == 0, call!(272, NEW) != 0];
+        // A file opened outside belongs to the room outside, whose map is written.
+        bad.extend([call!(1, early, "0 0 1".as_ptr(), 5) > 0, write("/proc/self/uid_map", "0 0 4294967295") > 0, write("/proc/self/uid_map", "0 0 1\n1 1 1") > 0, write("/proc/1/uid_map", "0 0 1") > 0]);
+        map();
+        bad.extend([write("/proc/self/uid_map", "0 0 1") > 0, write("/proc/self/setgroups", "allow") > 0, call!(105, 5) == 0, call!(103, 0, 0, 0) >= 0, call!(0xA006, 0) >= 0, call!(56, NEW | 0x200, 0, 0, 0, 0) >= 0, call!(56, NEW | 0x1_0900, 0, 0, 0, 0) >= 0]);
+        // Rights that were given up don't come back, also not in a child.
+        let (head, none, all) = ([0x2008_0522u32, 0], [0u32; 6], [u32::MAX; 6]);
+        bad.extend([call!(126, head.as_ptr(), none.as_ptr()) != 0, call!(126, head.as_ptr(), all.as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) == 0]);
+        for at in [KERNEL, NOWHERE] { bad.extend([call!(125, at, 0) == 0, call!(126, head.as_ptr(), at) == 0]); }
+        bad
+    });
+    room("rooms without end", &|| { let n = (0..200).take_while(|_| call!(272, NEW) == 0 && { map(); true }).count(); vec![n != 32] });
+    // Ends of rooms come in any order, and many at once.
+    room("many rooms", &|| { let made = (0..60).filter(|_| { let p = call!(56, NEW | 17, 0, 0, 0, 0); if p == 0 { call!(231, 0); } p > 0 }).count(); let mut n = 0; while call!(61, -1i64, 0, 0, 0) > 0 { n += 1; } vec![made != 60, n != 60] });
+    room("an empty root", &|| {
+        let (proc, held) = (call!(2, text("/proc").as_ptr(), 0x20_0000), text("etc/hostname"));
+        call!(272, NEW); map();
+        let mut bad = vec![call!(161, text("/tmp").as_ptr()) == 0, call!(161, text("/proc/1/fdinfo").as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) != 0, call!(80, text("/").as_ptr()) != 0];
+        let root = call!(2, text("/").as_ptr(), 0x20_0000);
+        let up = text("../../etc/hostname");
+        bad.extend([root < 0, call!(2, text("/etc/hostname").as_ptr(), 0) >= 0, call!(2, held.as_ptr(), 0) >= 0, call!(2, up.as_ptr(), 0) >= 0, call!(257, root, held.as_ptr(), 0) >= 0, call!(257, root, up.as_ptr(), 0) >= 0]);
+        for p in ["self/cwd/etc/hostname", "self/root/etc/hostname", "self/exe", "self/fd/0/../../etc/hostname"] { bad.push(call!(257, proc, text(p).as_ptr(), 0) >= 0); }
+        call!(81, root);
+        bad.extend([call!(2, held.as_ptr(), 0) >= 0, call!(2, text("/new").as_ptr(), 0o101, 0o600) >= 0, call!(83, text("new").as_ptr(), 0o755) == 0, call!(88, text("/").as_ptr(), text("new").as_ptr()) == 0, call!(133, text("new").as_ptr(), 0o100600, 0) == 0, call!(91, root, 0o777) == 0]);
+        bad.extend([call!(161, text("/").as_ptr()) == 0, call!(272, NEW) == 0, call!(56, NEW | 17, 0, 0, 0, 0) >= 0, call!(59, text("/bin/busybox").as_ptr(), 0, 0) == 0]);
+        bad.extend((0xA000..0xA028).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
+        bad
+    });
+    // Nobody else is in there now.
+    assert!(!Path::new("/new").exists() && Path::new("/etc/hostname").exists() && fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));
     // A stopped program ends when it is told to, also through its thread.
     for n in [62, 200] {
         let p = call!(57);

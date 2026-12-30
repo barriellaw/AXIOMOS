@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Node, NodeRef, OpenRef}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Eyes, Node, NodeRef, OpenRef, Spot}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -10,11 +10,11 @@ pub type Files = Rc<RefCell<Vec<Option<Fd>>>>;
 pub struct Action { pub handler: u64, pub flags: u64, pub restorer: u64, pub mask: u64 }
 
 /// Where a thread is and what it leaves out of the rights of new files. All threads of a program have one, and so has whoever is made with `CLONE_FS`.
-pub struct Base { pub cwd: RefCell<String>, pub umask: Cell<u32> }
+pub struct Base { pub cwd: RefCell<Spot>, pub umask: Cell<u32>, /** Its root is an empty one, for ever. */ pub void: Cell<bool> }
 impl Base {
     /// What a copy takes of the kernel's memory.
-    pub fn cost(&self) -> u64 { mem::heap_cost(size_of::<Base>() + 16) + mem::heap_cost(self.cwd.borrow().len()) }
-    pub fn copy(&self) -> Rc<Base> { Rc::new(Base { cwd: self.cwd.clone(), umask: self.umask.clone() }) }
+    pub fn cost(&self) -> u64 { mem::heap_cost(size_of::<Base>() + 16) + mem::heap_cost(self.cwd.borrow().text.len()) }
+    pub fn copy(&self) -> Rc<Base> { Rc::new(Base { cwd: self.cwd.clone(), umask: self.umask.clone(), void: self.void.clone() }) }
 }
 
 /// What all threads of one program share.
@@ -170,8 +170,9 @@ impl Proc {
         }
         o
     }
-    pub fn open_files(&self) -> Vec<(usize, String)> {
-        self.files.borrow().as_ref().map(|f| f.borrow().iter().enumerate().filter_map(|(i, f)| f.as_ref().map(|f| (i, f.file.path.clone()))).collect()).unwrap_or_default()
+    /// Each number, what is behind it, and whether it is closed when another program starts.
+    pub fn open_files(&self) -> Vec<(usize, OpenRef, bool)> {
+        self.files.borrow().as_ref().map(|f| f.borrow().iter().enumerate().filter_map(|(i, f)| f.as_ref().map(|f| (i, f.file.clone(), f.cloexec))).collect()).unwrap_or_default()
     }
 }
 
@@ -235,6 +236,7 @@ impl Task {
     /// Goes into a new user room, where it has all rights.
     pub fn move_in(&self, users: Rc<Users>) { *self.proc.users.borrow_mut() = users; self.rights.set(Rights::ALL); self.keeps.set(false); }
     pub fn base(&self) -> Rc<Base> { self.base.borrow().clone() }
+    pub fn eyes(&self) -> Eyes { Eyes { void: self.base.borrow().void.get() } }
     /// Whether it stands for its program: it is the only thread, or the first. `/proc` shows that one's files and folder.
     fn alone(&self) -> bool { self.proc.main.get() == self.tid || self.proc.threads.get() == 1 }
     /// From here on nobody else moves it.
@@ -720,7 +722,7 @@ fn close(sig: i32, what: &str) {
 
 /// Starts a program for the kernel, attached to `tty`. Without one, what it prints goes nowhere.
 pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> Result<Rc<Proc>, String> {
-    let base = Rc::new(Base { cwd: RefCell::new(cwd.into()), umask: Cell::new(0o22) });
+    let base = Rc::new(Base { cwd: RefCell::new(cwd.into()), umask: Cell::new(0o22), void: Cell::new(false) });
     let p = new_proc(0, None, base.clone());
     let fail = |m: String| { reap(p.pid); Err(m) };
     *p.tty.borrow_mut() = tty.cloned();
@@ -736,7 +738,7 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> R
         // Text is UTF-8. Only with the C library's file about letters there: without it, some programs complain.
         .chain(crate::fs::lookup("/usr/lib/locale/C.utf8/LC_CTYPE").is_ok().then_some("LANG=C.UTF-8")).map(|s| s.as_bytes().to_vec()).collect();
     let before = CUR.get().replace(t.clone());
-    let r = crate::exec::exec(path, argv, env, t.frame());
+    let r = crate::exec::exec(crate::fs::Way::from(&t.base().cwd.borrow(), path, Eyes::KERNEL), argv, env, t.frame());
     *CUR.get() = before;
     arch::load_cr3(mem::kernel_cr3());
     match r {

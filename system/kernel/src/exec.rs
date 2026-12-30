@@ -167,19 +167,17 @@ impl Elf {
 
 /// Replaces the current program. On failure before the switch the old one carries on.
 /// The error holds the Linux number and the same thing in words.
-pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Frame) -> Result<(), (i32, String)> {
+pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Frame) -> Result<(), (i32, String)> {
     let t = task::cur();
-    let cwd = t.base().cwd.borrow().clone();
-    let mut path = fs::normalize(&cwd, path);
     // The name it was asked for by, not that of a translator or of what a link leads to.
     let mut comm = task::Name::default();
-    for (to, b) in comm[..15].iter_mut().zip(name::raw(path.rsplit('/').next().unwrap_or(""))) { *to = b; }
+    for (to, b) in comm[..15].iter_mut().zip(name::raw(way.at.text.rsplit('/').next().unwrap_or(""))) { *to = b; }
     let oops = |n: i32| (n, format!("{}", crate::sys::explain(n)));
     let mut hops = 0;
     let (node, real, elf) = loop {
-        let (node, real) = fs::resolve(&path, true).map_err(oops)?;
+        let (node, real) = way.resolve(true).map_err(oops)?;
         if !node.is_file() { return Err((13, "That's a folder, not a program.".into())); }
-        let about = identify(&path, &node);
+        let about = identify(&way.at.text, &node);
         if let Some(p) = about.problem { return Err((8, p)); }
         hops += 1;
         if hops > 5 { return Err(oops(40)); }
@@ -188,24 +186,24 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
             Family::Windows | Family::Dos | Family::Package => {
                 let run = match about.family { Family::Dos => "/axiom/dosrun", Family::Package => "/axiom/unpack", _ => "/axiom/winrun" };
                 if argv.is_empty() { argv.push(Vec::new()); }
-                argv[0] = name::raw(&path);
+                argv[0] = name::raw(&way.at.text);
                 argv.insert(0, run.as_bytes().to_vec());
-                path = run.into();
+                way = fs::Way::from(&"/".into(), run, way.eyes);
             }
             _ => {
                 let line = { let b = Peek::new(&node); if b.starts_with(b"#!") { b.first_line() } else { "/bin/sh".into() } };
                 let (interp, arg) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
                 let mut v = vec![name::raw(interp)];
                 if !arg.trim().is_empty() { v.push(name::raw(arg.trim())); }
-                v.push(name::raw(&path));
+                v.push(name::raw(&way.at.text));
                 v.extend(argv.into_iter().skip(1));
                 argv = v;
-                path = fs::normalize(&cwd, interp);
+                way = fs::Way::from(&t.base().cwd.borrow(), interp, way.eyes);
             }
         }
     };
     let ld = match &elf.interp {
-        Some(i) => { let n = fs::lookup(i).map_err(oops)?; let e = Elf::parse(&n).map_err(oops)?; Some((n, e)) }
+        Some(i) => { let n = fs::Way::from(&"/".into(), i, way.eyes).lookup().map_err(oops)?; let e = Elf::parse(&n).map_err(oops)?; Some((n, e)) }
         None => None,
     };
     if argv.iter().chain(&envp).map(|a| a.len() + 9).sum::<usize>() > 2 << 20 { return Err(oops(7)); }
@@ -233,7 +231,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     let gone: Vec<_> = t.files().borrow_mut().iter_mut().filter_map(|s| s.take_if(|s| s.cloexec)).collect();
     crate::sys::shut(gone);
     for a in t.proc.actions.borrow_mut().iter_mut() { if a.handler != 1 { *a = Default::default(); } }
-    *t.proc.exe.borrow_mut() = real;
+    *t.proc.exe.borrow_mut() = real.text;
     *t.proc.cmdline.borrow_mut() = argv.iter().flat_map(|a| a.iter().copied().chain([0])).collect();
     t.drop_timers();
     t.proc.parent_waits.set(false);
@@ -253,7 +251,7 @@ pub fn exec(path: &str, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mut Fram
     let build = || -> Result<u64, i32> {
         let mut p = mem::USER_TOP - 16;
         let mut push = |b: &[u8]| { p -= b.len() as u64 + 1; let m = mem::user_mut(p, b.len() + 1)?; m[..b.len()].copy_from_slice(b); m[b.len()] = 0; Ok::<u64, i32>(p) };
-        let execfn = push(&name::raw(&path))?;
+        let execfn = push(&name::raw(&way.at.text))?;
         let platform = push(b"x86_64")?;
         let mut seed = [0u8; 16];
         crate::random::fill(&mut seed);

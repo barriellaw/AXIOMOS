@@ -236,12 +236,13 @@ impl Node {
         Ok(())
     }
     pub fn chmod(&self, mode: u32) -> Result<(), i32> {
+        if is_empty_root(self) { return Err(1); }
         if (self.mode.get() ^ mode) & 0o111 != 0 { self.unsealed(EXEC)?; }
         self.mode.set(mode & 0o7777); self.touched(); changed();
         Ok(())
     }
     /// The version stays: what is in the file didn't change. `save` compares the times too.
-    pub fn set_time(&self, ns: u64) { self.mtime.set(ns); self.touched(); changed(); }
+    pub fn set_time(&self, ns: u64) -> Result<(), i32> { if is_empty_root(self) { return Err(1); } self.mtime.set(ns); self.touched(); changed(); Ok(()) }
     fn touched(&self) { self.ctime.set(unix_ns()); }
     pub fn truncate(&self, n: u64) -> Result<(), i32> {
         self.unsealed(if n > self.len() { GROW } else if n < self.len() { SHRINK } else { 0 })?;
@@ -326,9 +327,31 @@ pub fn split(path: &str) -> (&str, &str) {
 }
 /// Why there is nothing with this name: it isn't there, or it's too long to be. Longer ones from an older AXIOM can be there, so look first.
 pub fn absent(name: &str) -> i32 { if name::len(name) > name::LONGEST { 36 } else { 2 } }
+/// A place in a tree of folders, as text, and in which: AXIOM's, or the empty root that a program shut itself into (46). The text alone doesn't say it: `/` is in both.
+#[derive(Clone)]
+pub struct Spot { pub text: String, pub void: bool }
+impl From<String> for Spot { fn from(text: String) -> Spot { Spot { text, void: false } } }
+impl From<&str> for Spot { fn from(text: &str) -> Spot { Spot { text: text.into(), void: false } } }
+impl Spot {
+    pub fn void() -> Spot { Spot { text: "/".into(), void: true } }
+    /// As a program in the other tree reads it. No path begins like that, so it leads nowhere.
+    pub fn shown(&self, void: bool) -> String { if self.void == void { self.text.clone() } else { format!("(unreachable){}", self.text) } }
+}
+/// Who looks something up, where that makes a difference. AXIOM itself always looks in its own tree, whoever it does that for.
+#[derive(Clone)]
+pub struct Eyes { /** Its root is the empty one. */ pub void: bool }
+impl Eyes { pub const KERNEL: Eyes = Eyes { void: false }; }
+/// A path on its way: where it leads, with `.` and `..` worked out, and for whom. A link with a whole path begins at the root of that one, wherever the link was.
+#[derive(Clone)]
+pub struct Way { pub at: Spot, pub eyes: Eyes }
+/// The empty root's only folder.
+static EMPTY: Global<Option<NodeRef>> = Global::new(None);
+fn empty() -> NodeRef { EMPTY.get().get_or_insert_with(|| Node::new(Kind::Dir(BTreeMap::new()), 0o555)).clone() }
+pub fn is_empty_root(n: &Node) -> bool { EMPTY.get().as_ref().is_some_and(|e| core::ptr::eq(&**e, n)) }
+
 /// What a path leads to: something with a name, and its real path, or what the program has open under a number. That has a name in `/proc`, which is a link
 /// whose text helps nobody: a pipe has no name, and a file may have lost its own.
-pub enum Found { Node(NodeRef, String), Open(OpenRef) }
+pub enum Found { Node(NodeRef, Spot), Open(OpenRef) }
 /// Which number of the program's own this is, if it is one. They are written in one way only, and none is larger than 32 bits: `file` would cut it down to another one.
 fn number(path: &str) -> Option<u32> {
     let plain = |n: &str| (n == "0" || !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse::<u32>().ok())?;
@@ -336,72 +359,85 @@ fn number(path: &str) -> Option<u32> {
     let own = task::try_cur()?.proc.pid;
     (who == "self" || plain(who)? as i32 == own).then(|| plain(n))?
 }
-/// Follows links; returns the node and its real path.
-pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> { match walk(path, follow, false)? { Found::Node(n, real) => Ok((n, real)), Found::Open(_) => Err(2) } }
-pub fn find(path: &str, follow: bool) -> Result<Found, i32> { walk(path, follow, true) }
-/// `any`: also what is open and no file or folder.
-fn walk(path: &str, follow: bool, any: bool) -> Result<Found, i32> {
-    let (mut path, mut fresh) = (path.to_string(), None);
-    'again: for _ in 0..20 {
-        // Looked at each time a link was followed: it can lead to a number, and to another program's folder.
-        if follow && let Some(n) = number(&path) {
-            let o = crate::sys::file(n.into()).map_err(|_| 2)?;
-            match &o.what { What::Node(n) if n.is_file() || n.is_dir() => return Ok(Found::Node(n.clone(), o.path.clone())), _ if any => return Ok(Found::Open(o)), _ => {} }
-        }
-        if path == "/proc" || path.starts_with("/proc/") {
-            let now = wanted(&path);
-            if fresh != Some(now) { refresh_proc(now)?; fresh = Some(now); }
-        }
-        let mut n = root();
-        let mut done = String::new();
-        let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
-        while let Some(p) = it.next() {
-            if !n.is_dir() { return Err(20); }
-            let next = n.get(p).ok_or_else(|| absent(p))?;
-            let link = match &*next.kind.borrow() { Kind::Link(t) if follow || it.peek().is_some() => Some(t.clone()), _ => None };
-            if let Some(t) = link {
-                if name::folds_long(&t) { return Err(36); }
-                let base = normalize(&done, &t);
-                let rest: Vec<&str> = it.collect();
-                path = format!("{base}/{}", rest.join("/"));
-                continue 'again;
+impl Way {
+    /// For AXIOM itself.
+    pub fn kernel(path: &str) -> Way { Way { at: path.into(), eyes: Eyes::KERNEL } }
+    /// From a folder, for the same one.
+    pub fn from(at: &Spot, path: &str, eyes: Eyes) -> Way { let void = if path.starts_with('/') { eyes.void } else { at.void }; Way { at: Spot { text: normalize(&at.text, path), void }, eyes } }
+    /// Follows links; returns the node and its real path.
+    pub fn resolve(&self, follow: bool) -> Result<(NodeRef, Spot), i32> { match self.walk(follow, false)? { Found::Node(n, real) => Ok((n, real)), Found::Open(_) => Err(2) } }
+    pub fn find(&self, follow: bool) -> Result<Found, i32> { self.walk(follow, true) }
+    pub fn lookup(&self) -> Result<NodeRef, i32> { self.resolve(true).map(|r| r.0) }
+    /// `any`: also what is open and no file or folder.
+    fn walk(&self, follow: bool, any: bool) -> Result<Found, i32> {
+        let (Spot { text: mut path, mut void }, mut fresh) = (self.at.clone(), None);
+        'again: for _ in 0..20 {
+            // Before anything is thought of what a path may name: in here there is nothing, no `/proc` either.
+            if void { return match path.split('/').find(|p| !p.is_empty()) { None => Ok(Found::Node(empty(), Spot::void())), Some(p) => Err(absent(p)) }; }
+            // Looked at each time a link was followed: it can lead to a number, and to another program's folder.
+            if follow && let Some(n) = number(&path) {
+                let o = crate::sys::file(n.into()).map_err(|_| 2)?;
+                match &o.what { What::Node(n) if n.is_file() || n.is_dir() => return Ok(Found::Node(n.clone(), o.path.clone())), _ if any => return Ok(Found::Open(o)), _ => {} }
             }
-            let to = match &*next.kind.borrow() { Kind::Leads(_, to) if follow || it.peek().is_some() => Some(to.clone()), _ => None };
-            done = format!("{done}/{p}");
-            n = to.unwrap_or(next);
+            if path == "/proc" || path.starts_with("/proc/") {
+                let now = wanted(&path);
+                if fresh != Some(now) { refresh_proc(now)?; fresh = Some(now); }
+            }
+            let mut n = root();
+            let mut done = String::new();
+            let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
+            while let Some(p) = it.next() {
+                if !n.is_dir() { return Err(20); }
+                let next = n.get(p).ok_or_else(|| absent(p))?;
+                let link = match &*next.kind.borrow() { Kind::Link(t) if follow || it.peek().is_some() => Some(t.clone()), _ => None };
+                if let Some(t) = link {
+                    if name::folds_long(&t) { return Err(36); }
+                    let base = normalize(&done, &t);
+                    let rest: Vec<&str> = it.collect();
+                    path = format!("{base}/{}", rest.join("/"));
+                    if t.starts_with('/') { void = self.eyes.void; }
+                    continue 'again;
+                }
+                let to = match &*next.kind.borrow() { Kind::Leads(_, to) if follow || it.peek().is_some() => Some(to.clone()), _ => None };
+                done = format!("{done}/{p}");
+                n = to.unwrap_or(next);
+            }
+            return Ok(Found::Node(n, if done.is_empty() { "/".into() } else { done.into() }));
         }
-        return Ok(Found::Node(n, if done.is_empty() { "/".into() } else { done }));
+        Err(40)
     }
-    Err(40)
-}
-pub fn lookup(path: &str) -> Result<NodeRef, i32> { resolve(path, true).map(|r| r.0) }
-/// The directory that would hold `path`, and the final name.
-pub fn parent(path: &str) -> Result<(NodeRef, String), i32> { place(path).map(|(d, name, _)| (d, name)) }
-/// The same, and the real path of the two together, with no links in it but perhaps the last name.
-pub fn place(path: &str) -> Result<(NodeRef, String, String), i32> {
-    let (d, name) = split(path);
-    if name.is_empty() { return Err(17); }
-    let (d, real) = resolve(d, true)?;
-    if !d.is_dir() { return Err(20); }
-    Ok((d, name.to_string(), format!("{}/{name}", real.trim_end_matches('/'))))
-}
-/// Where a file would come to be: links are followed also when the last one leads nowhere. Nothing comes to be in `/proc`.
-pub fn future(path: &str) -> Result<String, i32> {
-    let mut path = path.to_string();
-    for _ in 0..20 {
-        let Ok((n, real)) = resolve(&path, false) else { let real = place(&path)?.2; return if real.starts_with("/proc/") { Err(2) } else { Ok(real) } };
-        let Kind::Link(t) = &*n.kind.borrow() else { return Ok(real) };
-        path = normalize(split(&real).0, t);
+    /// The folder that would hold it, its name, and the real path of the two together, with no links in it but perhaps the last name.
+    pub fn place(&self) -> Result<(NodeRef, String, Spot), i32> {
+        let (d, name) = split(&self.at.text);
+        if name.is_empty() { return Err(17); }
+        let (d, real) = Way { at: Spot { text: d.into(), void: self.at.void }, eyes: self.eyes.clone() }.resolve(true)?;
+        if !d.is_dir() { return Err(20); }
+        Ok((d, name.to_string(), Spot { text: format!("{}/{name}", real.text.trim_end_matches('/')), void: real.void }))
     }
-    Err(40)
+    /// Where a file would come to be: links are followed also when the last one leads nowhere. Nothing comes to be in `/proc`.
+    pub fn future(&self) -> Result<Way, i32> {
+        let mut way = self.clone();
+        for _ in 0..20 {
+            let Ok((n, real)) = way.resolve(false) else { way.at = way.place()?.2; return if way.at.text.starts_with("/proc/") { Err(2) } else { Ok(way) } };
+            let Kind::Link(t) = &*n.kind.borrow() else { way.at = real; return Ok(way) };
+            way = Way::from(&Spot { text: split(&real.text).0.into(), void: real.void }, t, way.eyes);
+        }
+        Err(40)
+    }
+    pub fn create(&self, node: NodeRef) -> Result<NodeRef, i32> {
+        let (d, name, _) = self.place()?;
+        if is_pts(&d) { return Err(1); }
+        if is_empty_root(&d) { return Err(13); }
+        if d.get(&name).is_none() && absent(&name) == 36 { return Err(36); }
+        d.insert(&name, node.clone());
+        Ok(node)
+    }
 }
-pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> {
-    let (d, name) = parent(path)?;
-    if is_pts(&d) { return Err(1); }
-    if d.get(&name).is_none() && absent(&name) == 36 { return Err(36); }
-    d.insert(&name, node.clone());
-    Ok(node)
-}
+/// These four are for AXIOM itself. What a program names goes through a `Way` of its own, or it would get out of its root here.
+pub fn resolve(path: &str, follow: bool) -> Result<(NodeRef, String), i32> { Way::kernel(path).resolve(follow).map(|(n, at)| (n, at.text)) }
+pub fn lookup(path: &str) -> Result<NodeRef, i32> { Way::kernel(path).lookup() }
+pub fn parent(path: &str) -> Result<(NodeRef, String), i32> { Way::kernel(path).place().map(|(d, name, _)| (d, name)) }
+pub fn create(path: &str, node: NodeRef) -> Result<NodeRef, i32> { Way::kernel(path).create(node) }
 pub fn mkdirs(path: &str) -> NodeRef {
     let mut n = root();
     for p in path.split('/').filter(|p| !p.is_empty()) {
@@ -529,7 +565,7 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
         let map = |which| Node::new(Kind::Map(pr.users.borrow().clone(), which), 0o644);
         let d = BTreeMap::from_iter([
             ("exe".to_string(), Node::new(Kind::Link(pr.exe.borrow().clone()), 0o777)),
-            ("cwd".into(), Node::new(Kind::Link(pr.base.borrow().cwd.borrow().clone()), 0o777)),
+            ("cwd".into(), Node::new(Kind::Link(pr.base.borrow().cwd.borrow().shown(false)), 0o777)),
             ("cmdline".into(), Node::new(Kind::File(Data::Own(pr.cmdline.borrow().clone())), 0o444)),
             ("comm".into(), bytes([comm, b"\n"].concat())),
             ("stat".into(), bytes([format!("{} (", pr.pid).as_bytes(), comm, format!(") {} {} {} {} 0 0 0 0 0 0 0 {} 0 {} 0 20 0 {} 0 0 {} {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
@@ -540,9 +576,14 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("ns".into(), Node::new(folder(BTreeMap::from([room("user", pr.users.borrow().id), room("pid", 4_026_531_836), room("net", 4_026_531_840)])), 0o555)),
             ("maps".into(), file(pr.maps())),
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
+            ("fdinfo".into(), {
+                let all = Node::new(Kind::Dir(BTreeMap::new()), 0o555);
+                for (i, f, close) in pr.open_files() { all.insert(&format!("{i}"), bytes(format!("pos:\t{}\nflags:\t0{:o}\nmnt_id:\t1\n", f.off.get(), f.flags.get() | if close { 0o2000000 } else { 0 }).into_bytes())); }
+                all
+            }),
             ("fd".into(), {
                 let fd = Node::dir();
-                for (i, f) in pr.open_files() { fd.insert(&format!("{i}"), Node::new(Kind::Link(f), 0o777)); }
+                for (i, f, _) in pr.open_files() { fd.insert(&format!("{i}"), Node::new(Kind::Link(f.path.shown(false)), 0o777)); }
                 fd
             }),
         ]);
@@ -596,7 +637,7 @@ pub struct Event { pub n: Cell<u64>, pub single: bool, pub wrote: Cell<u64>, pub
 const EVENT_MAX: u64 = u64::MAX - 1;
 fn up(c: &Cell<u64>) { c.set(c.get() + 1); }
 pub enum What { Node(NodeRef), Dev(Dev), Tty(Rc<Tty>), /** The controlling end of a pseudo-terminal. */ Master(Rc<Tty>), /** For the reading end, `off` says how many writers had come when it was opened without one. */ PipeR(Rc<Pipe>), PipeW(Rc<Pipe>), PipeRW(Rc<Pipe>), Event(Event), Epoll(Epoll), Timer(Timer), /** The signals it takes. */ Signals(Cell<u64>), Sock(Rc<Sock>), /** A user room's names, and who opened it. */ Map(Rc<Users>, u8, Who), /** What one program plays. */ Voice(Rc<crate::snd::Voice>), /** What happens to the windows of the program with this number. */ Windows(i32) }
-pub struct Open { pub what: What, pub path: String, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
+pub struct Open { pub what: What, pub path: Spot, pub off: Cell<u64>, pub flags: Cell<u32>, /** What was in a folder when its listing began, so that deleting in between moves nothing. */ pub names: RefCell<Vec<String>> }
 pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
 pub const APPEND: u32 = 0o2000;
@@ -630,7 +671,7 @@ pub fn new_pty(flags: u32) -> Result<OpenRef, i32> {
     if !t.reserve() { return Err(12); }
     PTS.get().as_ref().ok_or(2)?.insert(&format!("{n}"), node);
     all.insert(n, Rc::downgrade(&t));
-    Ok(Open::new(What::Master(t), "/dev/ptmx".into(), 0, flags & !0o1700))
+    Ok(Open::new(What::Master(t), "/dev/ptmx", 0, flags & !0o1700))
 }
 /// Opens the terminal end. Unless the program says no (`0o400`) or only writes, it becomes its own if it can.
 pub fn open_pty(n: u32, flags: u32) -> Result<OpenRef, i32> {
@@ -646,17 +687,17 @@ fn end_pty(t: &Rc<Tty>) {
     t.close();
     task::hang_up(t);
 }
-pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null".into(), 0, 2) }
-pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty".into(), 0, 2) }
+pub fn open_null() -> OpenRef { Open::new(What::Dev(Dev::Null), "/dev/null", 0, 2) }
+pub fn open_tty(t: &Rc<Tty>) -> OpenRef { Open::new(What::Tty(t.clone()), "/dev/tty", 0, 2) }
 pub fn pipe(flags: u32) -> Result<(OpenRef, OpenRef), i32> {
     let p = Rc::new(Pipe::default());
     if !p.reserve() { return Err(12); }
     p.enter(true, true);
-    let o = |what, f| Open::new(what, "pipe".into(), 0, f);
+    let o = |what, f| Open::new(what, "pipe", 0, f);
     Ok((o(What::PipeR(p.clone()), flags & NONBLOCK), o(What::PipeW(p), flags & NONBLOCK | 1)))
 }
 /// Opens a named pipe. Unless it is opened for both, it waits until someone has opened the other side.
-pub fn open_fifo(p: &Rc<Pipe>, path: String, flags: u32) -> Result<OpenRef, i32> {
+pub fn open_fifo(p: &Rc<Pipe>, path: Spot, flags: u32) -> Result<OpenRef, i32> {
     let (r, w) = (flags & 3 != 1, flags & 3 != 0);
     if !r && flags & NONBLOCK != 0 && p.readers.get() == 0 { return Err(6); }
     if !p.reserve() { return Err(12); }
@@ -686,9 +727,9 @@ pub fn name_computer() {
 pub const RANDOM_MOST: usize = 32 << 20;
 
 impl Open {
-    pub fn new(what: What, path: String, off: u64, flags: u32) -> OpenRef {
+    pub fn new(what: What, path: impl Into<Spot>, off: u64, flags: u32) -> OpenRef {
         if let What::Tty(t) = &what && let Some(p) = t.pty() { p.enter(); }
-        Rc::new(Open { what, path, off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
+        Rc::new(Open { what, path: path.into(), off: Cell::new(off), flags: Cell::new(flags), names: Default::default() }) }
     /// This open file as the holder of locks. Every copy of its number is the same one.
     pub fn owner(&self) -> Owner { Owner::Open(self as *const Open as usize) }
     pub fn readable(&self) -> bool {

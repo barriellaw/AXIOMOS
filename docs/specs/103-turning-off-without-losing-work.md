@@ -37,8 +37,7 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 | `system/kernel/src/open.rs` | **new**. The list of what was open and the head of a draft, as text. Imports nothing from the kernel |
 | `system/kernel/src/settings/text.rs` | The key `open-again` |
 | `system/userland/src/kit/ui.rs` | `Event::Leave`, `ui.leaving()` |
-| `system/userland/src/bin/winrun/gui.rs` | `WM_QUERYENDSESSION`, `WM_ENDSESSION` |
-| `system/userland/src/bin/winrun/extra.rs` | What `DefWindowProc` answers, if it is there; look in `gui.rs` first |
+| `system/userland/src/bin/winrun/gui.rs` | `WM_QUERYENDSESSION`, `WM_ENDSESSION`; `DefWindowProcA` and `DefWindowProcW` answer 1 to the first |
 | `tests/open_again.rs` | **new**. `open.rs`, without QEMU |
 
 ## Contracts

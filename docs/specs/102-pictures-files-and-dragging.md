@@ -1,0 +1,161 @@
+# 102. Copying and dragging pictures and files
+
+**Status:** Not built.
+**Needs first:** nothing for stages 1, 2 and 4; 28, stage 3 (Files' own copying) for stage 3; 51 for what an app gets by a drop.
+
+## Why
+
+The clipboard holds text, up to 1 MB (`clip_set` in `desktop.rs`). 13 leaves pictures, files and dragging out and names nobody who would do them. Yet 66 puts a picture of the screen "on the clipboard", 28 keeps copied files on a list inside the desktop that no program sees, and 51 and 73
+already say what happens to a file "dropped on the app's window", which nothing can do. A person who copies a picture in a browser and pastes it into a letter finds out in the first hour.
+
+## In scope
+
+- Several forms of one thing on the clipboard: text, formatted text, a picture, files.
+- Dragging within AXIOM's desktop: files onto windows, and things from one program to another.
+- What Windows and X11 programs, the kit and Files make of both.
+
+## Out of scope
+
+- Remembering what was copied before (a history): a list of everything somebody copied, passwords among it. Not planned.
+- To and from other computers: 69 and 71. Windows' OLE objects, such as a table that stays alive in a letter.
+- Dragging in the taskbar and windows into halves: 29.
+
+## Design
+
+**One thing in several forms, all given at once.** Whoever copies hands over all forms and is done. Letting programs promise a form and make it when asked was turned down for the kernel: the program may have ended by then, and whoever pastes would wait for a stranger. X11 and Windows programs do promise; `xserver` and `winrun` take what matters at once, as they do with text today.
+
+**Four forms, by name, and nobody translates in the kernel.** The kernel keeps bytes and names. Turning a Windows bitmap into a PNG is done by `winrun`, which knows bitmaps.
+
+**A drag is a second clipboard that lives as long as the button is down.** So whoever can paste can take a drop, with the same code. Text that somebody copied an hour ago is still there afterwards.
+
+**The kernel leads the drag.** It has the mouse and all windows. The one it comes from and the one it goes to never speak with each other, and neither learns who the other is.
+
+## Where it goes
+
+| File | Change |
+|---|---|
+| `system/kernel/src/desktop.rs` | The clipboard as a list of forms; the drag; Files as where it begins and ends |
+| `system/kernel/src/sys.rs` | `0xA026` `CLIP_KINDS` |
+| `system/userland/src/lib.rs` | `CLIP_KINDS` and helpers |
+| `system/userland/src/picture/write.rs` | **new**. Writes a PNG. For 66's pictures of the screen too |
+| `system/userland/src/kit/mod.rs`, `system/userland/src/kit/ui.rs` | `Event::Drop`, `ui.dropped()`, pictures on the clipboard |
+| `system/userland/src/bin/winrun/clip.rs`, `system/userland/src/bin/winrun/gui.rs` | Bitmaps, file lists, `WM_DROPFILES` |
+| `system/userland/src/bin/xserver/clip.rs`, `system/userland/src/bin/xserver/main.rs` | The forms as targets; XDND |
+| `system/userland/src/bin/clip.rs` | `clip --kinds`, `clip --picture FILE` |
+| `tests/pictures.rs`, `tests/xserver.rs`, `tests/kit.rs` | PNG there and back; XDND; drops |
+
+## Contracts
+
+### Forms
+
+| Name | Bytes |
+|---|---|
+| `text/plain` | UTF-8. What `CLIP_SET` and `CLIP_GET` have always meant |
+| `text/html` | UTF-8, a piece of a page |
+| `image/png` | One PNG |
+| `axiom/files` | `c` for copy or `x` for cut, then paths as the kernel has them, each ended by a zero byte |
+
+Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 8 forms at once, each name once. **All together at most 64 MB, and never more than a quarter of what is free;** text at most 1 MB as before.
+
+`CLIP_SET` puts up text alone and takes every other form away. `CLIP_GET` gives `text/plain`, or length 0 where there is none; for files that is right too: a terminal would otherwise paste paths that nobody asked for. The count goes up with each change, whichever call made it. Nothing of this is ever logged.
+
+### `CLIP_KINDS(op, a, b, c)` (`0xA026`)
+
+| op | Does |
+|---|---|
+| 0 | Puts up `b` forms; `a` leads to that many of `{ name, name length, bytes, length }`, four `u64` each. Everything is checked and copied before the old goes. Answers the new count |
+| 1 | What there is: lines `name<TAB>length`, into `a`, room `b`. Answers the full length. `c`: 0 the clipboard, 1 the drag |
+| 2 | One form. `a` leads to `{ name, name length, room's address, room, count }`. With a count other than 0 that isn't the present one: 11. No such form: 2. Answers the full length. `c` as above |
+| 3 | Begins a drag out of window `c` with `b` forms at `a`, as op 0. Only while the left button is down and was pressed in that window, else 11; another's window: 1 |
+| 4 | The answer to event 14: over window `a` this program would `b`: 0 nothing, 1 copy, 2 move, 3 has taken the drop and is done |
+
+22 for what isn't named, 12 without memory, 14 for bad addresses. A script and a service get 6 for ops 3 and 4.
+
+### A drag, step by step
+
+Event 14: `[window, 14, step, x, y, forms]`. `forms` has a bit for each of the four names, in the table's order, and `0x10` when there are others.
+
+1. It begins by op 3, or by the desktop when somebody moves a marked thing in Files by more than 4 dots. Beside the pointer: the name, or `3 files`, or a small picture.
+2. **Step 1, over:** to the window under the pointer, when it comes and then at most every 30 ms. The program answers with op 4. Until it does, and for a program that never does, the pointer has the sign for "no". **It learns the forms and not the contents:** ops 1 and 2 with `c` 1 answer 1 until something is dropped there.
+3. **Step 2, gone:** the pointer left, or Escape was pressed.
+4. **Step 3, dropped:** only to a window that said 1 or 2. From now on that program, and no other, can read the drag, for 10 seconds or until op 4 with 3. Then it is wiped.
+5. **Step 4, over with,** to the program it came from: `x` is 0 nothing, 1 copied, 2 moved. Whoever dragged files doesn't delete them after "moved": who took them has moved them.
+
+- Control held makes it a copy, Shift a move. Without either, files move within one disk and are copied to another.
+- A window whose program waits for an answer (a question, the box for a file) gets no drag. Neither do windows without a frame.
+- The window it came from may close and its program end: the drag goes on, since the kernel has the bytes. When it isn't over after 2 minutes it ends.
+
+### Who may read a file that was dropped
+
+Today every program reads every file. With 51 a dropped or pasted path in `axiom/files` **gives that program that file,** as the box for files does (51: "chosen in the box or dropped on the app's window"). So:
+
+- Only what **the desktop or a program that may itself open the file** put up counts for that. For every other path the program gets the name and no right. The kernel looks at that when the forms are put up, not at the drop.
+- Pasting gives the right too, but only on a paste the kernel saw a person ask for: Control+V, or a press in a menu, within the last second in that program's window. A program that reads the clipboard by itself gets names.
+
+### Files, Terminal, Notes
+
+- Control+C and Control+X in Files put up `axiom/files`. **This replaces the list inside the desktop that 28 describes.** After a cut and a paste the clipboard is empty.
+- A drop on a folder, in the list or as a window, does what 28's paste does, with its bar and `Stop`. Onto a program's file: starts it with that. On the bin: 57.
+- Terminal takes files as text: each path as a word the shell reads back as one (`quoted`), and a space. No line end, so nothing runs. A path that isn't text is left out, and a line says so.
+- Notes takes a text file by opening it, and text by putting it in. It gives a drag of marked text.
+
+### Windows programs (`winrun`)
+
+| Windows | Here |
+|---|---|
+| Formats 8 (`CF_DIB`), 17 (`CF_DIBV5`), 2 (`CF_BITMAP`), and the registered `PNG` | `image/png`, both ways. 24 and 32 bits, and palettes; a height below 0 stands upright |
+| 15 (`CF_HDROP`), with the registered `Preferred DropEffect` | `axiom/files`. A path that Windows can't write is left out |
+| The registered `HTML Format` | `text/html`, with its header of offsets made and read. Offsets are checked before anything is cut |
+| `DragAcceptFiles`, `WM_DROPFILES` (`0x233`), `DragQueryFileA/W`, `DragQueryPoint`, `DragFinish` | Event 14, for `axiom/files` only |
+| `RegisterDragDrop`, `DoDragDrop` | Not yet: they answer that it didn't work, and are counted in `axiom-missing.txt` |
+
+### X11 programs (`xserver`)
+
+- Targets: `image/png`, `text/html`, `text/uri-list` (each path as `file://` with `%`, lines ended by `\r\n`) and `x-special/gnome-copied-files` (`copy` or `cut`, then the same). Large ones go in pieces as text does today. When an X11 program copies, the server asks for `TARGETS`, then for these at once, within 07's 5 and 30 seconds.
+- **XDND, version 5.** Between two X11 programs it works by itself, once windows can find each other: the server only has to let their messages through. Between AXIOM and an X11 program the server plays the other side: for a drag from outside it sends `XdndEnter`, `XdndPosition`, `XdndLeave` and `XdndDrop` to the window that has
+  `XdndAware`, and `XdndStatus` becomes op 4; for one that leaves the program's windows it is the target and calls op 3.
+- The program's own answers are `Lent` questions in the sense of `AGENTS.md`: never an error for the one who is asked, and a limit on the time.
+
+### The kit
+
+`ui.dropped() -> Option<Drop>` with `Drop { files: Vec<PathBuf>, text: Option<String>, picture: Option<Picture> }`, true in `Pass::Hear` for the window's whole inside. Calling it is what makes the window say 1. `ui.copy_picture(&Picture)`. The viewer takes a picture that is dropped on it, and Control+C copies the one it shows.
+
+### Writing a PNG
+
+`write::png(w, h, px: &[u32]) -> Option<Vec<u8>>`: eight bits, with see-through only where there is any; for each line the filter with the smallest sum; `deflate` with fixed codes and matches up to 32 KB back. None for 0 or more than `fits` allows. No system calls, no `unsafe`, no panic, as `picture/` wants.
+
+## Stages
+
+1. **Forms:** `CLIP_KINDS` ops 0 to 2, `clip --kinds`, writing PNGs, the viewer.
+2. **Pictures and formatted text** for Windows and X11 programs.
+3. **Files:** `axiom/files` in Files, `winrun` and `xserver`.
+4. **Dragging:** ops 3 and 4, event 14, Files, Terminal, Notes, the kit, `WM_DROPFILES`.
+5. **XDND.**
+
+## Done when
+
+- A picture copied in a Linux program is pasted into a Windows one and the other way round, dot for dot.
+- Three files dragged from Files into `yad`'s or `zenity`'s drop field, onto a folder, and into the Terminal, do what is written above.
+- Copying text is as it was: every test of 13 passes unchanged.
+
+## Tests
+
+- `tests/pictures.rs`: 2,000 pictures written, read by `png.rs` and by ImageMagick, the same dots; sizes 1 by 1 and as large as `fits` allows.
+- `the_clipboard_has_forms`: four forms, `CLIP_SET` over them, count, 8 and 9 forms, 64 MB and one byte more, no memory: the old ones are still there.
+- `files_can_be_dragged`, with the mouse: each kind of target; Escape; a program that never answers; one that ends in the middle; a window that closes under the pointer.
+- `tests/xserver.rs`: XDND with a source and a target of the test's own, also ones that send messages in the wrong order, stop halfway, or name a window that is gone.
+- `xclip -t image/png`, there and back, and a Windows sample that puts up a `CF_DIB` whose header lies about its size.
+- `attack`: each op with addresses and lengths that lie; reading a drag that isn't one's own, before and after the drop; op 3 without a button; 100,000 op 4.
+
+## Open questions
+
+- Should a password copied from a keeper be marked, so that nothing keeps it? Default: yes, a form named `axiom/secret` with no bytes; 67 sets it and wipes after 30 seconds. Nobody else here has to look at it.
+- Middle click, X11's second clipboard, between programs of different kinds? Default: no; inside X11 it works today.
+- Pasting a picture into Files as a new file? Default: yes, `Picture 2026-12-30 at 14.05.09.png`, in stage 3.
+
+## Documents to write from
+
+- Microsoft Learn: "Standard Clipboard Formats", "HTML Clipboard Format", "Shell Clipboard Formats", `DragQueryFileW`, `BITMAPV5HEADER`.
+- freedesktop.org: "Drag-and-Drop Protocol for the X Window System", version 5; the ICCCM on selections. RFC 8089 for `file:`.
+- **Not confirmed:** the exact text of `x-special/gnome-copied-files`; look at what a file manager on this computer puts up, with `xclip`.
+- PNG specification, third edition; RFC 1951, fixed codes.

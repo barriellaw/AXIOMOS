@@ -251,6 +251,7 @@ alone: [0, 4, 6, 6] 0, 1 -101
 once more: 0
 a thread that goes: [0, -101]
 the first one stays: 1 true
+one that has ended: [Ok(0), Ok(0), Err(Some(2))]
 code 0
 "#]);
 }
@@ -8051,7 +8052,7 @@ fn cards(d: &mut Desk) -> Vec<usize> {
     let light = |x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c > 90);
     (0..6).filter(|i| (0..76 * 76).filter(|n| light(64 + i % 2 * 610 + n % 76, 214 + i / 2 * 184 + n / 76)).count() > 1500).collect()
 }
-/// Brave from its own package on this computer, with its sandbox off, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
+/// Brave from its own package on this computer, with its sandbox on, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
 /// it may be missing even with `AXIOM_NO_SKIP`. `more` goes on the disk too, and `first` runs before it.
 fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&str, &str)]) -> Option<(Desk, PathBuf)> {
     if !ready() { return None; }
@@ -8063,7 +8064,7 @@ fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&s
     axiom_host::image::add_tree(&mut all, from, "/axiom/brave").unwrap();
     for (at, text) in more { all.insert(at.to_string(), text.as_bytes().to_vec()); }
     // What it says goes into a file of its own: its crash reporter goes on for a moment after it, and would write over the last line.
-    all.insert("/axiom/b".into(), format!("{first}/axiom/brave/brave --no-sandbox --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n").into_bytes());
+    all.insert("/axiom/b".into(), format!("{first}/axiom/as-person /axiom/brave/brave --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n").into_bytes());
     let extra: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
     // Read whole at the start, it alone takes half of the usual 1 GB, and what is left isn't enough for a page.
     let mut d = desk_on(net, name, Some(&data), &extra, if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "2048"] } else { &["-no-reboot"] });
@@ -8102,6 +8103,53 @@ i.oninput = () => { if (i.value == "any") document.body.style.background = "#a0a
     d.menu(0);
     d.off("turning off after Brave");
     has(&inside_with("brave2", "cat /home/gave\n", &[], Some(&data)), &["gave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+/// What Brave itself says of its sandbox, and what `/proc` says of its programs: the first is only what the browser believes. Then number 1 of its zygote's room is ended, and
+/// nobody of that room may be left.
+#[test]
+fn brave_is_in_its_rooms() {
+    const LOOK: &str = r#"
+rooms() { echo $(busybox readlink /proc/$1/ns/user || echo none) $(busybox readlink /proc/$1/ns/pid || echo none) $(busybox readlink /proc/$1/ns/net || echo none); }
+up() { busybox sed -n 's/^PPid:.//p' /proc/$1/status; }
+look() { for p in /proc/[0-9]*; do busybox grep -q brave $p/cmdline 2> /dev/null || continue; n=${p#/proc/}
+    echo $1 $n $(up $n) $(busybox sed -n 's/^State:.\(.\).*/\1/p;s/^CapEff:.//p;s/^Seccomp:.//p' $p/status) $(rooms $n) $(busybox tr '\0' '\n' < $p/cmdline | busybox grep -m 1 -e --type= || echo browser); done; }
+until clip --paste 2> /dev/null | busybox grep -q adequately; do busybox sleep 0.2; done
+clip --paste > /home/text
+own=$(busybox readlink /proc/self/ns/pid)
+echo own 0 0 S 0 0 $(rooms self) terminal > /home/rooms
+look before >> /home/rooms
+for p in /proc/[0-9]*; do n=${p#/proc/}
+    [ "$(busybox readlink $p/ns/pid)" != "$own" ] && [ "$(busybox readlink /proc/$(up $n)/ns/pid)" = "$own" ] && echo first $n 0 S 0 0 0 0 0 - >> /home/rooms && busybox kill -9 $n; done
+busybox sleep 1
+look after >> /home/rooms
+/axiom/shell /axiom/end
+"#;
+    let more = [("/axiom/look", LOOK), ("/axiom/end", "poweroff\n"), ("/axiom/page.html", "<!doctype html><body style='background: #14a03c'>")];
+    let Some((mut d, data)) = brave("rooms", axiom_host::Net::Closed, "busybox sh /axiom/look 2> /home/looked &\n", "file:///axiom/page.html", &more) else { return };
+    while d.r.colour(640, 400) != [0x14, 0xA0, 0x3C] { d.r.wait("the page"); }
+    d.keys("ctrl+l");
+    d.r.pass(500, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
+    d.keys("b r a v e shift+semicolon slash slash s a n d b o x ret");
+    d.r.until_window("Sandbox Status");
+    d.r.pass(500, "a script of the page writes its text");
+    keep_picture(&mut d, "brave-sandbox");
+    d.r.click(900, 600, 1);
+    d.keys("ctrl+a ctrl+c");
+    d.off("what looks at Brave's programs turns off");
+    let t = inside_with("rooms2", "cat /home/text /home/rooms\n", &[], Some(&data));
+    has(&t, &["Layer 1 Sandbox\tNamespace", "PID namespaces\tYes", "Network namespaces\tYes", "Seccomp-BPF sandbox\tYes", "Seccomp-BPF sandbox supports TSYNC\tYes", "You are adequately sandboxed."]);
+    // When, number, parent, state, rights, filter, the rooms for users, numbers and networks, and what it is.
+    let t = t.replace('\r', "").replace("You are adequately sandboxed.", "");
+    let all: Vec<Vec<&str>> = t.lines().map(|l| l.split(' ').collect::<Vec<_>>()).filter(|l| l.len() == 10 && ["own", "before", "first", "after"].contains(&l[0])).collect();
+    let of = |when: &str| all.iter().filter(|l| l[0] == when).cloned().collect::<Vec<_>>();
+    let (own, first, before, after) = (&of("own")[0], of("first"), of("before"), of("after"));
+    let away: Vec<_> = before.iter().filter(|l| l[7] != own[7]).collect();
+    assert!(away.iter().all(|l| l[6] != own[6] && l[8] != own[8]), "one is in a process room and yet outside\n{t}");
+    // A page's process is alone in a room inside the zygote's.
+    let pages: Vec<_> = away.iter().filter(|l| l[3] != "Z" && away.iter().any(|up| up[1] == l[2] && up[7] != l[7])).collect();
+    assert!(!pages.is_empty() && pages.iter().all(|l| l[4] == "0000000000000000" && l[5] == "2"), "a page's process isn't behind all of it\n{t}");
+    assert!(first.len() == 1 && away.len() > 2 && !after.is_empty() && after.iter().all(|l| away.iter().all(|a| a[1] != l[1])), "somebody of the room is left\n{t}");
     let _ = fs::remove_file(data);
 }
 /// Any website, to look at: a picture every three seconds goes where `AXIOM_PICTURES` says.

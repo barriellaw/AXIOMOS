@@ -579,7 +579,8 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\n{}VmRSS:\t{} kB\nThreads:\t{}\n{}",
                 pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), users(), pr.rss() >> 10, pr.threads.get(), lines).as_bytes()].concat())),
             ("uid_map".into(), map(rooms::USER)), ("gid_map".into(), map(rooms::GROUP)), ("setgroups".into(), map(rooms::GROUPS)),
-            ("ns".into(), Node::new(folder(BTreeMap::from([room("user", pr.users.borrow().id), room("pid", pr.room.id), room("net", one.map_or_else(task::wires, |t| t.wires()).id)])), 0o555)),
+            // The network is a thread's. Once none is left there is no answer, as on Linux: the outermost one would say that it had been out.
+            ("ns".into(), Node::new(folder([room("user", pr.users.borrow().id), room("pid", pr.room.id)].into_iter().chain(one.map(|t| room("net", t.wires().id))).collect()), 0o555)),
             ("maps".into(), file(pr.maps())),
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fdinfo".into(), {

@@ -421,6 +421,11 @@ fn nets() {
     other("a thread", || { enter(0, 0); let there = own_net();
         println!("a thread that goes: {:?}", std::thread::spawn(|| [call!(272, NET), throw(socket(2, 2), &far(HERE, 7002))]).join().unwrap());
         println!("the first one stays: {} {}", throw(socket(2, 2), &far(HERE, 7002)), own_net() == there); });
+    // One that has ended is in no network any more, also when nobody has asked for its end yet.
+    let gone = call!(57); if gone == 0 { unsafe { _exit(0) } }
+    call!(247, 1, gone, [0u8; 128].as_mut_ptr(), 0x0100_0004, 0);
+    println!("one that has ended: {:?}", ["user", "pid", "net"].map(|n| std::fs::read_link(format!("/proc/{gone}/ns/{n}")).map(|_| 0).map_err(|e| e.raw_os_error())));
+    call!(61, gone, 0, 0, 0);
     let _ = std::fs::remove_file("/tmp/rooms-sock");
 }
 

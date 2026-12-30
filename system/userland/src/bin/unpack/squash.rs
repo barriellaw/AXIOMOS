@@ -48,6 +48,8 @@ pub struct Image<'a> {
     read: &'a Read<'a>, at: u64, used: u64, way: usize, block: usize, sha256: Sha256,
     /// Pieces of tables by their place, with the place behind each.
     tables: HashMap<u64, (Vec<u8>, u64)>, taken: usize,
+    /// How long all pieces and all fragments are in the file. Real ones don't lie in each other: a few bytes could stand for hours of unpacking.
+    packed: u64,
     fragments: Vec<(u64, u32)>, held: Option<(usize, Vec<u8>)>,
     pub all: Vec<Thing>, pub size: u64,
 }
@@ -66,10 +68,15 @@ impl<'a> Image<'a> {
         let way = match u16_at(&h, 20) { w @ (1 | 4 | 6) => w, 2 => return Err(Unknown("lzma")), 3 => return Err(Unknown("lzo")), 5 => return Err(Unknown("lz4")), _ => return Err(SENSE) };
         if !(4096..=1 << 20).contains(&block) || !block.is_power_of_two() || block.trailing_zeros() as usize != u16_at(&h, 22) { return Err(SENSE); }
         if used < 96 || used > len - at { return Err(CUT); }
-        let mut i = Image { read, at, used, way, block, sha256, tables: HashMap::new(), taken: 0, fragments: Vec::new(), held: None, all: Vec::new(), size: 0 };
+        let mut i = Image { read, at, used, way, block, sha256, tables: HashMap::new(), taken: 0, packed: 0, fragments: Vec::new(), held: None, all: Vec::new(), size: 0 };
         i.pieces(u32_at(&h, 16) as usize, u64_at(&h, 80))?;
         i.tree(u64_at(&h, 32), u64_at(&h, 64), u64_at(&h, 72), most)?;
         i.tables = HashMap::new();
+        // The kernel keeps a file in one piece and makes it longer by copying it, so there has to be room for each twice while it is made.
+        let mut sizes: Vec<u64> = i.all.iter().filter_map(|t| if let Kind::File(f) = &t.what { Some(f.size) } else { None }).collect();
+        sizes.sort_unstable_by_key(|s| std::cmp::Reverse(*s));
+        let mut before = 0u64;
+        for s in sizes { i.size = i.size.max(before.saturating_add(s.saturating_mul(2))); before = before.saturating_add(s); }
         Ok(i)
     }
     /// Bytes from the file system, if they are inside it.
@@ -79,14 +86,18 @@ impl<'a> Image<'a> {
         if (self.read)(self.at + from, &mut b) { Ok(b) } else { Err(Damaged("a part of it can't be read")) }
     }
     fn unpacked(&self, b: &[u8], limit: usize) -> Result<Vec<u8>, Bad> {
-        match self.way { 1 => squeeze::unzlib(b, limit), 4 => squeeze::unxz(b, limit, self.sha256), _ => squeeze::unzstd(b, limit) }.map_err(Damaged)
+        match self.way { 1 => squeeze::unzlib(b, limit), 4 => squeeze::unxz(b, limit, self.sha256), _ => squeeze::unzstd(b, limit) }.map_err(Bad::of)
     }
+    fn packed(&mut self, n: usize) -> Result<(), Bad> { self.packed += n as u64; if self.packed > self.used { Err(SENSE) } else { Ok(()) } }
     /// The next `n` bytes of a table. They may go over from one piece into the next.
     fn take(&mut self, p: &mut Place, mut n: usize) -> Result<Vec<u8>, Bad> {
         let mut out = Vec::new();
         loop {
             if !self.tables.contains_key(&p.0) {
                 let h = u16_at(&self.bytes(p.0, 2)?, 0);
+                // What doesn't get shorter is stored as it is.
+                if h & 0x7FFF > PIECE { return Err(SENSE); }
+                self.packed(h & 0x7FFF)?;
                 let b = self.bytes(p.0 + 2, h & 0x7FFF)?;
                 let b = if h & 0x8000 != 0 { b } else { self.unpacked(&b, PIECE)? };
                 self.taken += b.len() + 64;
@@ -117,6 +128,7 @@ impl<'a> Image<'a> {
                 let (start, len) = (u64_at(e, 0), u32_at(e, 8));
                 if length(len).0 > self.block { return Err(SENSE); }
                 if start < 96 || start.checked_add(length(len).0 as u64).is_none_or(|e| e > self.used) { return Err(CUT); }
+                self.packed(length(len).0)?;
                 self.fragments.push((start, len));
             }
         }
@@ -160,7 +172,8 @@ impl<'a> Image<'a> {
                     if self.size <= most {
                         let mut left = usize::try_from(whole + (fragment == NONE && rest > 0) as u64).map_err(|_| SENSE)?;
                         while left > 0 { let n = left.min(PIECE / 4); blocks.extend(self.take(&mut p, n * 4)?.chunks(4).map(|b| u32_at(b, 0))); left -= n; }
-                        if blocks.iter().any(|b| length(*b).0 > self.block) { return Err(SENSE); }
+                        // Nor is any block longer than what comes out of it.
+                        if blocks.iter().enumerate().any(|(i, b)| length(*b).0 as u64 > (size - i as u64 * self.block as u64).min(self.block as u64)) { return Err(SENSE); }
                         let long: u64 = blocks.iter().map(|b| length(*b).0 as u64).sum();
                         if long > 0 && start < 96 || start.checked_add(long).is_none_or(|e| e > self.used) { return Err(CUT); }
                     }
@@ -205,8 +218,9 @@ impl<'a> Image<'a> {
         }
         Ok(all)
     }
-    /// Which fragment a file ends in. Files are written in this order, so that each is unpacked once.
-    pub fn order(f: &Contents) -> usize { f.rest.map_or(0, |r| r.0 + 1) }
+    /// Files are written in this order: the largest first, as `size` reckons, and those shorter than a block by the fragment they are in, so that each is
+    /// unpacked once.
+    pub fn order(&self, f: &Contents) -> (std::cmp::Reverse<u64>, usize) { (std::cmp::Reverse(if f.size < self.block as u64 { 0 } else { f.size }), f.rest.map_or(0, |r| r.0 + 1)) }
     /// Hands out a file's bytes, one block at a time. False: `out` didn't want any more.
     pub fn write(&mut self, f: &Contents, out: &mut dyn FnMut(&[u8]) -> bool) -> Result<bool, Bad> {
         let (mut from, mut left) = (f.start, f.size);

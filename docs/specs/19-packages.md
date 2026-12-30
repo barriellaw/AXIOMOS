@@ -1,6 +1,6 @@
 # 19. Installer packages and AppImages
 
-**Status:** Stages 1, 2 and 5 built 2026-12-27 (`b77af90`, `3445154`, `c79d9f4`, `ae31a0f`, `5733121`). Stages 3 and 4 aren't.
+**Status:** Built. Stages 1, 2 and 5 on 2026-12-27 (`b77af90`, `3445154`, `c79d9f4`, `ae31a0f`, `5733121`), stages 3 (`ed1b26c`) and 4 (`0ba3055`) on 2026-12-29.
 **Needs first:** nothing. Without spec 05 an unpacked program lasts until power-off.
 
 ## Where what was built differs
@@ -9,12 +9,16 @@
   `/bin/sh`, which reads a program as a script. A real package showed it: no made-up one had a missing loader.
 - Unpacked on this computer, 39 of its 44 real packages are the same as `dpkg-deb` makes them, up to 432 MB; the other 5 are for 32-bit processors and refused.
 - Ten million spoiled inputs for each of the three decoders did no harm.
+- A package that holds itself did start for ever before stage 3: its program was a `.deb` of the same name, and AXIOM didn't come to rest. What `unpack` starts may not be a package any more.
+- A review found what the first version of stages 3 and 4 got wrong, and it is mended: a package with one folder under `/usr/lib` and `/usr/lib64` was refused, files that pass the check for memory didn't always fit, a failed `--to` deleted what
+  somebody else had put there, small files could keep `unpack` busy for hours, and a program lost its files when its starter ended before it.
+- The four real AppImages here unpack as `unsquashfs` does it, in 3 MB of memory besides the files. Three of them fit into AXIOM's. One real `.rpm` is the same as `rpm2cpio` and `cpio` make it.
 
 ## Why
 
 Before this was built, `exec::identify` refused four kinds of file that are a program in a wrapper:
 
-| Kind | Line in `exec.rs` | Message today |
+| Kind | Line in `exec.rs` then | Message then |
 |---|---|---|
 | AppImage | 27 | "AppImages unpack themselves with a feature of the Linux kernel that AXIOM doesn't have yet." |
 | `.rpm` | 55 | "AXIOM can't open installer packages yet. The program inside may still work on its own." |
@@ -93,7 +97,7 @@ Only `main.rs` makes system calls. In `exec`, `Family::Package` goes with Window
 |---|---|
 | `unpack FILE` | What running the file does: see "Running a package" |
 | `unpack --list FILE` | Prints the paths inside; changes nothing |
-| `unpack --to FOLDER FILE` | Unpacks under `FOLDER` instead of `/`; no record kept, nothing started. For an AppImage `FOLDER` has to be new or empty |
+| `unpack --to FOLDER FILE` | Unpacks under `FOLDER` instead of `/`; no record kept, nothing started. For an AppImage `FOLDER` has to be new or empty. When it fails, only what it made there goes |
 | `unpack --installed` | Lists package names that have a record |
 | `unpack --remove NAME` | See "Taking a package out" |
 
@@ -117,7 +121,7 @@ extended header with `path=`, `linkpath=` and `size=`; `g`: skipped. The magic a
 **`.rpm`**: a 96-byte lead starting `ED AB EE DB`; then two header structures, each starting
 `8E AD E8 01`, then 4 unused bytes, an entry count and a data size (big-endian `u32`s), then
 `count` 16-byte entries and `size` bytes of data; the first is padded to a multiple of 8.
-Then the payload, to the end of the file. Tags are read from the second only: in the first, a signature, the same numbers mean other things.
+Then the payload, to the end of the file. Of a list of texts at most 200,000 are taken. Tags are read from the second only: in the first, a signature, the same numbers mean other things.
 
 An entry is tag, kind, offset, count, each a big-endian `u32`. Kinds: 4 `u32`, 5 `u64`, 6 text, 8 list of texts, 9 text in several languages, of which the first counts. A tag of another kind than expected is damaged. At most 65,535 entries;
 every offset with its data lies inside `size`, and every text ends inside it.
@@ -173,12 +177,14 @@ Names whose entries lead to the same inode are one file. All of this is checked 
 
 - `bytes used` lies inside the file, and every table and block inside `bytes used`. The block size is a power of two from 4 KB to 1 MB and fits its log2.
 - The tables are at most 64 MB unpacked, all together, and each metadata block is unpacked once.
+- Nothing packed is longer than what comes out of it, and all metadata and fragment blocks together are no longer than `bytes used`. Real ones are stored as they are when they don't get shorter, and don't lie in each other. Without this a few MB
+  could take days.
 - Each folder's inode is met at most once: a folder inside itself has no end. The tree is walked with a list.
 - The limits for names, paths and numbers of files are those of packages. Refused as damaged: a name with `/` or a zero byte, an empty one, `.` and `..`, two alike in one folder.
 - The number of block sizes a file claims fits into the rest of the inode table, before memory is asked for.
 - Sizes count in full, also where files share blocks or are sparse: 100 bytes can stand for terabytes.
 
-While writing, every block unpacks to exactly the length it must have. The last fragment block is kept, and files are written in the order of their fragments: otherwise one of 1 MB would be unpacked for each of 200,000 small files.
+While writing, every block unpacks to exactly the length it must have. The largest files come first (see "Running an AppImage"). Those shorter than a block are written in the order of their fragments, and the last fragment block is kept: otherwise one of 1 MB would be unpacked for each of 200,000 small files.
 
 ### Decompression
 
@@ -277,22 +283,24 @@ record. What was changed stays, and so does what another package's record lists:
 ### Running an AppImage
 
 It is never read whole, and what is in it is never all in memory twice. First the tables are read and everything is checked. All sizes together, and 1,024 bytes for each entry, have to fit into the memory that is
-available less 64 MB: `/tmp` is memory. Then one file at a time is written, one block at a time.
+available less 64 MB: `/tmp` is memory. The kernel keeps a file in one piece and copies it to make it longer, so each file also has to fit twice beside those written before it, the largest first. Then one file at a time gets its whole length and is
+written, one block at a time.
 
 1. Hold the lock on `/axiom/unpack`. Delete folders that nobody uses any more: each `/tmp/.appimage-*` that is a folder, not a link, and whose lock can be had. Make a new one, `/tmp/.appimage-<name>-<n>`, mode 0700, with the first `n`
-   that is free, and lock it (`flock`). A name that is there is never used, whatever it is. Let go of `/axiom/unpack`. `<name>` is the file's name with only letters, digits and `+ - . _`, at most 50.
-2. Unpack into it. If that fails, delete the folder.
+   that is free, and lock it (`flock`). A name that is there is never used, whatever it is. Let go of `/axiom/unpack`. Whoever waits for that lock for a second says `Waiting until another package is done.`, and any signal ends it as usual. `<name>` is the file's name with only letters, digits and `+ - . _`, at most 50.
+2. Unpack into it. If that fails, or a person ends it meanwhile, delete the folder.
 3. `AppRun` in it may be a link. After all links it has to be a file inside the folder: otherwise `<file> is damaged: its starter is missing.` Other links may lead anywhere: nothing is written through them, the folder being new.
 4. Start it as a child, with the remaining arguments and with `APPIMAGE` (the file's path after all links), `APPDIR` (the folder), `ARGV0` (the path that was started) and `OWD` (the working folder, which stays as it is). The child
    inherits the folder's lock.
-5. Wait. 1, 2 and 3, which a terminal sends to the child as well, don't end `unpack`, and 15 is handed on. Then delete the folder without following links, and end with the child's exit code, or 128 and the signal's number.
+5. Wait. 1, 2 and 3, which a terminal sends to the child as well, don't end `unpack`, and 15 is handed on. What was ignored before stays so, for the child too. Then delete the folder without following links, unless something that the child
+   started still holds its lock: a program may go on after its starter. End with the child's exit code, or 128 and the signal's number.
 
-A terminal window that is closed ends everything in it with 9, so nobody deletes the folder then. Its lock is gone with the last program that had it, and the next AppImage clears it away. Until then, or until AXIOM is turned off, it takes memory.
+A terminal window that is closed ends everything in it with 9, so nobody deletes the folder then, and nobody does when a program goes on after its starter. The lock is gone with the last program that had it, and the next AppImage clears the folder away. Until then, or until AXIOM is turned off, it takes memory.
 
 An AppImage has no name or version of its own: messages use the file's name, there is no record, and `--installed` and `--remove` don't know it. Who it is, for 51 and 56, is decided by its file, never by the folder.
 Options of its own beginning with `--appimage-` aren't there: `Only the AppImage's own starter knows <option>. To unpack it: unpack --to FOLDER <file>`.
 
-**What `unpack` starts may not be a package or an AppImage again,** or one that holds itself would start for ever: `<name>: it is another package, not a program.` Looked at after all links, and for a script also with what it names as its interpreter.
+**What `unpack` starts may not be a package or an AppImage again,** or one that holds itself would start for ever: `<name>: it is another package, not a program.` Nor may it be `unpack` itself. Looked at after all links, and for a script also with what it names as its interpreter. A script that calls `unpack` in one of its lines isn't noticed.
 
 ### What a person sees when it goes wrong
 
@@ -302,7 +310,8 @@ Options of its own beginning with `--appimage-` aren't there: `Only the AppImage
   `it holds more files and folders than AXIOM can keep track of.`
 - `<file> needs <n> MB, and the save disk has room for <m> MB. Nothing was added.` Or `and AXIOM has memory for <m> MB.` `more than <m> MB` when the
   package didn't say how large it is.
-- `<file> is packed in a way AXIOM can't open yet (<kind>).` for an unknown compression.
+- `<file> is packed in a way AXIOM can't open yet (<kind>).` for an unknown compression, a filter or a checksum of `xz` that AXIOM lacks.
+- `<file> isn't safe to unpack: two things in it would get the same place.` when two names lead to one place through a link that was there. Two folders that do are one.
 
 ## Stages
 

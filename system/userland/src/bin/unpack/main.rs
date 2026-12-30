@@ -61,7 +61,7 @@ impl Package {
         if !all.first().is_some_and(|m| m.0 == "debian-binary" && m.1.starts_with(b"2.")) { return Err(bad(Bad::Damaged("it isn't a .deb package of a kind AXIOM knows"))); }
         let find = |what: &str| all.iter().find_map(|(n, d)| n.strip_prefix(what).filter(|r| r.is_empty() || r.starts_with('.')).map(|r| (r, *d))).ok_or_else(|| bad(Bad::Damaged("a part of it is missing")));
         let (ending, about) = find("control.tar")?;
-        let about = plain(&file, ending, about, 16 << 20)?.map_err(|w| bad(Bad::Damaged(w)))?;
+        let about = plain(&file, ending, about, 16 << 20)?.map_err(|w| bad(Bad::of(w)))?;
         let about = tar(&about).map_err(bad)?;
         let says = about.iter().find_map(|e| match e.what { What::File(b) if e.path == "control" => Some(b), _ => None }).ok_or_else(|| bad(Bad::Damaged("a part of it is missing")))?;
         let says = control(says).map_err(bad)?;
@@ -74,7 +74,7 @@ impl Package {
     /// The archive inside, if it fits.
     fn unpacked(&self, room: &Room) -> Result<Vec<u8>, String> {
         if self.says.size > room.least() { return Err(room.short(&self.file, Some(self.says.size))); }
-        plain(&self.file, &self.ending, &self.whole[self.data.clone()], room.least() as usize)?.map_err(|w| if w == squeeze::BIG { room.short(&self.file, None) } else { wrong(&self.file, Bad::Damaged(w)) })
+        plain(&self.file, &self.ending, &self.whole[self.data.clone()], room.least() as usize)?.map_err(|w| if w == squeeze::BIG { room.short(&self.file, None) } else { wrong(&self.file, Bad::of(w)) })
     }
 }
 /// The outer error is for a way of packing that AXIOM doesn't know, the inner one for what is wrong with the data.
@@ -117,8 +117,8 @@ fn plan<'a>(all: &[Entry<'a>], root: &Path, others: &HashSet<String>) -> Result<
     let links: HashSet<&str> = all.iter().filter(|e| matches!(e.what, What::Link(_))).map(|e| e.path.as_str()).collect();
     let ups = |p: &str| p.match_indices('/').map(|m| m.0).collect::<Vec<_>>();
     // The real place of each folder, and the files this package has brought so far.
-    let (mut real, mut files): (HashMap<String, PathBuf>, HashMap<&str, (&'a [u8], Option<String>)>) = ([(String::new(), root.clone())].into(), HashMap::new());
-    let (mut steps, mut left, mut planned, mut text, mut shared) = (Vec::new(), 0, HashSet::new(), 0, Vec::new());
+    let (mut real, mut files): (HashMap<String, PathBuf>, HashMap<&str, (&'a [u8], u32, Option<String>)>) = ([(String::new(), root.clone())].into(), HashMap::new());
+    let (mut steps, mut left, mut planned, mut text, mut shared) = (Vec::new(), 0, HashMap::<String, Option<&str>>::new(), 0, Vec::new());
     // The real path can be longer than the one in the package, through a link that is there.
     let most = root.as_os_str().len() + LENGTH;
     let written = |p: &Path| p.to_str().ok_or(Bad::Unsafe(UNSHOWN)).and_then(|s| if s.len() > most { Err(Bad::Unsafe(LONG)) } else { Ok(s.to_string()) });
@@ -139,7 +139,17 @@ fn plan<'a>(all: &[Entry<'a>], root: &Path, others: &HashSet<String>) -> Result<
             if !at.starts_with(&root) { return Err(Bad::Unsafe(OUTSIDE)); }
             if !there && CLOSED.iter().any(|c| at.starts_with(c)) { return Err(Bad::Unsafe(OUTSIDE)); }
             if there && !others.is_empty() { let l = Line::Folder(written(&at)?); if others.contains(l.path()) { shared.push(l); } }
-            if !there { let s = written(&at)?; if !planned.insert(s.clone()) { return Err(Bad::Damaged(TWICE)); } text += s.len(); steps.push(Step { line: Line::Folder(s), mode: if whole { e.mode } else { 0o755 }, time: 0, data: &[], twin: None }); }
+            if !there {
+                let s = written(&at)?;
+                match planned.insert(s.clone(), None) {
+                    // The same folder by another name, as /usr/lib64 leads to /usr/lib.
+                    Some(None) => { real.insert(dir.into(), at); continue; }
+                    Some(Some(p)) => return Err(if p == dir { Bad::Damaged(TWICE) } else { Bad::Unsafe(MEET) }),
+                    None => {}
+                }
+                text += s.len();
+                steps.push(Step { line: Line::Folder(s), mode: if whole { e.mode } else { 0o755 }, time: 0, data: &[], twin: None });
+            }
             real.insert(dir.into(), at);
         }
         if let What::Folder = e.what { continue; }
@@ -149,13 +159,13 @@ fn plan<'a>(all: &[Entry<'a>], root: &Path, others: &HashSet<String>) -> Result<
         let at = up.join(name);
         if CLOSED.iter().any(|c| at.starts_with(c)) { return Err(Bad::Unsafe(OUTSIDE)); }
         let at = written(&at)?;
-        if !planned.insert(at.clone()) { return Err(Bad::Damaged(TWICE)); }
+        if let Some(p) = planned.insert(at.clone(), Some(&e.path)) { return Err(if p.is_none_or(|p| p == e.path) { Bad::Damaged(TWICE) } else { Bad::Unsafe(MEET) }); }
         text += at.len();
         let free = fs::symlink_metadata(&at).is_err();
         let (line, data, twin) = match &e.what {
             What::Link(to) => (Line::Link(at, to.clone()), &[][..], None),
-            What::File(d) => { files.entry(&e.path).or_insert((d, free.then(|| at.clone()))); (Line::File(at, d.len() as u64, squeeze::crc32(d)), *d, None) }
-            What::Hard(to) => { let (d, twin) = files.get(to.as_str()).ok_or(Bad::Unsafe(OUTSIDE))?.clone(); (Line::File(at, d.len() as u64, squeeze::crc32(d)), d, twin) }
+            What::File(d) => { let c = squeeze::crc32(d); files.entry(&e.path).or_insert((d, c, free.then(|| at.clone()))); (Line::File(at, d.len() as u64, c), *d, None) }
+            What::Hard(to) => { let (d, c, twin) = files.get(to.as_str()).ok_or(Bad::Unsafe(OUTSIDE))?.clone(); (Line::File(at, d.len() as u64, c), d, twin) }
             What::Folder => continue,
         };
         if free { steps.push(Step { line, mode: e.mode, time: e.time, data, twin }); } else { left += 1; if others.contains(line.path()) && unchanged(&line) { shared.push(line); } }
@@ -249,7 +259,14 @@ fn inside() -> Result<(), String> { if Path::new("/axiom/unpack").exists() { Ok(
 
 /// Until this is let go of, nobody else places or takes out packages. The second of two waits, and then finds the first one's work.
 fn alone() -> Result<fs::File, String> {
-    let f = fs::File::open("/axiom/unpack").and_then(|f| f.lock().map(|_| f)).map_err(|e| format!("Another package can't be waited for: {e}."))?;
+    let cant = |e| format!("Another package can't be waited for: {e}.");
+    let f = fs::File::open("/axiom/unpack").map_err(cant)?;
+    let mut tries = 0;
+    while f.try_lock().is_err() {
+        tries += 1;
+        if tries == 20 { eprintln!("Waiting until another package is done."); f.lock().map_err(cant)?; break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // Left when AXIOM was turned off while a file was being made.
     let _ = fs::remove_file(part());
     Ok(f)
@@ -360,6 +377,7 @@ fn wrapped(p: &Path) -> bool {
     let mut p = p.to_path_buf();
     // A script's program may be a script too. The kernel gives up after a few.
     for _ in 0..8 {
+        if p.canonicalize().is_ok_and(|p| p == Path::new("/axiom/unpack")) { return true; }
         let mut b = Vec::new();
         if !fs::metadata(&p).is_ok_and(|m| m.is_file()) || fs::File::open(&p).and_then(|f| f.take(4096).read_to_end(&mut b)).is_err() { return false; }
         if b.starts_with(b"!<arch>\ndebian") || b.starts_with(&RPM) || b.starts_with(b"\x7fELF") && b.get(8..10) == Some(b"AI") { return true; }
@@ -410,38 +428,57 @@ fn program(p: &Path) -> Option<fs::File> {
 fn image<'a>(file: &str, read: &'a squash::Read<'a>, len: u64, most: u64) -> Result<squash::Image<'a>, String> {
     let bad = |b| wrong(file, b);
     let (mut mark, mut there) = ([0; 10], [0; 4]);
-    let at = squash::behind(read, len).map_err(bad)?;
+    if read(0, &mut mark) && mark[4] == 1 { return Err(format!("{file}: It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far.")); }
     // Some tools blank the mark out, but whoever has it is an AppImage.
-    if !read(at, &mut there) || there != *b"hsqs" && !(read(0, &mut mark) && mark[8..] == *b"AI") { return Err(format!("There's nothing to unpack in {file}: it's a program, not an AppImage.")); }
+    let (at, marked) = (squash::behind(read, len), mark[8..] == *b"AI");
+    if !marked && !at.as_ref().is_ok_and(|at| read(*at, &mut there) && there == *b"hsqs") { return Err(format!("There's nothing to unpack in {file}: it's a program, not an AppImage.")); }
+    let at = at.map_err(bad)?;
     squash::Image::open(read, at, len, most, |b| crypto::sum(&[b])).map_err(bad)
 }
-/// Unpacks an AppImage into a folder that has nothing in it, one block at a time. Says how many files there are.
+/// Unpacks an AppImage into a folder that has nothing in it, one block at a time. Says how many files there are. An error without words: a person ended it.
 fn spread(file: &str, f: &fs::File, folder: &Path, most: u64, short: impl Fn(u64) -> String) -> Result<usize, String> {
-    let read = |at: u64, b: &mut [u8]| f.read_exact_at(b, at).is_ok();
-    let mut i = image(file, &read, f.metadata().map_or(0, |m| m.len()), most)?;
+    let ended = |why| if ASKED.load(SeqCst) != 0 { String::new() } else { why };
+    let read = |at: u64, b: &mut [u8]| ASKED.load(SeqCst) == 0 && f.read_exact_at(b, at).is_ok();
+    let mut i = image(file, &read, f.metadata().map_or(0, |m| m.len()), most).map_err(ended)?;
     if i.size > most { return Err(short(i.size)); }
-    let all = std::mem::take(&mut i.all);
-    let failed = |t: &squash::Thing, e: io::Error| format!("{} can't be added: {e}. Nothing was kept.", t.path);
+    let (all, mut made) = (std::mem::take(&mut i.all), Vec::new());
+    if let Err(why) = fill(file, &mut i, &all, folder, &mut made) {
+        // Only what was made here: somebody may have put something of their own beside it.
+        for t in made.into_iter().rev() { let p = folder.join(&t.path); let _ = if let squash::Kind::Folder = t.what { fs::remove_dir(p) } else { fs::remove_file(p) }; }
+        return Err(ended(why));
+    }
+    Ok(all.iter().filter(|t| !matches!(t.what, squash::Kind::Folder)).count())
+}
+/// `made` gets what is there afterwards, also when it fails.
+fn fill<'a>(file: &str, i: &mut squash::Image, all: &'a [squash::Thing], folder: &Path, made: &mut Vec<&'a squash::Thing>) -> Result<(), String> {
+    let failed = |t: &squash::Thing, e: io::Error| format!("{} can't be added: {}. Nothing was kept.", t.path, if matches!(e.raw_os_error(), Some(12 | 28)) { "there isn't enough room for it".into() } else { e.to_string() });
     let at = |t: &squash::Thing| folder.join(&t.path);
+    let go_on = || if ASKED.load(SeqCst) == 0 { Ok(()) } else { Err(String::new()) };
     let mut files = Vec::new();
-    for t in &all { match &t.what { squash::Kind::Folder => fs::DirBuilder::new().mode(0o700).create(at(t)).map_err(|e| failed(t, e))?, squash::Kind::File(f) => files.push((squash::Image::order(f), t, f)), _ => {} } }
-    files.sort_by_key(|f| f.0);
-    for (_, t, f) in files {
+    for t in all { match &t.what { squash::Kind::Folder => { go_on()?; fs::DirBuilder::new().mode(0o700).create(at(t)).map_err(|e| failed(t, e))?; made.push(t); } squash::Kind::File(f) => files.push((t, f)), _ => {} } }
+    files.sort_by_key(|f| i.order(f.1));
+    for (t, f) in files {
+        go_on()?;
         let mut out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(at(t)).map_err(|e| failed(t, e))?;
+        made.push(t);
+        // All its room at once, or the kernel would copy it again and again. It gives a third of what is free in one step, so a large one takes two.
+        out.set_len(f.size).or_else(|_| out.set_len(f.size / 2).and_then(|_| out.set_len(f.size))).map_err(|e| failed(t, e))?;
         let mut trouble = None;
-        let whole = i.write(f, &mut |b| { if ASKED.load(SeqCst) != 0 { return false; } out.write_all(b).map_err(|e| trouble = Some(e)).is_ok() }).map_err(|b| wrong(file, b))?;
+        let whole = i.write(f, &mut |b| { if go_on().is_err() { return false; } out.write_all(b).map_err(|e| trouble = Some(e)).is_ok() }).map_err(|b| wrong(file, b))?;
         if let Some(e) = trouble { return Err(failed(t, e)); }
         if !whole { return Err(String::new()); }
         out.set_permissions(fs::Permissions::from_mode(t.mode)).map_err(|e| failed(t, e))?;
         let _ = out.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t.time));
     }
     // Links last: nothing is written through one.
-    for t in &all {
-        match &t.what { squash::Kind::Hard(n) => fs::hard_link(at(&all[*n]), at(t)), squash::Kind::Link(to) => std::os::unix::fs::symlink(to, at(t)), _ => Ok(()) }.map_err(|e| failed(t, e))?;
+    for t in all {
+        match &t.what { squash::Kind::Hard(n) => fs::hard_link(at(&all[*n]), at(t)), squash::Kind::Link(to) => std::os::unix::fs::symlink(to, at(t)), _ => continue }.map_err(|e| failed(t, e))?;
+        made.push(t);
+        go_on()?;
     }
     // Whoever unpacked a folder has to be able to delete it again.
     for t in all.iter().rev() { if let squash::Kind::Folder = t.what { let _ = fs::set_permissions(at(t), fs::Permissions::from_mode(t.mode | 0o700)); } }
-    Ok(all.iter().filter(|t| !matches!(t.what, squash::Kind::Folder)).count())
+    go_on()
 }
 fn to_folder(folder: &Path, path: &Path, f: &fs::File) -> Result<(), String> {
     let (file, cant) = (short(path), |e| format!("{} can't be used: {e}.", folder.display()));
@@ -450,7 +487,7 @@ fn to_folder(folder: &Path, path: &Path, f: &fs::File) -> Result<(), String> {
     let room = Room::at(folder);
     // Nothing but a block of it is in memory besides the files.
     let room = Room { memory: free(&room), ..room };
-    let n = spread(&file, f, folder, room.least(), |n| room.short(&file, Some(n))).inspect_err(|_| { for e in fs::read_dir(folder).into_iter().flatten().flatten() { let _ = if e.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) }; } })?;
+    let n = spread(&file, f, folder, room.least(), |n| room.short(&file, Some(n)))?;
     say!("{file}: {} added to {}.", files(n), folder.display());
     Ok(())
 }
@@ -463,16 +500,38 @@ static ASKED: AtomicI32 = AtomicI32::new(0);
 static CHILD: AtomicI32 = AtomicI32::new(0);
 extern "C" fn asked(n: i32) { ASKED.store(n, SeqCst); let c = CHILD.load(SeqCst); if n == 15 && c > 0 { syscall(62, [c as u64, 15, 0, 0, 0, 0]); } }
 
+/// What ends the program from the terminal must not end this before the folder is gone. What was to be ignored still is, for the program too.
+fn listen() { for n in [1, 2, 3, 15] { unsafe { if signal(n, asked as *const () as usize) == 1 { signal(n, 1); } } } }
+
 const APPS: &str = ".appimage-";
+/// The lock of such a folder, if nobody uses it any more. Not that of a link that has taken its place.
+fn unused(p: &Path) -> Option<fs::File> { fs::OpenOptions::new().read(true).custom_flags(0o600000).open(p).ok().filter(|f| f.try_lock().is_ok()) }
+/// Deletes a folder with all that is in it. The library keeps a file open for each folder on the way down, and a program may have made more of them than it
+/// may open: then those further down are moved up first.
+fn clear(folder: &Path) {
+    if fs::remove_dir_all(folder).is_ok() { return; }
+    let (inside, mut n) = (|p: &Path| fs::read_dir(p).into_iter().flatten().flatten().map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir()))).collect::<Vec<_>>(), 0);
+    loop {
+        let mut gone = false;
+        for (d, _) in inside(folder).into_iter().filter(|e| e.1) {
+            let _ = fs::set_permissions(&d, fs::Permissions::from_mode(0o700));
+            for (p, is_folder) in inside(&d) { n += 1; let _ = if is_folder { fs::rename(p, folder.join(format!(".{}-{n}", std::process::id()))) } else { fs::remove_file(p) }; }
+            gone |= fs::remove_dir(d).is_ok();
+        }
+        if !gone { break; }
+    }
+    let _ = fs::remove_dir_all(folder);
+}
 /// A new folder in memory, and its lock, which the program inherits. As long as somebody has that, nobody deletes the folder.
 fn place_for(file: &str) -> Result<(PathBuf, fs::File), String> {
     let _alone = alone()?;
+    // Not before: whoever only waits can be ended as any program.
+    listen();
     let cant = |e| format!("There's no place to unpack {file} in: {e}.");
     // Those of programs that were ended together with the `unpack` that waited for them, as when a window is closed.
     for e in fs::read_dir("/tmp").map_err(cant)?.flatten() {
         if !e.file_name().as_bytes().starts_with(APPS.as_bytes()) || !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
-        // A folder, and not a link that has taken its place.
-        if fs::OpenOptions::new().read(true).custom_flags(0o600000).open(e.path()).is_ok_and(|f| f.try_lock().is_ok()) { let _ = fs::remove_dir_all(e.path()); }
+        if let Some(_lock) = unused(&e.path()) { clear(&e.path()); }
     }
     let name: String = file.chars().filter(|c| c.is_ascii_alphanumeric() || "+-._".contains(*c)).take(50).collect();
     for n in 0..10_000 {
@@ -494,11 +553,11 @@ fn start(path: &Path, f: &fs::File, args: &[std::ffi::OsString]) -> Result<(), S
     let file = short(path);
     if let Some(o) = args.first().map(|a| a.to_string_lossy()).filter(|a| a.starts_with("--appimage-")) { return Err(format!("Only the AppImage's own starter knows {}. To unpack it: unpack --to FOLDER {file}", o.chars().filter(|c| !c.is_control()).collect::<String>())); }
     let own = path.canonicalize().map_err(|e| format!("{file} can't be read: {e}."))?;
-    // What ends the program from the terminal must not end this before the folder is gone.
-    for n in [1, 2, 3, 15] { unsafe { signal(n, asked as *const () as usize) }; }
-    let (folder, _lock) = place_for(&file)?;
+    let (folder, lock) = place_for(&file)?;
     let code = started(path, &file, f, &folder, &own, args);
-    let _ = fs::remove_dir_all(&folder);
+    drop(lock);
+    // A program that goes on after its starter still needs its files: the next AppImage deletes them. One that is just ending gets a moment.
+    for _ in 0..10 { if let Some(_lock) = unused(&folder) { clear(&folder); break; } std::thread::sleep(Duration::from_millis(20)); }
     std::process::exit(code.unwrap_or_else(|why| { if why.is_empty() { 128 + ASKED.load(SeqCst) } else { eprintln!("{why}"); 1 } }))
 }
 /// The program's exit code. An error without words: a person ended it while it was being unpacked.
@@ -509,11 +568,13 @@ fn started(path: &Path, file: &str, f: &fs::File, folder: &Path, own: &Path, arg
     if !run.canonicalize().is_ok_and(|r| r.starts_with(folder) && r.is_file()) { return Err(wrong(file, Bad::Damaged("its starter is missing"))); }
     if let Some(why) = userland::explain(run.as_os_str().as_bytes()) { return Err(format!("{file}: {why}")); }
     if wrapped(&run) { return Err(format!("{file}: {WRAPPED}")); }
+    if ASKED.load(SeqCst) != 0 { return Err(String::new()); }
     let here = std::env::current_dir().unwrap_or_else(|_| "/".into());
     let mut c = std::process::Command::new(&run).args(args).env("APPIMAGE", own).env("APPDIR", folder).env("ARGV0", path).env("OWD", here).spawn().map_err(|e| format!("{file} can't be started: {e}."))?;
     CHILD.store(c.id() as i32, SeqCst);
     // One that came just before.
-    if ASKED.load(SeqCst) == 15 { asked(15); }
+    let n = ASKED.load(SeqCst);
+    if n != 0 { syscall(62, [c.id() as u64, n as u64, 0, 0, 0, 0]); }
     let s = c.wait().map_err(|e| format!("{file} can't be waited for: {e}."))?;
     // Its number may be somebody else's from now on.
     CHILD.store(0, SeqCst);

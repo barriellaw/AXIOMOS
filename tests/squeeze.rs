@@ -264,6 +264,15 @@ fn an_rpm_says_what_it_is() {
     lead[7] = 1;
     assert!(rpm(&lead).unwrap().source);
     for (way, ending) in [(&b"\x28\xb5\x2f\xfd"[..], ".zst"), (b"\xfd7zXZ\0", ".xz"), (b"070701", ""), (b"BZh", ".gzip")] { assert_eq!(rpm(&rpm_of(&all, way)).unwrap().ending, ending); }
+    // A name for each byte of the file would take 16 in memory. Of a list only the first counts where one text is wanted.
+    let many = vec![""; MANY + 1];
+    let mut t = all.clone();
+    t.retain(|t| t.0 != 1049);
+    t.push((1049, 8, &many[..MANY]));
+    assert!(rpm(&rpm_of(&t, b"\x1f\x8b")).is_ok());
+    t.pop();
+    t.push((1049, 8, &many));
+    assert!(matches!(rpm(&rpm_of(&t, b"\x1f\x8b")), Err(Bad::Damaged(_))));
     for tag in [1000, 1001, 1002, 1021, 1022] { assert!(matches!(rpm(&without(tag)), Err(Bad::Damaged(_))), "{tag}"); }
     for (tag, kind, v) in [(1000, 6, &["../x"][..]), (1000, 6, &[".x"]), (1001, 6, &["1/2"]), (1022, 6, &["a b"])] { assert_eq!(rpm(&with(tag, kind, v)).err(), Some(Bad::Unsafe(NAMELESS)), "{tag} {v:?}"); }
     // Of another kind than it must be, and an archive of another kind.
@@ -421,7 +430,13 @@ fn a_harmful_file_system_is_refused() {
     assert_eq!(squashed(&squash_of(&[("a", Raw(file(BLOCK as u64 * 2, &[0; 2])))]), 1 << 20).unwrap()[0].1, vec![0; BLOCK * 2]);
     // A block that is too long, too short, too far away, or not packed at all.
     for v in [BLOCK as u32 + 1 | 1 << 24, 5 | 1 << 24, 0xFF_FFFF, 200] { no(&format!("block {v:x}"), &squash_of(&[("a", Raw(file(BLOCK as u64, &[v])))]), None); }
-    // Four billion pieces that all lie in one place, and many names for one long link.
+    // What is packed is never longer than what comes out, or one long block that gives a single byte could be unpacked for each of many files.
+    no("long for a byte", &squash_of(&[("a", Raw(file(1, &[200]))), ("b", File(0o644, &[0; 300]))]), Some(Bad::Damaged("its list of files makes no sense")));
+    // The kernel copies a file to make it longer, so it has to fit twice, beside those that are there already.
+    let b2 = squash_of(&[("a", Raw(file(BLOCK as u64 * 256, &[0; 256])))]);
+    let read2 = |at: u64, to: &mut [u8]| { to.copy_from_slice(&b2[at as usize..][..to.len()]); true };
+    assert_eq!(squash::Image::open(&read2, 0, b2.len() as u64, 1 << 30, common::sha256).unwrap().size, 2 * BLOCK as u64 * 256);
+    // Four billion pieces that all lie in one place.
     let mut c = b.clone();
     let list = c.len() as u64;
     let piece = c.len() as u64 + 8;
@@ -433,6 +448,11 @@ fn a_harmful_file_system_is_refused() {
     let used = c.len() as u64;
     c[40..48].copy_from_slice(&used.to_le_bytes());
     no("many pieces", &c, Some(Bad::Unsafe(CROWD)));
+    // 512 that share the same 4,000 bytes: together more than the whole file system has.
+    c[16..20].copy_from_slice(&512u32.to_le_bytes());
+    let at = c.len() - 512 * 16;
+    for e in c[at..].chunks_mut(16) { e.copy_from_slice(&words32(&[96, 0, 4000, 0])); }
+    no("pieces in each other", &c, Some(Bad::Damaged("its list of files makes no sense")));
     // A rest in a piece that isn't there.
     no("fragment", &squash_of(&[("a", Raw(inode(2, 0o644, &[&words32(&[96, 0, 0, 5])])))]), None);
 }
@@ -474,6 +494,67 @@ fn the_files_are_found_behind_the_program() {
     let put = |at: usize, v: &[u8]| { let mut c = b.clone(); c[at..at + v.len()].copy_from_slice(v); whole(&c) };
     for (at, v) in [(58, &[63, 0][..]), (60, &[0, 0]), (60, &[0xFF, 0xFF]), (40, &[0xFF; 8]), (4, &[1])] { assert!(put(at, v).is_err(), "{at}"); }
     for n in [0, 63, 100] { assert!(whole(&b[..n]).is_err()); }
+}
+/// That AXIOM lacks something isn't the file's fault, and a program that isn't an AppImage isn't damaged.
+#[test]
+fn what_isnt_damaged_isnt_called_that() {
+    assert_eq!((Bad::of(FILTER), Bad::of(KIND), Bad::of(BIG)), (Bad::Unknown("an xz filter"), Bad::Unknown("an xz checksum"), Bad::Damaged(BIG)));
+    let file = temp("not-one");
+    let said = |b: &[u8]| { std::fs::write(&file, b).unwrap(); let (ok, said) = unpack(&["--list".as_ref(), file.as_os_str()]); assert!(!ok); said.replace(file.file_name().unwrap().to_str().unwrap(), "X") };
+    let app = common::app_image(&[0; 1000]);
+    let with = |all: &[(usize, u8)]| { let mut b = app.clone(); for (at, v) in all { b[*at] = *v; } b };
+    let none = "There's nothing to unpack in X: it's a program, not an AppImage.\n";
+    // No table of sections: with the mark it was one, without it is any program.
+    assert_eq!(said(&with(&[(8, 0), (9, 0), (60, 0)])), none);
+    assert_eq!(said(&with(&[(8, 0), (9, 0)])), none);
+    assert_eq!(said(&with(&[(60, 0)])), "X is damaged: its program makes no sense.\n");
+    assert_eq!(said(&with(&[(4, 1)])), "X: It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far.\n");
+    std::fs::remove_file(file).unwrap();
+}
+/// When an AppImage turns out to be damaged on the way, only what came from it goes.
+#[test]
+fn a_failed_appimage_takes_nothing_else_along() {
+    use common::{BLOCK, Thing::*, inode, squash_of, words32};
+    let file = |blocks: &[u32]| inode(9, 0o644, &[&96u64.to_le_bytes(), &(blocks.len() as u64 * BLOCK as u64).to_le_bytes(), &[0; 8], &words32(&[1, u32::MAX, 0, u32::MAX]), &words32(blocks)]);
+    let (app, dir) = (temp("late"), temp("late-in"));
+    std::fs::write(&app, common::app_image(&squash_of(&[("a", File(0o644, &[1; 10])), ("large", Raw(file(&[0; 1900]))), ("late", Raw(file(&[5 | 1 << 24])))]))).unwrap();
+    let mut met = 0;
+    for _ in 0..30 {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = Command::new(axiom_host::UNPACK).args(["--to".as_ref(), dir.as_os_str(), app.as_os_str()]).stderr(std::process::Stdio::null()).spawn().unwrap();
+        // While the large one is being written, somebody saves a letter there.
+        let there = loop { if dir.join("large").exists() { break true; } if c.try_wait().unwrap().is_some() { break false; } };
+        if there { std::fs::write(dir.join("letter"), "mine").unwrap(); }
+        assert!(!c.wait().unwrap().success());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, if there { vec!["letter"] } else { vec![] });
+        met += there as usize;
+    }
+    assert!(met > 0, "the letter never came in time");
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_file(app).unwrap();
+}
+/// One folder by two names, as /usr/lib64 leads to /usr/lib in AXIOM and Fedora's packages use both.
+#[test]
+fn a_folder_by_two_names_is_one() {
+    let (dir, file) = (temp("both"), temp("both.rpm"));
+    let run = |all: &[common::Piece]| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::os::unix::fs::symlink("lib", dir.join("lib64")).unwrap();
+        std::fs::write(&file, common::rpm("both", "1", all)).unwrap();
+        unpack(&["--to".as_ref(), dir.as_os_str(), file.as_os_str()])
+    };
+    let (ok, said) = run(&[(b'5', "./lib/py", 0o755, "", b""), (b'5', "./lib/py/site", 0o755, "", b""), (b'5', "./lib64/py", 0o755, "", b""), (b'0', "./lib64/py/os", 0o644, "", b"os"), (b'0', "./lib64/new/x", 0o644, "", b"x"), (b'0', "./lib/new/y", 0o644, "", b"y")]);
+    assert!(ok, "{said}");
+    for f in ["lib/py/site", "lib/py/os", "lib/new/x", "lib/new/y"] { assert!(dir.join(f).exists(), "{f}"); }
+    for other in [(b'0', "./lib64/x", 0o644, "", &b"2"[..]), (b'5', "./lib64/x", 0o755, "", b"")] {
+        let (ok, said) = run(&[(b'0', "./lib/x", 0o644, "", b"1"), other]);
+        assert!(!ok && said.ends_with("isn't safe to unpack: two things in it would get the same place.\n"), "{said}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_file(file).unwrap();
 }
 /// `unpack` itself, on this computer. What it said, and whether all went well.
 fn unpack(args: &[&std::ffi::OsStr]) -> (bool, String) {

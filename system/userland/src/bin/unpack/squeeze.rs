@@ -115,8 +115,11 @@ const BACKS: [(u16, u8); 30] = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), 
 /// Adds what is packed at the start of `input` to `out`, and says how many bytes that took.
 fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'static str> {
     let (mut b, start) = (Bits { b: input, at: 0, hold: 0, n: 0 }, out.len());
+    // The codes that are always the same are made once: a megabyte can ask for them 800,000 times.
+    let mut fixed = None;
     loop {
         let last = b.take(1)? == 1;
+        let own;
         let (signs, backs) = match b.take(2)? {
             0 => {
                 b.skip(b.n % 8)?;
@@ -128,7 +131,10 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
                 if last { break; }
                 continue;
             }
-            1 => { let mut l = [8; 288]; l[144..256].fill(9); l[256..280].fill(7); (Codes::new(&l)?, Codes::new(&[5; 30])?) }
+            1 => {
+                if fixed.is_none() { let mut l = [8; 288]; l[144..256].fill(9); l[256..280].fill(7); fixed = Some((Codes::new(&l)?, Codes::new(&[5; 30])?)); }
+                fixed.as_ref().ok_or(BAD)?
+            }
             2 => {
                 let (n, m, k) = (b.take(5)? + 257, b.take(5)? + 1, b.take(4)? + 4);
                 if n > 286 || m > 30 { return Err(BAD); }
@@ -140,7 +146,8 @@ fn inflate(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize, &'sta
                     all.resize(all.len() + times, v);
                 }
                 if all.len() > n + m || all[256] == 0 { return Err(BAD); }
-                (Codes::new(&all[..n])?, Codes::new(&all[n..])?)
+                own = (Codes::new(&all[..n])?, Codes::new(&all[n..])?);
+                &own
             }
             _ => return Err(BAD),
         };
@@ -198,8 +205,8 @@ pub fn unzlib(input: &[u8], limit: usize) -> Out {
 
 // ---- xz: LZMA2 in blocks, each with a checksum, and a list of the blocks at the end ----
 
-const KIND: &str = "it uses a kind of checksum AXIOM doesn't have";
-const FILTER: &str = "it uses a filter AXIOM doesn't have";
+pub const KIND: &str = "it uses a kind of checksum AXIOM doesn't have";
+pub const FILTER: &str = "it uses a filter AXIOM doesn't have";
 
 const T64: [u64; 256] = {
     let (mut t, mut i) = ([0; 256], 0);

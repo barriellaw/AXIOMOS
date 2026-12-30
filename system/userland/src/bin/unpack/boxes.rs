@@ -6,6 +6,10 @@ use std::{collections::{HashMap, HashSet}, fmt::Write};
 #[derive(Debug, PartialEq, Clone)]
 pub enum Bad { Damaged(&'static str), Unsafe(&'static str), /** Packed in a way AXIOM doesn't know, and its name. */ Unknown(&'static str) }
 use Bad::*;
+impl Bad {
+    /// What a decompressor says. That AXIOM lacks something is no fault of the file.
+    pub fn of(why: &'static str) -> Bad { match why { super::squeeze::FILTER => Unknown("an xz filter"), super::squeeze::KIND => Unknown("an xz checksum"), w => Damaged(w) } }
+}
 pub const OUTSIDE: &str = "it tries to write outside its own folders";
 pub const UNSHOWN: &str = "it has a name that can't be shown";
 pub const NAMELESS: &str = "it doesn't have a proper name";
@@ -13,6 +17,8 @@ pub const STRANGE: &str = "it holds something that isn't a file, a folder or a l
 pub const LONG: &str = "it has a name that is too long";
 pub const CROWD: &str = "it holds more files and folders than AXIOM can keep track of";
 pub const TWICE: &str = "two things in it have the same name";
+/// By two names that lead to one place through a link that was there before.
+pub const MEET: &str = "two things in it would get the same place";
 /// The most that one package may hold, folders that are only on the way included.
 pub const MANY: usize = 200_000;
 /// The longest path, without the slash in front. The longest in 36 real packages has 172 bytes.
@@ -208,12 +214,16 @@ impl<'a> Tags<'a> {
     }
     fn texts(&self, tag: usize) -> Result<Vec<&'a [u8]>, Bad> {
         let Some((mut b, n, _)) = self.find(tag, &[6, 8, 9])? else { return Ok(Vec::new()) };
-        // Each takes a byte at least, so this ends.
+        // Each is a byte at least in the file, and 16 in memory.
+        if n > MANY { return Err(NUMBER); }
         let mut all = Vec::new();
         for _ in 0..n { let end = b.iter().position(|c| *c == 0).ok_or(CUT)?; all.push(&b[..end]); b = &b[end + 1..]; }
         Ok(all)
     }
-    fn text(&self, tag: usize) -> Result<Option<String>, Bad> { Ok(self.texts(tag)?.first().map(|t| String::from_utf8_lossy(t).into_owned())) }
+    fn text(&self, tag: usize) -> Result<Option<String>, Bad> {
+        let Some((b, ..)) = self.find(tag, &[6, 8, 9])? else { return Ok(None) };
+        b.iter().position(|c| *c == 0).ok_or(CUT).map(|end| Some(String::from_utf8_lossy(&b[..end]).into_owned()))
+    }
 }
 /// An `.rpm` up to its archive. `ending` is how that is packed, as the end of a file's name; `sum` is the SHA-256 it must have.
 pub struct Rpm<'a> { pub says: Control, pub system: String, /** A program's text, to be made into one. */ pub source: bool, pub packed: &'a [u8], pub ending: String, pub sum: Option<String> }

@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Numbers, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -132,14 +132,14 @@ fn seccomp(t: &task::Task, what: u32, flags: u32, at: u64) -> Res {
     let others = || task::tasks().iter().filter(|o| flags & 1 != 0 && Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid && !o.over() && o.killed.get().is_none());
     // All of them or none: one with a list that this thread doesn't have would lose it.
     let known = if flags & 1 != 0 { older.as_ref().map(|o| o.places()).unwrap_or_default() } else { Box::default() };
-    if let Some(o) = others().find(|o| o.filters.borrow().as_ref().is_some_and(|f| !f.is_in(&known))) { return if flags & 16 != 0 { Err(3) } else { Ok(o.tid as u64) }; }
+    if let Some(o) = others().find(|o| o.filters.borrow().as_ref().is_some_and(|f| !f.is_in(&known))) { return if flags & 16 != 0 { Err(3) } else { Ok(t.shown(o.tid) as u64) }; }
     let new = filter::Lists::add(steps, older);
     for o in others() { o.bound.set(true); *o.filters.borrow_mut() = Some(new.clone()); }
     *t.filters.borrow_mut() = Some(new);
     Ok(0)
 }
 /// What the program that is running calls the sender of a signal.
-pub fn heard(told: Told) -> Told { told.heard(|n| n, cur().proc.users.borrow().user()) }
+pub fn heard(told: Told) -> Told { told.heard(|n| cur().shown(n), cur().proc.users.borrow().user()) }
 fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     let t = cur();
     if a.handler >= mem::USER_TOP { return Err(14); }
@@ -250,7 +250,7 @@ fn range_lock(fd: u64, o: &OpenRef, cmd: u64, a: u64) -> Res {
     if !matches!(ty, 0 | 1) && (ty != 2 || matches!(cmd, 5 | 36)) { return Err(22); }
     if matches!(cmd, 5 | 36) {
         let Some(r) = n.locks(|l| l.blocker(&want)) else { put(a, kind & !0xFFFF | 2)?; return Ok(0) };
-        let who = match r.owner { Owner::Proc(p) => p, Owner::Open(_) => -1 };
+        let who = match r.owner { Owner::Proc(p) => cur().shown(p), Owner::Open(_) => -1 };
         put(a, [kind & !0xFFFF_FFFF | r.write as u64, r.from as u64, if r.to == i64::MAX { 0 } else { (r.to - r.from + 1) as u64 }, pid & !0xFFFF_FFFF | who as u32 as u64])?;
         return Ok(0);
     }
@@ -403,11 +403,12 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
     let mut i = o.off.get();
     if i == 0 || o.names.borrow().is_empty() { *o.names.borrow_mut() = Vec::new(); *o.names.borrow_mut() = n.names()?; }
     let names = o.names.borrow();
+    let (proc, eyes) = (!o.path.void && o.path.text == "/proc", cur().eyes());
     let mut p = 0;
     while let Some(name) = match i { 0 => Some("."), 1 => Some(".."), _ => names.get(i as usize - 2).map(|s| &s[..]) } {
         i += 1;
         // Gone since the listing began. The rest is still to come, and an empty answer would mean that it isn't.
-        let Some(e) = (if i <= 2 { Some(n.clone()) } else { n.get(name) }) else { continue };
+        let Some(e) = (if i <= 2 { Some(n.clone()) } else if proc && !eyes.sees(name) { None } else { n.get(name) }) else { continue };
         let name = name::raw(name);
         let l = (19 + name.len() + 1 + 7) & !7;
         if p + l > len { if p == 0 { return Err(22); } i -= 1; break; }
@@ -513,11 +514,12 @@ fn ioctl(o: &OpenRef, req: u64, a: u64) -> Res {
             let [r, c, x, y]: [u16; 4] = get(a)?;
             if (t.size.replace((r, c)), q.pixels.replace((x, y))) != ((r, c), (x, y)) { task::signal_group(t.pgrp.get(), 28, Told::SYSTEM); }
         },
-        0x540F if controls.is_some() || own => put(a, t.pgrp.get())?,
-        0x5429 if controls.is_some() || own => put(a, task::holder(t).ok_or(25)?.pid)?,
+        0x540F if controls.is_some() || own => put(a, cur().shown(t.pgrp.get()))?,
+        0x5429 if controls.is_some() || own => put(a, cur().shown(task::holder(t).ok_or(25)?.pid))?,
         0x5410 if own => {
             let g: i32 = get(a)?;
             if g < 0 { return Err(22); }
+            let g = cur().meant(g).ok_or(3)?;
             let mut there = task::procs().into_iter().filter(|q| q.pgid.get() == g).peekable();
             if there.peek().is_none() { return Err(3); }
             if !there.any(|q| q.sid.get() == p.sid.get()) { return Err(1); }
@@ -767,9 +769,10 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
     }
 }
 
-/// Rooms of their own, which AXIOM has none of yet (46), a number of a file for the child, and the caller's parent as its parent. A yes to one of them would be believed.
-const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x2000_0000 | 0x4000_0000;
+/// Rooms that AXIOM has none of (46). A yes to one of them would be believed. So would one to a number of a file for the child, and to the caller's parent as its parent.
+const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x4000_0000;
 const USERS: u64 = 0x1000_0000;
+const NUMBERS: u64 = 0x2000_0000;
 /// Not from an empty root: with all rights in a new room one would get out of it again.
 fn new_users(t: &task::Task) -> Result<Rc<Users>, i32> { let u = Users::within(&t.proc.users.borrow()); if t.eyes().void && u.as_ref().err() != Some(&28) { return Err(1); } u }
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
@@ -778,7 +781,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     // A thread has its program's handlers, and handlers mean nothing in other memory.
     if flags & 0x10800 == 0x10000 || flags & 0x900 == 0x800 { return Err(22); }
     // Whoever shares a program or a folder with somebody outside a user room would take what it may do in there out with it.
-    if flags & USERS != 0 && flags & 0x1_0200 != 0 { return Err(22); }
+    if flags & USERS != 0 && flags & 0x1_0200 != 0 || flags & NUMBERS != 0 && flags & 0x1_0000 != 0 { return Err(22); }
     if flags & 0x80000 != 0 && tls >= mem::USER_TOP { return Err(1); }
     let mut nf = *f;
     nf.rax = 0;
@@ -792,16 +795,26 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     if !thread { need += mem::heap_cost(t.proc.cmdline.borrow().len()); }
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
     if flags & USERS != 0 { need += mem::heap_cost(size_of::<Users>() + 16); }
+    let own = &t.proc.room;
+    // Its number 1 ended, and the caller is about to.
+    if own.over.get() { return Err(12); }
+    task::tidy(own);
+    need += own.grows().map(mem::heap_cost).sum::<u64>();
+    if flags & NUMBERS != 0 { need += mem::heap_cost(size_of::<Numbers>() + 16) + mem::heap_cost(64); }
     if mem::tight(need as usize) { return Err(12); }
     let users = if flags & USERS != 0 { Some(new_users(t)?) } else { None };
+    // In a new user room the child has all rights, and its other rooms belong to that one.
+    let room = if flags & NUMBERS != 0 { if users.is_none() && !t.who().may(&t.proc.users.borrow(), rooms::ADMIN) { return Err(1); } Some(Numbers::within(own)?) } else { None };
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let base = if flags & 0x200 != 0 { t.base() } else { t.base().copy() };
-    let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc), base.clone()) };
-    let tid = if thread { task::new_pid() } else { proc.pid };
+    let proc = if thread { t.proc.clone() } else { task::new_proc(t.proc.pid, Some(&t.proc), base.clone(), room) };
+    let tid = if thread { task::number_in(own) } else { proc.pid };
+    // Each of the two is told what it calls the child itself.
+    let (named, itself) = (t.shown(tid), proc.room.shown(tid));
     // An address that isn't the program's is no reason to say no: by now there is a program. There is memory for it: `fork` stops at 24 MB, a page for
     // a program at 16.
-    if flags & 0x100000 != 0 { let _ = put(ptid, tid); }
+    if flags & 0x100000 != 0 { let _ = put(ptid, named); }
     let n = task::add(tid, proc.clone(), space, files, base, nf);
     n.fs.set(if flags & 0x80000 != 0 { tls } else { t.fs.get() });
     n.gs.set(t.gs.get());
@@ -815,26 +828,28 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     if flags & 0x200000 != 0 { n.clear_tid.set(ctid); }
     if flags & 0x1000000 != 0 {
         // Byte by byte, because it may cross into another page. An address that isn't the program's is skipped, as on Linux.
-        for (i, b) in tid.to_le_bytes().into_iter().enumerate() { if let Some(p) = n.space().borrow_mut().poke(ctid.wrapping_add(i as u64)) { unsafe { *p = b } } }
+        for (i, b) in itself.to_le_bytes().into_iter().enumerate() { if let Some(p) = n.space().borrow_mut().poke(ctid.wrapping_add(i as u64)) { unsafe { *p = b } } }
     }
     drop(n);
     if flags & 0x4000 != 0 {
         proc.parent_waits.set(true);
         while proc.parent_waits.get() && !t.dying() { task::yield_now(true); }
     }
-    Ok(tid as u64)
+    Ok(named as u64)
 }
 /// A child with something to tell, and what: its status as `wait4` gives it. `pid` is -1 for any child, -group, or one child's number. In
 /// `opts`, 1 doesn't wait, 2, 4 and 8 ask for stops, ends and going on, and 0x0100_0000 leaves it to be told again. `room` is asked before anything is forgotten.
 fn child(pid: i32, opts: u64, room: impl Fn() -> Result<(), i32>) -> Result<Option<(Rc<task::Proc>, i32)>, i32> {
     let me = &cur().proc;
+    // Whom it means outside its room is no child of its.
+    let pid = match pid { -1 | 0 => pid, n if n > 0 => cur().meant(n).ok_or(10)?, n => -cur().meant(n.wrapping_neg()).ok_or(10)? };
     // Looked once more after a signal: it may be the one that tells of a child, and then the child is the answer.
     let mut waited = Ok(());
     loop {
         let kids: Vec<_> = task::procs().into_iter().filter(|p| p.ppid.get() == me.pid && match pid { -1 => true, 0 => p.pgid.get() == me.pgid.get(), n if n > 0 => p.pid == n, n => p.pgid.get() == -n }).collect();
         let (mut some, keep) = (false, opts & 0x0100_0000 != 0);
         for p in kids {
-            if let Some(s) = p.exited.get() {
+            if let Some(s) = p.told() {
                 if opts & 4 == 0 { continue; }
                 room()?;
                 if !keep {
@@ -867,7 +882,7 @@ fn wait4(pid: i32, status: u64, opts: u64, used: u64) -> Res {
     let Some((p, s)) = child(pid, opts & 11 | 4, || { mem::room(status, 4)?; mem::room(used, 144) })? else { return Ok(0) };
     if status != 0 { put(status, s)?; }
     if used != 0 { put(used, usage(p.whole()))?; }
-    Ok(p.pid as u64)
+    Ok(cur().shown(p.pid) as u64)
 }
 fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
     let which = || match kind as u32 { _ if opts as u32 & !0xE100_000F != 0 || opts & 14 == 0 => Err(22), 0 => Ok(-1), 1 if id > 0 => Ok(id), 2 if id == 0 => Ok(0), 2 if id > 1 => Ok(-id), _ => Err(22) };
@@ -875,8 +890,8 @@ fn waitid(kind: u64, id: i32, info: u64, opts: u64, used: u64) -> Res {
     if let Ok(Some((p, _))) = &r && used != 0 { put(used, usage(p.whole()))?; }
     if info != 0 {
         let [sig, how, pid, status] = match &r {
-            Ok(Some((p, task::GOES_ON))) => [17, 6, p.pid, 18],
-            Ok(Some((p, s))) => { let (how, n) = match (s & 127, s >> 8 & 255) { (0, n) => (1, n), (127, n) => (5, n), (n, _) => (2, n) }; [17, how, p.pid, n] }
+            Ok(Some((p, task::GOES_ON))) => [17, 6, cur().shown(p.pid), 18],
+            Ok(Some((p, s))) => { let (how, n) = match (s & 127, s >> 8 & 255) { (0, n) => (1, n), (127, n) => (5, n), (n, _) => (2, n) }; [17, how, cur().shown(p.pid), n] }
             _ => [0; 4],
         };
         put(info, [sig, 0, how])?;
@@ -974,7 +989,7 @@ fn make_timer(clock: i32, how: u64, id_at: u64) -> Res {
     let id = p.timers.borrow().iter().position(|r| r.is_none()).unwrap_or(p.timers.borrow().len());
     if id >= signal::RINGS || mem::scarce(mem::heap_cost(signal::RINGS * size_of::<Option<Ring>>()) as usize) { return Err(11); }
     let (value, sig, kind, tid) = how.map_or((id as u64, 14, 0, 0), |w| (w[0], w[1] as i32, (w[1] >> 32) as i32, w[2] as i32));
-    let to = match kind { 0 | 2 => To::Program, 1 => To::Nobody, 4 => To::Thread(tid, Rc::downgrade(&task::thread(p, tid).ok_or(22)?)), _ => return Err(22) };
+    let to = match kind { 0 | 2 => To::Program, 1 => To::Nobody, 4 => { let tid = cur().meant(tid).ok_or(22)?; To::Thread(tid, Rc::downgrade(&task::thread(p, tid).ok_or(22)?)) }, _ => return Err(22) };
     if kind != 1 && !(1..=64).contains(&sig) { return Err(22); }
     put(id_at, id as i32)?;
     let mut all = p.timers.borrow_mut();
@@ -1016,9 +1031,13 @@ fn strange(n: u64, a: &[u64; 6]) -> bool {
     let b = a[which] as u32;
     b & !known != 0 || match n { 26 => b & 5 == 5, 332 => b & 0x6000 == 0x6000 || a[3] as u32 >> 31 != 0, 436 => a[0] as u32 > a[1] as u32, _ => false }
 }
+/// The program that the current one means by this number. One outside its room isn't there.
+fn named(n: i32) -> Result<Rc<task::Proc>, i32> { cur().meant(n).and_then(task::proc).ok_or(3) }
+/// The same for a thread, of any program. 0 is the caller.
+fn thread(n: i32) -> Result<(), i32> { let t = cur(); if n == 0 { return Ok(()); } let n = t.meant(n).ok_or(3)?; if task::tasks().iter().any(|q| q.tid == n && !q.over()) { Ok(()) } else { Err(3) } }
 /// What isn't for programs in rooms, whatever they were in before. A user room keeps from the computer itself: from turning it off, its settings and what its kernel says.
-/// In an empty root none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
-fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && t.eyes().void }
+/// In an empty root and in a process room none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
+fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && (t.base().void.get() || t.proc.room.up.is_some()) }
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     if walled(t, n) { return Err(1); }
@@ -1179,10 +1198,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let place = |i: u64, k: u64| a[1].wrapping_add(i * 12 + k * 4);
             if n == 125 {
                 if whose < 0 { return Err(22); }
-                let r = if whose == 0 { t.rights.get() } else { task::tasks().iter().find(|q| q.tid == whose && !q.over()).ok_or(3)?.rights.get() };
+                let r = if whose == 0 { t.rights.get() } else { let whose = t.meant(whose).ok_or(3)?; task::tasks().iter().find(|q| q.tid == whose && !q.over()).ok_or(3)?.rights.get() };
                 if a[1] != 0 { for i in 0..halves { for (k, v) in [r.now, r.has, r.heirs].into_iter().enumerate() { put(place(i, k as u64), (v >> (32 * i)) as u32)?; } } }
             } else {
-                if whose != 0 && whose != t.tid { return Err(1); }
+                if whose != 0 && t.meant(whose) != Some(t.tid) { return Err(1); }
                 let mut w = [0u64; 3];
                 for i in 0..halves { for (k, w) in w.iter_mut().enumerate() { *w |= (get::<u32>(place(i, k as u64))? as u64) << (32 * i); } }
                 t.rights.set(t.rights.get().set(Rights { has: w[1], now: w[0], heirs: w[2] })?);
@@ -1219,9 +1238,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             set_alarm(first, every);
             0
         }
-        39 => p.pid as u64,
-        186 => t.tid as u64,
-        110 => p.ppid.get() as u64,
+        39 => t.shown(p.pid) as u64,
+        186 => t.shown(t.tid) as u64,
+        // 0 also when it lies outside the room.
+        110 => t.shown(p.ppid.get()) as u64,
         56 => clone(f, a[0], a[1], a[2], a[3], a[4])?,
         57 => clone(f, 17, 0, 0, 0, 0)?,
         58 => clone(f, 0x4111, 0, 0, 0, 0)?,
@@ -1247,10 +1267,15 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if !(0..=64).contains(&sig) { return Err(22); }
             let me = Told::by(0, p.pid);
             match id {
-                i if i > 0 => { let q = task::proc(i).ok_or(3)?; task::signal_proc(&q, sig, me) }
-                0 => if !task::signal_group(p.pgid.get(), sig, me) { return Err(3); },
-                -1 => for q in task::procs() { if q.pid != p.pid { task::signal_proc(&q, sig, me); } },
-                i => if !task::signal_group(i.wrapping_neg(), sig, me) { return Err(3); },
+                i if i > 0 => { let q = named(i)?; if !task::spared(&q, sig) { task::signal_proc(&q, sig, me) } }
+                0 => if !task::signal_own(p.pgid.get(), sig, me) { return Err(3); },
+                // Everybody it can see, but for number 1 of its room.
+                -1 => {
+                    let to: Vec<_> = task::procs().into_iter().filter(|q| q.pid != p.pid && p.room.first() != Some(q.pid) && p.room.holds(&q.room)).collect();
+                    if to.is_empty() { return Err(3); }
+                    for q in to { task::signal_proc(&q, sig, me); }
+                }
+                i => if !task::signal_own(t.meant(i.wrapping_neg()).ok_or(3)?, sig, me) { return Err(3); },
             }
             0
         }
@@ -1258,9 +1283,10 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             // Only a thread of the program that is named: a filter lets a program do this with its own number, and nobody else's threads.
             let (of, id, sig) = if n == 200 { (None, a[0] as i32, a[1]) } else { (Some(a[0] as i32), a[1] as i32, a[2] as u32 as u64) };
             if id <= 0 || of.is_some_and(|p| p <= 0) { return Err(22); }
-            let q = task::tasks().iter().find(|q| q.tid == id && of.is_none_or(|p| q.proc.pid == p)).ok_or(3)?;
+            let id = t.meant(id).ok_or(3)?;
+            let q = task::tasks().iter().find(|q| q.tid == id && of.is_none_or(|p| t.meant(p) == Some(q.proc.pid))).ok_or(3)?;
             if sig > 64 { return Err(22); }
-            if sig > 0 { q.raise(sig as i32, Told::by(-6, p.pid)); }
+            if sig > 0 && !task::spared(&q.proc, sig as i32) { q.raise(sig as i32, Told::by(-6, p.pid)); }
             0
         }
         // The same with the sender's own words about it. Only to itself may a thread say what AXIOM and `kill` say.
@@ -1270,11 +1296,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let told = Told { code: w[1] as i32, error: (w[0] >> 32) as i32, at: w[2], more: w[3], by: 0 };
             let to = if n == 129 { a[0] } else { a[1] } as i32;
             if n == 297 && (a[0] as i32 <= 0 || to <= 0) { return Err(22); }
-            if (told.code >= 0 || told.code == -6) && to != t.tid { return Err(1); }
-            let q = task::proc(if n == 129 { to } else { a[0] as i32 }).ok_or(3)?;
-            let one = if n == 297 { Some(task::thread(&q, to).ok_or(3)?) } else { None };
+            if (told.code >= 0 || told.code == -6) && t.meant(to) != Some(t.tid) { return Err(1); }
+            let q = named(if n == 129 { to } else { a[0] as i32 })?;
+            let one = if n == 297 { Some(task::thread(&q, t.meant(to).ok_or(3)?).ok_or(3)?) } else { None };
             if !(0..=64).contains(&sig) { return Err(22); }
-            if sig > 0 { match one { Some(t) => t.raise(sig, told), None => task::signal_proc(&q, sig, told) } }
+            if sig > 0 && !task::spared(&q, sig) { match one { Some(t) => t.raise(sig, told), None => task::signal_proc(&q, sig, told) } }
             0
         }
         // The waiting signals that are blocked. As many bytes as asked for, up to all.
@@ -1371,7 +1397,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         157 => ask(t, &a)?,
-        221 | 203 | 141 | 140 | 115 | 273 => { pretend(p, n); 0 }
+        221 | 141 | 140 | 115 | 273 => { pretend(p, n); 0 }
+        203 => { thread(a[0] as i32)?; pretend(p, n); 0 }
         // Who the program is. There is one user, so doing nothing is right, but in a user room only for the number it has there.
         105 | 106 | 113 | 114 | 117 | 119 => {
             let (u, group) = (p.users.borrow(), matches!(n, 106 | 114 | 119));
@@ -1476,7 +1503,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         160 => { let new = get(a[1])?; limit(p, a[0] as u32 as usize, new)?; 0 }
         302 => {
             let new = if a[2] != 0 { Some(get(a[2])?) } else { None };
-            let q = if a[0] as i32 == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? };
+            let q = if a[0] as i32 == 0 { p.clone() } else { named(a[0] as i32)? };
             let which = a[1] as u32 as usize;
             let old = *q.limits.get().get(which).ok_or(22)?;
             mem::room(a[3], 16)?;
@@ -1487,7 +1514,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         98 => { put(a[1], usage(match a[0] as i32 { 0 => (p.used(), p.most()), 1 => (t.used(), p.most()), -1 => p.kids.get(), _ => return Err(22) }))?; 0 }
         99 => {
             let (free, total) = mem::usage();
-            put(a[0], [arch::now_ns() / 1_000_000_000, 0, 0, 0, total, free, 0, 0, 0, 0, task::procs().len() as u64, 0, 0, 1])?;
+            put(a[0], [arch::now_ns() / 1_000_000_000, 0, 0, 0, total, free, 0, 0, 0, 0, task::seen() as u64, 0, 0, 1])?;
             0
         }
         100 => { if a[0] != 0 { put(a[0], [p.used() / 10_000_000, 0, p.kids.get().0 / 10_000_000, 0])?; } arch::now_ns() / 10_000_000 }
@@ -1497,7 +1524,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         109 => {
             let g = a[1] as i32;
             if g < 0 { return Err(22); }
-            let q = if a[0] as i32 == 0 { p.clone() } else { task::proc(a[0] as i32).filter(|q| q.pid == p.pid || q.ppid.get() == p.pid).ok_or(3)? };
+            // A group that it can't see is as much as none.
+            let g = if g == 0 { 0 } else { t.meant(g).unwrap_or(-1) };
+            let q = if a[0] as i32 == 0 { p.clone() } else { Some(named(a[0] as i32)?).filter(|q| q.pid == p.pid || q.ppid.get() == p.pid).ok_or(3)? };
             if q.sid.get() != p.sid.get() { return Err(1); }
             if q.pid != p.pid && q.execed.get() { return Err(13); }
             let there = || task::procs().iter().any(|o| o.pgid.get() == g && o.sid.get() == p.sid.get());
@@ -1505,16 +1534,15 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             q.pgid.set(if g == 0 { q.pid } else { g });
             0
         }
-        111 => p.pgid.get() as u64,
-        121 => (if a[0] == 0 { p.clone() } else { task::proc(a[0] as i32).ok_or(3)? }).pgid.get() as u64,
+        111 => t.shown(p.pgid.get()) as u64,
+        121 | 124 => { let q = if a[0] as i32 == 0 { p.clone() } else { named(a[0] as i32)? }; t.shown(if n == 121 { q.pgid.get() } else { q.sid.get() }) as u64 }
         112 => {
             // Others may be in a group it leads, and they stay in the old session.
             if task::signal_group(p.pid, 0, Told::SYSTEM) { return Err(1); }
             p.sid.set(p.pid); p.pgid.set(p.pid);
             drop(p.tty.take());
-            p.pid as u64
+            t.shown(p.pid) as u64
         }
-        124 => p.sid.get() as u64,
         118 | 120 => { let v = if n == 118 { p.users.borrow().user() } else { p.users.borrow().group() }; for x in &a[..3] { put(*x, v)?; } 0 }
         131 => {
             let (sp, sz) = t.altstack.get();
@@ -1543,8 +1571,8 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             0
         }
         202 => futex(a[0], a[1], a[2] as u32, a[3], a[4], a[5] as u32)?,
-        204 => { if a[1] < 8 { return Err(22); } put(a[2], 1u64)?; 8 }
-        218 => { t.clear_tid.set(a[0]); t.tid as u64 }
+        204 => { if a[1] < 8 { return Err(22); } thread(a[0] as i32)?; put(a[2], 1u64)?; 8 }
+        218 => { t.clear_tid.set(a[0]); t.shown(t.tid) as u64 }
         // Flags these don't know are refused; 0o2004000 is "don't wait" and "close on exec".
         284 | 290 => {
             let fl = if n == 290 { a[1] } else { 0 };

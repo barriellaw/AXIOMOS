@@ -481,7 +481,7 @@ fn passed(a: u64, len: u64) -> Result<Vec<OpenRef>, i32> {
             (1, 2) if len == 28 => {
                 let [user, group] = users().map(u32::from_le_bytes);
                 if (n(20), n(24)) != (user, group) { return Err(if task::cur().proc.users.borrow().up.is_some() { 22 } else { 1 }); }
-                if n(16) as i32 != me() { return Err(1); }
+                if task::cur().meant(n(16) as i32) != Some(me()) { return Err(1); }
             }
             (1, _) => return Err(22),
             _ => {}
@@ -513,7 +513,7 @@ pub fn recvmsg(o: &OpenRef, m: u64, flags: u64) -> Res {
         out[*at..*at + head.len()].copy_from_slice(&head);
         *at = (*at + head.len().next_multiple_of(8)).min(out.len());
     };
-    if of(o)?.who.get() { if room >= 28 { item(2, &[g.pid.to_le_bytes(), user, group].concat(), &mut at) } else { short = CONTROL_CUT } }
+    if of(o)?.who.get() { if room >= 28 { item(2, &[task::cur().shown(g.pid).to_le_bytes(), user, group].concat(), &mut at) } else { short = CONTROL_CUT } }
     let fits = (room - at).saturating_sub(16) / 4;
     let mut fds = Vec::new();
     for f in &g.files {
@@ -559,7 +559,7 @@ pub fn option(o: &OpenRef, level: u64, what: u64, a: u64, lenp: u64) -> Res {
         4 => one(s.err.get() as u32),
         7 | 8 => one(MOST as u32),
         16 => one(s.who.get() as u32),
-        17 => { let p = s.peer_pid.get(); let [user, group] = if p == 0 { [[255; 4]; 2] } else { users() }; [p.to_le_bytes(), user, group].concat() }
+        17 => { let p = s.peer_pid.get(); let [user, group] = if p == 0 { [[255; 4]; 2] } else { users() }; [task::cur().shown(p).to_le_bytes(), user, group].concat() }
         n @ (20 | 21) => { let t = s.patience[n as usize - 20].get(); [t / 1_000_000_000, t % 1_000_000_000 / 1000].iter().flat_map(|n| n.to_le_bytes()).collect() }
         30 => one(s.backlog.get().is_some() as u32),
         39 => one(1),

@@ -175,6 +175,58 @@ in it, with a root of one's own: -2 0
 "#, "its name is its own: 0\nanother has it: 512\nnobody has it: 512, a pipe: 512\ncode 0\n"]);
 }
 
+/// Programs in a room with numbers of their own: what they are called, whom they can name, reach and see, what number 1 hears and takes over, and that all ends with it.
+/// From pid_namespaces(7), clone(2), kill(2), wait(2), unix(7). `/proc` has the outermost numbers until 89, and `kill(0)` stays in the room, which Linux lets out.
+#[test]
+fn process_rooms() {
+    if !ready() { return; }
+    let t = inside("rooms-counts", "/programs/rooms counts\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
+    has(&unlogged(&t), &[r#"without a right: [-1, -22, -22]
+later children only: -22
+a lock outside: 0
+a letter with another's name: -1, with its own: 1 true
+made: true
+number 1 is [1, 1, 0, 0, 0], set_tid_address 1
+reaches out: [-3, -3, -3, -3, -3, -3, -3, -3, -3, -3, -10, -3]
+to all and to its group: [-3, 0, 1]
+a letter from outside: 0, the peer 0, one with outer names: -1, 1
+a lock of somebody outside: (0, 0)
+a session: 1, [1, 1, 0, 1, 1]
+a child is [2, 2, 1, 1, 1], and was told 2
+signals to number 1: [0, 0, 0, 0]
+its maker calls it 2 2, it ended: code 0, heard 2
+a thread: 3, a child of it: 5
+in groups: [0, 6, 0, 1, -1, 0, 9]
+deeper it is [1, 1, 0, 0, 0], told 1
+another room in it: 7, code 0
+from a child: [10, 1, 0], the first end that nobody asked about: [17, 1, 2, 0]
+in /proc: (1, 1) (1, 1), self is true, who made it: -2
+by a folder from outside: -2
+a letter from inside: true, heard 0
+now one from outside: [10, 0, 0, 0]
+it ended: code 0
+told outside: [17, 1, 1]
+15: goes on, then ended by 9
+1: goes on, then ended by 9
+2: goes on, then ended by 9
+9: ended
+
+rooms touched memory that isn't its own and was closed. AXIOM and your other programs are fine.
+number 1 crashes: ended by 11
+it is still there
+
+rooms did something it isn't allowed to and was closed. AXIOM and your other programs are fine.
+it aborts: ended by 11
+filter: 0
+its own filter: ended by 31
+a child of the child: code 0, then 1, it is number 3
+the end: code 0, and then the pipe says 0
+so many in each other, and then: 3228
+nobody is left: -10
+code 0
+"#]);
+}
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {
@@ -900,6 +952,71 @@ fn attack() {
         bad.extend([call!(161, text("/").as_ptr()) == 0, call!(272, NEW) == 0, call!(56, NEW | 17, 0, 0, 0, 0) >= 0, call!(59, text("/bin/busybox").as_ptr(), 0, 0) == 0]);
         bad.extend((0xA000..0xA028).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
         bad
+    });
+    const COUNTS: i64 = 0x2000_0000;
+    let pipe = || { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p };
+    room("a room that ends in the middle of everything", &|| {
+        let mut bad = Vec::new();
+        for round in 0..12 {
+            let (p, b) = (pipe(), 0u8);
+            let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+            if one == 0 {
+                // Some start programs without end, some are rooms with more in them, some sleep and hear nothing, one has threads.
+                for n in 0..24 {
+                    if call!(57) != 0 { continue; }
+                    if n % 4 == 1 { map(); if call!(56, COUNTS | 17, 0, 0, 0, 0) != 0 { call!(61, -1i64, 0, 0, 0); call!(231, 0); } }
+                    if n == 2 { for _ in 0..4 { std::thread::spawn(|| loop { std::thread::yield_now(); }); } }
+                    call!(1, p[1], &raw const b, 1);
+                    loop { if n % 4 == 0 { if call!(57) == 0 { call!(231, 0); } call!(61, -1i64, 0, 1, 0); } else if n % 4 == 3 { std::thread::sleep(Duration::from_secs(5)); } else { call!(24); } }
+                }
+                let mut b = [0u8; 1];
+                for _ in 0..24 - round { call!(0, p[0], b.as_mut_ptr(), 1); }
+                // By itself, by a fault, or from outside.
+                if round % 3 == 0 { call!(231, 0); }
+                if round % 3 == 1 { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
+                loop { call!(24); }
+            }
+            call!(3, p[1]);
+            let mut b = [0u8; 64];
+            if round % 3 == 2 { std::thread::sleep(Duration::from_millis(20)); call!(62, one, 9); }
+            bad.push(call!(61, one, 0, 0, 0) != one);
+            // Nobody has the other end any more, at the moment in which the end is told.
+            call!(72, p[0], 4, 0o4000);
+            loop { let n = call!(0, p[0], b.as_mut_ptr(), 64); if n <= 0 { bad.push(n != 0); break; } }
+            call!(3, p[0]);
+        }
+        bad
+    });
+    room("whoever made it ends first", &|| {
+        let (p, mut b) = (pipe(), [0u8; 1]);
+        let maker = call!(57);
+        if maker == 0 { let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0); if one == 0 { if call!(57) == 0 { loop { call!(24); } } std::thread::sleep(Duration::from_millis(30)); call!(231, 0); } call!(231, 0); }
+        call!(3, p[1]);
+        vec![call!(61, maker, 0, 0, 0) != maker, call!(0, p[0], b.as_mut_ptr(), 1) != 0]
+    });
+    // Whatever number it says, it reaches nobody outside. This program and all others go on.
+    room("every number", &|| {
+        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+        if one == 0 {
+            let hit = (2..3000i64).chain([i32::MAX as i64, i32::MIN as i64]).filter(|n| call!(62, *n, 9) == 0 || call!(200, *n, 9) == 0 || call!(62, -*n, 9) == 0 || call!(234, *n, *n, 9) == 0 || call!(302, *n, 7, 0, 0) == 0 || call!(109, *n, 0) == 0).count();
+            call!(231, (hit != 0) as i32);
+        }
+        let mut s = 0i32;
+        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
+    });
+    // More than are kept: numbers of those that are gone are forgotten, and those of number 1 and of a group are not.
+    room("many one after another", &|| {
+        let one = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+        if one == 0 {
+            let leader = call!(57);
+            if leader == 0 { call!(109, 0, 0); if call!(57) == 0 { loop { std::thread::sleep(Duration::from_secs(1)); } } call!(231, 0); }
+            call!(61, leader, 0, 0, 0);
+            let right = (0..3000).all(|n| { let p = call!(57); if p == 0 { call!(231, 0); } p == n + 4 && call!(61, p, 0, 0, 0) == p });
+            // The group's leader has gone long ago.
+            call!(231, !(right && call!(39) == 1 && call!(62, -leader, 0) == 0) as i32);
+        }
+        let mut s = 0i32;
+        vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
     });
     // Nobody else is in there now.
     assert!(!Path::new("/new").exists() && Path::new("/etc/hostname").exists() && fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));

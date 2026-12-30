@@ -2,7 +2,7 @@
 //! changed files are kept by `save`, which finds them by the versions and the count here.
 use alloc::{boxed::Box, borrow::{Cow, ToOwned}, collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, string::{String, ToString}, vec::Vec};
 use core::{cell::{Cell, RefCell}, cmp::Ordering};
-use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, rooms::{self, Rights, Users, Who}, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Global}, lazy::{self, Later}, lock::{Locks, Owner}, mem, name, random, rooms::{self, Numbers, Rights, Users, Who}, sock::Sock, task, tty::{Pty, Screen, Tty, PIECE}, wait::{self, Epoll, Timer}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dev { Null, Zero, Random, Full, Tty, /** Makes a voice. */ Dsp, /** Makes a pseudo-terminal, */ Ptmx, /** and this is the other end of one. */ Pts(u32) }
@@ -339,8 +339,12 @@ impl Spot {
 }
 /// Who looks something up, where that makes a difference. AXIOM itself always looks in its own tree, whoever it does that for.
 #[derive(Clone)]
-pub struct Eyes { /** Its root is the empty one. */ pub void: bool }
-impl Eyes { pub const KERNEL: Eyes = Eyes { void: false }; }
+pub struct Eyes { /** Its root is the empty one. */ pub void: bool, /** `/proc` shows it only what lies in here. */ pub room: Option<Rc<Numbers>> }
+impl Eyes {
+    pub const KERNEL: Eyes = Eyes { void: false, room: None };
+    /// Whether it may know of the program that has this name in `/proc`. Everybody shares one `/proc`, filled by whoever looked last: so this is asked at each step and for each name in a list.
+    pub fn sees(&self, name: &str) -> bool { self.room.as_ref().filter(|r| r.up.is_some()).is_none_or(|r| name.parse().map_or(true, |n| task::proc(n).is_some_and(|p| r.holds(&p.room)))) }
+}
 /// A path on its way: where it leads, with `.` and `..` worked out, and for whom. A link with a whole path begins at the root of that one, wherever the link was.
 #[derive(Clone)]
 pub struct Way { pub at: Spot, pub eyes: Eyes }
@@ -388,6 +392,7 @@ impl Way {
             let mut it = path.split('/').filter(|p| !p.is_empty()).peekable();
             while let Some(p) = it.next() {
                 if !n.is_dir() { return Err(20); }
+                if done == "/proc" && !self.eyes.sees(p) { return Err(2); }
                 let next = n.get(p).ok_or_else(|| absent(p))?;
                 let link = match &*next.kind.borrow() { Kind::Link(t) if follow || it.peek().is_some() => Some(t.clone()), _ => None };
                 if let Some(t) = link {
@@ -496,13 +501,13 @@ fn names(comm: &task::Name) -> (&[u8], Vec<u8>) {
     let comm = comm.split(|b| *b == 0).next().unwrap_or(&[]);
     (comm, comm.iter().flat_map(|b| match b { b'\n' => &b"\\n"[..], b'\\' => b"\\\\", b => core::slice::from_ref(b) }).copied().collect())
 }
-/// What a thread has said about its own calls, as `status` has it.
 /// Which rights a thread has, as `status` has it: those it hands on, has, uses, could get at most, and would keep over the start of another program.
 fn rights(r: Rights) -> String { format!("CapInh:\t{:016x}\nCapPrm:\t{:016x}\nCapEff:\t{:016x}\nCapBnd:\t{:016x}\nCapAmb:\t{:016x}\n", r.heirs, r.has, r.now, rooms::ALL, 0) }
 /// The user as `status` has it, called what the program that asks calls it.
 fn users() -> String { let (u, g) = task::try_cur().map_or((0, 0), |t| (t.proc.users.borrow().user(), t.proc.users.borrow().group())); format!("Uid:\t{u}\t{u}\t{u}\t{u}\nGid:\t{g}\t{g}\t{g}\t{g}\n") }
 /// A room by its name: a link whose text is the kind and the number, and behind it a file that has that number.
 fn room(kind: &str, id: u64) -> (String, NodeRef) { (kind.into(), Node::new(Kind::Leads(format!("{kind}:[{id}]"), Node::numbered(id, Kind::File(Data::Own(Vec::new())), 0o444)), 0o777)) }
+/// What a thread has said about its own calls, as `status` has it.
 fn bounds((bound, n): (bool, usize)) -> String {
     format!("NoNewPrivs:\t{}\nSeccomp:\t{}\nSeccomp_filters:\t{n}\n", bound as u8, if n > 0 { 2 } else { 0 })
 }
@@ -514,12 +519,10 @@ fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
         ("comm".to_string(), bytes([comm, b"\n"].concat())),
         ("stat".into(), bytes([format!("{} (", t.tid).as_bytes(), comm, format!(") {state} {} {} {} 0 0 0 0 0 0 0 {} 0 0 0 20 0 {} 0 0 0 {} 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
             pr.ppid.get(), pr.pgid.get(), pr.sid.get(), t.used() / 10_000_000, pr.threads.get(), pr.rss() / 4096).as_bytes()].concat())),
-        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\n{}NSpid:\t{}\nVmRSS:\t{} kB\nThreads:\t{}\n{}{}",
-            pr.pid, t.tid, pr.ppid.get(), users(), t.tid, pr.rss() >> 10, pr.threads.get(), rights(t.rights.get()), bounds(t.bounds())).as_bytes()].concat())),
+        ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{state} ({word})\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\n{}NSpid:{}\nVmRSS:\t{} kB\nThreads:\t{}\n{}{}",
+            pr.pid, t.tid, pr.ppid.get(), users(), pr.room.all(t.tid), pr.rss() >> 10, pr.threads.get(), rights(t.rights.get()), bounds(t.bounds())).as_bytes()].concat())),
     ])
 }
-/// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
-/// into a folder would free its pages while programs still have them mapped.
 /// Whether this names a room of a program's.
 pub fn of_a_room(real: &str) -> bool { real.split('/').nth(3) == Some("ns") && real.split('/').nth(4).is_some() }
 /// What a path in `/proc` leads to: which program, whether to its threads, and to which.
@@ -531,6 +534,9 @@ fn wanted(path: &str) -> Wanted {
 }
 /// The folder of a program is filled only when it leads there, and its threads only when it leads to them: some programs look here
 /// very often, and each look would cost everything about all programs otherwise.
+///
+/// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
+/// into a folder would free its pages while programs still have them mapped.
 fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
     let file = |s: String| bytes(s.into_bytes());
@@ -539,7 +545,7 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
     let mut m = BTreeMap::new();
     m.insert("version".into(), file("AXIOM version 0.1.0 (its own kernel, written in Rust)\n".into()));
     m.insert("uptime".into(), file(format!("{}.{:02} 0.00\n", up / 100, up % 100)));
-    m.insert("loadavg".into(), file(format!("0.00 0.00 0.00 1/{} 1\n", task::procs().len())));
+    m.insert("loadavg".into(), file(format!("0.00 0.00 0.00 1/{} 1\n", task::seen())));
     m.insert("mounts".into(), file(format!("axiom / {} rw 0 0\n", if crate::save::working() { "axiomsave" } else { "ramfs" })));
     m.insert("filesystems".into(), file("nodev\tramfs\n\taxiomsave\n".into()));
     m.insert("meminfo".into(), file(format!("MemTotal: {:>12} kB\nMemFree: {:>13} kB\nMemAvailable: {:>8} kB\nBuffers: 0 kB\nCached: 0 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n", total >> 10, free >> 10, free >> 10)));
@@ -573,7 +579,7 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("status".into(), bytes([b"Name:\t", &line[..], format!("\nState:\t{} ({})\nPid:\t{}\nPPid:\t{}\n{}VmRSS:\t{} kB\nThreads:\t{}\n{}",
                 pr.state().0, pr.state().1, pr.pid, pr.ppid.get(), users(), pr.rss() >> 10, pr.threads.get(), lines).as_bytes()].concat())),
             ("uid_map".into(), map(rooms::USER)), ("gid_map".into(), map(rooms::GROUP)), ("setgroups".into(), map(rooms::GROUPS)),
-            ("ns".into(), Node::new(folder(BTreeMap::from([room("user", pr.users.borrow().id), room("pid", 4_026_531_836), room("net", 4_026_531_840)])), 0o555)),
+            ("ns".into(), Node::new(folder(BTreeMap::from([room("user", pr.users.borrow().id), room("pid", pr.room.id), room("net", 4_026_531_840)])), 0o555)),
             ("maps".into(), file(pr.maps())),
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fdinfo".into(), {

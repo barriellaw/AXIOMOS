@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Eyes, Node, NodeRef, OpenRef, Spot}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Eyes, Node, NodeRef, OpenRef, Spot}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Numbers, Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -69,6 +69,8 @@ pub struct Proc {
     first: Cell<bool>,
     /// The user room it is in.
     pub users: RefCell<Rc<Users>>,
+    /// The room by which it has and names numbers, for as long as it lives.
+    pub room: Rc<Numbers>,
 }
 /// What a thread calls itself: at most 15 bytes, and zeros.
 pub type Name = [u8; 16];
@@ -77,6 +79,10 @@ const STOPS: u64 = 15 << 18;
 /// What `Proc::report` says when a program goes on.
 pub const GOES_ON: i32 = 0xFFFF;
 impl Proc {
+    /// Whether it is number 1 of a room. That one hears only signals it has a handler for, and with it ends everything in the room.
+    pub fn is_first(&self) -> bool { self.room.first() == Some(self.pid) }
+    /// How it ended, once that may be told. Of number 1 it is told when nobody is left in its room.
+    pub fn told(&self) -> Option<i32> { self.exited.get().filter(|_| !self.is_first() || self.room.living.get() == 0) }
     /// The time it had, with the turn that is running.
     pub fn used(&self) -> u64 { self.cpu_ns.get() + try_cur().filter(|t| core::ptr::eq(&*t.proc, self)).map_or(0, |_| turn()) }
     pub fn most(&self) -> u64 { self.most.get().max(self.space.borrow().as_ref().map_or(0, |s| s.borrow().most())) }
@@ -206,6 +212,9 @@ static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
 static OUTSIDE: Global<Option<Rc<Users>>> = Global::new(None);
 /// The user room that all others are in.
 fn outside() -> Rc<Users> { OUTSIDE.get().get_or_insert_with(Users::outermost).clone() }
+static ALL: Global<Option<Rc<Numbers>>> = Global::new(None);
+/// The room that everybody is in: in it, a number is what the kernel calls a program.
+fn everywhere() -> Rc<Numbers> { ALL.get().get_or_insert_with(Numbers::outermost).clone() }
 static CUR: Global<Option<Rc<Task>>> = Global::new(None);
 static SCHED_SP: Global<u64> = Global::new(0);
 static SLICE: Global<u32> = Global::new(0);
@@ -220,6 +229,8 @@ pub fn cur() -> &'static Task { unsafe { &*(&**CUR.get().as_ref().expect("no cur
 pub fn try_cur() -> Option<&'static Task> { CUR.get().is_some().then(cur) }
 pub fn procs() -> Vec<Rc<Proc>> { PROCS.get().values().cloned().collect() }
 pub fn proc(pid: i32) -> Option<Rc<Proc>> { PROCS.get().get(&pid).cloned() }
+/// How many programs the one that is running can know of.
+pub fn seen() -> usize { try_cur().map_or(PROCS.get().len(), |t| PROCS.get().values().filter(|p| t.proc.room.holds(&p.room)).count()) }
 pub fn tasks() -> &'static Vec<Rc<Task>> { TASKS.get() }
 pub fn new_pid() -> i32 { let n = NEXT_PID.get(); *n += 1; *n }
 
@@ -236,7 +247,11 @@ impl Task {
     /// Goes into a new user room, where it has all rights.
     pub fn move_in(&self, users: Rc<Users>) { *self.proc.users.borrow_mut() = users; self.rights.set(Rights::ALL); self.keeps.set(false); }
     pub fn base(&self) -> Rc<Base> { self.base.borrow().clone() }
-    pub fn eyes(&self) -> Eyes { Eyes { void: self.base.borrow().void.get() } }
+    pub fn eyes(&self) -> Eyes { Eyes { void: self.base.borrow().void.get(), room: Some(self.proc.room.clone()) } }
+    /// What this program calls a program, a thread, a group or a session. 0: it lies outside its room.
+    pub fn shown(&self, n: i32) -> i32 { self.proc.room.shown(n) }
+    /// The one it means by this number.
+    pub fn meant(&self, n: i32) -> Option<i32> { self.proc.room.meant(n) }
     /// Whether it stands for its program: it is the only thread, or the first. `/proc` shows that one's files and folder.
     fn alone(&self) -> bool { self.proc.main.get() == self.tid || self.proc.threads.get() == 1 }
     /// From here on nobody else moves it.
@@ -304,7 +319,9 @@ impl Task {
             let h = acts[s].handler;
             // Nobody would let the watcher over services go on, nor a group without a shell.
             let stays = || crate::is_watcher(&self.proc) || s != 19 && orphaned(self.proc.pgid.get());
-            if unheard(s, h) || h == 0 && matches!(s, 19..=22) && stays() {
+            // What a fault sends never comes here: `forced` looks for a handler itself. Otherwise a page's process, a number 1 like all of them, would survive its own filter.
+            let deaf = || !matches!(s, 9 | 19) && self.proc.is_first();
+            if unheard(s, h) || h == 0 && (matches!(s, 19..=22) && stays() || deaf()) {
                 // Ignored: forget it, so it doesn't interrupt anything.
                 for from in [&self.waits, &self.proc.waits] { self.proc.forget(from, bit(s as i32)); }
             } else { out |= 1 << (s - 1); }
@@ -361,8 +378,20 @@ pub fn may_add(thread: bool) -> bool {
     there < p.limit(6) || p.limit(6) >= most && there < most + 64 && !thread && (crate::is_watcher(p) || p.first.get() && kids() < 8)
 }
 
-pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>) -> Rc<Proc> {
-    let pid = new_pid();
+/// A number for a new program or thread in this room, and one in each room round it.
+pub fn number_in(room: &Numbers) -> i32 { let n = new_pid(); room.enter(n); n }
+/// Forgets numbers that nobody goes by any more, where a room has many.
+pub fn tidy(room: &Numbers) {
+    if room.grows().all(|n| n < 32 * crate::rooms::RECENT as usize) { return; }
+    let mut used: Vec<i32> = TASKS.get().iter().map(|t| t.tid).collect();
+    used.extend(PROCS.get().values().flat_map(|p| [p.pid, p.pgid.get(), p.sid.get()]));
+    used.sort_unstable();
+    room.tidy(&|n| used.binary_search(&n).is_ok());
+}
+pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>, room: Option<Rc<Numbers>>) -> Rc<Proc> {
+    let room = room.or_else(|| from.map(|f| f.room.clone())).unwrap_or_else(everywhere);
+    let pid = number_in(&room);
+    for r in core::iter::successors(Some(&room), |r| r.up.as_ref()) { r.living.set(r.living.get() + 1); }
     let p = Rc::new(Proc {
         pid, ppid: Cell::new(ppid), pgid: Cell::new(from.map_or(pid, |f| f.pgid.get())), sid: Cell::new(from.map_or(pid, |f| f.sid.get())),
         base: RefCell::new(base), exe: RefCell::new(from.map_or(String::new(), |f| f.exe.borrow().clone())),
@@ -372,7 +401,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>) -> Rc<Proc> {
         space: RefCell::new(None), files: RefCell::new(None), parent_waits: Cell::new(false), alarm: Cell::new((0, 0)), trace: Cell::new(from.is_some_and(|f| f.trace.get())), service: Cell::new(from.is_some_and(|f| f.service.get())), locked: RefCell::default(), story: RefCell::new(String::new()), left: Cell::new(0),
         stopped: Cell::new(0), stops: Cell::new(0), report: Cell::new(0), most: Cell::new(0), kids: Cell::default(), execed: Cell::new(false), heard: Cell::new(1),
         limits: Cell::new(from.map_or_else(limits, |f| f.limits.get())), first: Cell::new(false),
-        comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false), users: RefCell::new(from.map_or_else(outside, |f| f.users.borrow().clone())),
+        comm: Cell::default(), main: Cell::new(pid), maker: Cell::new(0), adopts: Cell::new(false), users: RefCell::new(from.map_or_else(outside, |f| f.users.borrow().clone())), room,
     });
     PROCS.get().insert(pid, p.clone());
     p
@@ -519,6 +548,15 @@ pub fn signal_group(pgid: i32, sig: i32, told: Told) -> bool {
     to.iter().for_each(|p| signal_proc(p, sig, told));
     !to.is_empty()
 }
+/// The current program sends it to a group. Who lies outside its room gets nothing, though a program begins in the group of whoever made it: Linux lets that one through.
+pub fn signal_own(pgid: i32, sig: i32, told: Told) -> bool {
+    let me = cur();
+    let to: Vec<_> = PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none() && me.proc.room.holds(&p.room)).cloned().collect();
+    to.iter().filter(|p| !spared(p, sig)).for_each(|p| signal_proc(p, sig, told));
+    !to.is_empty()
+}
+/// Whether this signal of the current program is nothing to number 1 of a room: 9 and 19, from anybody in it. The others are dropped where it would act on them, `deliverable`.
+pub fn spared(p: &Proc, sig: i32) -> bool { matches!(sig, 9 | 19) && p.is_first() && p.room.holds(&cur().proc.room) }
 
 /// The program whose session this terminal belongs to: it leads the session, is alive and has the terminal. Nothing else says whose it is.
 pub fn holder(t: &Rc<Tty>) -> Option<Rc<Proc>> { PROCS.get().values().find(|p| p.sid.get() == p.pid && p.exited.get().is_none() && p.has(t)).cloned() }
@@ -594,14 +632,35 @@ pub fn exit_thread(status: i32) -> ! {
 /// A thread of this program that goes on.
 fn goes_on(p: &Proc) -> Option<&'static Rc<Task>> { TASKS.get().iter().find(|t| core::ptr::eq(&*t.proc, p) && !t.done.get() && t.killed.get().is_none() && t.tid != cur().tid) }
 pub fn others(p: &Proc) -> bool { goes_on(p).is_some() }
-/// Who takes over the children of a program that has ended: the nearest above it that wanted that.
+/// Who takes over the children of a program that has ended: the nearest above it that wanted that, but nobody out of its room, or else number 1 of that. When that one ends, so do they.
 fn adopter(p: &Proc) -> Option<(i32, i32)> {
     let mut above = proc(p.ppid.get());
+    if p.is_first() { return None; }
     while let Some(a) = above {
+        if !Rc::ptr_eq(&a.room, &p.room) { break; }
         if a.adopts.get() && let Some(t) = goes_on(&a) { return Some((a.pid, t.tid)); }
         above = proc(a.ppid.get());
     }
-    None
+    let one = proc(p.room.first()?)?;
+    let t = goes_on(&one)?;
+    Some((one.pid, t.tid))
+}
+/// Number 1 of a room is gone: everything in it ends, also in rooms inside it, whatever it does. That is one walk, however many they are.
+fn end_room(p: &Proc) {
+    p.room.over.set(true);
+    if p.room.living.get() == 0 { return; }
+    for t in TASKS.get().iter().filter(|t| !t.done.get() && !core::ptr::eq(&*t.proc, p) && p.room.holds(&t.proc.room)) {
+        if t.proc.ends.get().is_none() { t.proc.ends.set(Some(9)); }
+        if t.killed.get().is_none() { t.killed.set(Some(9)); }
+        t.wake_at.set(0);
+    }
+}
+/// One less is living in these rooms. Number 1 of each in which nobody is left any more has waited for that, and is told of now.
+fn leave_rooms(p: &Proc) {
+    for r in core::iter::successors(Some(&p.room), |r| r.up.as_ref()) {
+        r.living.set(r.living.get() - 1);
+        if r.living.get() == 0 && r.over.get() && let Some(one) = r.first().filter(|n| *n != p.pid).and_then(proc) && let Some(s) = one.exited.get() { ended(&one, s); }
+    }
 }
 /// The signals that children of this program asked for, all of them or those that one thread made. Each number once for each program: a second one would be
 /// lost behind the first anyway.
@@ -665,7 +724,7 @@ fn finish(status: i32) {
         for c in &kids { (c.ppid.set(pid), c.maker.set(tid)); }
         PROCS.get().retain(|_, c| c.exited.get().is_none() || c.ppid.get() != 0);
         for (c, sig) in all { signal_proc(&c, sig, Told::by(0, p.pid)); }
-        if pid != 0 { for c in &kids { if let Some(s) = c.exited.get() { ended(c, s); } } }
+        if pid != 0 { for c in &kids { if let Some(s) = c.told() { ended(c, s); } } }
         // Nobody would ever let these go on again.
         if !held.is_empty() {
             let (still, led) = (halted(), led());
@@ -673,7 +732,10 @@ fn finish(status: i32) {
             let to: Vec<_> = PROCS.get().values().filter(|c| c.exited.get().is_none() && held.binary_search(&c.pgid.get()).is_ok()).cloned().collect();
             for c in to { for s in [1, 18] { signal_proc(&c, s, Told::SYSTEM); } }
         }
-        ended(&p, status);
+        // It isn't among the living any more, and that is counted before anybody asks.
+        if p.is_first() { p.room.living.set(p.room.living.get() - 1); end_room(&p); p.room.living.set(p.room.living.get() + 1); }
+        leave_rooms(&p);
+        if p.told().is_some() { ended(&p, status); }
     }
     t.done.set(true);
 }
@@ -723,7 +785,7 @@ fn close(sig: i32, what: &str) {
 /// Starts a program for the kernel, attached to `tty`. Without one, what it prints goes nowhere.
 pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> Result<Rc<Proc>, String> {
     let base = Rc::new(Base { cwd: RefCell::new(cwd.into()), umask: Cell::new(0o22), void: Cell::new(false) });
-    let p = new_proc(0, None, base.clone());
+    let p = new_proc(0, None, base.clone(), None);
     let fail = |m: String| { reap(p.pid); Err(m) };
     *p.tty.borrow_mut() = tty.cloned();
     let Some(space) = Space::new() else { return fail("There isn't enough free memory.".into()) };

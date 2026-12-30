@@ -236,6 +236,139 @@ fn numbers() {
 }
 fn looks() { println!("it looks: {:?} {:?}", paths(-100, "/etc")[2], paths(-100, ".")[2]); }
 
+const PIDS: u64 = 0x2000_0000;
+/// A copy of this program with a room or more of its own, that does this. Its number.
+fn apart(flags: u64, f: impl FnOnce()) -> i64 {
+    flush();
+    let p = call!(56, flags | 17, 0, 0, 0, 0);
+    if p == 0 { call!(37, 10); f(); flush(); unsafe { _exit(0) } }
+    p
+}
+/// The same in both kinds of room, as user 0 of the new one, and how it ended.
+fn inside(name: &str, f: impl FnOnce()) { let p = apart(USER | PIDS, || { named(); f() }); let s = if p < 0 { p as i32 } else { status(p) }; if s != 0 { println!("{name}: {}", how(s)); } }
+/// What a program in a user room that was made with it does first.
+fn named() { write(DENY, "deny"); write(GROUP_MAP, "0 0 1"); write(USER_MAP, "0 0 1"); }
+fn how(s: i32) -> String { if s < 0 { format!("no: {s}") } else if s & 127 != 0 { format!("ended by {}", s & 127) } else { format!("code {}", s >> 8) } }
+fn me() -> [i64; 5] { [call!(39), call!(186), call!(110), call!(111), call!(124, 0)] }
+fn handler(sig: i32, h: u64) { unsafe extern "C" { fn signal(s: i32, h: u64) -> u64; } unsafe { signal(sig, h); } }
+static HEARD: AtomicI32 = AtomicI32::new(0);
+extern "C" fn hears(_: i32) { HEARD.fetch_add(1, SeqCst); }
+fn block(sigs: &[i32]) { let set = sigs.iter().fold(0u64, |a, s| a | 1 << (s - 1)); call!(14, 0, &raw const set, 0, 8); }
+/// Waits for this signal: its number, what it is for, who sent it and that one's user.
+fn sent(sig: i32) -> [i32; 4] { let (set, mut i, t) = (1u64 << (sig - 1), [0i32; 32], [3u64, 0]); let r = call!(128, &raw const set, i.as_mut_ptr(), t.as_ptr(), 8); if r < 0 { [r as i32, 0, 0, 0] } else { [i[0], i[2], i[4], i[5]] } }
+fn pipe() -> [i64; 2] { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p.map(|n| n as i64) }
+/// Says something small to whoever waits in `hear`.
+fn say(p: [i64; 2], n: i64) { call!(1, p[1], &raw const n, 8); }
+/// -1: nobody is left who could say something.
+fn hear(p: [i64; 2]) -> i64 { let mut n = 0i64; if call!(0, p[0], &raw mut n, 8) == 8 { n } else { -1 } }
+/// The programs that `/proc` lists, and how many of them this one finds.
+fn listed(proc: i64) -> (usize, usize) {
+    let f = call!(257, proc, c".".as_ptr(), 0x20_0000);
+    let all: Vec<_> = names(f).into_iter().filter(|n| n.bytes().all(|b| b.is_ascii_digit())).collect();
+    call!(3, f);
+    let mut b = [0u64; 32];
+    (all.len(), all.iter().filter(|n| { let c = CString::new(format!("{n}/status")).unwrap(); call!(262, proc, c.as_ptr(), b.as_mut_ptr(), 0) == 0 }).count())
+}
+fn lock(f: i64, cmd: i64, kind: u16) -> (i64, i32) { let mut l = [kind as u64, 0, 0, 0]; let r = call!(72, f, cmd, l.as_mut_ptr()); (r, l[3] as i32) }
+/// Sends one byte and says who it is from, or lets the kernel say it.
+fn letter(s: i64, from: Option<i32>) -> i64 {
+    let b = b'x';
+    let v = [&raw const b as u64, 1];
+    let c = [28u64, 1 | 2 << 32, from.unwrap_or(0) as u32 as u64, 0];
+    let m = [0u64, 0, v.as_ptr() as u64, 1, if from.is_some() { c.as_ptr() as u64 } else { 0 }, if from.is_some() { 32 } else { 0 }, 0];
+    call!(46, s, m.as_ptr(), 0)
+}
+/// Whose letter it is.
+fn read_letter(s: i64) -> i32 {
+    let (mut b, mut c) = (0u8, [0u64; 8]);
+    let v = [&raw mut b as u64, 1];
+    let mut m = [0u64, 0, v.as_ptr() as u64, 1, c.as_mut_ptr() as u64, 64, 0];
+    let r = call!(47, s, m.as_mut_ptr(), 0x40);
+    if r < 0 { r as i32 } else { c[2] as i32 }
+}
+fn peer(s: i64) -> i32 { let (mut c, mut l) = ([0i32; 3], 12u32); call!(55, s, 1, 17, c.as_mut_ptr(), &raw mut l); c[0] }
+fn crash() { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
+
+/// Rooms with numbers of their own: who is called what, who can be named and seen, and what number 1 is for.
+fn counts() {
+    println!("without a right: {:?}", [PIDS, PIDS | 0x1_0D00, PIDS | USER | 0x1_0D00].map(|f| { let r = call!(56, f, 0, 0, 0, 0); if r == 0 { unsafe { _exit(0) } } r }));
+    println!("later children only: {}", call!(272, PIDS));
+    // In a session of its own, so that signals to its group reach only what this part made.
+    other("numbers", || { call!(112);
+        for s in [10, 12] { handler(s, hears as *const () as u64); }
+        let (outer_proc, f) = (call!(2, c"/proc".as_ptr(), 0x20_0000), call!(2, c"/tmp/rooms-lock".as_ptr(), 0o102, 0o600));
+        println!("a lock outside: {:?}", lock(f, 6, 1).0);
+        let mut s = [0i32; 2]; call!(53, 1, 1, 0, s.as_mut_ptr()); let s = s.map(|n| n as i64);
+        let (on, one) = (1i32, call!(39)); for s in s { call!(54, s, 1, 16, &raw const on, 4); }
+        let ready = pipe();
+        block(&[17]);
+        println!("a letter with another's name: {}, with its own: {} {}", letter(s[0], Some(1)), letter(s[0], Some(one as i32)), read_letter(s[1]) as i64 == one);
+        letter(s[0], None);
+        let p = apart(USER | PIDS, || { named();
+            println!("number 1 is {:?}, set_tid_address {}", me(), call!(218, 0));
+            println!("reaches out: {:?}", [call!(62, one, 0), call!(62, 2, 0), call!(62, -one, 0), call!(200, one, 0), call!(234, one, one, 0), call!(121, one), call!(124, one), call!(109, one, 0), call!(302, one, 7, 0, 0), call!(204, one, 8, &raw const on), call!(61, one, 0, 0, 0), call!(125, [0x2008_0522u32, one as u32].as_ptr(), 0)]);
+            println!("to all and to its group: {:?}", [call!(62, -1i64, 10), call!(62, 0, 12), HEARD.load(SeqCst) as i64]);
+            println!("a letter from outside: {}, the peer {}, one with outer names: {}, {}", read_letter(s[1]), peer(s[0]), letter(s[1], Some(one as i32)), letter(s[1], Some(1)));
+            println!("a lock of somebody outside: {:?}", lock(f, 5, 1));
+            println!("a session: {}, {:?}", call!(112), me());
+            let (mut there, mut own) = (0i32, 0i32);
+            flush();
+            let p = call!(56, 0x110_0000 | 17, 0, &raw mut there, &raw mut own, 0);
+            if p == 0 { println!("a child is {:?}, and was told {own}", me()); println!("signals to number 1: {:?}", [9, 19, 15, 0].map(|s| call!(62, 1, s))); flush(); unsafe { _exit(call!(62, 1, 10) as i32) } }
+            println!("its maker calls it {p} {there}, it ended: {}, heard {}", how(status(p)), HEARD.load(SeqCst));
+            println!("a thread: {}, a child of it: {}", std::thread::spawn(|| call!(186)).join().unwrap(), std::thread::spawn(|| { let p = apart(0, || ()); status(p); p }).join().unwrap());
+            println!("in groups: {:?}", { let p = apart(0, || ms(3000)); let r = [call!(109, p, p), call!(121, p), call!(109, p, 1), call!(121, p), call!(109, p, 77), call!(62, -1i64, 9), status(p) as i64]; r });
+            println!("another room in it: {}", { flush(); let p = call!(56, PIDS | 0x100_0000 | 17, 0, 0, &raw mut own, 0); if p == 0 { println!("deeper it is {:?}, told {own}", me()); flush(); unsafe { _exit(0) } } format!("{p}, {}", how(status(p))) });
+            // Who sent a signal is told by the room of whoever hears it.
+            block(&[10, 17]);
+            let p = apart(0, || { call!(62, 1, 10); });
+            println!("from a child: {:?}, the first end that nobody asked about: {:?}", { let x = sent(10); [x[0] as i64, (x[2] as i64 == p) as i64, x[3] as i64] }, sent(17));
+            status(p);
+            println!("in /proc: {:?} {:?}, self is {}, who made it: {}", listed(outer_proc), listed(call!(2, c"/proc".as_ptr(), 0x20_0000)), { let l = std::fs::read_link("/proc/self").unwrap(); l.to_string_lossy() != "1" && l.to_string_lossy() != one.to_string() }, words(&format!("/proc/{one}/comm")));
+            let there = CString::new(format!("{one}/status")).unwrap(); println!("by a folder from outside: {}", call!(257, outer_proc, there.as_ptr(), 0));
+            letter(s[1], None);
+            say(ready, 1);
+            println!("now one from outside: {:?}", sent(10)); });
+        println!("made: {}", p > one);
+        hear(ready);
+        println!("a letter from inside: {}, heard {}", read_letter(s[0]) as i64 == p, HEARD.load(SeqCst));
+        // It waits for this one, and only until 3 seconds are over.
+        call!(62, p, 10);
+        println!("it ended: {}", how(status(p)));
+        let x = sent(17); println!("told outside: {:?}", [x[0] as i64, x[1] as i64, (x[2] as i64 == p) as i64]); });
+    // What it has no handler for is nothing to number 1, but for 9 and 19.
+    other("signals from outside", || {
+        let say_so = pipe();
+        for sig in [15, 1, 2, 9] { let p = apart(USER | PIDS, || { say(say_so, 1); ms(3000); }); hear(say_so); call!(62, p, sig); ms(50); let s = call!(61, p, 0, 1, 0); println!("{sig}: {}", if s == 0 { call!(62, p, 9); format!("goes on, then {}", how(status(p))) } else { "ended".into() }); } });
+    inside("number 1 crashes", crash);
+    inside("it ends itself", || { for s in [15, 9, 6, 19, 13] { call!(62, 1, s); } println!("it is still there"); });
+    inside("it aborts", || std::process::abort());
+    inside("its own filter", || { // The number of the call; is it 102? then the end of the program (0x80000000), else yes.
+        let step = |code: u16, yes: u8, no: u8, k: u32| code as u64 | (yes as u64) << 16 | (no as u64) << 24 | (k as u64) << 32;
+        let list = [step(0x20, 0, 0, 0), step(0x15, 0, 1, 102), step(6, 0, 0, 0x8000_0000), step(6, 0, 0, 0x7FFF_0000)]; let f = [4u64, list.as_ptr() as u64]; call!(157, 38, 1, 0, 0, 0); println!("filter: {}", call!(317, 1, 0, f.as_ptr())); flush(); call!(102); println!("it went on"); });
+    // Orphans stay in the room, whoever outside asked for them.
+    other("orphans", || { call!(157, 36, 1, 0, 0, 0);
+        inside("orphans", || { let p = pipe();
+            let kid = apart(0, || { apart(0, || { while call!(110) != 1 { ms(1); if call!(110) == 0 { break; } } say(p, call!(110)); }); });
+            println!("a child of the child: {}, then {}, it is number {}", how(status(kid)), hear(p), call!(61, -1i64, 0, 0, 0)); }); });
+    other("the end", || { let p = pipe();
+        // With number 1 everything ends, also deeper rooms and what hears no signal, and before anybody is told.
+        let one = apart(USER | PIDS, || { named(); for _ in 0..3 { apart(0, || { for s in [1, 2, 15] { handler(s, 1); } say(p, 1); loop { ms(1000); } }); }
+            apart(PIDS, || { apart(0, || { say(p, 1); loop { ms(1000); } }); say(p, 1); loop { ms(1000); } });
+            let quits = apart(0, || { call!(112); apart(0, || { say(p, 1); loop { ms(1000); } }); }); status(quits);
+            for _ in 0..6 { hear(p); } });
+        call!(3, p[1]);
+        let s = status(one);
+        // Not waiting: the last one that could write is gone by now.
+        call!(72, p[0], 4, 0o4000);
+        let mut b = 0u64;
+        println!("the end: {}, and then the pipe says {}", how(s), call!(0, p[0], &raw mut b, 8)); });
+    // As deep as may be.
+    fn deeper(n: u32, p: [i64; 2]) { let r = apart(PIDS, || deeper(n + 1, p)); if r < 0 { say(p, n as i64 * 100 - r); } else { status(r); } }
+    other("deep", || { let p = pipe(); inside("deep", || deeper(1, p)); println!("so many in each other, and then: {}", hear(p)); });
+    println!("nobody is left: {}", call!(61, -1i64, 0, 1, 0));
+}
+
 fn main() {
     for a in std::env::args().skip(1) {
         match &a[..] {
@@ -243,6 +376,7 @@ fn main() {
             "users" => users(),
             "values" => values(),
             "root" => root(),
+            "counts" => counts(),
             "looks" => looks(),
             "numbers" => numbers(),
             "moves" => { moves(std::ptr::null_mut()); }

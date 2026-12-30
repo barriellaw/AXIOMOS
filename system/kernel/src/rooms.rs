@@ -1,9 +1,9 @@
-//! Rooms that programs make for themselves (46): what users are called in one, and which rights a thread has there. Nothing here knows which program is
+//! Rooms that programs make for themselves (46): what users and programs are called in one, and which rights a thread has there. Nothing here knows which program is
 //! running, and nothing is imported from the kernel: `tests/rooms.rs` uses it on this computer.
 //!
 //! There is one user in AXIOM, 0. A user room gives that user another name, and rights over what belongs to the room. It keeps nothing safe by itself.
-use alloc::{format, rc::Rc, string::String};
-use core::{cell::Cell, sync::atomic::{AtomicU64, Ordering::Relaxed}};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
+use core::{cell::{Cell, RefCell}, sync::atomic::{AtomicU64, Ordering::Relaxed}};
 
 /// The right to change a room, and to make others in it.
 pub const ADMIN: u32 = 21;
@@ -116,4 +116,58 @@ impl Who {
             room = up;
         }
     }
+}
+
+/// This many of the newest numbers stay known in a room, also of those that ended: a signal that tells of one may still wait.
+pub const RECENT: i32 = 1024;
+/// A room in which programs and threads have numbers of their own, from 1. In the kernel a number is always the outermost one. It becomes another one only where a
+/// program reads or names it, by the room of that program.
+pub struct Numbers {
+    pub id: u64, pub up: Option<Rc<Numbers>>, depth: u32,
+    /// The outermost number and the one here. Both only ever grow, so it is in order by either.
+    names: RefCell<Vec<(i32, i32)>>, last: Cell<i32>, first: Cell<i32>,
+    /// How many programs are in here or deeper and haven't ended.
+    pub living: Cell<u32>,
+    /// Its number 1 has ended, and everything in here with it. Nobody comes in any more.
+    pub over: Cell<bool>,
+}
+impl Numbers {
+    fn new(id: u64, up: Option<Rc<Numbers>>, depth: u32) -> Rc<Numbers> { Rc::new(Numbers { id, up, depth, names: RefCell::default(), last: Cell::new(0), first: Cell::new(0), living: Cell::new(0), over: Cell::new(false) }) }
+    pub fn outermost() -> Rc<Numbers> { Self::new(4_026_531_836, None, 0) }
+    pub fn within(up: &Rc<Numbers>) -> Result<Rc<Numbers>, i32> { if up.depth >= DEEPEST { Err(28) } else { Ok(Self::new(number(), Some(up.clone()), up.depth + 1)) } }
+    /// This room and those round it, but for the outermost, which needs no list.
+    fn rooms(&self) -> impl Iterator<Item = &Numbers> { core::iter::successors(Some(self), |r| r.up.as_deref()).filter(|r| r.up.is_some()) }
+    /// A program or a thread with this outermost number begins in here.
+    pub fn enter(&self, n: i32) {
+        for r in self.rooms() {
+            r.last.set(r.last.get() + 1);
+            if r.first.get() == 0 { r.first.set(n); }
+            r.names.borrow_mut().push((n, r.last.get()));
+        }
+    }
+    /// How many bytes `enter` may ask for at once, in each list that has to grow.
+    pub fn grows(&self) -> impl Iterator<Item = usize> { self.rooms().filter_map(|r| { let v = r.names.borrow(); (v.len() == v.capacity()).then(|| v.len().max(4) * 2 * size_of::<(i32, i32)>()) }) }
+    /// What it is called in here. 0: it can't be seen from here.
+    pub fn shown(&self, n: i32) -> i32 { if self.up.is_none() { return n; } let v = self.names.borrow(); v.binary_search_by_key(&n, |x| x.0).map_or(0, |i| v[i].1) }
+    /// All its numbers, from the outermost in, each after a tab.
+    pub fn all(&self, n: i32) -> String { let r: Vec<&Numbers> = self.rooms().collect(); r.iter().rev().fold(format!("\t{n}"), |s, r| format!("{s}\t{}", r.shown(n))) }
+    /// Whom somebody in here means.
+    pub fn meant(&self, n: i32) -> Option<i32> { if n <= 0 { return None; } if self.up.is_none() { return Some(n); } let v = self.names.borrow(); v.binary_search_by_key(&n, |x| x.1).ok().map(|i| v[i].0) }
+    /// Number 1. The outermost room has none that is anything special.
+    pub fn first(&self) -> Option<i32> { Some(self.first.get()).filter(|n| *n != 0) }
+    /// Whether the other one is this one or lies in it.
+    pub fn holds(&self, other: &Numbers) -> bool { core::iter::successors(Some(other), |r| r.up.as_deref()).any(|r| core::ptr::eq(r, self)) }
+    /// Forgets the numbers of those that are gone, once half of the list may be that. `used` says whether anything still goes by a number.
+    pub fn tidy(&self, used: &dyn Fn(i32) -> bool) {
+        for r in self.rooms() {
+            let mut v = r.names.borrow_mut();
+            if v.len() < v.capacity() || v.len() < 2 * RECENT as usize { continue; }
+            let new = r.last.get() - RECENT;
+            v.retain(|(n, own)| *own > new || used(*n));
+            // Room for as many again, so that this isn't done at each one. That is less than there was, or `enter` asks for it.
+            let most = 2 * v.len();
+            v.shrink_to(most);
+        }
+    }
+    pub fn kept(&self) -> usize { self.names.borrow().len() }
 }

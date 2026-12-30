@@ -68,7 +68,7 @@ owns the window was turned down for that reason.
 ### The family
 
 `Proc::family` is the number of the process that the desktop started (`task::spawn`). `new_proc` copies it from the parent, and
-it stays when that parent ends or `setsid` is called. A script's family is the script. `PLAY` op 5 (90) begins a family inside another; the kernel keeps which lies in which, at most 8 deep.
+it stays when that parent ends or `setsid` is called. A script's family is the script. `PLAY` op 5 (90) begins a family inside another; the kernel keeps which lies in which, at most 8 deep. If 99 is built first, a family is a group with its mark 2, and this field isn't made.
 
 | In front | The family in front |
 |---|---|

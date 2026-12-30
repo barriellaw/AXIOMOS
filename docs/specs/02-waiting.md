@@ -202,7 +202,7 @@ not inherit it: `task::new_proc` starts it at `(0, 0)`.
 - **Wake order when several threads wait on one epoll.** Default: all see it ready; the first
   to read wins, the rest wait again. The exclusive flag (`1 << 28`) is accepted and ignored.
 - **Wall-clock timers when the clock is set.** AXIOM has no call that sets the clock, so
-  default: treat both clocks alike after converting once.
+  default: treat both clocks alike after converting once. 97 brings such calls, and says what becomes of timers then.
 
 ## Documents to write from
 

@@ -82,7 +82,7 @@ for passes one function.
   names one, this is off. It carries nothing about the person, and a setting turns it off.
 - **What AXIOM asks for by itself,** the whole list: this login page; news of updates (53) and the
   list of apps (56), plain files that are the same for everyone; new versions of apps that are
-  installed, from their makers (56), who see that someone fetches that app; and the time (14, 55).
+  installed, from their makers (56), who see that someone fetches that app; and the time (97).
   Each can be switched off, and Settings lists them. On a company's computer also the company's
   server (61), on a network with a proxy script that script (76), whether a card (77) or that
   network's own certificate (76) was taken back, and in a room the teacher's computer (81). **A spec

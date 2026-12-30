@@ -109,7 +109,7 @@ moving anything.
 `SNAPSHOT(op, name, name_len, buf, len)`: 0 make, 1 list (`name<TAB>time<TAB>bytes only it holds`),
 2 remove, 3 bring one file or folder back (`buf` holds its path) beside the present one as `<name>
 (from <date>)`. `/.snapshots/<name>/` shows each, read-only. AXIOM makes one an hour while files
-change, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the disk is free. 4
+change, named `auto-<time>`, a beginning that op 0 refuses to everybody else, and keeps 24 hours, 7 days and 4 weeks, fewer when less than a tenth of the disk is free. 4
 keep all, `buf` holds `{ on u32 }`: while on, none goes, not by 2 and not for lack of room; a full
 disk then answers 28. Only for `/axiom/care` (78) and `/axiom/backup`. 5
 has anything of the person's changed since the snapshot `name`: 1 or 0, by the tree's own numbers. 6 the empty folder `buf` begins a part
@@ -125,7 +125,7 @@ versions".
    runs.
 3. **In the kernel, read-only,** then writing, for the save disk, behind `--data` with a new kind
    of file.
-4. **The cache.** Files bigger than memory.
+4. **The cache.** Files bigger than memory. `stat` and 332 then give the blocks a file really has (105). A file's version, which 28 and `REPLACE` (104) compare, stays as long as AXIOM runs, also when the file has left the cache: keep it in the tree, or for each file that was asked about. Reading waits as 98 has it; writing and flushing in the background get the same form, `begin` and `collect`.
 5. **Bring the old save disk over.** In a virtual computer: read the old file, write a new one
    beside it, check it, then use it; the old one is renamed and kept. **On a real disk** (39) the
    old format fills the Files partition itself, so there is no "beside": its contents, which fit

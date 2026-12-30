@@ -29,8 +29,8 @@ Copying a line from a terminal into a text editor is among the first things a pe
 ## Out of scope
 
 - Pictures and files on the clipboard. A Windows program can still put other formats on its
-  own clipboard for itself, as today.
-- Drag and drop.
+  own clipboard for itself, as today. Now 102.
+- Drag and drop: 102.
 - X11 programs. Spec 07, stage 3, has joined them to this clipboard.
 - "Save as" in Notes, and undoing more than one step: 28.
 - Choosing folders or several files: 33.

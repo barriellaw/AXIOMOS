@@ -11,14 +11,15 @@ struct Row { line: String, file: String, needs: String }
 fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
 fn read(p: &str) -> String { fs::read_to_string(root().join(p)).unwrap_or_else(|e| panic!("{p}: {e}")) }
 
-/// Every number of two digits standing by itself. Specs always have two, stages one.
-fn numbers(s: &str) -> BTreeSet<u8> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() == 2).filter_map(|w| w.parse().ok()).collect() }
+/// The number of a spec: two digits, or three from 100 on. Stages have one, years four.
+fn number(w: &str) -> Option<u8> { (w.len() == 2 || w.len() == 3 && w.starts_with('1')).then(|| w.parse().ok()).flatten() }
+/// Every such number standing by itself.
+fn numbers(s: &str) -> BTreeSet<u8> { s.split(|c: char| !c.is_alphanumeric()).filter_map(number).collect() }
 /// "37 to 45" means all of them.
 fn with_ranges(s: &str) -> BTreeSet<u8> {
     let w: Vec<&str> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let n = |s: &str| (s.len() == 2).then(|| s.parse::<u8>().ok()).flatten();
     let mut all = numbers(s);
-    for t in w.windows(3) { if let (Some(a), "to", Some(b)) = (n(t[0]), t[1], n(t[2])) { all.extend(a..=b); } }
+    for t in w.windows(3) { if let (Some(a), "to", Some(b)) = (number(t[0]), t[1], number(t[2])) { all.extend(a..=b); } }
     all
 }
 /// What has to be there before stage 1: the part before the first semicolon or full stop.
@@ -43,7 +44,7 @@ fn specs() -> BTreeMap<u8, Spec> {
     let mut all = BTreeMap::new();
     for e in fs::read_dir(root().join("docs/specs")).unwrap() {
         let file = e.unwrap().file_name().into_string().unwrap();
-        let Some(n) = file.get(..2).and_then(|n| n.parse().ok()) else { continue };
+        let Some(n) = file.split('-').next().and_then(number) else { continue };
         let text = read(&format!("docs/specs/{file}"));
         let f = |name| field(&text, name);
         let s = Spec { status: f("Status"), needs: f("Needs first"), needed_by: f("Needed by"), file: file.clone(), text };

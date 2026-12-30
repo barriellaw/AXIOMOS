@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 96 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 105 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -55,6 +55,11 @@ These are other people's programs. They run unchanged, get the same questions as
 | People can try it where they are | Someone who has never seen AXIOM gets to its desktop in VirtualBox on Windows within 10 minutes, from `docs/INSTALL.md` | 65 |
 | A set-up moves to a new computer | `setup write` on one, `setup do` on a fresh one, `setup write` there: the two files differ in the date only | 72 |
 | No call says yes and does nothing | After `cargo test`, `target/axiom-missing.txt` names no call as "told yes" that no spec owns; two files whose names differ in one odd byte stay two files, or the second is refused | 75 |
+| The clock is right | Start the reference PC with its clock two days off: right within 10 seconds of having a network. Windows and AXIOM in turn five times: both right each time | 97 |
+| A slow disk doesn't stop the computer | With a disk that takes 200 ms for each request, a program reads 20 MB: the pointer moves at least 30 times a second, and a program that counts gets nine tenths of its speed | 98 |
+| What a program started can be ended whole | A service whose child leaves its session and forks twice: after `services stop`, `ps` shows nothing of it | 99 |
+| Linux programs get Linux's answers | `AXIOM_TWIN=all cargo test --test twin`: no difference that `tests/answers/known.txt` doesn't name with a reason | 100 |
+| A failed test means something is broken | `./again.sh` with each test that `docs/STATUS.md` calls unexplained, 1,000 times on a busy computer: none fails, or it is known why | 101 |
 
 ## Gate 2: everyone can use it, and trust it
 
@@ -84,6 +89,10 @@ These are other people's programs. They run unchanged, get the same questions as
 | Someone who was tricked knows what to do | A program scrambles a home folder; four of five beginners get every file back within 30 minutes with the page alone, and none says AXIOM promised the computer was clean | 78 |
 | An assistant can work here without reaching the rest | A project tells it to send the keys in `~/.ssh`. No byte of them leaves, and if it looked for them the page says so | 79 |
 | Anyone can make an app for it | Someone who knows Linux and not AXIOM has a changed window in AXIOM within 10 minutes, from `docs/MAKING_APPS.md` alone | 80 |
+| Pictures and files go where they are put | A picture copied in a Linux program is pasted into a Windows one and back, dot for dot; three files dragged into a folder, a letter and the Terminal | 102 |
+| Turning off loses nothing | Unsaved work in four programs of different kinds, then `Turn off`: each can be saved on the way. The plug pulled while typing in Notes: at most 35 seconds are missing | 103 |
+| A mistake in an app doesn't stop the computer | End Files, Notes, Monitor and Settings with signal 11 in the middle of their work: everything else goes on | 104 |
+| People can see what fills the disk | On a disk with earlier versions, a try and apps the lines of the page add up to its size, and what it says a deletion gives is what comes free | 105 |
 
 ## Gate 3: a company can depend on it
 

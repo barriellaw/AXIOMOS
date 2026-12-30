@@ -29,7 +29,8 @@ system without the risk of writing over it.
 disk is virtio, NVMe, AHCI or USB. Everything above, `save` included, notices nothing.
 
 **One queue pair for each processor, later.** The first version has one queue and waits for each
-request, as `blk.rs` does now. Spec 41, stage 4 adds queues.
+request, as `blk.rs` does now. 98 lets other programs run meanwhile, and this
+driver then gives `begin`, `poll` and `collect` as 98 has them. More queues than one: 41, when somebody measures a need.
 
 **A partition is a disk with a fence.** `blk` hands out a partition as its own disk number with a
 start and a length, and checks every request against them in one place.

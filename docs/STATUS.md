@@ -426,7 +426,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   is empty until somebody adds one. Stage 4 of spec 63.
 - A clock that is wrong but shows 2026 or later is believed, by jobs too.
 - A service has to stay in the foreground: what it leaves running when it ends is ended too. What leaves the service's group
-  (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave, which no spec has yet.
+  (`setsid`, `setpgid`; `timeout` in a script does) isn't reached by `stop`, and `services again` can then make a second copy. That takes groups nobody can leave: spec 99.
 - What services print is written down after 30 seconds at most, or 64 KB, or 1 MB from all of them, or when they end. If the watcher itself is killed, or AXIOM crashes, those lines are lost.
 - No `inotify`, so a program that waits for changes in a folder doesn't hear of them. Spec 02, stage 4.
 - The FAT32 volume's `.` and `..` entries in folders are wrong (`src/image.rs`; `fsck.fat -n` says so). OVMF doesn't mind; a PC's firmware
@@ -502,7 +502,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   also with far too few processors, didn't show it again.
 - On 2026-12-27 `attack` failed once on GitHub: after its last part 4 kB less was free than before. It passed 40 of 40 times on the owner's computer,
   and 560 further rounds of that part lost nothing. The kernel never gives back the pages its small objects once needed, so a rare new peak would
-  explain it. That isn't proven. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
+  explain it. That isn't proven. Spec 48, stage 7. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
 - Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - **When memory runs out, the program that asks next is closed,** and that may be one that did nothing wrong: one that only writes to memory it has had all along, because `fork` promised it twice, or the
@@ -574,7 +574,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   `seh.rs`.
 - **Local time: what is missing.** From an ISO the clock shows UTC until somebody chooses a zone in Settings; nothing asks at the first start. Choosing one there replaces a file of one's own in `/etc/localtime` for good.
   The zone files are those of the computer that made the disk. Windows and DOS programs don't heed `TZ`. A Windows program that works out summer time by itself is wrong for Gaza, Hebron and Morocco, whose changes follow no yearly rule.
-- The time in `last-start.txt` and in the logs of services is UTC. The loader ignores the time zone the firmware gives, so on a PC whose clock runs on local time everything would be hours off.
+- The time in `last-start.txt` and in the logs of services is UTC. The loader ignores the time zone the firmware gives, so on a PC whose clock runs on local time everything would be hours off. Spec 97.
 - After a stack overflow in the kernel the reason is shown and kept, but not which functions led there.
 - Only QEMU has been tried. A real PC would need drivers for its disk and USB. None exists. The ISO has a partition table that a PC's
   firmware can find on a stick; no PC has tried it. The goal is now a main OS on real PCs (`docs/MAIN_OS.md`), one PC
@@ -593,10 +593,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
-`docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 105 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
 (files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written), 27 (the start-up disk read as needed), 30 (letters, sizes and font files) and 35 (the picture viewer and the kit for apps) are built, and so is 19 (packages and AppImages).
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 77 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 105 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

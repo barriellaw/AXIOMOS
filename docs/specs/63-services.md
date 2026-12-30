@@ -178,7 +178,7 @@ files = 256
   there would be two copies. So a service stays in the foreground: one that goes on by itself in the background is ended. **A gap:** a child
   that makes a session of its own (`setsid`, as `daemon` does) is in another group. If it does so before that signal, neither this nor `stop`
   reaches it; it ends with the watcher, because the kernel's mark goes with it. `check` and `docs/EXTENDING.md` say so. Closing the gap takes groups that can't be
-  left, which belong with the limits of 24.
+  left: 99, stage 2.
 - **Turning off:** `0xA006` and the desktop's `Off` and `Restart` call `main::leave(restart)`. It
   notes the wish, sends signal 15 to the watcher and returns; a program that made the call waits in
   `task::doze`. The loop in `start` calls `power` as soon as the watcher has ended, or after 15
@@ -372,10 +372,10 @@ each. Those with `stays-on` show that sentence instead of a switch.
 - A job of AXIOM's own that hangs for weeks is told to nobody: only its log says that its times are left out. The first one with a time should decide after how long that is worth a window.
 - A clock that shows a wrong day after 1 January 2026 is believed. When it is put right, jobs may run once too often, or wait for up to an hour more than they should.
 - Small things left from the review of stage 3: a job that was given up and then turned off is listed as `given up` after a restart, not `off`; a clock put right while a job with
-  `every` runs makes it run twice (nothing in AXIOM can set the clock yet); five messages that aren't quite true: `at its next time` for a job that is off, what `check` says of
+  `every` runs makes it run twice (nothing in AXIOM can set the clock yet; 97 mends it with the first call that can); five messages that aren't quite true: `at its next time` for a job that is off, what `check` says of
   a file with `on = "no"`, what the help says of `stop` and `on` for a job, `Services aren't running` when the watcher only dropped the request, and `1 lines were left out`.
 - When the save disk is full, a job's last start can't be saved, and one that takes AXIOM along would do so at each start.
-- A service, or anything it starts, that calls `setsid` or `setpgid` leaves its group, and `stop` doesn't reach it. `timeout` in a service's script does. Only groups that can't be left would close that, and no spec has them yet.
+- A service, or anything it starts, that calls `setsid` or `setpgid` leaves its group, and `stop` doesn't reach it. `timeout` in a service's script does. Only groups that can't be left would close that: 99.
 
 ## Open questions
 

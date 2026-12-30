@@ -77,7 +77,7 @@ reason people can read. 4 a count that rises with each change. 5 (96) a limit in
 |---|---|
 | 10% left | `10% battery left, about <n> minutes.` once |
 | 5% left | `The battery is almost empty. AXIOM will save your work and turn off in <n> minutes.` |
-| 3% left | Files are written, programs are asked to close, AXIOM turns off |
+| 3% left | Files are written, programs are asked to close (103, with 60 seconds), AXIOM turns off |
 | Lid closed, no other screen | Sleep after 5 seconds, always, also when the charger is in |
 | Power button | A question: `Sleep`, `Turn off`, `Restart`, `Cancel`. Twice within a second: locks, and fingers don't open it (77). Held for 4 seconds: the PC cuts the power itself |
 | 95 degrees | `This computer is very hot and is slowing down to cool.` At the PC's own critical point: save and turn off |
@@ -88,7 +88,7 @@ reason people can read. 4 a count that rises with each change. 5 (96) a limit in
 1. Ask programs that asked to know (event kinds don't change; Linux programs see time jump). 2.
    Write files and flush. 3. Lock the screen, once 50 is built. 4. Each driver's `rest`, in the
    reverse order of starting. 5. Sleep. 6. Each driver's `wake`. A driver that fails is started
-   anew. 7. The clock is read again. If it wakes with the lid closed and no reason, it goes back
+   anew. 7. The clock is read again: only how far it moved is added (97). If it wakes with the lid closed and no reason, it goes back
    to sleep after 10 seconds.
 
 ### Using less

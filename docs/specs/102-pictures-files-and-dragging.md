@@ -1,7 +1,7 @@
 # 102. Copying and dragging pictures and files
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1, 2 and 4; 28, stage 3 (Files' own copying) for stage 3; 51 for what an app gets by a drop.
+**Needs first:** nothing for stages 1 and 2; 28, stage 3 (Files' own copying) for stages 3 to 5, and its stage 4 for a drop on the bin; 51 for what an app gets by a drop.
 
 ## Why
 
@@ -37,12 +37,12 @@ already say what happens to a file "dropped on the app's window", which nothing 
 | `system/kernel/src/desktop.rs` | The clipboard as a list of forms; the drag; Files as where it begins and ends |
 | `system/kernel/src/sys.rs` | `0xA026` `CLIP_KINDS` |
 | `system/userland/src/lib.rs` | `CLIP_KINDS` and helpers |
-| `system/userland/src/picture/write.rs` | **new**. Writes a PNG. For 66's pictures of the screen too |
+| `system/userland/src/picture/write.rs` | **new**. Writes a PNG. 66 uses this one for pictures of the screen, not a second one in `png.rs` |
 | `system/userland/src/kit/mod.rs`, `system/userland/src/kit/ui.rs` | `Event::Drop`, `ui.dropped()`, pictures on the clipboard |
 | `system/userland/src/bin/winrun/clip.rs`, `system/userland/src/bin/winrun/gui.rs` | Bitmaps, file lists, `WM_DROPFILES` |
 | `system/userland/src/bin/xserver/clip.rs`, `system/userland/src/bin/xserver/main.rs` | The forms as targets; XDND |
 | `system/userland/src/bin/clip.rs` | `clip --kinds`, `clip --picture FILE` |
-| `tests/pictures.rs`, `tests/xserver.rs`, `tests/kit.rs` | PNG there and back; XDND; drops |
+| `tests/pictures.rs`, `tests/xserver.rs`, `tests/kit.rs` | PNG there and back; XDND; drops. The part of `tests/xserver.rs` in which a copied picture empties the clipboard (07) turns round: now it is on it |
 
 ## Contracts
 
@@ -55,11 +55,13 @@ already say what happens to a file "dropped on the app's window", which nothing 
 | `image/png` | One PNG |
 | `axiom/files` | `c` for copy or `x` for cut, then paths as the kernel has them, each ended by a zero byte |
 
-Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 8 forms at once, each name once. **All together at most 64 MB, and never more than a quarter of what is free;** text at most 1 MB as before.
+Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 8 forms at once, each name once. **All together at most 64 MB, and never more than a quarter of what is free;** text at most 1 MB as before. More is refused with 27, and the kit, `winrun` and Files say `This picture is too large to copy.`; what was there stays.
 
 `CLIP_SET` puts up text alone and takes every other form away. `CLIP_GET` gives `text/plain`, or length 0 where there is none; for files that is right too: a terminal would otherwise paste paths that nobody asked for. The count goes up with each change, whichever call made it. Nothing of this is ever logged.
 
-### `CLIP_KINDS(op, a, b, c)` (`0xA026`)
+### `CLIP_KINDS(op, a, b, c, who)` (`0xA026`)
+
+**`who` is the process it is for,** 0 for the caller. All X11 programs' windows belong to one process, `xserver`; without this, what one of them may read all could. Another process's number is taken only from the X11 server that the desktop started, as in 90's `PLAY` op 1, and only one that is connected to it; else 1. Everything below that says "that program" means `who`.
 
 | op | Does |
 |---|---|
@@ -67,7 +69,7 @@ Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 
 | 1 | What there is: lines `name<TAB>length`, into `a`, room `b`. Answers the full length. `c`: 0 the clipboard, 1 the drag |
 | 2 | One form. `a` leads to `{ name, name length, room's address, room, count }`. With a count other than 0 that isn't the present one: 11. No such form: 2. Answers the full length. `c` as above |
 | 3 | Begins a drag out of window `c` with `b` forms at `a`, as op 0. Only while the left button is down and was pressed in that window, else 11; another's window: 1 |
-| 4 | The answer to event 14: over window `a` this program would `b`: 0 nothing, 1 copy, 2 move, 3 has taken the drop and is done |
+| 4 | The answer to event 14: over window `a` this program would `b`: 0 nothing, 1 copy, 2 move. After a drop: 3 has copied it and is done, 4 has moved it and is done |
 
 22 for what isn't named, 12 without memory, 14 for bad addresses. A script and a service get 6 for ops 3 and 4.
 
@@ -75,13 +77,14 @@ Other names are kept as they are: 1 to 64 letters of `a-z 0-9 / . + -`. At most 
 
 Event 14: `[window, 14, step, x, y, forms]`. `forms` has a bit for each of the four names, in the table's order, and `0x10` when there are others.
 
-1. It begins by op 3, or by the desktop when somebody moves a marked thing in Files by more than 4 dots. Beside the pointer: the name, or `3 files`, or a small picture.
+1. It begins by op 3, or by the desktop when somebody moves a marked thing in Files by more than 4 dots. Beside the pointer: the first line of the text, the name of the file, `3 files`, or `Picture`. The kernel can't show the picture itself: it reads none.
+   From op 3 on the window it came from hears nothing more of the mouse (2, 4) until step 4. `xserver` tells its own program what that one needs, from event 14 and step 4.
 2. **Step 1, over:** to the window under the pointer, when it comes and then at most every 30 ms. The program answers with op 4. Until it does, and for a program that never does, the pointer has the sign for "no". **It learns the forms and not the contents:** ops 1 and 2 with `c` 1 answer 1 until something is dropped there.
 3. **Step 2, gone:** the pointer left, or Escape was pressed.
-4. **Step 3, dropped:** only to a window that said 1 or 2. From now on that program, and no other, can read the drag, for 10 seconds or until op 4 with 3. Then it is wiped.
-5. **Step 4, over with,** to the program it came from: `x` is 0 nothing, 1 copied, 2 moved. Whoever dragged files doesn't delete them after "moved": who took them has moved them.
+4. **Step 3, dropped:** only to a window that said 1 or 2. From now on that program, and no other, can read the drag, for 10 seconds or until op 4 with 3 or 4. Then it is wiped.
+5. **Step 4, over with,** to the program it came from: `x` is 0 nothing, 1 copied, 2 moved. Whoever dragged files never deletes them.
 
-- Control held makes it a copy, Shift a move. Without either, files move within one disk and are copied to another.
+- **Only Files moves files.** For every other program a drop, and a paste after a cut, is a copy: with 51 it gets the file and not the right to take it out of its folder. Control held in Files makes it a copy, Shift a move. Without either, files move within one disk and are copied to another.
 - A window whose program waits for an answer (a question, the box for a file) gets no drag. Neither do windows without a frame.
 - The window it came from may close and its program end: the drag goes on, since the kernel has the bytes. When it isn't over after 2 minutes it ends.
 
@@ -89,15 +92,17 @@ Event 14: `[window, 14, step, x, y, forms]`. `forms` has a bit for each of the f
 
 Today every program reads every file. With 51 a dropped or pasted path in `axiom/files` **gives that program that file,** as the box for files does (51: "chosen in the box or dropped on the app's window"). So:
 
-- Only what **the desktop or a program that may itself open the file** put up counts for that. For every other path the program gets the name and no right. The kernel looks at that when the forms are put up, not at the drop.
-- Pasting gives the right too, but only on a paste the kernel saw a person ask for: Control+V, or a press in a menu, within the last second in that program's window. A program that reads the clipboard by itself gets names.
+- Only what **the desktop or a program that may itself open the file** put up counts for that. For every other path the program gets the name and no right.
+- **The kernel remembers the file, not its path:** its node, when the forms are put up. The right is for that file alone. When the path leads to another one by the time of the drop or paste, there is no right; otherwise a program could put up a file of its own and then lay a link to somebody's key in its place. 51's list "What runs later, or lets someone in" holds for a drop as for everything else.
+- **Pasting gives it only after Control+V** pressed in that program's window within the last second. A press of the mouse doesn't count: the menus of programs are drawn by them, and the kernel can't tell `Paste` from any other place. From a menu a program gets the names, and asks by the box for files. Reading the clipboard with no key press at all is refused, as 51 has it, names included.
+- **Tries (73):** ops 0 to 2 answer as 73 says for its clipboard; a drop goes in through its layer, by its own rule.
 
 ### Files, Terminal, Notes
 
-- Control+C and Control+X in Files put up `axiom/files`. **This replaces the list inside the desktop that 28 describes.** After a cut and a paste the clipboard is empty.
+- Control+C and Control+X in Files put up `axiom/files`. **This replaces the list inside the desktop that 28 describes.** After a cut and a paste in Files the clipboard is empty; a paste elsewhere leaves it.
 - A drop on a folder, in the list or as a window, does what 28's paste does, with its bar and `Stop`. Onto a program's file: starts it with that. On the bin: 57.
-- Terminal takes files as text: each path as a word the shell reads back as one (`quoted`), and a space. No line end, so nothing runs. A path that isn't text is left out, and a line says so.
-- Notes takes a text file by opening it, and text by putting it in. It gives a drag of marked text.
+- Terminal takes files as text: each path in single quotes, a `'` in it as `'\''`, and a space behind. Never double quotes: a shell runs `$( )` in them. **A name with a control character in it, a line end above all, or that isn't text, is left out,** and a line says how many. It goes in through `Paste`, like all text that comes by itself.
+- Notes takes a text file by opening it, and text by putting it in. It gives a drag of marked text: a press on what is marked begins no new marking until the button comes up again without 4 dots of movement.
 
 ### Windows programs (`winrun`)
 
@@ -111,9 +116,12 @@ Today every program reads every file. With 51 a dropped or pasted path in `axiom
 
 ### X11 programs (`xserver`)
 
-- Targets: `image/png`, `text/html`, `text/uri-list` (each path as `file://` with `%`, lines ended by `\r\n`) and `x-special/gnome-copied-files` (`copy` or `cut`, then the same). Large ones go in pieces as text does today. When an X11 program copies, the server asks for `TARGETS`, then for these at once, within 07's 5 and 30 seconds.
-- **XDND, version 5.** Between two X11 programs it works by itself, once windows can find each other: the server only has to let their messages through. Between AXIOM and an X11 program the server plays the other side: for a drag from outside it sends `XdndEnter`, `XdndPosition`, `XdndLeave` and `XdndDrop` to the window that has
-  `XdndAware`, and `XdndStatus` becomes op 4; for one that leaves the program's windows it is the target and calls op 3.
+- Targets: `image/png`, `text/html`, `text/uri-list` (each path as `file://` with `%`, lines ended by `\r\n`) and `x-special/gnome-copied-files` (`copy` or `cut`, then the same).
+- **Giving large ones in pieces (INCR) is new work:** today only taking does that, and `write` in `clip.rs` puts a whole text into one property. Above 256 KB, in pieces of 64 KB, each when the last was deleted; 5 seconds without that and it is given up.
+- **Taking:** when an X11 program copies, the server asks for `TARGETS`, then for text, `text/uri-list`, `image/png` and `text/html`, in this order, one after the other, as 07 has one question at a time for each program. 30 seconds for all together. The clipboard is changed once, at the end, with what came; until then others paste what was there.
+- **XDND, version 5, and the server plays the other side always,** also between two X11 programs. They can't see each other: a message to another's window is an error here, and so is reading its properties (07, and 51 wants that).
+  So a program that begins a drag finds one window under the pointer, wherever it is: the root window, whose `XdndProxy` and `XdndAware` lead to a window of the server's. The server answers it `XdndStatus` from event 14 and op 4, and at `XdndDrop` asks it for the forms. `XdndFinished` is step 4.
+- **As a source** it sends `XdndEnter`, `XdndPosition`, `XdndLeave` and `XdndDrop` to a window with `XdndAware` that lies under the pointer, with a window of its own as the source; `XdndStatus` becomes op 4.
 - The program's own answers are `Lent` questions in the sense of `AGENTS.md`: never an error for the one who is asked, and a limit on the time.
 
 ### The kit
@@ -145,7 +153,8 @@ Today every program reads every file. With 51 a dropped or pasted path in `axiom
 - `files_can_be_dragged`, with the mouse: each kind of target; Escape; a program that never answers; one that ends in the middle; a window that closes under the pointer.
 - `tests/xserver.rs`: XDND with a source and a target of the test's own, also ones that send messages in the wrong order, stop halfway, or name a window that is gone.
 - `xclip -t image/png`, there and back, and a Windows sample that puts up a `CF_DIB` whose header lies about its size.
-- `attack`: each op with addresses and lengths that lie; reading a drag that isn't one's own, before and after the drop; op 3 without a button; 100,000 op 4.
+- `a_name_can_t_type`: files named `$(reboot)`, `'; ls`, with a line end and with an escape sign, dropped on a Terminal: what bash gets is the names, and nothing runs.
+- `attack`: each op with addresses and lengths that lie; `who` from a program that isn't the server; reading a drag that isn't one's own, before and after the drop; op 3 without a button; 100,000 op 4; with 51, a link laid in the place of a file between putting up and pasting.
 
 ## Open questions
 

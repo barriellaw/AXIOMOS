@@ -1,7 +1,7 @@
 # 103. Turning off without losing work
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1 to 3; 40 for how often drafts may be written; 51 for who may change the list of what was open.
+**Needs first:** nothing for stages 1 to 4; 40 for how often drafts may be written; 50 for several people; 51 for who may change what is kept here; 90, stage 2 for which X11 program has which window.
 
 ## Why
 
@@ -34,11 +34,11 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 | File | Change |
 |---|---|
 | `system/kernel/src/desktop.rs` | `Leaving`, the page; `ask_stop` begins it; the list is written and read; Notes' drafts |
-| `system/kernel/src/open.rs` | **new**. The list of what was open, as text. Imports nothing from the kernel |
+| `system/kernel/src/open.rs` | **new**. The list of what was open and the head of a draft, as text. Imports nothing from the kernel |
 | `system/kernel/src/settings/text.rs` | The key `open-again` |
 | `system/userland/src/kit/ui.rs` | `Event::Leave`, `ui.leaving()` |
 | `system/userland/src/bin/winrun/gui.rs` | `WM_QUERYENDSESSION`, `WM_ENDSESSION` |
-| `system/userland/src/bin/xserver/main.rs` | Passes over event 15; the closing that follows is as today |
+| `system/userland/src/bin/winrun/extra.rs` | What `DefWindowProc` answers, if it is there; look in `gui.rs` first |
 | `tests/open_again.rs` | **new**. `open.rs`, without QEMU |
 
 ## Contracts
@@ -47,39 +47,50 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 
 `ask_stop(restart)` becomes `leave_desktop(why)`; `why`: 0 off, 1 restart, 2 sign out (50), 3 the battery is empty.
 
-1. A second one while the first runs only changes `why`. New programs can't be started from the desktop meanwhile; one that starts another can.
-2. The list of what is open is made now, before anything closes.
-3. Every window without an owner, from the front to the back, gets **event 15 and then event 5**. Event 15: `[window, 15, why, seconds, 0, 0]`; `seconds` is 0 where there is no end. A program that doesn't know 15 passes over it (the kit and the server do, for every number they don't know) and does with 5 what it always does. One that knows it can put its work
+1. **Can the files be kept?** `save::may_stop` is asked first, while everything is still open, and what it says today comes then. With `why` 3 it goes on whatever the answer.
+2. A second one while the first runs only changes `why`. New programs can't be started from the desktop meanwhile; one that starts another can.
+3. The list of what is open is made now, before anything closes. `Don't turn off` deletes it again.
+4. Every program with a window gets **event 15 once,** on its frontmost window: `[window, 15, why, seconds, 0, 0]`; `seconds` is 0 where there is no end. Then every window without an owner, from the front to the back, gets **event 5**. A program that doesn't know 15 passes over it (the kit, `winrun` and `xserver` do, for every number they don't know) and does with 5 what it always does. One that knows it can put its work
    aside and close without a question. Notes with changes ask as today.
-4. A window that is gone is done. A program of which a window is left may show its question: **questions of programs come to the front, one at a time,** and what is behind waits.
-5. **After 3 seconds with something left the page comes,** at the side, not over the questions:
+5. A window that is gone is done. New windows of programs, which are mostly their questions, come to the front as always.
+6. **After 3 seconds with something left the page comes:**
 
 ```
 AXIOM is turning off.
 
 Still open:
-  Letter to Ana - Writer        has a question for you      [ Show ]
-  Budget.xlsx                   isn't answering             [ Show ]  [ Close it anyway ]
+  Letter to Ana - Writer        is still open                    [ Show ]
+  Paint                         waits for you to choose a file   [ Show ]
+  Budget.xlsx                   isn't answering                  [ Show ]  [ Close it anyway ]
 
 [ Don't turn off ]                          [ Turn off anyway ]
 ```
 
-- `has a question for you`: the program has made a new window since step 3, or has read event 5 and its window is still there. `isn't answering`: it hasn't read event 5 after 5 seconds. A person who presses `Cancel` in a program's own question finds it on this page as the first kind.
+- **Nothing covers the page:** it is drawn over every window at the right edge, 420 dots wide, and moves to the left one when a program's newest window lies under it. Its buttons take no press in the first half second: it comes by itself, and a click may be meant for something else.
+- `isn't answering`: it hasn't read event 5 after 5 seconds, as today's rule for a program that is stuck. `waits for you to choose a file`: the box is open, and it gets no event until it is closed. Everything else: `is still open`. **The page doesn't say that a program has a question:** the kernel can't know that.
+- **X11 programs:** the server reads for all of them, so theirs always say `is still open`, and have `Close it anyway` after 5 seconds. It sends event 5 a second time, which ends only that program, if it stays silent (`input.rs`); never signal 9 to the window's process, which is the server. When the server itself hasn't read for 5 seconds, all of them say `isn't answering`, in one row: `Linux programs with windows`.
 - `Don't turn off` ends it all. What has closed stays closed; the page then says `3 windows were closed.` with `Open them again`, which uses the list.
-- `Turn off anyway` asks no second time, and says beside it what it means: `What isn't saved in these 2 windows will be lost.` Enter never presses it.
-- When no window is left, or by that button: `stop(restart)`, and from there everything as today: `may_stop`, `main::leave`, services, `power`.
-- **Programs without a window** (in a terminal): a Terminal in which something other than the shell is in front counts as a window, with `<name> is still running in it.` The shell alone closes without a word. A command begun with `&` isn't looked for.
-- **With `why` 3** the page has 60 seconds, shown and counted, and then does `Turn off anyway`. Notes' drafts are written before.
+- `Turn off anyway` asks no second time, and says beside it what it means: `What isn't saved in these 2 windows will be lost.` Windows of Notes aren't counted there: `Notes keeps what you typed.` Enter never presses it. A box for a file that is open is closed with "nothing chosen".
+- When no window is left, or by that button: `stop(restart)`, and from there everything as today: `main::leave`, services, `power`.
+- **Programs without a window** (in a terminal): a Terminal in which something other than the shell is in front counts as a window, with `<name> is still running in it.` The shell alone closes without a word. A command begun with `&` isn't looked for. Closing a Terminal is what it is today.
+- **With `why` 3** the page has 60 seconds, shown and counted, and then does `Turn off anyway`. **Not confirmed** that 3% lasts that long: measure it with 43 on the reference PC. Drafts are written first.
 
 ### Windows and the kit
 
-- `winrun` turns event 15 into `WM_QUERYENDSESSION` (`0x11`) to every top window of the program, `lParam` 0, 1 with `why` 1 or 3 (**not confirmed** what programs do with the bits; look at Wine's Notepad and one large program). All answered other than 0: `WM_ENDSESSION` (`0x16`) with 1, and the program ends when it comes back from it. One answered 0:
-  `WM_ENDSESSION` with 0 to those that were asked, and the event 5 that follows is dropped, because the program has said that it wants to stay.
+- `winrun` turns event 15 into `WM_QUERYENDSESSION` (`0x11`) to every top window of the program, and **holds event 5 back until all have answered:** `pump` takes all events at once, and `WM_CLOSE` would be there first. `lParam`: 0 for off and restart, `0x80000000` for signing out, `0x40000000` for the battery. Never 1: that asks a program to save by itself without asking.
+  - `DefWindowProc` answers 1 to it. Today it answers 0 to all it doesn't know, which here would mean "I want to stay".
+  - One answered 0: `WM_ENDSESSION` (`0x16`) with 0 to those that were asked, and no `WM_CLOSE`: the program has said that it wants to stay.
+  - All answered 1, at least one of them in its own code: it has looked after its work. `WM_ENDSESSION` with 1, and the program ends when that comes back.
+  - All 1, and all by `DefWindowProc`: the program knows nothing of this. `WM_ENDSESSION` isn't sent; `WM_CLOSE` follows, and it asks as it always does.
 - `ui.leaving() -> Option<Why>`: in `Pass::Hear`, once. An app that calls it and then `ui.close()` isn't asked again by `on_close`.
+
+### Where it is kept
+
+`~/.local/state/axiom/`, mode 700: the list as `open-again`, drafts in `drafts/`. In the home, because from 50 on every person has a desktop of their own, and nobody may get another's windows or texts. From 51 on only the kernel and AXIOM's own programs may write there, since an app that could would start something of its own at every start; **51's list "What runs later" gets a line for it.** On a station (81) it goes with everything else.
 
 ### Opening again
 
-`/var/lib/axiom/open-again`, written by the kernel, mode 600, at most 64 KB and 40 entries. One entry for each window without an owner, front one last:
+At most 64 KB and 40 entries, front one last. **One for each program that the desktop started,** from the menu, a file or this list, and that still runs; and one for each window of the desktop's own:
 
 ```
 program /programs/kcalc
@@ -90,19 +101,23 @@ place 200 140 640 480
 ```
 
 - `program`, `word` and `in` hold names as bytes: what isn't printable ASCII, and `\`, as `\xNN`. Kinds: `program`, `notes` (with the file), `files` (with the folder), `terminal` (with the folder its shell is in), `monitor`, `settings`. An entry with anything unknown in it is left out, and the others count.
-- For a program, what `task::spawn` was given for the one the desktop started, **not what `/proc` says it calls itself**. A program started by another, or typed in a terminal, isn't in the list. **A terminal comes back empty:** nothing that ran in it is started again.
-- **Read once,** at the start of the desktop, and deleted before the first program is started, so that a program that brings AXIOM down doesn't do so at every start. In a safe start it is left alone and nothing is opened.
-- Each window with a `place` gets it if it lies on the screen, at least its title. For a program: the first window it makes within 20 seconds.
-- A file that is gone: `notes` and `files` say so in one message for all: `Not opened again, because they aren't there any more: <names>.` A program that is gone: the same sentence.
-- **`open-again yes`** or `no` in `/etc/axiom/settings`, and a row in Settings: `Open again what was open`. Without a line: after `Restart` yes, after `Turn off` no. After 53's update always.
-- Left out: tries (73), what an assistant started (79), and everything on a station (81).
-- From 51 on only the kernel may write the file: an app that could would start something of its own at every start. It is on 51's list "What runs later".
+- For a program, what `task::spawn` was given, **not what `/proc` says it calls itself**. The desktop keeps that from now on: `quiet` has only the process and its terminal. A program started by another, or typed in a terminal, isn't in the list. **A terminal comes back empty:** nothing that ran in it is started again.
+- One `place` for each of its windows without an owner. An X11 program's windows belong to the server: until `PLAY` op 1 (90) says whose they are, its entry has none.
+- **Read once,** at the start of the desktop. **Then it is deleted, `save::now()` is called, and only then is the first program started.** Without that the deletion would reach the disk up to 30 seconds later, and a program that brings AXIOM down would do so at every start. In a safe start it is left alone and nothing is opened.
+- The first windows a program makes within 20 seconds get its places, in order, if at least the title lies on the screen.
+- What is gone is said in one message for all: `Not opened again, because they aren't there any more: <names>.`
+- **`open-again yes`** or `no` in `/etc/axiom/settings`, and a row in Settings: `Open again what was open`. Without a line: after `Restart` yes, after `Turn off` no. A line holds after 53's update as well.
+- Left out: tries (73), what an assistant started (79), and everything on a station (81). A person who has forbidden an app `start-up` (51) hasn't forbidden this: it was open, and they were asked by the row in Settings.
 
 ### Drafts
 
-While a Notes window has changes, its whole text is written to `/var/lib/axiom/drafts/<number>` 5 seconds after the last key, and at the latest every 30 seconds: first a line with the path as above, then the text. Mode 600. It goes when the text is saved, or thrown away by a person's `Don't save`.
+While a Notes window has changes, its whole text is written to `drafts/<n>` 5 seconds after the last key, and at the latest every 30 seconds, and `save::now()` is called. `<n>` is the lowest number that no file there has; the window keeps it. Windows' own numbers begin at 1 at each start and would write over an old draft.
 
-At the start of the desktop, for each draft that is there: Notes opens with that text, marked as changed, and the bar says `This wasn't saved last time.` When the file on the disk is newer than the draft, 28's question about a newer file comes when saving, as always. A draft on a full disk: `Notes can't keep a draft: the disk is full.` once.
+- First lines, as in the list: `path`, and `was <length> <sum>`, the length and SHA-256 of the file as it was read or last saved; then an empty line and the text. The file's number and version, by which 28 notices a change, are new after each start.
+- It goes when the text is saved, or thrown away by a person's `Don't save`.
+- **At the start of the desktop, before the list:** for each draft Notes opens with that text, marked as changed, and the bar says `This wasn't saved last time.` The list then leaves out a window for that file. When the file no longer has that length and sum, 28's question about a newer file comes when saving.
+- **One that stops AXIOM does so once:** before a draft is opened it gets the ending `.opening`, saved; after the window was drawn, its name back. One found with that ending isn't opened, and Notes says where it lies: `A text that wasn't saved is in <path>.` In a safe start none is opened, with the same sentence.
+- A full disk: `Notes can't keep a draft: the disk is full.` once.
 
 ## Stages
 
@@ -114,14 +129,15 @@ At the start of the desktop, for each draft that is there: Notes opens with that
 ## Done when
 
 - With a changed text in Notes, in Wine's Notepad, in an X11 program and a job in a Terminal, `Turn off` turns nothing off until each was dealt with, and each can be saved on the way.
-- The plug pulled while somebody types in Notes: at most the last 30 seconds are missing after the start.
+- The plug pulled while somebody types in Notes: at most the last 35 seconds are missing after the start.
 - Restart with six windows open: they are there again, in their places.
 
 ## Tests
 
 - `tests/open_again.rs`: there and back with names of every byte; cut, huge and nonsense files never panic; 41 entries.
-- `turning_off_asks_everybody`: `to-do`, `clicker.exe`, `yad`, `stuck`, which never answers, and `sleep` in a Terminal. Every button of the page. A program that makes a new window each time one closes: the page is still there and `Turn off anyway` works.
-- `notes_keeps_a_draft`: the power cut as in `a_power_cut_at_any_write_leaves_a_whole_save`; drafts of two windows; one of a file that was changed meanwhile.
+- `turning_off_asks_everybody`: `to-do`, `clicker.exe`, `yad`, `stuck`, which never answers, and `sleep` in a Terminal. Every button of the page. A program that makes a new window as large as the screen each time one closes: the page is still there and `Turn off anyway` works. Two X11 programs, one of them stopped: `Close it anyway` ends that one alone. A disk that can't be written: AXIOM says so before anything closes.
+- `windows_programs_are_asked`: three samples: one that knows nothing of `WM_QUERYENDSESSION` and asks at `WM_CLOSE`; one that says 0; one that saves and says 1.
+- `notes_keeps_a_draft`: the power cut as in `a_power_cut_at_any_write_leaves_a_whole_save`; drafts of two windows; one of a file that was changed meanwhile; an old draft beside a new window; `crash_on_purpose` while one is opened.
 - `what_was_open_comes_back`, and `a_program_that_stops_axiom_does_so_once`: with `crash_on_purpose` behind the first program of the list.
 - 28's tests of turning off still pass, or say in the commit why their words changed.
 - `attack`: a program that floods the desktop with windows while it turns off; a list of what was open with addresses in place of numbers.
@@ -129,7 +145,7 @@ At the start of the desktop, for each draft that is there: Notes opens with that
 ## Open questions
 
 - After `Turn off`, open again as well? Default: no. Who turns a computer off mostly has finished; who restarts it hasn't.
-- Tell a program in a Terminal, with signal 1? Default: yes, when its window closes, which is what happens today.
+- Tell a program in a Terminal, with signal 1, before 9? Default: yes, 1 and 5 seconds later 9; today it is 9 at once. In stage 1, for every closing of a Terminal.
 - Keep drafts for the kit's apps too? Default: only through what an app writes itself. 104's Notes takes this over when it leaves the kernel, with the same files.
 
 ## Documents to write from

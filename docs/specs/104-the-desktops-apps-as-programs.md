@@ -1,7 +1,7 @@
 # 104. Files, Notes, Monitor and Settings as programs
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1 and 2; 103, stages 1 and 3 for Notes; 28, 33 and 102 for Files.
+**Needs first:** 101, stage 3 (how a test reads an app's window); 29, stage 2 for Monitor, Notes and Files, which can be made larger today; 103, stages 1 and 3 for Notes; 28, stage 3, 33 and 102, stage 3 for Files.
 
 ## Why
 
@@ -12,6 +12,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 - Monitor, Settings, Notes and Files as programs made with the kit, at `/axiom/`.
 - What the kit lacks for that. What the kernel has to say that only it knows.
+- One way to ask what a file is and whether it can run.
 - Taking the old ones out.
 
 ## Out of scope
@@ -39,9 +40,10 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 | `system/userland/src/bin/notes.rs` | **new** |
 | `system/userland/src/bin/folders.rs` | **new**. Files: a program named `files` is already there, for tests |
 | `system/userland/src/kit/ui.rs` | `page`, below; a menu on the right button; `list` with several marked |
-| `system/userland/src/kit/page.rs` | **new**. Text of many lines. The logic is `system/kernel/src/notes.rs`, which moves here |
-| `system/kernel/src/desktop.rs` | Starts them; `front`, below; loses the four, and their halves of `click`, `key` and `draw` |
-| `system/kernel/src/fs.rs` | `/proc` shows what only Monitor knows today |
+| `system/userland/src/kit/page.rs` | **new**. Text of many lines. The logic is `system/kernel/src/notes.rs`, which moves here; the kernel includes it by `#[path]` until stage 5 |
+| `system/kernel/src/desktop.rs` | Starts them and lifts their windows; loses the four, and their halves of `click`, `key` and `draw` |
+| `system/kernel/src/sys.rs` | `0xA027` `WIN_FILE`; `0xA005` says more |
+| `system/kernel/src/fs.rs` | `/proc/axiom` |
 | `system/kernel/src/settings.rs` | `choose` and `places` go; `apply` stays |
 | `build.rs`, `tests/notes.rs`, `tests/settings.rs` | The new places |
 | `docs/EXTENDING.md` | "Only one that needs kernel data" loses its example |
@@ -50,43 +52,49 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 ### For all four
 
-- **The same words, sizes and keys as before.** The tests in `tests/axiom.rs` that open them go on unchanged but for places on the screen. Before moving one, write down each sentence it shows; the new one's commit names any that changed, and why.
+- **The same words, sizes and keys as before.** The tests in `tests/axiom.rs` that open them go on. Where one waits for a line in the kernel's log, such as `question: ..`, it now waits for that text in the window, through 101's `controls` and `text`: a program can't write into the log. Before moving one, write down each sentence it shows; the new one's commit names any that changed, and why.
 - **From press to window at most 0.3 seconds** (48's target for Notes), measured in QEMU with KVM, on the third start. At most 12 MB of memory that is its own.
 - **One of each, but for Notes and Files.** Pressing `Monitor` twice brings the first to the front. The desktop does it: it knows which process it started for which menu line, and lifts its window while that process lives.
-- **Notes with a file that is already open** brings that window up. `/axiom/notes PATH` asks by a local socket, `/run/notes`, which the first one listens at: one line with the path, answer `open` or `no`. Nobody listens, or no answer in a second: it opens its own window.
-- It can't start: the desktop's message as for any program, from `exec::identify` and `task::spawn`.
+- **`WIN_FILE(window, path, len)`** (`0xA027`): "this window of mine shows this file"; `len` 0: none. The kernel keeps the file's node with the window. With `window` 0 it asks: does a window show this file already? Then that one comes to the front and the answer is 1, else 0. **Only windows of processes that were started from `/axiom/notes` count,** and only they may call it (else 1): otherwise any program could say
+  that it has a file, and Notes would never open it. Notes asks before it makes its window, and tells after opening and after saving under another name. 103's list takes the file from here.
+- It can't start: the desktop's message as for any program, from `exec::identify` and `task::spawn`. Without memory: `There isn't enough free memory to open <name>.`, which the desktop says now, since the app can't.
 - **When it ends by a mistake** the person reads the kernel's usual sentence, and everything else goes on. That is what this spec is for.
+- **`/proc/axiom`**, for everybody, lines of a name and a value: `address`, `received`, `sent` (bytes), `safe-start yes|no`, `keeps yes|no` (`save::keeps`), and `zone`, `clock`, `keys` as they are **in use**.
 
 ### Monitor
 
-- Reads `/proc/<n>/stat`, `status`, `cmdline`, and `/proc/meminfo`, once a second. Names come from `/proc/<n>/exe`'s last part, **never from `comm`:** a program chooses that (`AGENTS.md`). For what `Proc::name` makes for people out of a Windows program's name, `/proc/<n>/status` gets a line `AxiomName:`, through `name::shown`.
-- `End program` sends 15, and 9 after 5 seconds, as the old one does; look there first (`Body::Monitor` in `click`), and keep whatever it really does. AXIOM's own needed parts aren't offered; the desktop tells them by `Proc::service`, so `status` gets `AxiomService: yes`.
+- Reads `/proc/<n>/stat`, `status`, `cmdline`, `/proc/meminfo` and `/proc/axiom`, once a second. A process's name is what the kernel says of it, **never `comm`:** a program chooses that (`AGENTS.md`). `/proc/<n>/status` gets a line `AxiomName:` with `Proc::name`, in which line ends and control characters are written as in its line `Name:`. The name can come out of a command line, and one with a line end in it could add a line of its own.
+- `End program` sends 9 at once, as the old one does; the kernel tells that apart from a crash by who sent it (look at how `click` notes it), and goes on doing so for `/axiom/monitor`. It offers every program, as now, a person's own services too, but for the watcher over services and the X server: `status` says `AxiomNeeded: yes` for those two.
+- `No network: this is a safe start` and the address with bytes in and out, from `/proc/axiom`.
 
 ### Settings
 
-- Reads and changes `/etc/axiom/settings` with `settings/text.rs`, by `#[path]`: `change` alters one line and nothing else. Writes a new file beside it and renames it over the old one, then calls `SETTINGS` op 0. **What it shows is what is in use,** as `AGENTS.md` wants: `SETTINGS` gets op 2, which gives lines `zone Europe/Lisbon`, `clock 24`, `keys pt`, from `settings::now` and `layout`.
-- The file is a link or a folder, or larger than what `small` reads: no change, and the sentence `choose` gives today.
+- Reads and changes `/etc/axiom/settings` with `settings/text.rs`, by `#[path]`: `change` alters one line and nothing else. Then calls `SETTINGS` op 0. **What it shows is what is in use,** from `/proc/axiom`, as `AGENTS.md` wants, never what the file says. `These choices last until AXIOM is turned off.` from `keeps`.
+- **In the order `choose` has:** the zone is looked for first; `/etc/axiom` is made if it isn't there; a link is followed, and the file it leads to is changed; one that leads nowhere, or something that is no file, gets the sentence of today; and `Programs keep their old time: /etc/localtime is no file.` stays. Read `choose` line by line before it goes.
+- **Somebody else may write at the same moment.** The new file is made beside the old one and the two are exchanged (`renameat2`, flag 2). Then it looks at what came out: if that isn't the file it had read, by number, length and time, they are exchanged back, and it begins anew with the new contents, 3 times at most. Otherwise the old one is deleted.
 - The list of places comes from the same two files as today, read with `text::places`.
 
 ### Notes, and `page`
 
 - `ui.page(id: &str, t: &mut Text, only: Option<&str>) -> bool`: the kit's many lines, with marking, undo, wheel, scroll bars and 13's keys. `Text` is what `notes.rs` has, with all its rules (`replace` asks for memory first, a line keeps its end), and `tests/notes.rs` follows it. In a program, asking first is `try_reserve`.
 - Only lines in sight are measured and drawn. A file of 4 MB with one line scrolls as smoothly as today's.
-- Saving goes on being whole: a new file beside it, `fsync`, mode and times as before, then `renameat2`. **Through a link to the file it leads to.** Where that can't be done, as in a folder without rights or with a second name for the file, it writes over the old one, after a copy in the drafts (103). The old one uses `Node::replace`, which keeps the file's number; so 13's
-  and 28's test for "changed by another program" goes by number, version and time, and has to be read again here.
-- "Changed since you opened it": `stat`'s number, length, both times in nanoseconds. That can miss a change that a program hid by setting the time back; `ctime` shows it.
-- Drafts and event 15 as 103 says. The question at closing is the kit's own window.
+- **Saving goes on being whole and asks before it writes over somebody's change.** Today the look and the write are one step, in which no other program has a turn. In a program: a new file beside the old one, with its mode and **the time of now**; exchange the two with `renameat2`, flag 2; look at what came out. If it isn't the file that was read (number, length, both times in nanoseconds), exchange back and ask 28's question. Otherwise delete it.
+  Through a link: beside the file it leads to. A name that isn't there yet: flag 1, so that a file made meanwhile isn't lost.
+- Where that can't be done, as in a folder without rights or with a second name for the file, it writes over the old one, after a copy in the drafts (103).
+- **`fsync` comes after the exchange, and its failing changes nothing:** with a full or silent disk the text is in the file, in memory, as it is today, and the desktop says what it says today about the disk. A person who wants to make a text shorter to get room must be able to.
+- Drafts and event 15 as 103 says. **Notes writes its own drafts,** with the number that it got by making the file with "only if it isn't there". At its start the desktop looks into the folder and starts `/axiom/notes --draft <n>` for each; Notes does the renaming to `.opening` and back. The question at closing is the kit's own window.
 
 ### Files
 
 - `readdir` and `stat`, and 02's watching of folders when it is there; until then a look once a second at the folder's time, and only while the window is in front.
-- What a double-click does is `OPEN_PATH` (33), which asks `exec::identify` as the desktop does. Copying, the bin, renaming and marks: 28, whose stages 2 to 4 are built **in the program and not in the kernel** if this spec's stage 4 comes first. Whoever starts either looks at the other's state.
-- `front`: the menu's `Files`, and `Open the folder` elsewhere, start `/axiom/folders PATH`.
+- **What a file is:** the list shows a sign, a kind and whether it can run, for each. `0xA005` gives only the reason today. With a fourth argument of 1 it answers three lines: family, label, reason, the last one empty when it can run. Files asks for the lines in sight only.
+- What a double-click does is `OPEN_PATH` (33). Copying, the bin, renaming and marks move as 28 built them. 28's stage 4, if it isn't built by then, is built in the program.
+- The menu's `Files`, and `Open the folder` elsewhere, start `/axiom/folders PATH`.
 
 ## Stages
 
-1. **Monitor.** Nothing can be lost in it, and it shows what the kit lacks.
-2. **Settings.**
+1. **Settings.** Its window has one size, so it waits for nothing in 29. `/proc/axiom`.
+2. **Monitor.** After 29's stage 2: the kit asks for a window that can be made larger.
 3. **Notes,** with `page`. Not before 103's page asks everybody: `ask_stop` finds Notes only while it is in the kernel.
 4. **Files.**
 5. **The rest goes:** `system/kernel/src/notes.rs`, and what only those four used in `desktop.rs`, `gfx.rs` and `settings.rs`. The numbers before and after are written here: lines and bytes of the kernel.
@@ -102,9 +110,10 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 - The old ones, first of all.
 - `tests/kit.rs`: `page` against `Text` alone, 100,000 random keys and drags, wide letters, a line of 1 MB.
 - `an_app_of_the_desktop_may_crash`: each of the four, by signal 11, 6 and 9, with work in it; Notes' draft comes back.
-- `notes_opens_a_file_once`: twice from Files, from the Terminal, by a link, and while the first is stuck.
+- `notes_opens_a_file_once`: twice from Files, from the Terminal, by a link, and while the first is stuck; a program that isn't Notes says it has the file.
+- `notes_asks_before_it_overwrites`: another program that writes the file 10,000 times while Notes saves 100 times: no text of either is lost without a question. A full save disk: a shorter text can be saved.
 - `settings_change_one_line`: as `tests/settings.rs` has it, now from outside, with the file being replaced by somebody else in between.
-- `attack`: `SETTINGS` op 2 with addresses and lengths that lie. The socket of Notes with a megabyte without a line end.
+- `attack`: `WIN_FILE` and the longer `0xA005` with addresses and lengths that lie, on another program's window, and from a program that isn't Notes; a Windows program whose name has a line end and `AxiomNeeded: yes` in it.
 
 ## Open questions
 

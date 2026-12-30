@@ -1,17 +1,17 @@
 # 105. Room on the disk
 
 **Status:** Not built.
-**Needs first:** 40, stage 3; then 56 for apps, 57 for the bin and notices, 73 for tries, 93 for games.
+**Needs first:** 39, 40, stage 6 (earlier versions); 35 and 28 for the page; 57 for notices and the bin; 63 for the daily look; 50 for several people; 56 for apps, 73 for tries, 93 for games.
 
 ## Why
 
-`The save disk is full. There is no room left to keep new changes. Delete files you don't need` is all AXIOM says today (`save/mod.rs`), at the moment when it is too late, and without a word about which files. It gets harder: 40 keeps an hourly picture of everything, 53 a second system, 73 tries, 54 what waits for a backup, 93 shaders. All of that takes room which no list
+`The save disk is full. There is no room left to keep new changes. Delete files you don't need` is the beginning of all AXIOM says today (`save/mod.rs`), at the moment when it is too late, and without a word about which files. It gets harder: 40 keeps an hourly picture of everything, 53 a second system, 73 tries, 54 what waits for a backup, 93 shaders. All of that takes room which no list
 of files shows. Somebody deletes 20 GB, and nothing is free, because an earlier version still holds them. No spec says what fills the disk, or warns before it is full.
 
 ## In scope
 
 - A page and a command that say what the room went to, in words a person knows, and adds up.
-- Warning in time. What may be cleared, at one press, without harm.
+- What deleting a file would really give. Warning in time. What may be cleared without harm.
 
 ## Out of scope
 
@@ -23,23 +23,25 @@ of files shows. Somebody deletes 20 GB, and nothing is free, because an earlier 
 
 **Everything on the disk has a line, and the lines add up to the disk.** What isn't known is a line too, `Other`, with its size. A page that shows 60 of 100 GB and is silent about the rest is what people know from elsewhere and distrust.
 
-**It says what deleting would really give.** A file that an earlier version holds as well gives nothing yet. The page says that before the press, not afterwards.
+**It says what deleting would really give.** A file that an earlier version holds as well gives nothing yet. The person hears that before the press, not afterwards.
 
-**Nothing of a person's is ever suggested for deletion as if it were rubbish.** AXIOM clears what it made itself and can make again. Of a person's own files it shows the largest, and that is all. No "you haven't opened this for a year": AXIOM doesn't know what a file is worth.
+**Nothing of a person's is ever suggested for deletion as if it were rubbish,** the bin included: 57 promises 30 days for what lies in it. AXIOM clears what it made itself and can make again. Of a person's own files it shows the largest, and that is all. No "you haven't opened this for a year": AXIOM doesn't know what a file is worth.
 
-**Counting is done when somebody looks.** A list kept up to date all the time would cost writes and memory each day for a page that is opened twice a year.
+**Counting files is done when somebody looks.** A list kept up to date all the time would cost writes and memory each day for a page that is opened twice a year. The daily look uses only numbers that 40 has anyway.
+
+**The name is `space`.** `/axiom/room` is 81's page for teachers.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
-| `system/userland/src/room.rs` | **new**. Which path belongs to which line; the sums; the sentences. No system calls; tested on the host |
-| `system/userland/src/bin/room.rs` | **new**. `/axiom/room`: the page, made with the kit, and the command |
-| `system/services/room.service` | **new**. Once a day and on 40's word: is there enough? |
-| `system/files/` | Of 40, in `space.rs`: how much each set of files and each snapshot has, and what one alone holds |
-| `system/kernel/src/sys.rs` | `SNAPSHOT` op 7 |
-| `system/kernel/src/desktop.rs` | The message at full leads to the page |
-| `tests/room.rs` | **new** |
+| `system/userland/src/space.rs` | **new**. Which path belongs to which line; the sums; the sentences. No system calls; tested on the host |
+| `system/userland/src/bin/space.rs` | **new**. `/axiom/space`: the page, made with the kit, and the command |
+| `system/services/space.service` | **new**. Once a day: is there enough? |
+| `system/files/` | Of 40, in its `space.rs`: how much each set of files and each snapshot has, what one alone holds, and what a path would give |
+| `system/kernel/src/sys.rs` | `SNAPSHOT` ops 7 and 8 |
+| `system/kernel/src/desktop.rs` | The message at full becomes a question with `Make room` |
+| `tests/space.rs` | **new** |
 
 ## Contracts
 
@@ -53,80 +55,109 @@ This disk: 476 GB. 61 GB are free.
   Apps and games               104 GB   [ Show ]
   Earlier versions              54 GB   [ Show ]    kept for the last 4 weeks
   AXIOM                         17 GB               two systems of 8 GB and the way to repair them
-  Can be cleared                 6 GB   [ Clear ]   the bin 4 GB, tries 1 GB, put aside for speed 1 GB
+  The bin                        4 GB   [ Show ]
+  Can be cleared                 2 GB   [ Clear ]   tries, and what was put aside for speed
   Other                         22 GB   [ Show ]
 ```
 
-- A size is in GB (1,000 million bytes, as on a disk's box) with no digit behind the point from 10 up and one below; under 1 GB in MB. **The lines are rounded so that they add up to the first,** the largest one taking the difference.
-- **While it counts** the lines are there with `counting...`, and those that are known already have their numbers. `Your files` comes from the walk; the disk's size, free room, snapshots and sets come from 40 at once. The walk goes at low rank, at most 2,000 names between two breaks, and ends with the window.
+| Line | Its number is from |
+|---|---|
+| This disk | `DISKS` op 0 (39): the whole disk. Partitions that aren't AXIOM's are in `Other`, by name (`Windows 200 GB`) |
+| AXIOM | `DISKS`: the system's two partitions, the start's and the repair's; and `/var/lib/axiom` and 40's set `system-state` |
+| Free, Earlier versions, tries, games | `SNAPSHOT` op 7 |
+| Your files, apps, the bin, what can be cleared | The walk |
+| Other people | From 50 on: one line, `Other people on this computer`, the difference between op 7's `homes` and what the walk found of one's own. No names, no sizes for each |
+
+- **Counted is what is taken** (`st_blocks`), not the length: files can have holes. The file system's own tables are a part of `Other` with that name. Files change while the walk goes on; `Other` never goes below 0, the largest line gives way.
+- A size is in GB (1,000 million bytes, as on a disk's box) with no digit behind the point from 10 up and one below; under 1 GB in MB. The lines are rounded so that they add up to the first, the largest one taking the difference.
+- **While it counts** the lines are there with `counting...`. The walk goes at low rank, at most 2,000 names between two breaks, and ends with the window. It leaves out `/.snapshots`, `/.tries`, `/proc`, `/dev`, `/sys`, `/run`, `/media` and every other disk, and follows no link.
 - `Show` for files: the 100 largest files and folders with size and date, and `Open the folder`. **Deleting is done in Files,** so that the bin and undo are the same as always.
 - `Show` for apps: by size, with what each has of its own (`app 300 MB, its files 2 GB`), and `Remove`, which is 56's.
-- `Show` for earlier versions: each with its time and what it alone holds, and `Remove`. Under it: `Together they hold 54 GB. Removing one gives back only what no other needs.` That is `SNAPSHOT` ops 1 and 2.
+- `Show` for earlier versions: each with its time and what it alone holds. **Only the ordinary ones, which 40 makes by the hour, have `Remove`.** Those with a name of their own (93's saves, the points 71, 73 and 79 go back to) are shown with what they are for and without a button. From 50 on, one that holds other people's files asks for an administrator. While 78 keeps all: `Earlier versions
+  are being kept while you look into what happened. None can be removed now.` Under the list: `Together they hold 54 GB. Removing one gives back only what no other needs.`
 
 ### Which line a path belongs to
 
-`room::line(path) -> Line`, by the longest prefix, from a table in `room.rs`: `/home/<name>/.bin` and `/var/tmp` clear, `/apps` and 93's `games` apps, `/.tries` clear once its page was answered or it is over 7 days old and else `Other` with the name `Tries`, `/home` files, `/var/lib/axiom` AXIOM. A path that no entry names is `Other`. **A file with two names counts once,** at the first one met;
-a link counts nothing. Another person's home is one line with a size and no names in it (50).
+`space::line(path) -> Line`, by the longest prefix that ends at a `/`, from a table in `space.rs`:
+
+| Line | Paths |
+|---|---|
+| The bin | `/home/.bin`, and from 50 on `/home/<name>/.bin` |
+| Your files | the rest of `/home` |
+| Apps and games | `/apps`, `/programs`, `/usr`, `/opt`, `/linux`, and what 93 names for games |
+| Can be cleared | `/var/tmp/cache` |
+| AXIOM | `/axiom`, `/etc`, `/var/lib`, `/var/log`, but what 56 and 93 name there |
+| Other | everything else, `/var/tmp` and `/tmp` included |
+
+Check it against what 19, 47, 56 and 93 built. A file with two names counts once, at the first one met; a link counts nothing.
 
 ### What `Clear` clears
 
-A list with a tick for each and its size, all ticked, and `Clear 6 GB`:
+A list with a tick for each and its size. The button's number is that of what is ticked.
 
-| What | How | Never |
-|---|---|---|
-| The bin, things older than 7 days | As 57 empties it | What was put there today, unless ticked by hand |
-| `/var/tmp/cache`, what programs put aside to be faster | Only files that no process has open and that are over a day old | Anything elsewhere, whatever it is called |
-| Tries nobody answered for 7 days | 73, `Throw it all away` | An assistant's (79) |
-| Shaders of games that are gone | 93 | Those of games that are there |
-| Packages that were installed from a file fetched by AXIOM | The file, not the app | Files in `Downloads`: those are a person's |
+| What | Ticked | How | Never |
+|---|---|---|---|
+| `/var/tmp/cache`, what programs put aside to be faster | yes | Only files that no process has open and that are over a day old | Anything elsewhere, whatever it is called |
+| Shaders of games that are gone | yes | 93 | Those of games that are there |
+| Tries that wait for an answer | no | Opens `/axiom/try` with its list. Only that program may look into `/.tries`, and 73 throws them away itself after 7 days | Without that page |
+| The bin | no | As 57 empties it, with 57's question | By `--yes` |
 
-- **What it says afterwards is measured, not added up:** `4.1 GB are free now that weren't before.` With earlier versions in the way: `1.9 GB more will be free when the earlier versions that hold them go, on 27 January at the latest.` and `Remove those versions now`, which names what else would go with them.
+- **The cache is every program's to write, so clearing it is dangerous:** between looking and deleting, a program can put a link to `Documents` in the place of a folder. `openat` and `unlinkat` don't help yet: `path_at` in `sys.rs` puts the open folder's *path* and the name together. **Before anything is cleared there, those calls have to begin at the folder itself** and refuse a link when they are told to (`O_NOFOLLOW`). That is a part of stage 3 here, unless 20 or 51 has done it. Until then the row isn't shown.
+- **What it says afterwards is measured, not added up:** `1.6 GB are free now that weren't before.` With earlier versions in the way: `0.4 GB more will be free when the earlier versions that hold them go, on 27 January at the latest.`
 - One of these can't be cleared: the others are, and a line says which one wasn't and why.
+
+### What deleting would give
+
+`SNAPSHOT` op 8 (`0xA016`): `name` empty, `buf` holds a path and then gets `{ now u64, later u64, until u64 }`: how many bytes become free at once, how many when the snapshots that hold them have gone, and when that is at the latest, in seconds since 1970; 0 when no time can be told, because one with a name holds them or 78 keeps all. For a folder, all in it. 40 can tell by the number of the change in which each block was written. Only paths the caller may read.
+
+Emptying the bin (57) and `Delete for good` (28) ask it when more than 1 GB is meant, and say: `This frees 2 GB now. 18 GB more follow by 27 January: earlier versions still hold them.` Without a time: `.. 18 GB more are held by earlier versions that have a name.`
 
 ### Warning
 
-| Free | What happens |
+| Free, of the partition with the files | What happens |
 |---|---|
 | Under a tenth, and under 20 GB | Once, a notice: `This disk has <n> GB left.` `See what takes the room`. Again only after it was over a tenth in between |
-| Under 2 GB | A notice each day. Updates and games are no longer fetched; each says so: `There isn't enough room for this update. It needs 3 GB, and 1.4 GB are free.` |
-| Nothing (40's reserve is reached) | 40 answers 28. The message at full gets `Make room`, which opens the page. **The page works then:** it writes nothing, and what it needs to delete is in 40's reserve |
+| Under 2 GB, and under a tenth | A notice each day |
+| Nothing (40's reserve is reached) | 40 answers 28. The message at full becomes a question: `Make room`, `Not now`. **The page works then:** it writes nothing, and what it needs to delete is in 40's reserve |
 
-- **What grew:** the service writes one line a day, `<date> <bytes for each line>`, into `/var/lib/axiom/room`, 60 lines. With it the notice can say `Videos grew by 40 GB since last week.`, when one line has more than half of what is gone. No names of files are in it.
-- `SNAPSHOT` op 7 (`0xA016`): `buf` gets `{ size, free, reserve, system, snapshots, tries, games }`, bytes, `u64` each. Anyone may ask.
+- Updates (53), the store (56) and games (89) each look at op 7 before they fetch, and say what they need: `There isn't enough room for this update. It needs 3 GB, and 1.4 GB are free.`
+- **What grew:** the service adds a line with op 7's numbers to `/var/lib/axiom/space`, 60 lines at most, **only when one of them has changed by 1% of the disk**. With it the notice can say `Files grew by 40 GB since last week.` or `Earlier versions ..`, when one has more than half of what is gone. Which files: the page tells whoever they belong to.
+- `SNAPSHOT` op 7: `buf` gets `{ size, free, reserve, tables, homes, system, snapshots, tries, games }`, bytes, `u64` each, of the partition with the files. `free` is what a program can still write; `snapshots` what only they hold; `tables` the file system's own; the rest are 40's sets without their snapshots. Anyone may ask.
 
 ### The command
 
-`room` prints the page's lines; `room PATH` one folder's, largest first; `room --bytes` whole numbers for scripts; `room clear` asks as the page does, and `--yes` only takes what is ticked there by itself. Exit code 0; 1 when something couldn't be read, with a line that says what.
+`space` prints the page's lines; `space PATH` one folder's, largest first; `space --bytes` whole numbers for scripts; `space clear` asks as the page does, and `--yes` takes what is ticked there by itself. Exit code 0; 1 when something couldn't be read, with a line that says what.
 
 ## Stages
 
-1. **Counting:** `room.rs`, op 7, the command.
-2. **The page.**
-3. **Clearing.**
+1. **Counting:** `space.rs`, op 7, the command.
+2. **The page,** op 8, and what Files and the bin say.
+3. **Clearing,** after the calls that begin at a folder.
 4. **Warning,** and what grew.
 
 ## Done when
 
-- On a disk with a system, 200,000 files, 10 earlier versions, a try and an app, the lines add up to the size of the disk, and `Other` is under 2% of what is used.
-- 20 GB are deleted that an earlier version holds: before the press the page says that nothing becomes free at once, and when it will.
-- A full disk is brought back to a tenth free with the page alone.
+- On a disk with a system, 200,000 files, 10 earlier versions, a try and an app, the lines add up to the size of the disk, and `Other`, without the file system's tables, is under 2% of what is used.
+- 20 GB in the bin that an earlier version holds: before the press the person reads that nothing becomes free at once, and when it will.
+- A disk filled by earlier versions and apps is brought back to a tenth free with the page alone. On one filled by a person's own files the page leads to the largest ones.
 
 ## Tests
 
-- `tests/room.rs`: every path in a made-up tree has one line; sums and rounding over 100,000 random disks; names that aren't text; a path that is a line's prefix but for one letter (`/home2`, `/appstore`).
-- `the_lines_add_up`: against `statfs`, and against 40's checker (`src/files.rs`) from outside.
-- `clearing_takes_only_what_it_says`: a list of the whole disk before and after; an open file in the cache, a link from the cache into `Documents`, a folder with that name elsewhere.
-- `a_full_disk_can_be_emptied`: full to the last block, then the page, `Clear`, and a file is written.
+- `tests/space.rs`: every path in a made-up tree has one line; sums and rounding over 100,000 random disks; names that aren't text; a path that is a line's prefix but for one letter (`/home2`, `/appstore`).
+- `the_lines_add_up`: against `statfs`, and against 40's checker (`src/files.rs`) from outside. A file with a hole of 1 TB.
+- `op_8_tells_the_truth`: for 1,000 random trees with snapshots: what it says, then delete, then what `free` did; then the snapshots removed.
+- `clearing_takes_only_what_it_says`: a list of the whole disk before and after; an open file in the cache, a link from the cache into `Documents`, and **a program that swaps a folder for such a link 100,000 times while it clears**.
+- `a_full_disk_can_be_emptied`: full to the last block, then the page, `Remove` on the oldest version, and a file is written.
 - The service writes nothing on a day on which nothing changed by 1%.
-- `attack`: op 7 with addresses and lengths that lie; a home of somebody else's asked for by a person who may not.
+- `attack`: ops 7 and 8 with addresses and lengths that lie; op 8 for a path the caller may not read, and for a folder 2,000 deep.
 
 ## Open questions
 
-- GB of 1,000 or 1,024 million? Default: 1,000, as on the box and in most systems today; `room --bytes` for who wants to be sure.
+- GB of 1,000 or 1,024 million? Default: 1,000, as on the box and in most systems today; `space --bytes` for who wants to be sure.
 - Offer to clear by itself when the disk is nearly full? Default: no. 57 empties the bin by its own rule, 40 lets versions go by its own, and nothing else goes without a press.
 - Other disks (60)? Default: size, free, and the largest files; the lines are only for AXIOM's own.
 
 ## Documents to write from
 
-- [40, the file system](40-file-system.md), "`SNAPSHOT`" and "Behaviour"; [57, finding and help](57-finding-and-help.md), "Bin"; [73, try and undo](73-try-and-undo.md), "The layer".
-- Linux manual pages: `du(1)`, for what counts a file with two names; `statfs(2)`.
+- [40, the file system](40-file-system.md), "`SNAPSHOT`" and "Behaviour"; [57, finding and help](57-finding-and-help.md), "Bin"; [73, try and undo](73-try-and-undo.md), "The layer"; [39, real disks](39-real-disks.md), `DISKS`.
+- Linux manual pages: `du(1)`, for what counts a file with two names; `statfs(2)`, `openat(2)`.

@@ -3628,6 +3628,13 @@ fn keys_and_clicks_keep_their_order() {
             let p = d.r.picture();
             still = if p == last { still + 1 } else { 0 };
             last = p;
+            // On a slow computer it can have ended before anybody saw it busy. Then once more. AXIOM can be asked here: it has just followed.
+            if still == 0 && n % 8 == 0 {
+                d.r.blind = false;
+                let over = d.r.windows().is_some_and(|w| w.last().is_some_and(|w| w.ends_with(" waits")));
+                d.r.blind = true;
+                if over { d.keys("slash a x i o m slash s h e l l spc slash a x i o m slash a ret"); }
+            }
         }
         // Each click opens the menu. The key after it closes that and is gone, and the one after that is typed.
         d.keys("x");

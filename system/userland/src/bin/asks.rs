@@ -224,7 +224,9 @@ fn makers() {
 fn heirs(adopted: bool) {
     ask(36, 1);
     let (l, up, gone, ends) = (line(), line(), line(), [line(), line(), line()]);
-    let child = move || { count(40); ask(1, 40); for n in 1..4 { tell(l, 0); let c = after(40, n); tell(up, c); } quit(times(40)) };
+    // One that is taken over hears of its own maker's end too. It waits for all of them, or its end and the last signal race.
+    let all = 3 + adopted as usize;
+    let child = move || { count(40); ask(1, 40); for n in 1..=all as i32 { tell(l, 0); let c = after(40, n); tell(up, c); } quit(times(40)) };
     let p = start(move || {
         ask(36, adopted as u64);
         for (i, e) in ends.into_iter().enumerate() {
@@ -241,7 +243,7 @@ fn heirs(adopted: bool) {
     // The first one's end comes before or after what is heard of it.
     let mut heard = vec![];
     if adopted { for _ in 0..2 { heard.push(hear(up)); } heard.sort(); } else { heard.push(hear(up)); }
-    for e in ends { tell(e, 0); heard.push(if heard.iter().filter(|n| **n > 0).count() < 3 { hear(up) } else { 0 }); }
+    for e in ends { tell(e, 0); heard.push(if heard.iter().filter(|n| **n > 0).count() < all { hear(up) } else { 0 }); }
     println!("threads end in turn, taken over {adopted}: {heard:?}, {} {}", wait(p), wait(-1));
 }
 fn family_of_threads() -> String {

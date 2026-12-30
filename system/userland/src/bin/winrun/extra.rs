@@ -54,7 +54,30 @@ unsafe fn number(s: W, e: *mut usize, base: i32, signed: bool) -> u64 {
 }
 thread_local! { static WTOKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+/// What speaks for UTF-16 in these bytes and what against it, one bit for each of Windows' tests. Looks at the first 256 units.
+fn signs(b: &[u8]) -> i32 {
+    let u: Vec<u16> = b.chunks_exact(2).take(256).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    // An end mark says nothing about the text before it.
+    let u = u.strip_suffix(&[0]).unwrap_or(&u);
+    let one_way = |f: &dyn Fn(&u16) -> u16, mark: u16| {
+        (!u.is_empty() && u.iter().all(|c| (1..128).contains(&f(c)))) as i32
+            | ((u.iter().filter(|c| f(c) < 256).count() > u.len() / 2) as i32) << 1
+            | (u.iter().any(|c| matches!(f(c), 9 | 10 | 13 | 32)) as i32) << 2
+            | ((u.first() == Some(&mark)) as i32) << 3
+    };
+    one_way(&|c| *c, 0xFEFF) | one_way(&|c| c.swap_bytes(), 0xFFFE) << 4
+        | (u.iter().skip(1).any(|c| matches!(c, 0 | 0xFFFE | 0xFFFF | 0x0A0D)) as i32) << 8
+        | ((b.len() % 2) as i32) << 9
+        | (u.iter().any(|c| c >> 8 == 0 || c & 255 == 0) as i32) << 12
+}
 api! {
+    IsTextUnicode(p: *const u8, n: i32, asked: *mut i32) -> i32 {
+        let found = if p.is_null() || n < 2 { 0 } else { signs(std::slice::from_raw_parts(p, n as usize)) };
+        // Only what was asked for counts. Without a list all of it is.
+        let found = if asked.is_null() { found } else { let f = asked.read_unaligned() & found; asked.write_unaligned(f); f };
+        // Against it: the wrong way round, or what can't be. For it: any other sign.
+        (found & 0xFF0 == 0 && found != 0) as i32
+    }
     GetErrorMode() -> u32 { 0 }
     RtlGetCurrentPeb() -> usize { peb() }
     IsBadStringPtrW(p: usize, n: usize) -> i32 { (p < 4096) as i32 }
@@ -158,6 +181,6 @@ extern "win64" fn no() -> usize { set_error(120); 0 }
 fn more() -> Vec<(&'static str, usize)> {
     let mut v = Vec::new();
     for n in ["SetProcessPriorityBoost", "LockFile", "UnlockFile", "HeapCompact", "AreFileApisANSI", "SetThreadLocale", "AddVectoredContinueHandler", "RemoveVectoredContinueHandler", "SetInformationJobObject", "Wow64RevertWow64FsRedirection", "DelayLoadFailureHook"] { v.push((n, yes as *const () as usize)); }
-    for n in ["WerSetFlags", "WerGetFlags", "EventRegister", "EventUnregister", "EventWriteTransfer", "IsTextUnicode", "CreateJobObjectW", "AssignProcessToJobObject", "IsProcessInJob", "QueryInformationJobObject", "SetThreadContext", "Wow64DisableWow64FsRedirection", "Process32First", "Process32Next", "Process32FirstW", "Process32NextW", "CopyFileExW", "Module32First", "Module32Next", "WaitNamedPipeA", "CertOpenStore", "CertEnumCertificatesInStore", "CertCloseStore", "CertFreeCertificateContext", "CertGetEnhancedKeyUsage", "CertGetIntendedKeyUsage", "CertGetNameStringA"] { v.push((n, no as *const () as usize)); }
+    for n in ["WerSetFlags", "WerGetFlags", "EventRegister", "EventUnregister", "EventWriteTransfer", "CreateJobObjectW", "AssignProcessToJobObject", "IsProcessInJob", "QueryInformationJobObject", "SetThreadContext", "Wow64DisableWow64FsRedirection", "Process32First", "Process32Next", "Process32FirstW", "Process32NextW", "CopyFileExW", "Module32First", "Module32Next", "WaitNamedPipeA", "CertOpenStore", "CertEnumCertificatesInStore", "CertCloseStore", "CertFreeCertificateContext", "CertGetEnhancedKeyUsage", "CertGetIntendedKeyUsage", "CertGetNameStringA"] { v.push((n, no as *const () as usize)); }
     v
 }

@@ -4624,6 +4624,13 @@ fn a_windows_dialog_closes_when_its_program_says_so() {
     has(&inside_with("wdialog2", "cat /home/w\n", &[], Some(&data)), &["dialogs: 7 41 and back true\nbeside: true true true\nchoices: [0, 1, 1, 0]\nfonts: true 0\n"]);
     let _ = fs::remove_file(data);
 }
+/// Wine's Notepad showed boxes for every text without a mark: what it asked for came back as if all of it were so.
+#[test]
+fn windows_programs_can_tell_which_text_is_utf_16() {
+    if !ready() { return; }
+    let t = inside("guesses", "/t/sizes.exe g\n", &[("/t/sizes.exe", &sizes())]);
+    has(&t, &["plain: 0 0 and 0\nmark: 1 8 and 1\nturned: 0 80 and 0\nodd: 0 200 and 0\nutf-8: 0 0 and 0\ntwo bytes: 1 2 and 1\nnothing: 0 0 and 0\nabsurd: 0 0 0\n"]);
+}
 /// Who types faster than a program works has the letter where Tab went, not where it came from.
 #[test]
 fn keys_wait_for_a_slow_windows_program() {

@@ -68,6 +68,8 @@ unsafe extern "system" {
     fn ChooseFontW(p: *mut Choose) -> i32;
     fn CommDlgExtendedError() -> u32;
 }
+#[link(name = "advapi32", kind = "raw-dylib")]
+unsafe extern "system" { fn IsTextUnicode(p: *const u8, n: i32, asked: *mut i32) -> i32; }
 #[repr(C)] struct Class { style: u32, proc: extern "system" fn(usize, u32, usize, isize) -> isize, extra: [i32; 2], instance: usize, icon: usize, cursor: usize, brush: usize, menu: usize, name: W }
 #[repr(C)] #[derive(Default)] struct Msg { h: usize, m: u32, w: usize, l: isize, t: u32, p: [i32; 2], x: u32 }
 #[repr(C)] #[derive(Default)] struct Paint { dc: usize, erase: i32, r: [i32; 4], a: i32, b: i32, c: [u64; 4] }
@@ -323,12 +325,23 @@ fn slow() {
         for e in [one, two] { let mut t = [0u16; 32]; GetWindowTextW(e, t.as_mut_ptr(), 32); say!("typed [{}]", Wide(&t)); }
     }
 }
+/// What a program is told about bytes that may be UTF-16. Notepad asks for 0x288: a mark, a mark the wrong way round, an odd length.
+fn guesses() {
+    let two: [u8; 12] = *b"h\0i\0 \0y\0o\0u\0";
+    for (what, b, asked) in [("plain", &b"some text\r\n!"[..], 0x288), ("mark", b"\xFF\xFEh\0i\0", 0x288), ("turned", b"\xFE\xFF\0h\0i", 0x288), ("odd", b"hello", 0x288), ("utf-8", "Größe 世界".as_bytes(), 0x288), ("two bytes", &two, 2), ("nothing", b"", 0x288)] {
+        let mut a = asked;
+        let r = unsafe { IsTextUnicode(b.as_ptr(), b.len() as i32, &mut a) };
+        say!("{what}: {r} {a:x} and {}", unsafe { IsTextUnicode(b.as_ptr(), b.len() as i32, core::ptr::null_mut()) });
+    }
+    let mut a = 0x288;
+    say!("absurd: {} {a:x} {}", unsafe { IsTextUnicode(core::ptr::null(), 9, &mut a) }, unsafe { IsTextUnicode(two.as_ptr(), -1, core::ptr::null_mut()) });
+}
 #[unsafe(no_mangle)]
 extern "system" fn start() -> ! {
     unsafe {
         let mut p = GetCommandLineA();
         while *p != 0 { p = p.add(1); }
-        match *p.sub(1) { b'h' => hears(), b'd' => draws(), b'm' => many(), b'w' => window(), b'c' => asks(), b'e' => dialogs(), b'k' => slow(), _ => say!("sizes.exe h|d|m|w|c|e|k") }
+        match *p.sub(1) { b'h' => hears(), b'd' => draws(), b'm' => many(), b'w' => window(), b'c' => asks(), b'e' => dialogs(), b'k' => slow(), b'g' => guesses(), _ => say!("sizes.exe h|d|m|w|c|e|k|g") }
         ExitProcess(0)
     }
 }

@@ -118,6 +118,16 @@ impl Who {
     }
 }
 
+/// A room with a network of its own. There is nothing in it: no card, and no address but that for all. The names that sockets have without a file belong to it too.
+pub struct Wires { pub id: u64 }
+impl Wires {
+    pub fn outermost() -> Rc<Wires> { Rc::new(Wires { id: OUTSIDE }) }
+    pub fn new() -> Rc<Wires> { Rc::new(Wires { id: number() }) }
+    /// Whether this is the one with the card.
+    pub fn is_out(&self) -> bool { self.id == OUTSIDE }
+}
+const OUTSIDE: u64 = 4_026_531_840;
+
 /// This many of the newest numbers stay known in a room, also of those that ended: a signal that tells of one may still wait.
 pub const RECENT: i32 = 1024;
 /// A room in which programs and threads have numbers of their own, from 1. In the kernel a number is always the outermost one. It becomes another one only where a

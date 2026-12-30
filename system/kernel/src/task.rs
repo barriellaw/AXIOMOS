@@ -1,7 +1,7 @@
 //! Running programs: threads, processes, taking turns, signals, starting and ending.
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::{Rc, Weak}, string::{String, ToString}, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use crate::{arch::{self, Frame, Global}, fs::{Eyes, Node, NodeRef, OpenRef, Spot}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Numbers, Rights, Users, Who}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
+use crate::{arch::{self, Frame, Global}, fs::{Eyes, Node, NodeRef, OpenRef, Spot}, lock::{Owner, Range}, log_passing, mem::{self, Space, SpaceRef}, rooms::{Numbers, Rights, Users, Who, Wires}, signal::{bit, FAULTS, Ring, To, Told, Waits}, tty::Tty};
 
 #[derive(Clone)]
 pub struct Fd { pub file: OpenRef, pub cloexec: bool }
@@ -202,6 +202,8 @@ pub struct Task {
     pub keeps: Cell<bool>, pub bound: Cell<bool>,
     /// Which rights it has in its user room.
     pub rights: Cell<Rights>,
+    /// The network its new sockets belong to.
+    pub wires: RefCell<Rc<Wires>>,
     /// The filters over its calls. Its children and new threads get them, and nobody takes them away.
     pub filters: RefCell<Option<Rc<crate::filter::Lists>>>,
     /// The range of a file it waits for.
@@ -212,6 +214,9 @@ static PROCS: Global<BTreeMap<i32, Rc<Proc>>> = Global::new(BTreeMap::new());
 static OUTSIDE: Global<Option<Rc<Users>>> = Global::new(None);
 /// The user room that all others are in.
 fn outside() -> Rc<Users> { OUTSIDE.get().get_or_insert_with(Users::outermost).clone() }
+static WIRES: Global<Option<Rc<Wires>>> = Global::new(None);
+/// The network that AXIOM itself has.
+pub fn wires() -> Rc<Wires> { WIRES.get().get_or_insert_with(Wires::outermost).clone() }
 static ALL: Global<Option<Rc<Numbers>>> = Global::new(None);
 /// The room that everybody is in: in it, a number is what the kernel calls a program.
 fn everywhere() -> Rc<Numbers> { ALL.get().get_or_insert_with(Numbers::outermost).clone() }
@@ -248,6 +253,7 @@ impl Task {
     pub fn move_in(&self, users: Rc<Users>) { *self.proc.users.borrow_mut() = users; self.rights.set(Rights::ALL); self.keeps.set(false); }
     pub fn base(&self) -> Rc<Base> { self.base.borrow().clone() }
     pub fn eyes(&self) -> Eyes { Eyes { void: self.base.borrow().void.get(), room: Some(self.proc.room.clone()) } }
+    pub fn wires(&self) -> Rc<Wires> { self.wires.borrow().clone() }
     /// What this program calls a program, a thread, a group or a session. 0: it lies outside its room.
     pub fn shown(&self, n: i32) -> i32 { self.proc.room.shown(n) }
     /// The one it means by this number.
@@ -421,7 +427,7 @@ pub fn add(tid: i32, proc: Rc<Proc>, space: SpaceRef, files: Files, base: Rc<Bas
     let t = Rc::new(Task {
         tid, proc, stack, sp: Cell::new(f - 56), fx: UnsafeCell::new(Box::new(Fx([0; 512]))), fs: Cell::new(0), gs: Cell::new(0),
         mask: Cell::new(0), waits: Waits::new(tid), broke: Cell::new(0), killed: Cell::new(None), done: Cell::new(false), idle: Cell::new(false), clear_tid: Cell::new(0),
-        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), rights: Cell::new(Rights::NONE), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files), base: RefCell::new(base),
+        altstack: Cell::new((0, 0)), saved_mask: Cell::new(None), futex: Cell::new(0), cpu_ns: Cell::new(0), wake_at: Cell::new(0), wants: RefCell::new(None), rights: Cell::new(Rights::NONE), wires: RefCell::new(wires()), filters: RefCell::new(None), comm: Cell::default(), dies: Cell::new(0), keeps: Cell::new(false), bound: Cell::new(false), space: RefCell::new(space), files: RefCell::new(files), base: RefCell::new(base),
     });
     t.fresh_fx();
     TASKS.get().push(t.clone());

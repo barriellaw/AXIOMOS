@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Numbers, Rights, Users}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Numbers, Rights, Users, Wires}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -769,10 +769,11 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
     }
 }
 
-/// Rooms that AXIOM has none of (46). A yes to one of them would be believed. So would one to a number of a file for the child, and to the caller's parent as its parent.
-const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000 | 0x4000_0000;
+/// Rooms that AXIOM has none of (46, 89). A yes to one of them would be believed. So would one to a number of a file for the child, and to the caller's parent as its parent.
+const ROOMS: u64 = 0x2_0000 | 0x200_0000 | 0x400_0000 | 0x800_0000;
 const USERS: u64 = 0x1000_0000;
 const NUMBERS: u64 = 0x2000_0000;
+const WIRES: u64 = 0x4000_0000;
 /// Not from an empty root: with all rights in a new room one would get out of it again.
 fn new_users(t: &task::Task) -> Result<Rc<Users>, i32> { let u = Users::within(&t.proc.users.borrow()); if t.eyes().void && u.as_ref().err() != Some(&28) { return Err(1); } u }
 fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> Res {
@@ -801,10 +802,12 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     task::tidy(own);
     need += own.grows().map(mem::heap_cost).sum::<u64>();
     if flags & NUMBERS != 0 { need += mem::heap_cost(size_of::<Numbers>() + 16) + mem::heap_cost(64); }
+    if flags & WIRES != 0 { need += mem::heap_cost(size_of::<Wires>() + 16); }
     if mem::tight(need as usize) { return Err(12); }
     let users = if flags & USERS != 0 { Some(new_users(t)?) } else { None };
     // In a new user room the child has all rights, and its other rooms belong to that one.
-    let room = if flags & NUMBERS != 0 { if users.is_none() && !t.who().may(&t.proc.users.borrow(), rooms::ADMIN) { return Err(1); } Some(Numbers::within(own)?) } else { None };
+    if flags & (NUMBERS | WIRES) != 0 && users.is_none() && !t.who().may(&t.proc.users.borrow(), rooms::ADMIN) { return Err(1); }
+    let room = if flags & NUMBERS != 0 { Some(Numbers::within(own)?) } else { None };
     let space = if flags & 0x100 != 0 { t.space() } else { let s = t.space().borrow_mut().fork().ok_or(12)?; Rc::new(RefCell::new(s)) };
     let files = if flags & 0x400 != 0 { t.files() } else { Rc::new(RefCell::new(t.files().borrow().clone())) };
     let base = if flags & 0x200 != 0 { t.base() } else { t.base().copy() };
@@ -821,6 +824,7 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     n.mask.set(t.mask.get());
     (n.comm.set(t.comm.get()), n.keeps.set(t.keeps.get()), n.bound.set(t.bound.get()), n.rights.set(t.rights.get()));
     if let Some(u) = users { n.move_in(u); }
+    *n.wires.borrow_mut() = if flags & WIRES != 0 { Wires::new() } else { t.wires() };
     *n.filters.borrow_mut() = t.filters.borrow().clone();
     if !thread { (proc.comm.set(t.comm.get()), proc.maker.set(t.tid)); }
     t.save_fx();
@@ -1036,8 +1040,8 @@ fn named(n: i32) -> Result<Rc<task::Proc>, i32> { cur().meant(n).and_then(task::
 /// The same for a thread, of any program. 0 is the caller.
 fn thread(n: i32) -> Result<(), i32> { let t = cur(); if n == 0 { return Ok(()); } let n = t.meant(n).ok_or(3)?; if task::tasks().iter().any(|q| q.tid == n && !q.over()) { Ok(()) } else { Err(3) } }
 /// What isn't for programs in rooms, whatever they were in before. A user room keeps from the computer itself: from turning it off, its settings and what its kernel says.
-/// In an empty root and in a process room none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
-fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && (t.base().void.get() || t.proc.room.up.is_some()) }
+/// In an empty root, a process room and a network room none of AXIOM's own calls is left but the one for the clock: windows, message boxes and the clipboard are no files, so nothing else would stop them.
+fn walled(t: &task::Task, n: u64) -> bool { matches!(n, 103 | 0xA006 | 0xA00E) && t.proc.users.borrow().up.is_some() || n >= 0xA000 && n != 0xA00A && (t.base().void.get() || t.proc.room.up.is_some() || !t.wires().is_out()) }
 fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
     let t = cur();
     if walled(t, n) { return Err(1); }
@@ -1662,17 +1666,20 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
         // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
         272 => {
-            if a[0] & !(USERS | 0x600) != 0 { decline(p, n); return Err(22); }
+            if a[0] & !(USERS | WIRES | 0x600) != 0 { decline(p, n); return Err(22); }
             let room = a[0] & USERS != 0;
             if room && task::tasks().iter().any(|o| Rc::ptr_eq(&o.proc, p) && o.tid != t.tid && !o.over()) { return Err(22); }
             // A user room has a folder of its own: with rights in there, one could move whoever shares it outside.
             let folder = room || a[0] & 0x200 != 0;
             // All of it is asked before anything is parted, or half of it would be done.
-            if folder && mem::tight((t.base().cost() + mem::heap_cost(size_of::<Users>() + 16)) as usize) { return Err(12); }
+            if (folder || a[0] & WIRES != 0) && mem::tight((t.base().cost() + mem::heap_cost(size_of::<Users>() + 16) + mem::heap_cost(size_of::<Wires>() + 16)) as usize) { return Err(12); }
+            if a[0] & WIRES != 0 && !room && !t.who().may(&p.users.borrow(), rooms::ADMIN) { return Err(1); }
             let users = if room { Some(new_users(t)?) } else { None };
             if a[0] & 0x400 != 0 { own_files(t)?; }
             if folder { t.unshare_base(); }
             if let Some(u) = users { t.move_in(u); }
+            // Only this thread goes, and only what it opens from now on is in there.
+            if a[0] & WIRES != 0 { *t.wires.borrow_mut() = Wires::new(); }
             0
         }
         334 | 435 | 434 | 101 | 187..=199 | 253 | 254 | 294 | 251 | 252 | 425 | 437 | 452 | 206 => { decline(p, n); return Err(if matches!(n, 188..=199) { 95 } else { 38 }) }

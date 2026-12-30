@@ -227,6 +227,34 @@ code 0
 "#]);
 }
 
+/// Programs in a room with a network of its own: no way out, ports and names of its own, and sockets that stay where they were made. From network_namespaces(7), unix(7), ip(7).
+#[test]
+fn network_rooms() {
+    if !ready() { return; }
+    let t = inside("rooms-nets", "/programs/rooms nets\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
+    has(&unlogged(&t), &[r#"without a right: -1 -1
+outside: [0, 0, 0, 0, 0, 0, 0]
+a connection from outside: 0
+a room of its own: true
+ways out: [[-101, -101, -101], [-101, -101, -101], [-101, -101, -101], [-101, -101, -101], [-101, -13, -13]]
+an echo: -101
+addresses: [-99, -99, 0, 0, -98, 0, 0]
+names without a file: [-111, 0, 0, 0, -98, 0]
+names with one: 0
+one from outside: 1 1 true
+AXIOM's own calls: [-1, -1, -1, -1], turning off: -1
+it is in the same: true
+a child: 0 -101
+from outside: [0, -111, -111, 1, 0]
+it ended: code 0
+alone: [0, 4, 6, 6] 0, 1 -101
+once more: 0
+a thread that goes: [0, -101]
+the first one stays: 1 true
+code 0
+"#]);
+}
+
 /// `prctl`: each request does what it says or is refused. Browsers build their protection on that.
 #[test]
 fn prctl_tells_the_truth() {
@@ -1017,6 +1045,26 @@ fn attack() {
         }
         let mut s = 0i32;
         vec![call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } != 0]
+    });
+    room("a network of its own", &|| {
+        const WIRES: i64 = 0x4000_0000;
+        let far = |a: [u8; 4], port: u16| { let mut b = [0u8; 16]; b[0] = 2; b[2..4].copy_from_slice(&port.to_be_bytes()); b[4..8].copy_from_slice(&a); b };
+        let bad_first = call!(272, WIRES) == 0;
+        let post = call!(41, 2, 2, 0);
+        call!(49, post, far([127, 0, 0, 1], 7100).as_ptr(), 16);
+        call!(272, NEW | WIRES); map();
+        let mut bad = vec![bad_first, call!(0xA007, 0, 0, 0, 0, 0) >= 0];
+        // Everywhere, in every way, also from a port that is open outside.
+        for a in [[127, 0, 0, 1], [10, 0, 2, 2], [10, 0, 2, 3], [10, 0, 2, 15], [0; 4], [8, 8, 8, 8]] {
+            let s = call!(41, 2, 2, 0);
+            bad.extend([call!(49, s, far([0; 4], 7100).as_ptr(), 16) != 0, call!(44, s, a.as_ptr(), 4, 0, far(a, 7100).as_ptr(), 16) >= 0, call!(42, s, far(a, 53).as_ptr(), 16) == 0, call!(1, s, a.as_ptr(), 4) >= 0, call!(42, call!(41, 2, 1, 0), far(a, 80).as_ptr(), 16) == 0]);
+            call!(3, s);
+        }
+        let mut b = [0u8; 8];
+        bad.push(call!(45, post, b.as_mut_ptr(), 8, 0x40, 0, 0) >= 0);
+        // Rooms, ports and names without end: refused at some time or not, all of it goes with this program.
+        for _ in 0..200 { bad.push(call!(272, WIRES) != 0); for k in [1u8, 2] { let s = call!(41, 1, k, 0); bad.push(s >= 0 && call!(49, s, [1u8, 0, 0, k].as_ptr(), 4) != 0); let s = call!(41, 2, k, 0); bad.push(s >= 0 && call!(49, s, far([0; 4], 80).as_ptr(), 16) != 0); } }
+        bad
     });
     // Nobody else is in there now.
     assert!(!Path::new("/new").exists() && Path::new("/etc/hostname").exists() && fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));

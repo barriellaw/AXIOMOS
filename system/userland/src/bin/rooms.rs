@@ -369,6 +369,61 @@ fn counts() {
     println!("nobody is left: {}", call!(61, -1i64, 0, 1, 0));
 }
 
+const NET: u64 = 0x4000_0000;
+/// An Internet address: the family, the port, the address.
+fn far(a: [u8; 4], port: u16) -> [u8; 16] { let mut b = [0; 16]; b[0] = 2; b[2..4].copy_from_slice(&port.to_be_bytes()); b[4..8].copy_from_slice(&a); b }
+/// The name of a socket between programs. One that begins with @ is in no folder.
+fn near(name: &str) -> (Vec<u8>, usize) { let mut b = vec![1u8, 0]; b.extend(name.bytes().map(|c| if c == b'@' { 0 } else { c })); let n = b.len(); b.resize(110, 0); (b, n + !name.starts_with('@') as usize) }
+fn socket(family: i32, kind: i32) -> i64 { call!(41, family, kind | 0o2000000, 0) }
+fn bind_in(s: i64, a: [u8; 16]) -> i64 { call!(49, s, a.as_ptr(), 16) }
+fn connect_in(s: i64, a: [u8; 16]) -> i64 { call!(42, s, a.as_ptr(), 16) }
+fn bind_un(s: i64, name: &str) -> i64 { let (b, n) = near(name); call!(49, s, b.as_ptr(), n) }
+fn connect_un(s: i64, name: &str) -> i64 { let (b, n) = near(name); call!(42, s, b.as_ptr(), n) }
+/// One byte to this address.
+fn throw(s: i64, a: &[u8]) -> i64 { call!(44, s, b"x".as_ptr(), 1, 0x4000, a.as_ptr(), a.len()) }
+fn caught(s: i64) -> i64 { let mut b = [0u8; 8]; call!(45, s, b.as_mut_ptr(), 8, 0x40, 0, 0) }
+fn own_net() -> String { std::fs::read_link("/proc/self/ns/net").unwrap().to_string_lossy().into_owned() }
+const HERE: [u8; 4] = [127, 0, 0, 1];
+fn nets() {
+    println!("without a right: {} {}", call!(272, NET), { let r = call!(56, NET | 17, 0, 0, 0, 0); if r == 0 { unsafe { _exit(0) } } r });
+    // Who listens outside, by address and by both kinds of names, and a socket that was made there.
+    let (web, post, hidden, filed) = (socket(2, 1), socket(2, 2), socket(1, 1), socket(1, 1));
+    println!("outside: {:?}", [bind_in(web, far(HERE, 7001)), call!(50, web, 5), bind_in(post, far(HERE, 7002)), bind_un(hidden, "@rooms"), call!(50, hidden, 5), { let _ = std::fs::remove_file("/tmp/rooms-sock"); bind_un(filed, "/tmp/rooms-sock") }, call!(50, filed, 5)]);
+    let (kept, talk) = (socket(2, 2), socket(2, 1));
+    println!("a connection from outside: {}", connect_in(talk, far(HERE, 7001)));
+    let before = own_net();
+    let (go, done) = (pipe(), pipe());
+    let p = apart(USER | NET, || { named();
+        println!("a room of its own: {}", own_net() != before && own_net().starts_with("net:["));
+        let (s, u) = (socket(2, 1), socket(2, 2));
+        println!("ways out: {:?}", [HERE, [10, 0, 2, 2], [0; 4], [1, 1, 1, 1], [255; 4]].map(|a| [connect_in(socket(2, 1), far(a, 7001)), connect_in(socket(2, 2), far(a, 7002)), throw(u, &far(a, 7002))]));
+        println!("an echo: {}", { let e = call!(41, 2, 2, 1); let q = [8u8, 0, 0, 0, 0, 0, 0, 1]; call!(44, e, q.as_ptr(), 8, 0, far(HERE, 0).as_ptr(), 16) });
+        // Its ports are its own: the same ones are free here, and nothing from outside comes to them.
+        println!("addresses: {:?}", [bind_in(socket(2, 1), far(HERE, 7001)), bind_in(socket(2, 1), far([10, 0, 2, 15], 7001)), bind_in(s, far([0; 4], 7001)), call!(50, s, 5), bind_in(socket(2, 1), far([0; 4], 7001)), bind_in(socket(2, 2), far([0; 4], 7002)), bind_in(socket(2, 2), far([0; 4], 7003))]);
+        let own = socket(1, 1);
+        println!("names without a file: {:?}", [connect_un(socket(1, 1), "@rooms"), bind_un(own, "@rooms"), call!(50, own, 5), connect_un(socket(1, 1), "@rooms"), bind_un(socket(1, 1), "@rooms"), bind_un(socket(1, 2), "@rooms-in")]);
+        println!("names with one: {}", connect_un(socket(1, 1), "/tmp/rooms-sock"));
+        // A socket belongs to where it was made.
+        println!("one from outside: {} {} {}", throw(kept, &far(HERE, 7002)), call!(1, talk, b"y".as_ptr(), 1), { let mut a = [0u8; 16]; let mut n = 16u32; call!(52, talk, a.as_mut_ptr(), &raw mut n); a[2..8] == far(HERE, 7001)[2..8] });
+        println!("AXIOM's own calls: {:?}, turning off: {}", [0xA000, 0xA001, 0xA00B, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA006, 0));
+        println!("a child: {} {}", { let same = own_net(); let p = apart(0, || println!("it is in the same: {}", own_net() == same)); status(p) }, connect_in(socket(2, 1), far(HERE, 7001)));
+        flush(); say(done, 1); hear(go); });
+    hear(done);
+    // From outside its ports and names aren't there.
+    let more = connect_in(socket(2, 1), far(HERE, 7001));
+    println!("from outside: {:?}", [more, connect_in(socket(2, 1), far([0; 4], 7003)), connect_un(socket(1, 2), "@rooms-in"), caught(post), connect_un(socket(1, 1), "@rooms")]);
+    say(go, 1);
+    println!("it ended: {}", how(status(p)));
+    // Only the thread that asks for it goes, and what it had goes on.
+    other("unshare", || { let r = enter(0, 0); let had = socket(2, 2);
+        println!("alone: {:?} {}, {} {}", r, call!(272, NET), throw(had, &far(HERE, 7002)), throw(socket(2, 2), &far(HERE, 7002)));
+        println!("once more: {}", call!(272, NET)); });
+    other("a thread", || { enter(0, 0); let there = own_net();
+        println!("a thread that goes: {:?}", std::thread::spawn(|| [call!(272, NET), throw(socket(2, 2), &far(HERE, 7002))]).join().unwrap());
+        println!("the first one stays: {} {}", throw(socket(2, 2), &far(HERE, 7002)), own_net() == there); });
+    let _ = std::fs::remove_file("/tmp/rooms-sock");
+}
+
 fn main() {
     for a in std::env::args().skip(1) {
         match &a[..] {
@@ -377,6 +432,7 @@ fn main() {
             "values" => values(),
             "root" => root(),
             "counts" => counts(),
+            "nets" => nets(),
             "looks" => looks(),
             "numbers" => numbers(),
             "moves" => { moves(std::ptr::null_mut()); }

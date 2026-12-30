@@ -2,7 +2,7 @@
 //! into the queue every `Sock` has, so receiving is the same as between programs here.
 use alloc::{collections::BTreeMap, rc::{Rc, Weak}, vec, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, fs::{self, OpenRef}, mem, sock::{self, Kind, Name, Sock}, sys::Res, task};
+use crate::{arch::{self, Global}, fs::{self, OpenRef}, mem, rooms::Wires, sock::{self, Kind, Name, Sock}, sys::Res, task};
 use super::{HERE, NOBODY, clear, is_inside, send, settle, source, tcp::{Conn, News}, wire::{self, ACK, ALL, Addr, ICMP, Ip, RST, SYN, Seg, TCP, UDP}};
 
 /// An address and a port.
@@ -31,7 +31,11 @@ static OPEN: Global<Vec<Rc<Line>>> = Global::new(Vec::new());
 static LOOKED: Global<u64> = Global::new(0);
 static SOCKS: Global<Vec<Weak<Sock>>> = Global::new(Vec::new());
 
-fn all() -> Vec<Rc<Sock>> { SOCKS.get().iter().filter_map(|s| s.upgrade()).filter(|s| !s.closed.get()).collect() }
+fn open() -> impl Iterator<Item = Rc<Sock>> { SOCKS.get().iter().filter_map(|s| s.upgrade()).filter(|s| !s.closed.get()) }
+/// Those that anything can reach, from here or from outside: only the outermost network has something in it.
+fn all() -> Vec<Rc<Sock>> { open().filter(|s| s.wires.is_out()).collect() }
+/// Those in the same network: a port is taken only for them.
+fn beside(s: &Sock) -> Vec<Rc<Sock>> { open().filter(|o| o.wires.id == s.wires.id).collect() }
 fn lines() -> Vec<Rc<Line>> { OPEN.get().clone() }
 fn end(s: &Sock) -> &End { s.net.as_ref().unwrap() }
 fn random() -> u32 { let mut b = [0; 4]; crate::random::fill(&mut b); u32::from_ne_bytes(b) }
@@ -41,14 +45,14 @@ fn stir(s: &Sock) { s.wrote.set(s.wrote.get() + 1); s.room.set(s.room.get() + 1)
 /// A socket of the family 2.
 pub fn new(k: u64, protocol: u32) -> Result<Rc<Sock>, i32> {
     let (kind, what) = match (k & 15, protocol) { (1, 0 | 6) => (TCP, Kind::Stream), (2, 0 | 17) => (UDP, Kind::Datagram), (2, 1) => (ICMP, Kind::Datagram), (3, _) => return Err(1), (1 | 2, _) => return Err(93), _ => return Err(94) };
-    make(kind, what, (NOBODY, 0), false)
+    make(kind, what, (NOBODY, 0), false, task::cur().wires())
 }
-fn make(kind: u8, what: Kind, me: Place, reuse: bool) -> Result<Rc<Sock>, i32> {
+fn make(kind: u8, what: Kind, me: Place, reuse: bool, wires: Rc<Wires>) -> Result<Rc<Sock>, i32> {
     let list = SOCKS.get();
     list.retain(|s| s.strong_count() > 0);
     if list.len() >= SOCKETS { return Err(23); }
     let e = End { kind, me: Cell::new(me), far: Cell::new(None), fixed: Cell::new(me.0 != NOBODY), bound: Cell::new(false), reuse: Cell::new(reuse), wide: Cell::new(false), linger: Cell::new([0; 2]), line: RefCell::new(None), told: Cell::new(false), ended: Cell::new(false), full: Cell::new(false), options: RefCell::new(BTreeMap::new()) };
-    let s = Sock::with(what, Some(e))?;
+    let s = Sock::with(what, wires, Some(e))?;
     list.push(Rc::downgrade(&s));
     Ok(s)
 }
@@ -64,6 +68,8 @@ pub fn address(a: u64, len: u64) -> Result<Option<Name>, i32> {
     match mem::get::<u16>(a)? { 0 => return Ok(None), _ if len < 16 => return Err(22), 2 => {}, _ => return Err(97) }
     Ok(Some(mem::user(a + 2, 14)?.to_vec()))
 }
+/// The address from which this socket reaches that one. A network room has no way to anywhere.
+fn way(s: &Sock, to: Addr) -> Result<Addr, i32> { source(to).filter(|_| s.wires.is_out()).ok_or(101) }
 /// The address 0 as a destination means this computer.
 fn to(p: Place) -> Place { if p.0 == NOBODY { (HERE, p.1) } else { p } }
 pub fn name(s: &Sock, other: bool) -> Result<Name, i32> {
@@ -77,13 +83,13 @@ pub fn name(s: &Sock, other: bool) -> Result<Name, i32> {
 fn clash(a: Place, b: Place) -> bool { a.1 == b.1 && (a.0 == b.0 || a.0 == NOBODY || b.0 == NOBODY) }
 fn taken(kind: u8, p: Place, reuse: bool, but: &Sock) -> bool {
     let sock = |s: &Rc<Sock>| { let e = end(s); e.kind == kind && !core::ptr::eq(&**s, but) && clash(e.me.get(), p) && !(reuse && e.reuse.get() && s.backlog.get().is_none()) };
-    all().iter().any(sock) || kind == TCP && OPEN.get().iter().any(|l| clash(l.me, p) && !(reuse && l.reuse))
+    beside(but).iter().any(sock) || kind == TCP && but.wires.is_out() && OPEN.get().iter().any(|l| clash(l.me, p) && !(reuse && l.reuse))
 }
 /// A port nobody uses, by chance.
-fn free_port(kind: u8, not: u16) -> Result<u16, i32> {
-    let mut used = vec![0u64; 256];
+fn free_port(s: &Sock, not: u16) -> Result<u16, i32> {
+    let (kind, mut used) = (end(s).kind, vec![0u64; 256]);
     let mut mark = |p: u16| if p >= 49152 { used[(p - 49152) as usize / 64] |= 1 << (p % 64); };
-    for s in all() { let e = end(&s); if e.kind == kind { mark(e.me.get().1); } }
+    for s in beside(s) { let e = end(&s); if e.kind == kind { mark(e.me.get().1); } }
     for l in OPEN.get().iter() { mark(l.me.1); }
     mark(not);
     let from = random();
@@ -92,14 +98,14 @@ fn free_port(kind: u8, not: u16) -> Result<u16, i32> {
 /// Gives the socket a port if it has none.
 fn settled(s: &Sock) -> Result<(), i32> { settled_not(s, 0) }
 /// The same, but not this one: whoever dials a port must not become the one who has it.
-fn settled_not(s: &Sock, not: u16) -> Result<(), i32> { let e = end(s); let (a, p) = e.me.get(); if p == 0 { e.me.set((a, free_port(e.kind, not)?)); } Ok(()) }
+fn settled_not(s: &Sock, not: u16) -> Result<(), i32> { let e = end(s); let (a, p) = e.me.get(); if p == 0 { e.me.set((a, free_port(s, not)?)); } Ok(()) }
 
 pub fn bind(s: &Rc<Sock>, a: u64, len: u64) -> Res {
     let (e, p) = (end(s), unpack(&address(a, len)?.ok_or(97)?));
     if e.me.get().1 != 0 { return Err(22); }
-    if p.0 != NOBODY && p.0 != ALL && !is_inside(p.0) { return Err(99); }
+    if p.0 != NOBODY && (!s.wires.is_out() || p.0 != ALL && !is_inside(p.0)) { return Err(99); }
     if p.1 != 0 && taken(e.kind, p, e.reuse.get(), s) { return Err(98); }
-    e.me.set((p.0, if p.1 == 0 { free_port(e.kind, 0)? } else { p.1 }));
+    e.me.set((p.0, if p.1 == 0 { free_port(s, 0)? } else { p.1 }));
     e.fixed.set(p.0 != NOBODY);
     e.bound.set(true);
     Ok(0)
@@ -110,7 +116,7 @@ pub fn listen(s: &Rc<Sock>, backlog: usize) -> Res {
     if s.linked.get() { return Err(22); }
     settled(s)?;
     let me = e.me.get();
-    if all().iter().any(|o| end(o).kind == TCP && o.backlog.get().is_some() && !Rc::ptr_eq(o, s) && clash(end(o).me.get(), me)) { return Err(98); }
+    if beside(s).iter().any(|o| end(o).kind == TCP && o.backlog.get().is_some() && !Rc::ptr_eq(o, s) && clash(end(o).me.get(), me)) { return Err(98); }
     s.backlog.set(Some(backlog));
     stir(s);
     Ok(0)
@@ -122,7 +128,7 @@ pub fn connect(o: &OpenRef, s: &Rc<Sock>, a: u64, len: u64) -> Res {
         if !e.fixed.get() { e.me.set((NOBODY, e.me.get().1)); }
         let Some(far) = far else { e.far.set(None); s.linked.set(false); return Ok(0) };
         if far.0 == ALL && !e.wide.get() { return Err(13); }
-        let from = source(far.0).ok_or(101)?;
+        let from = way(s, far.0)?;
         settled(s)?;
         if !e.fixed.get() { e.me.set((from, e.me.get().1)); }
         e.far.set(Some(far));
@@ -135,7 +141,7 @@ pub fn connect(o: &OpenRef, s: &Rc<Sock>, a: u64, len: u64) -> Res {
     if !s.linked.get() {
         let far = far.ok_or(97)?;
         if far.0[0] >= 224 { return Err(101); }
-        let from = source(far.0).ok_or(101)?;
+        let from = way(s, far.0)?;
         settled_not(s, far.1)?;
         let me = (if e.fixed.get() { e.me.get().0 } else { from }, e.me.get().1);
         // What only exists in here has no way out.
@@ -251,7 +257,7 @@ pub fn write(o: &OpenRef, s: &Rc<Sock>, v: &sock::Source, dest: Option<Name>, fl
     if s.mute.get() { return Err(32); }
     if far.0 == ALL && !e.wide.get() { return Err(13); }
     if far.1 == 0 && e.kind == UDP { return Err(22); }
-    let from = if e.me.get().0 != NOBODY { e.me.get().0 } else { source(far.0).ok_or(101)? };
+    let from = if e.me.get().0 != NOBODY { e.me.get().0 } else { way(s, far.0)? };
     if from[0] == 127 && !is_inside(far.0) { return Err(22); }
     if len > LONGEST || !is_inside(far.0) && len > PIECE + if e.kind == ICMP { 8 } else { 0 } { return Err(90); }
     if mem::tight(len * 4) { return Err(105); }
@@ -315,7 +321,7 @@ fn heard(l: &Rc<Line>, n: News, got: Vec<u8>) {
 /// Puts a new connection where the socket that listens can accept it.
 fn arrive(l: &Rc<Line>) -> Result<(), ()> {
     let from = l.from.upgrade().filter(|s| !s.closed.get() && s.backlog.get().is_some()).ok_or(())?;
-    let s = make(TCP, Kind::Stream, l.me, l.reuse).map_err(|_| ())?;
+    let s = make(TCP, Kind::Stream, l.me, l.reuse, from.wires.clone()).map_err(|_| ())?;
     let e = end(&s);
     (e.wide.set(end(&from).wide.get()), e.linger.set(end(&from).linger.get()), e.far.set(Some(l.far)));
     *e.options.borrow_mut() = end(&from).options.borrow().clone();

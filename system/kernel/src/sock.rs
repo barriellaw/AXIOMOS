@@ -6,7 +6,7 @@
 //! waits, another thread may give the memory back.
 use alloc::{collections::{BTreeMap, VecDeque}, format, rc::{Rc, Weak}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, net::inet, mem::{self, get, put, user, user_mut}, sys::{self, Res}, task, wait};
+use crate::{arch::{self, Global}, fs::{self, Node, Open, OpenRef, What}, net::inet, mem::{self, get, put, user, user_mut}, rooms::Wires, sys::{self, Res}, task, wait};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Stream = 1, Datagram = 2, Packet = 5 }
@@ -35,6 +35,8 @@ impl Drop for Cargo { fn drop(&mut self) { self.unload(); } }
 fn sockets(files: &[OpenRef]) -> impl Iterator<Item = &Rc<Sock>> { files.iter().filter_map(|f| of(f).ok()) }
 pub struct Sock {
     kind: Kind,
+    /// The network it belongs to, wherever it is handed: that of whoever made it.
+    pub wires: Rc<Wires>,
     /// Only for the Internet.
     pub net: Option<inet::End>,
     name: RefCell<Option<Name>>,
@@ -70,7 +72,8 @@ const FILES_MOST: usize = 253;
 const CLOEXEC: u64 = 0o2000000;
 const LATER: u64 = 0o4000;
 
-static HIDDEN: Global<BTreeMap<Name, Weak<Sock>>> = Global::new(BTreeMap::new());
+/// Names without a file, each in its network.
+static HIDDEN: Global<BTreeMap<(u64, Name), Weak<Sock>>> = Global::new(BTreeMap::new());
 /// Goes up whenever a datagram is taken out of any socket: it can have had many senders.
 static DRAINED: Global<u64> = Global::new(0);
 
@@ -82,10 +85,10 @@ fn me() -> i32 { task::cur().proc.pid }
 
 impl Sock {
     /// A connection that waits to be accepted belongs to no program's list of files, so memory is the limit.
-    fn new(kind: Kind) -> Result<Rc<Sock>, i32> { Sock::with(kind, None) }
-    pub fn with(kind: Kind, net: Option<inet::End>) -> Result<Rc<Sock>, i32> {
+    fn new(kind: Kind, wires: Rc<Wires>) -> Result<Rc<Sock>, i32> { Sock::with(kind, wires, None) }
+    pub fn with(kind: Kind, wires: Rc<Wires>, net: Option<inet::End>) -> Result<Rc<Sock>, i32> {
         if mem::tight(4096) { return Err(105); }
-        Ok(Rc::new(Sock { kind, net, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
+        Ok(Rc::new(Sock { kind, wires, net, name: RefCell::new(None), peer: RefCell::new(Weak::new()), linked: Cell::new(false), peer_name: RefCell::new(None), peer_pid: Cell::new(0),
             inbox: RefCell::new(VecDeque::new()), held: Cell::new(0), deaf: Cell::new(false), mute: Cell::new(false), closed: Cell::new(false), err: Cell::new(0),
             backlog: Cell::new(None), pending: RefCell::new(VecDeque::new()), pid: Cell::new(0), wrote: Cell::new(0), room: Cell::new(0),
             patience: [Cell::new(0), Cell::new(0)], who: Cell::new(false), afloat: Cell::new(0), home: RefCell::new(Weak::new()) }))
@@ -227,8 +230,9 @@ fn give(s: &Sock, a: u64, room: usize, name: Option<&Name>) -> Result<u32, i32> 
 }
 fn give_address(s: &Sock, a: u64, lenp: u64, name: Option<&Name>) -> Result<(), i32> { address_room(a, lenp)?; let n = give(s, a, get::<u32>(lenp)? as usize, name)?; put(lenp, n) }
 fn full_path(n: &Name) -> Result<fs::Way, i32> { sys::path_at(sys::AT_CWD as u64, &crate::name::kept(n)) }
-fn find(n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
-    let s = if n[0] == 0 { HIDDEN.get().get(n).and_then(|s| s.upgrade()) } else {
+/// Whom this one means by a name. One with a file is found from every network, as on Linux.
+fn find(from: &Sock, n: &Name, kind: Kind) -> Result<Rc<Sock>, i32> {
+    let s = if n[0] == 0 { HIDDEN.get().get(&(from.wires.id, n.clone())).and_then(|s| s.upgrade()) } else {
         match &*full_path(n)?.lookup()?.kind.borrow() { fs::Kind::Sock(s) => s.upgrade(), _ => None }
     }.filter(|s| !s.closed.get()).ok_or(111)?;
     if s.kind == kind { Ok(s) } else { Err(91) }
@@ -245,7 +249,7 @@ fn made(family: u64, k: u64, protocol: u64) -> Result<Rc<Sock>, i32> {
     if k & !(15 | CLOEXEC | LATER) != 0 { return Err(22); }
     if family as u32 == 2 { return inet::new(k, protocol as u32); }
     if protocol as u32 > 1 { return Err(93); }
-    Sock::new(kind(k)?)
+    Sock::new(kind(k)?, task::cur().wires())
 }
 pub fn socket(family: u64, k: u64, protocol: u64) -> Res { sys::add_fd(open(made(family, k, protocol)?, k), k & CLOEXEC != 0, 0) }
 pub fn pair(family: u64, k: u64, protocol: u64, fds: u64) -> Res {
@@ -262,10 +266,11 @@ pub fn bind(o: &OpenRef, a: u64, len: u64) -> Res {
     if of(o)?.net.is_some() { return inet::bind(of(o)?, a, len); }
     let (s, name) = (of(o)?, address(of(o)?, a, len)?);
     if s.name.borrow().is_some() { return Err(22); }
-    let name = name.map_or_else(|| (0..1 << 20).map(|i| { let mut n = Vec::from([0]); n.extend(format!("{i:05x}").bytes()); n }).find(|n| !HIDDEN.get().contains_key(n)).ok_or(28), Ok)?;
+    let name = name.map_or_else(|| (0..1 << 20).map(|i| { let mut n = Vec::from([0]); n.extend(format!("{i:05x}").bytes()); n }).find(|n| !HIDDEN.get().contains_key(&(s.wires.id, n.clone()))).ok_or(28), Ok)?;
     if name[0] == 0 {
-        if HIDDEN.get().get(&name).is_some_and(|s| s.strong_count() > 0) { return Err(98); }
-        HIDDEN.get().insert(name.clone(), Rc::downgrade(s));
+        let key = (s.wires.id, name.clone());
+        if HIDDEN.get().get(&key).is_some_and(|s| s.strong_count() > 0) { return Err(98); }
+        HIDDEN.get().insert(key, Rc::downgrade(s));
     } else {
         let p = full_path(&name)?;
         if p.resolve(false).is_ok() { return Err(98); }
@@ -292,7 +297,7 @@ pub fn connect(o: &OpenRef, a: u64, len: u64) -> Res {
         (s.linked.set(false), s.peer_name.replace(None));
         return Ok(0);
     }
-    let l = find(&address(s, a, len)?.ok_or(22)?, s.kind)?;
+    let l = find(s, &address(s, a, len)?.ok_or(22)?, s.kind)?;
     if s.kind == Kind::Datagram {
         if l.peer().is_some_and(|p| !Rc::ptr_eq(&p, s)) { return Err(1); }
         *s.peer.borrow_mut() = Rc::downgrade(&l);
@@ -308,7 +313,7 @@ pub fn connect(o: &OpenRef, a: u64, len: u64) -> Res {
         if l.pending.borrow().len() <= most { break; }
         hold(o, false, s.patience[1].get(), || l.closed.get() || l.deaf.get() || l.pending.borrow().len() <= l.backlog.get().unwrap_or(0))?;
     }
-    let e = Sock::new(s.kind)?;
+    let e = Sock::new(s.kind, l.wires.clone())?;
     *e.name.borrow_mut() = l.name.borrow().clone();
     for (x, y, pid) in [(&e, s, me()), (s, &e, l.pid.get())] {
         *x.peer.borrow_mut() = Rc::downgrade(y);
@@ -385,7 +390,7 @@ pub fn send(o: &OpenRef, v: &Source, to: Option<Name>, mut files: Vec<OpenRef>, 
     if len > MOST - 32 { return Err(90); }
     loop {
         let p = match &to {
-            Some(n) if s.kind == Kind::Datagram => find(n, s.kind)?,
+            Some(n) if s.kind == Kind::Datagram => find(s, n, s.kind)?,
             _ if !s.linked.get() => return Err(107),
             _ => match s.peer() {
                 Some(p) => p,

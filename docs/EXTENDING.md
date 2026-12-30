@@ -151,7 +151,58 @@ For a system AXIOM doesn't run yet (32-bit Windows, macOS, Android):
 
 ## A desktop app
 
-In `system/kernel/src/desktop.rs`:
+A program with a window, made with the kit in `system/userland/src/kit/`. This one keeps a list of things to do, and is `system/userland/src/bin/to-do.rs`:
+
+```rust
+//! Things to do, kept in a file: the app that `docs/EXTENDING.md` shows, word for word.
+use std::{fs, io::ErrorKind};
+use userland::kit::{self, Key};
+
+const FILE: &str = "/home/to-do.txt";
+const NEW: &str = "/home/.to-do.new";
+
+fn main() {
+    let text = match fs::read_to_string(FILE) {
+        Ok(t) => t,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        // Not an empty list: the next change would be written over it.
+        Err(e) => { eprintln!("{FILE} can't be read: {e}"); std::process::exit(1) }
+    };
+    let mut things: Vec<String> = text.lines().map(String::from).collect();
+    let (mut new, mut at, mut wrong) = (String::new(), 0, String::new());
+    kit::run("To do", 420, 360, |ui| {
+        let before = things.clone();
+        ui.heading(&format!("{} things to do", things.len()));
+        ui.row(|ui| {
+            ui.text("new", &mut new);
+            if (ui.button("Add") || ui.key(Key::Enter)) && !new.is_empty() { things.push(std::mem::take(&mut new)); }
+            if ui.button("Done") && at < things.len() { things.remove(at); }
+        });
+        ui.list("things", things.len(), &mut at, |i| things[i].clone());
+        if things != before { wrong = fs::write(NEW, things.join("\n")).and_then(|_| fs::rename(NEW, FILE)).err().map_or(String::new(), |e| format!("This isn't saved: {e}")); }
+        if !wrong.is_empty() { ui.label(&wrong); }
+    })
+}
+```
+
+1. Copy it to `system/userland/src/bin/NAME.rs`. Every file there is a program of its own.
+2. Try it: `cargo build`, then `cargo run -- --add "$(ls -t target/debug/build/*/out/target-userland/*/release/NAME | head -1)"`. In AXIOM it is then in the menu.
+3. To have it on every disk, add its name in `build.rs` where `viewer` is: that puts it at `/axiom/NAME`. In `/programs` it would be a line in the menu, and the tests count those.
+
+What the example can't show:
+
+- **The function runs several times for each event**, once to hear it, once to measure and once to draw. What isn't inside an `if ui.button(..)` or another answer happens that often. So the example writes its file only when something has changed.
+- A file that can't be read isn't an empty one. And a new one gets the old one's name only when all of it is written, or a full disk loses both.
+- Say what is there, always. `if wrong { ui.label(..) }` is fine, but `a && ui.button("Go")` takes the button away while `a` isn't true, and `ui.button("Go") && a` leaves it there.
+- `row` puts things beside each other, `fill` takes what is left between them. Lists, text boxes and pictures grow by themselves.
+- What takes long belongs into another thread, or the window doesn't answer and AXIOM offers to end it. The thread calls `kit::ring()` when it has something. `viewer.rs` does that.
+- `ui.wake_in(1000)` calls the function again in a second, for a clock. It has to be said each time.
+- An app that has something to lose asks `if ui.on_close()`, says what would be lost, and ends with `ui.close()`. One that doesn't ask ends at once.
+- `docs/specs/35-app-kit.md` lists all there is, under "The kit".
+
+### An app inside the kernel
+
+Only for what needs kernel data, as Monitor does: a mistake there stops the whole computer. In `system/kernel/src/desktop.rs`:
 
 1. Add a variant to `Body` for what the window holds and one to `Do` for the action that
    opens it.
@@ -159,9 +210,6 @@ In `system/kernel/src/desktop.rs`:
    code, and handle its keys and clicks beside the others.
 3. For a desktop icon, add to `ICONS` and `icon_do`, and its drawing to `icon`. A line in the menu goes into `menu_items`: the tests count lines from below, by the names at `TERMINAL` in `tests/axiom.rs`.
 4. What needs the desktop to be free, as `settings::choose` does, goes into the queue and is done in `tick`, not in a method of `Desk`.
-
-Apps here run inside the kernel. Prefer a userland program with a window (`WIN_CREATE` and
-friends) unless the app needs kernel data, as Monitor does.
 
 ## A shell command
 

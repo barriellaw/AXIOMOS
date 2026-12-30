@@ -1,6 +1,6 @@
 # 35. A kit for AXIOM's own apps, and a picture viewer
 
-**Status:** Stages 1 to 3 are built: a double-click opens a picture, and the viewer is made with the kit.
+**Status:** Built 2026-12-30: reading pictures (`e3cbad8`), the viewer (`cffc167`), the kit, and the guide with its app.
 **Needs first:** nothing. 30 gives it letters in every size; until then it uses today's.
 29's event 9 lets its windows change size.
 
@@ -54,7 +54,7 @@ write, with a comparison on this computer as the check.
 | `system/userland/src/bin/viewer.rs` | **new**. Put at `/axiom/viewer`, not `/programs`: the tests count menu lines |
 | `system/kernel/src/exec.rs` | `Family::Picture`, from the first bytes |
 | `system/kernel/src/desktop.rs` | `Desk::run` starts `/axiom/viewer` for it; `badge` |
-| `docs/EXTENDING.md` | "A desktop app" gets the kit first, the kernel second |
+| `docs/EXTENDING.md`, `system/userland/src/bin/to-do.rs` | "A desktop app" gets the kit first, the kernel second. The app it shows is a file that is built |
 | `tests/pictures.rs`, `tests/kit.rs` | **new**. Include `picture` and the kit by `#[path]` |
 | `build.rs`, `.github/workflows/test.yml` | The viewer on the disk; `imagemagick` and `libjpeg-turbo-progs` for the tests |
 
@@ -112,7 +112,7 @@ with all colours. `room` is how much memory there is: asking the kernel says lit
 because it refuses only what is more than all there is, gives the rest when it is used, and ends the program when none is left. The viewer takes `MemAvailable` after it
 read the file, less 32 MB, and has let go of the old picture by then. Under 2 seconds on this computer. At most 100 scans
 of a JPEG are read, and at most 20 million blocks in all of them: 2,000 empty ones fit into a few kilobytes. The packed data of a PNG may
-have a million blocks that bring codes of their own, and its pieces are never kept in a list: a file can have ten million.
+have 500,000 blocks that bring codes of their own, and its pieces are never kept in a list: a file can have ten million.
 
 **Damage.** What there is, is shown, the rest is `0xFF808080`, and `whole` is false; the viewer says so. With not one
 whole line (PNG), group of blocks (JPEG) or dot (GIF, BMP) the picture is damaged. A cut progressive JPEG or interlaced
@@ -210,6 +210,7 @@ before it looks at `problem`. The kernel reads no more of a picture than its fir
 - `tests/kit.rs`, without QEMU: places, each control with keys and mouse, a list of 1,000,000,000 lines that is asked for six, and 18,000 events at random
   in 300 made-up apps, some of which never say the same twice: no panic, and what is drawn is what would be drawn anew. The colours are the desktop's.
 - `an_app_made_with_the_kit`: the time, another thread's bell, the clipboard, the question before the end, and rest while nothing happens.
+- `the_app_that_the_guide_shows` uses the app of 29 lines with a list, a text box and two buttons, and `the_guide_shows_the_app_that_runs` compares it with the guide, word for word.
 - No new system calls, so no `attack` steps.
 
 ## Open questions

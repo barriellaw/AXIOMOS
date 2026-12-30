@@ -39,7 +39,7 @@ Deeper reference, read when the task needs it:
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages` and `stuck`, which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
@@ -343,7 +343,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.
 - DOS or BIOS service: `dosrun/main.rs`. Processor instruction: `dosrun/cpu.rs`.
 - A message for a kind of file AXIOM can't run: `identify` in `system/kernel/src/exec.rs`.
-- Desktop app: `Do` and `Body` in `system/kernel/src/desktop.rs`.
+- App with a window: the kit, as `docs/EXTENDING.md` shows. Only one that needs kernel data: `Do` and `Body` in `system/kernel/src/desktop.rs`.
 - Shell command: `builtin` in `system/userland/src/bin/shell.rs`.
 
 ## Debugging
@@ -366,10 +366,11 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2026-12-28
+## State on 2026-12-30
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.
 One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.

@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 607 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 623 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, and of `0290ba6`, with `prctl`, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -203,7 +203,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 
 **Apps of AXIOM's own outside the kernel**
 
-- The kit for them (35) has text, buttons, boxes to tick, one of several, a text box, lists and pictures, by mouse and by keys. The picture viewer is made with it, and so is a small app that the tests use inside AXIOM.
+- The kit for them (35) has text, buttons, boxes to tick, one of several, a text box, lists and pictures, by mouse and by keys. The picture viewer is made with it, and so is the small app that `docs/EXTENDING.md` shows (things to do, kept in a file). The tests use it with keys and mouse, close it and open it again.
 
 **Installer packages (`.deb`, `.rpm`) and AppImages**
 
@@ -586,8 +586,8 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 being lost, are built.
 `docs/ROADMAP.md` gives the full list of 96 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
-(files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written), 27 (the start-up disk read as needed) and 30 (letters, sizes and font files) are built, and so is 19 (packages and AppImages).
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 78 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+(files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written), 27 (the start-up disk read as needed), 30 (letters, sizes and font files) and 35 (the picture viewer and the kit for apps) are built, and so is 19 (packages and AppImages).
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 77 are not. Parts 37 to 96 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

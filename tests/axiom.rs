@@ -2420,6 +2420,53 @@ fn an_app_made_with_the_kit() {
     k.off("turning off after the kit");
     let _ = fs::remove_file(data);
 }
+/// The app in `docs/EXTENDING.md`, as somebody would use it: with keys, with the mouse, and once more after it was closed.
+#[test]
+fn the_app_that_the_guide_shows() {
+    if !ready() { return; }
+    let data = save_disk("to-do", 2048);
+    let app = fs::read(axiom_host::TO_DO).unwrap();
+    let mut k = desk_with("to-do", &data, &[("/axiom/to-do", &app)]);
+    k.terminal("slash a x i o m slash t o minus d o");
+    shows(&mut k, "The app", &["0 things to do"], &draw::BOLD);
+    k.keys("m i l k ret b r e a d ret t e a");
+    shows(&mut k, "The app", &["2 things to do"], &draw::BOLD);
+    let (x, y) = shown(&k.r.picture(), "Add", &draw::UI).unwrap();
+    k.r.click(x as u32 - 5, y as u32 + 8, 1);
+    shows(&mut k, "The app", &["3 things to do"], &draw::BOLD);
+    shows(&mut k, "The app", &["milk", "bread", "tea"], &draw::UI);
+    keep_picture(&mut k, "to-do");
+    let (x, y) = shown(&k.r.picture(), "bread", &draw::UI).unwrap();
+    k.r.click(x as u32 + 30, y as u32 + 8, 1);
+    let (x, y) = shown(&k.r.picture(), "Done", &draw::UI).unwrap();
+    k.r.click(x as u32 - 5, y as u32 + 8, 1);
+    shows(&mut k, "The app", &["2 things to do"], &draw::BOLD);
+    k.keys("alt+f4");
+    goes(&mut k, "2 things to do");
+    k.keys("slash a x i o m slash t o minus d o ret");
+    shows(&mut k, "The app again", &["2 things to do"], &draw::BOLD);
+    shows(&mut k, "The app again", &["milk", "tea"], &draw::UI);
+    assert!(shown(&k.r.picture(), "bread", &draw::UI).is_none());
+    k.keys("alt+f4");
+    goes(&mut k, "2 things to do");
+    k.keys("alt+f4");
+    k.menu(0);
+    k.off("turning off after the app");
+    let _ = fs::remove_file(data);
+    // A list that can't be read isn't an empty one, and nothing is written over it.
+    let data = save_disk("to-do-lost", 2048);
+    let mut k = desk_with("to-do-lost", &data, &[("/axiom/to-do", &app), ("/home/to-do.txt", b"milk\nbr\xFFead\n")]);
+    k.terminal("slash a x i o m slash t o minus d o");
+    shows(&mut k, "Terminal", &["/home/to-do.txt can't be read"], &draw::MONO);
+    k.keys("t e a ret");
+    std::thread::sleep(Duration::from_millis(500));
+    k.keys("b u s y b o x spc w c spc minus c spc t o minus d o dot t x t ret");
+    shows(&mut k, "Terminal", &["12 to-do.txt"], &draw::MONO);
+    k.keys("alt+f4");
+    k.menu(0);
+    k.off("turning off after the lost list");
+    let _ = fs::remove_file(data);
+}
 /// Files in /home open as a person expects, whatever they are called, and the arrow keys pass over what is no picture, also a pipe, which would wait for ever.
 #[test]
 fn a_picture_opens_with_a_double_click() {

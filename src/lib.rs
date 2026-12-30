@@ -37,6 +37,8 @@ pub const KNOWS: &str = env!("AXIOM_KNOWS");
 pub const UNPACK: &str = env!("AXIOM_UNPACK");
 /// A small X11 program, for the tests of windows of Linux programs.
 pub const HELLO_X: &str = env!("AXIOM_HELLO_X");
+/// The app that `docs/EXTENDING.md` shows.
+pub const TO_DO: &str = env!("AXIOM_TO_DO");
 /// AXIOM's letters of one width, which its X11 server draws with.
 pub const MONO: &str = env!("AXIOM_MONO");
 /// The Windows program that uses sockets, for the tests.

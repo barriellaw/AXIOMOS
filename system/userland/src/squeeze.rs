@@ -158,7 +158,7 @@ const PART: usize = 1 << 17;
 const BACK: usize = 1 << 15;
 const ENOUGH: &str = "it isn't needed";
 /// The most blocks with codes of their own in a picture. Each costs a microsecond or two, however little is in it, and packers begin one after thousands of signs.
-const OWN: usize = 1_000_000;
+const OWN: usize = 500_000;
 /// Calls `full` whenever `out` has `mark` bytes, and stops when that says no. `most`: how many blocks may bring their own codes.
 fn blocks(b: &mut Bits, out: &mut Vec<u8>, limit: usize, mark: usize, mut most: usize, full: &mut dyn FnMut(&mut Vec<u8>) -> bool) -> Result<(), &'static str> {
     let start = out.len();

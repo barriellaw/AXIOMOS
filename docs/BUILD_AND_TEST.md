@@ -460,6 +460,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_package_that_cannot_be_kept_is_refused` | Too large for the save disk: refused, and what is written later is still saved |
 | `a_package_opens_with_the_mouse` | A double click on a `.deb` opens a window with its program. `AXIOM_PICTURES=FOLDER` keeps a picture |
 | `an_app_made_with_the_kit` | `stuck kit`: the time, a bell from another thread, cutting and pasting, a question before it ends, and that it isn't asked while nothing happens. `AXIOM_PICTURES=FOLDER` keeps a picture |
+| `the_app_that_the_guide_shows` | `to-do` from `docs/EXTENDING.md`: typed, clicked, closed and opened again. `tests/docs.rs` compares it with the guide |
 | `a_picture_opens_with_a_double_click` | A BMP in Files, larger, dragged, and with the arrow keys past a pipe to a damaged PNG and a JPEG. `AXIOM_PICTURES=FOLDER` keeps pictures |
 | `a_picture_that_memory_is_too_small_for` | 50 million dots with 256 MB: the viewer says so and goes on to the next |
 | `a_picture_is_told_from_a_text` | A text and a DOS program that begin with "BM" are what they are |

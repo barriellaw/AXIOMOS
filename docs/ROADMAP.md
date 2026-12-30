@@ -91,7 +91,7 @@ from one.
 26 shared pages ◄── 03 (stage 3)        27 disk on demand ◄── 01
 30 text ──► 14 settings, stage 3
 31 Windows registry ──► 33 Windows components ◄── 13
-28 Files and Notes   29 windows and drawing   34 FreeBSD   35 app kit   36 saved files   (each alone)
+28 Files and Notes   29 windows and drawing   34 FreeBSD   36 saved files   (each alone)
 ```
 
 For the three gates. "Needs first" in the tables is exact; this shows the main lines.
@@ -166,7 +166,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 32 | [Windows objects shared between programs](specs/32-windows-sharing.md) | 03, 23 | medium | "Only one copy may run" doesn't hold; Windows file locks aren't real |
 | 33 | [Windows components and shell calls](specs/33-windows-components.md) | 31; 13 for stage 4 | large | The modern file box, and opening a document from a program |
 | 34 | [FreeBSD programs](specs/34-freebsd.md) | none; 22 helps; 11 for programs that need more files | large | The nearest system AXIOM still refuses |
-| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | Stages 1 to 3 (the picture viewer, the kit) are built. Every app but the viewer still lives in the kernel |
+| 35 | [A kit for AXIOM's own apps, and a picture viewer](specs/35-app-kit.md) | none; 30 and 29 improve it | medium | **Built 2026-12-30** |
 | 36 | [Care of saved files, and giving AXIOM to someone](specs/36-saved-files-and-sharing.md) | 05 | small | No copy exists of the owner's files |
 
 ### Gate 1: a techie can use it every day
@@ -258,7 +258,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 35, on which 57, 58, 59 and most pages stand; then the rest of 46 (a browser), which waits for nothing any more but 40, and that only on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: the rest of 46 (a browser), which waits for nothing any more but 40, and that only on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, 35, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stages 1 and 2 of 64, stage 1 of 28, of 46 and 30 are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -295,14 +295,15 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
 | 32 | All stages | none | Only `winrun`. The locks it needs are in 23 |
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
-| 35 | Stage 4 | `desktop.rs` | Stages 1 to 3 are built. 57, 58 and most pages wait for it |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
 | 46 | Stage 2, the launcher's window | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Very large. Stage 1 is built |
 | 48 | Stages 1 and 2 | `desktop.rs`, `mem.rs` | Measures only |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
+| 59 | Stages 1 to 4 | `sys.rs` | Large. Touches every text a person sees, so agree with whoever changes one |
 | 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
+| 66 | Stages 1 and 2 | `desktop.rs` | The rest waits for 46 and 56 |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
 | 75 | Stages 2 to 6 | `fs.rs`, `mem.rs`, `sock.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Stages 2 to 5 leave `mem.rs` alone. Stage 6: read 26 first |
 | 82 | Stage 1, two papers | none | The owner reads them before they are public |
@@ -317,7 +318,7 @@ and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest
 widen who can use it.
 
 With several agents, a first round that meets rarely: 32, 49, 18, 62 (stage 1)
-and 36. Then 28 and 35.
+and 36. Then 28.
 
 ## Decisions that shape several specs
 

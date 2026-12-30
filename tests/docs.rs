@@ -65,6 +65,14 @@ fn rows() -> BTreeMap<u8, Row> {
 fn done(r: &Row) -> bool { r.line.contains("**Built") }
 fn check(wrong: Vec<String>) { assert!(wrong.is_empty(), "\n{}\n", wrong.join("\n")); }
 
+/// What people copy is what the tests run (`the_app_that_the_guide_shows`), and it stays small.
+#[test]
+fn the_guide_shows_the_app_that_runs() {
+    let (guide, app) = (read("docs/EXTENDING.md"), read("system/userland/src/bin/to-do.rs"));
+    let shown = section(&guide, "A desktop app").split("```rust\n").nth(1).and_then(|s| s.split("```").next()).expect("no app in it");
+    assert!(shown == app, "the app in docs/EXTENDING.md isn't the one in to-do.rs");
+    assert!(app.lines().count() <= 30, "the app has more than 30 lines");
+}
 #[test]
 fn every_spec_has_its_parts() {
     let mut wrong = vec![];

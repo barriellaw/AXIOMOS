@@ -25,9 +25,17 @@ impl Ring {
     }
     /// Whether there is room for more from a mouse.
     fn room(&self) -> bool { (self.w + N - self.r) % N < N / 2 }
+    /// While there is little room, a movement takes the place of the one before it. So a click still comes in its order, however far the mouse went first.
+    fn point(&mut self, m: [u32; 4]) {
+        // Buttons, and whether it is a place or a way.
+        const SAME: u32 = 0x1_0038;
+        if !self.room() && let In::Pointer(last) = &mut self.buf[(self.w + N - 1) % N] && last[0] & SAME == m[0] & SAME && m[0] & 0x1_0000 == 0 && (last[3], m[3]) == (0, 0) { *last = m; }
+        else { self.put(In::Pointer(m)); }
+    }
     fn put(&mut self, i: In) { if (self.w + 1) % N != self.r { self.buf[self.w] = i; self.w = (self.w + 1) % N; } }
 }
-/// Called from the tick: moves what waits into our own queue. What is typed and clicked between two of these has no order any more.
+/// Called from the tick: moves what waits into our own queue. Keys first: which of what was typed and clicked between two of these came first, nobody
+/// can say any more. The tick isn't served in the middle of a system call, so that can be as long as the longest one.
 pub fn poll() {
     let q = RING.get();
     for _ in 0..32 {
@@ -38,12 +46,12 @@ pub fn poll() {
         if mouse && !q.keeps(b) { continue; }
         q.put(In::Byte(b, mouse));
     }
-    // What there is no room for stays with the virtual computer: a button that is let go must not get lost.
-    while *VMMOUSE.get() && q.room() {
+    // The last places are for keys. What there is no room for stays with the virtual computer, which has some of its own.
+    while *VMMOUSE.get() && (q.w + N - q.r) % N < N - 64 {
         let n = vmware(40, 0)[0];
         if n >> 16 == 0xFFFF { vmware(41, 0x4541_4552); vmware(41, 0x5342_4152); break; }
         if n & 0xFFFF < 4 { break; }
-        q.put(In::Pointer(vmware(39, 4)));
+        q.point(vmware(39, 4));
     }
 }
 /// For the loop of a driver that waits for its device on the spot. The keyboard itself keeps only a few keys, and asking it costs far more

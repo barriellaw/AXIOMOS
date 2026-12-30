@@ -3426,7 +3426,7 @@ fn alt_f4_closes_the_window_in_sight() {
 /// Not a test of its own: the next test runs this inside AXIOM. Many threads that each keep the kernel busy for a while in every call, so that the desktop has
 /// no turn for seconds.
 #[test]
-#[ignore = "runs inside AXIOM, started by a_key_and_a_click_keep_their_order"]
+#[ignore = "runs inside AXIOM, started by keys_and_clicks_keep_their_order"]
 fn slow_rounds() {
     if !Path::new("/axiom/winrun").exists() { return; }
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
@@ -3439,12 +3439,14 @@ fn slow_rounds() {
     for t in all { t.join().unwrap(); }
     println!("\nthat was all");
 }
-/// A person who types and then clicks means it in that order, also when a program keeps the desktop from having its turn meanwhile.
+/// What a person types and clicks counts in the order in which they did it, also when a program keeps the desktop from having its turn meanwhile, and however far
+/// the mouse went.
 #[test]
-fn a_key_and_a_click_keep_their_order() {
+fn keys_and_clicks_keep_their_order() {
     if !ready() { return; }
     let (data, own) = (save_disk("order", 1024), fs::read(std::env::current_exe().unwrap()).unwrap());
-    let mut d = desk_with("order", &data, &[("/axiom/slow", &own), ("/axiom/a", b"/axiom/slow --ignored --exact slow_rounds --nocapture\n")]);
+    let slow = b"/axiom/slow --ignored --exact slow_rounds --nocapture\n".repeat(2);
+    let mut d = desk_with("order", &data, &[("/axiom/slow", &own), ("/axiom/a", &slow)]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     loop {
         // Until the pointer hasn't followed for half a second. What comes in then waits in AXIOM.
@@ -3457,18 +3459,23 @@ fn a_key_and_a_click_keep_their_order() {
             still = if p == last { still + 1 } else { 0 };
             last = p;
         }
+        // Each click opens the menu. The key after it closes that and is gone, and the one after that is typed.
         d.keys("x");
         d.r.click(58, 776, 1);
+        d.keys("y z");
+        for i in 0..600 { d.r.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{}}}}}]}}}}", 9000 + i * 20)); }
+        d.r.click(58, 776, 1);
+        d.keys("v w");
         if d.r.picture() == last { break; }
-        // It had its turn in between, so this shows nothing.
-        d.keys("esc");
+        // It had its turn in between, so this shows nothing. The program runs a few times.
+        d.keys("ctrl+u");
+        std::thread::sleep(Duration::from_millis(300));
     }
-    shows(&mut d, "Terminal", &["that was all"], &draw::MONO);
-    let p = d.r.picture();
-    assert!(shown(&p, "Turn off", &draw::UI).is_some(), "the key closed the menu that was opened after it");
-    d.keys("esc");
+    // The desktop has its turn when the program ends, and that can be after its second time.
+    let p = loop { let p = d.r.picture(); if ["xzw", "that was all"].iter().all(|w| shown(&p, w, &draw::MONO).is_some()) { break p; } d.r.wait("the keys in the order in which they were typed: xzw"); };
+    assert!(shown(&p, "Turn off", &draw::UI).is_none(), "the last click came after the keys that were typed after it");
     d.menu(0);
-    d.off("turning off after a click");
+    d.off("turning off after keys and clicks");
     let _ = fs::remove_file(data);
 }
 

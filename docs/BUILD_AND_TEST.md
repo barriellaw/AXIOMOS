@@ -557,6 +557,14 @@ without: nearly every Linux program asks for 334 (`rseq`), for example.
 - A translator that prints `[<what>, not there]` on a line of its own gets into the report
   without further work.
 
+### One test many times
+
+`./again.sh NAME [TIMES] [AT ONCE] [busy]` builds the tests, runs that one as often as you say and counts: `./again.sh a_shaky_hand 200 16 busy`. `NAME` can be a part, if it fits only one test; `crypto:nonsense_does_no_harm` says in which file, when two have one of that name. `busy` keeps every processor of
+this computer at work beside it and makes `limit()` in the tests four times as long; times that a test sets itself stay as they are. All of it runs behind your other programs. For each run that failed there is a folder with what it said, and with a picture of the screen when AXIOM wasn't turned off
+(it ends in `stuck.ppm`). Ends with 1 when one failed, and with 2 when it couldn't be run. Don't change files or build while it runs: it uses the disk that was built.
+
+Use it before you call a failure luck. A lost click and a slow computer look the same to a test: it waits until its time is over.
+
 ### When a test fails
 
 - `missing: <text>` followed by AXIOM's output: read the output. The kernel's own lines start

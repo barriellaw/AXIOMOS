@@ -56,6 +56,7 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
+| `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
 | `site/` | The website, getaxiomos.org: pages made from `builds/`, and the Cloudflare Worker for downloads. Uses Bun, not cargo. Ignored here, because it is its own git repository, `barriellaw/axiomossite` on GitHub: commit its changes there, and **never delete it**. `site/README.md` says how to test and publish it. Publish only when the owner asks |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
@@ -106,6 +107,7 @@ cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
 cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now
 cargo run -- --cd FILE.iso        # start AXIOM from an ISO file
+./again.sh NAME 200 16 busy       # one test 200 times, 16 at once, with every processor kept busy beside it
 ./save-build.sh                   # save a checked ISO of the last commit in builds/
 cargo test                        # build, boot AXIOM headless, run every check
 cargo test --test axiom <name>    # one end-to-end test, by function name
@@ -153,6 +155,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Every address a program supplies goes through `mem::user`, `mem::user_mut`, `mem::get`,
   `mem::put` or `mem::cstr`. After anything that waits, check the buffer again with
   `mem::still`: another thread may have unmapped it.
+- What is typed and what is clicked goes through the one queue in `ps2.rs`, in the order in which it came. A device that brings a third kind puts it there too, and whatever takes long asks for both (`ps2::listen`).
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.

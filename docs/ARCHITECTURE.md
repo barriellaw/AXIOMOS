@@ -292,7 +292,10 @@ guess each new moment from the answers before and after it.
 
 - `ps2.rs` reads the keyboard and mouse, and QEMU's absolute pointer when it is offered. The tick does that while a program runs or nothing
   does, and `blk.rs` once a millisecond while it waits for a disk: the keyboard itself keeps only a few keys. Half the room for what was heard is for
-  keys, and a mouse's message is kept whole or not at all.
+  keys, and a mouse's message is kept whole or not at all. Keys and the pointer wait in one queue, in the order in which they came: otherwise a click overtakes the key before it when
+  the desktop had no turn for a while, and the key closes the menu that the click opened. When there is little room, a movement takes the place of the one before it, so that a click still
+  comes in its order. What came between two looks has no order any more, and keys are taken first. The tick isn't served in the middle of a system call, nor when the virtual processor has no turn, so that
+  can be long: a key that is pressed straight after a click then counts before it.
 - What a key gives is said by `system/keys.rs` alone, for each layout: the sign with Shift and on the third level (right Alt on every keyboard but the US one), and the key's number for Windows. The kernel asks it when a key comes and hands on a whole
   `char`. A window event has the key's own number third, the letter fourth, what was held fifth (1 Shift, 2 Control, 4 Alt, 8 third level, 16 Caps Lock is on) and the layout sixth. `xserver` and `winrun` compile the same file, because their programs
   want to know more about a key than its letter. A letter typed with the third level is text: Control and Alt count as up. Control goes by the letter on the key.

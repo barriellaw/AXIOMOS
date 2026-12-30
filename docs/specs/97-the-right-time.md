@@ -37,8 +37,8 @@ knot rare: a PC's clock that can't be right is replaced by a date AXIOM is sure 
 **The clock jumps, it isn't bent.** Making seconds a little shorter until the clock is right was turned down: nothing below 2 seconds is corrected
 at all, and above that a person would wait for hours.
 
-**The PC's clock may be somebody else's too.** Windows keeps local time in it and changes it by an hour twice a year. So AXIOM **never writes it when it is off by about a multiple of a quarter of an hour**: that is no slow clock, it is another zone or another
-rule for summer. Everything else is a clock that runs wrong, and is put right.
+**The PC's clock may be somebody else's too.** Windows keeps local time in it and changes it by an hour twice a year. So AXIOM **leaves alone what is a multiple of a quarter of an hour**: that is no slow clock, it is another zone or another
+rule for summer. Only what is left over is a clock that runs wrong, and is put right.
 
 **A short program, not a service.** The desktop starts `/axiom/clock ask`, as it starts the watcher over services, and the program ends when it knows. A service was turned down: the watcher writes down each start, and today a start of AXIOM in which nothing happened writes nothing.
 
@@ -56,7 +56,7 @@ rule for summer. Everything else is a clock that runs wrong, and is put right.
 | `system/userland/src/clock.rs` | **new**. What to do with an answer. No system calls; tested on the host |
 | `system/userland/src/bin/clock.rs` | **new**. `/axiom/clock` |
 | `system/userland/src/bin/fetch/http.rs`, `tests/fetch.rs` | `Head` gets `age` |
-| `system/userland/src/bin/services/read.rs`, `system/userland/src/bin/services/main.rs` | Whether the clock is set is asked of the kernel |
+| `system/userland/src/bin/services/read.rs`, `system/userland/src/bin/services/watch.rs`, `system/userland/src/bin/services/main.rs` | Whether the clock is set is asked of the kernel |
 | `build.rs` | The date of the last commit, for the kernel; `put` lines |
 | `tests/clock.rs` | **new**. `clock.rs` and `pc-clock`, without QEMU |
 
@@ -81,27 +81,29 @@ Who may: anyone until 51 is built, and `log_passing!` names the program. From 51
 ### Whoever waits for a time of day
 
 - **Only a timer that was set to a fixed time of the first clock moves.** One that was set as "in 10 minutes" isn't touched, although `wall` is true for it today: `Timer` gets `fixed`, set in `set` when `time` and `wall` are both true, and the difference that held then.
-- Every function of `Timer` first compares that difference with the present one. If they differ, `at` moves by as much the other way (never below 1), and `before` goes up by one, so that `Open::arrivals` never shows an old number: a program with edge-triggered epoll would hang. Then the new difference is kept.
-- What is past now is ready at once. `read` gives the number of turns, as `due` does already; a signal comes once, with the rest as its overrun.
+- Every function of `Timer` first compares that difference with the present one. If they differ, `at` moves by as much the other way (never below 1), and `before` becomes `fired` + 1, as in `Timer::set`, so that `Open::arrivals` never shows an old number, also when it had rung several times: a program with edge-triggered epoll would hang. Then the new difference is kept.
+- What is past now is ready at once. What had rung before the jump and wasn't read stays there to be read, also after a jump back. `read` gives the number of turns, as `due` does already; a signal comes once, with the rest as its overrun.
 - `Proc::plan` is called for every program after a jump: `task::alarms` looks at `Proc::next` and not at the timers.
 - `timerfd_settime` with flag 2 (`TFD_TIMER_CANCEL_ON_SET`, together with 1): `read` answers 125 once after a jump, and `poll` says there is something to read.
 - 230 on clock 0 with a fixed time, and futex waits with `0x100`, work `wake_at` out from the time of day **each time they go round**. At a jump every thread that sleeps until a time is woken once. So each such wait must look at its own time before it says that it has passed: check that in all callers of `rest` and `doze`.
-- 63's watcher works its times out anew at a jump. **Two things change there.** It asks the kernel whether the clock is a guess (`status`, bit `0x1000`) in place of comparing with `SET` in `read.rs`; `settled` stays as it is. And a clock that is put right while a job with `every` runs makes it run twice today (63, "Known gaps"): mend that in stage 1.
+- 63's watcher works its times out anew at a jump. **Two things change there.** It asks the kernel whether the clock is a guess (`status`, bit `0x1000`) in place of comparing with `SET`, **in all three places:** `settled` and `next` in `read.rs`, and `tick` in `watch.rs`. While it is a guess, `settled` gives back what it was given and `next` nothing for `at`; when it stops being one, `tick` does what it does today when `SET` is passed. A guess is always later than 2026, and often months old: with the old comparison every last start would be dropped, and
+  all jobs with `at` would run at once when the clock is right, which 63 forbids. The bound `SET` inside `settled` stays. And a clock that is put right while a job with `every` runs makes it run twice today (63, "Known gaps"): mend that in stage 1.
 
 ### A PC's clock that can't be right
 
 The loader's time counts if it is in 2026 or later, as now. Otherwise it is **a guess**: the later of the date of the last commit (`build.rs` asks `git log -1 --format=%ct`; without git, 1 January 2026) and the date in `/var/lib/axiom/clock`. The log says `[axiom] the PC's clock says <date>, which can't be`.
 
 - That file holds one line, seconds since 1970, written after a time was confirmed by the network, at most once a day and never in a start in which nothing was confirmed. It is read after `save::init`, so files of the start-up disk keep the commit's date. More than 32 bytes, not a number, before the commit's date or more than 5 years after it: as if it weren't there.
-- 82 adds: never earlier than the newest signed thing seen. It raises the guess in the same place.
+- A clock that is more than a day earlier than that file's date is a guess too: a day, because local time can be 14 hours off. One between 2026 and the commit is believed when there is no such file: the tests rest on that.
+- 82 adds the newest signed thing seen, in the same two places.
 
 ### Asking
 
 - **`network-time yes`** or `no` in `/etc/axiom/settings`. What holds without a line is one constant, `ASKS`: **`no` until the owner has published the address** (see open questions).
 - **When:** the desktop starts `/axiom/clock ask` 5 seconds after a network is there, then once a day; after a failure in 5 minutes, then twice as long each time, up to 6 hours. Never two at once. In a script there is no desktop, so never; in a safe start and with `--no-net` there is no network.
-- **The question:** `https://getaxiomos.org/time`, 10 seconds at most. The answer is at most 32 bytes: milliseconds since 1970 in digits, and a line end. An `Age` above 0 came out of somebody's store and is refused, and so is a redirect. `http.rs` of `fetch` reads it, by `#[path]`.
+- **The question:** `https://getaxiomos.org/time`, 10 seconds at most. **The address is a constant. No argument, variable or setting changes it:** from 51 on this is the one program that may set the clock, and whoever could give it an address of their own could set it. For tests `/etc/hosts` leads that name to an address that QEMU passes on to the test's server on port 443 (`guestfwd`, **not tried yet**), with the test's list in the place of `/axiom/roots.pem`. The answer is at most 32 bytes: milliseconds since 1970 in digits, and a line end. An `Age` above 0 came out of somebody's store and is refused, and so is a redirect. `http.rs` of `fetch` reads it, by `#[path]`; `ask` there is told whether the connection stays open and whether it names itself, which it always does today. A server that closes all the same: the one answer there is counts.
 - **What it says about AXIOM:** nothing. No name, no version, no number. The server sees an address on the Internet, as with news of updates (53).
-- **`judge(sent, came, answer, now)`** in `clock.rs`: `sent` is when the question itself went out, on a connection that was there already. The answer is taken for the middle. More than 1 second between them: ask again on the same connection, 3 times at most, and take the shortest. Off by no more than 2 seconds and half that gap: `Fine`. Before the commit's date: `Refused`. Else `Set(to)`. After `Fine` and `Set` it clears `0x40`.
+- **`judge(sent, came, answer, now, least)`** in `clock.rs`, `least` being the commit's date from `build.rs`: `sent` is when the question itself went out, on a connection that was there already. The answer is taken for the middle. More than 1 second between them: ask again on the same connection, 3 times at most, and take the shortest. Off by no more than 2 seconds and half that gap: `Fine`. Before the commit's date: `Refused`. Else `Set(to)`. After `Fine` and `Set` it clears `0x40`.
 - **More than 5 minutes off,** the person hears it once: `The clock was <n> minutes slow and was put right.` (`hours`, `days`; `fast`.)
 - **The certificate isn't valid on this date** (`Why::Time` in `fetch`): a window, once in each start: `AXIOM can't check what time it is.` / `This computer says <day> <month> <year>, <time>. Is that right?` `It's right`, `Set the clock`. Somebody on the network can bring that window up with an old certificate of their own. So `It's right` only closes it: it confirms nothing, and the PC's clock isn't written because of it.
 - Exit codes: 0 known, 1 couldn't ask, 2 the date was in the way.
@@ -114,12 +116,13 @@ exists twice means the first. Settings: `Date and time`, with day, month, year, 
 ### The PC's own clock
 
 - **`pc-clock local`** in `/etc/axiom/settings`, or `utc`, which holds without a line. With `local` the kernel takes the zone's offset off the loader's time, **once, in `settings::init`**; for the hour that comes twice, the later one. A line that is written later counts from the next start: `settings::apply` runs at every change, and would take the offset off again.
-- **It is noticed, not guessed:** when the time from the network shows that the PC's clock was off at the start by the zone's present offset, to within 2 minutes, and that offset isn't 0, `clock` writes `pc-clock local`, once, and says so: `This PC's clock runs on local time, as Windows wants it. AXIOM leaves it that way.` 55 writes the line itself when it finds Windows.
+- **How far it is off** is the PC's clock at the start against the time as it is known now: line `clock-at-start` in `/proc/axiom` (104 has the file; whoever is first makes it) gives the loader's time and `now_ns` then. Its **quarters** are the nearest multiple of 15 minutes, 0 below 10 minutes; the **rest** is what is left over, never more than 7.5 minutes but for that case.
+- **It is noticed, not guessed:** when the time from the network shows that the quarters are the zone's present offset, and that offset isn't 0, `clock` writes `pc-clock local`, once, and says so: `This PC's clock runs on local time, as Windows wants it. AXIOM leaves it that way.` 55 writes the line itself when it finds Windows.
 - Until a zone is chosen that can't be told. AXIOM's own time is right all the same, from the network, at each start.
 - What the firmware says about a zone (`TimeZone` in its `EFI_TIME`) isn't believed. **Not confirmed:** that many PCs give "unknown" whatever is true; look at the reference PC and one other in stage 4.
-- **Writing it,** in `power`, after `save::now` and before turning off or restarting. Only when the time was confirmed; when the PC's clock, as it was at the start, is off by more than 2 seconds from what `pc-clock` says it should be; and **when that isn't within 2 minutes of a multiple of 15 minutes** other than 0. More than 14 hours off is always a wrong clock.
+- **Writing it,** in `power`, after `save::now` and before turning off or restarting. Only when the time was confirmed and the rest is more than 2 seconds. **What is written is the right time with the quarters left as they were:** a clock on New York's time that is 5 minutes slow is off by 5 hours and 5 minutes, and gets back only the 5. More than 14 hours off is always a wrong clock: then what `pc-clock` says is written. **A clock that is wrong by hours and shares its PC with nobody** stays wrong by them, and AXIOM corrects itself from the network at each start; `clock set-pc` writes it on a person's word.
 - By the firmware's `GetTime` and then `SetTime` (24 and 32 bytes into the runtime services; `ResetSystem`, which `power` calls already, is at 104), with the same page tables and care. The fields for zone and summer go back as `GetTime` gave them.
-- **Firmware that hangs there** would keep the PC on, and each time again. So before the call a file `/var/lib/axiom/clock-try` is made and saved, and afterwards deleted and saved. A start that finds it never writes the PC's clock again, and the log says so.
+- **Firmware that hangs there** would keep the PC on, and each time again. So before the call a file `/var/lib/axiom/clock-try` is made and saved, and afterwards deleted and saved. If it can't be saved, the PC's clock isn't written. A start that finds it never writes the PC's clock again, and the log says so.
 - **After sleep** (43, step 7) only how far the PC's clock moved while asleep is added, never its time itself.
 
 ## Stages
@@ -127,7 +130,7 @@ exists twice means the first. Settings: `Date and time`, with day, month, year, 
 1. **The clock can be set:** the calls, timers, sleepers, the guess, 63's two changes. With `attack`.
 2. **By hand:** `/axiom/clock`, Settings.
 3. **From the network,** against a server of the test. `ASKS` stays `no`.
-4. **The PC's own clock:** `pc-clock`, noticing it, writing it back. In QEMU with `-rtc base=localtime`, then on the reference PC.
+4. **The PC's own clock:** `pc-clock`, noticing it, writing it back. In QEMU, as the test below does it, then on the reference PC.
 
 ## Done when
 
@@ -137,10 +140,11 @@ exists twice means the first. Settings: `Date and time`, with day, month, year, 
 
 ## Tests
 
-- `tests/clock.rs`: `judge` with late, negative, huge and cut answers; both nights when clocks change; `pc-clock` for every zone of this computer, there and back; the rule of 15 minutes.
+- `tests/clock.rs`: `judge` with late, negative, huge and cut answers; both nights when clocks change; `pc-clock` for every zone of this computer, there and back; the rule of 15 minutes: every zone, 5 minutes slow and 5 fast.
 - `the_clock_can_be_set`: `waits` gets a part that runs only inside AXIOM, where no other clock is touched: a timer for a fixed time that is jumped over rings; one set as "in 10 minutes" doesn't; one that repeats gives its turns; a jump back and edge-triggered epoll; 125 where asked for; a sleep by the first clock isn't shortened; `date` agrees.
-- `the_network_puts_the_clock_right`: QEMU with `-rtc base=` a day after the last commit, worked out by the test, and a server on this computer with a certificate from the test's own list, as `fetch_goes_by_the_clock` does. Then a server that lies: an answer from 1999, a megabyte, an `Age`, a redirect, none at all, an unknown maker. The clock stays.
-- `a_pc_shared_with_windows`: `-rtc base=localtime` with no zone chosen, with one, and an hour off: what the PC's clock says after turning off, read with a second start.
+- `the_network_puts_the_clock_right`: QEMU with `-rtc base=` two hours ahead of this computer's clock, which lies in the 30 days for which the test's certificates count, and a server on this computer with a certificate from the test's own list, as `fetch_goes_by_the_clock` does. Then a server that lies: an answer from 1999, a megabyte, an `Age`, a redirect, none at all, an unknown maker. The clock stays.
+- `a_pc_shared_with_windows`: `-rtc base=` with a fixed date and a zone's offset worked in, the zone given with `opt/axiom/zone`; with no zone chosen, with one, an hour off, and 5 minutes slow besides. AXIOM **restarts inside the same QEMU** (`changed_run` with `reboot`), and the loader's time after it is what was written: a new QEMU would read `base` again.
+- `tests/services.rs`: a last start later than the guess is still there afterwards, and nothing runs at once when the clock is put right.
 - The tests that start with a clock in 2020 or in 2026 (`fetch_goes_by_the_clock`, those of `services`) go on; the one that expects `The clock isn't set` now gets it from `0x1000`.
 - A desktop with a small save disk and no network, started twice: the second start writes nothing.
 - `attack`: 227, 164, 159 and 305 with bad addresses, times below 0 and at the end of 64 bits; setting the clock 100,000 times while 32 timers wait: the log has two lines of it at most for each minute.

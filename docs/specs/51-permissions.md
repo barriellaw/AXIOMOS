@@ -118,7 +118,7 @@ it through `/axiom/assist` (79).
 
 - An X11 program can't read another program's window, send it keys, or hear its keys. Spec 07's
   server gives each app its own view of the window tree.
-- Reading the clipboard without a key press by the person: refused, and shown once as a small line. For X11 programs it is `xserver` that reads: judge the program it reads for.
+- Reading the clipboard without a key or a press of the mouse by the person in that program's window within the last second: refused, and shown once as a small line (102 has what files need besides). For X11 programs it is `xserver` that reads: judge the program it reads for.
 - D-Bus: each app talks to the services named in its recipe.
 
 ### `ALLOW(op, buf, len)` (`0xA015`)

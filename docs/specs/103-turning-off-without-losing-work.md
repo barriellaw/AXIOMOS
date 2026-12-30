@@ -25,7 +25,7 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 
 **The windows close, one by one, as if a person closed each.** Every program already knows that: it asks about its own work in its own words. When the last window is gone, AXIOM turns off. A list of "programs with unsaved work", which programs would have to report, was turned down: almost none would, and AXIOM would say that all is well.
 
-**Nobody is ended without a person's press.** After a while the page says who is still there. It never counts down, but for a battery that is nearly empty.
+**Nobody who still has a window is ended without a person's press.** After a while the page says who is still there. It never counts down, but for a battery that is nearly empty.
 
 **What comes back is what was open, not how it was.** The programs with the files they were started with, in their places. Saying more would be a promise that AXIOM can't keep for programs it didn't write.
 
@@ -36,7 +36,10 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 | `system/kernel/src/desktop.rs` | `Leaving`, the page; `ask_stop` begins it; the list is written and read; Notes' drafts |
 | `system/kernel/src/open.rs` | **new**. The list of what was open and the head of a draft, as text. Imports nothing from the kernel |
 | `system/kernel/src/settings/text.rs` | The key `open-again` |
+| `system/kernel/src/main.rs` | With an empty battery nothing is asked any more |
 | `system/userland/src/kit/ui.rs` | `Event::Leave`, `ui.leaving()` |
+| `system/userland/src/bin/xserver/input.rs` | The third value of event 5 |
+| `system/userland/src/bin/winrun/res.rs` | An open menu closes at 5 and 15 and hands both on to `pump`. Today its loop drops them |
 | `system/userland/src/bin/winrun/gui.rs` | `WM_QUERYENDSESSION`, `WM_ENDSESSION`; `DefWindowProcA` and `DefWindowProcW` answer 1 to the first |
 | `tests/open_again.rs` | **new**. `open.rs`, without QEMU |
 
@@ -48,10 +51,10 @@ people put restarts off, and with them the updates of 53. And 43 will turn a lap
 
 1. **Can the files be kept?** `save::may_stop` is asked first, while everything is still open, and what it says today comes then. With `why` 3 it goes on whatever the answer.
 2. A second one while the first runs only changes `why`. New programs can't be started from the desktop meanwhile; one that starts another can.
-3. The list of what is open is made now, before anything closes. `Don't turn off` deletes it again.
-4. Every program with a window gets **event 15 once,** on its frontmost window: `[window, 15, why, seconds, 0, 0]`; `seconds` is 0 where there is no end. Then every window without an owner, from the front to the back, gets **event 5**. A program that doesn't know 15 passes over it (the kit, `winrun` and `xserver` do, for every number they don't know) and does with 5 what it always does. One that knows it can put its work
+3. The list of what is open is made now, before anything closes, and stays in memory.
+4. Every program with a window gets **event 15 once,** on its frontmost window without an owner: `[window, 15, why, seconds, 0, 0]`; `seconds` is 0 where there is no end. Then every window without an owner, from the front to the back, gets **event 5**, with a 2 as its third value: nobody pressed this window's button. `xserver` ends a program at once that can't be asked (one without `WM_DELETE_WINDOW`); with a 2 it leaves it alone, and it stands on the page. **Terminals come last,** when no program has a window any more. A program that doesn't know 15 passes over it (the kit, `winrun` and `xserver` do, for every number they don't know) and does with 5 what it always does. One that knows it can put its work
    aside and close without a question. Notes with changes ask as today.
-5. A window that is gone is done. New windows of programs, which are mostly their questions, come to the front as always.
+5. **Done is a program that has ended,** not one whose window is gone: many write their file or their settings after that, and `power` waits for nobody. For X11 programs it is the process that the desktop started. One that had a window and is still there without one: the page says `<name> is finishing`; after 10 seconds it gets signal 15, and 5 seconds later nobody waits for it any more. It has no window left to ask with. New windows of programs, which are mostly their questions, come to the front as always.
 6. **After 3 seconds with something left the page comes:**
 
 ```
@@ -67,12 +70,12 @@ Still open:
 
 - **Nothing covers the page:** it is drawn over every window at the right edge, 420 dots wide, and moves to the left one when a program's newest window lies under it. Its buttons take no press in the first half second: it comes by itself, and a click may be meant for something else.
 - `isn't answering`: it hasn't read event 5 after 5 seconds, as today's rule for a program that is stuck. `waits for you to choose a file`: the box is open, and it gets no event until it is closed. Everything else: `is still open`. **The page doesn't say that a program has a question:** the kernel can't know that.
-- **X11 programs:** the server reads for all of them, so theirs always say `is still open`, and have `Close it anyway` after 5 seconds. It sends event 5 a second time, which ends only that program, if it stays silent (`input.rs`); never signal 9 to the window's process, which is the server. When the server itself hasn't read for 5 seconds, all of them say `isn't answering`, in one row: `Linux programs with windows`.
-- `Don't turn off` ends it all. What has closed stays closed; the page then says `3 windows were closed.` with `Open them again`, which uses the list.
-- `Turn off anyway` asks no second time, and says beside it what it means: `What isn't saved in these 2 windows will be lost.` Windows of Notes aren't counted there: `Notes keeps what you typed.` Enter never presses it. A box for a file that is open is closed with "nothing chosen".
-- When no window is left, or by that button: `stop(restart)`, and from there everything as today: `main::leave`, services, `power`.
-- **Programs without a window** (in a terminal): a Terminal in which something other than the shell is in front counts as a window, with `<name> is still running in it.` The shell alone closes without a word. A command begun with `&` isn't looked for. Closing a Terminal is what it is today.
-- **With `why` 3** the page has 60 seconds, shown and counted, and then does `Turn off anyway`. **Not confirmed** that 3% lasts that long: measure it with 43 on the reference PC. Drafts are written first.
+- **X11 programs:** the server reads for all of them, so theirs always say `is still open`, and have `Close it anyway` after 5 seconds. It sends event 5 with a 1 as its third value, and the server then ends that one program whatever it said. Without the 1 a program that shows its question has been heard, and would only be asked again; never signal 9 to the window's process, which is the server. When the server itself hasn't read for 5 seconds, all of them say `isn't answering`, in one row: `Linux programs with windows`.
+- `Don't turn off` ends it all. What has closed stays closed; the page then says `3 windows were closed.` with `Open them again`: those entries of the list whose program or window is gone. The list goes when the page is closed.
+- `Turn off anyway` asks no second time, and says beside it what it means: `What isn't saved in these 2 windows will be lost.` Windows of Notes are counted there until stage 3. From then on the button first writes every draft and calls `save::now()`, and in their place stands `Notes keeps what you typed.`, but only when `save::keeps()`. If the writing fails, the page stays and says so. Enter never presses it. A box for a file that is open is closed with "nothing chosen".
+- When nobody is left, or by that button: **the list is written, or an old one deleted, as `open-again` says;** then `stop(restart)`, and from there everything as today: `main::leave`, services, `power`.
+- **Programs without a window** (in a terminal): a Terminal in which something other than the shell is in front counts as a window, with `<name> is still running in it.` So does one whose session has any other process than the shell, begun with `&` for instance: closing a Terminal sends 9 to all of them, and `kcalc &` would be ended in the middle of its question. The shell alone closes without a word.
+- **With `why` 3** the page has 60 seconds, shown and counted, and then does `Turn off anyway`. **Not confirmed** that 3% lasts that long: measure it with 43 on the reference PC. Drafts are written first. Then neither `stop` nor `services` asks `may_stop` again: it calls `leave(false, false)`. Programs that saved meanwhile may have filled the disk, and AXIOM would stay on, with everything closed, until the battery is empty.
 
 ### Windows and the kit
 
@@ -105,12 +108,12 @@ place 200 140 640 480
 - **Read once,** at the start of the desktop. **Then it is deleted, `save::now()` is called, and only then is the first program started.** Without that the deletion would reach the disk up to 30 seconds later, and a program that brings AXIOM down would do so at every start. In a safe start it is left alone and nothing is opened.
 - The first windows a program makes within 20 seconds get its places, in order, if at least the title lies on the screen.
 - What is gone is said in one message for all: `Not opened again, because they aren't there any more: <names>.`
-- **`open-again yes`** or `no` in `/etc/axiom/settings`, and a row in Settings: `Open again what was open`. Without a line: after `Restart` yes, after `Turn off` no. A line holds after 53's update as well.
+- **`open-again yes`** or `no` in `/etc/axiom/settings`, and a row in Settings: `Open again what was open`. Without a line: after `Restart` and an empty battery yes, after `Turn off` and signing out no. A list that is there at the start is always opened: whether to was decided when it was written. A line holds after 53's update as well.
 - Left out: tries (73), what an assistant started (79), and everything on a station (81). A person who has forbidden an app `start-up` (51) hasn't forbidden this: it was open, and they were asked by the row in Settings.
 
 ### Drafts
 
-While a Notes window has changes, its whole text is written to `drafts/<n>` 5 seconds after the last key, and at the latest every 30 seconds, and `save::now()` is called. `<n>` is the lowest number that no file there has; the window keeps it. Windows' own numbers begin at 1 at each start and would write over an old draft.
+While a Notes window has changes, its whole text is written to `drafts/<n>` 5 seconds after the last key, and at the latest every 30 seconds, and `save::now()` is called. `<n>` is the lowest number for which neither `<n>` nor `<n>.opening` is there; **no rename in that folder ever replaces a file** (`renameat2`, flag 1), or a new text would take the place of the one that was kept; the window keeps it. Windows' own numbers begin at 1 at each start and would write over an old draft.
 
 - First lines, as in the list: `path`, and `was <length> <sum>`, the length and SHA-256 of the file as it was read or last saved; then an empty line and the text. The file's number and version, by which 28 notices a change, are new after each start.
 - It goes when the text is saved, or thrown away by a person's `Don't save`.
@@ -134,9 +137,9 @@ While a Notes window has changes, its whole text is written to `drafts/<n>` 5 se
 ## Tests
 
 - `tests/open_again.rs`: there and back with names of every byte; cut, huge and nonsense files never panic; 41 entries.
-- `turning_off_asks_everybody`: `to-do`, `clicker.exe`, `yad`, `stuck`, which never answers, and `sleep` in a Terminal. Every button of the page. A program that makes a new window as large as the screen each time one closes: the page is still there and `Turn off anyway` works. Two X11 programs, one of them stopped: `Close it anyway` ends that one alone. A disk that can't be written: AXIOM says so before anything closes.
+- `turning_off_asks_everybody`: `to-do`, `clicker.exe`, `yad`, `stuck`, which never answers, and `sleep` in a Terminal. Every button of the page. A program that makes a new window as large as the screen each time one closes: the page is still there and `Turn off anyway` works. Two X11 programs, one of them stopped: `Close it anyway` ends that one alone. One that shows its question: the button ends it. One without `WM_DELETE_WINDOW`: nothing happens to it before a press. `yad &` typed in a Terminal. A Windows program with its menu open. One that writes its file 2 seconds after its window has gone: the file is there after the start. A disk that can't be written: AXIOM says so before anything closes.
 - `windows_programs_are_asked`: three samples: one that knows nothing of `WM_QUERYENDSESSION` and asks at `WM_CLOSE`; one that says 0; one that saves and says 1.
-- `notes_keeps_a_draft`: the power cut as in `a_power_cut_at_any_write_leaves_a_whole_save`; drafts of two windows; one of a file that was changed meanwhile; an old draft beside a new window; `crash_on_purpose` while one is opened.
+- `notes_keeps_a_draft`: the power cut as in `a_power_cut_at_any_write_leaves_a_whole_save`; drafts of two windows; one of a file that was changed meanwhile; an old draft beside a new window; `crash_on_purpose` while one is opened, then a new window with changes, then another start: both texts are there.
 - `what_was_open_comes_back`, and `a_program_that_stops_axiom_does_so_once`: with `crash_on_purpose` behind the first program of the list.
 - 28's tests of turning off still pass, or say in the commit why their words changed.
 - `attack`: a program that floods the desktop with windows while it turns off; a list of what was open with addresses in place of numbers.

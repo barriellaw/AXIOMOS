@@ -42,7 +42,7 @@ commands it is the same way, so there is only one.
 | `system/kernel/src/ps2.rs` | Counts of what came in |
 | `system/kernel/src/main.rs` | The setting; `driven::poll` in the loop |
 | `src/lib.rs` | A function that callers use **after** they gave the log's `-serial`: QEMU numbers them in order, and the log must stay the first. `Line`, which talks to it |
-| `system/userland/src/kit/mod.rs` | Writes down its controls and text when AXIOM is driven |
+| `system/userland/src/kit/mod.rs`, `system/userland/src/kit/ui.rs` | Writes down its controls and text when AXIOM is driven. A control keeps its name then: today `places` gives kind and place, and the number made of the name can't be turned back |
 | `src/drive.rs` | **new**. The commands, and writing a PNG |
 | `src/main.rs` | `--drive`, `--do` |
 | `tests/common/mod.rs`, `tests/axiom.rs` | `Remote` waits by asking. The fixed sleeps go |
@@ -62,16 +62,16 @@ Text in UTF-8, one question a line, at most 4 KB. The answer is lines and then o
 | `took` | `moves 12 downs 3 ups 3 wheels 0 keys 40 at 640 400`: what the kernel's input has handed on since the start, and where the pointer is. `keys` counts presses and releases |
 | `settled` | `yes`, as soon as it is so. After 5 seconds `no: "Notes" hasn't taken its events` or what else is missing |
 | `windows` | From the back to the front: `7 front x y w h program "Title"`, and `hidden` for one that is put away. Kinds: the names in `Body`, small. Without a window in front: no `front` |
-| `controls 7` | `button "Save" x y w h on`, one for each; kinds `button`, `line`, `field`, `list`. For the kernel's own windows, the menu (`menu`) and the bar (`bar`). An app made with the kit: what it wrote (below). Any other program's window: `no: this program doesn't say what is in it` until 58 |
-| `text 7` | What stands in a Terminal, Notes, a message or an app made with the kit, as lines |
+| `controls 7` | `button "Save" x y w h on`, one for each; kinds `button`, `check .. on\|off`, `choose "Name" "value"`, `field`, `list`, and after a list each line of it that is in sight, as `line "name" x y w h`. For the kernel's own windows, the menu (`menu`), the bar (`bar`) and 103's page (`page`). An app made with the kit: what it wrote (below). Any other program's window: `no: this program doesn't say what is in it` until 58 |
+| `text 7` | What stands in a Terminal, Notes, a message, 103's page (`text page`) or an app made with the kit, as lines |
 | `front` | The number of the window in front |
 | `memory` | `free 401 of 512 MB, heap 9 MB` |
 
-- **`settled`** is about the desktop, not about what programs make of a click. It means all of: `ps2`'s queue is empty, and so is QEMU's own for the pointer (`vmware(40, 0)`, where the mouse's events wait); no Terminal has keys that its program hasn't read (`Tty::pending`); no visible window's `events` holds any; every program that asks `WIN_EVENT` itself has asked again since its last event and found none; nothing is `dirty` and no visible window is `stale`; and nothing on the screen is in the time in which it takes no press yet
-  (13's chooser, `since` in Settings, and questions, which get a time of birth for this).
+- **`settled`** is about the desktop, not about what programs make of a click. It means all of: `ps2`'s queue is empty, and so is QEMU's own for the pointer (`vmware(40, 0)`, where the mouse's events wait); no Terminal has keys that its program hasn't read (`Tty::pending`) or a paste that isn't all handed on; no visible window's `events` holds any; every program that asks `WIN_EVENT` itself has asked again since its last event, found none, **and since then waits** (in `poll` or `epoll` on its `WIN_WAIT` file, or in `WIN_EVENT` with a time), or has asked once more and again found none: the kit takes all events first and draws afterwards; nothing is `dirty` and no visible window is `stale`; and nothing on the screen is in the time in which it takes no press yet
+  (13's chooser, `since` in Settings, 103's page). Questions take a press at once, as today.
 - **What it can't tell:** `xserver` and `winrun` empty their queue before their program has looked at anything, and a program that was just started has no window yet. For those a test waits for what it looks for: `until_window("Title")`, `until_text(7, "..")`, `until_picture(..)`. A window that is meant to be deaf, such as `stuck deaf`'s, is left out by name: `settled but 9`.
 - It is looked at in the main loop, at most 16 bytes in and 256 out each time round. **It never waits for the port,** as `serial` does for the log: what the port won't take now stays for the next round, up to 64 KB, or an asker who doesn't read would stop every program.
-- The firmware may have used that port before (**not confirmed** for OVMF; look first in stage 2). The kernel empties it and says `axiom driven 1`. `Line` drops all before that and asks nothing until then. Nothing is asked of memory while a program is in the middle of something; a list of windows is made when it is asked for.
+- The firmware may have used that port before (**not confirmed** for OVMF; look first in stage 2). The kernel empties it and says `axiom driven 1`. `Line` drops all before that and asks nothing until then. It says so once for each start, so **one process has the line from before the kernel starts until AXIOM is off:** the test, or the one that `--drive` leaves behind. Nothing is asked of memory while a program is in the middle of something; a list of windows is made when it is asked for.
 - Titles and texts go out on this line and **never into the log**.
 
 ### In the tests
@@ -83,7 +83,7 @@ Text in UTF-8, one question a line, at most 4 KB. The answer is lines and then o
 - `Remote::press("Settings")` looks the control up by name, in the open menu, then in the window in front, then in the bar, and clicks its middle. No name, or two: it fails with the list. `Remote::type_text` the same with `keys`.
 - `Remote::wait` stays for what only the screen can show. A test that needs a time to pass (a clock, 13's half second) says `pass(ms, why)`. **`tests/docs.rs` counts `thread::sleep` in `tests/`:** the number may fall and never rise.
 - When a test of the desktop fails, it prints `windows`, `took`, and where the picture is, before the log.
-- **Apps made with the kit** get `AXIOM_DRIVEN=1` from the desktop when the setting is there. Then after each drawing that changed something the kit writes `/run/driven/<window>`: its controls (`Ui::places`) with their names, and the text of its long fields, in the form of the answers above. `controls` and `text` read that. 104 needs it: the desktop's own apps leave the kernel there.
+- **Apps made with the kit** get `AXIOM_DRIVEN=1` from the desktop when the setting is there. Then after each drawing that changed something the kit writes `/run/driven/<window>`: its controls (`Ui::places`) with their names, and the text of its long fields, in the form of the answers above, **before it waits again**. `Check` is `check`, `Choose` is `choose`, `Text` is `field`; a picture is left out. `controls` and `text` read that. **It is a program's word:** any program can write there. The kernel reads only an ordinary file, follows no link, takes at most 64 KB and only lines of the forms above, and doubles a `.` at the beginning. 104 needs it: the desktop's own apps leave the kernel there.
 
 ### For whoever has only a terminal
 
@@ -91,7 +91,7 @@ Text in UTF-8, one question a line, at most 4 KB. The answer is lines and then o
 cargo run -- --drive                        starts AXIOM without a window, and comes back when the desktop is there
 target/debug/axiom-os --do windows          any question of the line
                       --do 'click 40 780'   also: double, right, drag X Y X Y, wheel N
-                      --do 'press "Save"'   a button, a line of a menu or a list, by name
+                      --do 'press "Save"'   a button, a line of a menu or a list, by name; also: double "notes.txt"
                       --do 'type "ls /home\n"'
                       --do 'key ctrl+s'
                       --do 'picture out.png'   the screen; 'picture 7 out.png' one window
@@ -100,8 +100,8 @@ target/debug/axiom-os --do windows          any question of the line
 ```
 
 - Every one of them ends when AXIOM has settled, prints what `windows` says is in front, and ends with 0, or with 1 and one sentence. `type` and `press` say no when nothing has the keys or the name isn't there.
-- **A process stays behind** that has started QEMU, holds the lock on the `--data` file and the folder with the disk, as the workshop does today until AXIOM is off, and counts the time. Its sockets and log are in `target/drive/`. A second one: `AXIOM is already running. Stop it with: target/debug/axiom-os --do stop`.
-- `stop`, and 30 minutes without a question, turn AXIOM off as a person would. A question in the way is said: `AXIOM asks: Save changes to notes.txt? Answer it, or: --do 'stop now'`. After the 30 minutes and 5 more it is `stop now`. `--add` and `--data` work with it; without `--data` nothing is kept. **Never `axiom-data.img` unless it is named.**
+- **A process stays behind** that has started QEMU, holds the lock on the `--data` file and the folder with the disk, as the workshop does today until AXIOM is off, and counts the time. It has a session of its own, and its output goes to a file: a shell that reads until the end of the output would otherwise wait until AXIOM is off. `--do` hands its command to it through a socket in `target/drive/`, one after the other; it alone talks to AXIOM. The log is there too. A second one: `AXIOM is already running. Stop it with: target/debug/axiom-os --do stop`.
+- `stop`, and 30 minutes without a question, turn AXIOM off as a person would. A question in the way is said: `AXIOM asks: Save changes to notes.txt? Answer it, or: --do 'stop now'`. After the 30 minutes and 5 more it is `stop now`: that presses `Turn off anyway` (103; before it, the button of today's question that throws away) and waits until AXIOM is off, because files are written up to 30 seconds after they were saved. QEMU is ended only when the line has been silent for 30 seconds, and then it says `AXIOM didn't answer and was ended. The last changes may be missing.` `--add` and `--data` work with it; without `--data` nothing is kept. **Never `axiom-data.img` unless it is named.**
 - `--do` is asked of the finished program, as above, because `cargo run` would build first. A change is seen after `stop` and `--drive`.
 - The PNG is written by `src/drive.rs`: eight bits, no filter, `deflate` blocks that aren't packed. A crate was turned down for 60 lines.
 
@@ -131,7 +131,7 @@ A fourth word `busy` keeps every processor of this computer at work beside it, s
 - `settled_tells_the_truth`: `stuck deaf`, which takes no events, is named, and left out when asked. A program of the kit that takes 300 ms to draw isn't settled before. A hidden Monitor keeps nobody waiting.
 - `a_lost_click_is_told_apart`: a test's setting makes the kernel drop the third press: the sentence is the first; a button that does nothing: what the test then waits for doesn't come, and the failure names the click and that it was taken.
 - `--drive` and `--do` against each other in one test, `stop` included; the PNG read by AXIOM's own `picture/png.rs`.
-- `attack`: a program inside finds no way to that port: `ioperm` (173) and `iopl` (172) stay refused.
+- `attack`: a program inside finds no way to that port: `ioperm` (173) and `iopl` (172) stay refused. A program that writes lies, a pipe, a link and 1 GB into `/run/driven`.
 
 ## Open questions
 

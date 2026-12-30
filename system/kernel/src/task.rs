@@ -648,7 +648,7 @@ pub fn forbidden(n: u64, told: Option<Told>) {
     let p = &cur().proc;
     log_passing!("[axiom] {} (pid {}) ended by its own filter at system call {n}", p.plain_name(), p.pid);
     let story = format!("{} tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", p.name());
-    // A browser has a program for each page. Only one that a shell started says it in the terminal: a person's has a group of its own, and a script's has the shell as its parent.
+    // A browser has a program for each page, and those say nothing. One that a shell started says it in the terminal: a person's has a group of its own, and a script's has as its parent whoever began the session.
     if (p.pgid.get() == p.pid || p.ppid.get() == p.sid.get()) && let Some(tty) = &*p.tty.borrow() { tty.write(format!("\n{story}\n").as_bytes()); }
     *p.story.borrow_mut() = story;
     exit_all(31);

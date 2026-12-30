@@ -5,8 +5,8 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 665 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, and of `d827e24`, with the launcher's window, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
+`cargo test` with `AXIOM_NO_SKIP=1`: 669 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, of `d827e24`, with the launcher's window, and of `78107d9`, with Brave, on 2026-12-30. Of `eea0ef7`, with 101's stage 2, two failed there: `prctl_tells_the_truth` and `keys_and_clicks_keep_their_order`. Both were faults of the tests on a slow computer and are mended (`4cf8060`); that hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -417,6 +417,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - **Tests of the desktop that wait for fixed times.** Since 101, stage 2, a click, a key and a command in Terminal are waited for by asking AXIOM. With every processor kept busy, on 2026-12-30: `the_desktop_can_be_used_with_a_mouse` failed 0 of 200 times (21 of 200 before), `a_program_is_asked_to_close` 0 of 120
   (13 of 120), `shift_gives_a_safe_start` and `a_shaky_hand_saves_what_is_there` 0 of 200 each, and of the tests that are new or changed most, `settled_tells_the_truth` 0 of 100 and `a_program_that_starts_others_without_end` 0 of 48. The spec asks for 1,000 of each, which nobody has run. Before, 11 of 19 failures of the first were AXIOM's own: a click overtook a key (`5e0fb22`). The rest was the test, which turned AXIOM off before the typed line was carried out.
   145 places in `tests/` still sleep, of 191; most wait for what a Windows or X11 program does. `tests/docs.rs` lets that number only fall.
+- `nobody_waits_long_for_another` in `tests/xserver.rs` measures time. Started together with 34 other test files, so not as `cargo test` does it, others waited 2.0 and 2.1 seconds there in two of two runs on 2026-12-30, and 2 are allowed. Alone it is 0.6.
 - `timers_ring_as_they_do_on_linux` failed once in a whole run on 2026-12-30, with `AXIOM_READ_ALL=1` while something else was at work, and then passed 12 times. What it said wasn't kept, so the reason isn't known.
 - With 1,000 programs calculating, one round of all of them takes a quarter to half a second, and whatever is typed or clicked waits that long. Without KVM the menu then takes about a second.
 - A key that is pressed straight after a click can count before it, when a program keeps the kernel busy at that moment: both are found at the same look, and keys are taken first.

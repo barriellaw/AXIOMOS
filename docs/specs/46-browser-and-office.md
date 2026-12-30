@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. The rest is not built. Stage 4 is next, in two halves; its contracts were written anew on 2026-12-30 after a fresh reader found that the rooms couldn't be built from them.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. The rest is not built. Stage 4b, the rooms, is next; the contracts of both halves were written anew on 2026-12-30 after a fresh reader found that the rooms couldn't be built from them.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -121,7 +121,7 @@ Arguments that a request doesn't use are looked at only by 38, 39 and 47: progra
 | 3, 4: may be looked into | 1 at first. 4 takes 0 and 1, else 22 | memory, so a `vfork` child changes it for both; kept, the same, 1 |
 | 7, 8: keep rights when the user changes | 8 takes 0 and 1, else 22 | thread; kept, kept, 0 |
 | 15, 16: name | At most 15 bytes, any but 0; the rest is cut. A bad address: 14, and the name stays. 16 writes 16 bytes | thread; the calling thread's, the same, the last part of the path that was asked for |
-| 21, 22: filter | See stage 4a. Until then 22, before any address is looked at: browsers ask with a bad address, and take 14 for "there are filters" | |
+| 21, 22: filter | See stage 4a. Browsers ask with a bad address, and take 14 for "there are filters" | |
 | 23, 24: rights it may ever have | 23: 0 for 0 to 40, else 22: programs count the rights until they are refused. 24: error 1, always | |
 | 27, 28: bits about rights | 27: 16 when 8 is on, else 0. 28: error 1 | |
 | 36, 37: take over children | 36: anything but 0 is on | program; off, the same, kept |

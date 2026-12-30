@@ -63,6 +63,8 @@ fn local_sockets_work_as_they_do_on_linux() {
     let t = inside("locals", "echo start\n/programs/locals\necho code $?\n", &[("/programs/locals", Path::new(axiom_host::LOCALS))]);
     has(&t, &[&format!("start\n{here}code 0\n")]);
 }
+/// Without the kernel's own messages: they come on the same line, between those of the programs.
+fn unlogged(t: &str) -> String { t.split_inclusive('\n').filter(|l| !l.starts_with("[axiom] ")).collect() }
 /// What a program of AXIOM's own that prints facts says to these words, here and inside AXIOM.
 fn agrees(name: &str, program: &str, parts: &str, known: &str) {
     if !ready() { return; }
@@ -70,9 +72,7 @@ fn agrees(name: &str, program: &str, parts: &str, known: &str) {
     let here = String::from_utf8(here.stdout).unwrap();
     has(&here, &[known]);
     let t = inside(name, &format!("echo start\n/programs/facts {parts}\necho code $?\n"), &[("/programs/facts", Path::new(program))]);
-    // The kernel's own messages come on the same line, between those of the program.
-    let t: String = t.split_inclusive('\n').filter(|l| !l.starts_with("[axiom] ")).collect();
-    has(&t, &[&format!("start\n{here}code 0\n")]);
+    has(&unlogged(&t), &[&format!("start\n{here}code 0\n")]);
 }
 #[test]
 fn one_program_is_the_terminal_of_another() { agrees("terms", axiom_host::TERMS, "opening talking closing waiting filling typing", "the first end waited from before it was open: \"x\" error 5\n"); }
@@ -94,7 +94,7 @@ fn filters_hold() {
     agrees("filters-heirs", axiom_host::FILTERS, "heirs together threads", "another program's thread: [-3, -3, -3]\n");
     if !ready() { return; }
     let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
-    has(&t, &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\n\
+    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\n\
         not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
@@ -120,7 +120,7 @@ fn prctl_tells_the_truth() {
 fn others_go_on_when_many_end() {
     if !ready() { return; }
     let t = inside("asks-others", "/programs/asks others\necho code $?\n", &[("/programs/asks", Path::new(axiom_host::ASKS))]);
-    has(&t, &["threads: no wait\nthreads and 18: no wait\nprograms: no wait\nprograms that take over: no wait\nprograms that take over, and 18: no wait\ncode 0"]);
+    has(&t, &["threads: no wait\nthreads and 18: no wait\nprograms: no wait\nprograms that take over: no wait\nprograms that take over, and 18: no wait\nfilters: no wait\ncode 0"]);
 }
 /// A service chooses its name, and what `services` says about its memory comes from the same file.
 #[test]

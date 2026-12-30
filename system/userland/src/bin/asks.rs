@@ -423,6 +423,20 @@ fn programs_that_end(depth: i32, childs: i32, adopts: bool, sig: u64) -> u128 {
     for n in up { call!(3, n); }
     most
 }
+/// Programs that each have as many filters over their calls as there may be, one hanging on the other.
+fn filters_that_end(childs: i32) -> u128 {
+    let up = line();
+    let first = start(|| {
+        call!(109, 0, 0);
+        for _ in 0..childs { start(|| { let goes = 0x7FFF_0000_0000_0006u64; let list = [1u64, &raw const goes as u64]; call!(157, 38, 1, 0, 0, 0); while call!(317, 1, 0, list.as_ptr()) == 0 {} tell(up, me()); loop { call!(34); } }); }
+        loop { call!(34); }
+    });
+    let all: Vec<i32> = (0..childs).map(|_| hear(up)).collect();
+    let most = longest(|| { kill(-first, 9); }, || all.iter().all(|p| !std::path::Path::new(&format!("/proc/{p}")).exists() || state(*p) == 'Z'));
+    while !wait(-1).starts_with("error") {}
+    for n in up { call!(3, n); }
+    most
+}
 /// How long everybody else waits meanwhile. The computer may be busy with something else, so the best of three counts.
 fn others_wait() {
     let best = |what: &str, f: &dyn Fn() -> u128| { let all = [f(), f(), f()]; let n = *all.iter().min().unwrap(); println!("{what}: {}", if n < 100 { "no wait".into() } else { format!("others had no turn for {n} ms, {all:?}") }); };
@@ -431,9 +445,10 @@ fn others_wait() {
     best("programs", &|| programs_that_end(300, 500, false, 0));
     best("programs that take over", &|| programs_that_end(300, 500, true, 0));
     best("programs that take over, and 18", &|| programs_that_end(300, 500, true, 18));
+    best("filters", &|| filters_that_end(300));
 }
 
-/// What is only true in AXIOM: nobody has rights there, and there are no filters. See 46, stage 1. Linux ends a program that does this.
+/// What is only true in AXIOM: nobody has rights there. See 46, stage 1. Linux ends a program that does this.
 fn list() {
     let code: [u64; 1] = [0x7FFF_0000_0000_0006]; // "allow", as a list of one
     let good = [1u64, code.as_ptr() as u64];

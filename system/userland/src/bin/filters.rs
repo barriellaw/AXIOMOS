@@ -106,7 +106,7 @@ fn answers() {
         println!("taken: {}", take(0, &l));
         println!("all arguments: {}, others go on: {}", call!(ASKED, args[0], args[1], args[2], args[3], args[4], args[5]), call!(ASKED, args[0], args[1], args[2], args[3], args[4], 1) > 0); });
     // The number is 32 bits.
-    other("numbers", || { println!("wide: {} {} {}", call!(39 | 7i64 << 32) == call!(39), call!(39 | 0x4000_0000), call!(-1));
+    other("numbers", || { println!("wide: {} {}", call!(39 | 7i64 << 32) == call!(39), call!(-1));
         bound(); on(39, ERROR | 7); on(39 | 0x4000_0000, ERROR | 8); on(u32::MAX, ERROR | 9);
         println!("wide, forbidden: {} {} {}", call!(39 | 7i64 << 32), call!(39 | 0x4000_0000), call!(-1)); });
     other("before its arguments", || { bound(); on(91, ERROR | 1); println!("a file that isn't open: {}", call!(91, -1i64, 0o7777)); });
@@ -184,6 +184,8 @@ fn own() {
     println!("rooms: {:?}", [0x2_0000u64, 0x200_0000, 0x400_0000, 0x800_0000, 0x1000_0000, 0x2000_0000, 0x4000_0000, 0x7000_0000, 0x1000, 0x8000].map(|f| call!(56, f | 17, 0, 0, 0, 0)));
     println!("rooms, by itself: {:?}", [0x2_0000u64, 0x80, 0x200_0000, 0x400_0000, 0x800_0000, 0x1000_0000, 0x2000_0000, 0x4000_0000, 1].map(|f| call!(272, f)));
     println!("by itself: {} {}", call!(272, 0), call!(272, 0x400));
+    // Some Linux kernels take this for call 39 of another kind of program.
+    println!("no other kinds of numbers: {}", call!(39 | 0x4000_0000));
     bound();
     println!("not offered: {:?}", [call!(317, 0, 0, 0), call!(157, 22, 1, 0, 0, 0), call!(317, 1, 2, 0), call!(317, 1, 8, 0), call!(317, 3, 0, 0)]);
     println!("answers without anybody: {:?}", [0x7FF0_0000u32, 0x7FC0_0000].map(|a| call!(317, 2, 0, &raw const a)));

@@ -6,7 +6,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 ## Verified on 2026-12-30
 
 `cargo test` with `AXIOM_NO_SKIP=1`: 653 passed, 18 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
-hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, and of `93fc600`, with the kit for apps, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
+hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, and of `d827e24`, with the launcher's window, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
 ## What has run
@@ -409,7 +409,8 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - `the_desktop_can_be_used_with_a_mouse` fails now and then on a busy computer: once in two whole runs on 2026-12-28 (a click in the menu came to nothing), and once in 12 under heavy load with the code
   from before 49's stage 4 (typed text was lost). Alone it passed 24 times out of 24. The test waits fixed times after opening the menu and Terminal. That this is the cause is likely, not shown.
-- On 2026-12-30, in whole runs, `the_desktop_can_be_used_with_a_mouse` failed twice (not turned off from the menu) and `shift_gives_a_safe_start` once (typed text was lost). Alone, the first passed 420 of 420 times, 30 at once, and both 24 of 24. All tests of `tests/axiom.rs`
+- Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
+- On 2026-12-30, `the_desktop_can_be_used_with_a_mouse` failed twice (not turned off from the menu; once in a whole run, once with `AXIOM_READ_ALL=1`) and `shift_gives_a_safe_start` once, in a whole run (typed text was lost). Alone, the first passed 420 of 420 times, 30 at once, and both 24 of 24. All tests of `tests/axiom.rs`
   passed eight times in a row, four times with Brave's test among them and four times without. So it isn't load alone, and nobody knows what it is. A test that isn't turned off now leaves a picture of the screen in `target/axiom-stuck.ppm`. Spec 101.
 - `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes
   down, and the test lets go of it 50 ms later, when AXIOM can be off already. Every test that turns off through the menu does it that way (`Remote::click`).

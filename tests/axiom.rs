@@ -1307,6 +1307,7 @@ fn attack() {
     // Shared memory: strange places, sizes that wrap around, and files that may not be written.
     let memory = |len: u64| { let f = call!(319, c"m".as_ptr(), 0); assert_eq!(call!(77, f, len), 0); f };
     seals_against_harm();
+    numbers_as_paths();
     let shared = |f: i64, len: u64| call!(9, 0, len, 3, 1, f, 0);
     // How a new process ends that does this.
     // The signal that ended a child, or 0. A check that fails in there has to fail out here too.
@@ -1834,6 +1835,50 @@ fn eats() {
     loop { let v = vec![1u8; 1 << 20]; std::hint::black_box(&v); std::mem::forget(v); }
 }
 
+/// A number's name goes to every call that takes a path. Following it looks at the program's table of files, so none of them may hold that then.
+fn numbers_as_paths() {
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    macro_rules! ask { ($($a:expr),*) => {{ let r = unsafe { syscall($($a as i64),*) }; if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r } }} }
+    let home = std::env::current_dir().unwrap();
+    let mut p = [0i32; 2];
+    assert_eq!(ask!(22, p.as_mut_ptr()), 0);
+    fs::write("/tmp/numbered", "text").unwrap();
+    let all = [("file", ask!(2, c"/tmp/numbered".as_ptr(), 2)), ("folder", ask!(2, c"/tmp".as_ptr(), 0)), ("pipe", p[0] as i64), ("memory", ask!(319, c"m".as_ptr(), 0)), ("socket", ask!(41, 1, 1, 0)), ("closed", 900)];
+    let times = [[1i64, 0]; 2];
+    for (kind, n) in all { for dir in ["/proc/self/fd", "/dev/fd"] {
+        let path = std::ffi::CString::new(format!("{dir}/{n}")).unwrap();
+        let at = path.as_ptr();
+        let mut place = [0u8; 4096];
+        let name = |s: &[u8]| { let mut a = [0u8; 110]; a[0] = 1; a[2..2 + s.len()].copy_from_slice(s); a };
+        let address = name(path.as_bytes());
+        let s = ask!(41, 1, 1, 0);
+        let mut said = vec![
+            ask!(59, at, 0, 0), ask!(322, -100, at, 0, 0, 0), ask!(80, at), ask!(76, at, 4), ask!(90, at, 0o755), ask!(280, -100, at, times.as_ptr(), 0), ask!(137, at, place.as_mut_ptr()),
+            ask!(4, at, place.as_mut_ptr()), ask!(6, at, place.as_mut_ptr()), ask!(21, at, 4), ask!(89, at, place.as_mut_ptr(), 4096), ask!(94, at, 0, 0), ask!(133, at, 0o010666, 0),
+            ask!(49, s, address.as_ptr(), 110), ask!(42, s, address.as_ptr(), 110), ask!(83, at, 0o755), ask!(88, c"/tmp/numbered".as_ptr(), at), ask!(86, at, c"/tmp/linked".as_ptr()),
+            ask!(82, at, c"/tmp/moved".as_ptr()), ask!(82, c"/tmp/numbered".as_ptr(), at), ask!(316, -100, at, -100, at, 2), ask!(84, at), ask!(87, at),
+        ];
+        // As what starts a script, also itself.
+        for by in [path.to_str().unwrap(), "/tmp/script"] { fs::write("/tmp/script", format!("#!{by}\n")).unwrap(); ask!(90, c"/tmp/script".as_ptr(), 0o755); said.push(ask!(59, c"/tmp/script".as_ptr(), 0, 0)); }
+        ask!(3, s);
+        assert!(kind != "closed" || said.iter().enumerate().all(|(i, r)| *r < 0 || [12, 13, 15, 16].contains(&i)), "{kind} {dir} {said:?}");
+        std::env::set_current_dir(&home).unwrap();
+        for gone in ["/tmp/linked", "/tmp/moved"] { let _ = fs::remove_file(gone); }
+        fs::write("/tmp/numbered", "text").unwrap();
+        // Four of them make something, and `/proc` says yes to that. It is gone at the next look, so the number still leads nowhere.
+        if kind == "closed" { assert_eq!(ask!(21, at, 0), -2, "{said:?}"); }
+        // The number itself is as it was.
+        if kind != "closed" { assert_eq!(ask!(5, n, place.as_mut_ptr()), 0, "{kind} {said:?}"); }
+    } }
+    // One that closes by itself when a program starts is still what is started.
+    let f = ask!(2, c"/programs/hello-linux".as_ptr(), 0o2000000);
+    assert!(f > 0, "{f}");
+    let c = Command::new(format!("/proc/self/fd/{f}")).output().unwrap();
+    assert!(c.status.success() && !c.stdout.is_empty(), "{c:?}");
+    ask!(3, f);
+    for (_, n) in all { ask!(3, n); }
+    ask!(3, p[1]);
+}
 /// Memory that is short, too much of it, or shared with others. The rest of `attack`, by itself because it fills all memory more than once.
 /// What a seal forbids happens in no other way either, also not by the kernel's hand, and numbers and threads are only a program's own.
 fn seals_against_harm() {

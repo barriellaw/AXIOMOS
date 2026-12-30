@@ -72,7 +72,7 @@ in the terminal is AXIOM's own and asks `/axiom/sign-in`.
   for `chmod`, 0 for `chown`. Error 13 or 1, as Linux. User 0 may do all, inside its room (46).
 - **`setuid` and its kin** change what they say or answer 1. After giving up rights there is no
   way back.
-- Home folders are mode 700. `/home/shared` is for all.
+- Home folders are mode 700. `/home/shared` is for all. `/home/fonts` (spec 30) then belongs to one person: `/home/shared/fonts` takes its place for all, in `typefaces.rs` and in `src/image.rs`.
 - **The question window** dims everything, is drawn by the kernel, takes keys before any program,
   and shows the name of the program that asks and what for: `<program> wants to <change the
   clock>. This needs an administrator.` The person's picture, which programs never get to read,

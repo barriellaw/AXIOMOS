@@ -32,7 +32,7 @@ for sentences were turned down: code becomes unreadable, and tests check many me
 word today. A changed sentence shows as untranslated instead of wrong.
 
 **Shape text in one place.** Font files hold rules for joining letters (OpenType `GSUB` and
-`GPOS`). One library-free shaper in the kit and the same source in the kernel, by `#[path]`. If it
+`GPOS`). One library-free shaper in the kit and the same source in the kernel, by `#[path]`. The kernel gives it only rules that come with AXIOM: spec 30 lets no font file of a stranger into the kernel. If it
 proves too much, the way out is an existing one in programs only; the kernel's own windows then
 stay with simple scripts until they move to the kit.
 

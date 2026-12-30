@@ -45,11 +45,11 @@ keyboards type.
 
 ## Out of scope
 
-- Chinese, Japanese and Korean in AXIOM's own lettering: thousands of shapes. They work with a
-  font file that has them (stage 4), one box each and no input method.
+- Chinese, Japanese and Korean in AXIOM's own lettering: thousands of shapes. Windows programs show them with a
+  TrueType file that has them (stage 4), such as WenQuanYi or IPA. The Noto fonts for them have PostScript outlines and don't work.
 - Right-to-left and joined scripts (Arabic, Hebrew, Hindi). They need text shaping. Spec 59, which
   also has input methods.
-- Colour emoji. PostScript outlines (`CFF `) inside font files. Hinting programs.
+- Colour emoji. PostScript outlines (`CFF `) inside font files. Hinting programs, small ready-made pictures and variable shapes in them: of such a font the standard shape is shown. Kerning.
 
 ## Design
 
@@ -72,8 +72,8 @@ can't make that store grow past the number of letters in the file. Programs can 
 above. Only 1.3 units are free above a capital in the terminal, and a mark needs about 2.5, so the capital
 under a mark is drawn at 0.8 of its height. So are tall small letters (`ĥ`, `ĺ`).
 
-**TrueType is read in userland only.** A font file is a stranger's bytes; `docs/ROADMAP.md`
-decision 4 keeps such readers out of the kernel. The desktop and terminal use AXIOM's own.
+**TrueType is read in userland only.** A font file is a stranger's bytes, and a mistake in its reader must end one program, not AXIOM.
+The desktop, the terminal, and in Windows programs menus and AXIOM's own boxes use AXIOM's letters, whatever files there are.
 
 ## Where it goes
 
@@ -81,13 +81,16 @@ decision 4 keeps such readers out of the kernel. The desktop and terminal use AX
 |---|---|
 | `system/font/draw.rs` | **new**. Reads the stroke file; draws a letter, box lines and the box; how many cells a letter takes. `no_std` with `alloc` |
 | `system/font/font.rs` | `GLYPHS` grows; `MARKS`, `JOINED`; `write_all` also writes `strokes.bin` |
-| `system/font/truetype.rs` | **new**. `cmap`, `glyf`, `loca`, `hmtx`, `head`, `hhea`, `maxp`, `name` |
+| `system/font/truetype.rs` | **new**. Reads `cmap`, `glyf`, `loca`, `hmtx`, `head`, `hhea`, `maxp`, `name`, `OS/2`, `post`; turns a letter's outline into dots. Imports nothing but `alloc`; whole numbers only |
+| `system/userland/src/typefaces.rs` | **new**. Finds, reads and keeps font files, within limits; which file goes with a name. For the kit too |
 | `system/kernel/src/gfx.rs` | `Font::glyph` looks in the ready-made pictures, then in what was drawn before |
 | `system/kernel/src/term.rs` | Letters that take two cells. `blocks` moves to `draw.rs` |
 | `system/kernel/src/tty.rs`, `system/userland/src/bin/shell.rs` | Erasing and the cursor count cells, not letters |
 | `system/userland/src/text.rs` | **new**. Stage 2: measuring, drawing and keeping letters at the built-in sizes, for `winrun`. Stages 3 and 4: choosing a font, sizes; for the kit too |
 | `system/userland/src/bin/winrun/gui.rs` | `Tool::Font` holds size, weight, slant, name; all text goes through `text.rs` |
 | `system/userland/src/bin/winrun/fonts.rs` | **new**. What programs ask about fonts, and `ChooseFont` |
+| `system/userland/src/bin/winrun/outlines.rs` | **new**. What only a font file has an answer to: adding and removing, numbers of letters, outlines |
+| `system/kernel/src/exec.rs` | `identify` says what a font file is and where it belongs |
 | `tests/font.rs` | **new**. Includes `draw.rs`, `gfx.rs`, `term.rs` and later `truetype.rs` |
 
 `build.rs` lists `system/font` in its rerun lines already.
@@ -170,14 +173,45 @@ Stage 3:
 - The font that a dialog names in its template is still ignored: the box and all in it are measured for 8 by 20.
 - No lock is held while a program's own function is called, and what a program points at is read before one is taken.
 
-Stage 4: `AddFontResourceExW` and `AddFontMemResourceEx` load a TrueType file.
+Stage 4:
+
+- **Adding.** `AddFontResourceW/A`, `AddFontResourceExW/A` and `AddFontMemResourceEx` answer how many fonts the file has, or 0. Adding a file twice counts, and it goes with the second
+  `RemoveFontResource…`, which wants the same path and flags. What comes from memory is copied, and is removed by its handle, which isn't one of `DeleteObject`'s. A name with `|` in it (two files for one PostScript font) is refused.
+  **Only the program that adds a font sees it,** also where Windows would show it to all. Fonts from memory and those added with 0x20 aren't listed.
+- **Removed while it is used:** areas, controls and fonts already made keep it. New ones don't find it.
+- **Which file.** AXIOM's two names are never a file's. Then come the program's own files, `/home/fonts`, `/usr/share/fonts`. A name counts without capitals, by its first 31 units: the family's in any language, then the full name.
+  A leading `@` (letters for upright columns) is left out. Within a family first the right slant, then the nearest weight; at the same distance the first by path. A name that no file has goes by stage 3.
+- **Bold and slanted** are made when the family has neither: bold (asked for 600 or more, and the file has less) is `max(1, letters / 24)` dots wider to the right, slanted leans by 0.2. The advance stays.
+- **Height.** `A` and `D` are `usWinAscent` and `usWinDescent`; if both are 0, those of `hhea`; if they are too, 3/4 and 1/4. Below 0 the letters are `-height` high and the line is `(A + D) * letters / unitsPerEm`, rounded; above 0 the other way round. 0 is a line of 20.
+  Letters are held to 1 to 200, the line to 1 to 600, one by the other. Width: across it is scaled so that `xAvgCharWidth` (without one, the advance of `x`) is as wide.
+- **What a program hears.** `GetTextMetrics`: ascent `A`, descent the rest, internal leading the line without the letters, external leading what `hhea` leaves over, average and widest advance, first and last letter of `OS/2`; weight and slant as drawn; pitch and family 0x27, or 0x36 when all are equally wide.
+  `GetTextFace` gives the family's name. `GetCharABCWidthsW/A`: what is free before the ink, the ink (at least 1), and the rest, which make the advance. `GetOutlineTextMetricsW/A`: 232 bytes and the four names, whose places count from the start; too little room gives 0.
+  `GetGlyphOutlineW/A`: measures, one bit, and 5, 17 or 65 greys, in rows of whole four bytes, by letter or by number, never turned. Outlines themselves: -1. `GetGlyphIndicesW/A`, `GetFontData`, `GetFontUnicodeRanges` answer from the file; `GetKerningPairsW/A`: none.
+  With AXIOM's own letters all of these say no, as Windows does for a font that isn't TrueType.
+- **`ExtTextOutW/A`** draws by numbers of letters (0x10), and puts each letter where the program's distances say, for every font.
+- **Letters the file lacks** are AXIOM's own, as high, on the same baseline; then the box. No letter number 0.
+- **Listing:** without a name each family once, with one each of its fonts; kind 4 for files.
+- **`ChooseFont`** has a third choice beside ordinary and equally wide letters when there are files: a family's name, with buttons for the one before and the one after. The family that came in is chosen, and is what goes back.
+- Fonts are looked for before a lock on the state is taken. Order: the state, then `typefaces.rs`, then what was drawn. Files are read with none of them held.
 
 ### Font files
 
-Looked for in `/usr/share/fonts` and `/home/fonts`, by the family name inside. The reader
-checks every offset against the file's length, takes at most 256 points in one curve and 8
-levels of joined letters, and answers "no such letter" for anything else. AXIOM ships no font
-file. The build doesn't copy this computer's fonts: some may not be passed on.
+**Finding them.** `/home/fonts` and `/usr/share/fonts`, 4 folders deep, 4,096 entries and 1,024 files each, in the order of their paths. Endings `.ttf`, `.ttc`, `.otf` in any capitals; what the file is, its first bytes say. Names that begin
+with a dot aren't looked at, a link to a file is followed, one to a folder isn't. A program looks once, when it first asks for a name that isn't AXIOM's own, for a list, or for the box: then only names and measures are read (64 KB of `name` at most).
+What is added later is there for programs started later. A file that can't be used is left out; `AXIOM_TRACE=1` says which and why.
+
+**Reading them.** Never mapped, because a mapped file can change after it was checked. Opened without waiting, only ordinary files, 32 MB at most; 64 MB and 256 fonts in one program, beyond which a name counts as one that no file has.
+The file is read when a font is made with it, looked at anew, and given back when nothing uses it; the last four stay.
+
+**What is believed.** `00 01 00 00`, `true`, or `ttcf` with at most 64 fonts. At most 128 tables. All eight but `OS/2` and `post` are needed. `unitsPerEm` from 16 to 16384. `cmap`: (3,10), (0,4), (0,6) in format 12, then (3,1), (0,0) to (0,4) in format 4, then (3,0) in format 4, whose
+letters below 256 are also at `F000` and up. Every place is checked against the file's end whenever something is read there, sums can't run over, and nothing is walked that can be halved. What is out of place is "no such letter".
+
+**One letter** has at most 8,192 points, 512 outlines and 256 parts over all its levels, of which there are 8. More is "no such letter". (In 2,036 fonts on the computer that built this: 1,273, 200, 17 and 5.) Parts that are joined by the numbers of points aren't read; none did that.
+Its picture is as high as the line and at most four lines to the right and one to the left of its place; ink beyond is cut, as Windows does. An advance is from 0 to four lines, rounded to whole dots, and measuring reads no outline.
+
+**Dots.** How much of each dot is covered, exactly, up to all of it: outlines that go the same way may overlap, one that goes the other way makes a hole. Curves are cut into as many lines as keep them within 1/16 dot, 64 at most. No hinting.
+
+AXIOM ships no font file of its own. A disk with a program that needs `libfontconfig` gets `DejaVuSans.ttf` and its licence from the computer that builds it (`src/image.rs`); nothing else is copied, because some fonts may not be passed on.
 
 ### In the terminal
 
@@ -205,6 +239,7 @@ compares it with this computer's `wcwidth`.
 - `printf 'Żółć Ελλάδα Привет ┌─┐\n'` in the terminal shows every letter.
 - Wine's Notepad shows a font size of 36 chosen in its menu, and the caret stands where the text ends. Wine's Clock, showing figures, fills its window with them.
 - A letter nobody drew shows a box in the terminal, in Notes and in a Windows program.
+- Stage 4: Wine's Notepad shows DejaVu Sans, chosen in its font box, and the caret stands where the text ends. A font in a program's own memory is shown by that program. No program that wasn't made for AXIOM and brings its own font is known here: until one ran, `docs/STATUS.md` says so.
 
 ## Tests
 
@@ -219,6 +254,9 @@ compares it with this computer's `wcwidth`.
 - Stage 3, in `tests/font.rs`: the faces for 20, 20 bold and 18 of equal width are the ready ones; all sizes, bold, slanted and of equal width: no panic, no ink at the sides, no letter without an advance.
 - Stage 3, with a Windows sample that only tests use: what it hears about each font, letter by letter against `draw` on the screen; a text box in large letters, with its caret, a click and Page Down; a font
   deleted while it is used; 2,000 fonts, each drawn with, in little memory; absurd numbers; a listing whose function draws; the box for fonts.
+- Stage 4, in `tests/font.rs`: a TrueType file that the test makes itself (a hole, a curve, outlines that overlap, a joined letter, a letter above `FFFF`, one of a symbol font) against what must come out, worked out by hand; that file and DejaVu Sans at many sizes against FreeType, through `ffmpeg`;
+  cut at every length, random bytes in every table, a lie for each number that is believed, a letter that asks for 40^8 parts, each within a time limit.
+- Stage 4, with the Windows sample: that font from memory and from a file, what is heard against what is drawn; removed while it is chosen; 2,000 times added and removed in little memory; `/dev/zero`, a pipe, a folder and a damaged file; two families in `/home/fonts` beside a damaged one; the list; the box.
 - No new system calls, so no `attack` steps.
 
 ## Open questions
@@ -226,7 +264,8 @@ compares it with this computer's `wcwidth`.
 - **Old-style X11 text** (`xserver`'s one font, which says it holds ISO 8859-1) still shows `?` above ASCII.
   Default: leave it; it goes into "Known gaps".
 - **Fonts from this computer for tests of `truetype.rs`.** Default: use one that is there, and
-  print `SKIPPED` otherwise.
+  print `SKIPPED` otherwise. GitHub's runner has `fonts-dejavu-core` and `ffmpeg`.
+- **PostScript outlines.** Most free fonts for Chinese, Japanese and Korean have them. Default: a stage of its own, when a program needs it.
 
 ## Documents to write from
 

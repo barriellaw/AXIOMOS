@@ -518,6 +518,7 @@ On the reference machine the whole suite takes about a minute and a half with KV
   the clicks expect. Coordinates assume 1280 by 800. Don't sleep; `tests/docs.rs` counts the sleeps, and their number may only fall. `click`, `keys` and `menu` come back when AXIOM is through with them. What a program makes of it can take longer:
   `until_waits` after a command in Terminal, `until_window("Title")` after starting something with a window, `shows` and `goes` for words on the screen. For what only time brings (a clock, a question after five seconds) there is `pass(ms, why)`.
   A window that never finishes with its events goes into `but`, or everything that waits for `settled` fails and names it. `blind` sends without asking: for what has to come in while AXIOM is busy.
+  Whoever turns AXIOM off by typing sets `ends` before it: otherwise it is a failure when AXIOM is gone. The menu's lines do that themselves.
 - **A new 8086 instruction**: add a `same!("asm text", [bytes], mask)` line in
   `tests/processor.rs`.
 

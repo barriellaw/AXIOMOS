@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 654 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 665 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, and of `d827e24`, with the launcher's window, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -414,14 +414,14 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
 - **Tests of the desktop that wait for fixed times.** Since 101, stage 2, a click, a key and a command in Terminal are waited for by asking AXIOM. With every processor kept busy, on 2026-12-30: `the_desktop_can_be_used_with_a_mouse` failed 0 of 200 times (21 of 200 before), `a_program_is_asked_to_close` 0 of 120
-  (13 of 120), `shift_gives_a_safe_start` and `a_shaky_hand_saves_what_is_there` 0 of 200 each. The spec asks for 1,000 of each, which nobody has run. Before, 11 of 19 failures of the first were AXIOM's own: a click overtook a key (`5e0fb22`). The rest was the test, which turned AXIOM off before the typed line was carried out.
+  (13 of 120), `shift_gives_a_safe_start` and `a_shaky_hand_saves_what_is_there` 0 of 200 each, and of the tests that are new or changed most, `settled_tells_the_truth` 0 of 100 and `a_program_that_starts_others_without_end` 0 of 48. The spec asks for 1,000 of each, which nobody has run. Before, 11 of 19 failures of the first were AXIOM's own: a click overtook a key (`5e0fb22`). The rest was the test, which turned AXIOM off before the typed line was carried out.
   145 places in `tests/` still sleep, of 191; most wait for what a Windows or X11 program does. `tests/docs.rs` lets that number only fall.
 - `timers_ring_as_they_do_on_linux` failed once in a whole run on 2026-12-30, with `AXIOM_READ_ALL=1` while something else was at work, and then passed 12 times. What it said wasn't kept, so the reason isn't known.
 - With 1,000 programs calculating, one round of all of them takes a quarter to half a second, and whatever is typed or clicked waits that long. Without KVM the menu then takes about a second.
 - A key that is pressed straight after a click can count before it, when a program keeps the kernel busy at that moment: both are found at the same look, and keys are taken first.
 - **A program with many threads can keep the desktop from its turn.** Up to 200 threads that each read 64 MB from `/dev/zero` in one call let nothing on the screen move for 12 seconds, on 2026-12-30. No call gives way in the middle, except those that say so. The pointer stands still, and what is typed and clicked arrives afterwards.
 - `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes
-  down, and the test lets go of it 50 ms later, when AXIOM can be off already. Every test that turns off through the menu does it that way (`Remote::click`).
+  down, and the test lets go of it 50 ms later, when AXIOM can be off already. Since 101, stage 2, tests turn AXIOM off with `Remote::last_click`, which sends both at once and doesn't wait for the press. It hasn't been seen since.
 - **Any program in AXIOM can change whom AXIOM trusts** by writing `/axiom/roots.pem` or `/etc/ssl/certs`, as it can change every other file, until there are accounts (50) and permissions (51).
   `/axiom` comes back with the next start; what is in `/etc` stays.
 - The list of whom to trust gets older until somebody runs `system/certs/renew.py`. Nothing reminds anyone, and a computer gets a new list only with a new build until 53 is built.

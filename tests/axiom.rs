@@ -3468,6 +3468,10 @@ fn the_line_says_what_is_there() {
     d.r.until_waits();
     let w = d.r.windows().unwrap();
     assert!(w.last().unwrap().contains(" front ") && w.last().unwrap().ends_with(" term \"Terminal\" waits"), "{w:?}");
+    // Its title is where the line says that the window is.
+    let n: Vec<i32> = w.last().unwrap().split(' ').filter_map(|n| n.parse().ok()).collect();
+    let (right, y) = shown(&d.r.picture(), "Terminal", &draw::BOLD).unwrap();
+    assert!((right as i32) > n[1] && (right as i32) < n[1] + n[3] && (n[2] - 34..n[2]).contains(&(y as i32)), "the title is at {right}, {y}, and it says {w:?}");
     assert_eq!(ask(&mut d, "front")[0], w.last().unwrap().split(' ').next().unwrap());
     assert!(ask(&mut d, "memory")[0].starts_with("free "));
     // One after the other, and what makes no sense gets an answer too.
@@ -3549,6 +3553,11 @@ fn settled_tells_the_truth() {
     d.r.until_window("Deaf");
     d.keys("a");
     assert_eq!(d.r.settled(), None);
+    // Leaving one out doesn't mean leaving out what is drawn.
+    for there in [true, false].repeat(6) {
+        d.r.click(58, 776, 1);
+        assert_eq!(shown(&d.r.picture(), "Restart", &draw::UI).is_some(), there, "it said yes before the menu was drawn");
+    }
     d.r.but.clear();
     let no = d.r.settled().unwrap();
     assert!(no.starts_with("no: \"Deaf\\n[axiom] all is well") && no.ends_with(" hasn't taken its events"), "{no}");
@@ -6691,6 +6700,7 @@ fn the_watcher_comes_back() {
     // AXIOM's shell has no groups, so each line writes for itself.
     let script: String = script.lines().map(|l| if l.contains('&') || l == "poweroff" || l.starts_with("busybox sleep") { format!("{l}\n") } else { format!("{l} >> /home/out\n") }).collect();
     let mut d = desk_serving("back", &data, &[("/t/s".into(), script.into_bytes()), placed("one", "stays", ""), placed("two", "stays", "socket = \"/run/t/two\"\n"), placed("once", "ends 0", "at = \"start\"\n")]);
+    d.r.ends = true;
     d.terminal(RUN_S);
     let log = d.log();
     assert!(!log.contains("services: given up"), "{log}");

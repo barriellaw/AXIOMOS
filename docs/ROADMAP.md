@@ -347,7 +347,7 @@ widen who can use it.
 
 **Of 97 to 105,** 101 and 100 come first: they make what everybody else builds easier to trust. Then 99, before 88, 73 and 48's stage 2 make groupings of their own; then 97 and 98, the riskiest, which touches `mem.rs` and `arch.rs`. Then 103 and 102. 104 waits for 101, and most of it for 29 and 103; 105 for 40.
 
-With several agents, a first round that meets rarely: 101 (stage 1), 100, 32, 49, 18, 62 (stage 1)
+With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
 
 ## Decisions that shape several specs

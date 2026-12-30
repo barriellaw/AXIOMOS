@@ -247,53 +247,6 @@ Windows programs whose first thread ends (`ExitThread`) waited for this folder t
 - Which process a connection is comes from the kernel (`SO_PEERCRED`), and who started it from `/proc/N/stat`, read from the last `)` on, because a program chooses what is before it. It is asked once for a connection, when it first names a window of another one. If one in between had ended by then, the line ends there: orphans get another parent.
   Numbers of processes are never given out again, so the answer stays right. The core asks `Desktop` for it.
 
-**The libraries.** A program that carries the name `libxkbcommon-x11.so.0` in it, but in no list, opens its windows as this one does: winit, which most window programs written in Rust use. `add_libraries` then puts beside it
-`libX11.so.6`, `libX11-xcb.so.1`, `libXcursor.so.1`, `libXi.so.6`, `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`, and, where it also has `vkGetInstanceProcAddr` in it, `libvulkan.so.1`, `libvulkan_lvp.so` and its file in `/usr/share/vulkan/icd.d`
-(the library's own name isn't in the launcher in one piece). Wherever `libxkbcommon.so.0` goes, the folder `/usr/share/X11/xkb` goes too, with one small file: the library doesn't start without it and reads nothing there. That makes the start-up disk about 200 MB
-larger, most of it LLVM, and only when such a program is on it.
-
-**Waiting for a time far ahead.** Mesa waits for the next picture until a time that is nearly 300 years ahead. A time that a program gives is never allowed to run over in the kernel, or it is over at once.
-
-**Known and left:** the launcher brings its own title bar and gets AXIOM's too; a window higher than what is free ends behind the taskbar; a click carries no shift keys, so the program that gets the keyboard by one hears first of those at the last key, and of the right ones before the next.
-
-**Done when** the window shows its list of apps as on Linux, a click and a word typed into its search box do what they do there, also on a German keyboard, and closing it ends it with 0.
-
-### Brave's window (stage 3)
-
-Brave 1.101.68, from its package on this computer, was started in AXIOM on 2026-12-30 with a draft of what follows, its sandbox off. A page from the disk was there after 2.3 seconds; a click and
-a typed word did what they should; `https://example.com` came too. With 1 GB of memory, the processor alone drawing, and none of the things in the list at the end. What it can't do without:
-
-**Memory with seals.** `memfd_create` (319) takes 1 (closed by `exec`), 2 (seals allowed), 8 (never a program; seals allowed too) and 16 (may be one), 8 and 16 not together. Any other bit: 22. The name is
-read (14; 22 when longer than 249 bytes) and kept nowhere. `fcntl` 1033 adds seals and 1034 tells them, for such memory only: 22 for everything else.
-
-| Seal | From then on, error 1 for |
-|---|---|
-| 1 | any new seal. There from the start unless 2 or 8 was asked for |
-| 2, 4 | making it shorter; making it longer, also by writing behind its end |
-| 8 | writing, clearing, and a shared place in memory that can be written. 16 (busy) while any program has such a place, also one that it only reads now but opened for writing |
-| 16 | the same, but the places that are there go on |
-| 32 | changing whether it is a program (`fchmod`). There from the start with 8. Added to memory that is one, it brings 2, 4, 8 and 16 along |
-
-Adding needs a number that can be written (1), and other bits are 22. A sealed file's shared place can't be made writable later (`mprotect`: 13). A seal is never taken away. Between programs that share memory this is a promise:
-whoever checks it and then reads twice relies on it. So every way to a file's bytes goes past the seals: `write_at`, `truncate`, `zero` and `replace` in `fs.rs`, and the pages.
-
-**A number opened again.** Opening `/proc/self/fd/N`, `/dev/fd/N` or `/dev/stdin` gives a file or a folder a new opening, with the rights asked for, at its beginning, as Linux does. Until now it was the same opening, with the old
-rights: Brave asks this way for one that can only read, looks, and stops. What isn't a file (a pipe, a terminal, a socket) stays the same opening as before. The flags count as in any `open`: a file isn't a folder (20), a folder isn't written (21),
-no link followed (40), emptied when asked.
-
-**A program's threads.** `/proc/N/task/M` with `comm`, `stat` and `status` (with `Tgid` and `NSpid`), for each thread M that hasn't ended. The folder `task` counts as many names as threads and two more, by which programs find out whether they have only one. It is filled only when
-a path goes into it, and only that program's: otherwise each look at `/proc` would cost all threads there are. Error 12 when there isn't memory for the list.
-
-**The window server.**
-
-- XInput says 2.2 to whoever asks for that or more. What is new there is touch screens and turning wheels smoothly, and no device here has either, which its lists say. Brave takes no mouse events at all below 2.2.
-- The first version's list of devices names the two that the second one's has, without saying what they can do. Brave ends when it is empty.
-- **A program can be several processes,** and a browser draws from one of its own. So 07's rule, that programs can't reach each other, gets one exception: a connection may *look at the size of* and *draw in* a window of its own process or of one that started it, directly or through up to 15 others.
-  That is `GetGeometry`, `GetWindowAttributes`, `QueryTree` (without what lies in it), `CreateGC`, and as the place drawn on `CopyArea`, `CopyPlane`, `PutImage` and the others from 64 to 77. `ChangeWindowAttributes` is taken when it only asks to hear of the window's size, and nothing is told.
-  Everything else stays refused as if the window weren't there: what is in it, its keys, its properties, other windows made in it, changing or closing it. The other way round nothing is allowed: a browser can't draw in what it started, nor two programs that one shell started in each other.
-  So a program that a browser starts can draw over the browser's window, as it could end it. It can't read it.
-- Which process a connection is comes from the kernel (`SO_PEERCRED`), and who started it from `/proc`, asked for once for a connection, when it first names a window that isn't its own. The core asks `Desktop` for it.
-
 **The libraries.** Whatever has `libnss3.so` in its list gets `libsoftokn3.so`, `libfreebl3.so`, `libfreeblpriv3.so` and `libnssckbi.so` beside it: it loads them by name, and without them no secure connection comes about.
 
 **Asked for, missing, and not needed for this** (so later stages and other specs know):

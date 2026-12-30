@@ -20,7 +20,8 @@ pub fn online() -> bool { let ok = axiom_host::has_network(); if !ok { skip("Thi
 /// How long one start of AXIOM may take. Without KVM everything is many times slower.
 pub fn limit() -> Duration {
     let fast = format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm");
-    Duration::from_secs(if fast { 50 } else { 400 })
+    // `again.sh` keeps all processors busy when it is asked to, and says so.
+    Duration::from_secs(if fast { 50 } else { 400 }) * if std::env::var_os("AXIOM_BUSY").is_some() { 4 } else { 1 }
 }
 /// Waits for the virtual computer to turn itself off. False: it was still going and was stopped.
 pub fn ended(c: &mut Child, time: Duration) -> bool {

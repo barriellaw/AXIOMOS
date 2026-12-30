@@ -3,25 +3,31 @@ use crate::{arch::{self, Global, inb, outb}, keys, settings};
 use core::arch::asm;
 
 const N: usize = 1024;
+/// What came in, in the order in which it came: a click that overtakes the key before it does something else than the person meant.
+#[derive(Clone, Copy)]
+enum In { /** and whether it is from the mouse */ Byte(u8, bool), /** from the virtual computer's pointer */ Pointer([u32; 4]) }
 /// `n`: how far the mouse is in a message; `keep`: whether this one is kept.
-struct Ring { buf: [(u8, bool); N], r: usize, w: usize, n: usize, keep: bool }
-static RING: Global<Ring> = Global::new(Ring { buf: [(0, false); N], r: 0, w: 0, n: 0, keep: false });
+struct Ring { buf: [In; N], r: usize, w: usize, n: usize, keep: bool }
+static RING: Global<Ring> = Global::new(Ring { buf: [In::Byte(0, false); N], r: 0, w: 0, n: 0, keep: false });
 static VMMOUSE: Global<bool> = Global::new(false);
 
 impl Ring {
     /// Whether to keep this byte from the mouse. Half the room is for keys. A message is kept whole or not at all, because what is left of one
     /// would be read as the start of the next.
     fn keeps(&mut self, b: u8) -> bool {
-        if *VMMOUSE.get() { return false; } // `event` asks for that pointer elsewhere
+        if *VMMOUSE.get() { return false; } // `poll` asks for that pointer elsewhere
         if self.n == 0 {
             if b & 8 == 0 { return false; } // out of step: wait for the start of a message
-            self.keep = (self.w + N - self.r) % N < N / 2;
+            self.keep = self.room();
         }
         self.n = (self.n + 1) % if WHEEL.get().0 { 4 } else { 3 };
         self.keep
     }
+    /// Whether there is room for more from a mouse.
+    fn room(&self) -> bool { (self.w + N - self.r) % N < N / 2 }
+    fn put(&mut self, i: In) { if (self.w + 1) % N != self.r { self.buf[self.w] = i; self.w = (self.w + 1) % N; } }
 }
-/// Called from the tick: moves waiting bytes into our own queue.
+/// Called from the tick: moves what waits into our own queue. What is typed and clicked between two of these has no order any more.
 pub fn poll() {
     let q = RING.get();
     for _ in 0..32 {
@@ -30,7 +36,14 @@ pub fn poll() {
         let (b, mouse) = (inb(0x60), s & 0x20 != 0);
         crate::random::moment();
         if mouse && !q.keeps(b) { continue; }
-        if (q.w + 1) % N != q.r { q.buf[q.w] = (b, mouse); q.w = (q.w + 1) % N; }
+        q.put(In::Byte(b, mouse));
+    }
+    // What there is no room for stays with the virtual computer: a button that is let go must not get lost.
+    while *VMMOUSE.get() && q.room() {
+        let n = vmware(40, 0)[0];
+        if n >> 16 == 0xFFFF { vmware(41, 0x4541_4552); vmware(41, 0x5342_4152); break; }
+        if n & 0xFFFF < 4 { break; }
+        q.put(In::Pointer(vmware(39, 4)));
     }
 }
 /// For the loop of a driver that waits for its device on the spot. The keyboard itself keeps only a few keys, and asking it costs far more
@@ -48,7 +61,7 @@ pub fn raw() -> Option<(u8, bool)> {
     let b = inb(0x60);
     (s & 0x20 == 0 && b & 0x7F != 0).then_some((b & 0x7F, b < 0x80))
 }
-fn next() -> Option<(u8, bool)> { let q = RING.get(); if q.r == q.w { return None; } let v = q.buf[q.r]; q.r = (q.r + 1) % N; Some(v) }
+fn next() -> Option<In> { let q = RING.get(); if q.r == q.w { return None; } let v = q.buf[q.r]; q.r = (q.r + 1) % N; Some(v) }
 fn ready() { for _ in 0..100_000 { if inb(0x64) & 2 == 0 { break; } } }
 fn cmd(c: u8) { ready(); outb(0x64, c); }
 fn data(c: u8) { ready(); outb(0x60, c); }
@@ -100,17 +113,15 @@ pub const HOME: u8 = 0xC7; pub const END: u8 = 0xCF; pub const PGUP: u8 = 0xC9; 
 
 pub fn event() -> Option<Event> {
     poll();
-    if *VMMOUSE.get() {
-        let n = vmware(40, 0)[0];
-        if n >> 16 == 0xFFFF { vmware(41, 0x4541_4552); vmware(41, 0x5342_4152); }
-        else if n & 0xFFFF >= 4 {
-            let [s, x, y, z] = vmware(39, 4);
-            let b = (s >> 5 & 1 | s >> 3 & 2 | s >> 1 & 4) as u8;
-            return Some(Event::Mouse { abs: s >> 16 & 1 == 0, x: x as i32, y: y as i32, buttons: b, wheel: z as i32 });
-        }
-    }
     let s = STATE.get();
-    while let Some((b, aux)) = next() {
+    while let Some(i) = next() {
+        let (b, aux) = match i {
+            In::Byte(b, aux) => (b, aux),
+            In::Pointer([s, x, y, z]) => {
+                let b = (s >> 5 & 1 | s >> 3 & 2 | s >> 1 & 4) as u8;
+                return Some(Event::Mouse { abs: s >> 16 & 1 == 0, x: x as i32, y: y as i32, buttons: b, wheel: z as i32 });
+            }
+        };
         if aux {
             s.pkt[s.n] = b;
             s.n += 1;

@@ -2466,7 +2466,7 @@ impl Desk {
             self.r.end = Instant::now() + limit();
             self.r.picture();
             ended(&mut self.c, Duration::ZERO);
-            let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/axiom-stuck.ppm");
+            let to = temp("stuck.ppm");
             let _ = fs::copy(&self.r.shot, &to);
             panic!("AXIOM didn't finish: {what} (the screen is in {})\n{}", to.display(), self.log());
         }
@@ -3423,6 +3423,55 @@ fn alt_f4_closes_the_window_in_sight() {
     let _ = fs::remove_file(data);
 }
 
+/// Not a test of its own: the next test runs this inside AXIOM. Many threads that each keep the kernel busy for a while in every call, so that the desktop has
+/// no turn for seconds.
+#[test]
+#[ignore = "runs inside AXIOM, started by a_key_and_a_click_keep_their_order"]
+fn slow_rounds() {
+    if !Path::new("/axiom/winrun").exists() { return; }
+    unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
+    const LEN: usize = 64 << 20;
+    let zero = unsafe { syscall(2, c"/dev/zero".as_ptr(), 0) };
+    let m = unsafe { syscall(9, 0u64, LEN, 3u64, 0x22u64, -1i64, 0u64) };
+    let fill = move || assert_eq!(unsafe { syscall(0, zero, m, LEN) }, LEN as i64);
+    let end = Instant::now() + Duration::from_secs(5);
+    let all: Vec<_> = (0..200).map(|_| std::thread::spawn(move || while Instant::now() < end { fill(); })).collect();
+    for t in all { t.join().unwrap(); }
+    println!("\nthat was all");
+}
+/// A person who types and then clicks means it in that order, also when a program keeps the desktop from having its turn meanwhile.
+#[test]
+fn a_key_and_a_click_keep_their_order() {
+    if !ready() { return; }
+    let (data, own) = (save_disk("order", 1024), fs::read(std::env::current_exe().unwrap()).unwrap());
+    let mut d = desk_with("order", &data, &[("/axiom/slow", &own), ("/axiom/a", b"/axiom/slow --ignored --exact slow_rounds --nocapture\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    loop {
+        // Until the pointer hasn't followed for half a second. What comes in then waits in AXIOM.
+        let (mut last, mut n, mut still) = (d.r.picture(), 0u32, 0);
+        while still < 6 {
+            n += 1;
+            d.r.point(400 + n % 2 * 300, 600);
+            d.r.wait("the desktop to stand still");
+            let p = d.r.picture();
+            still = if p == last { still + 1 } else { 0 };
+            last = p;
+        }
+        d.keys("x");
+        d.r.click(58, 776, 1);
+        if d.r.picture() == last { break; }
+        // It had its turn in between, so this shows nothing.
+        d.keys("esc");
+    }
+    shows(&mut d, "Terminal", &["that was all"], &draw::MONO);
+    let p = d.r.picture();
+    assert!(shown(&p, "Turn off", &draw::UI).is_some(), "the key closed the menu that was opened after it");
+    d.keys("esc");
+    d.menu(0);
+    d.off("turning off after a click");
+    let _ = fs::remove_file(data);
+}
+
 /// A program that speaks X11, the way Linux programs open windows.
 #[test]
 fn a_linux_program_opens_a_window() {
@@ -3431,9 +3480,12 @@ fn a_linux_program_opens_a_window() {
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
     let mut d = desk_with("hellox", &data, &[("/axiom/hello-x", &hello), ("/axiom/a", b"/axiom/hello-x > /home/said\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
-    let (x, y) = d.r.find([0x20, 0x60, 0xC0]);
-    // All of it, but for the corners, which the desktop rounds.
-    assert_eq!([(299, 0), (0, 180), (299, 180), (20, 199)].map(|(i, j)| d.r.colour(x + i, y + j)), [[0x20, 0x60, 0xC0]; 4]);
+    // All of it, but for the corners, which the desktop rounds. A picture can be taken while the screen is half drawn, and then its place is wrong too.
+    let (x, y) = loop {
+        let (x, y) = d.r.find([0x20, 0x60, 0xC0]);
+        if [(299, 0), (0, 180), (299, 180), (20, 199)].iter().all(|(i, j)| (x + i) < 1280 && y + j < 800 && d.r.colour(x + i, y + j) == [0x20, 0x60, 0xC0]) { break (x, y); }
+        d.r.wait("all of the window");
+    };
     d.keys("alt+f4");
     while d.r.colour(x + 150, y + 100) == [0x20, 0x60, 0xC0] { d.r.wait("the window to go"); }
     d.menu(0);

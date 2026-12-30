@@ -336,7 +336,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 98 | Stages 1 to 3 | `arch.rs`, `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Read the rules for `lazy.rs` and `blk.rs` in `AGENTS.md` first |
 | 99 | Stages 1 to 3 | `arch.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Whoever builds 88 or 73 should know of it |
 | 100 | Stages 1 to 5 | none | Hardly meets anybody. What it finds is work for others |
-| 101 | Stages 1 to 4 | `desktop.rs` | Stage 1 is small and helps every other row |
+| 101 | Stages 1 to 4 | `desktop.rs`, `sys.rs` | Stage 1 is small and helps every other row |
 | 102 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | 3 to 5 after 28's stage 3 |
 | 103 | Stages 1 to 4 | `desktop.rs`, `gui.rs` |  |
 

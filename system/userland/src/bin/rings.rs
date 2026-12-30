@@ -612,11 +612,37 @@ fn own() {
     println!("the most: {:?} {:?} {}, one place free again: {} {}", all[0], all[31], all[32], call!(226, 5), make(1, &event(10, 1, 0)));
 }
 
+/// Waiting until a time so far ahead that it doesn't fit into nanoseconds: an alarm ends it, not the time. And times that aren't any.
+fn far() {
+    catch(14);
+    let zero = 0u32;
+    let wait = |way: usize, t: [i64; 2]| {
+        call!(38, 0, &raw const *&[0i64, 0, 0, 60_000], 0);
+        let r = match way {
+            0 => call!(202, &raw const zero, 0x89, 0, &raw const t, 0, ALL),
+            1 => call!(202, &raw const zero, 0x189, 0, &raw const t, 0, ALL),
+            2 => call!(202, &raw const zero, 0x80, 0, &raw const t),
+            3 => call!(23, 0, 0, 0, 0, &raw const t),
+            4 => call!(270, 0, 0, 0, 0, &raw const t, 0),
+            5 => call!(271, 0, 0, &raw const t, 0, 8),
+            6 => call!(230, 1, 1, &raw const t, 0),
+            7 => call!(230, 1, 0, &raw const t, 0),
+            _ => call!(35, &raw const t, 0),
+        };
+        call!(38, 0, &raw const *&[0i64; 4], 0);
+        (r, told().len())
+    };
+    for (i, name) in ["a number, until", "a number, until by the clock", "a number, for", "select", "pselect", "ppoll", "sleep until", "sleep for", "nanosleep"].iter().enumerate() {
+        // The third runs over when it is counted in nanoseconds, and is a moment after 1970 then.
+        println!("{name}: far {:?}, no time {:?}", [[i64::MAX, 0], [9223372036, 854_775], [18_446_744_074, 0]].map(|t| wait(i, t)), [[-1, 0], [0, -1]].map(|t| wait(i, t)));
+    }
+    println!("too many small ones: {:?}", [0, 1, 2, 4, 5, 6, 7, 8].map(|i| wait(i, [0, 1_000_000_000]).0));
+}
 fn main() {
     for a in std::env::args().skip(1) {
         if a == "after" { return after(); }
         println!("== {a}");
-        let p = start(|| { match a.as_str() { "making" => making(), "setting" => setting(), "ringing" => ringing(), "who" => who(), "waiting" => waiting(), "faults" => faults(), "chip" => chip(), "own" => own(), _ => panic!("no such part") } unsafe { _exit(0) } });
+        let p = start(|| { match a.as_str() { "making" => making(), "setting" => setting(), "ringing" => ringing(), "who" => who(), "waiting" => waiting(), "far" => far(), "faults" => faults(), "chip" => chip(), "own" => own(), _ => panic!("no such part") } unsafe { _exit(0) } });
         println!("{}", wait(p));
     }
 }

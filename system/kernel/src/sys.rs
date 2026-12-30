@@ -655,9 +655,9 @@ fn futex(a: u64, op: u64, v: u32, ts: u64, a2: u64, how: u32) -> Res {
         0 | 9 => {
             if get::<u32>(a)? != v { return Err(11); }
             let until = if op & 0x7F == 9 && ts != 0 {
-                let [s, n]: [u64; 2] = get(ts)?;
+                let at = span(get(ts)?, 1_000_000_000)?;
                 let now = if op & 0x100 != 0 { fs::unix_ns() } else { arch::now_ns() };
-                Some(arch::now_ns() + (s * 1_000_000_000 + n).saturating_sub(now))
+                Some(arch::now_ns().saturating_add(at.saturating_sub(now)))
             } else { deadline(ts)? };
             let t = cur();
             t.futex.set(futex_key(a));
@@ -932,7 +932,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         7 => poll(a[0], a[1], after_ms(a[2]))?,
         271 => { let d = deadline(a[2])?; if a[3] != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[3])?); } poll(a[0], a[1], d)? }
-        23 => { let d = if a[4] == 0 { None } else { let [s, u]: [u64; 2] = get(a[4])?; Some(arch::now_ns() + s * 1_000_000_000 + u * 1000) }; select(a[0], [a[1], a[2], a[3]], d)? }
+        23 => { let d = if a[4] == 0 { None } else { let [s, u]: [u64; 2] = get(a[4])?; if u as i64 <= -1 { return Err(22); } Some(arch::now_ns().saturating_add(span([s.saturating_add(u / 1_000_000), u % 1_000_000], 1_000_000)?)) }; select(a[0], [a[1], a[2], a[3]], d)? }
         270 => {
             let d = deadline(a[4])?;
             if a[5] != 0 { let m: u64 = get(a[5])?; if m != 0 { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(m)?); } }
@@ -1065,8 +1065,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         130 => { t.saved_mask.set(Some(t.mask.get())); t.mask.set(get(a[0])?); while task::doze(u64::MAX).is_ok() {} return Err(4) }
         35 => { let d = deadline(a[0])?.ok_or(14)?; sleep_until(d, a[1])? }
         230 => {
-            let [s, ns]: [u64; 2] = get(a[2])?;
-            let v = s.saturating_mul(1_000_000_000).saturating_add(ns);
+            let v = span(get(a[2])?, 1_000_000_000)?;
             let until = arch::now_ns().saturating_add(if a[1] & 1 != 0 { v.saturating_sub(clock(a[0])) } else { v });
             sleep_until(until, if a[1] & 1 != 0 { 0 } else { a[3] })?
         }

@@ -148,6 +148,9 @@ fn limits_work_as_they_do_on_linux() { agrees("limits", axiom_host::LIMITS, "num
 /// Timers that send a signal, and what a program is told of who sent one.
 #[test]
 fn timers_ring_as_they_do_on_linux() { agrees("rings", axiom_host::RINGS, "making setting ringing", "somebody, then the timer: [0, -2]\nthe timer, then somebody: [-2]\n"); }
+/// Vulkan's library waits like this for a picture. Told that the time was over, it showed one that nobody had drawn, again and again.
+#[test]
+fn far_ahead_is_not_over() { agrees("rings-far", axiom_host::RINGS, "far", "a number, until: far [(-4, 1), (-4, 1), (-4, 1)], no time [(-22, 0), (-22, 0)]\n"); }
 /// Where AXIOM's timers say no and Linux doesn't.
 #[test]
 fn some_timers_there_are_not() {

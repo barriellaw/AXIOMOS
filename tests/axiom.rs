@@ -3634,6 +3634,87 @@ fn rpm_packages_are_opened_too() {
     has(part(&t, "C", "D"), &["loop: it is another package, not a program.\ncode 1\nloop: it is another package, not a program.\n"]);
     has(part(&t, "D", "E"), &["loop2: it is another package, not a program.\n"]);
 }
+/// An AppImage gets a folder in memory for as long as it runs, and ends as its program did.
+#[test]
+fn app_images_start_and_leave_nothing() {
+    if !ready() || !tools() { return; }
+    let hello = fs::read(Path::new(axiom_host::SYSTEM).join("programs/hello-linux")).unwrap();
+    let says = b"#!/bin/sh\necho image $APPIMAGE\necho folder $APPDIR\necho started $ARGV0\necho from $OWD\npwd\necho words $1 and $2\ncat $APPDIR/note\n$APPDIR/again\nbusybox stat -c '%a %Y %n' $APPDIR $APPDIR/hello\nbusybox ls -A /tmp\nexit 5\n";
+    let app = app_image(&squash_of(&[("AppRun", Thing::File(0o755, says)), ("again", Thing::Link("hello")), ("hello", Thing::File(0o4755, &hello)), ("note", Thing::File(0o644, b"a note\n"))]));
+    let one = |all: &[(&str, Thing)]| app_image(&squash_of(all));
+    let plain = one(&[("AppRun", Thing::Link("hello")), ("hello", Thing::File(0o755, &hello))]);
+    let killed = one(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\nkill -9 $$\n"))]);
+    let itself = one(&[("AppRun", Thing::File(0o755, &plain))]);
+    let (out, none) = (one(&[("AppRun", Thing::Link("/bin/sh"))]), one(&[("x", Thing::File(0o755, b"x"))]));
+    // 1 TB of nothing in a few bytes.
+    let large = one(&[("AppRun", Thing::File(0o755, says)), ("large", Thing::Raw(inode(9, 0o644, &[&96u64.to_le_bytes(), &(1u64 << 40).to_le_bytes(), &[0; 8], &words32(&[1, u32::MAX, 0, u32::MAX, 0])])))]);
+    let odd = one(&[("AppRun", Thing::File(0o755, says)), ("a/b", Thing::File(0o644, b"x"))]);
+    // As some tools leave it. The kernel takes it for a program then, but `unpack` knows it.
+    let mut blank = plain.clone();
+    blank[8..11].fill(0);
+    let mut old = plain.clone();
+    old[10] = 1;
+    let mut lost = plain.clone();
+    lost[128] = b'x';
+    let files: &[(&str, &[u8])] = &[("/programs/My App (1).AppImage", &app), ("/programs/plain", &plain), ("/programs/killed", &killed), ("/programs/itself", &itself), ("/programs/out", &out), ("/programs/none", &none), ("/programs/large", &large), ("/programs/odd", &odd), ("/programs/blank", &blank), ("/programs/old", &old), ("/programs/lost", &lost), ("/other/file", b"kept\n")];
+    // What an earlier one left, something of the same name that isn't a folder, and a link to a folder of somebody else.
+    let t = with_files("app", "mkdir /tmp/.appimage-MyApp1.AppImage-0\necho x > /tmp/.appimage-MyApp1.AppImage-0/AppRun\necho x > /tmp/.appimage-MyApp1.AppImage-1\nbusybox ln -s /other /tmp/.appimage-link\nmkdir /home/in\ncd /home/in\necho A\n'/programs/My App (1).AppImage' one 'two three'\necho code $?\necho B\nbusybox ls -A /tmp | busybox grep app\ncat /other/file\necho C\n\
+        /programs/plain\necho plain $?\n/programs/killed\necho killed $?\n/programs/itself\necho itself $?\n/programs/out\necho out $?\n/programs/none\necho none $?\n/programs/large\necho large $?\n/programs/odd\necho odd $?\n/programs/old\necho old $?\n/programs/lost\necho lost $?\nunpack /programs/blank\necho blank $?\n/programs/plain --appimage-extract\necho option $?\nunpack /bin/busybox\necho D\n\
+        busybox ls -A /tmp | busybox grep app\nunpack --installed\nunpack --list /programs/plain\nunpack --to /home/out /programs/plain\n/home/out/AppRun\nunpack --to /home/in/../out /programs/plain\nunpack --to /home/in2 /programs/large\nbusybox ls -A /home/in2\necho E\n", files, None);
+    let a = part(&t, "A", "B");
+    has(a, &["image /programs/My App (1).AppImage\nfolder /tmp/.appimage-MyApp1.AppImage-0\nstarted /programs/My App (1).AppImage\nfrom /home/in\n/home/in\nwords one and two three\na note\n", "Hello from a Linux program!", "700 ", "755 1000000000 /tmp/.appimage-MyApp1.AppImage-0/hello\n", "code 5\n"]);
+    assert_eq!(part(&t, "B", "C"), ".appimage-MyApp1.AppImage-1\n.appimage-link\nkept\n");
+    let c = part(&t, "C", "D");
+    has(c, &["Hello from a Linux program!", "plain 0\n", "killed 137\n", "itself: it is another package, not a program.\nitself 1\n", "out is damaged: its starter is missing.\nout 1\n", "none is damaged: its starter is missing.\nnone 1\n", "large needs 1048577 MB, and AXIOM has memory for ", " MB. It wasn't started.\nlarge 1\n", "odd is damaged: a name in it makes no sense.\nodd 1\n",
+        "This is an AppImage of the old kind, which AXIOM can't open. Look for a newer version of the program.\n", "lost is packed in a way AXIOM can't open yet (another file system than SquashFS 4).\nlost 1\n", "blank 0\n", "Only the AppImage's own starter knows --appimage-extract. To unpack it: unpack --to FOLDER plain\noption 1\n", "There's nothing to unpack in busybox: it's a program, not an AppImage.\n"]);
+    assert_eq!(c.matches("Hello from a Linux program!").count(), 2, "{c}");
+    let d = part(&t, "D", "E");
+    assert!(d.starts_with(".appimage-MyApp1.AppImage-1\n.appimage-link\nNo packages have been added.\nAppRun -> hello\nhello\nplain: 2 files added to /home/out.\n"), "{d}");
+    has(d, &["Hello from a Linux program!", "/home/in/../out isn't empty. An AppImage is unpacked only into a new folder or an empty one.\n", "large needs 1048577 MB, and AXIOM has memory for "]);
+}
+/// Two at once don't meet, and a folder is only deleted when nobody is left who uses it.
+#[test]
+fn app_images_wait_for_their_programs() {
+    if !ready() || !tools() { return; }
+    let app = app_image(&squash_of(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\necho in $APPDIR\nbusybox sleep $1\ncat $APPDIR/note\n")), ("note", Thing::File(0o644, b"still here\n"))]));
+    let quick = app_image(&squash_of(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\necho quick\n"))]));
+    let look = "echo there: $(ls -A /tmp | grep app)";
+    let script = format!("echo A\nbusybox ash -c '/programs/app 1 & sleep 0.3; /programs/app 0; {look}; wait; {look}'\necho B\n\
+        busybox ash -c '/programs/app 1.5 & sleep 0.4; kill -9 $!; sleep 0.2; /programs/quick; {look}; sleep 1.5; {look}; /programs/quick; {look}'\necho C\n\
+        busybox ash -c '/programs/app 30 & sleep 0.4; kill -15 $!; wait $!; echo code $?; {look}'\necho D\nbusybox cut -d. -f1 /proc/uptime\n");
+    let t = with_files("apps", &script, &[("/programs/app", &app), ("/programs/quick", &quick)], None);
+    assert_eq!(part(&t, "A", "B"), "in /tmp/.appimage-app-0\nin /tmp/.appimage-app-1\nstill here\nthere: .appimage-app-0\nstill here\nthere:\n");
+    let b = part(&t, "B", "C");
+    let lines: Vec<&str> = b.lines().filter(|l| !l.contains("Killed")).collect();
+    assert_eq!(lines, ["in /tmp/.appimage-app-0", "quick", "there: .appimage-app-0", "still here", "there: .appimage-app-0", "quick", "there:"], "{t}");
+    has(part(&t, "C", "D"), &["in /tmp/.appimage-app-0\n", "code 143\nthere:\n"]);
+}
+/// Ctrl+C ends the program, and then the folder goes. Closing the window ends everything at once, and the next AppImage cleans up.
+#[test]
+fn app_images_end_from_the_terminal() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("appterm", 1024);
+    let app = app_image(&squash_of(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\necho $APPDIR >> /home/ran\nbusybox sleep 60\necho not ended >> /home/ran\n"))]));
+    let quick = app_image(&squash_of(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\nbusybox ls -A /tmp > /home/third\n"))]));
+    let mut d = desk_with("appterm", &data, &[("/a", &app), ("/q", &quick), ("/l", b"#!/bin/sh\nbusybox ls -A /tmp > /home/$1\n")]);
+    d.terminal("slash a");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("ctrl+c");
+    std::thread::sleep(Duration::from_millis(500));
+    d.keys("slash l spc f i r s t ret slash a ret");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.keys("alt+f4");
+    std::thread::sleep(Duration::from_millis(500));
+    d.terminal("slash l spc s e c o n d ret slash q");
+    std::thread::sleep(Duration::from_millis(1500));
+    d.menu(0);
+    d.off("turning off after AppImages");
+    let t = inside_with("appterm2", "echo A\ncat /home/ran\necho B\ncat /home/first\necho C\ncat /home/second\necho D\ncat /home/third\necho E\n", &[], Some(&data));
+    assert_eq!(part(&t, "A", "B"), "/tmp/.appimage-a-0\n/tmp/.appimage-a-0\n");
+    let clean = |from, to| part(&t, from, to).lines().filter(|l| l.starts_with(".app")).map(String::from).collect::<Vec<_>>();
+    assert_eq!((clean("B", "C"), clean("C", "D"), clean("D", "E")), (vec![], vec![".appimage-a-0".to_string()], vec![".appimage-q-0".to_string()]));
+    let _ = fs::remove_file(data);
+}
 #[test]
 fn a_harmful_package_does_nothing() {
     if !ready() || !tools() { return; }

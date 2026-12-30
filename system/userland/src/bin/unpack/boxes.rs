@@ -68,7 +68,7 @@ fn number(b: &[u8]) -> Result<u64, Bad> {
     if s.is_empty() { Ok(0) } else { u64::from_str_radix(s, 8).map_err(|_| NUMBER) }
 }
 /// Where a link leads. It may be anywhere: nothing is placed through a link of the package's own.
-fn leads(b: &[u8]) -> Result<String, Bad> { let t = shown(b)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } Ok(t.into()) }
+pub fn leads(b: &[u8]) -> Result<String, Bad> { let t = shown(b)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } Ok(t.into()) }
 pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
     let (mut all, mut at) = (Vec::new(), 0usize);
     // What came before an entry and belongs to it: its long name, its long target, its size.

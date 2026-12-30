@@ -8,6 +8,9 @@ mod squeeze;
 #[path = "../system/userland/src/bin/unpack/boxes.rs"]
 #[allow(dead_code)]
 mod boxes;
+#[path = "../system/userland/src/bin/unpack/squash.rs"]
+#[allow(dead_code)]
+mod squash;
 mod common;
 use boxes::*;
 use common::{skip, temp};
@@ -82,6 +85,31 @@ fn gzip_comes_back() {
     p[n - 6] ^= 1;
     assert_eq!(gunzip(&p, 100), Err("its checksum doesn't fit"));
 }
+/// What `gzip` packs, wrapped as zlib does it.
+fn zlib(b: &[u8], level: &str) -> Vec<u8> {
+    let p = through("gzip", &["-n", level], b).unwrap();
+    let (x, y) = b.iter().fold((1u32, 0u32), |(x, y), c| ((x + *c as u32) % 65521, (y + (x + *c as u32) % 65521) % 65521));
+    [&[0x78, 0xDA][..], &p[10..p.len() - 8], &(y << 16 | x).to_be_bytes()].concat()
+}
+#[test]
+fn zlib_comes_back() {
+    for s in samples() {
+        let p = zlib(&s, "-9");
+        assert!(unzlib(&p, s.len()).as_ref() == Ok(&s), "{}", s.len());
+        if !s.is_empty() { assert_eq!(unzlib(&p, s.len() - 1), Err(BIG)); }
+        for cut in [0, 1, 2, p.len() / 2, p.len() - 1] { assert!(unzlib(&p[..cut], s.len()).is_err()); }
+        // Nothing may follow, and the sum has to fit.
+        assert!(unzlib(&[&p[..], &[0]].concat(), s.len()).is_err());
+        let mut bad = p.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert_eq!(unzlib(&bad, s.len()), Err("its checksum doesn't fit"));
+    }
+    let p = zlib(b"hello", "-9");
+    // Another method, a header that doesn't add up, and one that wants a dictionary.
+    for h in [[0x77, 0x85], [0x78, 0xDB], [0x78, 0xBB]] { assert!(unzlib(&[&h[..], &p[2..]].concat(), 5).is_err(), "{h:?}"); }
+}
+#[test]
+fn nonsense_in_zlib_does_no_harm() { let s: Vec<Vec<u8>> = samples().iter().map(|s| zlib(&s[..s.len().min(3000)], "-6")).collect(); nonsense(unzlib, &s, 100_000, 6); }
 #[test]
 fn nonsense_in_gzip_does_no_harm() { nonsense(gunzip, &seeds("gzip", &[&["-1"], &["-9"]]), 200_000, 1); }
 
@@ -287,6 +315,165 @@ fn cpio_archives_are_read() {
     let mut t = cpio_of(&[(b'0', "x", 0o644, "", b"one"), (b'0', "y", 0o644, "", b"two")]);
     t[116 + 6..116 + 14].copy_from_slice(b"00000001");
     assert!(matches!(cpio(&t).unwrap()[1].what, What::File(b"two")));
+}
+/// A list of all there is in a folder, with sums of the contents.
+fn look(d: &std::path::Path) -> String {
+    let o = Command::new("sh").args(["-c", "find . -mindepth 1 \\( -type f -printf '%P f %m %Ts %n %s ' -exec md5sum {} \\; -o -type l -printf '%P l %l\n' -o -printf '%P %y\n' \\) | sort"]).current_dir(d).output().unwrap();
+    String::from_utf8(o.stdout).unwrap()
+}
+/// A tree of all kinds of things, packed by `mksquashfs` in every way that differs for a reader, comes out as it was.
+#[test]
+fn app_images_are_read_as_mksquashfs_writes_them() {
+    let dir = temp("squash");
+    let _ = std::fs::remove_dir_all(&dir);
+    let tree = dir.join("tree");
+    std::fs::create_dir_all(tree.join("many")).unwrap();
+    std::fs::create_dir_all(tree.join("empty/deeper")).unwrap();
+    let put = |p: &str, b: &[u8]| std::fs::write(tree.join(p), b).unwrap();
+    for i in 0..1500 { put(&format!("many/{}-{i}", "n".repeat(i % 60)), format!("this is number {i}").repeat(i % 9).as_bytes()); }
+    for (i, s) in samples().iter().enumerate() { put(&format!("sample{i}"), s); }
+    // As long as one block, or a byte more or less.
+    for n in [4095, 4096, 4097, 131071, 131072, 131073] { put(&format!("size{n}"), &samples()[4][..n]); }
+    put("Źdźbło 世", b"x");
+    std::fs::File::create(tree.join("sparse")).unwrap().set_len(3_000_001).unwrap();
+    std::fs::hard_link(tree.join("sample5"), tree.join("again")).unwrap();
+    std::fs::hard_link(tree.join("Źdźbło 世"), tree.join("empty/same")).unwrap();
+    std::os::unix::fs::symlink("../elsewhere", tree.join("empty/link")).unwrap();
+    assert!(Command::new("sh").args(["-c", "chmod 4751 sample1; chmod 600 sample2; chmod 444 sample3"]).current_dir(&tree).status().unwrap().success());
+    let want = look(&tree).replace(" 4751 ", " 751 ");
+    assert_eq!(want.lines().count(), 1500 + 8 + 6 + 8);
+    let ways: &[&[&str]] = &[&["-comp", "gzip"], &["-comp", "gzip", "-b", "4K", "-no-fragments"], &["-comp", "gzip", "-b", "1M", "-always-use-fragments"], &["-comp", "xz"], &["-comp", "xz", "-Xbcj", "x86", "-b", "1M"], &["-comp", "zstd"], &["-comp", "zstd", "-b", "4K"], &["-comp", "zstd", "-noI", "-noD", "-noF"], &["-comp", "gzip", "-no-exports", "-no-xattrs", "-no-sparse"], &["-comp", "lz4"], &["-comp", "lzo"]];
+    std::thread::scope(|s| for (i, w) in ways.iter().enumerate() {
+        let (dir, tree, want) = (&dir, &tree, &want);
+        s.spawn(move || {
+            let (fs, file, to) = (dir.join(format!("{i}.fs")), dir.join(format!("{i}.AppImage")), dir.join(format!("{i}")));
+            let Ok(o) = Command::new("mksquashfs").arg(tree).arg(&fs).args(*w).args(["-noappend", "-quiet", "-no-progress"]).output() else { return skip("There's no mksquashfs on this computer") };
+            assert!(o.status.success(), "{w:?} {}", String::from_utf8_lossy(&o.stderr));
+            std::fs::write(&file, common::app_image(&std::fs::read(&fs).unwrap())).unwrap();
+            let (ok, said) = unpack(&["--to".as_ref(), to.as_os_str(), file.as_os_str()]);
+            if matches!(w[1], "lz4" | "lzo") { assert!(!ok && said.ends_with(&format!("is packed in a way AXIOM can't open yet ({}).\n", w[1])), "{said}"); return; }
+            assert!(ok && said.starts_with(&format!("{i}.AppImage: 1519 files added to ")), "{w:?} {said}");
+            assert!(look(&to) == *want, "{w:?}");
+            // Only into a folder with nothing in it.
+            let (ok, said) = unpack(&["--to".as_ref(), to.as_os_str(), file.as_os_str()]);
+            assert!(!ok && said.ends_with("isn't empty. An AppImage is unpacked only into a new folder or an empty one.\n"), "{said}");
+            let (ok, said) = unpack(&["--list".as_ref(), file.as_os_str()]);
+            assert!(ok && said.lines().count() == want.lines().count() && said.contains("\nempty/link -> ../elsewhere\n") && said.contains("many/\n"), "{said}");
+        });
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+/// Opens a file system in memory, and writes out all of it.
+fn squashed(b: &[u8], most: u64) -> Result<Vec<(String, Vec<u8>)>, Bad> {
+    let read = |at: u64, to: &mut [u8]| usize::try_from(at).ok().and_then(|at| b.get(at..at.checked_add(to.len())?)).map(|s| to.copy_from_slice(s)).is_some();
+    let mut i = squash::Image::open(&read, 0, b.len() as u64, most, common::sha256)?;
+    if i.size > most { return Err(Bad::Damaged(BIG)); }
+    let all = std::mem::take(&mut i.all);
+    let mut out = vec![];
+    for t in &all {
+        let mut v = vec![];
+        if let squash::Kind::File(f) = &t.what { assert!(i.write(f, &mut |b| { v.extend_from_slice(b); true })?); assert_eq!(v.len() as u64, f.size); }
+        out.push((t.path.clone(), v));
+    }
+    Ok(out)
+}
+#[test]
+fn a_harmful_file_system_is_refused() {
+    use common::{BLOCK, Thing::*, inode, squash_of, words32};
+    let good = || vec![("AppRun", File(0o755, b"#!/bin/sh\n")), ("a", File(0o644, &[7; BLOCK + 5])), ("b", Again(1)), ("l", Link("a"))];
+    let b = squash_of(&good());
+    assert_eq!(squashed(&b, 1 << 30).unwrap().iter().map(|t| (t.0.as_str(), t.1.len())).collect::<Vec<_>>(), [("AppRun", 10), ("a", BLOCK + 5), ("b", 0), ("l", 0)]);
+    // Two names for one file are one file.
+    let read = |at: u64, to: &mut [u8]| { to.copy_from_slice(&b[at as usize..][..to.len()]); true };
+    let i = squash::Image::open(&read, 0, b.len() as u64, 1 << 30, common::sha256).unwrap();
+    assert!(matches!(i.all[2].what, squash::Kind::Hard(1)));
+    // Each name counts whole, in pages of 4,096 bytes, and 1,024 more.
+    assert_eq!(i.size, 4096 + 2 * 8192 + 4 * 1024);
+    let no = |what: &str, b: &[u8], why: Option<Bad>| { let start = std::time::Instant::now(); let r = squashed(b, 1 << 30); assert!(r.is_err(), "{what}"); if let Some(w) = why { assert_eq!(r.unwrap_err(), w, "{what}"); } assert!(start.elapsed().as_secs() < 3, "{what}"); };
+    // The file is cut anywhere.
+    for n in (0..b.len()).step_by(7) { assert!(squashed(&b[..n], 1 << 30).is_err(), "{n}"); }
+    // Numbers at the front: size of blocks, its log2, versions, the first folder, and where the tables and the end are.
+    let put = |at: usize, v: &[u8]| { let mut c = b.clone(); c[at..at + v.len()].copy_from_slice(v); c };
+    for (at, v) in [(0, &b"hsqx"[..]), (12, &[0; 4]), (12, &[0, 8, 0, 0]), (12, &[1, 16, 0, 0]), (12, &[0, 0, 32, 0]), (22, &[13, 0]), (28, &[3, 0]), (30, &[1, 0]), (32, &[0xFF; 8]), (32, &[0, 0, 1, 0, 0, 0, 0, 0]), (32, &[0; 8]), (40, &[0xFF; 8]), (40, &[96, 0, 0, 0, 0, 0, 0, 0]), (64, &[0xFF; 8]), (64, &[0; 8]), (72, &[0xFE; 8]), (16, &[0xFF; 4])] { no(&format!("{at} {v:?}"), &put(at, v), None); }
+    for (n, name) in [(2, "lzma"), (3, "lzo"), (5, "lz4")] { no(name, &put(20, &[n, 0]), Some(Bad::Unknown(name))); }
+    // A folder that lies in itself, one in two places, and a kind that nobody unpacks.
+    let folder = |size: u16| inode(1, 0o755, &[&words32(&[0, 2]), &size.to_le_bytes(), &[0; 2], &words32(&[1])]);
+    let own = 12 + 8 + 1 + 3;
+    no("in itself", &squash_of(&[("d", Raw(folder(own)))]), Some(Bad::Damaged("a folder in it is in two places")));
+    no("twice", &squash_of(&[("d", Raw(folder(3))), ("e", Again(0))]), Some(Bad::Damaged("a folder in it is in two places")));
+    for kind in [4, 5, 6, 7, 11, 14] { no("device", &squash_of(&[("d", Raw(inode(kind, 0o644, &[&[0; 40]])))]), Some(Bad::Unsafe(STRANGE))); }
+    no("kind 0", &squash_of(&[("d", Raw(inode(0, 0o644, &[&[0; 40]])))]), None);
+    // Names.
+    for n in ["a/b", "..", ".", "a\0b"] { no(n, &squash_of(&[(n, File(0o644, b""))]), Some(Bad::Damaged("a name in it makes no sense"))); }
+    no("alike", &squash_of(&[("a", File(0o644, b"")), ("a", File(0o644, b"x"))]), Some(Bad::Damaged(TWICE)));
+    no("line", &squash_of(&[("a\nb", File(0o644, b""))]), Some(Bad::Unsafe(UNSHOWN)));
+    no("long", &squash_of(&[(&"x".repeat(256), File(0o644, b""))]), Some(Bad::Unsafe(LONG)));
+    no("target", &squash_of(&[("a", Link("b\nc"))]), Some(Bad::Unsafe(UNSHOWN)));
+    no("nowhere", &squash_of(&[("a", Link(""))]), None);
+    no("target without end", &squash_of(&[("a", Raw(inode(3, 0o777, &[&words32(&[1, u32::MAX])])))]), None);
+    // Only the last piece of a table may be short: what follows this one is another table.
+    no("into the next table", &squash_of(&[("a", Raw(inode(3, 0o777, &[&words32(&[1, 40])])))]), Some(Bad::Damaged("it ends too early")));
+    // Sizes: 1 TB of nothing, and one that the list of blocks can't have.
+    let file = |size: u64, rest: &[u32]| inode(9, 0o644, &[&96u64.to_le_bytes(), &size.to_le_bytes(), &[0; 8], &words32(&[1, u32::MAX, 0, u32::MAX]), &words32(rest)]);
+    no("1 TB", &squash_of(&[("a", Raw(file(1 << 40, &[0; 4])))]), Some(Bad::Damaged(BIG)));
+    no("all there is", &squash_of(&[("a", Raw(file(u64::MAX, &[0; 4])))]), Some(Bad::Damaged(BIG)));
+    no("no blocks", &squash_of(&[("a", Raw(file(1 << 29, &[0; 4])))]), None);
+    assert_eq!(squashed(&squash_of(&[("a", Raw(file(BLOCK as u64 * 2, &[0; 2])))]), 1 << 20).unwrap()[0].1, vec![0; BLOCK * 2]);
+    // A block that is too long, too short, too far away, or not packed at all.
+    for v in [BLOCK as u32 + 1 | 1 << 24, 5 | 1 << 24, 0xFF_FFFF, 200] { no(&format!("block {v:x}"), &squash_of(&[("a", Raw(file(BLOCK as u64, &[v])))]), None); }
+    // Four billion pieces that all lie in one place, and many names for one long link.
+    let mut c = b.clone();
+    let list = c.len() as u64;
+    let piece = c.len() as u64 + 8;
+    c.extend(piece.to_le_bytes());
+    c.extend((8192u16 | 0x8000).to_le_bytes());
+    c.extend([words32(&[96, 0, 5 | 1 << 24, 0])].concat().repeat(512));
+    c[16..20].copy_from_slice(&[0xFF; 4]);
+    c[80..88].copy_from_slice(&list.to_le_bytes());
+    let used = c.len() as u64;
+    c[40..48].copy_from_slice(&used.to_le_bytes());
+    no("many pieces", &c, Some(Bad::Unsafe(CROWD)));
+    // A rest in a piece that isn't there.
+    no("fragment", &squash_of(&[("a", Raw(inode(2, 0o644, &[&words32(&[96, 0, 0, 5])])))]), None);
+}
+#[test]
+fn nonsense_in_a_file_system_does_no_harm() {
+    let dir = temp("squashes");
+    std::fs::create_dir_all(dir.join("t/d")).unwrap();
+    for i in 0..40 { std::fs::write(dir.join(format!("t/d/{i}")), [i; 100]).unwrap(); }
+    std::fs::write(dir.join("t/large"), &samples()[4][..9000]).unwrap();
+    std::os::unix::fs::symlink("large", dir.join("t/l")).unwrap();
+    let mut seeds = vec![common::squash_of(&[("AppRun", common::Thing::File(0o755, b"#!/bin/sh\n")), ("b", common::Thing::Again(0)), ("l", common::Thing::Link("a"))])];
+    // Not packed, so that what is changed gets as far as the readers; and packed.
+    for (i, w) in [&["-noI", "-noF", "-noD"][..], &["-noI", "-noF", "-noD", "-no-fragments"], &[]].iter().enumerate() {
+        let f = dir.join(format!("{i}.fs"));
+        let Ok(o) = Command::new("mksquashfs").arg(dir.join("t")).arg(&f).args(*w).args(["-b", "4K", "-nopad", "-noappend", "-quiet", "-no-progress"]).output() else { skip("There's no mksquashfs on this computer"); break };
+        assert!(o.status.success());
+        seeds.push(std::fs::read(f).unwrap());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    for s in &seeds { assert!(squashed(s, 1 << 20).is_ok()); }
+    let mut d = Dice(9);
+    for _ in 0..150_000 {
+        let mut b = seeds[d.below(seeds.len())].clone();
+        // The tables are at the end.
+        for _ in 0..1 + d.below(4) { let i = if d.below(3) == 0 { d.below(96) } else { b.len() - 1 - d.below(b.len().min(2500)) }; b[i] = if d.below(2) == 0 { d.next() as u8 } else { [0, 1, 2, 3, 8, 9, 10, 0x7F, 0x80, 0xFF][d.below(10)] }; }
+        if d.below(8) == 0 { let n = d.below(b.len()); b.truncate(n); }
+        if let Ok(all) = squashed(&b, 1 << 20) { assert!(all.iter().map(|a| a.1.len()).sum::<usize>() <= 1 << 20); }
+    }
+}
+/// Where the files begin is said by the program in front of them, in either of two ways.
+#[test]
+fn the_files_are_found_behind_the_program() {
+    let whole = |b: &[u8]| { let read = |at: u64, to: &mut [u8]| usize::try_from(at).ok().and_then(|at| b.get(at..at.checked_add(to.len())?)).map(|s| to.copy_from_slice(s)).is_some(); squash::behind(&read, b.len() as u64) };
+    let b = common::app_image(&[0; 1000]);
+    assert_eq!(whole(&b), Ok(128));
+    let section = |kind: u32, at: u64, size: u64| { let mut b = b.clone(); b[68..72].copy_from_slice(&kind.to_le_bytes()); b[88..96].copy_from_slice(&at.to_le_bytes()); b[96..104].copy_from_slice(&size.to_le_bytes()); whole(&b) };
+    assert_eq!((section(1, 200, 100), section(8, 200, 100), section(1, 10, 20)), (Ok(300), Ok(128), Ok(128)));
+    assert!(section(1, u64::MAX, 2).is_err() && section(1, 200, 1 << 40).is_err());
+    let put = |at: usize, v: &[u8]| { let mut c = b.clone(); c[at..at + v.len()].copy_from_slice(v); whole(&c) };
+    for (at, v) in [(58, &[63, 0][..]), (60, &[0, 0]), (60, &[0xFF, 0xFF]), (40, &[0xFF; 8]), (4, &[1])] { assert!(put(at, v).is_err(), "{at}"); }
+    for n in [0, 63, 100] { assert!(whole(&b[..n]).is_err()); }
 }
 /// `unpack` itself, on this computer. What it said, and whether all went well.
 fn unpack(args: &[&std::ffi::OsStr]) -> (bool, String) {

@@ -1,4 +1,4 @@
-//! Decompressors: gzip (RFC 1951 and 1952), xz (the .xz file format, with LZMA2) and zstd (RFC 8878). Input is downloaded and hostile until read. Nothing here makes a system call,
+//! Decompressors: gzip and zlib (RFC 1950 to 1952), xz (the .xz file format, with LZMA2) and zstd (RFC 8878). Input is downloaded and hostile until read. Nothing here makes a system call,
 //! panics, or takes memory because a file states a size: what was written so far is the window, and `limit` bounds it.
 
 /// The answer when there is more than `limit`.
@@ -179,6 +179,21 @@ pub fn gunzip(input: &[u8], limit: usize) -> Out {
         // Tapes are filled up with zeros.
         if b.iter().all(|c| *c == 0) { return Ok(out); }
     }
+}
+
+/// The same with zlib's wrapping (RFC 1950), which SquashFS calls gzip. Nothing may follow.
+pub fn unzlib(input: &[u8], limit: usize) -> Out {
+    let h = input.get(..2).ok_or(CUT)?;
+    if h[0] & 15 != 8 || h[0] >> 4 > 7 || (h[0] as u32 * 256 + h[1] as u32) % 31 != 0 || h[1] & 32 != 0 { return Err("it isn't packed with zlib"); }
+    let mut out = Vec::new();
+    let end = 2 + inflate(&input[2..], &mut out, limit)?;
+    let sum = input.get(end..end + 4).ok_or(CUT)?;
+    if input.len() != end + 4 { return Err(BAD); }
+    // Adler-32. After 5,552 bytes the numbers could get too large.
+    let (mut a, mut b) = (1u32, 0u32);
+    for c in out.chunks(5552) { for x in c { a += *x as u32; b += a; } (a, b) = (a % 65521, b % 65521); }
+    if (b << 16 | a).to_be_bytes() != *sum { return Err(SUM); }
+    Ok(out)
 }
 
 // ---- xz: LZMA2 in blocks, each with a checksum, and a list of the blocks at the end ----

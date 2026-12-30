@@ -1,10 +1,11 @@
-//! Opens installer packages (`.deb` and `.rpm`): places what is in one, starts its program, and takes it out again.
+//! Opens installer packages (`.deb` and `.rpm`): places what is in one, starts its program, and takes it out again. Starts AppImages from a folder that is gone afterwards.
 //! The whole package is checked before the first file is placed, nothing that is there is ever written over, and a record
-//! says what to take out. docs/specs/19-packages.md has the rules; `boxes.rs` and `squeeze.rs` read the formats.
+//! says what to take out. docs/specs/19-packages.md has the rules; `boxes.rs`, `squash.rs` and `squeeze.rs` read the formats.
 mod boxes;
+mod squash;
 mod squeeze;
 use boxes::*;
-use std::{collections::{HashMap, HashSet}, fs, io::{self, Read, Write}, os::unix::{ffi::OsStrExt, fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::CommandExt}, path::{Path, PathBuf}, time::{Duration, SystemTime}};
+use std::{collections::{HashMap, HashSet}, fs, io::{self, Read, Write}, os::{fd::AsRawFd, unix::{ffi::OsStrExt, fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::{CommandExt, ExitStatusExt}}}, path::{Path, PathBuf}, sync::atomic::{AtomicI32, Ordering::SeqCst}, time::{Duration, SystemTime}};
 use userland::syscall;
 
 /// Where nothing from a package goes: AXIOM itself, what the kernel makes up, and the records.
@@ -20,11 +21,11 @@ fn main() {
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let done = match words[..] {
         ["--list", _] => list(Path::new(&args[1])),
-        ["--to", _, _] => Package::open(Path::new(&args[2])).and_then(|p| to(Path::new(&args[1]), &p)),
+        ["--to", _, _] => match program(Path::new(&args[2])) { Some(f) => to_folder(Path::new(&args[1]), Path::new(&args[2]), &f), None => Package::open(Path::new(&args[2])).and_then(|p| to(Path::new(&args[1]), &p)) },
         ["--installed"] => inside().and_then(|_| installed()),
         ["--remove", name] => inside().and_then(|_| remove(name)),
-        [file, ..] if !file.starts_with("--") => inside().and_then(|_| run(Path::new(&args[0]), &args[1..])),
-        _ => Err("Use:\n  unpack FILE              put a package's files in place and start its program\n  unpack --list FILE       show what is in it\n  unpack --to FOLDER FILE  only unpack it, into a folder\n  unpack --installed       name the packages whose files are in place\n  unpack --remove NAME     take one out again".into()),
+        [file, ..] if !file.starts_with("--") => inside().and_then(|_| match program(Path::new(&args[0])) { Some(f) => start(Path::new(&args[0]), &f, &args[1..]), None => run(Path::new(&args[0]), &args[1..]) }),
+        _ => Err("Use:\n  unpack FILE              put a package's files in place and start its program, or start an AppImage\n  unpack --list FILE       show what is in it\n  unpack --to FOLDER FILE  only unpack it, into a folder\n  unpack --installed       name the packages whose files are in place\n  unpack --remove NAME     take one out again".into()),
     };
     if let Err(why) = done { eprintln!("{why}"); std::process::exit(1); }
 }
@@ -399,7 +400,134 @@ fn programs(r: &Record) -> (Vec<Program>, Option<Program>) {
     (all, main)
 }
 
+/// An AppImage is a program. Packages aren't.
+fn program(p: &Path) -> Option<fs::File> {
+    if !fs::metadata(p).is_ok_and(|m| m.is_file()) { return None; }
+    let (f, mut b) = (fs::File::open(p).ok()?, [0; 4]);
+    f.read_exact_at(&mut b, 0).ok().filter(|_| b == *b"\x7fELF").map(|_| f)
+}
+/// What is behind the program. With `most` 0 it can only be listed.
+fn image<'a>(file: &str, read: &'a squash::Read<'a>, len: u64, most: u64) -> Result<squash::Image<'a>, String> {
+    let bad = |b| wrong(file, b);
+    let (mut mark, mut there) = ([0; 10], [0; 4]);
+    let at = squash::behind(read, len).map_err(bad)?;
+    // Some tools blank the mark out, but whoever has it is an AppImage.
+    if !read(at, &mut there) || there != *b"hsqs" && !(read(0, &mut mark) && mark[8..] == *b"AI") { return Err(format!("There's nothing to unpack in {file}: it's a program, not an AppImage.")); }
+    squash::Image::open(read, at, len, most, |b| crypto::sum(&[b])).map_err(bad)
+}
+/// Unpacks an AppImage into a folder that has nothing in it, one block at a time. Says how many files there are.
+fn spread(file: &str, f: &fs::File, folder: &Path, most: u64, short: impl Fn(u64) -> String) -> Result<usize, String> {
+    let read = |at: u64, b: &mut [u8]| f.read_exact_at(b, at).is_ok();
+    let mut i = image(file, &read, f.metadata().map_or(0, |m| m.len()), most)?;
+    if i.size > most { return Err(short(i.size)); }
+    let all = std::mem::take(&mut i.all);
+    let failed = |t: &squash::Thing, e: io::Error| format!("{} can't be added: {e}. Nothing was kept.", t.path);
+    let at = |t: &squash::Thing| folder.join(&t.path);
+    let mut files = Vec::new();
+    for t in &all { match &t.what { squash::Kind::Folder => fs::DirBuilder::new().mode(0o700).create(at(t)).map_err(|e| failed(t, e))?, squash::Kind::File(f) => files.push((squash::Image::order(f), t, f)), _ => {} } }
+    files.sort_by_key(|f| f.0);
+    for (_, t, f) in files {
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(at(t)).map_err(|e| failed(t, e))?;
+        let mut trouble = None;
+        let whole = i.write(f, &mut |b| { if ASKED.load(SeqCst) != 0 { return false; } out.write_all(b).map_err(|e| trouble = Some(e)).is_ok() }).map_err(|b| wrong(file, b))?;
+        if let Some(e) = trouble { return Err(failed(t, e)); }
+        if !whole { return Err(String::new()); }
+        out.set_permissions(fs::Permissions::from_mode(t.mode)).map_err(|e| failed(t, e))?;
+        let _ = out.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t.time));
+    }
+    // Links last: nothing is written through one.
+    for t in &all {
+        match &t.what { squash::Kind::Hard(n) => fs::hard_link(at(&all[*n]), at(t)), squash::Kind::Link(to) => std::os::unix::fs::symlink(to, at(t)), _ => Ok(()) }.map_err(|e| failed(t, e))?;
+    }
+    // Whoever unpacked a folder has to be able to delete it again.
+    for t in all.iter().rev() { if let squash::Kind::Folder = t.what { let _ = fs::set_permissions(at(t), fs::Permissions::from_mode(t.mode | 0o700)); } }
+    Ok(all.iter().filter(|t| !matches!(t.what, squash::Kind::Folder)).count())
+}
+fn to_folder(folder: &Path, path: &Path, f: &fs::File) -> Result<(), String> {
+    let (file, cant) = (short(path), |e| format!("{} can't be used: {e}.", folder.display()));
+    fs::create_dir_all(folder).map_err(cant)?;
+    if fs::read_dir(folder).map_err(cant)?.next().is_some() { return Err(format!("{} isn't empty. An AppImage is unpacked only into a new folder or an empty one.", folder.display())); }
+    let room = Room::at(folder);
+    // Nothing but a block of it is in memory besides the files.
+    let room = Room { memory: free(&room), ..room };
+    let n = spread(&file, f, folder, room.least(), |n| room.short(&file, Some(n))).inspect_err(|_| { for e in fs::read_dir(folder).into_iter().flatten().flatten() { let _ = if e.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) }; } })?;
+    say!("{file}: {} added to {}.", files(n), folder.display());
+    Ok(())
+}
+/// The memory there is, less some for all else.
+fn free(r: &Room) -> u64 { (2 * r.memory).saturating_sub(64 * MB) }
+
+unsafe extern "C" { fn signal(n: i32, h: usize) -> usize; }
+/// What a signal asked for, and the program it is handed on to.
+static ASKED: AtomicI32 = AtomicI32::new(0);
+static CHILD: AtomicI32 = AtomicI32::new(0);
+extern "C" fn asked(n: i32) { ASKED.store(n, SeqCst); let c = CHILD.load(SeqCst); if n == 15 && c > 0 { syscall(62, [c as u64, 15, 0, 0, 0, 0]); } }
+
+const APPS: &str = ".appimage-";
+/// A new folder in memory, and its lock, which the program inherits. As long as somebody has that, nobody deletes the folder.
+fn place_for(file: &str) -> Result<(PathBuf, fs::File), String> {
+    let _alone = alone()?;
+    let cant = |e| format!("There's no place to unpack {file} in: {e}.");
+    // Those of programs that were ended together with the `unpack` that waited for them, as when a window is closed.
+    for e in fs::read_dir("/tmp").map_err(cant)?.flatten() {
+        if !e.file_name().as_bytes().starts_with(APPS.as_bytes()) || !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+        // A folder, and not a link that has taken its place.
+        if fs::OpenOptions::new().read(true).custom_flags(0o600000).open(e.path()).is_ok_and(|f| f.try_lock().is_ok()) { let _ = fs::remove_dir_all(e.path()); }
+    }
+    let name: String = file.chars().filter(|c| c.is_ascii_alphanumeric() || "+-._".contains(*c)).take(50).collect();
+    for n in 0..10_000 {
+        let p = PathBuf::from(format!("/tmp/{APPS}{name}-{n}"));
+        match fs::DirBuilder::new().mode(0o700).create(&p) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            r => r.map_err(cant)?,
+        }
+        let f = fs::File::open(&p).map_err(cant)?;
+        f.lock().map_err(cant)?;
+        // Not closed when a program starts.
+        syscall(72, [f.as_raw_fd() as u64, 2, 0, 0, 0, 0]);
+        return Ok((p, f));
+    }
+    Err(cant(io::ErrorKind::AlreadyExists.into()))
+}
+/// Unpacks an AppImage, runs it, waits, and cleans up. Ends as the program did.
+fn start(path: &Path, f: &fs::File, args: &[std::ffi::OsString]) -> Result<(), String> {
+    let file = short(path);
+    if let Some(o) = args.first().map(|a| a.to_string_lossy()).filter(|a| a.starts_with("--appimage-")) { return Err(format!("Only the AppImage's own starter knows {}. To unpack it: unpack --to FOLDER {file}", o.chars().filter(|c| !c.is_control()).collect::<String>())); }
+    let own = path.canonicalize().map_err(|e| format!("{file} can't be read: {e}."))?;
+    // What ends the program from the terminal must not end this before the folder is gone.
+    for n in [1, 2, 3, 15] { unsafe { signal(n, asked as *const () as usize) }; }
+    let (folder, _lock) = place_for(&file)?;
+    let code = started(path, &file, f, &folder, &own, args);
+    let _ = fs::remove_dir_all(&folder);
+    std::process::exit(code.unwrap_or_else(|why| { if why.is_empty() { 128 + ASKED.load(SeqCst) } else { eprintln!("{why}"); 1 } }))
+}
+/// The program's exit code. An error without words: a person ended it while it was being unpacked.
+fn started(path: &Path, file: &str, f: &fs::File, folder: &Path, own: &Path, args: &[std::ffi::OsString]) -> Result<i32, String> {
+    let most = free(&Room::at(folder));
+    spread(file, f, folder, most, |n| Room { kept: most, memory: most, lasts: false }.short(file, Some(n)).replace("Nothing was added", "It wasn't started"))?;
+    let run = folder.join("AppRun");
+    if !run.canonicalize().is_ok_and(|r| r.starts_with(folder) && r.is_file()) { return Err(wrong(file, Bad::Damaged("its starter is missing"))); }
+    if let Some(why) = userland::explain(run.as_os_str().as_bytes()) { return Err(format!("{file}: {why}")); }
+    if wrapped(&run) { return Err(format!("{file}: {WRAPPED}")); }
+    let here = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    let mut c = std::process::Command::new(&run).args(args).env("APPIMAGE", own).env("APPDIR", folder).env("ARGV0", path).env("OWD", here).spawn().map_err(|e| format!("{file} can't be started: {e}."))?;
+    CHILD.store(c.id() as i32, SeqCst);
+    // One that came just before.
+    if ASKED.load(SeqCst) == 15 { asked(15); }
+    let s = c.wait().map_err(|e| format!("{file} can't be waited for: {e}."))?;
+    // Its number may be somebody else's from now on.
+    CHILD.store(0, SeqCst);
+    Ok(s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)))
+}
+
 fn list(path: &Path) -> Result<(), String> {
+    if let Some(f) = program(path) {
+        let read = |at: u64, b: &mut [u8]| f.read_exact_at(b, at).is_ok();
+        let i = image(&short(path), &read, f.metadata().map_or(0, |m| m.len()), 0)?;
+        let mut out = io::BufWriter::new(io::stdout());
+        for t in &i.all { let _ = match &t.what { squash::Kind::Folder => writeln!(out, "{}/", t.path), squash::Kind::File(_) => writeln!(out, "{}", t.path), squash::Kind::Link(to) => writeln!(out, "{} -> {to}", t.path), squash::Kind::Hard(n) => writeln!(out, "{} -> {}", t.path, i.all[*n].path) }; }
+        return Ok(());
+    }
     let p = Package::open(path)?;
     // Nothing is placed, so only memory counts.
     let memory = Room::at(Path::new("/")).memory;

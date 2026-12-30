@@ -55,7 +55,8 @@ fn recognise(name: &str, b: &Peek) -> About {
         if b.get(4) == Some([1]) { return no(Family::Linux, "32-bit Linux program", "It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far."); }
         if u16at(b, 18) != 62 { return no(Family::Linux, "Linux program for another processor", "It was made for a different kind of processor (such as ARM). Look for a version marked x86-64 or amd64."); }
         if b.get(7) == Some([9]) { return no(Family::Other, "FreeBSD program", "AXIOM doesn't have a FreeBSD translator yet."); }
-        if b.get(8) == Some(*b"AI") { return no(Family::Linux, "AppImage", "AppImages unpack themselves with a feature of the Linux kernel that AXIOM doesn't have yet."); }
+        if b.get(8) == Some([b'A', b'I', 1]) { return no(Family::Linux, "AppImage", "This is an AppImage of the old kind, which AXIOM can't open. Look for a newer version of the program."); }
+        if b.get(8) == Some([b'A', b'I', 2]) { return ok(Family::Package, "AppImage"); }
         let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }

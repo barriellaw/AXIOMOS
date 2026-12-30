@@ -372,6 +372,46 @@ pub fn rpm_of(tags: &[(u32, u32, &[&str])], payload: &[u8]) -> Vec<u8> {
 pub fn rpm(name: &str, version: &str, all: &[Piece]) -> Vec<u8> {
     rpm_of(&[(1000, 6, &[name]), (1001, 6, &[version]), (1002, 6, &["1"]), (1021, 6, &["linux"]), (1022, 6, &["x86_64"]), (1047, 8, &[name, "libown.so.1()(64bit)"]), (1049, 8, &["/bin/sh", "rpmlib(CompressedFileNames)", "config(x)", "(a if b)", "libown.so.1()(64bit)", "libc.so.6()(64bit)", "libc.so.6(GLIBC_2.34)(64bit)", "libone"]), (1125, 6, &["gzip"])], &gz(&cpio_of(all)))
 }
+/// What lies in the only folder of a made-up AppImage. `Raw` is an inode as it stands, `Again` a second name for an earlier one.
+pub enum Thing<'a> { File(u16, &'a [u8]), Link(&'a str), Raw(Vec<u8>), Again(usize) }
+/// The size of a block in `squash_of`.
+pub const BLOCK: usize = 4096;
+pub fn inode(kind: u16, mode: u16, rest: &[&[u8]]) -> Vec<u8> { [&kind.to_le_bytes()[..], &mode.to_le_bytes(), &[0; 4], &1_000_000_000u32.to_le_bytes(), &1u32.to_le_bytes(), &rest.concat()].concat() }
+pub fn words32(all: &[u32]) -> Vec<u8> { all.iter().flat_map(|n| n.to_le_bytes()).collect() }
+/// A SquashFS file system with one folder, nothing packed, and all inodes in one block. The names are given in the order they are to have.
+pub fn squash_of(all: &[(&str, Thing)]) -> Vec<u8> {
+    let (mut data, mut inodes, mut at, mut list) = (vec![], vec![], vec![], words32(&[all.len() as u32 - 1, 0, 1]));
+    for (name, what) in all {
+        if let Thing::Again(i) = what { at.push(at[*i]); } else { at.push(inodes.len()); }
+        match what {
+            Thing::File(mode, b) => { inodes.extend(inode(2, *mode, &[&words32(&[96 + data.len() as u32, u32::MAX, 0, b.len() as u32]), &words32(&b.chunks(BLOCK).map(|c| c.len() as u32 | 1 << 24).collect::<Vec<_>>())])); data.extend(*b); }
+            Thing::Link(to) => inodes.extend(inode(3, 0o777, &[&words32(&[1, to.len() as u32]), to.as_bytes()])),
+            Thing::Raw(b) => inodes.extend(b),
+            Thing::Again(_) => {}
+        }
+        for n in [*at.last().unwrap() as u16, 0, 2, name.len() as u16 - 1] { list.extend(n.to_le_bytes()); }
+        list.extend(name.bytes());
+    }
+    let root = inodes.len() as u64;
+    inodes.extend(inode(1, 0o755, &[&words32(&[0, 2]), &(list.len() as u16 + 3).to_le_bytes(), &[0; 2], &words32(&[1])]));
+    assert!(inodes.len() <= 8192 && list.len() <= 8192);
+    let table = |b: &[u8]| [&(b.len() as u16 | 0x8000).to_le_bytes()[..], b].concat();
+    let first = 96 + data.len() as u64;
+    let second = first + 2 + inodes.len() as u64;
+    let used = second + 2 + list.len() as u64;
+    let mut head = [b"hsqs".to_vec(), words32(&[all.len() as u32 + 1, 0, BLOCK as u32, 0])].concat();
+    for n in [1u16, 12, 0, 0, 4, 0] { head.extend(n.to_le_bytes()); }
+    for n in [root, used, u64::MAX, u64::MAX, first, second, u64::MAX, u64::MAX] { head.extend(n.to_le_bytes()); }
+    [head, data, table(&inodes), table(&list)].concat()
+}
+/// An AppImage with this file system: the smallest ELF file, with the mark, and with nothing in it that could be started.
+pub fn app_image(fs: &[u8]) -> Vec<u8> {
+    let mut e = vec![0; 128];
+    e[..11].copy_from_slice(b"\x7fELF\x02\x01\x01\0AI\x02");
+    (e[16], e[18], e[40], e[52], e[58], e[60]) = (2, 62, 64, 64, 64, 1);
+    e.extend(fs);
+    e
+}
 /// SHA-256, for what tools here pack with one. AXIOM's own is in `system/crypto`, which this crate doesn't use.
 pub fn sha256(b: &[u8]) -> [u8; 32] {
     // The first 32 bits behind the point of the square and cube roots of the first primes.

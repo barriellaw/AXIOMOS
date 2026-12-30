@@ -7,7 +7,7 @@ use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use crate::{arch::{Frame, UCS, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, name, task};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document }
+pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document, Picture }
 pub struct About { pub family: Family, pub label: String, pub gui: bool, pub problem: Option<String> }
 
 /// A file looked at a little at a time, because it can be larger than memory.
@@ -92,6 +92,11 @@ fn recognise(name: &str, b: &Peek) -> About {
         if ext == "jar" { return no(Family::Other, "Java program", "It needs Java, which isn't part of AXIOM yet."); }
         return no(Family::Document, "Zip archive", "This is a bundle of files, not a program. The unzip command in the Terminal can open it.");
     }
+    // Texts begin with "BM" too, and so may a DOS program, so there the header's size and the number of planes have to be right as well.
+    let bmp = b.starts_with(b"BM") && matches!(u32at(b, 14), 12 | 40 | 52 | 56 | 64 | 108 | 124) && u16at(b, if u32at(b, 14) == 12 { 22 } else { 26 }) == 1;
+    let picture = if b.starts_with(b"\x89PNG\r\n\x1A\n") { "PNG picture" } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) { "JPEG picture" } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") { "GIF picture" } else if bmp { "BMP picture" } else { "" };
+    // Always with a problem. Without one it would be handed to the shell, and be a line in the menu.
+    if !picture.is_empty() { return no(Family::Picture, picture, "This is a picture, not a program. Double-click it in Files to look at it."); }
     // How many tables a font has, so that not every file with these four bytes is one.
     let tables = matches!(b.get(4), Some([hi, lo]) if (1..=128).contains(&u16::from_be_bytes([hi, lo])));
     if b.starts_with(b"OTTO") && tables { return no(Family::Document, "Font", "This is a font, not a program. Its letters are stored in a way (PostScript) that AXIOM can't show yet. Many fonts also come as TrueType files, which work."); }

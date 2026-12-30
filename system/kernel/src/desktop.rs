@@ -295,8 +295,10 @@ fn list(path: &str, all: bool) -> Vec<Item> {
     v
 }
 fn size(n: u64) -> String { if n < 1024 { format!("{n} bytes") } else if n < 1 << 20 { format!("{} KB", n >> 10) } else { format!("{}.{} MB", n >> 20, (n >> 10 & 1023) * 10 / 1024) } }
+/// Not a program, and nothing is wrong with that.
+fn opens(f: Family) -> bool { matches!(f, Family::Document | Family::Picture) }
 fn badge(f: Family) -> (&'static str, u32) {
-    match f { Family::Linux => ("LX", 0xF2B84B), Family::Windows => ("W", 0x4AA3FF), Family::Dos => ("C:", 0x8C9BC4), Family::Script => ("#!", 0x6FD69A), Family::Mac => ("mac", 0xB9C0D4), Family::Android => ("and", 0x8FD46A), Family::Package => ("deb", 0xE58FB0), Family::Other => ("?", 0xC58CF5), Family::Document => ("=", 0x5A6684) }
+    match f { Family::Linux => ("LX", 0xF2B84B), Family::Windows => ("W", 0x4AA3FF), Family::Dos => ("C:", 0x8C9BC4), Family::Script => ("#!", 0x6FD69A), Family::Mac => ("mac", 0xB9C0D4), Family::Android => ("and", 0x8FD46A), Family::Package => ("deb", 0xE58FB0), Family::Other => ("?", 0xC58CF5), Family::Document => ("=", 0x5A6684), Family::Picture => ("img", 0x6FC3DF) }
 }
 fn tile(g: &mut Canvas, x: i32, y: i32, s: i32, col: u32, label: &str) {
     g.round(x, y, s, s, s / 4, col, 255);
@@ -414,7 +416,7 @@ impl Win {
                     let y = first + (i - *top) as i32 * 34;
                     if i == *sel && pick.as_ref().is_none_or(|p| p.list || !p.save) { g.round(6, y, w - 12, 32, 8, ACCENT, 70); }
                     let (l, c) = if it.dir { ("", 0xF2B84B) } else { it.about.as_ref().map_or(("=", EDGE), |a| badge(a.family)) };
-                    let bad = it.about.as_ref().is_some_and(|a| a.problem.is_some() && a.family != Family::Document);
+                    let bad = it.about.as_ref().is_some_and(|a| a.problem.is_some() && !opens(a.family));
                     if it.dir { g.round(17, y + 6, 12, 8, 3, c, 255); g.round(17, y + 9, 26, 17, 4, c, 255); } else { tile(g, 16, y + 3, 26, if bad { mix(c, PANEL, 130) } else { c }, l); }
                     g.text_clip(&UI, 54, y + 6, w - 250, &if it.name == ".." { "Up one folder".into() } else { crate::name::shown(&it.name) }, if bad && pick.is_none() { MUTED } else { TEXT });
                     let kind = it.about.as_ref().map_or(if it.dir { "Folder".into() } else { String::new() }, |a| a.label.clone());
@@ -437,11 +439,11 @@ impl Win {
                     let labels = choices(p);
                     for (i, ((x, bw), l)) in buttons(w, &labels).into_iter().zip(&labels).enumerate() { button(g, x, h - 46, bw, l, i == 0); }
                 } else if let Some(it) = items.get(*sel) {
-                    let head = match &it.about { None => "Folder. Double-click to open.".to_string(), Some(a) if a.problem.is_none() => format!("Ready to run  -  {}, {}", a.label, size(it.size)), Some(a) if a.family == Family::Document => format!("{}, {}. Double-click to read.", a.label, size(it.size)), Some(a) => format!("Can't run yet  -  {}", a.label) };
-                    let ok = it.about.as_ref().is_none_or(|a| a.problem.is_none() || a.family == Family::Document);
+                    let head = match &it.about { None => "Folder. Double-click to open.".to_string(), Some(a) if a.problem.is_none() => format!("Ready to run  -  {}, {}", a.label, size(it.size)), Some(a) if opens(a.family) => format!("{}, {}. Double-click to {}.", a.label, size(it.size), if a.family == Family::Picture { "look at it" } else { "read" }), Some(a) => format!("Can't run yet  -  {}", a.label) };
+                    let ok = it.about.as_ref().is_none_or(|a| a.problem.is_none() || opens(a.family));
                     g.round(16, h - 72, 10, 10, 5, if ok { TEAL } else { RED }, 255);
                     g.text_clip(&BOLD, 34, h - 77, w - 44, &head, TEXT);
-                    if let Some(p) = it.about.as_ref().and_then(|a| if a.family == Family::Document { None } else { a.problem.as_ref() }) {
+                    if let Some(p) = it.about.as_ref().and_then(|a| if opens(a.family) { None } else { a.problem.as_ref() }) {
                         for (i, l) in wrap(&UI, p, w - 50).iter().take(2).enumerate() { g.text(&UI, 34, h - 53 + i as i32 * 21, l, MUTED); }
                     }
                 }
@@ -690,16 +692,19 @@ impl Desk {
         let a = exec::identify(name, &n);
         let text = if a.family == Family::Document { is_text(&n, a.label == "Document") } else { Ok(false) };
         match a.problem {
+            _ if a.family == Family::Picture => self.hidden("/axiom/viewer", &[path.into()], dir, name),
             _ if text == Err(12) => message(name, "There isn't enough free memory to open this. Close something and try again."),
             _ if text.is_err() => message(name, trouble(5)),
             Some(_) if text == Ok(true) => self.notes(path),
             Some(p) => message(&format!("{name} can't run yet"), &format!("{}. {p}", a.label)),
-            None if a.gui => {
-                let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-                match task::spawn(path, &[], dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty)), Err(e) => message(name, &e) }
-            }
+            None if a.gui => self.hidden(path, &[], dir, name),
             None => self.terminal(path, &[], dir, name),
         }
+    }
+    /// Starts a program that has a window of its own. What it says is shown if it fails.
+    fn hidden(&mut self, path: &str, args: &[String], dir: &str, name: &str) {
+        let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
+        match task::spawn(path, args, dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty)), Err(e) => message(name, &e) }
     }
     fn notes(&mut self, path: &str) {
         let cant = |why: &str| { log_passing!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };

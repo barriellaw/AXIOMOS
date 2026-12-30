@@ -454,6 +454,9 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `packages_share_and_let_go` | Two packages with the same file: the last one taken out deletes it. The longest path, 495 folders deep, and a record that says while taking out that only a part is there |
 | `a_package_that_cannot_be_kept_is_refused` | Too large for the save disk: refused, and what is written later is still saved |
 | `a_package_opens_with_the_mouse` | A double click on a `.deb` opens a window with its program. `AXIOM_PICTURES=FOLDER` keeps a picture |
+| `a_picture_opens_with_a_double_click` | A BMP in Files, larger, dragged, and with the arrow keys past a pipe to a damaged PNG and a JPEG. `AXIOM_PICTURES=FOLDER` keeps pictures |
+| `a_picture_that_memory_is_too_small_for` | 50 million dots with 256 MB: the viewer says so and goes on to the next |
+| `a_picture_is_told_from_a_text` | A text and a DOS program that begin with "BM" are what they are |
 | `a_program_is_asked_to_close` | `stuck` reads the wish to close and stays, and no question comes; or never reads it, and then `Close it anyway` ends it |
 
 Helpers, in `tests/common/mod.rs` so that every test file can use them:

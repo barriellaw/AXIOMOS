@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 602 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 607 passed, 17 ignored (fourteen run inside AXIOM: `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other three are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, and of `0290ba6`, with `prctl`, on 2026-12-30. What came after hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -193,6 +193,13 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
 - The messages of the last window are in `target/axiom-last.log`, and `cargo run` names the functions after a
   crash. Tried by hand with a crash made on purpose, with no screen, and with a log that was already full.
 - The kernel's last 64 KB of messages outlive a restart, in memory. The next start puts them in `/var/log/last-start.txt`. See "After a crash".
+
+**Pictures**
+
+- A double-click on a PNG, JPEG, GIF or BMP in Files opens the picture viewer, whatever the file is called. The arrow keys show the others in the folder, `+`, `-`, `0`, `1` and the wheel change the size, the mouse drags, Escape closes.
+- By hand on 2026-12-30, inside AXIOM: a photo of 3840 by 2160 (JPEG), a JPEG and a GIF of 8000 by 8000, a PNG of 6000 by 4000, and one that is see-through. Each was on the screen within 0.6 seconds. With 256 MB of memory
+  the two of 8000 by 8000 said that there isn't enough, and the others opened.
+- On this computer `picture` gives the same dots as ImageMagick for 1,300 files made for the test, and for 816 pictures from this computer's own folders.
 
 **Installer packages (`.deb`, `.rpm`) and AppImages**
 
@@ -500,6 +507,8 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - While there is no room for the watcher over services, it is tried every 5 seconds, and its services don't run.
 - All service files together may have 1 MB. Those beyond aren't used, and `services` says so.
 - `fork` answers 12 when its page tables don't fit, which takes a program with thousands of pages far apart and little memory left.
+- The picture viewer shows the first picture of a GIF only, and takes no notice of colour profiles, so a photo with a wide one looks a little pale. No WebP, SVG, HEIC, AVIF or TIFF. Its window can't be made larger (29), and nothing
+  prints, copies or changes a picture. At most 16,384 dots on a side, 67 million in all, and files of 128 MB.
 - Letters AXIOM hasn't drawn show an empty box: Chinese, Japanese, Korean, Arabic, Hebrew, emoji and others. Marks that a program sends after a letter
   (`e` and `´`, as macOS names files) are left out. Of letters outside ASCII only those on the chosen keyboard can be typed (ten to choose from), and none that takes two keys, such as `é` on a German one or `ê` on a French one (59). In Windows
   programs a font file that has them helps (30). Spec 59.

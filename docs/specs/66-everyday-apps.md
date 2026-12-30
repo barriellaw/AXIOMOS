@@ -1,7 +1,7 @@
 # 66. Everyday apps
 
 **Status:** Not built.
-**Needs first:** 35 (stage 1) for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 for sound
+**Needs first:** 35 (stage 2, built) for stage 1; 19 for stage 2; 07, 46, 56 for stage 3 on; 45 for sound
 and the camera.
 **Needed by:** none.
 

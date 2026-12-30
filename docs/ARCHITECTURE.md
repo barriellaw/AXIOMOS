@@ -168,7 +168,7 @@ compile the same source file through `#[path]`. Change it in one place and both 
 `exec::exec` in `system/kernel/src/exec.rs`:
 
 1. `identify` looks at the first bytes and the file name and returns an `About`: the `Family`
-   (`Linux`, `Windows`, `Dos`, `Script`, `Mac`, `Android`, `Package`, `Other`, `Document`), a label, and
+   (`Linux`, `Windows`, `Dos`, `Script`, `Mac`, `Android`, `Package`, `Other`, `Document`, `Picture`), a label, and
    a `problem` in plain words if AXIOM can't run it.
 2. A problem stops here with that text. The shell and the desktop show it.
 3. `Windows`, `Dos` and `Package` files are not loaded by the kernel. The command line is rewritten to
@@ -424,11 +424,13 @@ gives every program `DISPLAY=:0`.
 
 ## Pictures
 
-`system/userland/src/picture/` reads PNG, JPEG, GIF (the first picture) and BMP into dots of 32 bits. Nothing shows them yet: the viewer is the next stage of 35.
+`system/userland/src/picture/` reads PNG, JPEG, GIF (the first picture) and BMP into dots of 32 bits. `show.rs` beside it says how one lies in a window, and makes the dots for that. None of it is in the kernel.
 
 - Rows are drawn as they come. A PNG is unpacked through a window of 32 KB, and a JPEG in one scan keeps two rows of blocks. Only a JPEG that comes in rounds is kept whole.
-- `read` is told how much memory there is. AXIOM gives memory when it is used, not when it is asked for, so a program that asks for too much is ended, not refused.
+- `read` is told how much memory there is. AXIOM refuses only a request for more than all there is. The rest it gives when it is used, and ends the program when none is left.
 - What is missing is grey, and `whole` says so. After damage a JPEG goes on at its next restart marker.
+- `/axiom/viewer` shows them. `identify` knows a picture by its first bytes (`Family::Picture`, always with a problem, because it can't be run), and `Desk::run` starts the viewer with its path. One thread answers the window, the other reads,
+  one picture at a time, and the old one is let go of before the next is read.
 
 ## Packages
 

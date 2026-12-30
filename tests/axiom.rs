@@ -369,11 +369,11 @@ fn trouble_is_explained_and_stays_contained() {
     (bad[16], bad[18], bad[20], bad[24], bad[26], bad[32], bad[52], bad[54], bad[56]) = (2, 62, 1, 0x78, 0x40, 64, 64, 56, 1);
     (bad[64], bad[68], bad[82], bad[90], bad[96], bad[104], bad[113]) = (1, 5, 0x40, 0x40, 0x80, 0x80, 0x10);
     bad[0x78..0x7A].copy_from_slice(&[0x0F, 0x0B]);
-    let files = [write("arm", &arm), write("mac", &mac), write("old", &old), write("bad", &bad), write("div", &[0x31, 0xDB, 0xF7, 0xF3]), write("backup", b"name = \"backup\"\nsays = \"Copies\"\nrun = \"/bin/cp /home /backup\"\nrestart = \"always\"\n")];
-    let t = inside("trouble", "/programs/arm\n/programs/mac\n/programs/old.exe\n/programs/div.com\n/programs/nothing-here\n/programs/bad\necho bad gave $?\nservices\nservices check /etc/axiom/services/backup.service\n/programs/hello-linux\n",
-        &[("/etc/axiom/services/backup.service", &files[5]), ("/programs/arm", &files[0]), ("/programs/mac", &files[1]), ("/programs/old.exe", &files[2]), ("/programs/bad", &files[3]), ("/programs/div.com", &files[4])]);
+    let files = [write("arm", &arm), write("mac", &mac), write("old", &old), write("bad", &bad), write("div", &[0x31, 0xDB, 0xF7, 0xF3]), write("backup", b"name = \"backup\"\nsays = \"Copies\"\nrun = \"/bin/cp /home /backup\"\nrestart = \"always\"\n"), write("cat", b"\x89PNG\r\n\x1A\nmiau")];
+    let t = inside("trouble", "/programs/cat.png\necho cat gave $?\nbusybox timeout 3 /axiom/viewer /programs/cat.png\nbusybox timeout 3 /axiom/viewer /home/gone.png\n/axiom/viewer\necho none gave $?\n/programs/arm\n/programs/mac\n/programs/old.exe\n/programs/div.com\n/programs/nothing-here\n/programs/bad\necho bad gave $?\nservices\nservices check /etc/axiom/services/backup.service\n/programs/hello-linux\n",
+        &[("/etc/axiom/services/backup.service", &files[5]), ("/programs/arm", &files[0]), ("/programs/mac", &files[1]), ("/programs/old.exe", &files[2]), ("/programs/bad", &files[3]), ("/programs/div.com", &files[4]), ("/programs/cat.png", &files[6])]);
     for f in files { let _ = fs::remove_file(f); }
-    has(&t, &["different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Services aren't running, so there is nothing to list.", "backup.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?", "Hello from a Linux program!"]);
+    has(&t, &["This is a picture, not a program. Double-click it in Files to look at it.", "cat gave 126", "cat.png: This picture is damaged.", "gone.png: There is no such file.", "Say which picture: viewer cat.png", "none gave 1", "different kind of processor", "macOS programs are planned for a later version", "32-bit Windows", "divided by zero", "there's no program or command with that name", "AXIOM and your other programs are fine", "bad gave 132", "Services aren't running, so there is nothing to list.", "backup.service line 4: AXIOM doesn't know \"restart\". Did you mean \"again\"?", "Hello from a Linux program!"]);
 }
 
 /// Whether AXIOM reads its start-up disk as it needs it. With `AXIOM_READ_ALL=1` it reads everything first, and the next tests have nothing to look at.
@@ -2374,6 +2374,124 @@ fn a_package_opens_with_the_mouse() {
     d.off("turning off after a package");
     has(&inside_with("mouse2", "cat /home/ran\nunpack --installed\n", &[], Some(&data)), &["\nyes\n", "a-package 1.0\n"]);
     let _ = fs::remove_file(data);
+}
+
+/// A picture with a colour in each corner. The first row is the lowest.
+fn corners(w: usize, h: usize) -> Vec<u8> {
+    let row = |left: [u8; 3], right: [u8; 3]| { let mut r: Vec<u8> = (0..w).flat_map(|x| if x < w / 2 { left } else { right }).collect(); r.resize(r.len().next_multiple_of(4), 0); r };
+    let dots: Vec<u8> = (0..h).flat_map(|y| if y < h / 2 { row([255, 0, 0], [0, 255, 255]) } else { row([0, 0, 255], [0, 255, 0]) }).collect();
+    [&b"BM"[..], &[0; 8], &[54, 0, 0, 0, 40, 0, 0, 0], &(w as u32).to_le_bytes(), &(h as u32).to_le_bytes(), &[1, 0, 24, 0], &[0; 24], &dots].concat()
+}
+/// 8 by 8 dots of 0xA0A0A0.
+fn small_jpeg() -> Vec<u8> {
+    let part = |kind: u8, b: &[u8]| [&[0xFF, kind, 0, b.len() as u8 + 2][..], b].concat();
+    // One table each, with a single number in it: 8 bits follow, and nothing follows.
+    let table = |which: u8, sign: u8| part(0xC4, &[&[which, 1][..], &[0; 15], &[sign]].concat());
+    [&[0xFF, 0xD8][..], &part(0xDB, &[&[0][..], &[1; 64]].concat()), &part(0xC0, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]), &table(0, 8), &table(0x10, 0), &part(0xDA, &[1, 1, 0, 0, 63, 0]), &[0x7F, 0xBF, 0xFF, 0xD9]].concat()
+}
+/// Files in /home open as a person expects, whatever they are called, and the arrow keys pass over what is no picture, also a pipe, which would wait for ever.
+#[test]
+fn a_picture_opens_with_a_double_click() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("pictures", 2048);
+    let (a, d) = (corners(400, 300), small_jpeg());
+    let mut k = desk_with("pictures", &data, &[("/home/a.bmp", &a), ("/home/c.png", b"\x89PNG\r\n\x1A\nmiau"), ("/home/D", &d), ("/home/E", &d), ("/axiom/a", b"busybox mkfifo /home/b.png && echo there it is\n")]);
+    k.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    shows(&mut k, "Terminal", &["there it is"], &draw::MONO);
+    k.keys("alt+f4");
+    k.menu(FILES);
+    shows(&mut k, "Files", &["a.bmp", "BMP picture", "PNG picture", "JPEG picture"], &draw::UI);
+    let (fx, fy) = shown(&k.r.picture(), "a.bmp", &draw::UI).unwrap();
+    k.r.click(fx as u32 - 6, fy as u32 + 10, 1);
+    shows(&mut k, "Files", &["BMP picture, 351 KB. Double-click to look at it."], &draw::BOLD);
+    keep_picture(&mut k, "pictures-files");
+    std::thread::sleep(Duration::from_secs(1));
+    k.r.click(fx as u32 - 6, fy as u32 + 10, 2);
+    let title = "a.bmp  400 x 300";
+    shows(&mut k, "The picture", &[title], &draw::BOLD);
+    let (red, green, blue, yellow) = ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]);
+    let (x, y) = k.r.find(red);
+    let mut is = |k: &mut Desk, all: &[(usize, usize, [u8; 3])]| loop {
+        let p = k.r.picture();
+        if all.iter().all(|(dx, dy, c)| p[((y + dy) * 1280 + x + dx) * 3..][..3] == *c) { return; }
+        k.r.wait(&format!("{all:?}"));
+    };
+    is(&mut k, &[(12, 12, red), (199, 149, red), (200, 149, green), (387, 12, green), (199, 150, blue), (12, 287, blue), (200, 150, yellow), (387, 287, yellow)]);
+    keep_picture(&mut k, "pictures-bmp");
+    // Larger around the middle, and then as far to the right as it goes.
+    k.keys("shift+equal");
+    std::thread::sleep(Duration::from_millis(300));
+    k.r.drag((x as u32 + 100, y as u32 + 100), (x as u32 + 190, y as u32 + 100), Duration::from_millis(100));
+    is(&mut k, &[(249, 100, red), (250, 100, green), (249, 160, blue), (250, 160, yellow)]);
+    k.keys("0");
+    is(&mut k, &[(199, 149, red), (200, 150, yellow)]);
+    k.keys("right");
+    shows(&mut k, "A damaged one", &["This picture is damaged."], &draw::UI);
+    keep_picture(&mut k, "pictures-damaged");
+    k.keys("right");
+    shows(&mut k, "The next one", &["D  8 x 8"], &draw::BOLD);
+    is(&mut k, &[(200, 150, [0xA0; 3]), (196, 146, [0xA0; 3]), (203, 153, [0xA0; 3]), (195, 150, [0x15, 0x1C, 0x2F])]);
+    k.keys("right");
+    shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
+    // There it stays, and back is the one before.
+    k.keys("right");
+    std::thread::sleep(Duration::from_millis(500));
+    shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
+    k.keys("left");
+    shows(&mut k, "The one before", &["D  8 x 8"], &draw::BOLD);
+    k.keys("right");
+    shows(&mut k, "The last one", &["E  8 x 8"], &draw::BOLD);
+    // Three at once, while the first is still being looked for, lead to the third.
+    let key = |down: bool| format!("{{\"type\":\"key\",\"data\":{{\"down\":{down},\"key\":{{\"type\":\"qcode\",\"data\":\"left\"}}}}}}");
+    k.r.events(&[true, false, true, false, true, false].map(key).join(","));
+    shows(&mut k, "The first again", &[title], &draw::BOLD);
+    is(&mut k, &[(12, 12, red), (387, 287, yellow)]);
+    k.keys("esc");
+    goes(&mut k, title);
+    k.menu(0);
+    let t = k.off("turning off after pictures");
+    assert!(!t.contains("isn't answering"), "{t}");
+    let _ = fs::remove_file(data);
+}
+/// AXIOM gives memory when it is used, and ends the program when none is left. So the viewer has to know before, and goes on.
+#[test]
+fn a_picture_that_memory_is_too_small_for() {
+    if !ready() { return; }
+    // 7168 by 6976 dots, 200 MB, in 60 bytes: one colour, and the end. There is a little more than that, but not enough for others too. What is larger than all there is the kernel refuses by itself.
+    let large = [&b"BM"[..], &[0; 8], &[58, 0, 0, 0, 40, 0, 0, 0, 0, 28, 0, 0, 64, 27, 0, 0, 1, 0, 8, 0, 1, 0, 0, 0], &[0; 12], &[1, 0, 0, 0], &[0; 4], &[9, 9, 9, 0], &[0, 1]].concat();
+    let data = save_disk("little", 1024);
+    let mut d = desk_starting("little", Some(&data), &[("/home/a.bmp", &large), ("/home/b.bmp", &corners(400, 300))], &["-no-reboot", "-fw_cfg", "name=opt/axiom/anymemory,string=1", "-m", "256"]);
+    d.appears(1);
+    d.menu(FILES);
+    shows(&mut d, "Files", &["a.bmp"], &draw::UI);
+    let (x, y) = shown(&d.r.picture(), "a.bmp", &draw::UI).unwrap();
+    d.r.click(x as u32 - 6, y as u32 + 10, 2);
+    shows(&mut d, "The large one", &["There isn't enough free memory to show this picture."], &draw::UI);
+    d.keys("right");
+    shows(&mut d, "The small one", &["b.bmp  400 x 300"], &draw::BOLD);
+    d.r.find([255, 0, 0]);
+    d.menu(0);
+    d.off("turning off after a large picture");
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn a_picture_is_told_from_a_text() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("told", 1024);
+    let mut d = desk_with("told", &data, &[("/home/a.txt", b"BMW makes cars, and this is a text about them.\n")]);
+    d.menu(FILES);
+    shows(&mut d, "Files", &["a.txt"], &draw::UI);
+    let (x, y) = shown(&d.r.picture(), "a.txt", &draw::UI).unwrap();
+    d.r.click(x as u32 - 6, y as u32 + 10, 2);
+    shows(&mut d, "Notes", &["and this is a text about them."], &draw::MONO);
+    d.menu(0);
+    d.off("turning off after a text");
+    let _ = fs::remove_file(data);
+    // Two instructions that do nothing here, `inc dx` and `dec bp`, and then a line.
+    let f = temp("bm.com");
+    fs::write(&f, b"BM\xB4\x09\xBA\x0E\x01\xCD\x21\xB8\0\x4C\xCD\x21Hello from BM$").unwrap();
+    has(&inside("bm", "/t/bm.com\n", &[("/t/bm.com", &f)]), &["Hello from BM"]);
+    let _ = fs::remove_file(f);
 }
 
 /// AXIOM does nothing else while it waits for a disk, and the keyboard itself keeps only the last few keys. People move the mouse when

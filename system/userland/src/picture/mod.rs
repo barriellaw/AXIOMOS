@@ -5,6 +5,7 @@ pub mod bmp;
 pub mod gif;
 pub mod jpeg;
 pub mod png;
+pub mod show;
 
 pub const DAMAGED: &str = "This picture is damaged.";
 pub const BIG: &str = "This picture is too big to show here.";
@@ -41,7 +42,7 @@ pub fn kind(b: &[u8]) -> Option<Kind> {
     else if b.starts_with(b"BM") && matches!(b.get(14..18), Some([12 | 40 | 52 | 56 | 64 | 108 | 124, 0, 0, 0])) && b.get(if b[14] == 12 { 22 } else { 26 }..).is_some_and(|p| p.starts_with(&[1, 0])) { Some(Kind::Bmp) }
     else { None }
 }
-/// `room`: how much memory there is for it. Asking for it says nothing: AXIOM gives memory when it is used, and ends the program when there is none.
+/// `room`: how much memory there is for it. Asking for it says little: AXIOM refuses only what is more than all there is, gives the rest when it is used, and ends the program when none is left.
 pub fn read(b: &[u8], room: usize) -> Result<Picture, String> {
     match kind(b) { Some(Kind::Png) => png::read(b, room), Some(Kind::Jpeg) => jpeg::read(b, room), Some(Kind::Gif) => gif::read(b, room), Some(Kind::Bmp) => bmp::read(b, room), None => Err(OTHER) }.map_err(Into::into)
 }

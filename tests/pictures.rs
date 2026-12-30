@@ -505,3 +505,64 @@ fn a_damaged_jpeg_goes_on_at_the_next_marker() {
     assert!(read(&[&b[..last], &[0xFF, 0xDB, 0, 67, 0], &[1; 64], &b[last..]].concat()).is_ok_and(|p| p.whole && p.px == good));
     std::fs::remove_file(from).unwrap();
 }
+
+// ---- in a window ----
+
+use picture::{Picture, show::{self, View}};
+const BESIDE: u32 = 0x123456;
+fn shown(p: &Picture, v: &View) -> Vec<u32> { let mut o = vec![7; (v.w * v.h) as usize]; show::draw(p, v, [0, 0, v.w, v.h], BESIDE, &mut o); o }
+#[test]
+fn a_picture_fits_its_window() {
+    let of = |w: u32, h: u32| Picture { w, h, px: (0..w * h).map(|i| colour((i % w) as usize, (i / w) as usize)).collect(), whole: true };
+    // Smaller than the window: as it is, in the middle.
+    let (p, plain) = (of(4, 2), |x: usize, y: usize| colour(x, y) & 0xFF_FFFF);
+    let v = View::new(8, 6, &p);
+    assert_eq!((v.x, v.y, v.size()), (2, 2, (4, 2)));
+    for (i, d) in shown(&p, &v).iter().enumerate() { let (x, y) = (i % 8, i / 8); assert_eq!(*d, if (2..6).contains(&x) && (2..4).contains(&y) { plain(x - 2, y - 2) } else { BESIDE }, "{x} {y}"); }
+    // Larger: the average of what falls together, and the whole width is used.
+    let p = Picture { w: 4, h: 4, px: [0xFF000000, 0xFF000004, 0xFF100000, 0xFF100000, 0xFF000008, 0xFF000004, 0xFF100000, 0xFF100000].into_iter().chain([0xFFFFFFFF; 8]).collect(), whole: true };
+    assert_eq!(shown(&p, &View::new(2, 2, &p)), [0x000004, 0x100000, 0xFFFFFF, 0xFFFFFF]);
+    // What one can see through has no say in the colour, and there are squares behind it.
+    let p = Picture { w: 2, h: 1, px: vec![0xFF_FF0000, 0x00_00FF00], whole: true };
+    assert_eq!(shown(&p, &View::new(1, 1, &p)), [0xD85858]);
+    let p = Picture { w: 9, h: 1, px: vec![0; 9], whole: true };
+    assert_eq!(shown(&p, &View::new(9, 1, &p)), [[0xB0B0B0; 8].as_slice(), &[0x808080]].concat());
+    // Twice as large around the middle, and no further than 32 times; back again it fits.
+    let p = of(4, 4);
+    let mut v = View::new(4, 4, &p);
+    v.zoom(2.0);
+    assert_eq!((v.x, v.y, v.size()), (-2, -2, (8, 8)));
+    assert_eq!(shown(&p, &v)[..4], [plain(1, 1), plain(1, 1), plain(2, 1), plain(2, 1)]);
+    assert_eq!(v.drag(-100, 1), (-2, 1));
+    assert_eq!((v.x, v.y), (-4, -1));
+    v.zoom(1000.0);
+    assert_eq!(v.size(), (128, 128));
+    v.zoom(0.0);
+    assert_eq!((v.x, v.y, v.size()), (0, 0, (4, 4)));
+}
+#[test]
+fn a_moved_picture_is_the_same_as_a_new_one() {
+    let mut d = Dice(99);
+    for i in 0..400 {
+        let (w, h) = (1 + d.below(90) as u32, 1 + d.below(90) as u32);
+        let p = Picture { w, h, px: (0..w * h).map(|_| d.next() as u32).collect(), whole: true };
+        let mut v = View::new(1 + d.below(60) as i32, 1 + d.below(60) as i32, &p);
+        let mut o = shown(&p, &v);
+        for _ in 0..12 {
+            if d.below(3) == 0 { v.zoom([0.8, 1.25, 3.0, 0.1][d.below(4)]); o = shown(&p, &v); }
+            let far = [5, 200][d.below(2)];
+            let by = v.drag(d.below(2 * far + 1) as i32 - far as i32, d.below(2 * far + 1) as i32 - far as i32);
+            show::moved(&p, &v, by, BESIDE, &mut o);
+            assert!(o == shown(&p, &v), "{i}: {v:?} by {by:?}");
+            let (tw, th) = v.size();
+            assert!(tw <= v.w as i64 || v.x <= 0 && v.x as i64 + tw >= v.w as i64);
+            assert!(th <= v.h as i64 || v.y <= 0 && v.y as i64 + th >= v.h as i64);
+        }
+    }
+    // The largest one, as small as it gets.
+    let p = Picture { w: 16384, h: 4096, px: vec![0x80FF_FFFF; 1 << 26], whole: true };
+    let (v, t) = (View::new(1240, 680, &p), worked());
+    let o = shown(&p, &v);
+    println!("the largest: {:?}", worked() - t);
+    assert!(o.iter().all(|d| [BESIDE, 0xD8D8D8, 0xC0C0C0].contains(d)));
+}

@@ -1,6 +1,6 @@
 # 35. A kit for AXIOM's own apps, and a picture viewer
 
-**Status:** Stage 1 is built: `picture` reads PNG, JPEG, GIF and BMP. Nothing shows them yet.
+**Status:** Stages 1 and 2 are built: a double-click opens a picture. The kit isn't there yet.
 **Needs first:** nothing. 30 gives it letters in every size; until then it uses today's.
 29's event 9 lets its windows change size.
 
@@ -48,7 +48,7 @@ write, with a comparison on this computer as the check.
 | `system/userland/src/kit/mod.rs` | **new**. `run`, `Ui`, the controls |
 | `system/userland/src/kit/canvas.rs` | **new**. Drawing: rectangles, rounded ones, lines, text, pictures. The kernel's `gfx.rs` is the pattern; it can't be shared as it is, because it lives on kernel types |
 | `system/userland/src/kit/look.rs` | **new**. Colours and sizes, the same as `desktop.rs` uses |
-| `system/userland/src/picture/` | **new**. `mod.rs`, `png.rs`, `jpeg.rs`, `gif.rs`, `bmp.rs`. Imports nothing but `squeeze`, no system calls, no `unsafe` |
+| `system/userland/src/picture/` | **new**. `mod.rs`, `png.rs`, `jpeg.rs`, `gif.rs`, `bmp.rs`, and `show.rs`: how a picture lies in a window, and the dots for that. Imports nothing but `squeeze`, no system calls, no `unsafe` |
 | `system/userland/src/squeeze.rs` | From `bin/unpack/`, because PNG needs it too, with a way to unpack from several pieces and hand on what comes out: a PNG can hold twice its picture |
 | `system/userland/src/bin/viewer.rs` | **new**. Put at `/axiom/viewer`, not `/programs`: the tests count menu lines |
 | `system/kernel/src/exec.rs` | `Family::Picture`, from the first bytes |
@@ -98,8 +98,8 @@ without reading it, or nothing where `read` says why not; `pub fn kind(b: &[u8])
 **What it may take.** At most 16,384 on a side and 67,108,864 dots (8192 x 8192), checked before any memory is asked
 for, and at most 300,000,000 bytes besides the file, the picture itself included. So nothing is unpacked whole, and a
 progressive JPEG, whose numbers must be kept to the end, reaches 42 million dots with the usual sampling and 30 million
-with all colours. `room` is how much memory there is: asking the kernel says nothing,
-because it gives memory when it is used and ends the program when there is none. The viewer takes `MemAvailable` after it
+with all colours. `room` is how much memory there is: asking the kernel says little,
+because it refuses only what is more than all there is, gives the rest when it is used, and ends the program when none is left. The viewer takes `MemAvailable` after it
 read the file, less 32 MB, and has let go of the old picture by then. Under 2 seconds on this computer. At most 100 scans
 of a JPEG are read, and at most 20 million blocks in all of them: 2,000 empty ones fit into a few kilobytes.
 
@@ -142,20 +142,22 @@ before it looks at `problem`. The kernel reads no more of a picture than its fir
 
 `/axiom/viewer PATH`. Words that begin with `--` are kept free (72 needs `--wallpaper`).
 
-- **The window comes first** and says `Opening cat.png...`. A second thread reads and decodes; the first goes on answering
-  `WIN_EVENT`. All waiting keys are taken before the next picture is begun, the last wish counts, and never more than one is
-  decoded at a time. Otherwise people double-click again, a held key makes a queue, and closing brings "isn't answering".
+- **The window comes first** and says `Opening cat.png...`; for the next pictures its title does, and the old one stays to be seen. A second thread reads and decodes; the first goes on answering
+  `WIN_EVENT`. All waiting keys are taken before the next picture is begun, and never more than one is
+  decoded at a time: five presses lead to the fifth picture, and a key that is held down shows each in turn. Otherwise people double-click again, a held key makes a queue, and closing brings "isn't answering".
 - **Its size** is the first picture's, at least 320 x 240, at most the screen less 40 across and 120 down, and stays when
-  another picture comes. Programs' windows can't be resized until 29.
+  another picture comes. The file's first 256 KB say it before there is a window, because one that grows later could reach
+  beyond the screen. Where they don't, it is 640 x 480. Programs' windows can't be resized until 29.
 - Fits the picture to the window, never above its own size. `+`, `-` and the wheel zoom by 5/4, from fitting up to 32
-  times, `0` fits, `1` shows its own size, dragging moves it, Escape closes. `+` and `-` go by the letter; `0` and `1` by
+  times, `0` fits, `1` shows its own size, dragging moves it, Escape closes. `+` (or `=`, the same key without Shift on many keyboards) and `-` go by the letter; `0` and `1` by
   the letter or the key's place, because French keyboards need Shift there. Smaller takes the average of the dots that
-  fall together, larger repeats them. The made-ready picture is kept, so that dragging doesn't work it out again.
+  fall together, larger repeats them. When it is dragged only what comes into view is worked out.
 - See-through parts show a chequered ground. The title is the name and the size: `cat.png  800 x 600`, with
   `(incomplete)` behind it when not `whole`. A name is shown without control characters and with at most 60 letters.
 - **Left and right** go to the next picture in the folder. Names are listed anew at each press and sorted as Files does,
   then by their bytes. Files are opened one after another, without waiting (a pipe waits for ever) and only ordinary
   ones, until the first bytes are a picture's. At either end it stays.
+- A file that isn't there: `There is no such file.` One the disk doesn't give: `This file can't be read.`
 - **What can't be shown** leaves the window open with the sentence in its middle, and the same goes to the error output as
   `cat.png: This picture is damaged.` The arrow keys go on. It ends with 1 only when it can't make a window or got no name.
 - A file is read whole, never mapped, and closed: a picture that is replaced meanwhile isn't mixed with the new one. One
@@ -189,6 +191,9 @@ before it looks at `problem`. The kernel reads no more of a picture than its fir
 - `a_picture_opens_with_a_double_click`: a BMP with four colours in its corners, in `/home`, because other tests count
   lines in `/programs`. Each colour is where it belongs. Right shows a damaged PNG's sentence, right again a JPEG; a pipe
   lies between. Escape closes.
+- `a_picture_that_memory_is_too_small_for`: 50 million dots in 60 bytes with 256 MB, which would just fit and leave nothing: the sentence, and the next one opens.
+- In a window, without QEMU: averages, see-through parts, the middle stays when zooming, and a dragged picture is dot for
+  dot what a new one would be, 4,800 times at random.
 - `a_picture_is_told_from_a_text`: a text that begins with "BMW" opens in Notes, and a `.com` that begins with `BM` runs.
 - `trouble_is_explained_and_stays_contained`: a picture that is typed as a program, and `/axiom/viewer` with a damaged one.
 - No new system calls, so no `attack` steps.

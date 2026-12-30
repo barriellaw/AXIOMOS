@@ -187,11 +187,12 @@ Stage 4:
 - **What a program hears.** `GetTextMetrics`: ascent `A`, descent the rest, internal leading the line without the letters, external leading what `hhea` leaves over, average and widest advance, first and last letter of `OS/2`; weight and slant as drawn; pitch and family 0x27, or 0x36 when all are equally wide.
   `GetTextFace` gives the family's name. `GetCharABCWidthsW/A`: what is free before the ink, the ink (at least 1), and the rest, which make the advance. `GetOutlineTextMetricsW/A`: 232 bytes and the four names, whose places count from the start; too little room gives 0.
   `GetGlyphOutlineW/A`: measures, one bit, and 5, 17 or 65 greys, in rows of whole four bytes, by letter or by number, never turned. Outlines themselves: -1. `GetGlyphIndicesW/A`, `GetFontData`, `GetFontUnicodeRanges` answer from the file; `GetKerningPairsW/A`: none.
-  With AXIOM's own letters all of these say no, as Windows does for a font that isn't TrueType.
-- **`ExtTextOutW/A`** draws by numbers of letters (0x10), and puts each letter where the program's distances say, for every font.
-- **Letters the file lacks** are AXIOM's own, as high, on the same baseline; then the box. No letter number 0.
+  With AXIOM's own letters all of these say no, as Windows does for a font that isn't TrueType, but for `GetGlyphIndices` and `GetFontUnicodeRanges`: there a letter's number is what it is in UTF-16.
+  A letter of two units has no number, as in Windows.
+- **`ExtTextOutW/A`** draws by numbers of letters (0x10), and puts each letter where the program's distances say, for every font. A distance counts for one unit; grounds and alignment go by their sum.
+- **Letters the file lacks** are AXIOM's own, as high (160 at most), on the same baseline; then the box. No letter number 0. `text.rs` decides that in one place, for drawing and measuring.
 - **Listing:** without a name each family once, with one each of its fonts; kind 4 for files.
-- **`ChooseFont`** has a third choice beside ordinary and equally wide letters when there are files: a family's name, with buttons for the one before and the one after. The family that came in is chosen, and is what goes back.
+- **`ChooseFont`** has a third choice beside ordinary and equally wide letters when there are files: a family's name, with buttons for the one before and the one after. The family that came in is chosen, and is what goes back. When a program wants letters of equal width only, only such families are there.
 - Fonts are looked for before a lock on the state is taken. Order: the state, then `typefaces.rs`, then what was drawn. Files are read with none of them held.
 
 ### Font files

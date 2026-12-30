@@ -5,7 +5,6 @@
 
 ## Where what was built differs
 
-- `inflate_raw` isn't there: only stage 4 needs it, and what SquashFS really holds has to be looked at first.
 - Before a program is started, the kernel is asked whether it can (`EXPLAIN`). Without that, `exec` in the C library hands what the kernel refuses to
   `/bin/sh`, which reads a program as a script. A real package showed it: no made-up one had a missing loader.
 - Unpacked on this computer, 39 of its 44 real packages are the same as `dpkg-deb` makes them, up to 432 MB; the other 5 are for 32-bit processors and refused.
@@ -74,13 +73,14 @@ run from there, which is what the format is for.
 | File | Change |
 |---|---|
 | `system/userland/src/bin/unpack/main.rs` | **new**. Command line, the three package kinds, placing files, the record |
-| `system/userland/src/bin/unpack/boxes.rs` | **new**. Readers for `ar`, `tar`, `cpio`, the `.rpm` header, the AppImage file system |
+| `system/userland/src/bin/unpack/boxes.rs` | **new**. Readers for `ar`, `tar`, `cpio` and the `.rpm` header |
 | `system/userland/src/bin/unpack/squeeze.rs` | **new**. Decompressors. No imports from the rest, so a host test can include it |
+| `system/userland/src/bin/unpack/squash.rs` | **new**, stage 4. The file system in an AppImage, read through a function that `main.rs` gives it |
 | `system/kernel/src/exec.rs` | `Family::Package`; `identify` returns it for each kind once its stage is built, with labels `Linux package (.deb)`, `Linux package (.rpm)`, `AppImage`; `exec` routes it to `/axiom/unpack` |
 | `system/kernel/src/desktop.rs` | `badge` gets an arm |
 | `system/kernel/src/sys.rs`, `system/kernel/src/save/mod.rs` | `statfs` and `fstatfs` (137, 138) tell what can still be kept |
 | `system/kernel/src/task.rs` | `PATH` gets `/usr/local/bin:/usr/games` at its end, so that no package can stand in front of `/bin` |
-| `build.rs` | `put` for `axiom/unpack`; link `/bin/unpack` |
+| `build.rs` | `put` for `axiom/unpack`; links `/bin/unpack` and, with stage 3, `/usr/lib64` to `/usr/lib`: Fedora's packages put their libraries there, and the loader from this computer doesn't look there |
 | `tests/squeeze.rs` | **new**. Includes `squeeze.rs` and `boxes.rs` by `#[path]` |
 
 Only `main.rs` makes system calls. In `exec`, `Family::Package` goes with Windows and DOS; the arm for everything else hands files to `/bin/sh`.
@@ -93,11 +93,14 @@ Only `main.rs` makes system calls. In `exec`, `Family::Package` goes with Window
 |---|---|
 | `unpack FILE` | What running the file does: see "Running a package" |
 | `unpack --list FILE` | Prints the paths inside; changes nothing |
-| `unpack --to FOLDER FILE` | Unpacks under `FOLDER` instead of `/`; no record kept, nothing started |
+| `unpack --to FOLDER FILE` | Unpacks under `FOLDER` instead of `/`; no record kept, nothing started. For an AppImage `FOLDER` has to be new or empty |
 | `unpack --installed` | Lists package names that have a record |
 | `unpack --remove NAME` | See "Taking a package out" |
 
 ### Formats
+
+`unpack` tells the kinds by their first bytes, never by a file's ending. For an AppImage it needs the ELF file and `hsqs` where the file system has to begin; the kernel goes by the
+mark `AI`. Some tools blank that mark out (one of four real files here): such a file is an ordinary program for the kernel, and says itself that it can't mount anything. `unpack FILE` opens it.
 
 **`.deb`**: an `ar` archive. It starts `!<arch>\n`. Each member has a 60-byte header: name
 16 bytes, three fields not needed here, mode 8, size 10 (decimal text), then `` `\n ``. Data
@@ -114,38 +117,83 @@ extended header with `path=`, `linkpath=` and `size=`; `g`: skipped. The magic a
 **`.rpm`**: a 96-byte lead starting `ED AB EE DB`; then two header structures, each starting
 `8E AD E8 01`, then 4 unused bytes, an entry count and a data size (big-endian `u32`s), then
 `count` 16-byte entries and `size` bytes of data; the first is padded to a multiple of 8.
-In the second, tag 1000 is the name, 1001 the version, 1125 the payload compression
-(`gzip`, `xz`, `zstd`), 1049 the names of required packages. The payload follows: a
-compressed `cpio` archive.
+Then the payload, to the end of the file. Tags are read from the second only: in the first, a signature, the same numbers mean other things.
 
-**`cpio`** ("new ASCII" form): each entry starts `070701`, then thirteen 8-character
-hexadecimal fields (the 2nd is the mode, the 7th the file size, the 12th the name length),
-then the name padded so the header plus name is a multiple of 4, then data padded to 4. The
-name `TRAILER!!!` ends it. Of several names for one file (same number, 1st field), only the last carries the data.
+An entry is tag, kind, offset, count, each a big-endian `u32`. Kinds: 4 `u32`, 5 `u64`, 6 text, 8 list of texts, 9 text in several languages, of which the first counts. A tag of another kind than expected is damaged. At most 65,535 entries;
+every offset with its data lies inside `size`, and every text ends inside it.
+
+| Tag | Holds |
+|---|---|
+| 1000 | The name |
+| 1001, 1002, 1003 | Version, release, epoch (`u32`). The version here is `<epoch>:<version>-<release>`, without the epoch when it is missing or 0. A version may have `^` in it |
+| 1009, 5009 | Size of all files in **bytes**, `u32` or `u64` |
+| 1021, 1022 | System, which has to be `linux`, and processor |
+| 1047, 1049 | What it brings and what it needs. Not named: what it brings itself, and names that begin with `/`, `(`, `rpmlib(`, `config(` or `rtld(`. Of the others what stands before the first `(`: `libc.so.6(GLIBC_2.34)(64bit)` is `libc.so.6` |
+| 1106 | Is there in a package of source text: `<file> holds a program's source text, not the program. Look for the same name without .src.` So does a 1 at offset 6 of the lead |
+| 1124, 1125 | Kind of archive, `cpio` when it is there; the name of the packing, for messages |
+| 5092, 5093 | SHA-256 of the packed payload (list of texts, the first counts) and the kind of sum, 8. When both are there it has to fit |
+
+The payload is a packed `cpio` archive. Its first bytes say how: `1F 8B` gzip, `FD 37 7A 58 5A 00` xz, `28 B5 2F FD` zstd, `07070` not at all. Anything else is refused by the name in 1125 (`bzip2`, `lzma`).
+Signatures aren't checked, and nothing says they were. Owners, capabilities and what `& 0o777` leaves out are dropped, install scripts aren't run, as for `.deb`. A `.deb` and an `.rpm` with one name are the same package.
+
+**`cpio`** ("new ASCII" form): each entry starts `070701`, or `070702` (the same with a sum in the 13th field, which isn't checked), then thirteen 8-character
+hexadecimal fields, digits only (the 1st is the file's number, the 2nd the mode, the 5th how many names it has, the 6th the time, the 7th the size, the 8th and 9th the device, the 12th the length of the name, 1 to 4,096),
+then the name with a zero byte at its end, padded so the header plus name is a multiple of 4, then data padded to 4. The kind is in the mode: `040000` folder, `100000` file, `120000` link, whose data is the target. The
+name `TRAILER!!!` ends it; without it the archive is damaged.
+
+Of several names for one file (more than one name, same number and device), only the last carries the data. `boxes.rs` sorts that out: the first of them becomes the file, the others hard links to it, because `plan` wants a
+hard link's target earlier. Two of them with different data: damaged. None: an empty file.
+
+`rpm`'s format 6, and packages with a file over 4 GB, use `07070X`, where names and sizes come from the header. Refused until there is a real one to test with: `<file> is packed in a way AXIOM can't open yet (rpm 6).`
 
 **AppImage** (type 2): an ELF program with a SquashFS file system stuck on the end. The file
-system starts where the ELF file ends: section header offset plus section header count times
-entry size, from the ELF header. SquashFS version 4: a 96-byte superblock starting `hsqs`,
-with the compression kind (1 gzip, 4 xz, 6 zstd), block size, and the positions of the inode
-table, directory table, fragment table and id table. Tables are made of metadata blocks: a
-2-byte length whose top bit means "stored as is", then up to 8192 bytes. Read folders,
-plain files (including those ending in a shared "fragment" block) and links. Refuse device
-files and anything else.
+system starts at the larger of the end of the section table (offset plus count times entry size, which is 64) and the end of the last section (not for kind 8, which takes no room). It is never searched for. The kernel's `identify`
+answers `Family::Package` for `41 49 02` at 8, after its checks for 32 bits and other processors, and for `41 49 01`: `This is an AppImage of the old kind, which AXIOM can't open. Look for a newer version of the program.`
+
+**SquashFS** 4.0. All numbers are little-endian; positions count from the start of the file system.
+
+- **Superblock** (96 bytes): 0 `hsqs`, 4 number of inodes, 12 block size, 16 number of fragments (`u32` each); 20 packing, 22 log2 of the block size, 24 flags, 26 number of ids, 28 and 30 version, 4 and 0
+  (`u16` each); 32 root inode, 40 bytes used, 48 id table, 56 extended attributes, 64 inode table, 72 folder table, 80 fragment table, 88 export table (`u64` each; all bits set: not there).
+- **Packing:** 1 zlib, 4 xz, 6 zstd. 2 (`lzma`), 3 (`lzo`) and 5 (`lz4`) are refused by name. Each block is a whole stream of its kind.
+- **Metadata block:** a `u16`, the low 15 bits the length, the top bit "stored as it is"; unpacked at most 8,192 bytes, and all but the last of a table exactly that. A record may go over from one into the next.
+- **A reference to an inode:** the position of its metadata block in the inode table `<< 16`, plus the offset in the unpacked block.
+- **Inode:** `u16` kind, mode, owner, group; `u32` time, number. Then, by kind:
+  1 folder: `u32` block, links; `u16` size, offset; `u32` parent.
+  8 large folder: `u32` links, size, block, parent; `u16` index count, offset; `u32` attributes.
+  2 file: `u32` start, fragment, offset, size; then block sizes.
+  9 large file: `u64` start, size, sparse; `u32` links, fragment, offset, attributes; then block sizes.
+  3 and 10 link: `u32` links, length; then the target. Any other kind is refused. `mksquashfs` makes 8 for long folders and 9 for sparse files and those with several names by itself.
+- **Block sizes** (`u32` each): one for each whole block in the size, and one more for a rest when there is no fragment (`FFFFFFFF`). The low 24 bits are the length, bit 24 means stored as it is, and 0 is a block of
+  zeros that takes no room. The blocks follow each other from `start`. With a fragment the rest of the file lies at `offset` in that fragment block.
+- **Fragment table:** a list of `u64` positions of metadata blocks with 512 entries each: `u64` start, `u32` length (as above), `u32` unused.
+- **Folder:** at `block` and `offset` in the folder table, `size - 3` bytes; 3 or less is empty. Headers of three `u32`: number of entries **less 1** (at most 255), inode block, inode number. Then the entries: `u16`
+  offset, `i16` difference to the inode number, `u16` kind, `u16` length of the name **less 1**, the name.
+
+Names whose entries lead to the same inode are one file. All of this is checked before anything is written:
+
+- `bytes used` lies inside the file, and every table and block inside `bytes used`. The block size is a power of two from 4 KB to 1 MB and fits its log2.
+- The tables are at most 64 MB unpacked, all together, and each metadata block is unpacked once.
+- Each folder's inode is met at most once: a folder inside itself has no end. The tree is walked with a list.
+- The limits for names, paths and numbers of files are those of packages. Refused as damaged: a name with `/` or a zero byte, an empty one, `.` and `..`, two alike in one folder.
+- The number of block sizes a file claims fits into the rest of the inode table, before memory is asked for.
+- Sizes count in full, also where files share blocks or are sparse: 100 bytes can stand for terabytes.
+
+While writing, every block unpacks to exactly the length it must have. The last fragment block is kept, and files are written in the order of their fragments: otherwise one of 1 MB would be unpacked for each of 200,000 small files.
 
 ### Decompression
 
 ```rust
 pub fn gunzip(input: &[u8], limit: usize) -> Result<Vec<u8>, &'static str>;
-pub fn unxz(input: &[u8], limit: usize) -> Result<Vec<u8>, &'static str>;
+pub fn unxz(input: &[u8], limit: usize, sha256: fn(&[u8]) -> [u8; 32]) -> Result<Vec<u8>, &'static str>;
 pub fn unzstd(input: &[u8], limit: usize) -> Result<Vec<u8>, &'static str>;
-pub fn inflate_raw(input: &[u8], limit: usize) -> Result<Vec<u8>, &'static str>;   // SquashFS blocks
+pub fn unzlib(input: &[u8], limit: usize) -> Result<Vec<u8>, &'static str>;   // RFC 1950, in SquashFS: a header of 2 bytes, no dictionary, Adler-32
 ```
 
-For stage 4: SquashFS blocks of kind "gzip" probably have a zlib header and an Adler-32 at the end (RFC 1950). Look before writing `inflate_raw`.
+`rpm` puts a SHA-256 behind everything it packs with xz. `squeeze.rs` imports nothing, so `main.rs` hands it `crypto::sum`.
 
 - Each stops with an error as soon as the output would pass `limit`.
-- Each checks the checksum the format carries (CRC-32 for gzip; CRC-32, CRC-64 or none for
-  xz, refusing SHA-256 with a plain message; the optional checksum for zstd).
+- Each checks the checksum the format carries (CRC-32 for gzip; CRC-32, CRC-64, SHA-256 or none for
+  xz; Adler-32 for zlib; the optional checksum for zstd).
 - xz: the LZMA2 filter, and the x86 branch filter that some packages add in front of it.
 - All read several members, frames, streams or blocks after each other, as the formats allow.
 - No memory is taken because a file states a size, a window or a dictionary. What has been written so far is the window; for xz before the x86 filter is
@@ -207,7 +255,7 @@ nothing was changed.`
 2. Place the files.
 3. Print: `<name> <version>: <n> files added.`, when any were left alone `<k> were already here and were left alone.`, and
    `To take it out again: unpack --remove <name>`. Without a save disk also `It will be gone when AXIOM is turned off.`
-4. When the package names others it needs: `It may also need: <list>.` (from the `Depends:` line of the `control` file, or tag 1049), names only, each once,
+4. When the package names others it needs: `It may also need: <list>.` (from the `Depends:` line of the `control` file, or tag 1049 as above), names only, each once,
    `a | b` as `a or b`.
 5. Find its programs among what the record lists: executable files, and links to them, in `/bin`, `/usr/bin`, `/usr/local/bin` and `/usr/games`, and the first word of
    `Exec=` under `[Desktop Entry]` in `/usr/share/applications/*.desktop`, when that is a file the package brought. A bare name there is looked for in those four folders,
@@ -226,9 +274,25 @@ nothing was changed.`
 record. What was changed stays, and so does what another package's record lists: the last of them takes it along. What is gone already is no error. A path that now leads through a link counts as changed. It prints
 `<name>: <n> files removed.` and, when any stayed, `<k> were changed since and were left.` or `<k> are still needed by another package and were left.` Without a record: `There's no package called <name> here.`
 
-`unpack FILE` for an AppImage: unpack to `/tmp/appimage-<name>-<size>/` unless that folder
-is already there, set `APPIMAGE` (the file's path) and `APPDIR` (the folder), and run
-`AppRun` from it with the remaining arguments.
+### Running an AppImage
+
+It is never read whole, and what is in it is never all in memory twice. First the tables are read and everything is checked. All sizes together, and 1,024 bytes for each entry, have to fit into the memory that is
+available less 64 MB: `/tmp` is memory. Then one file at a time is written, one block at a time.
+
+1. Hold the lock on `/axiom/unpack`. Delete folders that nobody uses any more: each `/tmp/.appimage-*` that is a folder, not a link, and whose lock can be had. Make a new one, `/tmp/.appimage-<name>-<n>`, mode 0700, with the first `n`
+   that is free, and lock it (`flock`). A name that is there is never used, whatever it is. Let go of `/axiom/unpack`. `<name>` is the file's name with only letters, digits and `+ - . _`, at most 50.
+2. Unpack into it. If that fails, delete the folder.
+3. `AppRun` in it may be a link. After all links it has to be a file inside the folder: otherwise `<file> is damaged: its starter is missing.` Other links may lead anywhere: nothing is written through them, the folder being new.
+4. Start it as a child, with the remaining arguments and with `APPIMAGE` (the file's path after all links), `APPDIR` (the folder), `ARGV0` (the path that was started) and `OWD` (the working folder, which stays as it is). The child
+   inherits the folder's lock.
+5. Wait. 1, 2 and 3, which a terminal sends to the child as well, don't end `unpack`, and 15 is handed on. Then delete the folder without following links, and end with the child's exit code, or 128 and the signal's number.
+
+A terminal window that is closed ends everything in it with 9, so nobody deletes the folder then. Its lock is gone with the last program that had it, and the next AppImage clears it away. Until then, or until AXIOM is turned off, it takes memory.
+
+An AppImage has no name or version of its own: messages use the file's name, there is no record, and `--installed` and `--remove` don't know it. Who it is, for 51 and 56, is decided by its file, never by the folder.
+Options of its own beginning with `--appimage-` aren't there: `Only the AppImage's own starter knows <option>. To unpack it: unpack --to FOLDER <file>`.
+
+**What `unpack` starts may not be a package or an AppImage again,** or one that holds itself would start for ever: `<name>: it is another package, not a program.` Looked at after all links, and for a script also with what it names as its interpreter.
 
 ### What a person sees when it goes wrong
 
@@ -279,6 +343,13 @@ Built in the order 1, 5, 2, 3, 4: a package's files go among the system's own, s
   fixed seed: no panic, no output past the limit. A few hundred thousand each time, ten million per decoder in a test that is run by hand.
 - `unpack` is a Linux program: on this computer `--list` and `--to` have to agree with `dpkg-deb` on real packages.
 - A package that doesn't fit on the save disk is refused, and what is written after that is still saved.
+- Stage 3, `tests/squeeze.rs`: with `rpmbuild` one package for each of gzip, xz, zstd and no packing, with a link, a file with three names, an empty one, a ghost and a setuid file; the same as `rpm2cpio` and `cpio` give. `bzip2` is
+  refused by name. Inside AXIOM an `.rpm` that the test makes itself, whose program needs a library that it brings in `/usr/lib64`.
+- Stage 4, `tests/squeeze.rs`: with `mksquashfs` one tree in zlib, xz (also with `-Xbcj x86`) and zstd, with and without fragments, blocks of 4 KB and 1 MB; the same as `unsquashfs` gives. `lz4` and `lzo` are refused by name.
+- Spoiled input with a fixed seed for both readers.
+- `a_harmful_package_does_nothing` gets both, made by the test without those tools: a text without an end, a count of `FFFFFFFF`, a folder in itself, an inode in two folders, a name with `/`, 1 TB of zeros, a table outside the file, an `AppRun`
+  that leads to `/bin/sh`, one that is an AppImage, a package that holds itself, a folder prepared in `/tmp`.
+- Closing the window, Ctrl+C and an ordinary end, each with a look at `/tmp` afterwards.
 - Outside packages under `programs/outside/packages/` with `.expect` files, as in spec 21. No `needs: 19` in them: that waits for the whole spec.
 - `unpack` is an ordinary program, but `statfs` now reads the path it is given: a step in `attack`.
 
@@ -295,6 +366,9 @@ Built in the order 1, 5, 2, 3, 4: a package's files go among the system's own, s
 - **The same version with other contents,** as whoever makes a package has it. The old program starts. Default: accept it; `--remove` first.
 - **A later AXIOM brings a file that a package placed before.** Taking the package out then hides AXIOM's own file too, because the save disk keeps "this is gone".
   Default: accept it until apps are updated by AXIOM (56).
+
+- **An AppImage unpacks at every start,** which takes time and memory. Default: accept it. Keeping it needs a place on the save disk, which is far too small today.
+- **The same program as a stranger's folder in `/tmp`.** Programs can write into each other's folders until 51. Default: accept it.
 
 ## Documents to write from
 

@@ -160,8 +160,8 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `mem::still`: another thread may have unmapped it.
 - What is typed and what is clicked goes through the one queue in `ps2.rs`, in the order in which it came. A device that brings a third kind puts it there too, and whatever takes long asks for both (`ps2::listen`). What is left out for lack of room is a movement, never a press or a release: a click counts where it was made.
 - Every window event goes through `tell` in `desktop.rs`, which raises the count behind `events_seen`. Without it, a program waiting with `WIN_WAIT` hangs.
-- What `driven.rs` says goes out on its own line, never into the log, and it never waits for that port. Whatever the desktop newly keeps for later (a queue, a drawing, a time in which it takes no press) belongs into `unsettled` in `desktop.rs`, or tests go on too early.
-  In tests of the desktop nothing sleeps after an event: `until_waits` after a command in Terminal, `until_window` after starting a program, `pass(ms, why)` where only time will do.
+- What `driven.rs` says goes out on its own line, never into the log, and it never waits for that port. A new way to wait for a terminal or a window calls `Open::waited_for`, only when it really waits. Whatever the desktop newly keeps for later (a queue, a drawing, a time in which it takes no press) belongs into `unsettled` in `desktop.rs`, or tests go on too early.
+  In tests of the desktop don't sleep after an event: `until_waits` after a command in Terminal, `until_window` after starting a program, `pass(ms, why)` where only time will do.
 - In `xserver`, only `main.rs` makes system calls. Nothing in the other files may panic, or use memory or time that a program chose without `Meter` and `costs`.
   Walk windows inside windows once per request, never once per window: 4,000 can lie in each other.
   What one program is asked to do in another's window, or in the server's `COPIER`, is never an error for it, however late: most programs end at any error. AXIOM's clipboard is changed only through `share`

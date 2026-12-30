@@ -63,8 +63,8 @@ impl Epoll {
         self.items.borrow_mut().retain(|i| i.file.strong_count() > 0);
         self.items.borrow().iter().enumerate().filter_map(|(n, i)| i.hit(n)).take(max).collect()
     }
-    /// Whether a program's windows are among what is watched.
-    pub fn windows(&self) -> bool { self.items.borrow().iter().any(|i| i.file.upgrade().is_some_and(|o| matches!(o.what, What::Windows(_)))) }
+    /// The program waits for all of these now. One epoll in another is as deep as it goes.
+    pub fn waited_for(&self) { for i in self.items.borrow().iter().filter(|i| !i.off && i.want & IN != 0) { if let Some(o) = i.file.upgrade() { o.waited_for(); } } }
     /// Reported items go to the end, so that a program asking for a few at a time gets to all of them.
     pub fn took(&self, hits: &[Hit]) {
         let mut items = self.items.borrow_mut();

@@ -427,6 +427,9 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `dbus_runs_as_a_service` | This computer's `dbus-daemon`, unchanged, answers `dbus-send` through a socket AXIOM holds |
 | `the_desktop_can_be_used_with_a_mouse` | Opens `clicker.exe` by double-click, draws in it, makes a file in Terminal, turns AXIOM off from the menu, and finds the file at the next start |
 | `what_is_typed_while_a_disk_is_slow_arrives` | QEMU lets the save disk write only 100 KB a second. A line typed while a large file is being saved arrives whole, although the mouse moves all the time |
+| `the_line_says_what_is_there`, `the_line_is_dead_without_its_setting` | What AXIOM answers about its screen agrees with the picture; without the setting nothing answers and nothing changes |
+| `settled_tells_the_truth` | It says yes only when what was printed or pressed is drawn, also for a program that takes its time; `stuck deaf` is named, and left out when asked |
+| `a_lost_click_is_told_apart` | The kernel loses the third press on purpose: the test says that it never arrived. A click that does nothing is said to have been taken |
 | `keys_and_clicks_keep_their_order` | `slow_rounds` keeps the desktop from its turn for seconds. Keys, a click, 600 movements, a press that is let go of elsewhere, and keys count in that order, and the press where it was made |
 | `an_ordinary_mouse_takes_no_key_away` | The same with a mouse that shares the keyboard's line, not QEMU's own pointer. The pointer stays where it belongs |
 | `one_clipboard_for_all_programs` | `clip` and `clip --paste`: 1 MB, one byte more, bytes that aren't text |

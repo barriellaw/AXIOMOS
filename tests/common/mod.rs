@@ -72,7 +72,7 @@ pub struct Remote {
     /// How the titles of windows begin that never finish with their events, or print all the time. Nobody waits for them.
     pub but: Vec<String>,
     size: (i64, i64), pressed: Option<(Instant, u32, u32)>, /** The last click, and what was there before and after it. */ last: String,
-    /** What AXIOM had taken in when it was last asked, while nothing has been sent since. With a thousand programs a question takes it a third of a second. */ known: Option<Took>,
+    /** AXIOM may be gone after what is done next. */ pub ends: bool, /** What AXIOM had taken in when it was last asked, while nothing has been sent since. With a thousand programs a question takes it a third of a second. */ known: Option<Took>,
 }
 /// What AXIOM has taken in since it started.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,7 +88,7 @@ pub fn patience() -> Duration { (limit() / 5).max(Duration::from_secs(10)) }
 const DOUBLE: Duration = Duration::from_millis(460);
 impl Remote {
     pub fn new(to: UnixStream, shot: PathBuf, end: Instant, line: Option<Line>) -> Remote {
-        let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot, end, line, blind: false, but: vec![], size: (1280, 800), pressed: None, last: String::new(), known: None };
+        let mut r = Remote { from: BufReader::new(to.try_clone().unwrap()), to, shot, end, line, blind: false, but: vec![], size: (1280, 800), pressed: None, last: String::new(), ends: false, known: None };
         r.from.read_line(&mut String::new()).unwrap();
         r.say("{\"execute\":\"qmp_capabilities\"}");
         r
@@ -117,7 +117,7 @@ impl Remote {
         let s = self.ask("screen").expect("AXIOM is gone");
         let mut n = s[0].split(' ').map_while(|n| n.parse().ok());
         self.size = (n.next().unwrap(), n.next().unwrap());
-        (self.pressed, self.known) = (None, None);
+        (self.pressed, self.known, self.ends) = (None, None, false);
     }
     /// AXIOM's loader has its turn: what would be asked now counts as typed there.
     pub fn loads(&mut self) { self.known = None; if let Some(l) = &mut self.line { l.restarts(); } }
@@ -148,7 +148,7 @@ impl Remote {
         self.send(e);
         self.until(what, |t| ok(&old, t));
     }
-    fn before(&mut self) -> Option<Took> { if self.blind || !self.line.as_ref()?.up() { return None; } match self.known { None => self.took(), k => k } }
+    fn before(&mut self) -> Option<Took> { if !self.can() { return None; } match self.known { None => self.took(), k => k } }
     /// What is on the screen: a line for each window, from the back to the front, and one for the open menu.
     pub fn windows(&mut self) -> Option<Vec<String>> { self.ask("windows") }
     /// Waits until AXIOM is through with what came in. Some: what it isn't through with.
@@ -171,7 +171,14 @@ impl Remote {
         Some(self.windows()?.iter().filter(|w| self.but.iter().any(|b| w.contains(&format!("\"{b}")))).map(|w| w.split(' ').next().unwrap().to_string()).collect())
     }
     /// The same, and it has to be so.
-    pub fn settle(&mut self, what: &str) { if let Some(no) = self.settled() { panic!("AXIOM took {what}, and then: {no}\n{}", self.state()); } }
+    pub fn settle(&mut self, what: &str) {
+        let (end, could) = (Instant::now() + patience(), self.can());
+        // AXIOM gives up after five seconds, whatever kind of computer it runs on.
+        while let Some(no) = self.settled() { assert!(Instant::now() < end, "AXIOM took {what}, and then: {no}\n{}", self.state()); }
+        assert!(!could || self.can() || self.ends, "AXIOM was gone after {what}. {}", self.last);
+    }
+    /// AXIOM can be asked now, as far as is known.
+    fn can(&self) -> bool { !self.blind && self.line.as_ref().is_some_and(|l| l.up()) }
     /// Waits for a window whose title begins like this, and gives its line.
     pub fn until_window(&mut self, title: &str) -> String { let t = format!("\"{title}"); self.until_line(|w| w.contains(&t), &format!("the window {title}")) }
     /// Waits until whoever has the Terminal in front wants to read and there is nothing: what was typed before is done.
@@ -225,7 +232,7 @@ impl Remote {
     /// `times` in a row at one place. Afterwards AXIOM is through with it, but maybe not a program that has a display server or `winrun` in between.
     pub fn click(&mut self, x: u32, y: u32, times: u32) { self.clicks(x, y, times, times > 1); }
     /// One after which AXIOM may be gone at once. The button is let go without waiting for the press.
-    pub fn last_click(&mut self, x: u32, y: u32) { self.clicks(x, y, 1, true); }
+    pub fn last_click(&mut self, x: u32, y: u32) { self.ends = true; self.clicks(x, y, 1, true); self.ends = !self.can(); }
     fn clicks(&mut self, x: u32, y: u32, times: u32, at_once: bool) {
         let old = self.windows();
         self.point(x, y);
@@ -253,6 +260,7 @@ impl Remote {
         self.point(to.0, to.1);
         std::thread::sleep(rest);
         self.button("left", false);
+        self.pressed = Some((Instant::now(), to.0, to.1));
         self.settle("letting go of the button");
     }
     /// The colour of one spot on the 1280 by 800 screen.

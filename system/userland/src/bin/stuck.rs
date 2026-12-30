@@ -1,5 +1,5 @@
 //! Behaves badly on purpose, for the tests of the desktop. `stuck answer FILE` has a window, writes to the file when it is
-//! asked to close, and stays. `stuck deaf` has one and never reads what happens to it. `stuck slow` has a button, and draws a third of a second after it was pressed. `stuck share FILE` makes the file's
+//! asked to close, and stays. `stuck deaf` has one and never reads what happens to it. `stuck slow` has a button, draws a third of a second after it was pressed, and has a second button from the second press on. `stuck still` looks for two seconds at its terminal and wants nothing from it. `stuck share FILE` makes the file's
 //! bytes ones that programs share, `stuck wait` tells how waiting for a window's events goes, `stuck two FILE` has two windows, a
 //! red one and a green one, waits for both with epoll, and writes down which one is asked to close and which ones heard that Alt was let go, `stuck fill FOLDER` makes files there until no more fit.
 //! `stuck kit FILE` behaves well: an app made with the kit, which waits for the time and for another thread, asks before it ends, and writes down what was typed and how often it was asked what is there.
@@ -72,15 +72,17 @@ fn main() {
                 if asks && ui.button("End it") { fs::write(file, format!("{t}, {}, {}\n", if calls < 2000 { "at rest" } else { "never at rest" }, if longest < Duration::from_millis(1500) { "on time" } else { "late" })).unwrap(); ui.close(); }
             })
         }
+        ["still"] => { syscall(7, [[0u32, 0].as_mut_ptr() as u64, 1, 2000, 0, 0, 0]); }
         // Takes its events at once and needs its time to draw, as programs do that have much to show.
         ["slow"] => {
             let (mut n, mut seen) = (0, 0);
             kit::run("Slow", 300, 200, |ui| {
+                if n > 1 { ui.button("Another"); }
                 if ui.button("Press") { n += 1; }
                 if n != seen { seen = n; std::thread::sleep(Duration::from_millis(300)); }
                 ui.label(&format!("Pressed {n} times"));
             })
         }
-        _ => panic!("stuck answer FILE, stuck deaf, stuck slow, stuck wait, stuck two FILE, stuck share FILE, stuck fill FOLDER or stuck kit FILE"),
+        _ => panic!("stuck answer FILE, stuck deaf, stuck slow, stuck still, stuck wait, stuck two FILE, stuck share FILE, stuck fill FOLDER or stuck kit FILE"),
     }
 }

@@ -1419,6 +1419,7 @@ pub fn unsettled(but: &[u64]) -> Option<String> {
     let picking = |pid: i32| d.wins.iter().any(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid));
     for w in d.wins.iter().filter(|w| !w.hidden && !but.contains(&w.id)) {
         let why = match &w.body {
+            Body::Term { proc: Some(p), .. } if p.exited.get().is_some() => "has a program that has just ended",
             Body::Term { proc: Some(_), tty, .. } if tty.pending() > 0 => "has keys that its program hasn't read",
             Body::Term { paste: Some(_), .. } => "hasn't taken all that was pasted",
             // It has a loop of its own while its box is open, and asks for no events. Nor does one that was stopped.
@@ -1433,9 +1434,10 @@ pub fn unsettled(but: &[u64]) -> Option<String> {
         };
         return Some(format!("{} {why}", quoted(&w.title.as_bytes()[..w.title.len().min(200)])));
     }
-    // A window that doesn't count may keep the screen from ever being done.
-    (d.dirty && but.is_empty()).then(|| "the screen isn't drawn yet".into())
+    None
 }
+/// Something is still to be drawn.
+pub fn undrawn() -> bool { desk().dirty }
 /// Says whether there is a screen to show it on.
 pub fn panic_screen(why: &str) -> bool { stop_screen("AXIOM had to stop", "Something went wrong inside the system itself. AXIOM starts again in 30 seconds, or when you press a key.", why); DESK.get().is_some() }
 /// The last thing AXIOM shows. Asks for no memory.

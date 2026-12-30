@@ -489,7 +489,7 @@ fn deadline(ts: u64) -> Result<Option<u64>, i32> {
 fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
     if n > cur().proc.limit(7) { return Err(22); }
     loop {
-        let (mut hits, mut files, mut windows) = (0, false, false);
+        let (mut hits, mut files) = (0, false);
         for i in 0..n {
             let (fd, ev): (i32, u16) = (get(a + i * 8)?, get(a + i * 8 + 4)?);
             let mut r = 0u16;
@@ -497,7 +497,6 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
                 files = true;
                 match file(fd as u64) {
                     Ok(o) => {
-                        windows |= matches!(o.what, What::Windows(_));
                         r = o.ready() as u16 & (ev & (wait::IN | wait::OUT | wait::NO_MORE) as u16 | (wait::ERROR | wait::HUNG_UP) as u16);
                     }
                     Err(_) => r = 0x20,
@@ -507,7 +506,7 @@ fn poll(a: u64, n: u64, until: Option<u64>) -> Res {
             hits += (r != 0) as u64;
         }
         if hits > 0 || until.is_some_and(|u| arch::now_ns() >= u) { return Ok(hits); }
-        if windows { idles(); }
+        if crate::driven::on() { for i in 0..n { if get::<u16>(a + i * 8 + 4)? & wait::IN as u16 != 0 && let Ok(o) = file(get::<i32>(a + i * 8)? as u64) { o.waited_for(); } } }
         if files { task::block()?; } else { task::doze(until.unwrap_or(u64::MAX))?; }
     }
 }
@@ -528,12 +527,10 @@ fn epoll_wait(ep: u64, a: u64, max: u64, until: Option<u64>) -> Res {
         // Unlike other calls that wait, this one ends when the program was stopped, as on Linux.
         if cur().proc.stops.get() != stops { return Err(4); }
         if until.is_some_and(|u| arch::now_ns() >= u) { return Ok(0); }
-        if crate::driven::on() && e.windows() { idles(); }
+        if crate::driven::on() { e.waited_for(); }
         task::block()?;
     }
 }
-/// The program waits for events of its windows. If it asked since the last one and there was none, it is through with that one.
-fn idles() { let p = &cur().proc; if p.heard.get() == 1 { p.heard.set(2); } }
 fn after_ms(ms: u64) -> Option<u64> { (ms as i32 >= 0).then(|| arch::now_ns() + ms as u32 as u64 * 1_000_000) }
 /// A signal mask that holds while the program waits. `leave` puts the old one back.
 fn mask_while_waiting(a: u64, size: u64) -> Result<(), i32> {
@@ -569,6 +566,7 @@ fn select(n: u64, sets: [u64; 3], until: Option<u64>) -> Res {
             for i in 0..words { for k in 0..3 { if sets[k] != 0 { put(sets[k] + i as u64 * 8, if k < 2 { out[k][i] } else { 0 })?; } } }
             return Ok(hits);
         }
+        if crate::driven::on() { for fd in 0..n as usize { if want[0][fd / 64] >> (fd % 64) & 1 != 0 && let Ok(o) = file(fd as u64) { o.waited_for(); } } }
         if files { task::block()?; } else { task::doze(until.unwrap_or(u64::MAX))?; }
     }
 }

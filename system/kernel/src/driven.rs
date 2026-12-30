@@ -11,8 +11,8 @@ const PORT: u16 = 0x2F8;
 const MOST_OUT: usize = 64 << 10;
 /// How long `settled` waits before it says what is missing.
 const PATIENCE: u64 = 5_000_000_000;
-/// A question about when all is settled. `quiet`: how many looks in a row found nothing to wait for, and `seen` what had been taken in and drawn at the last one.
-struct Due { but: Vec<u64>, until: u64, quiet: u32, seen: [u64; 3] }
+/// A question about when all is settled. `quiet`: how many looks in a row found nothing to wait for, `seen` what had been taken in at the last one, and `drawn` how often the screen had been drawn when nothing else was missing.
+struct Due { but: Vec<u64>, until: u64, quiet: u32, seen: [u64; 2], drawn: Option<u64> }
 struct Driven { lines: Lines, out: VecDeque<u8>, due: Option<Due> }
 static DRIVEN: Global<Option<Driven>> = Global::new(None);
 /// Goes up with every look, so that what a program did since the last one can be told.
@@ -47,7 +47,7 @@ fn look(d: &mut Driven) -> bool {
         let Some(line) = d.lines.take(inb(PORT)) else { continue };
         let said = match line.map_err(|()| "this question is too long").and_then(|l| ask(&l)) {
             Err(why) => format!("no: {why}"),
-            Ok(Ask::Settled(but)) => { d.due = Some(Due { but, until: arch::now_ns() + PATIENCE, quiet: 0, seen: [0; 3] }); break; }
+            Ok(Ask::Settled(but)) => { d.due = Some(Due { but, until: arch::now_ns() + PATIENCE, quiet: 0, seen: [0; 2], drawn: None }); break; }
             Ok(Ask::Screen) => desktop::screen(),
             Ok(Ask::Took) => { let (t, (x, y)) = (ps2::took(), desktop::pointer()); format!("moves {} downs {} ups {} wheels {} keys {} lost {} at {x} {y}", t.moves, t.downs, t.ups, t.wheels, t.keys, t.lost) }
             // The others need next to nothing, and there is never more than one answer.
@@ -59,12 +59,15 @@ fn look(d: &mut Driven) -> bool {
         };
         say(&mut d.out, said);
     }
+    let mut moved = false;
     for _ in 0..16 {
         if d.out.is_empty() || inb(PORT + 5) & 0x20 == 0 { break; }
+        moved = true;
         // Its queue is empty now, and takes this many.
         for b in d.out.drain(..d.out.len().min(16)) { outb(PORT, b); }
     }
-    !d.out.is_empty()
+    // When nobody takes it, AXIOM may rest all the same.
+    moved && !d.out.is_empty()
 }
 fn say(out: &mut VecDeque<u8>, text: String) {
     let a = answer(&text);
@@ -73,9 +76,14 @@ fn say(out: &mut VecDeque<u8>, text: String) {
 /// The answer, once there is one.
 fn settled(due: &mut Due) -> Option<String> {
     if crate::leaving() { return Some("no: AXIOM is turning off".into()); }
-    // A window that doesn't count may draw all the time.
-    let seen = [ps2::took().all(), desktop::events_seen(), if due.but.is_empty() { desktop::drawn() } else { 0 }];
-    let why = desktop::unsettled(&due.but);
+    let seen = [ps2::took().all(), desktop::events_seen()];
+    let mut why = desktop::unsettled(&due.but);
+    if why.is_some() || seen != due.seen { due.drawn = None; }
+    // One that doesn't count, or the Monitor, may have something new to draw all the time. Whatever was to be drawn by now is in the next drawing.
+    if why.is_none() {
+        let from = due.drawn.unwrap_or(desktop::drawn());
+        if desktop::undrawn() && from == desktop::drawn() { due.drawn = Some(from); why = Some("the screen isn't drawn yet".into()); }
+    }
     // Twice in a row, with a whole round in between in which nothing came in and nothing was drawn.
     due.quiet = if why.is_some() { 0 } else if seen == due.seen { due.quiet + 1 } else { 1 };
     due.seen = seen;

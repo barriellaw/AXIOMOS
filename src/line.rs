@@ -14,6 +14,8 @@ pub struct Line {
     /// AXIOM can be asked. Before that, and once it is known to restart, whatever is sent counts as typed at the firmware.
     up: bool, /** Answers may still be under way that nobody waits for any more. */ doubt: bool, asked: u64, closed: bool,
 }
+/// The first number for `echo`: larger than whatever else an answer can be, or a late one would be taken for it.
+const FIRST: u64 = 1 << 48;
 
 /// Tells QEMU to connect the second serial port, and AXIOM to answer there; without `how` nobody tells AXIOM. Call it after the log's `-serial` was given: QEMU counts them in their order.
 pub fn give(c: &mut Command, at: &Path, how: Option<&str>) -> io::Result<Waiting> {
@@ -37,7 +39,7 @@ impl Waiting {
         // Somebody has to read all the time: such a line is full after a few hundred single bytes, and the firmware would wait for ever.
         let (mut from, (put, came)) = (to.try_clone()?, channel());
         std::thread::spawn(move || { let mut b = [0; 4096]; while let Ok(n @ 1..) = from.read(&mut b) && put.send(b[..n].to_vec()).is_ok() {} });
-        Ok(Line { to, came, rest: Vec::new(), up: false, doubt: false, asked: 0, closed: false })
+        Ok(Line { to, came, rest: Vec::new(), up: false, doubt: false, asked: FIRST, closed: false })
     }
 }
 impl Drop for Waiting { fn drop(&mut self) { let _ = std::fs::remove_file(&self.at); } }

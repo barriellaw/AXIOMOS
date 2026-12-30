@@ -211,7 +211,8 @@ fn a_program_that_starts_others_without_end() {
     d.r.blind = false;
     eprintln!("the menu took {slowest:?} at most");
     keep_picture(&mut d, "without-end");
-    assert!(slowest < Duration::from_secs(1), "the menu took {slowest:?}");
+    // A second with KVM, and more where all goes slower.
+    assert!(slowest < limit() / 50, "the menu took {slowest:?}");
     // Another terminal can still start something.
     d.terminal("b u s y b o x spc s h spc slash t slash n");
     shows(&mut d, "The other terminal", &["counted"], &draw::MONO);
@@ -223,6 +224,7 @@ fn a_program_that_starts_others_without_end() {
     d.terminal("b u s y b o x spc s h spc slash t slash n");
     shows(&mut d, "The third terminal", &["counted"], &draw::MONO);
     let at = Instant::now();
+    d.r.ends = true;
     d.keys("p o w e r o f f ret");
     d.off("turning off after a program that starts others without end");
     assert!(at.elapsed() < Duration::from_secs(15), "turning off took {:?}", at.elapsed());
@@ -323,6 +325,7 @@ fn control_z_stops_a_program_in_a_window() {
     std::thread::sleep(Duration::from_millis(500));
     d.keys("e c h o spc d o n e spc shift+dot spc slash h o m e slash d ret");
     keep_picture(&mut d, "control-z");
+    d.r.ends = true;
     d.keys("p o w e r o f f ret");
     d.off("turning off after Control+Z");
     has(&inside_with("window-z2", "cat /home/j /home/d\n", &[], Some(&data)), &["\n[1] stopped  busybox sleep 100\ndone\n"]);
@@ -2440,6 +2443,12 @@ impl Desk {
         if let Some(w) = self.r.windows() { assert!(w.iter().any(|w| w.starts_with("menu ") || w.starts_with("no: ")), "the menu didn't open\n{}", self.r.state()); }
         if line > 1 { self.r.click(75, 720 - 32 * line, 1); } else { self.r.last_click(75, 720 - 32 * line); }
     }
+    /// With the button in the window's title.
+    fn put_away(&mut self, title: &str) {
+        let n: Vec<u32> = self.r.until_window(title).split(' ').filter_map(|n| n.parse().ok()).collect();
+        self.r.click(n[1] + n[3] - 50, n[2] - 17, 1);
+        assert!(self.r.until_window(title).contains(" hidden "), "{title} wasn't put away\n{}", self.r.state());
+    }
     /// Opens Terminal and types a line in it.
     fn terminal(&mut self, keys: &str) {
         self.menu(TERMINAL);
@@ -2757,13 +2766,18 @@ fn typed_while_slow(name: &str, more: &[&str], moves: &str) {
     let before = corner(&mut d);
     d.keys("b u s y b o x spc h e a d spc minus c spc 5 0 0 0 0 0 spc slash d e v slash z e r o spc shift+dot spc slash h o m e slash b i g ret");
     let letters = "abcdefghijklmnopqrstuvwxyz".repeat(2);
+    // Whoever asked AXIOM after each key would type nothing while it waits for the disk.
+    d.r.blind = true;
     for k in format!("e c h o spc {}spc shift+dot spc slash h o m e slash t y p e d ret", letters.chars().map(|c| format!("{c} ")).collect::<String>()).split(' ') {
         for _ in 0..25 { d.r.say(&format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{moves}]}}}}")); std::thread::sleep(Duration::from_millis(1)); }
         d.keys(k);
     }
+    d.r.blind = false;
+    d.r.settle("what was typed meanwhile");
     let took = d.r.say("{\"execute\":\"query-blockstats\"}").split("\"wr_total_time_ns\": ").skip(1).map(|t| t.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<u64>().unwrap()).max();
     assert!(took > Some(1_000_000_000), "the disk wasn't slow, so this shows nothing: {took:?} ns");
     assert!(corner(&mut d) == before, "the pointer left its corner");
+    d.r.ends = true;
     d.keys("p o w e r o f f ret");
     d.off("turning off after a slow save");
     has(&inside_with(&format!("{name}-after"), "cat /home/typed\nbusybox stat -c 'big %s' /home/big\n", &[], Some(&data)), &[&format!("{letters}\n"), "big 500000"]);
@@ -2796,6 +2810,7 @@ fn notes_keeps_what_was_typed() {
     d.keys("b");
     d.menu(0);
     d.said("question: Notes has changes that aren't saved: notes.txt.", 1);
+    d.r.ends = true;
     d.keys("ret");
     d.off("turning off after saving all");
     let t = inside_with("typed2", look, &[], Some(&data));
@@ -3486,27 +3501,46 @@ fn settled_tells_the_truth() {
     if !ready() { return; }
     let data = save_disk("settled", 1024);
     let stuck = fs::read(axiom_host::STUCK).unwrap();
-    let mut d = desk_with("settled", &data, &[("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck slow &\n"), ("/axiom/d", b"/axiom/stuck deaf &\n"), ("/axiom/n", b"busybox seq 3000\n")]);
+    let mut d = desk_with("settled", &data, &[("/axiom/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/home/one", b"1"), ("/axiom/stuck", &stuck), ("/axiom/a", b"/axiom/stuck slow &\n"), ("/axiom/d", b"/axiom/stuck deaf &\n"), ("/axiom/n", b"busybox seq 3000\n")]);
     // What a program printed is on the screen.
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash n");
     d.r.until_waits();
     assert_eq!(d.r.settled(), None);
     assert!(shown(&d.r.picture(), "3000", &draw::MONO).is_some(), "it isn't drawn yet");
+    // While a command runs nobody waits for keys, and what is typed meanwhile isn't handled before somebody has read it.
+    d.keys("slash a x i o m slash s t u c k spc s t i l l ret");
+    let w = d.r.windows().unwrap();
+    assert!(w.last().unwrap().ends_with(" term \"Terminal\""), "{w:?}");
+    d.keys("e c h o spc l a t e r ret");
+    let w = d.r.windows().unwrap();
+    assert!(w.last().unwrap().ends_with(" waits"), "it said yes before the shell had read what was typed: {w:?}");
     // A program that has taken the press and draws later.
     d.keys("slash a x i o m slash s h e l l spc slash a x i o m slash a ret");
     d.r.until_window("Slow");
     shows(&mut d, "The slow window", &["Press", "Pressed 0 times"], &draw::UI);
-    let (right, y) = shown(&d.r.picture(), "Press", &draw::UI).unwrap();
     for n in 1..=3 {
+        // The second press brings another button, and this one moves. While the pointer is on it, it has another colour.
+        d.r.point(1100, 650);
+        d.r.settle("the pointer's way from the button");
+        let (right, y) = shown(&d.r.picture(), "Press", &draw::UI).unwrap();
         let at = Instant::now();
         d.r.click(right as u32 - 6, y as u32 + 10, 1);
         let took = at.elapsed();
-        assert!(shown(&d.r.picture(), &format!("Pressed {n} times"), &draw::UI).is_some(), "it said yes before it was drawn, after {took:?}");
+        assert!(shown(&d.r.picture(), &format!("Pressed {n} times"), &draw::UI).is_some(), "it said yes before press {n} was drawn, after {took:?}");
         assert!(took > Duration::from_millis(300) && took < patience(), "{took:?}");
     }
-    // One that nobody sees keeps nobody waiting, and one that draws every second does so only while it draws.
+    // The Monitor draws every second, and keeps nobody waiting for longer than that takes, also when it is put away.
     d.menu(MONITOR);
     assert_eq!(d.r.settled(), None);
+    d.put_away("Monitor");
+    assert_eq!(d.r.settled(), None);
+    // A program that waits for a file from the box doesn't look at anything else.
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    d.keys("slash a x i o m slash w a i t s spc p i c k spc 0 spc slash h o m e spc o n e spc x spc 0 spc minus ret");
+    box_opens(&mut d, 1);
+    d.keys("esc");
+    d.r.until_waits();
     // One that never takes its events is named, and left out when that is asked for.
     d.r.but = vec!["Deaf".into()];
     d.menu(TERMINAL);
@@ -3518,6 +3552,11 @@ fn settled_tells_the_truth() {
     d.r.but.clear();
     let no = d.r.settled().unwrap();
     assert!(no.starts_with("no: \"Deaf\\n[axiom] all is well") && no.ends_with(" hasn't taken its events"), "{no}");
+    // Out of sight it keeps nobody waiting, whatever it has still to take.
+    d.r.but = vec!["Deaf".into()];
+    d.put_away("Deaf");
+    d.r.but.clear();
+    assert_eq!(d.r.settled(), None);
     assert!(!d.log().contains("all is well"), "a title got into the log\n{}", d.log());
     let _ = fs::remove_file(data);
 }
@@ -6169,6 +6208,7 @@ fn a_safe_start_leaves_the_screen_alone() {
         d.keys(line);
     };
     type_in(&mut d, 1, "r e s t a r t ret");
+    d.r.ends = true;
     type_in(&mut d, 2, "p o w e r o f f ret");
     let t = d.log();
     d.off("turning off");
@@ -6752,6 +6792,7 @@ fn the_watcher_cannot_be_stopped() {
     let data = save_disk("held", 4096);
     let script = "busybox sh -c 'kill -STOP $(pidof serves); kill -STOP $(pidof services); kill -TSTP $(pidof services)'\nbusybox sleep 1\nbusybox sh -c '/t/limits limit $(pidof services) 7 0; /t/limits limit $(pidof serves) 7 1024' > /home/out\nservices >> /home/out\nbusybox sh -c 'grep State /proc/[0-9]*/status' >> /home/out\npoweroff\n";
     let mut d = desk_serving("held", &data, &[("/t/s".into(), script.into()), ("/t/limits".into(), fs::read(axiom_host::LIMITS).unwrap()), placed("one", "stays", "")]);
+    d.r.ends = true;
     d.terminal(RUN_S);
     d.off("turning off with a stopped service");
     let t = inside_with("held2", "cat /home/out\necho one:\ncat /var/log/services/one.log\n", &[], Some(&data));
@@ -6836,6 +6877,7 @@ fn the_watcher_stays_small() {
     let all: Vec<_> = (0..256).map(|n| { let (at, mut b) = placed(&format!("n{n:03}"), "stays", "on = \"no\"\n"); b.resize(65535, b'#'); b.push(b'\n'); (at, b) }).collect();
     let script = "services again > /home/again\nservices > /home/out\nbusybox sh -c 'grep VmRSS /proc/$(pidof services)/status' >> /home/out\npoweroff\n";
     let mut d = desk_serving("small", &data, &[all, vec![("/t/s".into(), script.into())]].concat());
+    d.r.ends = true;
     d.terminal(RUN_S);
     d.off("turning off with many services");
     let t = inside_with("small2", "cat /home/out\n", &[], Some(&data));
@@ -6852,6 +6894,7 @@ fn much_from_many_services_is_written_down_early() {
     let all: Vec<_> = (0..30).map(|n| placed(&format!("n{n:02}"), "fills 40", "")).collect();
     let script = "busybox sleep 6\nls /var/log/services > /home/out\npoweroff\n";
     let mut d = desk_serving("many", &data, &[all, vec![("/t/s".into(), script.into())]].concat());
+    d.r.ends = true;
     d.terminal(RUN_S);
     d.off("turning off with much that was printed");
     let t = inside_with("many2", "cat /home/out\n", &[], Some(&data));
@@ -6907,6 +6950,7 @@ fn a_safe_start_has_only_axioms_own_services() {
     let mut d = desk_starting("own", Some(&data), &[("/axiom/services.d/own.service", own), (&mine.0, &mine.1), ("/t/serves", &serves), ("/t/s", b"services > /home/out\nservices add 'at 03:30' busybox date >> /home/out\npoweroff\n")], &["-no-reboot", "-rtc", "base=2020-01-01T00:00:00"]);
     d.hold_shift();
     d.appears(1);
+    d.r.ends = true;
     d.terminal(RUN_S);
     d.off("poweroff in Terminal");
     let t = close(&inside_with("own2", "cat /home/out\n", &[], Some(&data)));
@@ -6928,6 +6972,7 @@ fn the_last_save_is_not_lost_in_silence() {
     // It can be used again: Terminal opens and takes keys.
     d.terminal("r m spc slash h o m e slash l a r g e");
     std::thread::sleep(Duration::from_millis(500));
+    d.r.ends = true;
     d.terminal("p o w e r o f f");
     d.off("turning off the second time");
     let _ = fs::remove_file(data);

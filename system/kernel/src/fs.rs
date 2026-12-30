@@ -578,6 +578,12 @@ pub type OpenRef = Rc<Open>;
 pub const NONBLOCK: u32 = 0o4000;
 pub const APPEND: u32 = 0o2000;
 
+impl Open {
+    /// The program is about to wait for something to read here, because there is nothing. Then it is through with what it read before (101).
+    pub fn waited_for(&self) {
+        match &self.what { What::Tty(t) => t.waited_for(), What::Windows(_) => crate::task::cur().proc.heard.set(2), What::Epoll(e) => e.waited_for(), _ => {} }
+    }
+}
 impl Drop for Open {
     fn drop(&mut self) {
         match &self.what { What::PipeR(p) => p.leave(true, false), What::PipeW(p) => p.leave(false, true), What::PipeRW(p) => p.leave(true, true), What::Sock(s) => s.close(), What::Node(n) => n.unlock(self.owner()),
@@ -708,7 +714,7 @@ impl Open {
                 let gone = t.closed.get();
                 let until = t.until();
                 let (p, stops) = (&task::cur().proc, task::cur().proc.stops.get());
-                self.wait(|| t.readable() || p.stops.get() != stops || until.is_some_and(|u| arch::now_ns() >= u))?;
+                self.wait(|| t.readable() || p.stops.get() != stops || until.is_some_and(|u| arch::now_ns() >= u) || { t.waited_for(); false })?;
                 // It goes on after a stop, but maybe no longer in front.
                 if p.stops.get() != stops { return Err(crate::sys::RESTART); }
                 // Whoever waited when the controlling end closed is told so. After that there is nothing any more.

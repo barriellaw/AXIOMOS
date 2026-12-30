@@ -199,6 +199,11 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   crash. Tried by hand with a crash made on purpose, with no screen, and with a log that was already full.
 - The kernel's last 64 KB of messages outlive a restart, in memory. The next start puts them in `/var/log/last-start.txt`. See "After a crash".
 
+**An AXIOM that can be asked what is on its screen** (101, stage 2; QEMU only)
+
+- On every test run: windows, what came in, whether AXIOM is through with it, the window in front and memory, on the second serial port. Almost every test of the desktop asks before it goes on. One question takes about a millisecond, or a round of all programs where that is longer.
+- The first thing it showed: the Settings window took no press in the first 450 ms after AXIOM started, because "never opened" counted as "just opened". Mended; no test covers it, as a click would have to come within that time.
+
 **Pictures**
 
 - A double-click on a PNG, JPEG, GIF or BMP in Files opens the picture viewer, whatever the file is called. The arrow keys show the others in the folder, `+`, `-`, `0`, `1` and the wheel change the size, the mouse drags, Escape closes.
@@ -408,11 +413,11 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
 - Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
-- **Tests of the desktop still fail now and then on a busy computer, because they wait for fixed times.** Measured on 2026-12-30 with every processor kept busy. 200 runs each, 16 at once, before and after keys and clicks were put in their order (`5e0fb22`; the two mends after it change only what happens
-  when hundreds of messages wait): `a_shaky_hand_saves_what_is_there` failed 2 times and then 0, `shift_gives_a_safe_start` 3 and 0, `a_linux_program_opens_a_window` 14 and 0 (it looked at a window that was half drawn; that was the test).
-  Two were run with both kernels in turns, 24 at once, with more virtual computers coming and going. `the_desktop_can_be_used_with_a_mouse`: 19 of 200 failed before, 21 after. **AXIOM's own fault was in 11 of the 19:** a click overtook a key, the key closed the menu,
-  and AXIOM wasn't turned off. None of the 21 is of that kind. In 6 and in 19 the line typed before "Turn off" wasn't carried out. With ten more seconds before "Turn off" that happened in 0 of 100 runs, without them in 8 of 100: the test turns AXIOM off too early. Twice each a window took longer than the time there was.
-  `a_program_is_asked_to_close`: 21 of 120 before, 13 after, in the same two ways (its second program is never asked, or its first). Why isn't shown; Alt+F4 before the program has its window would explain it. Spec 101, stage 2, lets tests ask instead of wait.
+- **Tests of the desktop that wait for fixed times.** Since 101, stage 2, a click, a key and a command in Terminal are waited for by asking AXIOM. With every processor kept busy, on 2026-12-30: `the_desktop_can_be_used_with_a_mouse` failed 0 of 200 times (21 of 200 before), `a_program_is_asked_to_close` 0 of 120
+  (13 of 120), `shift_gives_a_safe_start` and `a_shaky_hand_saves_what_is_there` 0 of 200 each. The spec asks for 1,000 of each, which nobody has run. Before, 11 of 19 failures of the first were AXIOM's own: a click overtook a key (`5e0fb22`). The rest was the test, which turned AXIOM off before the typed line was carried out.
+  145 places in `tests/` still sleep, of 191; most wait for what a Windows or X11 program does. `tests/docs.rs` lets that number only fall.
+- `timers_ring_as_they_do_on_linux` failed once in a whole run on 2026-12-30, with `AXIOM_READ_ALL=1` while something else was at work, and then passed 12 times. What it said wasn't kept, so the reason isn't known.
+- With 1,000 programs calculating, one round of all of them takes a quarter to half a second, and whatever is typed or clicked waits that long. Without KVM the menu then takes about a second.
 - A key that is pressed straight after a click can count before it, when a program keeps the kernel busy at that moment: both are found at the same look, and keys are taken first.
 - **A program with many threads can keep the desktop from its turn.** Up to 200 threads that each read 64 MB from `/dev/zero` in one call let nothing on the screen move for 12 seconds, on 2026-12-30. No call gives way in the middle, except those that say so. The pointer stands still, and what is typed and clicked arrives afterwards.
 - `a_linux_program_opens_a_window` failed in one of six whole runs on 2026-12-28 with QEMU's "VM not running", and then passed 14 times alone. Likely, not shown: "Turn off" begins when the button goes

@@ -462,15 +462,15 @@ fn orphaned(pgid: i32) -> bool {
         .any(|p| all.get(&p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != pgid && pp.sid.get() == p.sid.get()))
 }
 /// The groups of these programs, in order.
-fn groups(which: impl Fn(&Proc) -> bool) -> Vec<i32> {
-    let mut v: Vec<i32> = PROCS.get().values().filter(|p| which(p)).map(|p| p.pgid.get()).collect();
+fn groups(all: &BTreeMap<i32, Rc<Proc>>, which: impl Fn(&Proc) -> bool) -> Vec<i32> {
+    let mut v: Vec<i32> = all.values().filter(|p| which(p)).map(|p| p.pgid.get()).collect();
     v.sort_unstable();
     v.dedup();
     v
 }
 /// All groups with a stopped program in them, and all that aren't `orphaned`. Each is found in one walk, because many programs can end at once.
-fn halted() -> Vec<i32> { groups(|p| p.stopped.get() != 0 && p.exited.get().is_none()) }
-fn led() -> Vec<i32> { groups(|p| p.exited.get().is_none() && proc(p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != p.pgid.get() && pp.sid.get() == p.sid.get())) }
+fn halted() -> Vec<i32> { groups(PROCS.get(), |p| p.stopped.get() != 0 && p.exited.get().is_none()) }
+fn led() -> Vec<i32> { let all = &*PROCS.get(); groups(all, |p| p.exited.get().is_none() && all.get(&p.ppid.get()).is_some_and(|pp| pp.exited.get().is_none() && pp.pgid.get() != p.pgid.get() && pp.sid.get() == p.sid.get())) }
 /// Says whether anybody living is in the group. Signal 0 only asks.
 pub fn signal_group(pgid: i32, sig: i32, told: Told) -> bool {
     let to: Vec<_> = PROCS.get().values().filter(|p| pgid > 0 && p.pgid.get() == pgid && p.exited.get().is_none()).cloned().collect();
@@ -595,8 +595,10 @@ fn finish(status: i32) {
         p.most.set(p.most());
         *p.space.borrow_mut() = None;
         drop(p.files.take());
-        // Groups with a stopped program that somebody can still let go on. Mostly there are none. This end changes that only for its own group and its children's.
+        // Groups with a stopped program that somebody can still let go on. This end can change that only for its own group and its children's, and mostly
+        // nothing is stopped in those.
         let mut held = halted();
+        if !held.is_empty() { let own = groups(PROCS.get(), |c| c.ppid.get() == p.pid || c.pid == p.pid); held.retain(|g| own.binary_search(g).is_ok()); }
         if !held.is_empty() { let led = led(); held.retain(|g| led.binary_search(g).is_ok()); }
         leave_terminal(&p);
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
@@ -612,7 +614,9 @@ fn finish(status: i32) {
         // Nobody would ever let these go on again.
         if !held.is_empty() {
             let (still, led) = (halted(), led());
-            for g in held { if still.binary_search(&g).is_ok() && led.binary_search(&g).is_err() { for s in [1, 18] { signal_group(g, s, Told::SYSTEM); } } }
+            held.retain(|g| still.binary_search(g).is_ok() && led.binary_search(g).is_err());
+            let to: Vec<_> = PROCS.get().values().filter(|c| c.exited.get().is_none() && held.binary_search(&c.pgid.get()).is_ok()).cloned().collect();
+            for c in to { for s in [1, 18] { signal_proc(&c, s, Told::SYSTEM); } }
         }
         ended(&p, status);
     }

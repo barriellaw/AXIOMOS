@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97` and the one after it): `prctl` does what it says or is refused. The rest is not built. Stage 2 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. The rest is not built. Stage 2 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -132,7 +132,7 @@ It stays asked for: it comes again when the one that took it over ends. Asked fo
 **Children (36)** go to the nearest living ancestor of the one that ended that asked for it; without one they have no parent (0; Linux has 1 there, which
 is a gap). Those that have already ended go too: the new parent gets signal 17 for them and can wait for them, and when it ignores 17 they are gone. Who takes over is found
 once for each program that ends, and no signal is sent while the table of programs is walked. The new parent of a stopped group can still let it go on.
-Thousands of programs or threads can end in one round, and nobody else has a turn until it is over: what is done at one end is a few walks through all programs, never one for each child, group or thread.
+Thousands of programs or threads can end in one round, and nobody else has a turn until it is over: what is done at one end is a few walks through all programs, never one for each child, group or thread; only the first 18 that a program gets looks through all threads.
 
 **The name** shows in `/proc/N/comm`, `stat` and `status`, and nowhere else: windows, messages and the log go by the program's file, or a program could call itself something else in
 AXIOM's own words. It is the main thread's, also after that thread or the program has ended. In `status` a line end is `\n` and `\` is `\\`, or a name could be a line of its own there. It needn't be text: cut at

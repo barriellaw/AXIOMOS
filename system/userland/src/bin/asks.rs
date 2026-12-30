@@ -148,6 +148,40 @@ fn signals() {
     }));
     println!("{}", family(|q, l| { hear(l); kill(q, 19); becomes(q, 'T'); }, |_, l| { ask(1, 9); tell(l, 0); ms(9000) }));
     }
+/// Stopped in a group that nobody can bring back once its parent has ended: signal 1 comes only if the one it asked for didn't let it go on.
+fn stopped() {
+    for sig in [0, 18] {
+        ask(36, 1);
+        let up = line();
+        let p = start(|| {
+            call!(112);
+            let q = start(|| { call!(109, 0, 0); count(18); ask(1, sig); tell(up, me()); for _ in 0..1000 { if times(18) > 0 { quit(8) } ms(5); } });
+            hear(up);
+            kill(q, 19);
+            becomes(q, 'T');
+            tell(up, q);
+            ms(20);
+            quit(0)
+        });
+        wait(p);
+        println!("stopped, asked for {sig}: {}", wait(hear(up)));
+    }
+    // Its own parent is gone, and the last one in its group that somebody outside had started ends.
+    ask(36, 0);
+    let (up, l) = (line(), line());
+    let p = start(|| {
+        call!(109, 0, 0);
+        let mid = start(|| { let old = me(); start(|| { count(1); while parent() == old { ms(5); } tell(up, me()); for _ in 0..1000 { if times(1) > 0 { break; } ms(5); } tell(l, times(1)); }); quit(0) });
+        wait(mid);
+        let q = hear(up);
+        kill(q, 19);
+        becomes(q, 'T');
+        ms(20);
+        quit(0)
+    });
+    wait(p);
+    println!("the last of its group that counted has ended: {}", hear(l));
+}
 /// The parts of `signals` with threads and with more than one end.
 fn makers() {
     // The thread that made it ends, and its program goes on.
@@ -421,5 +455,5 @@ fn main() {
         Some("poses") => { name(if a[2] == "half" { "zwölfter Straßenzug".as_bytes() } else { b"a\nVmRSS:\t9 kB" }); println!("posing"); loop { call!(34); } }
         _ => {}
     }
-    for part in &a[1..] { match part.as_str() { "flags" => flags(), "names" => names(), "signals" => signals(), "makers" => makers(), "children" => children(), "list" => list(), "crowd" => crowd(), "others" => others_wait(), _ => panic!("{part}?") } }
+    for part in &a[1..] { match part.as_str() { "flags" => flags(), "names" => names(), "signals" => { signals(); stopped() } "makers" => makers(), "children" => children(), "list" => list(), "crowd" => crowd(), "others" => others_wait(), _ => panic!("{part}?") } }
 }

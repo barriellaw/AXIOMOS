@@ -44,7 +44,7 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   Control+Z, reading, printing and changing a terminal from behind, and `setpgid`.
 - What a program asks about itself (46, stage 1): a test program, `asks`, prints the same here and inside AXIOM: names of threads and programs, also in `/proc`, the signal when a parent or its thread ends, taking over the children of
   others, and what of it `fork`, threads and `exec` keep. 300 programs in a chain that take over each other's, and one that takes over and never asks. With 5 GB of memory, 3,800 programs that end at once kept everybody else from having a turn for 0.2 s, or 0.5 s when each also
-  wanted signal 18 (measured by hand on 2026-12-30). Run once by hand on 2026-12-30: `capsh --print`, `setpriv` (`--dump`,
+  wanted signal 18 or most of them were stopped (measured by hand on 2026-12-30). Run once by hand on 2026-12-30: `capsh --print`, `setpriv` (`--dump`,
   `--no-new-privs`) and Perl's `$0`. `bwrap` stops at `/proc/sys/kernel/overflowuid`, which isn't there.
 - Control+Z, `jobs`, `fg`, `bg` and Control+C in AXIOM's own shell, on the desktop too, on every test run.
 - Ran once by hand on 2026-12-28, stopped and brought back: `bash` 5.2 and BusyBox `ash` with programs of their own in front and behind, BusyBox `vi`, `vim.tiny`, `less`, and `tmux` 3.4 with a shell in it.

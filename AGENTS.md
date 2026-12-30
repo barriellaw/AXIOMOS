@@ -177,7 +177,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
 - An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused. Filters are 22 before any address is looked at: programs take 14 for "there are filters".
 - When a program ends, who takes over its children is found once, all of them are moved, and only then are signals sent. Thousands can end in one round of `run_all`, in which nobody else has a turn: `finish` may walk
-  through all programs or threads a few times, but never once for each child, group or thread.
+  through all programs or threads a few times, but never once for each child, group or thread (only the first 18 in `send` does).
 - A signal is sent only through `task::send` (`signal_proc`, `signal_group`, `Task::raise`), never by setting a bit, and never while `PROCS` is walked. Nothing it calls may use `task::cur()`:
   whoever sends says who it is (`Told`).
 - A waiting signal is taken with `Task::take` and dropped with `Proc::forget`, never in `Waits` alone, or a timer that rang never rings again. Whatever changes a timer calls `Proc::plan`.

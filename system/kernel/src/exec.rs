@@ -42,7 +42,7 @@ fn u64at(b: &Peek, o: u64) -> u64 { b.get(o).map_or(0, u64::from_le_bytes) }
 /// Works out what a file is and, if AXIOM can't run it, why not, in plain words.
 pub fn identify(name: &str, node: &Node, eyes: &fs::Eyes) -> About {
     // Found by whoever asks: what it needs may be a name in `/proc` that this one knows nothing of.
-    let there = |p: &str| fs::Way::from(&"/".into(), p, eyes.clone()).lookup().is_ok();
+    let there = |p: &str| fs::Way { at: fs::Spot { text: p.into(), void: eyes.void }, eyes: eyes.clone() }.lookup().is_ok();
     let b = Peek::new(node);
     let about = recognise(name, &b, &there);
     if b.bad.get().is_none() { return about; }

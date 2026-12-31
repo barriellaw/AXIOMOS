@@ -1608,13 +1608,10 @@ fn attack() {
         assert_eq!(s >> 8, 0, "a check failed in a child process");
         s & 127
     };
-    // A folder 1,900 deep, held open while its place is made anew, goes when it is let go of.
-    let mut p = String::from("/tmp/top/proc/d");
-    fs::create_dir(&p).unwrap();
-    let d = call!(2, c"/tmp/top/proc/d".as_ptr(), 0o200000, 0);
-    for _ in 1..1900 { p.push_str("/d"); fs::create_dir(&p).unwrap(); }
+    // Nothing of its own can be put into /proc, also not through a link: with thousands of folders in it, letting go of them at the next look would be on the kernel's small stack.
+    let d = c"/tmp/top/proc/d".as_ptr();
+    assert_eq!([call!(83, d, 0o755), call!(88, c"/".as_ptr(), d), call!(133, d, 0o100600, 0), call!(2, d, 0o101, 0o600), call!(83, c"/tmp/top/proc/self/fd/d".as_ptr(), 0o755)], [-1; 5]);
     assert!(fs::read("/proc/version").is_ok() && fs::metadata("/proc/d").is_err());
-    assert_eq!(call!(3, d), 0);
     let f = memory(8192);
     assert!(call!(9, KERNEL, 4096, 3, 0x11, f, 0) < 0 && call!(9, NOWHERE, 4096, 3, 0x11, f, 0) < 0 && call!(9, 0, u64::MAX, 3, 1, f, 0) < 0 && call!(9, 0, 4096, 3, 1, f, 1) < 0);
     assert!(call!(77, f, -1i64) < 0 && call!(77, f, 1u64 << 50) < 0 && call!(18, f, page(), 8, i64::MAX - 4) < 0);

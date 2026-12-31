@@ -20,7 +20,7 @@ This one looks for wrong answers by itself. **What it finds is a list of work, e
 
 - Crashes and hostile numbers: `storm` in 20. Speed. Windows and DOS programs: 8086 has `tests/processor.rs`; Windows has no original here to compare with.
 - Calls whose answer nobody can repeat: random numbers, the network outside, exact times.
-- Mending what is found. Each is a small change of its own, or belongs to the spec that has that call.
+- Mending what is found. Each is a small change of its own, or belongs to the spec that has that call. Those known already are in 108.
 
 ## Design
 

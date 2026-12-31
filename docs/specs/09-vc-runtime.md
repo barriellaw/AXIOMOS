@@ -2,7 +2,7 @@
 
 **Status:** Not built.
 **Needs first:** nothing.
-**Needed by:** 15 (signtool and other programs built the common way).
+**Needed by:** 15 (signtool and other programs built the common way), 111 (stage 4).
 
 ## Why
 
@@ -38,7 +38,7 @@ frame handler and need only what `seh.rs` provides (`RtlUnwindEx`, `RtlVirtualUn
 - MFC and ATL (`mfc140u.dll`). They load from beside the program like any other DLL; what
   they in turn need is spec 15's business.
 - 32-bit exception handling. Spec 08.
-- Older runtimes (`msvcr100.dll`, `msvcp120.dll`). Same approach, later.
+- Older runtimes (`msvcr100.dll`, `msvcp120.dll`). The C part, `msvcr100` to `msvcr120`: 111, stage 4. The C++ part: same approach, later.
 
 ## Design
 

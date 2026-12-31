@@ -34,7 +34,7 @@ share a kept file for writing (error 19). Many programs keep their data that way
 
 ## Out of scope
 
-- Limits (160, 302) and priorities (140, 141): 24. `prctl` (157): 46, stage 1. Owners (92 to 94, 260)
+- Limits (160, 302): 24, built. Priorities (140, 141): 90. `prctl` (157): 46, stage 1. Owners (92 to 94, 260)
   and `getgroups` (115): 50. Choosing among several processors: 41.
 - Two names for one file after a restart: 40.
 - Futexes that lend priority (operations 6 and 7). They go on answering 38.

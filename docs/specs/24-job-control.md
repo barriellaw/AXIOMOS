@@ -36,7 +36,7 @@ timers and who sent a signal. What a review found: `2d50739`, `71261d4`.
 
 - `ptrace`-style stops.
 - Priorities (140, 141) and choosing a processor. `run_all` treats all threads alike.
-- Real-time signals that queue. Several of one number still arrive as one.
+- Real-time signals that queue: 108. Several of one number still arrive as one.
 - Groups that nobody can leave, which 63 would need to find everything a service started: 99.
 - The rest of the shell. Spec 25.
 

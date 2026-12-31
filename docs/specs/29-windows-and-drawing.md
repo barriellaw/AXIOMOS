@@ -153,6 +153,8 @@ off, 12 is Terminal). Keep that layout for up to 14 programs.
 
 - **Should an old program that ignores event 9 still be resizable?** Default: no. Only a
   window that asked with `WIN_RULES` can be resized.
+- **A window that is higher than the screen,** such as an old program's box of settings: its buttons
+  can't be reached. Default: Alt and dragging moves any window, also above the upper edge.
 - **Does drawing in pieces show a half-drawn picture?** The screen has no "wait for the end of
   the picture". Default: accept it, as today.
 

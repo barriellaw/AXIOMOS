@@ -269,7 +269,7 @@ sent before the first sound; after it, pauses are as long as they were. Every te
   `This computer's QEMU has no sound card AXIOM can use, so AXIOM will be silent.`
 - **Volume control.** Default: one system volume in the kernel, 0 to 100, shown in spec 14's
   Settings when that exists; `waveOutSetVolume` scales what `winrun` writes. Until then nothing in AXIOM makes a loud program quieter.
-- **Character 7,** which beeps in DOS and in terminals, stays silent. Default: later, with the volume.
+- **Character 7,** which beeps in DOS and in terminals, stays silent. In terminals: 107, stage 4. In DOS: 16.
 
 ## Documents to write from
 

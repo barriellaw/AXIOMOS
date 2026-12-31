@@ -98,14 +98,18 @@ with a warning. That is used while building the first stages and never in a buil
 | `system/userland/src/bin/{seals,hello-x}.rs`, `winrun/kernel.rs`, `src/image.rs` | Stage 3: what tests use, the first thread that ends, the libraries |
 | `system/userland/src/bin/xserver/{tree,xi,main}.rs` | Stage 3: a program of several processes, XInput 2.2, the first list of devices |
 | `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
-| `src/image.rs` | `add_libraries`: what programs made with winit load by name |
+| `src/image.rs` | `add_libraries`: what programs made with winit load by name; stage 5: `libasound.so.2` for one that starts AppImages |
+| `system/userland/src/bin/file-box/{main,ask}.rs` | **new**, stage 5. AXIOM's answer to `zenity` |
+| `system/userland/src/bin/unpack/main.rs` | Stage 5: says in a window why an AppImage can't start |
+| `system/kernel/src/{sys,task}.rs`, `system/userland/src/lib.rs`, `system/userland/src/bin/xserver/{main,tree}.rs` | Stage 5: `WIN_FOR`, `MESSAGE`'s limits, who started a program |
+| `build.rs`, `docs/ARCHITECTURE.md` | Stage 5: `/axiom/file-box` and its other name; the table of calls |
 | `system/kernel/src/filter.rs` | **new**, 4a. Checks a filter's list and runs it. Imports nothing |
 | `system/kernel/src/{signal,sock,exec,main}.rs`, `net/` | 4a: signal 31. 4b: numbers and users as the reader sees them, each room's own network |
 | `system/userland/src/bin/as-person.rs` | **new**, 4b. Starts a program as user 1000 of a user room, until 50 |
 | `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `chroot` |
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
 | `system/kernel/src/fs.rs` | `/proc/self/maps`, `smaps`, `mountinfo`, `/proc/N/task/M/...`, a small `/sys` |
-| `system/kernel/src/desktop.rs` | What opens a link and an `.html` file |
+| `system/kernel/src/desktop.rs` | Stage 5: whose window it is, and who asks in the box. What opens a link and an `.html` file |
 | `tests/apps.rs` | **new**. Ignored unless asked for, because of the size |
 
 ## Contracts
@@ -343,6 +347,69 @@ Also there: `/proc/N/ns/{user,pid,net}` (found, read as a link, never opened: 13
 **Done when** the text of `brave://sandbox` says `You are adequately sandboxed.`, `Namespace`, and yes for numbers, network, Seccomp-BPF and TSYNC (no twice for Yama, truly); a page's process has `Seccomp: 2` and other rooms than the terminal in `/proc`; `brave_shows_a_page` passes with the sandbox on; **a hostile program that takes Chromium's steps itself finds no way out,** with rooms alone and with both; and ending the zygote's number 1 leaves nobody of its room behind.
 Rooms can't be compared with this computer's Linux, which gives a program in a new user room no rights. The answers come from the manual pages, each with its place, and the same test program runs on a Linux in QEMU when somebody has an image of one.
 
+### The launcher installs an app (stage 5)
+
+**Tried on 2026-12-30** with launcher 0.21.3 on the real Internet: without `apt`, `dnf` and Flatpak it fetches an AppImage from GitHub (one redirect), compares its SHA-256, puts it into `/home/Applications`
+and writes `/home/.local/share/artcraft-launcher/installed.json`, a line for the menu and a picture. Its card then says `Open`, also after a restart without a network, and also when there is nothing but the AppImage in that folder.
+Certificates, redirects and the free space it asks for needed nothing. A second click on `Open` gives a second window; closing one leaves the other running.
+
+**The app is AniCraft 0.4.0** (39 MB, 96 MB unpacked, SHA-256 `5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88`), the launcher's current one. It loads a picture (`File`, `Import`, `Import to Stage`) and saves one into one file
+(`Export`, `Export Frame as PNG`). With it and the launcher AXIOM uses 430 MB of memory, and the save disk 38 MB. PhotoCraft's current AppImage is 239 MB and doesn't fit into 1 GB. Its old one, 0.1.1-rc.5, drops unsaved work without asking, also on Linux.
+
+**Four things were in the way:**
+
+1. **`libasound.so.2`.** AppImages leave this library to the system. Without it the loader ends the app with 127.
+2. **`zenity`.** These apps ask for a file through D-Bus's portal or, without it, through the program `zenity`. Without both, `Import` and `Export` do nothing and say nothing.
+3. **The box would open behind the app.** `PICK_FILE` puts it in front only for the program that has the front window. Here that is the X server's, and who asks is a program that the app started. One click on the app would cover the box again.
+4. **A failed start gives no reason.** The launcher says only `it quit as soon as it started (exit status: 1)`; what `unpack` printed is lost.
+
+**1. The library.** A program that the rule of stage 2 recognizes (`libxkbcommon-x11.so.0` in it and in no list) and that has `.AppImage` in it starts AppImages. `add_libraries` then adds `libasound.so.2`, and with it, as always, its plugin and settings.
+
+**2. `/axiom/file-box`**, a program of AXIOM's, also called `/usr/local/bin/zenity`. `/usr/bin` comes first in `PATH`, so a real `zenity` wins where there is one. `main.rs` makes the calls, `ask.rs` turns arguments into a request and makes none.
+An option's value is behind `=` or is the next argument, whatever that looks like. One given twice counts as it was given last. Names are bytes from beginning to end.
+
+| Asked | Answer |
+|---|---|
+| `--file-selection` | The box to open. The path and a line end on standard output, exit 0 |
+| `--file-selection --save` | The box to save, with the suggested name |
+| `--title T` | The box's title |
+| `--filename P` | What lies before the last `/` is the folder, the rest the name; `/x` means the folder `/`. Without a folder it is the working folder, and `/home` where that is `/` |
+| `--file-filter "NAME \| *.a *.b"`, several times; `NAME \|` may be missing | When saving: the ending for a name typed without one. That of the suggested name if it has one, else the first in the first filter. An ending is what follows `*.`, 1 to 16 letters or digits of ASCII, and anything else is none. The box shows all files all the same: `PICK_FILE` can't leave any out |
+| `--confirm-overwrite`, `--no-markup`, `--modal`, `--width N`, `--height N`, `--attach N`; with a message also `--ok-label L`, `--icon I`, `--icon-name I`, `--no-wrap`, `--ellipsize` | Taken, and nothing follows. The box asks before it replaces a file, always |
+| `--multiple`, `--separator S` | One file, which is a valid answer. If the path has the separator in it (`\|` when none was given), 255: who asked would take it for several |
+| Cancelled | Nothing printed, exit 1 |
+| `--info`, `--warning`, `--error`, with `--text T` | AXIOM's message box, and exit 1 at once: nobody has pressed OK, and 0 would say so. Titled `Information`, `Warning` or `Error` without `--title`. In `T` markup stays as it is |
+| `--directory`, `--question`, `--version`, any other option or word, no kind at all, two kinds, a value missing, a value for an option that has none, an option of the other kind (`--text` with a file, `--save` with a message) | 255. **Never a made-up yes** |
+| Any error of `PICK_FILE` or `MESSAGE`, and a path that can't be written to standard output | 255 |
+
+**With 255 goes a sentence** on standard error that names what can't be done. Where standard error is no terminal, `MESSAGE` shows it too: programs that ask this way throw away what `zenity` says, and `Import` would again do nothing and say nothing.
+
+AniCraft 0.4.0 calls it like this, each a separate argument: `--no-markup --file-selection --file-filter "Drawing, image or sound | *.svg *.png …"`, and
+`--no-markup --file-selection --save --confirm-overwrite --file-filter "PNG image | *.png" --filename frame_0001.png`. It writes to the very path it gets, whatever its ending, so the file that the box asked about is the one that is replaced.
+It asks about unsaved work in its own window and never through `--question`. An app that does ask that way gets 255, and what it makes of that is its own: such an app isn't claimed to work before that was tried.
+
+**3. Whose window it is.** Every window of a program has an owner: at first the program that made it. A new call, `WIN_FOR` (`0xA029`: window, process; 0 when done), names another. Only who made the window may do that (9, also for a window that isn't there), then the number must be a program's that hasn't ended (3).
+The X server calls it after every `WIN_CREATE`, menus too, with the number that `SO_PEERCRED` gave it, and goes on when the answer is an error or when it knows no number. It gives no rights and changes nothing but this:
+
+- A box belongs to the first program, from the one that asks upwards through those that started it (64 steps), that owns a window. Nobody further up counts: the launcher started the app, but the app's box isn't the launcher's. Where nobody owns one, it belongs to who asks.
+- What goes for a program that waits for a file goes for that owner and all its windows: the box comes in front when one of them is, and with them later; they hear of no key, no click and no wish to close until it is answered; a second box for the same owner is 16. The X server's other windows go on.
+- **The name in the box** never comes from `WIN_FOR` or from the owner, or a program could borrow another's: `NAME asks for a file to open.` names who asks, and for `/axiom/file-box` the program that started it. The kernel notes that when a program is made (`Proc::starter`) and never changes it, whoever takes over orphans.
+  A name is a file's name and no proof of anything. A script that calls `zenity` is named as its shell.
+- When the program that started `/axiom/file-box` ends, its box goes, as if cancelled. If it has ended before the box is there, `PICK_FILE` answers 3.
+
+`WIN_FOR` is refused in a process room as all of AXIOM's own calls are.
+
+**4. The reason.** When `unpack` can't start an AppImage, for whatever reason but an option that it doesn't know (`--appimage-…`), and standard error is no terminal, it shows the same sentence with `MESSAGE` too, titled with the file's name. The launcher hands its apps `/dev/null`.
+Started from the desktop, a program has a terminal without a window, and the desktop shows what it said when it fails; so nothing is said twice.
+A program that starts and ends at once for its own reasons, as for a missing library, isn't covered: nobody but the loader knows why.
+
+**`MESSAGE` gets limits** (`0xA007`; the kernel's own messages don't go through the call). Both texts are read first. Then: 6 for a script or a service, where nobody would read it, but not for the watcher over services; 24 when there are more than 60 windows and 12 when memory is short, as `PICK_FILE` has it.
+Of a title 200 characters count and of a text 4,000, cut before it is put into lines; more than 24 lines were never shown.
+
+**Stays out:** choosing a folder or several files, `--question`, the portal (51, which replaces `file-box`), the window that is higher than the free space, updating the launcher, signing in.
+
+**Done when** a person clicks `Install` and `Open` in the launcher, loads a picture in the app and saves another, and after a restart that is on the save disk and reads as a picture on this computer. The same without the Internet runs by itself with the AppImage already there.
+
 ### Files these programs read
 
 `/sys/devices/system/cpu/{possible,present,online}`, `/sys/fs/cgroup` absent, `/sys/dev/char` and
@@ -430,9 +497,16 @@ When AXIOM is only being tried, they run from the image.
 - `a_room_holds`: the hostile program of 4b. The same tries once without any room, where they must work.
 - `brave_is_in_its_rooms`: the text of `brave://sandbox`, `/proc`, and the end of the zygote's number 1.
 - `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms`, `folders_are_shared`: every answer of the contract above, against a list from the manual pages. `tests/rooms.rs`: the rules, without QEMU.
+- `tests/file_box.rs`, without QEMU: every row of stage 5's table, names that aren't text, and arguments made at random.
+- `a_linux_program_asks_for_a_file`: `zenity` from Terminal opens, saves, is cancelled and refuses; the path is that very file, and a no to replacing one leaves it whole.
+- `a_box_opens_over_the_app_that_asked`: two X11 programs, one of which starts `zenity`. Its box is in front of it, a click on the app brings the box back, the app hears neither key nor closing, and the other program goes on. The name in the box, a second box (16), and the end of the app, with which its box goes.
+- `a_message_has_limits`: messages without end from a program; one from a script and from a service; the watcher's own still comes.
+- `an_app_that_cannot_start_says_why`: an AppImage that is too large, started without a terminal, shows a box with the same words; started by a script it shows none.
+- `a_craft_app_saves_a_picture`: stage 5 from the launcher's `Open` to the picture on the save disk, read on this computer. `a_full_disk_saves_no_half_picture`: the same with a full save disk. Both `SKIPPED` without the launcher or that AppImage.
+- `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.
-- `attack`: seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
+- `attack`: `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
   `attack_rooms`: rooms without end, `uid_map` written twice, by another and in pieces, rights that were given up, rooms that end while everything in them starts programs, every number (4b).
 
 ## Open questions

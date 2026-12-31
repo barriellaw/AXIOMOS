@@ -373,7 +373,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 - Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
 - AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
-  after `0xA00A`: those up to `0xA028` are promised to specs. The same constant goes in
+  after `0xA00A`: those up to `0xA029` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
 - X11 request: `run` in `system/userland/src/bin/xserver/tree.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.

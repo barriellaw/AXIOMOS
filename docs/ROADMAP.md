@@ -407,8 +407,9 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
    | `0xA026` | `CLIP_KINDS` | 102 |
    | `0xA027` | `WIN_FILE` | 104 |
    | `0xA028` | `REPLACE` | 104 |
+   | `0xA029` | `WIN_FOR` | 46 |
 
-   Take the next free number after `0xA028` for anything new and add it to this table.
+   Take the next free number after `0xA029` for anything new and add it to this table.
 
    Kinds of window event (the second value of what `WIN_EVENT` gives) are given out the same way:
 

@@ -82,7 +82,8 @@ rule rather than a hole in this one.
   which are read-only (39). So they can be removed, and an update of AXIOM never looks at them. A
   list of what was removed, `/apps/removed`, keeps a repair from the image from bringing them
   back.
-- **Brave:** 46's three days for a new version hold here. If the recipe falls 14 days behind, the
+- **Brave** isn't built twice: nobody has found out whether two builds give the same bytes, and one takes hours. The file that was tested is put at AXIOM's own address, once Brave Software has said yes (46), and the machine fetches that twice.
+  46's three days for a new version hold here. If the recipe falls 14 days behind, the
   store says so on its page and in the notices, and names Brave's own download as the other way.
 - **The launcher's update button** is replaced by the store: its folder is read-only, as an app's
   always is. It is told with the setting it has for that, if it has one; else its message about

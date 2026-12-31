@@ -151,7 +151,7 @@ Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-syst
 OVMF firmware, a C compiler, `openssl` 3 for the tests of secure connections. BusyBox, bash, perl and `sfdisk` are used when this computer has them.
 
 The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
-machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail.
+machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail. Large programs by others (Brave, LibreOffice, the ArtCraft launcher and its app) are still skipped then.
 
 There is no separate lint or typecheck step. `cargo build` is the check.
 

@@ -58,7 +58,7 @@ allowed it. A browser that asked that way had no sandbox and didn't know. Now it
 
 ## Design
 
-**Brave runs unchanged, and is built on another computer.** The source is `brave/brave-core`
+**Brave runs almost unchanged (stage 7 says what is), and is built on another computer.** The source is `brave/brave-core`
 (Mozilla Public License 2.0), which fetches Chromium. Chromium asks for an x86-64 Linux computer
 with at least 8 GB of memory, better more than 16, and 100 GB of disk; a build takes hours.
 AXIOM's repository holds only the recipe, the version and the sums.
@@ -92,9 +92,9 @@ with a warning. That is used while building the first stages and never in a buil
 
 | File | Change |
 |---|---|
-| `apps/brave/recipe.toml`, `apps/artcraft-launcher/recipe.toml`, `apps/libreoffice/recipe.toml` | **new**. Version, addresses, sums, licence, files, needs |
-| `apps/brave/build.sh` | **new**. Builds in a container on a host; prints the sums |
-| `src/apps.rs` | **new**. `cargo run -- --apps`: fetches or finds what the recipes name, checks it, puts it on the disk |
+| `apps/brave/recipe.toml`; stage 8: `apps/artcraft-launcher/recipe.toml`; 56: `apps/libreoffice/recipe.toml` | **new**. Version, addresses, sums, licence, files, needs |
+| `apps/brave/{build.sh,Containerfile,unofficial.patch}` | **new**, stage 7. Builds in a container on a host; prints the sum |
+| `src/apps.rs`, `src/main.rs` | Stage 7, **new**. `cargo run -- --apps`: finds what the recipes name, checks it, puts it on the disk |
 | `system/userland/src/bin/{seals,hello-x}.rs`, `winrun/kernel.rs`, `src/image.rs` | Stage 3: what tests use, the first thread that ends, the libraries |
 | `system/userland/src/bin/xserver/{tree,xi,main}.rs` | Stage 3: a program of several processes, XInput 2.2, the first list of devices |
 | `system/userland/src/bin/xserver/{xkb,randr,present}.rs` | **new**, stage 2. The keyboard, the screen and a window's size as newer programs ask for them |
@@ -112,7 +112,7 @@ with a warning. That is used while building the first stages and never in a buil
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
 | `system/kernel/src/fs.rs` | `/proc/self/maps`, `smaps`, `mountinfo`, `/proc/N/task/M/...`, a small `/sys` |
 | `system/kernel/src/desktop.rs` | Stage 5: whose window it is, and who asks in the box. What opens a link and an `.html` file |
-| `tests/apps.rs` | **new**. Ignored unless asked for, because of the size |
+| `tests/apps.rs` | **new**, stage 7. Recipes and packed files, also damaged ones, without QEMU |
 
 ## Contracts
 
@@ -471,29 +471,73 @@ Two starts at the same moment with no profile yet: one of them may say that it c
 `/etc/ssl/certs`. D-Bus: a session bus that `dbus-daemon` serves (it has run, see
 `docs/STATUS.md`).
 
-### A recipe
+### A recipe (stage 7)
+
+`apps/<name>/recipe.toml`. The folder's name has 1 to 32 of `a` to `z`, digits and `-`, as for the services of apps (63), and is the app's name in every path. An app lies at `/apps/<name>/<version>/` (56).
 
 ```
-name = "Brave"            version = "1.102.x"        licence = "MPL-2.0"
-source = "https://github.com/brave/brave-core"       tag = "v1.102.x"
-built = "unofficial build for AXIOM"
-sum = "<SHA-256 of the packed result>"
-start = "/apps/brave/brave"          opens = ["http", "https", "html", "pdf"]
+name = "Brave"            version = "1.101.68"       released = "2026-12-22"
+licence = "MPL-2.0"       built = "unofficial build for AXIOM"
+source = "https://github.com/brave/brave-core"       tag = "v1.101.68"
+commit = "<40 digits>"    chromium = "159.0.8154.113"    chromium-deps-sum = "<SHA-256>"    depot-tools = "<40 digits>"
+file = "brave-1.101.68.tar.zst"                      sum = "<SHA-256 of that file>"
+start = "brave"                      opens = ["http", "https", "html", "pdf"]
 needs = ["network", "notices"]       asks = ["camera", "microphone", "screen", "location"]
 ```
 
-More lines, `assistant`, `reaches`, `sign-in` and `assist-safe`, are for programs that work on a task by themselves: 79.
+One line each in the file. `opens`, `needs` and `asks` are for stages 8 and 51: Brave's recipe gets them then. More lines, `assistant`, `reaches`, `sign-in` and `assist-safe`, are for programs that work on a task by themselves: 79; `comes`: 56.
 
-- `build.sh` takes the tag from the recipe, uses `pnpm run init` and a `Static` or `Release` build
-  as Brave's own pages describe, and packs only what is needed to run.
-- **Build within 3 days** of each Brave release version. If the newest is older than 14 days:
-  `This version of Brave is <n> days old and may have known problems.`
-- About says `Brave, unofficial build for AXIOM, version <n>` until permission says otherwise.
-- The launcher: its published `linux-x86_64.tar.gz` (25 MB packed in version 0.21.3), checked
+- **What a recipe may say:** lines of `key = "text"`, `key = ["text", …]`, `key = true` or `false`, empty ones, and ones that begin with `#`. No escapes. A key that is unknown or there twice, or a value of the wrong
+  kind, is an error that names the line: a misspelt `sum` must not count as none. `name`, `version`, `released`, `licence`, `file`, `sum` and `start` have to be there. `start` is a path inside the packed file, `file` a name without `/`, `version` 1 to 32 of `a` to `z`, digits, `-` and `.`, and `name` has nothing in it that can't be seen.
+- **A tag can be moved, a commit cannot.** `build.sh` stops when the tag leads to another commit.
+- `released` is the day on which the maker brought this version out. From day 15 on whoever puts it on a disk reads: `This version of Brave is <n> days old and may have known problems.` It is said, not refused.
+- **The packed file is never in git**, in `builds/` or anywhere on the Internet. It lies in `apps/built/`, which git ignores.
+
+### Brave from its source (stage 7)
+
+Which version: the newest that Brave has released. For this stage that is 1.101.68 (Chromium 159.0.8154.113), the same as the package with which stages 3 and 4 were tested: what is different then comes from the build.
+**A new version within 3 days** is a promise for the time when people get this build (56). Nobody does yet, and nothing here does it by itself.
+
+`apps/brave/build.sh FOLDER STEP`, with the steps `image`, `fetch`, `compile` and `pack`. Each can be started again and goes on where it was.
+
+| Step | What it does | Network |
+|---|---|---|
+| `image` | Ubuntu 24.04 by its sum, the packages that Chromium's own script names, Node and pnpm by their sums | yes |
+| `fetch` | `brave-core` at the recipe's commit, then `pnpm run init --no-history` with the recipe's `depot-tools`, which gets Chromium. Without `ignore_patch_version_number=false` in Brave's own `.env` there, a build by others calls itself 1.101.0 | yes |
+| `compile` | What we change in the source, then `pnpm run build Static` with the settings below | **none** |
+| `pack` | Only what is needed to run, in `<file>`; prints its size and sum | none |
+
+- **In a container** without rights, as an ordinary user, with a limit for processors and memory (`CPUS`, `MEMORY`). The sources lie at `/build` there whatever the folder is called outside, so that no name of the builder's computer gets into the browser. `pack` looks for the builder's name, the computer's and the folder's in every file, those of 6 letters and more, and stops when it finds one. That is a second look only: text in packed files isn't found.
+- **Settings:** `Static`, without Chromium's checks for developers (`dcheck_always_on = false`), without symbols (`symbol_level = 0`; what is left is stripped), without video decoding by the graphics chip (`use_vaapi = false`). Widevine is off (`enable_widevine = false`). Should Brave not compile so, it stays as Brave has it: never brought along, and fetched only when a person says yes.
+- **No keys.** What needs one of Brave's doesn't work: its lists and components may not arrive, sync doesn't, and Google's address for dangerous pages isn't asked. What of that is so is written down in `docs/STATUS.md` after looking.
+- **It reports nothing about its use.** Brave's usage ping and its measurements (P3A) are on by default, with or without keys. An unofficial build has no business in Brave's numbers, and nobody was asked. Our patch turns both defaults off; a person can turn them on in Brave's settings. What else it contacts by itself is written down in `docs/STATUS.md` after looking.
+- **`Static` isn't `Release`:** it lacks what `Release` adds against stolen control flow (CFI). For tests that is enough. **A build that people get has to be `Release`,** and that one doesn't compile without a key for Brave's services (`brave_services_key`): an open question below.
+- **What we change:** where Brave's own page `brave://version` and its About say what kind of build it is, they say `unofficial build for AXIOM`; and the two defaults above. It is `unofficial.patch` beside the recipe, for files of `brave-core`: Brave's scripts write over Chromium's own texts. Everything else runs unchanged.
+- **Whoever gets the file has to learn where its source is** (Mozilla Public License 2.0, 3.2): `LICENSE` and `SOURCE.txt` are in it, the latter with the address, the commit and our patch.
+- **What is packed:** `brave`, the `.pak` files, `locales`, `resources`, `icudtl.dat`, `v8_context_snapshot.bin`, `chrome_crashpad_handler`, `libvk_swiftshader.so` with its `.json`, and `libvulkan.so.1`.
+- **The packed file:** a tar archive of ordinary files and folders, in order of their names, all of the same time and of user 0, packed with zstd. No links, no program that starts with its owner's rights (`chrome-sandbox`): the sandbox is made of rooms (4b).
+- Whether two builds give the same bytes isn't known, and nobody relies on it: the sum is that of the one file which was tested. Whoever builds again writes the new sum into the recipe, and runs the tests.
+
+`cargo run -- --apps` puts every app of `apps/` on the disk, under `/apps/<name>/<version>/`. `src/apps.rs` does it:
+
+1. It reads the recipe, then the whole packed file, and compares the sum **before it looks at anything in it**.
+2. It takes only ordinary files and folders with plain relative names. Anything else, such as a link, `..` or two names that differ only in capitals, is an error: nothing is put on the disk.
+3. `start` has to be among them.
+
+What it says, and then nothing is started: `Brave isn't here yet: apps/built/<file> is missing. apps/brave/build.sh makes it, which takes hours.` and `apps/built/<file> isn't the file that the recipe of Brave names. It was changed, or built again.`
+With `--script`, `--disk`, `--add` and `--data` it goes; with `--iso` only from stage 8 on, and with `--cd` never: `--apps can't be used with --iso yet.`
+
+**All tests of Brave use this build,** found and checked by the same functions. They print which it is. Without the file they print `SKIPPED: Brave is missing`, also with `AXIOM_NO_SKIP=1`; with a wrong sum they fail. Brave's own package on this computer is no longer looked at: a green run would say nothing about ours.
+
+**Not in this stage:** the launcher's recipe, the menu, links and the full image (8), LibreOffice's recipe (56, which has the store), fetching packed files from an address (56).
+
+- The launcher (stage 8): its published `linux-x86_64.tar.gz` (25 MB packed in version 0.21.3), checked
   against the release's `SHA256SUMS.txt` **and** its signature, whose key is stored in the recipe.
   If the owner wants it built from source too, `cargo build --locked` at the tag; default: the
   published file.
 - The launcher's own update button works until 56 is built. After that the store updates it.
+
+**Done when,** for stage 7: from an empty folder the four steps give a packed file whose sum is in the recipe; `brave_shows_a_page` and `brave_is_in_its_rooms` pass with it, also with `AXIOM_READ_ALL=1` and without KVM; its page `brave://version` says `unofficial build for AXIOM` and the recipe's version; a page from the web opens by hand; and a damaged recipe, a missing file, a changed file and an archive that means harm each end in one sentence, with nothing on the disk.
 
 ### Two images
 
@@ -515,8 +559,8 @@ When AXIOM is only being tried, they run from the image.
 4. **The filter (4a), then rooms (4b).** Brave with its sandbox: `brave://sandbox` says so, and a hostile program can't get out.
 5. **The launcher installs and starts a Craft app** as an AppImage.
 6. **LibreOffice** opens, changes and saves a text and a table. Its files open the same on Linux. Built.
-7. **The Brave recipe**: built from source, sums recorded, that build used in all tests.
-8. **On from the start:** the full image, icons in the menu, links open in Brave.
+7. **The Brave recipe**: built from source, its sum recorded, that build used in all tests.
+8. **On from the start:** the full image, icons in the menu, links open in Brave, the launcher's recipe. Before anybody gets that image: Brave's answer, and a `Release` build.
 9. **A day in it:** ten named web pages, a video, a download, 30 tabs, printing to PDF, copy and
    paste with Notes.
 
@@ -537,7 +581,7 @@ When AXIOM is only being tried, they run from the image.
 - `far_ahead_is_not_over`: waiting until a time that is centuries ahead.
 - `what_a_program_loads_by_name_comes_along`: the libraries and the two files beside them.
 - `the_launcher_opens`: as under "Done when" of stage 2. Skipped where `/usr/bin/artcraft-launcher` is missing.
-- `brave_shows_a_page`: as under "Done when" of stage 3, the server being one inside AXIOM. Skipped where `/opt/brave.com/brave` is missing.
+- `brave_shows_a_page`: as under "Done when" of stage 3, the server being one inside AXIOM. Skipped where the packed file of stage 7 is missing.
 - `seals_hold`: every seal, alone and together, against everything it forbids, compared with this computer's Linux through a small program; also with a second program that has the memory.
 - `a_number_is_opened_again`, `a_program_lists_its_threads`: compared with this computer's Linux in the same way.
 - `a_programs_first_thread_ends_before_the_others`: a worker, and a sound that never ends.
@@ -563,8 +607,8 @@ When AXIOM is only being tried, they run from the image.
 - `tests/xserver.rs`: what a window gets for every kind of hint, that the program is told, that asking again draws nothing, and that menus, hidden windows and windows inside others stay as they are.
 - `gtk_finds_its_files_and_they_tell_nothing`, `usual_names_of_typefaces_lead_somewhere` (`cargo test --lib image`): the made tables name nothing but what belongs to every system, and what fontconfig answers for the usual names.
 - `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
-- `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
-  `SKIPPED: <name>` when the files aren't there.
+- `tests/apps.rs`, without QEMU: every line a recipe may and may not have, how old a version is, a missing and a changed file, and archives with links, `..`, devices, two files of one name, lies about sizes and random damage.
+- `brave_says_whose_build_it_is`: the text of `brave://version`.
 - `libreoffice_saves_a_text_and_a_table`: as under "Done when" of stage 6. `a_full_disk_keeps_the_old_document`: a Word file is changed and saved with a full save disk; the message, and the old file after a restart. Both `SKIPPED` without LibreOffice or KVM.
 - `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
 - `tests/xserver.rs`: sizes with and without hints, hints with every kind of nonsense, a request that is cut to what is there already, menus and windows not yet shown, which nothing cuts; without a limit everything as in Xvfb.
@@ -578,8 +622,10 @@ When AXIOM is only being tried, they run from the image.
   Only the owner can ask. Default: build it, call it unofficial, give it to nobody outside the
   project until there is a written yes. If the answer is no: `Get Brave` at the first start, as
   described under Design.
+- **A build for people needs `brave_services_key`,** and H.264 and AAC, which Brave always builds in, may need a licence before the build is passed on. Both go into the same question to Brave Software.
+  Default until then: `Static`, for tests only.
 - Where does the build run? GitHub's free runners don't have the disk or the hours. Default: the
-  owner's computer, by hand, until there is something better.
+  owner's computer, by hand, until there is something better. So it was in stage 7.
 - The launcher's paid parts? The apps it installs are free; making pictures with AI in ArtCraft
   uses services that cost money. Default: AXIOM says nothing and pays nothing; the launcher tells
   people itself.

@@ -8431,23 +8431,29 @@ fn craft_app(name: &str, data: &Path, more: &[(&str, &[u8])]) -> Option<Desk> {
 /// Whether the dot has this colour, more or less.
 fn dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3]) -> bool { let p = d.r.picture(); (0..3).all(|i| p[(y * 1280 + x) * 3 + i].abs_diff(c[i]) < 4) }
 fn until_dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3], what: &str) { while !dot(d, x, y, c) { d.r.wait(what); } }
+/// Clicks until something comes of it. Such an app draws several times a second, but on a busy computer it can take longer than the 0.8 seconds that a click may last there. Then a person
+/// clicks again, and so does this, after a long while in which nothing happened. That AXIOM took the click, `tap` looks after.
+fn taps(d: &mut Desk, x: u32, y: u32, what: &str, done: impl Fn(&mut Desk) -> bool) {
+    loop {
+        d.r.tap(x, y);
+        let again = Instant::now() + limit() / 4;
+        while Instant::now() < again { if done(d) { return; } d.r.wait(what); }
+        println!("clicked again: {what}");
+    }
+}
 /// The first card is AniCraft's. `n`: how many windows of it there are then.
 fn opens_craft_app(d: &mut Desk, n: usize) {
-    d.r.tap(335, 324);
-    while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() < n { d.r.wait("the app's window"); }
+    taps(d, 335, 324, "the app's window", |d| d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() >= n);
     // Its picture of a rabbit.
     until_dot(d, 100, 110, [218, 198, 4], "the app's first page");
 }
 const MENU: [u8; 3] = [34, 34, 39];
 /// From its first page to a picture on its stage: `Back to the document`, `File`, `Import`, `Import to Stage…`. The box begins where the app is, and the picture is in `/home`.
 fn loads_a_picture(d: &mut Desk) {
-    d.r.tap(1049, 121);
-    until_dot(d, 470, 480, [47, 98, 71], "the app's stage");
-    d.r.tap(20, 55);
-    until_dot(d, 245, 90, MENU, "the menu File");
-    d.r.tap(60, 598);
-    until_dot(d, 380, 703, MENU, "the menu Import");
-    d.r.tap(313, 599);
+    taps(d, 1049, 121, "the app's stage", |d| dot(d, 470, 480, [47, 98, 71]));
+    taps(d, 20, 55, "the menu File", |d| dot(d, 245, 90, MENU));
+    taps(d, 60, 598, "the menu Import", |d| dot(d, 380, 703, MENU));
+    taps(d, 313, 599, "the box to open", |d| d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"")));
     d.said("] anicraft asks for a file to open.", 1);
     d.r.until_window("Open");
     d.r.settle("a box that has just come");
@@ -8460,11 +8466,9 @@ fn loads_a_picture(d: &mut Desk) {
 }
 /// `File`, `Export`, `Export Frame as PNG…`, and a name without an ending. `there`: such a file is there already, and the box asks whether to replace it.
 fn saves_a_picture(d: &mut Desk, there: bool) {
-    d.r.tap(20, 55);
-    until_dot(d, 245, 90, MENU, "the menu File");
-    d.r.tap(60, 565);
-    until_dot(d, 470, 190, MENU, "the menu Export");
-    d.r.tap(322, 191);
+    taps(d, 20, 55, "the menu File", |d| dot(d, 245, 90, MENU));
+    taps(d, 60, 565, "the menu Export", |d| dot(d, 470, 190, MENU));
+    taps(d, 322, 191, "the box to save", |d| d.r.windows().unwrap().iter().any(|w| w.contains("\"Save as\"")));
     d.said("] anicraft asks for a place to save.", 1);
     d.r.until_window("Save as");
     d.r.settle("a box that has just come");
@@ -8473,7 +8477,7 @@ fn saves_a_picture(d: &mut Desk, there: bool) {
     d.keys("ret");
     if there { d.said("question: out.png is already here. Saving will replace it.", 1); d.r.settle("a question"); keep_picture(d, "app-replace"); d.keys("left ret");
         // This app then asks the same itself, whatever the box said.
-        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); d.r.tap(808, 487);
+        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); taps(d, 808, 487, "an end of its question", |d| !dot(d, 808, 487, [216, 52, 42]));
     }
 }
 /// What a file on the save disk has in it, byte for byte.
@@ -8522,8 +8526,7 @@ fn a_craft_app_saves_a_picture() {
     until_dot(&mut d, 526, 300, [250, 10, 20], "the app after the box");
     d.keys("alt+f4");
     until_dot(&mut d, 480, 461, [216, 52, 42], "its question about unsaved work");
-    d.r.tap(480, 461);
-    while d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")) { d.r.wait("the app to end"); }
+    taps(&mut d, 480, 461, "the app to end", |d| !d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")));
     // Twice at once: two windows, and the end of one leaves the other what it runs from.
     d.r.end = Instant::now() + limit();
     opens_craft_app(&mut d, 1);
@@ -8535,8 +8538,7 @@ fn a_craft_app_saves_a_picture() {
     while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() > 1 { d.r.wait("one of them to end"); }
     d.r.tap(116 + 170 * 3 + 40, 776);
     until_dot(&mut d, 100, 110, [218, 198, 4], "the other one in front");
-    d.r.tap(1049, 121);
-    until_dot(&mut d, 470, 480, [47, 98, 71], "the other one's stage");
+    taps(&mut d, 1049, 121, "the other one's stage", |d| dot(d, 470, 480, [47, 98, 71]));
     d.menu(0);
     d.off("turning off after the app");
     let b = kept("craft2", "/home/Applications/out.png", &data);

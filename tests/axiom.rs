@@ -3757,6 +3757,28 @@ fn a_linux_program_asks_for_a_file() {
     let t = inside("filebox3", "zenity --file-selection\necho code $?\nzenity --info --text a\necho code $?\nzenity\necho code $?\n", &[]);
     has(&unlogged(&t), &["Nobody is there to answer: a script or a service asks.\ncode 255\nNobody is there to read this: a script or a service says it.\ncode 255\nAXIOM's box for files wasn't told what to ask for, so nothing was done.\ncode 255\n"]);
 }
+/// A program that says something without end fills neither the screen nor the memory, and a service says nothing: only the watcher speaks for it.
+#[test]
+fn a_message_has_limits() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("says", 1024);
+    let go = "busybox sh -c 'long=$(busybox head -c 100000 /dev/zero | busybox tr \"\\0\" w); zenity --info --title $long --text $long; i=0; while [ $i -lt 80 ]; do zenity --info --text \"a b\"; echo said $?; i=$((i+1)); done 2>&1 | busybox sort | busybox uniq -c > /home/out'\n";
+    let one = ("/etc/axiom/services/loud.service".to_string(), b"name = \"loud\"\nsays = \"loud\"\nrun = \"/axiom/shell /t/loud\"\n".to_vec());
+    let mut d = desk_serving("says", &data, &[one, ("/t/loud".into(), b"zenity --info --text loud > /home/loud\necho code $? >> /home/loud\nsleep 999\n".to_vec()), ("/t/go".into(), go.into())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    // The Terminal is behind them all.
+    let full = |d: &mut Desk| d.r.windows().unwrap().iter().any(|w| w.contains("\"Terminal\" waits"));
+    while d.r.windows().unwrap().len() < 61 || !full(&mut d) { d.r.wait("as many messages as there may be"); }
+    let there = d.r.windows().unwrap();
+    assert!(there.len() == 61 && !there.iter().any(|w| w.contains("loud")), "{there:?}");
+    let title = there.iter().find(|w| w.contains("www")).expect("the long one");
+    assert!(title.matches('w').count() <= 201, "{title}");
+    d.menu(0);
+    d.off("turning off with many messages");
+    let t = inside_with("says2", "cat /home/out\ncat /home/loud\n", &[], Some(&data));
+    has(&t, &["Too many windows are open to show this. Close some first.\n", " said 1\n", " said 255\n", "code 255\n"]);
+    let _ = fs::remove_file(data);
+}
 /// Nobody who sits there could know what a service wants, whoever started the program that asks.
 #[test]
 fn a_service_asks_nobody_for_a_file() {
@@ -4934,6 +4956,30 @@ fn app_images_wait_for_their_programs() {
     // Whoever only waits for another package says so, and can be ended.
     let g = part(&t, "G", "H");
     assert_eq!(g.lines().filter(|l| !l.contains("erminated")).collect::<Vec<_>>(), ["Waiting until another package is done.", "code 143", "Waiting until another package is done.", "quick"], "{g}");
+}
+/// A launcher throws away what its apps say. Without a window with the reason a person clicks, and nothing happens.
+#[test]
+fn an_app_that_cannot_start_says_why() {
+    if !ready() || !tools() { return; }
+    let one = |all: &[(&str, Thing)]| app_image(&squash_of(all));
+    let large = one(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\n")), ("large", Thing::Raw(inode(9, 0o644, &[&96u64.to_le_bytes(), &(1u64 << 40).to_le_bytes(), &[0; 8], &words32(&[1, u32::MAX, 0, u32::MAX, 0])])))]);
+    let (none, fails) = (one(&[("x", Thing::File(0o755, b"x"))]), one(&[("AppRun", Thing::File(0o755, b"#!/bin/sh\nexit 3\n"))]));
+    let data = save_disk("reasons", 1024);
+    let quiet = |what: &str| format!("busybox sh -c '/t/{what} 2> /dev/null; echo {what} $? >> /home/out'\n");
+    // One that fails for its own reasons, one that asks what only an AppImage's own starter knows, and one whose reason stands in the terminal: none of them opens a window.
+    let go = [quiet("large"), quiet("none"), quiet("fails"), quiet("fails --appimage-extract"), "/t/none\n".into()].concat();
+    let mut d = desk_with("reasons", &data, &[("/t/large", &large), ("/t/none", &none), ("/t/fails", &fails), ("/t/go", go.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("message \"none\"")) { d.r.wait("a window with the reason"); }
+    shows(&mut d, "The first", &["large"], &draw::BOLD);
+    d.r.settle("two messages");
+    let there = d.r.windows().unwrap();
+    assert_eq!(there.iter().filter(|w| w.contains(" message ")).count(), 2, "{there:?}");
+    shows(&mut d, "The second", &["none is damaged: its starter is missing."], &draw::UI);
+    d.menu(0);
+    d.off("turning off after apps that couldn't start");
+    has(&inside_with("reasons2", "cat /home/out\n", &[], Some(&data)), &["large 1\nnone 1\nfails 3\nfails --appimage-extract 1\n"]);
+    let _ = fs::remove_file(data);
 }
 /// Ctrl+C ends the program, and then the folder goes. Closing the window ends everything at once, and the next AppImage cleans up.
 #[test]

@@ -5,7 +5,7 @@ mod boxes;
 mod squash;
 use userland::squeeze;
 use boxes::*;
-use std::{collections::{HashMap, HashSet}, fs, io::{self, Read, Write}, os::{fd::AsRawFd, unix::{ffi::OsStrExt, fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::{CommandExt, ExitStatusExt}}}, path::{Path, PathBuf}, sync::atomic::{AtomicI32, Ordering::SeqCst}, time::{Duration, SystemTime}};
+use std::{collections::{HashMap, HashSet}, fs, io::{self, IsTerminal, Read, Write}, os::{fd::AsRawFd, unix::{ffi::OsStrExt, fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::{CommandExt, ExitStatusExt}}}, path::{Path, PathBuf}, sync::atomic::{AtomicI32, Ordering::SeqCst}, time::{Duration, SystemTime}};
 use userland::syscall;
 
 /// Where nothing from a package goes: AXIOM itself, what the kernel makes up, and the records.
@@ -550,12 +550,17 @@ fn place_for(file: &str) -> Result<(PathBuf, fs::File), String> {
     }
     Err(cant(io::ErrorKind::AlreadyExists.into()))
 }
+/// Launchers throw away what their apps print. Then the reason comes in a window, or a person clicks and nothing happens.
+fn tell(file: &str, why: String) -> String {
+    if !why.is_empty() && !io::stderr().is_terminal() { let _ = userland::tell(file, &why); }
+    why
+}
 /// Unpacks an AppImage, runs it, waits, and cleans up. Ends as the program did.
 fn start(path: &Path, f: &fs::File, args: &[std::ffi::OsString]) -> Result<(), String> {
     let file = short(path);
     if let Some(o) = args.first().map(|a| a.to_string_lossy()).filter(|a| a.starts_with("--appimage-")) { return Err(format!("Only the AppImage's own starter knows {}. To unpack it: unpack --to FOLDER {file}", o.chars().filter(|c| !c.is_control()).collect::<String>())); }
-    let own = path.canonicalize().map_err(|e| format!("{file} can't be read: {e}."))?;
-    let (folder, lock) = place_for(&file)?;
+    let own = path.canonicalize().map_err(|e| tell(&file, format!("{file} can't be read: {e}.")))?;
+    let (folder, lock) = place_for(&file).map_err(|why| tell(&file, why))?;
     let code = started(path, &file, f, &folder, &own, args);
     // Once the lock is gone, the same AppImage may start, clear this away and make a folder of the same name. That one isn't this.
     let own = lock.metadata().map(|m| m.ino()).ok();
@@ -569,7 +574,7 @@ fn start(path: &Path, f: &fs::File, args: &[std::ffi::OsString]) -> Result<(), S
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::process::exit(code.unwrap_or_else(|why| { if why.is_empty() { 128 + ASKED.load(SeqCst) } else { eprintln!("{why}"); 1 } }))
+    std::process::exit(code.unwrap_or_else(|why| { if why.is_empty() { 128 + ASKED.load(SeqCst) } else { eprintln!("{}", tell(&file, why)); 1 } }))
 }
 /// The program's exit code. An error without words: a person ended it while it was being unpacked.
 fn started(path: &Path, file: &str, f: &fs::File, folder: &Path, own: &Path, args: &[std::ffi::OsString]) -> Result<i32, String> {

@@ -71,7 +71,7 @@ fn rooms_in_rooms() {
     assert!(!none(&out).may(&out, ADMIN));
     let mut deep = out.clone();
     let mut n = 0;
-    let why = loop { match Users::within(&deep) { Err(e) => break e, Ok(r) => { n += 1; r.write(GROUPS, &full(&r), &full(&r), 0, b"deny").unwrap(); for m in [USER, GROUP] { r.write(m, &full(&r), &full(&r), 0, b"0 0 1").unwrap(); } deep = r; } } };
+    let why = loop { match Users::within(&deep) { Err(e) => break e, Ok(r) => { n += 1; assert!(n < 100, "there is no end to it"); r.write(GROUPS, &full(&r), &full(&r), 0, b"deny").unwrap(); for m in [USER, GROUP] { r.write(m, &full(&r), &full(&r), 0, b"0 0 1").unwrap(); } deep = r; } } };
     assert_eq!((n, why), (32, 28));
 }
 #[test]

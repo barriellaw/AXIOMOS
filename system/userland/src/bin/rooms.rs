@@ -128,6 +128,8 @@ fn users() {
     other("starts as 0", || { enter(0, 0); let _ = Command::new("/proc/self/exe").arg("values").status(); call!(157, 38, 1, 0, 0, 0); give_up(0x20_0000, 0, 0); let _ = Command::new("/proc/self/exe").arg("values").status(); });
     other("gives up", || { call!(272, USER);
         println!("rights: {:?} then {:x?}", [give_up(0x20_0001, 0x20_0000, 0), give_up(0x20_0002, 0, 0), give_up(1, 0x20_0000, 0), give_up(0x20_0001, 0, 4)], rights());
+        // The same rights again, so that a yes changes nothing: for its maker, for itself by its number.
+        println!("by number: {:?}", [call!(110), call!(39)].map(|n| call!(126, [0x2008_0522u32, n as u32].as_ptr(), [0x20_0000u32, 0x20_0001, 0, 0, 0, 0].as_ptr())));
         println!("a thread has its own: {:x?}, {:x?}", std::thread::spawn(|| { give_up(0, 0, 0); rights() }).join().unwrap(), rights());
         give_up(0, 0, 0); println!("without them: {:?}", [write(DENY, "deny"), write(USER_MAP, "0 0 1")]); });
     // The maker writes the maps from outside; a stronger one is not borrowed.
@@ -341,6 +343,8 @@ fn counts() {
         let x = sent(17); println!("told outside: {:?}", [x[0] as i64, x[1] as i64, (x[2] as i64 == p) as i64]); });
     // This room alone is enough: no empty root, and the network is everybody's. The clock's page is there for all, and says only that this program has no memory in its place.
     inside("AXIOM's own calls", || println!("AXIOM's own calls: {:?}, the clock's page: {}", [0xA000, 0xA001, 0xA002, 0xA005, 0xA006, 0xA007, 0xA008, 0xA00B, 0xA00C, 0xA00D, 0xA00E, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA00A)));
+    // A signal to everybody goes past number 1, whoever in the room sends it. This child sees nobody else.
+    inside("to all", || { handler(10, hears as *const () as u64); let p = apart(0, || println!("to all: {}", call!(62, -1i64, 10))); status(p); println!("number 1 heard {}", HEARD.load(SeqCst)); });
     // What it has no handler for is nothing to number 1, but for 9 and 19.
     other("signals from outside", || {
         let say_so = pipe();
@@ -431,6 +435,7 @@ fn nets() {
     call!(247, 1, gone, [0u8; 128].as_mut_ptr(), 0x0100_0004, 0);
     println!("one that has ended: {:?}", ["user", "pid", "net"].map(|n| std::fs::read_link(format!("/proc/{gone}/ns/{n}")).map(|_| 0).map_err(|e| e.raw_os_error())));
     call!(61, gone, 0, 0, 0);
+    println!("looked at by name only: {:?}", ["user", "pid", "net"].map(|n| { let c = CString::new(format!("/proc/self/ns/{n}")).unwrap(); [0, 0o10000000].map(|how| call!(2, c.as_ptr(), how)) }));
     let _ = std::fs::remove_file("/tmp/rooms-sock");
 }
 

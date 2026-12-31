@@ -125,6 +125,7 @@ started: [1000, 1000, 1000, 1000] [0, 0, 0]
 started: [0, 0, 0, 0] [1ffffffffff, 1ffffffffff, 0]
 started: [0, 0, 0, 0] [200000, 200000, 0]
 rights: [0, -1, -1, -1] then [200001, 200000, 0]
+by number: [-1, 0]
 a thread has its own: [0, 0, 0], [200001, 200000, 0]
 without them: [-1300, -1]
 from outside: [4, 5, 5] 7 0 1
@@ -208,6 +209,8 @@ now one from outside: [10, 0, 0, 0]
 it ended: code 0
 told outside: [17, 1, 1]
 AXIOM's own calls: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1], the clock's page: -14
+to all: -3
+number 1 heard 0
 15: goes on, then ended by 9
 1: goes on, then ended by 9
 2: goes on, then ended by 9
@@ -254,6 +257,7 @@ once more: 0
 a thread that goes: [0, -101]
 the first one stays: 1 true
 one that has ended: [Ok(0), Ok(0), Err(Some(2))]
+looked at by name only: [[-13, -13], [-13, -13], [-13, -13]]
 code 0
 "#]);
 }

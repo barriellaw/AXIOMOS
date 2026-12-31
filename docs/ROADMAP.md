@@ -542,7 +542,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Certificates that were taken back | Browsers bring their own lists. For `fetch`, updates and the store a list has to come from somewhere every day; 53 can carry one when 62 has somebody who keeps it |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
 | Swap, or packing memory when it is short | The large programs that were tried take most of QEMU's 1024 MB: AniCraft 842 MB, and PhotoCraft doesn't fit (`docs/STATUS.md`). But a real PC has 8 GB or more, and `mem::alloc_user` refuses politely until then. Again when the diary of 48 has more than two programs closed for lack of memory. Then packing in memory comes first: it needs no disk and wears none out |
-| `RENDER`, more ways to draw for X11 programs | Every program that was tried goes on without it, and draws by itself. Again when LibreOffice (46, stage 6) or another program that people need shows otherwise; then it is a stage of 46 |
+| `RENDER`, more ways to draw for X11 programs | Every program that was tried goes on without it, LibreOffice too (46, stage 6), and draws by itself. Again when another program that people need shows otherwise; then it is a stage of 46 |
 | Small pictures beside the clock for programs in the back | No program that ran asked for them. They need D-Bus on Linux and `Shell_NotifyIcon` on Windows, and 57 has a better place for what a program wants to say |
 
 ## Keeping this file true

@@ -121,8 +121,21 @@ fn numbers_are_never_used_again_and_not_kept_for_ever() {
         a.enter(outer);
         assert_eq!((a.shown(outer), a.meant(n)), (n, Some(outer)));
         a.tidy(&stays);
-        if n > 500 { assert!(a.kept() < 2 * outer as usize / 100 + 2 * RECENT as usize + 2, "{n}: {}", a.kept()); }
+        if n > 500 { assert!(a.kept() < 2 * outer as usize / 100 + 3 * RECENT as usize + 2, "{n}: {}", a.kept()); }
     }
     assert_eq!((a.shown(outer - 1), a.shown(outer)), (if (200_000 % 3) == 0 { 199_999 } else { 0 }, 200_000));
     assert!(a.kept() < 12_000 && a.shown(1) == 0 && a.first() == Some(2), "{} {:?}", a.kept(), a.first());
+}
+/// As many as nearly fill the list go on living, and for each that ends another begins. Going through all of them at each one would be 24 million looks.
+#[test]
+fn a_full_list_is_not_tidied_at_each_new_number() {
+    let a = Numbers::within(&Numbers::outermost()).unwrap();
+    let (looks, living) = (std::cell::Cell::new(0u64), 8_190);
+    for n in 1..=living + 3_000 {
+        // As the kernel does it before each.
+        if a.grows().next().is_some() { a.tidy(&|m| { looks.set(looks.get() + 1); m > n - living }); }
+        a.enter(n);
+        assert_eq!(a.meant(n), Some(n));
+    }
+    assert!(looks.get() < 100_000, "{}", looks.get());
 }

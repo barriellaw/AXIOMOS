@@ -40,13 +40,15 @@ fn u32at(b: &Peek, o: u64) -> u32 { b.get(o).map_or(0, u32::from_le_bytes) }
 fn u64at(b: &Peek, o: u64) -> u64 { b.get(o).map_or(0, u64::from_le_bytes) }
 
 /// Works out what a file is and, if AXIOM can't run it, why not, in plain words.
-pub fn identify(name: &str, node: &Node) -> About {
+pub fn identify(name: &str, node: &Node, eyes: &fs::Eyes) -> About {
+    // Found by whoever asks: what it needs may be a name in `/proc` that this one knows nothing of.
+    let there = |p: &str| fs::Way::from(&"/".into(), p, eyes.clone()).lookup().is_ok();
     let b = Peek::new(node);
-    let about = recognise(name, &b);
+    let about = recognise(name, &b, &there);
     if b.bad.get().is_none() { return about; }
     About { family: Family::Other, label: "Unreadable file".into(), gui: false, problem: Some("A part of it couldn't be read from the disk.".into()) }
 }
-fn recognise(name: &str, b: &Peek) -> About {
+fn recognise(name: &str, b: &Peek, there: &dyn Fn(&str) -> bool) -> About {
     let lower = name.to_ascii_lowercase();
     let ext = lower.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or("", |x| x.1);
     let ok = |family, label: &str| About { family, label: label.into(), gui: false, problem: None };
@@ -60,7 +62,7 @@ fn recognise(name: &str, b: &Peek) -> About {
         let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }
-            if fs::lookup(i).is_err() { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.", name::shown(i))); }
+            if !there(i) { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.", name::shown(i))); }
         } else if elf.kind == 3 && elf.entry == 0 { return no(Family::Linux, "Linux library", "This is a library that other programs use, not a program."); }
         return ok(Family::Linux, "Linux program");
     }
@@ -108,7 +110,7 @@ fn recognise(name: &str, b: &Peek) -> About {
     if b.starts_with(b"#!") {
         let line = b.first_line();
         let interp = line.split_whitespace().next().unwrap_or("");
-        if fs::lookup(interp).is_err() { return no(Family::Script, "Script", &format!("It needs {}, which isn't on this AXIOM disk.", name::shown(interp))); }
+        if !there(interp) { return no(Family::Script, "Script", &format!("It needs {}, which isn't on this AXIOM disk.", name::shown(interp))); }
         return ok(Family::Script, "Script");
     }
     if ext == "com" && (1..=0xFE00).contains(&b.len) { return ok(Family::Dos, "DOS program"); }
@@ -177,7 +179,7 @@ pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mu
     let (node, real, elf) = loop {
         let (node, real) = way.resolve(true).map_err(oops)?;
         if !node.is_file() { return Err((13, "That's a folder, not a program.".into())); }
-        let about = identify(&way.at.text, &node);
+        let about = identify(&way.at.text, &node, &way.eyes);
         if let Some(p) = about.problem { return Err((8, p)); }
         hops += 1;
         if hops > 5 { return Err(oops(40)); }
@@ -228,6 +230,7 @@ pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mu
     // ---- no way back from here ----
     for o in task::tasks().iter().filter(|o| alloc::rc::Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid) { o.killed.set(Some(0)); }
     t.unshare_files(true);
+    *t.proc.base.borrow_mut() = t.base();
     let gone: Vec<_> = t.files().borrow_mut().iter_mut().filter_map(|s| s.take_if(|s| s.cloexec)).collect();
     crate::sys::shut(gone);
     for a in t.proc.actions.borrow_mut().iter_mut() { if a.handler != 1 { *a = Default::default(); } }

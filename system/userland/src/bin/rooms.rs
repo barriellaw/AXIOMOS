@@ -68,6 +68,7 @@ fn folders() {
         println!("the other is still in {}", t.join().unwrap());
         println!("what others see: {:?}", std::fs::read_link("/proc/self/cwd").unwrap()); });
     other("handed on", || { from(); call!(272, FOLDER); go("/usr"); println!("a child of one that parted: {:?}", Command::new("/proc/self/exe").arg("where").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned())); });
+    other("another thread becomes a program", || { from(); let e = std::thread::spawn(|| { call!(272, FOLDER); go("/usr"); Command::new("/proc/self/exe").arg("stands").exec().to_string() }).join().unwrap(); println!("{e}"); });
     // All of it, or nothing.
     other("both", || { from(); println!("folder and files at once: {}", call!(272, 0x600)); });
 }
@@ -124,6 +125,8 @@ fn users() {
         let f = "/tmp/rooms-owner"; std::fs::write(f, "").unwrap(); let c = CString::new(f).unwrap();
         println!("giving away: {:?}", [(1000, 1001), (0, 0), (u32::MAX, 1001), (1000, 5)].map(|(u, g)| call!(92, c.as_ptr(), u, g)));
         println!("another room: {:?}, {:?}", enter(5, 1000), who().split(" stat").next()); });
+    // Threads that the new program left behind may still be on their way out. They are nobody's any more.
+    other("threads before", || { for _ in 0..8 { std::thread::spawn(|| ms(3000)); } ms(5); println!("{}", Command::new("/proc/self/exe").arg("at once").exec()); });
     other("starts", || { enter(1000, 0); let _ = Command::new("/proc/self/exe").arg("values").status(); });
     other("starts as 0", || { enter(0, 0); let _ = Command::new("/proc/self/exe").arg("values").status(); call!(157, 38, 1, 0, 0, 0); give_up(0x20_0000, 0, 0); let _ = Command::new("/proc/self/exe").arg("values").status(); });
     other("gives up", || { call!(272, USER);
@@ -184,6 +187,8 @@ fn root() {
         let c = |p: &str| CString::new(p).unwrap();
         let (proc, etc) = (call!(2, c("/proc").as_ptr(), 0x20_0000), call!(2, c("/etc").as_ptr(), 0x20_0000));
         let hello = call!(2, c("/programs/rooms").as_ptr(), 0);
+        // Programs that name their loader. In there, one that AXIOM has is as absent as one that nobody has.
+        let named = ["/axiom/shell", "/axiom/nothing"].map(|l| [("script", format!("#!{l}\n").into_bytes()), ("program", needs(l))].map(|(kind, b)| { let at = format!("/tmp/rooms{}-{kind}", l.replace('/', "-")); std::fs::write(&at, b).unwrap(); let at = c(&at); call!(90, at.as_ptr(), 0o755); call!(2, at.as_ptr(), 0) }));
         println!("the helper: {}, now in {}", empty(), place());
         println!("through what is no folder: {:?}", [hello, pipe()[0], call!(41, 1, 1, 0)].map(|f| call!(257, f, c("..").as_ptr(), 0x20_0000)));
         println!("the root itself: {:?}", ["/", ".", "..", "/..", "/../..", "/."].map(|p| paths(-100, p)));
@@ -209,6 +214,7 @@ fn root() {
         println!("sockets: {:?}", [call!(49, call!(41, 1, 1, 0), at.as_ptr(), 14), call!(42, call!(41, 1, 1, 0), at.as_ptr(), 14)]);
         let none = [std::ptr::null::<u8>()];
         println!("programs: {:?}", [call!(59, c("/bin/sh").as_ptr(), none.as_ptr(), none.as_ptr()), call!(322, etc, c("../bin/bash").as_ptr(), none.as_ptr(), none.as_ptr(), 0)]);
+        println!("a loader that is there, and one that isn't: {:?}", named.map(|p| p.map(|f| call!(322, f, c"".as_ptr(), none.as_ptr(), none.as_ptr(), 0x1000))));
         println!("another room, another root: {} {} {}", call!(272, USER), empty(), to("/"));
         println!("AXIOM's own calls: {:?}", [0xA000, 0xA001, 0xA002, 0xA005, 0xA006, 0xA007, 0xA008, 0xA00B, 0xA00C, 0xA00D, 0xA00E, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)));
         // A child has it too, and one that shares nothing else.
@@ -262,6 +268,25 @@ extern "C" fn hears(_: i32) { HEARD.fetch_add(1, SeqCst); }
 fn block(sigs: &[i32]) { let set = sigs.iter().fold(0u64, |a, s| a | 1 << (s - 1)); call!(14, 0, &raw const set, 0, 8); }
 /// Waits for this signal: its number, what it is for, who sent it and that one's user.
 fn sent(sig: i32) -> [i32; 4] { let (set, mut i, t) = (1u64 << (sig - 1), [0i32; 32], [3u64, 0]); let r = call!(128, &raw const set, i.as_mut_ptr(), t.as_ptr(), 8); if r < 0 { [r as i32, 0, 0, 0] } else { [i[0], i[2], i[4], i[5]] } }
+/// Signal 34 with the words that the C library's `sigqueue` sends: this number and the user.
+fn queue(to: i64, from: i32) { let mut i = [0i32; 32]; (i[2], i[4], i[5]) = (-1, from, call!(102) as i32); call!(129, to, 34, i.as_ptr()); }
+/// A Linux program of nothing but a header, which says who is to load it.
+fn needs(loader: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 120];
+    b[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\0");
+    let long = loader.len() as u64 + 1;
+    for (at, size, n) in [(16, 2, 3u64), (18, 2, 62), (20, 4, 1), (32, 8, 64), (52, 2, 64), (54, 2, 56), (56, 2, 1), (64, 4, 3), (72, 8, 120), (96, 8, long), (104, 8, long)] { b[at..at + size].copy_from_slice(&n.to_le_bytes()[..size]); }
+    b.extend(loader.bytes()); b.push(0); b
+}
+/// Whether the place after the last name in `/proc` is the number of names.
+fn places() -> bool {
+    let (f, mut b, mut names, mut last) = (call!(2, c"/proc".as_ptr(), 0x20_0000), vec![0u8; 65536], 0, 0);
+    loop {
+        let n = call!(217, f, b.as_mut_ptr(), b.len()); if n <= 0 { break; }
+        let mut at = 0; while at < n as usize { names += 1; last = u64::from_le_bytes(b[at + 8..at + 16].try_into().unwrap()); at += u16::from_le_bytes([b[at + 16], b[at + 17]]) as usize; }
+    }
+    call!(3, f); names > 2 && names == last
+}
 fn pipe() -> [i64; 2] { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p.map(|n| n as i64) }
 /// Says something small to whoever waits in `hear`.
 fn say(p: [i64; 2], n: i64) { call!(1, p[1], &raw const n, 8); }
@@ -299,6 +324,8 @@ fn crash() { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
 fn counts() {
     println!("without a right: {:?}", [PIDS, PIDS | 0x1_0D00, PIDS | USER | 0x1_0D00].map(|f| { let r = call!(56, f, 0, 0, 0, 0); if r == 0 { unsafe { _exit(0) } } r }));
     println!("later children only: {}", call!(272, PIDS));
+    // `/proc` is made anew at each look: whatever a yes was said to would be gone, or there again.
+    println!("made and taken away in /proc: {:?}", [call!(83, c"/proc/x".as_ptr(), 0o755), call!(88, c"/".as_ptr(), c"/proc/x".as_ptr()), call!(133, c"/proc/self/x".as_ptr(), 0o010600, 0), call!(87, c"/proc/version".as_ptr()), call!(84, c"/proc/self/task".as_ptr()), call!(84, c"/proc/self".as_ptr())]);
     // What AXIOM and `kill` say of a signal, a program may say only to itself. Signal 0 only asks.
     println!("with the sender's own words: {:?}", [call!(110), call!(39)].map(|n| [0, -6, -1].map(|code| { let mut i = [0i32; 32]; i[2] = code; call!(129, n, 0, i.as_ptr()) })));
     // In a session of its own, so that signals to its group reach only what this part made.
@@ -334,13 +361,23 @@ fn counts() {
             status(p);
             println!("in /proc: {:?} {:?}, self is {}, who made it: {}", listed(outer_proc), listed(call!(2, c"/proc".as_ptr(), 0x20_0000)), { let l = std::fs::read_link("/proc/self").unwrap(); l.to_string_lossy() != "1" && l.to_string_lossy() != one.to_string() }, words(&format!("/proc/{one}/comm")));
             let there = CString::new(format!("{one}/status")).unwrap(); println!("by a folder from outside: {}", call!(257, outer_proc, there.as_ptr(), 0));
+            // Whoever is outside is told about by nothing: not by what can't be deleted, made or started, nor by how far a listing got.
+            println!("a folder outside, and nobody's: {:?}", [one, 99_999].map(|n| { let c = CString::new(format!("/proc/{n}")).unwrap(); [call!(84, c.as_ptr()), call!(87, c.as_ptr()), call!(82, c.as_ptr(), c"/tmp/rooms-x".as_ptr()), call!(83, c.as_ptr(), 0o755)] }));
+            println!("started through it: {:?}", [one, 99_999].map(|n| [format!("#!/proc/{n}/cmdline\n").into_bytes(), needs(&format!("/proc/{n}/cmdline"))].map(|b| { std::fs::write("/tmp/rooms-start", b).unwrap(); call!(90, c"/tmp/rooms-start".as_ptr(), 0o755); call!(59, c"/tmp/rooms-start".as_ptr(), [0u64; 1].as_ptr(), [0u64; 1].as_ptr()) })));
+            println!("a listing's places are those of what it shows: {}", places());
+            block(&[34]);
+            let own = call!(39);
+            let p = apart(0, || { enter(5, 0); queue(own, call!(39) as i32); });
+            println!("words of a child that calls itself 5: {:?}", { let x = sent(34); [x[1] as i64, (x[2] as i64 == p) as i64, x[3] as i64] }); status(p);
             letter(s[1], None);
             say(ready, 1);
+            println!("words from outside: {:?}", sent(34));
             println!("now one from outside: {:?}", sent(10)); });
         println!("made: {}", p > one);
         hear(ready);
         println!("a letter from inside: {}, heard {}", read_letter(s[0]) as i64 == p, HEARD.load(SeqCst));
         // It waits for this one, and only until 3 seconds are over.
+        queue(p, one as i32);
         call!(62, p, 10);
         println!("it ended: {}", how(status(p)));
         let x = sent(17); println!("told outside: {:?}", [x[0] as i64, x[1] as i64, (x[2] as i64 == p) as i64]); });
@@ -352,6 +389,11 @@ fn counts() {
     other("signals from outside", || {
         let say_so = pipe();
         for sig in [15, 1, 2, 9] { let p = apart(USER | PIDS, || { say(say_so, 1); ms(3000); }); hear(say_so); call!(62, p, sig); ms(50); let s = call!(61, p, 0, 1, 0); println!("{sig}: {}", if s == 0 { call!(62, p, 9); format!("goes on, then {}", how(status(p))) } else { "ended".into() }); } });
+    // Its children can't end or stop it as a part of their group, and its own timers can't either.
+    inside("9 and 19", || { let r = [9, 19].map(|s| { let p = apart(0, || { call!(62, 0, s); }); let was = call!(247, 1, p, [0u8; 128].as_mut_ptr(), 0x0100_0006, 0); call!(62, p, 9); (was, how(status(p))) }); println!("9 and 19 from a child to its group: {r:?}, and number 1 goes on");
+        for s in [9, 19] { let (to, mut id) = ([0u64, s, 0, 0, 0, 0, 0, 0], 0i32); println!("a timer of its own with {s}: {} {}", call!(222, 1, to.as_ptr(), &raw mut id), call!(223, id, 0, [0u64, 0, 0, 1_000_000].as_ptr(), 0)); flush(); ms(20); }
+        println!("and it goes on"); });
+    other("the first thread goes", || { go("/etc"); let p = pipe(); std::thread::spawn(move || { call!(272, FOLDER); go("/tmp"); say(p, 1); ms(20); println!("the first thread has gone: {}, others see {:?}", place(), std::fs::read_link("/proc/self/cwd").unwrap()); flush(); call!(231, 0); }); hear(p); flush(); call!(60, 0); });
     inside("number 1 crashes", crash);
     inside("it ends itself", || { for s in [15, 9, 6, 19, 13] { call!(62, 1, s); } println!("it is still there"); });
     inside("it aborts", || std::process::abort());
@@ -568,6 +610,8 @@ fn main() {
     for a in std::env::args().skip(1) {
         match &a[..] {
             "folders" => folders(),
+            "stands" => println!("it stands in {}, and others see {:?}", place(), std::fs::read_link("/proc/self/cwd").unwrap()),
+            "at once" => println!("a room at once: {}", call!(272, USER)),
             "users" => users(),
             "values" => values(),
             "root" => root(),

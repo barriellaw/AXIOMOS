@@ -90,7 +90,7 @@ fn free_port(s: &Sock, not: u16) -> Result<u16, i32> {
     let (kind, mut used) = (end(s).kind, vec![0u64; 256]);
     let mut mark = |p: u16| if p >= 49152 { used[(p - 49152) as usize / 64] |= 1 << (p % 64); };
     for s in beside(s) { let e = end(&s); if e.kind == kind { mark(e.me.get().1); } }
-    for l in OPEN.get().iter() { mark(l.me.1); }
+    if s.wires.is_out() { for l in OPEN.get().iter() { mark(l.me.1); } }
     mark(not);
     let from = random();
     (0..16384u32).map(|i| 49152 + (from.wrapping_add(i) % 16384) as u16).find(|p| used[(p - 49152) as usize / 64] >> (p % 64) & 1 == 0).ok_or(98)

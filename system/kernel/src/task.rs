@@ -139,6 +139,8 @@ impl Proc {
                 To::Thread(_, t) => match t.upgrade().filter(|t| !t.done.get()) { None => { r.timer.take(r.now(used)); continue; } t => t },
             };
             let place = thread.as_ref().map_or(&self.waits, |t| &t.waits);
+            // As with `kill`: number 1 of a room can't end or stop itself.
+            if matches!(r.sig, 9 | 19) && self.is_first() { r.timer.take(r.now(used)); continue; }
             r.rung.set(true);
             send(self, place, r.sig, None);
         }
@@ -699,6 +701,7 @@ fn finish(status: i32) {
     let of = p.files.borrow().as_ref().is_some_and(|f| Rc::ptr_eq(f, &had));
     let old = if of { goes_on(&p).and_then(|o| p.files.replace(Some(o.files()))) } else { None };
     drop((had, old));
+    if Rc::ptr_eq(&p.base.borrow(), &t.base()) && let Some(o) = goes_on(&p) { let b = o.base(); drop(p.base.replace(b)); }
     // Here and not at the end of the round: thousands of lists let go of at once would leave the sound card waiting.
     let bounds = t.bounds();
     drop(t.filters.take());

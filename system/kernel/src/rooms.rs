@@ -130,6 +130,8 @@ const OUTSIDE: u64 = 4_026_531_840;
 
 /// This many of the newest numbers stay known in a room, also of those that ended: a signal that tells of one may still wait.
 pub const RECENT: i32 = 1024;
+/// Whether a list of numbers is to be tidied or made larger. Not only when it is full: one in which nearly all are in use would be gone through at every second number.
+fn crowded(v: &Vec<(i32, i32)>) -> bool { v.len() * 4 >= v.capacity() * 3 }
 /// A room in which programs and threads have numbers of their own, from 1. In the kernel a number is always the outermost one. It becomes another one only where a
 /// program reads or names it, by the room of that program.
 pub struct Numbers {
@@ -152,11 +154,13 @@ impl Numbers {
         for r in self.rooms() {
             r.last.set(r.last.get() + 1);
             if r.first.get() == 0 { r.first.set(n); }
-            r.names.borrow_mut().push((n, r.last.get()));
+            let mut v = r.names.borrow_mut();
+            if crowded(&v) { let more = 2 * v.len().max(4) - v.len(); v.reserve_exact(more); }
+            v.push((n, r.last.get()));
         }
     }
     /// How many bytes `enter` may ask for at once, in each list that has to grow.
-    pub fn grows(&self) -> impl Iterator<Item = usize> { self.rooms().filter_map(|r| { let v = r.names.borrow(); (v.len() == v.capacity()).then(|| v.len().max(4) * 2 * size_of::<(i32, i32)>()) }) }
+    pub fn grows(&self) -> impl Iterator<Item = usize> { self.rooms().filter_map(|r| { let v = r.names.borrow(); crowded(&v).then(|| v.len().max(4) * 2 * size_of::<(i32, i32)>()) }) }
     /// What it is called in here. 0: it can't be seen from here.
     pub fn shown(&self, n: i32) -> i32 { if self.up.is_none() { return n; } let v = self.names.borrow(); v.binary_search_by_key(&n, |x| x.0).map_or(0, |i| v[i].1) }
     /// All its numbers, from the outermost in, each after a tab.
@@ -171,10 +175,10 @@ impl Numbers {
     pub fn tidy(&self, used: &dyn Fn(i32) -> bool) {
         for r in self.rooms() {
             let mut v = r.names.borrow_mut();
-            if v.len() < v.capacity() || v.len() < 2 * RECENT as usize { continue; }
+            if !crowded(&v) || v.len() < 2 * RECENT as usize { continue; }
             let new = r.last.get() - RECENT;
             v.retain(|(n, own)| *own > new || used(*n));
-            // Room for as many again, so that this isn't done at each one. That is less than there was, or `enter` asks for it.
+            // Room for as many again, so that this isn't done at each one. That is less than there was, or the list is still crowded and `enter` makes it larger.
             let most = 2 * v.len();
             v.shrink_to(most);
         }

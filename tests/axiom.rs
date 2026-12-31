@@ -121,6 +121,7 @@ setting them: [(0, -22), (0, -22), (0, -22)] [(0, -22), (0, -22), (0, -22)]
 groups: -1 0
 giving away: [0, -22, 0, -22]
 another room: [0, 4, -1, 9], Some("[5, 65534, 5, 65534] [5, 5, 5, 65534, 65534, 65534]")
+a room at once: 0
 started: [1000, 1000, 1000, 1000] [0, 0, 0]
 started: [0, 0, 0, 0] [1ffffffffff, 1ffffffffff, 0]
 started: [0, 0, 0, 0] [200000, 200000, 0]
@@ -167,6 +168,7 @@ from there: 0 -2 0
 and back: 0 / 22
 sockets: [-2, -2]
 programs: [-2, -2]
+a loader that is there, and one that isn't: [[-8, -8], [-8, -8]]
 another room, another root: -1 2 -1
 AXIOM's own calls: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]
 a child: -2 / 22
@@ -186,6 +188,7 @@ fn process_rooms() {
     let t = inside("rooms-counts", "/programs/rooms counts\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
     has(&unlogged(&t), &[r#"without a right: [-1, -22, -22]
 later children only: -22
+made and taken away in /proc: [-2, -2, -2, -1, -1, -20]
 with the sender's own words: [[-1, -1, 0], [0, 0, 0]]
 a lock outside: 0
 a letter with another's name: -1, with its own: 1 true
@@ -206,7 +209,12 @@ another room in it: 7, code 0
 from a child: [10, 1, 0], the first end that nobody asked about: [17, 1, 2, 0]
 in /proc: (1, 1) (1, 1), self is true, who made it: -2
 by a folder from outside: -2
+a folder outside, and nobody's: [[-2, -2, -2, -2], [-2, -2, -2, -2]]
+started through it: [[-8, -8], [-8, -8]]
+a listing's places are those of what it shows: true
+words of a child that calls itself 5: [-1, 1, 0]
 a letter from inside: true, heard 0
+words from outside: [34, -1, 0, 0]
 now one from outside: [10, 0, 0, 0]
 it ended: code 0
 told outside: [17, 1, 1]
@@ -217,6 +225,11 @@ number 1 heard 0
 1: goes on, then ended by 9
 2: goes on, then ended by 9
 9: ended
+9 and 19 from a child to its group: [(0, "ended by 9"), (0, "ended by 9")], and number 1 goes on
+a timer of its own with 9: 0 0
+a timer of its own with 19: 0 0
+and it goes on
+the first thread has gone: /tmp 22, others see "/tmp"
 
 rooms touched memory that isn't its own and was closed. AXIOM and your other programs are fine.
 number 1 crashes: ended by 11
@@ -281,7 +294,8 @@ fn as_person_starts_a_program() {
 }
 
 /// A program takes the steps of Chromium's zygote itself, and then what comes out tries everything to get at files, programs, sockets and AXIOM's own calls outside: with rooms alone, and
-/// with a filter too. The same tries without either get through by the dozen, or this would prove nothing.
+/// with a filter too. The same tries without either get through by the dozen, or this would prove nothing. Those that are named here do. Some of the others can't get through anywhere, and say
+/// nothing about rooms: mounting, a child for its parent, going back out of an empty root, raising rights that nobody outside has, and addresses beyond a network that leads nowhere.
 #[test]
 fn a_room_holds() {
     if !ready() { return; }
@@ -2269,6 +2283,35 @@ fn attack_memory() {
     empty(full);
     assert_eq!(ask!(4, c"/proc/self/task".as_ptr(), m.as_mut_ptr()), 0);
 
+    // Nor to list what it has open, when that is much: each number has a text as long as the file's whole path. Looking at anything else there costs none of it.
+    let child = ask!(57);
+    if child == 0 {
+        for _ in 0..15 { let n = std::ffi::CString::new("d".repeat(250)).unwrap(); assert_eq!((ask!(83, n.as_ptr(), 0o755), ask!(80, n.as_ptr())), (0, 0)); }
+        assert_eq!(ask!(160, 7, [4096u64, 4096].as_ptr()), 0);
+        let f = ask!(2, c"file".as_ptr(), 0o102, 0o600);
+        while ask!(32, f) < 4000 {}
+        // Its pages are its maker's until it writes to them, and there will be none for that.
+        for line in fs::read_to_string("/proc/self/maps").unwrap().lines().filter(|l| l.contains(" rw") && !l.ends_with("[stack]")) {
+            let [from, to] = [0, 1].map(|n| u64::from_str_radix(line.split(' ').next().unwrap().split('-').nth(n).unwrap(), 16).unwrap());
+            for at in (from..to).step_by(4096) { unsafe { (at as *mut u8).write_volatile(read(at)) }; }
+        }
+        let look = |p: &std::ffi::CStr| ask!(4, p.as_ptr(), [0u8; 144].as_mut_ptr());
+        let full = fill();
+        assert_eq!([c"/proc/self/fd", c"/proc/self/fd", c"/proc/self/fdinfo", c"/proc/self/status"].map(look), [-12, -12, -12, 0]);
+        empty(full);
+        assert_eq!([c"/proc/self/fd", c"/proc/self/fdinfo", c"/proc/self/fd/9"].map(look), [0; 3]);
+        // Rooms take nothing of what there is not, and part nothing by halves.
+        const ROOMS: i64 = 0x7000_0000;
+        let full = fill();
+        assert_eq!([ask!(272, 0x200), ask!(272, 0x1000_0000), ask!(272, 0x5000_0000), ask!(56, ROOMS | 17, 0, 0, 0, 0), ask!(56, 0x1000_0000 | 17, 0, 0, 0, 0)], [-12; 5]);
+        assert!(fs::read_to_string("/proc/self/uid_map").unwrap().ends_with("4294967295\n"));
+        empty(full);
+        assert_eq!([ask!(272, 0x5000_0000), ask!(161, c"/proc/self/fdinfo".as_ptr())], [0, 0]);
+        ask!(231, 0);
+    }
+    let mut s = 0i32;
+    assert_eq!((ask!(61, child, &raw mut s, 0, 0), s), (child, 0));
+
     // Settings that there is no memory to read: nothing changes, and afterwards they are read.
     fs::write("/etc/axiom/settings", format!("zone Asia/Tokyo\n#{}", "x".repeat(60 << 10))).unwrap();
     let led = || fs::read_link("/etc/localtime").unwrap();
@@ -2490,7 +2533,7 @@ fn attack_rooms() {
     let mut room = |name: &str, f: &dyn Fn() -> Vec<bool>| {
         println!("trying: {name}");
         let p = call!(57);
-        if p == 0 { let n = f().iter().position(|bad| *bad).map_or(0, |n| n as i32 + 1); call!(231, n); }
+        if p == 0 { let n = f().iter().position(|bad| *bad).map_or(0, |n| n as i32 + 1); call!(231, n.min(254)); }
         assert_eq!((call!(61, p, &raw mut status, 0, 0), status >> 8, status & 127), (p, 0, 0), "{name}");
     };
     const NEW: i64 = 0x1000_0000;
@@ -2501,7 +2544,7 @@ fn attack_rooms() {
         let early = call!(2, mine.as_ptr(), 1);
         let mut bad = vec![call!(161, text("/proc/self/fdinfo").as_ptr()) == 0, call!(272, NEW) != 0];
         // A file opened outside belongs to the room outside, whose map is written.
-        bad.extend([call!(1, early, "0 0 1".as_ptr(), 5) > 0, write("/proc/self/uid_map", "0 0 4294967295") > 0, write("/proc/self/uid_map", "0 0 1\n1 1 1") > 0, write("/proc/1/uid_map", "0 0 1") > 0]);
+        bad.extend([call!(1, early, "0 0 1".as_ptr(), 5) > 0, write("/proc/self/uid_map", "0 0 4294967295") > 0, write("/proc/self/uid_map", "0 0 1\n1 1 1") > 0, write(&format!("/proc/{}/uid_map", call!(110)), "0 0 1") > 0]);
         map();
         bad.extend([write("/proc/self/uid_map", "0 0 1") > 0, write("/proc/self/setgroups", "allow") > 0, call!(105, 5) == 0, call!(103, 0, 0, 0) >= 0, call!(0xA006, 0) >= 0, call!(56, NEW | 0x200, 0, 0, 0, 0) >= 0, call!(56, NEW | 0x1_0900, 0, 0, 0, 0) >= 0]);
         // Rights that were given up don't come back, also not in a child.
@@ -2516,7 +2559,7 @@ fn attack_rooms() {
     room("an empty root", &|| {
         let (proc, held) = (call!(2, text("/proc").as_ptr(), 0x20_0000), text("etc/hostname"));
         call!(272, NEW); map();
-        let mut bad = vec![call!(161, text("/tmp").as_ptr()) == 0, call!(161, text("/proc/1/fdinfo").as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) != 0, call!(80, text("/").as_ptr()) != 0];
+        let mut bad = vec![call!(161, text("/tmp").as_ptr()) == 0, call!(161, text(&format!("/proc/{}/fdinfo", call!(110))).as_ptr()) == 0, call!(161, text("/proc/self/fdinfo").as_ptr()) != 0, call!(80, text("/").as_ptr()) != 0];
         let root = call!(2, text("/").as_ptr(), 0x20_0000);
         let up = text("../../etc/hostname");
         bad.extend([root < 0, call!(2, text("/etc/hostname").as_ptr(), 0) >= 0, call!(2, held.as_ptr(), 0) >= 0, call!(2, up.as_ptr(), 0) >= 0, call!(257, root, held.as_ptr(), 0) >= 0, call!(257, root, up.as_ptr(), 0) >= 0]);
@@ -2528,6 +2571,19 @@ fn attack_rooms() {
         bad
     });
     const COUNTS: i64 = 0x2000_0000;
+    // Every way to ask whether a program outside is there gets the answer for one that nobody has.
+    room("names of programs outside", &|| {
+        let out = call!(39);
+        let p = call!(56, NEW | COUNTS | 17, 0, 0, 0, 0);
+        if p == 0 {
+            let why = |r: i64| if r < 0 { -(std::io::Error::last_os_error().raw_os_error().unwrap() as i64) } else { r };
+            let ask = |n: i64| { let at = text(&format!("/proc/{n}")); let start = text(&format!("/tmp/attack-start-{n}")); std::fs::write(start.to_str().unwrap(), format!("#!/proc/{n}/cmdline\n")).unwrap(); call!(90, start.as_ptr(), 0o755);
+                [why(call!(84, at.as_ptr())), why(call!(87, at.as_ptr())), why(call!(82, at.as_ptr(), text("/tmp/attack-x").as_ptr())), why(call!(83, at.as_ptr(), 0o755)), why(call!(88, text("/").as_ptr(), at.as_ptr())), why(call!(4, at.as_ptr(), KERNEL)), why(call!(59, start.as_ptr(), [0u64].as_ptr(), [0u64].as_ptr())), why(call!(62, n, 0))] };
+            call!(231, (ask(out) != ask(99_999)) as i32);
+        }
+        let mut s = 0i32;
+        vec![p <= 0, call!(61, p, &raw mut s, 0, 0) != p, s != 0]
+    });
     let pipe = || { let mut p = [0i32; 2]; call!(22, p.as_mut_ptr()); p };
     room("a room that ends in the middle of everything", &|| {
         let mut bad = Vec::new();
@@ -2553,7 +2609,8 @@ fn attack_rooms() {
             call!(3, p[1]);
             let mut b = [0u8; 64];
             if round % 3 == 2 { for _ in 0..50 { call!(24); } call!(62, one, 9); }
-            bad.push(call!(61, one, 0, 0, 0) != one);
+            let mut s = 0i32;
+            bad.extend([call!(61, one, &raw mut s, 0, 0) != one, unsafe { std::ptr::read_volatile(&raw const s) } & 0xFF7F != [0, 11, 9][round as usize % 3]]);
             // Nobody has the other end any more, at the moment in which the end is told.
             call!(72, p[0], 4, 0o4000);
             loop { let n = call!(0, p[0], b.as_mut_ptr(), 64); if n <= 0 { bad.push(n != 0); break; } }

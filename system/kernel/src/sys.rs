@@ -401,9 +401,10 @@ fn getdents(o: &OpenRef, buf: u64, len: usize) -> Res {
     if !n.is_dir() { return Err(20); }
     let out = user_mut(buf, len)?;
     let mut i = o.off.get();
-    if i == 0 || o.names.borrow().is_empty() { *o.names.borrow_mut() = Vec::new(); *o.names.borrow_mut() = n.names()?; }
-    let names = o.names.borrow();
     let (proc, eyes) = (!o.path.void && o.path.text == "/proc", cur().eyes());
+    // Without those that this program can't see: the places in the listing would count them.
+    if i == 0 || o.names.borrow().is_empty() { *o.names.borrow_mut() = Vec::new(); let mut v = n.names()?; if proc { v.retain(|n| eyes.sees(n)); } *o.names.borrow_mut() = v; }
+    let names = o.names.borrow();
     let mut p = 0;
     while let Some(name) = match i { 0 => Some("."), 1 => Some(".."), _ => names.get(i as usize - 2).map(|s| &s[..]) } {
         i += 1;
@@ -953,6 +954,8 @@ fn unlink(path: &Way, dir: bool) -> Res {
     let (d, name, real) = path.place()?;
     let n = d.get(&name).ok_or_else(|| fs::absent(&name))?;
     if dir && real.text == "/proc" { return Err(16); }
+    // It would be there again at the next look.
+    if real.text.starts_with("/proc/") && n.is_dir() == dir { return Err(1); }
     if fs::is_pts(&d) || fs::is_pts(&n) { return Err(1); }
     match (n.is_dir(), dir) { (true, false) => return Err(21), (false, true) => return Err(20), (true, true) if !n.list().is_empty() => return Err(39), _ => {} }
     d.take(&name);
@@ -1029,8 +1032,8 @@ fn strange(n: u64, a: &[u64; 6]) -> bool {
         // Of these, the whole number counts.
         10 => return a[2] & !(15 | 1 << 24) != 0,
         25 => return a[3] & !1 != 0,
-        // To say yes to what programs trust in, such as that a child finds nothing there (18), and not do it, would be worse than a no.
-        28 => return !matches!(a[2] as u32, 0..=4 | 8 | 12..=17 | 20 | 21),
+        // 19 takes back 18, which nobody has got. To say yes to what programs trust in, such as that a child finds nothing there (18), and not do it, would be worse than a no.
+        28 => return !matches!(a[2] as u32, 0..=4 | 8 | 12..=17 | 19..=21),
         _ => return false,
     };
     let b = a[which] as u32;
@@ -1303,6 +1306,9 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             if n == 297 && (a[0] as i32 <= 0 || to <= 0) { return Err(22); }
             if (told.code >= 0 || told.code == -6) && t.meant(to) != Some(t.tid) { return Err(1); }
             let q = named(if n == 129 { to } else { a[0] as i32 })?;
+            // Its own number and user are told as whoever hears it calls them, as with `kill`, and one that is out of sight there has none. Other words are its own (-2 and -5 mean none by them).
+            let own = told.at == t.shown(p.pid) as u32 as u64 | (p.users.borrow().user() as u64) << 32;
+            let told = if !matches!(told.code, -2 | -5) && (own || q.room.shown(p.pid) == 0) { Told { by: p.pid, ..told } } else { told };
             let one = if n == 297 { Some(task::thread(&q, t.meant(to).ok_or(3)?).ok_or(3)?) } else { None };
             if !(0..=64).contains(&sig) { return Err(22); }
             if sig > 0 && !task::spared(&q, sig) { match one { Some(t) => t.raise(sig, told), None => task::signal_proc(&q, sig, told) } }
@@ -1665,11 +1671,11 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         55 => sock::option(&file(a[0])?, a[1], a[2], a[3], a[4])?,
         // Known, and politely declined: programs fall back to something else.
         317 => seccomp(t, a[0] as u32, a[1] as u32, a[2])?,
-        // Its own table of files. Nothing else is shared here that could be told apart, and there are no rooms.
+        // Its own table of files, its own folder and mask, a user room, a network room. A process room is only for children, and there are no others.
         272 => {
             if a[0] & !(USERS | WIRES | 0x600) != 0 { decline(p, n); return Err(22); }
             let room = a[0] & USERS != 0;
-            if room && task::tasks().iter().any(|o| Rc::ptr_eq(&o.proc, p) && o.tid != t.tid && !o.over()) { return Err(22); }
+            if room && task::others(p) { return Err(22); }
             // A user room has a folder of its own: with rights in there, one could move whoever shares it outside.
             let folder = room || a[0] & 0x200 != 0;
             // All of it is asked before anything is parted, or half of it would be done.
@@ -1737,7 +1743,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         // Why a file can't run, in words; empty when it can.
         0xA005 => {
             let path = at(cwd, a[0])?;
-            let s = match path.lookup() { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => exec::identify(&path.at.text, &nd).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
+            let s = match path.lookup() { Ok(nd) if nd.is_dir() => "That's a folder, not a program.".into(), Ok(nd) => exec::identify(&path.at.text, &nd, &path.eyes).problem.unwrap_or_default(), Err(e) => explain(e).to_string() };
             let k = s.len().min(a[2] as usize);
             user_mut(a[1], k)?.copy_from_slice(&s.as_bytes()[..k]);
             k as u64

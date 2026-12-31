@@ -404,7 +404,9 @@ impl Way {
                     continue 'again;
                 }
                 let to = match &*next.kind.borrow() { Kind::Leads(_, to) if follow || it.peek().is_some() => Some(to.clone()), _ => None };
-                done = format!("{done}/{p}");
+                // Not copied at each step: folders can be 2,000 deep.
+                done.push('/');
+                done.push_str(p);
                 n = to.unwrap_or(next);
             }
             return Ok(Found::Node(n, if done.is_empty() { "/".into() } else { done.into() }));
@@ -417,6 +419,8 @@ impl Way {
         if name.is_empty() { return Err(17); }
         let (d, real) = Way { at: Spot { text: d.into(), void: self.at.void }, eyes: self.eyes.clone() }.resolve(true)?;
         if !d.is_dir() { return Err(20); }
+        // Who deletes, renames or makes something learns no more than who looks.
+        if !real.void && real.text == "/proc" && !self.eyes.sees(name) { return Err(2); }
         Ok((d, name.to_string(), Spot { text: format!("{}/{name}", real.text.trim_end_matches('/')), void: real.void }))
     }
     /// Where a file would come to be: links are followed also when the last one leads nowhere. Nothing comes to be in `/proc`.
@@ -430,8 +434,10 @@ impl Way {
         Err(40)
     }
     pub fn create(&self, node: NodeRef) -> Result<NodeRef, i32> {
-        let (d, name, _) = self.place()?;
+        let (d, name, real) = self.place()?;
         if is_pts(&d) { return Err(1); }
+        // It would be gone at the next look.
+        if !real.void && real.text.starts_with("/proc/") { return Err(2); }
         if is_empty_root(&d) { return Err(13); }
         if d.get(&name).is_none() && absent(&name) == 36 { return Err(36); }
         d.insert(&name, node.clone());
@@ -525,19 +531,22 @@ fn thread(t: &task::Task) -> BTreeMap<String, NodeRef> {
 }
 /// Whether this names a room of a program's.
 pub fn of_a_room(real: &str) -> bool { real.split('/').nth(3) == Some("ns") && real.split('/').nth(4).is_some() }
-/// What a path in `/proc` leads to: which program, whether to its threads, and to which.
-type Wanted = (Option<i32>, bool, Option<i32>);
+/// What a path in `/proc` leads to: which program, into which of the folders that cost something, and to which thread.
+type Wanted = (Option<i32>, Part, Option<i32>);
+#[derive(Clone, Copy, PartialEq)]
+enum Part { Threads, Open, About, Rest }
 fn wanted(path: &str) -> Wanted {
     let mut want = path.split('/').filter(|p| !p.is_empty()).skip(1);
     let whose = match want.next() { Some("self") => task::try_cur().map(|t| t.proc.pid), Some(n) => n.parse().ok(), None => None };
-    (whose, want.next() == Some("task"), want.next().and_then(|n| n.parse().ok()))
+    let part = match want.next() { Some("task") => Part::Threads, Some("fd") => Part::Open, Some("fdinfo") => Part::About, _ => Part::Rest };
+    (whose, part, want.next().and_then(|n| n.parse().ok()))
 }
-/// The folder of a program is filled only when it leads there, and its threads only when it leads to them: some programs look here
+/// The folder of a program is filled only when it leads there, and its threads and what it has open only when it leads to them: some programs look here
 /// very often, and each look would cost everything about all programs otherwise.
 ///
 /// Only ever fills a folder. Anything else found at /proc is left whole and a new folder takes its place: turning a file
 /// into a folder would free its pages while programs still have them mapped.
-fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
+fn refresh_proc((whose, part, thread_of): Wanted) -> Result<(), i32> {
     let p = root().get("proc").filter(|p| p.is_dir()).unwrap_or_else(|| { let d = Node::dir(); root().insert("proc", d.clone()); d });
     let file = |s: String| bytes(s.into_bytes());
     let (free, total) = crate::mem::usage();
@@ -557,13 +566,20 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
         let (comm, line) = names(&comm);
         // Its folder counts two names more than there are threads. By that, programs find out whether they have only one.
         let mut threads = BTreeMap::new();
-        if threads_too {
+        if part == Part::Threads {
             let all = || task::tasks().iter().filter(|t| Rc::ptr_eq(&t.proc, &pr) && !t.over());
             // For each: a folder, its place in the list, and its name. Only one is filled.
             let each = mem::heap_cost(size_of::<Node>() + 16) + 128;
             if mem::usage().0 < all().count() as u64 * each + (16 << 20) { return Err(12); }
             for t in all() { threads.insert(format!("{}", t.tid), Node::new(if thread_of == Some(t.tid) { folder(thread(t)) } else { Kind::Dir(BTreeMap::new()) }, 0o555)); }
         }
+        // What it has open, where the path leads there: up to 4,096 numbers, each with a text that can be as long as a path. Asked for before any of it is made.
+        let open = |this, text: &dyn Fn(&Open) -> usize| {
+            if part != this { return Ok(Vec::new()); }
+            let all = pr.open_files();
+            let need: u64 = all.iter().map(|(_, f, _)| mem::heap_cost(size_of::<Node>() + 16) + mem::heap_cost(text(f)) + 128).sum();
+            if mem::usage().0 < need + (16 << 20) { Err(12) } else { Ok(all) }
+        };
         // The first thread's, or any other's once that one has ended.
         let own = |first: bool| task::tasks().iter().find(|t| Rc::ptr_eq(&t.proc, &pr) && !t.over() && (!first || t.tid == pr.main.get()));
         let one = own(true).or_else(|| own(false));
@@ -585,12 +601,12 @@ fn refresh_proc((whose, threads_too, thread_of): Wanted) -> Result<(), i32> {
             ("task".into(), Node::new(folder(core::mem::take(&mut threads)), 0o555)),
             ("fdinfo".into(), {
                 let all = Node::new(Kind::Dir(BTreeMap::new()), 0o555);
-                for (i, f, close) in pr.open_files() { all.insert(&format!("{i}"), bytes(format!("pos:\t{}\nflags:\t0{:o}\nmnt_id:\t1\n", f.off.get(), f.flags.get() | if close { 0o2000000 } else { 0 }).into_bytes())); }
+                for (i, f, close) in open(Part::About, &|_| 64)? { all.insert(&format!("{i}"), bytes(format!("pos:\t{}\nflags:\t0{:o}\nmnt_id:\t1\n", f.off.get(), f.flags.get() | if close { 0o2000000 } else { 0 }).into_bytes())); }
                 all
             }),
             ("fd".into(), {
                 let fd = Node::dir();
-                for (i, f, _) in pr.open_files() { fd.insert(&format!("{i}"), Node::new(Kind::Link(f.path.shown(false)), 0o777)); }
+                for (i, f, _) in open(Part::Open, &|f| f.path.text.len() + 16)? { fd.insert(&format!("{i}"), Node::new(Kind::Link(f.path.shown(false)), 0o777)); }
                 fd
             }),
         ]);

@@ -245,6 +245,8 @@ pub fn add_libraries(files: &mut Files) {
         let says = |n: &str| data.windows(n.len()).any(|w| w == n.as_bytes());
         if !at.rsplit('/').next().unwrap().contains(".so") && !names.iter().any(|n| n.starts_with("libxkbcommon")) && says("libxkbcommon-x11.so.0") {
             names.extend(["libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6", "libxkbcommon.so.0", "libxkbcommon-x11.so.0"].map(String::from));
+            // It starts AppImages. Those bring what they need, but leave the library for sound to the system, and stop without it.
+            if says(".AppImage") { names.push("libasound.so.2".into()); }
             // The name of Vulkan's library isn't there in one piece, but this one is. It draws through drivers, which files in a folder name.
             // This one lets the processor draw: there is no graphics card here. It is large, so whoever only has the library in its list, as GTK 4, does without.
             if says("vkGetInstanceProcAddr") {
@@ -407,6 +409,11 @@ mod tests {
             add_libraries(&mut f);
             for n in ["libnss3.so", "libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so"] { assert_eq!(has(&f, n), here(n), "{n}"); }
         }
+        // One that starts AppImages: those leave the library for sound to the system, and nobody but this computer has it. Another program doesn't ask for it.
+        assert!(!has(&with("/programs/p", "libxkbcommon-x11.so.0"), "libasound.so.2") && !has(&with("/programs/p", ".AppImage"), "libasound.so.2"));
+        let f = with("/programs/p", "libxkbcommon-x11.so.0 .AppImage");
+        assert_eq!(has(&f, "libasound.so.2"), here("libasound.so.2"));
+        if here("libasound.so.2") { assert_eq!(f.contains_key("/usr/share/alsa/alsa.conf"), Path::new("/usr/share/alsa/alsa.conf").exists()); }
         // Others, and libraries that carry the name, bring nothing.
         // Its own name counts, not that of a folder.
         if here(all[5]) { assert!(has(&with("/programs/my.software/p", "libxkbcommon-x11.so.0"), all[5])); }

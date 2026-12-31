@@ -374,14 +374,17 @@ fn grey(side: u16, rounds: usize) -> Vec<u8> {
 fn a_jpeg_of_thousands_of_rounds_ends() {
     let p = read(&grey(64, 3)).unwrap();
     assert!(p.whole && p.px.iter().all(|d| *d == GREY));
-    for (side, rounds) in [(7000, 2000), (640, 5000)] {
-        let (b, t) = (grey(side, rounds), worked());
-        let p = read(&b).unwrap();
-        assert!(!p.whole && p.w == side as u32);
-        let t = worked() - t;
-        println!("{side}: {t:?}");
-        // Two seconds are the aim, and GitHub's computer is slower.
-        assert!(t < Duration::from_secs(4), "{t:?} for {side}");
+    // How long that takes goes by the computer, and GitHub's are twice as fast on some days as on others. So it is compared with the same picture in ten rounds, which are usual. The large one is
+    // stopped by how many blocks were looked at, after 26 rounds, and the small one after 100. That one is over too soon to be measured once.
+    for (side, rounds, times, most) in [(7000, 2000, 1, 4), (640, 5000, 20, 14)] {
+        let took = |rounds: usize, whole: bool| {
+            let (b, t) = (grey(side, rounds), worked());
+            for _ in 0..times { let p = read(&b).unwrap(); assert!(p.whole == whole && p.w == side as u32); }
+            worked() - t
+        };
+        let (few, many) = (took(10, true), took(rounds, false));
+        println!("{side}: {few:?} for ten rounds, {many:?} for {rounds}");
+        assert!(many < few * most, "{side}: {few:?} for ten rounds, {many:?} for {rounds}");
     }
 }
 #[test]

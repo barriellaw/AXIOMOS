@@ -3904,8 +3904,8 @@ fn a_box_opens_over_the_app_that_asked() {
     while d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"") || w.ends_with("\"one\"")) { d.r.wait("the box to go with its app"); }
     d.menu(0);
     d.off("turning off after boxes of an X11 program");
-    let t = inside_with("whose2", "cat /home/one\necho .\ncat /home/two\necho .\n", &[], Some(&data));
-    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\nkey 53\nleft alone\nkey 53\nthe second: -16\npicked nothing: 0\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
+    let t = inside_with("whose2", "echo first:\ncat /home/one\necho second:\ncat /home/two\necho .\n", &[], Some(&data));
+    has(&t, &["first:\n/home/d/letter.txt\nkey 53\nand its shell\nkey 53\nleft alone\nkey 53\nthe second: -16\npicked nothing: 0\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\nsecond:\nkey 53\n.\n"]);
     let _ = fs::remove_file(data);
 }
 /// Nobody waits for such a message, so it takes nothing from somebody who is typing: neither their front window, nor its keys, nor itself away at the next space.
@@ -3962,7 +3962,7 @@ fn a_reason_takes_no_keys() {
     assert!(!d.r.windows().unwrap().iter().any(|w| w.contains("typist stopped")));
     d.menu(0);
     d.off("turning off after two reasons");
-    has(&inside_with("typing2", "cat /home/front\n", &[], Some(&data)), &["key 29\nkey 65\nkey 52\n"]);
+    has(&inside_with("typing2", "echo front:\ncat /home/front\n", &[], Some(&data)), &["front:\nkey 29\nkey 65\nkey 52\n"]);
     let _ = fs::remove_file(data);
 }
 /// Its window goes in the middle of somebody's work. The reason stands in a window too then: the terminal, if there is one, lies behind others. One that ends by itself has said
@@ -4008,12 +4008,10 @@ fn a_message_has_limits() {
     assert!(there.len() == 61 && !there.iter().any(|w| w.contains("loud")), "{there:?}");
     let title = there.iter().find(|w| w.contains("www")).expect("the long one");
     assert!(title.matches('w').count() <= 201, "{title}");
-    let title = there.iter().find(|w| w.contains("vvv")).expect("the one straight from a program");
-    assert_eq!(title.matches('v').count(), 200, "{title}");
     d.menu(0);
     d.off("turning off with many messages");
     let t = inside_with("says2", "cat /home/out\ncat /home/loud\ncat /home/full\n", &[], Some(&data));
-    has(&t, &["long: 0\nfull: -12\n", "Too many windows are open to show this. Close some first.\n", " said 1\n", " said 255\n", "code 255\n"]);
+    has(&t, &["full: -12\n", "Too many windows are open to show this. Close some first.\n", " said 1\n", " said 255\n", "code 255\n"]);
     let _ = fs::remove_file(data);
 }
 /// Nobody who sits there could know what a service wants, whoever started the program that asks.

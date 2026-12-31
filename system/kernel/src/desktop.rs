@@ -210,8 +210,7 @@ pub fn program_gone(p: &Proc) {
     let its = |w: &Win| matches!(w.body, Body::Program { of, .. } if of == pid);
     // AXIOM closed it, and its window goes from under somebody's hands. What the terminal says lies behind other windows, or there is none. The desktop tells of those it started itself.
     let shown = d.wins.iter().any(its) && !d.quiet.iter().any(|q| q.0.pid == pid);
-    let front = d.wins.iter().rfind(|w| !w.hidden).is_some_and(its);
-    if shown && !p.story.borrow().is_empty() && !crate::alone(p) { reason(&format!("{} stopped", p.name()), &p.story.borrow(), front); }
+    if shown && !p.story.borrow().is_empty() && !crate::alone(p) { reason(&format!("{} stopped", p.name()), &p.story.borrow()); }
     let d = desk();
     let n = d.wins.len();
     d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len();
@@ -290,13 +289,14 @@ pub fn program_says(title: &str, text: &str) -> Result<(), i32> {
 }
 /// Why AXIOM closed a program. Nobody waits for that, and somebody may be typing: it comes in front only when that program was there, and takes no key before they pause.
 /// Of one program that is started again and again, the last one's is enough.
-fn reason(title: &str, text: &str, front: bool) {
+fn reason(title: &str, text: &str) {
     take_back(title);
     if program_says(title, text).is_err() { return; }
     let d = desk();
     let mut w = d.wins.pop().unwrap();
     if let Body::Message { until, .. } = &mut w.body { *until = arch::now_ns() + PAUSE; }
-    let at = if front { d.wins.len() } else { d.wins.iter().rposition(|w| !w.hidden).unwrap_or(d.wins.len()) };
+    // Behind the front window. When that is the program's own it goes now, and this is in front.
+    let at = d.wins.iter().rposition(|w| !w.hidden).unwrap_or(d.wins.len());
     d.wins.insert(at, w);
     for w in &mut d.wins { w.stale = true; }
 }

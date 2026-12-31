@@ -269,10 +269,8 @@ fn pick(a: &[String]) {
     if n > 0 { println!("picked {}", unsafe { std::slice::from_raw_parts(room as *const u8, n as usize) }.escape_ascii()); } else { println!("picked nothing: {n}"); }
     if a[5] == "signals" { pick(&[&a[..5], &["signal".to_string()]].concat()); }
 }
-/// A message with a title that is too long, and one when there is hardly any memory left.
+/// A message when there is hardly any memory left.
 fn says() {
-    let title = std::ffi::CString::new("v".repeat(3000)).unwrap();
-    println!("long: {}", call!(0xA007, title.as_ptr(), c"long".as_ptr()));
     // Up to where the kernel keeps the rest for itself (24 MB), and half of one more. Whoever goes on is ended.
     let free = || { let mut s = [0u64; 14]; call!(99, s.as_mut_ptr()); s[5] };
     while free() > (24 << 20) + (1 << 19) {

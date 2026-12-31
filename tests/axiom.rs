@@ -4375,13 +4375,24 @@ fn a_lost_click_is_told_apart() {
 fn slow_rounds() {
     if !Path::new("/axiom/winrun").exists() { return; }
     unsafe extern "C" { fn syscall(n: i64, ...) -> i64; }
-    const LEN: usize = 64 << 20;
+    const LEN: usize = 1 << 20;
     let zero = unsafe { syscall(2, c"/dev/zero".as_ptr(), 0) };
     let m = unsafe { syscall(9, 0u64, LEN, 3u64, 0x22u64, -1i64, 0u64) };
-    let fill = move || assert_eq!(unsafe { syscall(0, zero, m, LEN) }, LEN as i64);
-    let end = Instant::now() + Duration::from_secs(5);
-    let all: Vec<_> = (0..200).map(|_| std::thread::spawn(move || while Instant::now() < end { fill(); })).collect();
-    for t in all { t.join().unwrap(); }
+    // One call that fills the same memory many times.
+    let fill = move |times: usize| assert_eq!(unsafe { syscall(19, zero, vec![[m as usize, LEN]; times].as_ptr(), times) }, (LEN * times) as i64);
+    fill(1);
+    let one = Instant::now();
+    fill(16);
+    // The desktop's turn comes when each of the 200 has had one, which lasts for five of these calls. That has to take longer than the test needs to send all its keys and clicks, also where this
+    // processor is fast and the computer outside is slow: calls of 12 ms make 8 seconds and more. They can't be much longer: AXIOM looks at the keyboard and the mouse between them, and what comes
+    // from both during one has no order. All begin together, because a round is short as long as there are few.
+    let times = (12_000 * 16 / one.elapsed().as_micros().max(1) as usize).clamp(1, 1024);
+    let (go, end) = (std::sync::Barrier::new(201), std::sync::OnceLock::new());
+    std::thread::scope(|s| {
+        for _ in 0..200 { s.spawn(|| { go.wait(); while Instant::now() < *end.get().unwrap() { fill(times); } }); }
+        end.set(Instant::now() + Duration::from_secs(8)).unwrap();
+        go.wait();
+    });
     println!("\nthat was all");
 }
 /// What a person types and clicks counts in the order in which they did it, also when a program keeps the desktop from having its turn meanwhile, and however far

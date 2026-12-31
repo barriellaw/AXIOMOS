@@ -260,6 +260,7 @@ fn pick(a: &[String]) {
     match a[5].as_str() {
         "unmap" => later(|_, _, room| { call!(11, room, 4096); }),
         "twice" => later(|mode, ask, room| println!("the second: {}", call!(0xA00D, mode, ask.as_ptr(), room, 4096))),
+        "window" => later(|mode, ask, room| { call!(0xA000, c"late".as_ptr(), 200, 100, 0, 0, 0); println!("the second: {}", call!(0xA00D, mode, ask.as_ptr(), room, 4096)); let mut e = [0u32; 6]; loop { call!(0xA002, e.as_mut_ptr(), 1000); } }),
         "leave" => later(|_, _, _| { call!(231, 0); }),
         "signal" | "signals" => { unsafe { signal(14, rang) }; call!(37, 2); }
         _ => {}
@@ -268,9 +269,23 @@ fn pick(a: &[String]) {
     if n > 0 { println!("picked {}", unsafe { std::slice::from_raw_parts(room as *const u8, n as usize) }.escape_ascii()); } else { println!("picked nothing: {n}"); }
     if a[5] == "signals" { pick(&[&a[..5], &["signal".to_string()]].concat()); }
 }
+/// A message with a title that is too long, and one when there is hardly any memory left.
+fn says() {
+    let title = std::ffi::CString::new("v".repeat(3000)).unwrap();
+    println!("long: {}", call!(0xA007, title.as_ptr(), c"long".as_ptr()));
+    // Up to where the kernel keeps the rest for itself (24 MB), and half of one more. Whoever goes on is ended.
+    let free = || { let mut s = [0u64; 14]; call!(99, s.as_mut_ptr()); s[5] };
+    while free() > (24 << 20) + (1 << 19) {
+        let at = call!(9, 0, 1 << 16, 3, 0x22, -1i64, 0);
+        if at < 0 { return println!("no more: {at}"); }
+        for i in 0..16 { unsafe { (at as *mut u8).add(i * 4096).write_volatile(1) } }
+    }
+    println!("full: {}", call!(0xA007, c"full".as_ptr(), c"full".as_ptr()));
+}
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.get(1).is_some_and(|a| a == "pick") { return pick(&a[2..]); }
+    if a.get(1).is_some_and(|a| a == "says") { return says(); }
     if a.get(1).is_some_and(|a| a == "settings") { return println!("read: {}, layout {}", call!(0xA00E, 0), call!(0xA00E, 1)); }
     groups();
     edges();

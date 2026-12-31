@@ -3634,7 +3634,7 @@ fn a_program_asks_for_a_file() {
     let data = save_disk("picks", 1024);
     let pick = |what: &str| format!("/t/waits pick {what} >> /home/out\n");
     let go = [PLACES.to_string(), pick("1 /home/d letter txt 1 -"), pick("1 d /x/Notes.txt txt 1 -"), pick("1 /home/d Notes.txt txt 0 -"), pick("0 /home/d letter.txt '' 0 -"), pick("0 /home/d/gone/more '' '' 0 -"),
-        pick("0 /home/d '' '' 0 -"), pick("1 /home/d new txt 1 -"), pick("0 /home/d '' '' 0 signal"), pick("0 /home/d letter.txt '' 0 unmap"), pick("0 /home/d letter.txt '' 0 twice"),
+        pick("0 /home/d '' '' 0 -"), pick("1 /home/d new txt 1 -"), pick("0 /home/d '' '' 0 signal"), pick("0 /home/d letter.txt '' 0 unmap"), pick("0 /home/d letter.txt '' 0 twice"), pick("0 /home/d letter.txt '' 0 window"),
         "busybox timeout 1 /t/waits pick 0 /home/d '' '' 0 -\necho ended >> /home/out\n".into()].concat();
     let mut d = desk_with("picks", &data, &[("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
@@ -3676,7 +3676,14 @@ fn a_program_asks_for_a_file() {
     box_opens(&mut d, 10);
     std::thread::sleep(Duration::from_millis(1500));
     d.keys("ret");
-    d.said(" asks for a ", 11);
+    // Its own new window comes under the box.
+    box_opens(&mut d, 11);
+    d.r.until_window("late");
+    d.r.settle("a window that has just come");
+    let there = d.r.windows().unwrap();
+    assert!(there.last().unwrap().contains("files \"Open\""), "a new window covers the box: {there:?}");
+    d.keys("ret");
+    d.said(" asks for a ", 12);
     d.r.until_waits();
     d.keys("e c h o spc o k spc shift+dot shift+dot slash h o m e slash o u t ret");
     d.r.until_waits();
@@ -3684,7 +3691,7 @@ fn a_program_asks_for_a_file() {
     let said = d.off("turning off after choosing files");
     assert_eq!(said.matches("question: ").count(), 3, "{said}");
     let t = inside_with("picks2", "cat /home/out\ncat /home/d/letter.txt\nls /home/d\n", &[], Some(&data));
-    has(&t, &["picked /home/d/letter.txt\npicked /home/d/notes.txt\npicked /home/d/Notes.txt\npicked /home/d/letter.txt\npicked /home/d/p\\xff\npicked nothing: 0\npicked /home/d/sub/new.txt\npicked nothing: -4\npicked nothing: -14\nthe second: -16\npicked /home/d/letter.txt\nended\nok\nold\n"]);
+    has(&t, &["picked /home/d/letter.txt\npicked /home/d/notes.txt\npicked /home/d/Notes.txt\npicked /home/d/letter.txt\npicked /home/d/p\\xff\npicked nothing: 0\npicked /home/d/sub/new.txt\npicked nothing: -4\npicked nothing: -14\nthe second: -16\npicked /home/d/letter.txt\nthe second: -16\npicked /home/d/letter.txt\nended\nok\nold\n"]);
     let _ = fs::remove_file(data);
 }
 /// What a person said yes to is what is written: that file, in that folder.
@@ -3784,7 +3791,7 @@ fn a_box_opens_over_the_app_that_asked() {
     let data = save_disk("whose", 1024);
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
     let go = [PLACES, "/t/first --asks one &\nsleep 1\n/t/second --asks two\n"].concat();
-    let mut d = desk_with("whose", &data, &[("/t/first", &hello), ("/t/second", &hello), ("/t/go", go.as_bytes())]);
+    let mut d = desk_with("whose", &data, &[("/t/first", &hello), ("/t/second", &hello), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     d.r.until_window("one");
     d.r.until_window("two");
@@ -3804,6 +3811,13 @@ fn a_box_opens_over_the_app_that_asked() {
     for (i, j) in [(x + 8, y + 300), (x + w - 18, y - 18)] { d.r.click(i as u32, j as u32, 1); assert!(front(&mut d).contains("files \"Open\""), "after a click at {i} {j}: {:?}", d.r.windows()); }
     bar(&mut d, 2);
     assert!(front(&mut d).contains("files \"Open\""));
+    // The wheel goes to whatever lies under the pointer. And with the box out of the way, a key brings it back.
+    d.r.point((x + 8) as u32, (y + 300) as u32);
+    for down in [true, false] { d.r.button("wheel-down", down); }
+    bar(&mut d, 4);
+    assert!(front(&mut d).ends_with("program \"one\""), "{:?}", d.r.windows());
+    d.keys("x");
+    assert!(front(&mut d).contains("files \"Open\""), "a key doesn't bring the box back: {:?}", d.r.windows());
     // The other one hears its keys meanwhile.
     bar(&mut d, 3);
     assert!(front(&mut d).ends_with("program \"two\""));
@@ -3826,9 +3840,45 @@ fn a_box_opens_over_the_app_that_asked() {
     d.r.settle("a box that has just come");
     d.keys("esc");
     d.r.settle("no box");
-    // A new window of the app, while its box is there: the box stays in front.
-    d.keys("n");
+    // One that nobody who started it is left of belongs to nobody, not to whoever took it over: it takes no keys from them.
+    d.keys("r");
+    d.said("] busybox asks for a file to open.", 3);
+    d.r.settle("a box that has just come");
+    assert!(front(&mut d).ends_with("program \"one\""), "{:?}", d.r.windows());
+    d.keys("x");
+    bar(&mut d, 4);
+    d.keys("esc");
+    d.r.settle("no box");
+    // An app that another one started has its own boxes.
+    d.keys("c");
+    d.r.until_window("child");
+    d.r.settle("a window that has just come");
+    d.keys("o");
     d.said("] first asks for a file to open.", 2);
+    d.r.settle("a box that has just come");
+    assert!(front(&mut d).contains("files \"Open\""));
+    bar(&mut d, 2);
+    assert!(front(&mut d).ends_with("program \"one\""), "the box is the wrong app's: {:?}", d.r.windows());
+    d.keys("x");
+    bar(&mut d, 4);
+    assert!(front(&mut d).contains("files \"Open\""));
+    d.keys("esc");
+    d.r.settle("no box");
+    d.keys("q");
+    while d.r.windows().unwrap().iter().any(|w| w.contains("\"child\"")) { d.r.wait("the other app to end"); }
+    // A program gets one box, also when it belonged to another's windows before it had its own.
+    assert!(front(&mut d).ends_with("program \"one\""), "{:?}", d.r.windows());
+    d.keys("w");
+    d.said("] waits asks for a file to open.", 1);
+    d.r.until_window("late");
+    bar(&mut d, 2);
+    assert!(front(&mut d).contains("files \"Open\""));
+    d.keys("esc");
+    while d.r.windows().unwrap().iter().any(|w| w.contains("\"late\"")) { d.r.wait("that program to end"); }
+    // A new window of the app, while its box is there: the box stays in front.
+    assert!(front(&mut d).ends_with("program \"one\""), "{:?}", d.r.windows());
+    d.keys("n");
+    d.said("] first asks for a file to open.", 3);
     d.r.until_window("new");
     assert!(front(&mut d).contains("files \"Open\""), "a new window covers the box: {:?}", d.r.windows());
     d.keys("ret");
@@ -3842,7 +3892,7 @@ fn a_box_opens_over_the_app_that_asked() {
     // Two at once: one box, and a sentence for the other.
     d.r.settle("no box");
     d.keys("d");
-    d.said("] first asks for a file to open.", 3);
+    d.said("] first asks for a file to open.", 4);
     d.r.until_window("Files");
     d.keys("alt+f4");
     d.r.settle("a box that has just come");
@@ -3850,12 +3900,12 @@ fn a_box_opens_over_the_app_that_asked() {
     d.r.settle("the answer");
     // Nobody is left to take an answer: the box goes with the app.
     d.keys("e");
-    d.said("] first asks for a file to open.", 4);
+    d.said("] first asks for a file to open.", 5);
     while d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"") || w.ends_with("\"one\"")) { d.r.wait("the box to go with its app"); }
     d.menu(0);
     d.off("turning off after boxes of an X11 program");
     let t = inside_with("whose2", "cat /home/one\necho .\ncat /home/two\necho .\n", &[], Some(&data));
-    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
+    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\nkey 53\nleft alone\nkey 53\nthe second: -16\npicked nothing: 0\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
     let _ = fs::remove_file(data);
 }
 /// Nobody waits for such a message, so it takes nothing from somebody who is typing: neither their front window, nor its keys, nor itself away at the next space.
@@ -3864,22 +3914,47 @@ fn a_reason_takes_no_keys() {
     if !ready() || !tools() { return; }
     let data = save_disk("typing", 1024);
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
-    let mut d = desk_with("typing", &data, &[("/t/faller", &hello), ("/t/typist", &hello), ("/t/go", b"/t/faller --asks back &\nsleep 1\n/t/typist --asks front\nsleep 999\n")]);
+    let mut d = desk_with("typing", &data, &[("/t/faller", &hello), ("/t/typist", &hello), ("/t/go", b"/t/faller --asks back &\n/t/faller --asks rear &\nsleep 1\n/t/typist --asks front\nsleep 999\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
-    d.r.until_window("back");
-    d.r.until_window("front");
-    let bar = |d: &mut Desk, i: u32| { d.r.click(116 + 170 * i + 40, 776, 1); d.r.settle("a window from the bar"); };
-    bar(&mut d, 2);
+    for w in ["back", "rear", "front"] { d.r.until_window(w); }
+    // In the bar they stand as they came, which is the order of their numbers.
+    let bar = |d: &mut Desk, title: &str| {
+        // A click there on the one in front would hide it.
+        if d.r.windows().unwrap().iter().any(|w| w.contains(" front ") && w.ends_with(&format!("\"{title}\""))) { return; }
+        let id = |w: &String| w.trim_start().split(' ').next().unwrap().parse::<u64>().unwrap();
+        let mut all = d.r.windows().unwrap();
+        all.sort_by_key(id);
+        let i = all.iter().position(|w| w.ends_with(&format!("\"{title}\""))).unwrap_or_else(|| panic!("no window {title}: {all:?}"));
+        d.r.click(116 + 170 * i as u32 + 40, 776, 1);
+        d.r.settle("a window from the bar");
+    };
+    let stopped = |d: &mut Desk, who: &str| d.r.windows().unwrap().iter().filter(|w| w.contains(&format!("\"{who} stopped\""))).count();
+    bar(&mut d, "back");
     d.keys("f");
-    bar(&mut d, 3);
+    bar(&mut d, "front");
     d.r.until_window("faller stopped");
     d.keys("y spc z");
     let there = d.r.windows().unwrap();
     assert!(there.last().unwrap().contains(" front ") && there.last().unwrap().ends_with("program \"front\"") && there.iter().any(|w| w.contains("faller stopped")), "{there:?}");
-    // The very program they type into: the message is in front then, and outlasts what they type.
+    // The same once more: the last reason is enough.
+    bar(&mut d, "rear");
     d.keys("f");
-    while !d.r.windows().unwrap().iter().any(|w| w.contains("typist stopped")) { d.r.stroke("spc"); }
-    for _ in 0..5 { d.r.stroke("spc"); }
+    bar(&mut d, "front");
+    while d.r.windows().unwrap().iter().any(|w| w.contains("\"rear\"")) { d.r.wait("the second one's end"); }
+    assert_eq!(stopped(&mut d, "faller"), 1, "{:?}", d.r.windows());
+    bar(&mut d, "faller stopped");
+    d.keys("spc");
+    assert_eq!(stopped(&mut d, "faller"), 0, "{:?}", d.r.windows());
+    // The very program they type into: the message is in front then, and outlasts what they type.
+    bar(&mut d, "front");
+    d.keys("f");
+    while stopped(&mut d, "typist") == 0 { d.r.stroke("spc"); }
+    let there = d.r.windows().unwrap();
+    assert!(there.last().unwrap().contains("typist stopped"), "{there:?}");
+    // For longer than the pause that it waits for. On a busy computer there may be such a pause between two keys, and then it may go.
+    let (start, mut last, mut paused) = (Instant::now(), Instant::now(), false);
+    while start.elapsed() < Duration::from_millis(2000) { d.r.stroke("spc"); paused |= last.elapsed() > Duration::from_millis(500); last = Instant::now(); }
+    if paused { println!("there was a pause between two keys"); d.menu(0); d.off("turning off after a pause"); let _ = fs::remove_file(data); return; }
     let there = d.r.windows().unwrap();
     assert!(there.last().unwrap().contains("typist stopped"), "{there:?}");
     d.r.settle("a message");
@@ -3897,7 +3972,7 @@ fn an_app_that_axiom_closes_has_a_reason() {
     if !ready() || !tools() { return; }
     let data = save_disk("closed", 1024);
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
-    let mut d = desk_with("closed", &data, &[("/t/eater", &hello), ("/t/go", b"/t/eater --asks one\necho one $? >> /home/out\n/t/eater --asks two\necho two $? >> /home/out\nsleep 999\n")]);
+    let mut d = desk_with("closed", &data, &[("/t/eater", &hello), ("/t/go", b"/t/eater --asks one\necho one $? >> /home/out\n/t/eater --falls\necho none $? >> /home/out\n/t/eater --asks two\necho two $? >> /home/out\nsleep 999\n")]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     d.r.until_window("one");
     d.r.settle("a window that has just come");
@@ -3914,7 +3989,7 @@ fn an_app_that_axiom_closes_has_a_reason() {
     d.keys("ret");
     d.menu(0);
     d.off("turning off after a program that ate memory");
-    has(&inside_with("closed2", "cat /home/out\n", &[], Some(&data)), &["one 3\ntwo 137\n"]);
+    has(&inside_with("closed2", "cat /home/out\n", &[], Some(&data)), &["one 3\nnone 139\ntwo 137\n"]);
     let _ = fs::remove_file(data);
 }
 /// A program that says something without end fills neither the screen nor the memory, and a service says nothing: only the watcher speaks for it.
@@ -3922,9 +3997,9 @@ fn an_app_that_axiom_closes_has_a_reason() {
 fn a_message_has_limits() {
     if !ready() || !tools() { return; }
     let data = save_disk("says", 1024);
-    let go = "busybox sh -c 'long=$(busybox head -c 100000 /dev/zero | busybox tr \"\\0\" w); zenity --info --title $long --text $long; i=0; while [ $i -lt 80 ]; do zenity --info --text \"a b\"; echo said $?; i=$((i+1)); done 2>&1 | busybox sort | busybox uniq -c > /home/out'\n";
+    let go = "/t/waits says > /home/full\nbusybox sh -c 'long=$(busybox head -c 100000 /dev/zero | busybox tr \"\\0\" w); zenity --info --title $long --text $long; i=0; while [ $i -lt 80 ]; do zenity --info --text \"a b\"; echo said $?; i=$((i+1)); done 2>&1 | busybox sort | busybox uniq -c > /home/out'\n";
     let one = ("/etc/axiom/services/loud.service".to_string(), b"name = \"loud\"\nsays = \"loud\"\nrun = \"/axiom/shell /t/loud\"\n".to_vec());
-    let mut d = desk_serving("says", &data, &[one, ("/t/loud".into(), b"zenity --info --text loud > /home/loud\necho code $? >> /home/loud\nsleep 999\n".to_vec()), ("/t/go".into(), go.into())]);
+    let mut d = desk_serving("says", &data, &[one, ("/t/loud".into(), b"zenity --info --text loud > /home/loud\necho code $? >> /home/loud\nsleep 999\n".to_vec()), ("/t/go".into(), go.into()), ("/t/waits".into(), fs::read(axiom_host::WAITS).unwrap())]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     // The Terminal is behind them all.
     let full = |d: &mut Desk| d.r.windows().unwrap().iter().any(|w| w.contains("\"Terminal\" waits"));
@@ -3933,10 +4008,12 @@ fn a_message_has_limits() {
     assert!(there.len() == 61 && !there.iter().any(|w| w.contains("loud")), "{there:?}");
     let title = there.iter().find(|w| w.contains("www")).expect("the long one");
     assert!(title.matches('w').count() <= 201, "{title}");
+    let title = there.iter().find(|w| w.contains("vvv")).expect("the one straight from a program");
+    assert_eq!(title.matches('v').count(), 200, "{title}");
     d.menu(0);
     d.off("turning off with many messages");
-    let t = inside_with("says2", "cat /home/out\ncat /home/loud\n", &[], Some(&data));
-    has(&t, &["Too many windows are open to show this. Close some first.\n", " said 1\n", " said 255\n", "code 255\n"]);
+    let t = inside_with("says2", "cat /home/out\ncat /home/loud\ncat /home/full\n", &[], Some(&data));
+    has(&t, &["long: 0\nfull: -12\n", "Too many windows are open to show this. Close some first.\n", " said 1\n", " said 255\n", "code 255\n"]);
     let _ = fs::remove_file(data);
 }
 /// Nobody who sits there could know what a service wants, whoever started the program that asks.
@@ -5128,7 +5205,7 @@ fn an_app_that_cannot_start_says_why() {
     let quiet = |what: &str| format!("busybox sh -c '/t/{what} 2> /dev/null; echo {what} $? >> /home/out'\n");
     // One that fails for its own reasons, one that asks what only an AppImage's own starter knows, and one whose reason stands in the terminal: none of them opens a window.
     let go = [quiet("large"), quiet("none"), quiet("fails"), quiet("fails --appimage-extract"), "/t/none\n".into()].concat();
-    let mut d = desk_with("reasons", &data, &[("/t/large", &large), ("/t/none", &none), ("/t/fails", &fails), ("/t/go", go.as_bytes())]);
+    let mut d = desk_with("reasons", &data, &[("/t/large", &large), ("/t/none", &none), ("/t/fails", &fails), ("/t/go", go.as_bytes()), ("/t/m", format!("busybox mv /tmp /gone\n{}busybox mv /gone /tmp\n", quiet("fails")).as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     while !d.r.windows().unwrap().iter().any(|w| w.contains("message \"none\"")) { d.r.wait("a window with the reason"); }
     shows(&mut d, "The first", &["large"], &draw::BOLD);
@@ -5136,9 +5213,14 @@ fn an_app_that_cannot_start_says_why() {
     let there = d.r.windows().unwrap();
     assert_eq!(there.iter().filter(|w| w.contains(" message ")).count(), 2, "{there:?}");
     shows(&mut d, "The second", &["none is damaged: its starter is missing."], &draw::UI);
+    // There's no place to unpack it in.
+    d.keys("ret");
+    d.keys("ret");
+    d.keys("slash a x i o m slash s h e l l spc slash t slash m ret");
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("message \"fails\"")) { d.r.wait("the third reason"); }
     d.menu(0);
     d.off("turning off after apps that couldn't start");
-    has(&inside_with("reasons2", "cat /home/out\n", &[], Some(&data)), &["large 1\nnone 1\nfails 3\nfails --appimage-extract 1\n"]);
+    has(&inside_with("reasons2", "cat /home/out\n", &[], Some(&data)), &["large 1\nnone 1\nfails 3\nfails --appimage-extract 1\nfails 1\n"]);
     let _ = fs::remove_file(data);
 }
 /// Ctrl+C ends the program, and then the folder goes. Closing the window ends everything at once, and the next AppImage cleans up.

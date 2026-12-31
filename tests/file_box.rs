@@ -34,6 +34,9 @@ fn where_the_box_begins() {
         assert_eq!(of(&["--file-selection", "--filename", given]), open("", folder, name), "{given}");
     }
 }
+/// A program could write a page there.
+#[test]
+fn a_refusal_stays_short() { assert_eq!(of(&["--file-selection", &"w".repeat(500)]), Err(format!("AXIOM's box for files doesn't know \"{}...\", so nothing was done.", "w".repeat(37)))); }
 /// Most programs cut off what is empty at the end of an answer, for the line end, and go for another file then.
 #[test]
 fn a_name_that_programs_cut_short() {

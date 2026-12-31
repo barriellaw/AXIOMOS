@@ -48,6 +48,8 @@ fn main() {
         assert!(name.as_bytes().len() < 16);
         userland::syscall(157, [15, name.as_ptr() as u64, 0, 0, 0, 0]);
     }
+    // Without a window.
+    if a == "--falls" { unsafe { std::ptr::null_mut::<u8>().write_volatile(1) } }
     let mut s = connect();
     if a == "--garbage" { return garbage(); }
     let (base, root) = greet(&mut s);
@@ -90,8 +92,8 @@ fn asks(s: &mut UnixStream, window: u32, root: u32) {
     let name = std::env::args().nth(2).unwrap();
     let out = std::fs::OpenOptions::new().append(true).create(true).open(format!("/home/{name}")).unwrap();
     let (protocols, delete) = (atom(s, "WM_PROTOCOLS"), atom(s, "WM_DELETE_WINDOW"));
-    // Keys, buttons and the wheel.
-    s.write_all(&request(1, 0, &[window, root, 0, 600 << 16 | 900, 1 << 16, 0, 2 | 1 << 11, 0x204080, 5], &[])).unwrap();
+    // Keys, buttons, the wheel and the pointer.
+    s.write_all(&request(1, 0, &[window, root, 0, 600 << 16 | 900, 1 << 16, 0, 2 | 1 << 11, 0x204080, 5 | 1 << 6], &[])).unwrap();
     s.write_all(&request(18, 0, &[window, 39, 31, 8, name.len() as u32], name.as_bytes())).unwrap();
     s.write_all(&request(18, 0, &[window, protocols, 4, 32, 1, delete], &[])).unwrap();
     s.write_all(&request(8, 0, &[window], &[])).unwrap();
@@ -122,9 +124,15 @@ fn asks(s: &mut UnixStream, window: u32, root: u32) {
                 // T: a program that becomes `zenity`. G: one that was gone before it could ask.
                 28 => { let mut c = start("busybox", &["sh", "-c", "exec zenity --file-selection"]); std::thread::spawn(move || c.wait()); }
                 42 => { start("busybox", &["sh", "-c", "(sleep 1; exec zenity --file-selection) &"]).wait().unwrap(); }
+                // C: another one with a window of its own. W: a program that opens one while its box is there, and asks again.
+                54 => { let mut c = start(&std::env::args().next().unwrap(), &["--asks", "child"]); std::thread::spawn(move || c.wait()); }
+                25 => { let mut c = start("/t/waits", &["pick", "0", "/home", "", "", "0", "window"]); std::thread::spawn(move || c.wait()); }
+                // R: whoever is left alone comes to this program, but was started by none that is still there.
+                27 => { userland::syscall(157, [36, 1, 0, 0, 0, 0]); start("busybox", &["sh", "-c", "(sleep 1; busybox sh -c 'zenity --file-selection; echo left alone') &"]).wait().unwrap(); }
                 k => say(format!("key {k}\n")),
             },
             4 => say(format!("button {}\n", e[1])),
+            6 => say("moved\n".into()),
             33 if u32at(&e, 8) == protocols && u32at(&e, 12) == delete => say("asked to close\n".into()),
             _ => {}
         }

@@ -1032,8 +1032,8 @@ fn strange(n: u64, a: &[u64; 6]) -> bool {
         // Of these, the whole number counts.
         10 => return a[2] & !(15 | 1 << 24) != 0,
         25 => return a[3] & !1 != 0,
-        // 19 takes back 18, which nobody has got. To say yes to what programs trust in, such as that a child finds nothing there (18), and not do it, would be worse than a no.
-        28 => return !matches!(a[2] as u32, 0..=4 | 8 | 12..=17 | 19..=21),
+        // 11 and 19 take back 10 and 18, which nobody has got. To say yes to what programs trust in, such as that a child finds nothing there (18), and not do it, would be worse than a no.
+        28 => return !matches!(a[2] as u32, 0..=4 | 8 | 11..=17 | 19..=21),
         _ => return false,
     };
     let b = a[which] as u32;

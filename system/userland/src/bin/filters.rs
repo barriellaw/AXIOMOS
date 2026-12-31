@@ -243,7 +243,7 @@ fn odd() {
     bits("mprotect", 1, 64, &[], |b| call!(10, m, 4096, b));
     bits("mremap", 0, 64, &[1, 2], |b| call!(25, m, 4096, 4096, b, 0));
     bits("msync", 0, 32, &[], |b| call!(26, m, 4096, b));
-    println!("madvise: {:?}", [0i64, 1, 2, 3, 4, 8, 19, 5, 6, 7, 26, 99, 104, 1 << 20, -1].map(|n| call!(28, page(), 4096, n)));
+    println!("madvise: {:?}", [0i64, 1, 2, 3, 4, 8, 11, 19, 5, 6, 7, 26, 99, 104, 1 << 20, -1].map(|n| call!(28, page(), 4096, n)));
     bits("dup3", 0, 32, &[], |b| call!(292, 1, 800, b));
     let mut p = [0i32; 2];
     let at = p.as_mut_ptr() as u64;

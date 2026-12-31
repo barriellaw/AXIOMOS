@@ -8360,6 +8360,8 @@ fn craft_app(name: &str, data: &Path, more: &[(&str, &[u8])]) -> Option<Desk> {
     const APP: (&str, &str) = ("anicraft-0.4.0-linux-x86_64.AppImage", "5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88");
     let at = Path::new(axiom_host::ROOT).join("programs/outside/linux").join(APP.0);
     let (Ok(launcher), Ok(app)) = (fs::read("/usr/bin/artcraft-launcher"), fs::read(&at)) else { println!("SKIPPED: artcraft-launcher or {} is missing", APP.0); return None };
+    // The launcher shows a press after 5 seconds then, and doesn't take one that lasted longer than 0.8 for a click. Neither would a person get anywhere.
+    if !fast() { println!("SKIPPED: without KVM the launcher is too slow for a click"); return None; }
     let sum = String::from_utf8(Command::new("sha256sum").arg(&at).output().unwrap().stdout).unwrap();
     assert!(sum.starts_with(APP.1), "{} isn't the file this test was written for: {sum}", at.display());
     let place = format!("/home/Applications/{}", APP.0);

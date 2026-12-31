@@ -19,10 +19,11 @@ pub fn ready() -> bool {
 /// Whether QEMU has a network of its own. Without one, AXIOM has none either.
 pub fn online() -> bool { let ok = axiom_host::has_network(); if !ok { skip("This QEMU was built without its own network"); } ok }
 /// How long one start of AXIOM may take. Without KVM everything is many times slower.
+/// Whether the virtual computer runs on this one's own processor. Without that it takes about eight times as long.
+pub fn fast() -> bool { format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm") }
 pub fn limit() -> Duration {
-    let fast = format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm");
     // `again.sh` keeps all processors busy when it is asked to, and says so.
-    Duration::from_secs(if fast { 50 } else { 400 }) * if std::env::var_os("AXIOM_BUSY").is_some() { 4 } else { 1 }
+    Duration::from_secs(if fast() { 50 } else { 400 }) * if std::env::var_os("AXIOM_BUSY").is_some() { 4 } else { 1 }
 }
 /// Waits for the virtual computer to turn itself off. False: it was still going and was stopped.
 pub fn ended(c: &mut Child, time: Duration) -> bool {

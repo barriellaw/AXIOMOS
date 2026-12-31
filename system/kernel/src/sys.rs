@@ -1750,7 +1750,13 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         }
         // A service that asks is told to end like the others, and hears of it here.
         0xA006 => { crate::leave(a[0] == 1, false); loop { task::doze(u64::MAX)?; } }
-        0xA007 => { desktop::message(&text(a[0])?, &text(a[1])?); 0 }
+        0xA007 => {
+            let (title, says) = (text(a[0])?, text(a[1])?);
+            // Nobody would read it. The watcher is a service itself, and tells what became of the others.
+            if crate::alone(p) && !crate::is_watcher(p) { return Err(6); }
+            desktop::program_says(&title, &says)?;
+            0
+        }
         0xA008 => desktop::screen_size(),
         0xA00E => match a[0] { 0 => { crate::settings::apply()?; 0 } 1 => crate::settings::layout() as u64, _ => return Err(22) },
         0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,

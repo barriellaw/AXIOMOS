@@ -250,6 +250,14 @@ pub fn unpick(id: u64) {
     if let Some(w) = d.wins.iter_mut().rev().find(|w| !w.hidden) { w.stale = true; }
     d.dirty = true;
 }
+/// The same from a program, which could say more than there is room for.
+pub fn program_says(title: &str, text: &str) -> Result<(), i32> {
+    let cut = |s: &str, most: usize| s.chars().take(most).collect::<String>();
+    if desk().wins.len() > 60 { return Err(24); }
+    if mem::tight(450 * (84 + LINES * 22) * 4) { return Err(12); }
+    message(&cut(title, 200), &cut(text, 4000));
+    Ok(())
+}
 pub fn message(title: &str, text: &str) {
     let d = desk();
     let mut lines = wrap(&UI, text, 400);

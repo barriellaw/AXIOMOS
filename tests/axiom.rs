@@ -3712,6 +3712,51 @@ fn a_box_for_a_file_means_what_it_shows() {
     let _ = fs::remove_file(data);
     });
 }
+/// AXIOM answers to `zenity`, by which many Linux programs ask for a file. What it can't do it says, and that is never taken for a yes.
+#[test]
+fn a_linux_program_asks_for_a_file() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("filebox", 1024);
+    let ask = |what: &str| format!("zenity {what} >> /home/out\necho code $? >> /home/out\n");
+    let go = [PLACES.to_string(), "echo both > '/home/d/x|y'\necho 1 > '/home/d/sub/a b'\n".into(),
+        ask("--file-selection --title 'Which one?' --filename=/home/d/letter.txt"), "zenity --file-selection --filename /home/d/ > /home/where\nbusybox sh -c 'cat \"$(cat /home/where)\" >> /home/out'\n".into(),
+        ask("--no-markup --file-selection --save --confirm-overwrite --file-filter 'Text | *.txt' --filename '/home/d/a b'"), ask("--file-selection --save --filename=/home/d/letter.txt"), ask("--file-selection --save --filename=/home/d/letter.txt"),
+        ask("--file-selection --multiple --filename '/home/d/x|y'"), ask("--file-selection --multiple --separator=, --filename '/home/d/x|y'"),
+        "cd /home/d/sub\n".into(), ask("--file-selection --save --filename new"), "cd /\n".into(), ask("--file-selection --save --filename new"), "busybox sh -c '(zenity --file-selection --filename /home/d/letter.txt; echo code $? >> /home/out) | true'\n".into(),
+        ask("--info --title Ready --text 'It is <b>done</b>.'"), "zenity --question --text 'Shall I?' 2> /dev/null\necho code $? >> /home/out\n".into(), "busybox sh -c 'zenity --file-selection --directory 2>> /home/out; echo code $? >> /home/out'\n".into()].concat();
+    let mut d = desk_with("filebox", &data, &[("/t/go", go.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    box_opens(&mut d, 1);
+    shows(&mut d, "The box", &["Which one?"], &draw::BOLD);
+    d.keys("ret");
+    // One whose name isn't text.
+    box_opens(&mut d, 2);
+    d.keys("p ret");
+    box_opens(&mut d, 3);
+    d.keys("ret");
+    // No to replacing it, and then to all of it. The second time yes.
+    box_opens(&mut d, 4);
+    d.keys("ret");
+    d.said("question: letter.txt is already here. Saving will replace it.", 1);
+    d.keys("ret esc");
+    box_opens(&mut d, 5);
+    d.keys("ret");
+    d.said("question: letter.txt is already here. Saving will replace it.", 2);
+    d.keys("left ret");
+    for n in 6..11 { box_opens(&mut d, n); d.keys("ret"); }
+    // The last three only say something.
+    while d.r.windows().unwrap().iter().filter(|w| w.contains("\"Files\"")).count() < 2 { d.r.wait("three messages"); }
+    let there = d.r.windows().unwrap();
+    for title in ["\"Ready\"", "\"Files\""] { assert!(there.iter().any(|w| w.contains(title)), "no message {title}: {there:?}"); }
+    d.menu(0);
+    d.off("turning off after zenity");
+    has(&inside_with("filebox2", "cat /home/out\nls /home/d\ncat /home/d/letter.txt\n", &[], Some(&data)), &["/home/d/letter.txt\ncode 0\nodd\n/home/d/a b.txt\ncode 0\ncode 1\n/home/d/letter.txt\ncode 0\ncode 255\n/home/d/x|y\ncode 0\n/home/d/sub/new\ncode 0\n/home/new\ncode 0\ncode 255\ncode 1\ncode 255\n\
+        AXIOM's box for files doesn't know \"--directory\", so nothing was done.\ncode 255\n", "old\n"]);
+    let _ = fs::remove_file(data);
+    // A script has nobody to ask, and nobody to show anything to.
+    let t = inside("filebox3", "zenity --file-selection\necho code $?\nzenity --info --text a\necho code $?\nzenity\necho code $?\n", &[]);
+    has(&unlogged(&t), &["Nobody is there to answer: a script or a service asks.\ncode 255\nNobody is there to read this: a script or a service says it.\ncode 255\nAXIOM's box for files wasn't told what to ask for, so nothing was done.\ncode 255\n"]);
+}
 /// Nobody who sits there could know what a service wants, whoever started the program that asks.
 #[test]
 fn a_service_asks_nobody_for_a_file() {

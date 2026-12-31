@@ -74,7 +74,7 @@ pub const SETTINGS: u64 = 0xA00E;
 /// Gives a file that can be read exactly when `WIN_EVENT` has something, to be waited for together with others.
 pub const WIN_WAIT: u64 = 0xA00F;
 
-pub fn cstr(s: &str) -> Vec<u8> { s.bytes().filter(|b| *b != 0).chain([0]).collect() }
+pub fn cstr(s: impl AsRef<[u8]>) -> Vec<u8> { s.as_ref().iter().copied().filter(|b| *b != 0).chain([0]).collect() }
 /// What a translator was started with: its program and the words for it. Those programs know names only as text. Bytes that are none would
 /// all look the same to them, and so would two files: the second would be written over the first. So they get none, not in the folder they start in either.
 pub fn words(kind: &str) -> Result<Vec<String>, String> {
@@ -130,8 +130,8 @@ pub fn clip_get() -> std::io::Result<(String, u64)> {
 }
 /// Lets the person choose a file to open, or a place to save, and waits for that. None: they don't want to. `loose`: capitals in a name don't matter.
 /// `ending`: what a new name without one gets. Whether a file may be replaced was asked already.
-pub fn pick_file(save: bool, title: &str, folder: &str, name: &str, ending: &str, loose: bool) -> std::io::Result<Option<std::path::PathBuf>> {
-    let (words, mut b) = ([title, folder, name, ending].map(cstr), vec![0u8; 4096]);
+pub fn pick_file(save: bool, title: impl AsRef<[u8]>, folder: impl AsRef<[u8]>, name: impl AsRef<[u8]>, ending: impl AsRef<[u8]>, loose: bool) -> std::io::Result<Option<std::path::PathBuf>> {
+    let (words, mut b) = ([title.as_ref(), folder.as_ref(), name.as_ref(), ending.as_ref()].map(cstr), vec![0u8; 4096]);
     let at = |i: usize| if words[i].len() > 1 { words[i].as_ptr() as u64 } else { 0 };
     let ask = [at(0), at(1), at(2), at(3), loose as u64, 0];
     match syscall(PICK_FILE, [save as u64, ask.as_ptr() as u64, b.as_mut_ptr() as u64, b.len() as u64, 0, 0]) {
@@ -140,7 +140,11 @@ pub fn pick_file(save: bool, title: &str, folder: &str, name: &str, ending: &str
         n => { b.truncate(n as usize); Ok(Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(b).into())) }
     }
 }
-pub fn message(title: &str, text: &str) -> bool { syscall(MESSAGE, [cstr(title).as_ptr() as u64, cstr(text).as_ptr() as u64, 0, 0, 0, 0]) == 0 }
+/// Shows a message, and doesn't wait until somebody has read it.
+pub fn tell(title: impl AsRef<[u8]>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    match syscall(MESSAGE, [cstr(title).as_ptr() as u64, cstr(text).as_ptr() as u64, 0, 0, 0, 0]) { 0 => Ok(()), n => Err(std::io::Error::from_raw_os_error(-n as i32)) }
+}
+pub fn message(title: &str, text: &str) -> bool { tell(title, text).is_ok() }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

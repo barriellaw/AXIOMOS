@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. The rest is not built; stage 5 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. The rest is not built; stage 6 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -385,7 +385,7 @@ An option's value is behind `=` or is the next argument, whatever that looks lik
 **With 255 goes a sentence** on standard error that names what can't be done. Where standard error is no terminal, `MESSAGE` shows it too: programs that ask this way throw away what `zenity` says, and `Import` would again do nothing and say nothing.
 
 AniCraft 0.4.0 calls it like this, each a separate argument: `--no-markup --file-selection --file-filter "Drawing, image or sound | *.svg *.png …"`, and
-`--no-markup --file-selection --save --confirm-overwrite --file-filter "PNG image | *.png" --filename frame_0001.png`. It writes to the very path it gets, whatever its ending, so the file that the box asked about is the one that is replaced.
+`--no-markup --file-selection --save --confirm-overwrite --file-filter "PNG image | *.png" --filename frame_0001.png`. It writes to the path it gets, whatever its ending, but cuts off what is empty at its end, as most programs do. So the box refuses a name to save under that ends with a space, and `file-box` gives none back (255): otherwise the box would ask about one file and the app replace another.
 It asks about unsaved work in its own window and never through `--question`. An app that does ask that way gets 255, and what it makes of that is its own: such an app isn't claimed to work before that was tried.
 
 **3. Whose window it is.** Every window of a program has an owner: at first the program that made it. A new call, `WIN_FOR` (`0xA029`: window, process; 0 when done), names another. Only who made the window may do that (9, also for a window that isn't there), then the number must be a program's that hasn't ended (3).
@@ -393,15 +393,20 @@ The X server calls it after every `WIN_CREATE`, menus too, with the number that 
 
 - A box belongs to the first program, from the one that asks upwards through those that started it (64 steps), that owns a window. Nobody further up counts: the launcher started the app, but the app's box isn't the launcher's. Where nobody owns one, it belongs to who asks.
 - What goes for a program that waits for a file goes for that owner and all its windows: the box comes in front when one of them is, and with them later; they hear of no key, no click and no wish to close until it is answered; a second box for the same owner is 16. The X server's other windows go on.
-- **The name in the box** never comes from `WIN_FOR` or from the owner, or a program could borrow another's: `NAME asks for a file to open.` names who asks, and for `/axiom/file-box` the program that started it. The kernel notes that when a program is made (`Proc::starter`) and never changes it, whoever takes over orphans.
+- A window that the owner opens while its box is there comes in front, and the box in front of it.
+- **The name in the box** never comes from `WIN_FOR` or from the owner, or a program could borrow another's: `NAME asks for a file to open.` names who asks, and for `/axiom/file-box` the program that ran in its process before (`Proc::was`): the one that started it, or the one that became it. Who started a program is noted when it is made (`Proc::starter`) and never changed, whoever takes over orphans.
   A name is a file's name and no proof of anything. A script that calls `zenity` is named as its shell.
-- When the program that started `/axiom/file-box` ends, its box goes, as if cancelled. If it has ended before the box is there, `PICK_FILE` answers 3.
+- When the program that started `/axiom/file-box` ends, its box goes, as if cancelled. If it has ended before the box is there, `PICK_FILE` answers 3. A shell between the app and `zenity` is who started it: when the app ends and the shell still waits for the answer, the box stays, as on Linux.
 
 `WIN_FOR` is refused in a process room as all of AXIOM's own calls are.
 
 **4. The reason.** When `unpack` can't start an AppImage, for whatever reason but an option that it doesn't know (`--appimage-…`), and standard error is no terminal, it shows the same sentence with `MESSAGE` too, titled with the file's name. The launcher hands its apps `/dev/null`.
-Started from the desktop, a program has a terminal without a window, and the desktop shows what it said when it fails; so nothing is said twice.
+Started from the desktop, a Linux program has a Terminal in which the sentence stands. That goes for `file-box` too: there an app that hands on its own standard error says it behind its window. The Craft apps catch it, and get the message.
 A program that starts and ends at once for its own reasons, as for a missing library, isn't covered: nobody but the loader knows why.
+
+**5. An app that AXIOM closes.** Found while it was built: AniCraft plays an animation, needs 842 MB for it (on this computer's Linux too), and was gone without a word. What AXIOM says about a program that it closed goes to the terminal, and an app from the launcher has none.
+When AXIOM has closed a program that owns a window, and the desktop didn't start it itself, the same words come in a message, titled `NAME stopped`. Nothing comes when a program ends by itself or was ended by another.
+Nobody waits for that message, and somebody may be typing: it lies behind the front window unless that was the program's own, no key closes it before they have paused for a second, and a second one about the same name takes the first one's place.
 
 **`MESSAGE` gets limits** (`0xA007`; the kernel's own messages don't go through the call). Both texts are read first. Then: 6 for a script or a service, where nobody would read it, but not for the watcher over services; 24 when there are more than 60 windows and 12 when memory is short, as `PICK_FILE` has it.
 Of a title 200 characters count and of a text 4,000, cut before it is put into lines; more than 24 lines were never shown.
@@ -499,10 +504,12 @@ When AXIOM is only being tried, they run from the image.
 - `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms`, `folders_are_shared`: every answer of the contract above, against a list from the manual pages. `tests/rooms.rs`: the rules, without QEMU.
 - `tests/file_box.rs`, without QEMU: every row of stage 5's table, names that aren't text, and arguments made at random.
 - `a_linux_program_asks_for_a_file`: `zenity` from Terminal opens, saves, is cancelled and refuses; the path is that very file, and a no to replacing one leaves it whole.
-- `a_box_opens_over_the_app_that_asked`: two X11 programs, one of which starts `zenity`. Its box is in front of it, a click on the app brings the box back, the app hears neither key nor closing, and the other program goes on. The name in the box, a second box (16), and the end of the app, with which its box goes.
-- `a_message_has_limits`: messages without end from a program; one from a script and from a service; the watcher's own still comes.
+- `a_box_opens_over_the_app_that_asked`: two X11 programs, one of which starts `zenity`. Its box is in front of it, a click or a key brings the box back, the app hears neither key, pointer, wheel nor closing, and the other program goes on. An app that another one started has its own boxes, and one that nobody who started it is left of belongs to nobody. The name in the box, a new window of the app, a second box (16), and the end of the app, with which its box goes.
+- `a_message_has_limits`: messages without end from a program; one from a script and from a service, and one when memory is short. That the watcher's own still comes is `one_given_up_is_told`.
 - `an_app_that_cannot_start_says_why`: an AppImage that is too large, started without a terminal, shows a box with the same words; started by a script it shows none.
-- `a_craft_app_saves_a_picture`: stage 5 from the launcher's `Open` to the picture on the save disk, read on this computer. `a_full_disk_saves_no_half_picture`: the same with a full save disk. Both `SKIPPED` without the launcher or that AppImage.
+- `a_reason_takes_no_keys`: that message while somebody types into another program, and into the very one that is closed, and a second one of the same name.
+- `an_app_that_axiom_closes_has_a_reason`: a program with a window that takes all memory is gone, and a message says why; one that ends by itself leaves none, and neither does one without a window.
+- `a_craft_app_saves_a_picture`: stage 5 from the launcher's `Open` to the picture on the save disk, read on this computer. `a_full_disk_saves_no_half_picture`: the same with a full save disk. Both `SKIPPED` without the launcher, that AppImage or KVM.
 - `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.

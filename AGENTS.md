@@ -44,6 +44,7 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, headers, the record) and `squash` (the file system in an AppImage) |
+| `system/userland/src/bin/file-box/` | AXIOM's answer to `zenity`, by which Linux programs ask for a file (46): `main` (the box) and `ask` (the arguments), which makes no system calls. The portal of 51 takes its place |
 | `system/userland/src/squeeze.rs` | Decompressors for `unpack` and for PNG: gzip, zlib, xz, zstd. No system calls |
 | `system/userland/src/kit/` | For AXIOM's own apps with a window (35): `mod` (`run`, the only one with system calls), `ui` (the controls), `canvas`, `look` |
 | `system/userland/src/picture/` | Reads pictures (35): `png`, `jpeg`, `gif`, `bmp`; `show` lays one into a window. No system calls. Never in the kernel |
@@ -87,6 +88,7 @@ Deeper reference, read when the task needs it:
 | `tests/driven.rs` | The words on that line, without QEMU |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
+| `tests/file_box.rs` | What `file-box` makes of a program's arguments, without QEMU |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
@@ -135,6 +137,7 @@ cargo test --test squeeze         # only reading packages (no QEMU needed)
 cargo test --test services        # only service files, the watcher's rules, time zones and when a job is due (no QEMU needed)
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
 cargo test --test keys            # only keyboard layouts (no QEMU needed)
+cargo test --test file_box        # only what file-box makes of arguments (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test filter          # only filters over a program's own calls, beside this computer's Linux (no QEMU needed)
 cargo test --test rooms           # only the rules for rooms that programs shut themselves into (no QEMU needed)
@@ -241,6 +244,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   A marked paste that stops early still sends its end, or its program takes all that follows for more of it.
 - `PICK_FILE` clears the box, its question and its answer in one place, `unpick`, however the wait ended. The question before a file is replaced is about that very file (its number and version), and
   nothing changes the name after it. A program whose box is open hears of nothing else: a new kind of event needs that check too.
+- A box for a file belongs to `Pick::of`, a program with windows, and whatever a waiting program must not hear is asked of that and of `Body::Program`'s `of`, never of `pid`: an X11 program's windows are all the X server's. `WIN_FOR` sets that and gives no right to anything.
+  Who is named in a box comes from `Proc::was`, and who is gone from `Proc::starter`, which never changes, not from `ppid`. When either program ends, `program_gone` takes the box away.
+  A window that comes in front asks `under_its_box`, or it covers the box and the next key is lost. What nobody waited for (`reason`) takes neither the front nor a key from somebody who types.
+- `file-box` never says yes for a person: what it can't ask ends with 255, and a message with 1. In it only `main.rs` makes system calls, and nothing in `ask.rs` may panic because of an argument.
 - In `winrun` which window gets a key is decided when the key is taken out of the queue (`aim`), never when it comes: a Tab before it may still wait.
 - In `winrun`, whether Shift or Control is down is asked of `State::keys`, which goes with the message that is being handled, not of `held`.
 - A stopped program is woken by 9 and 18 only. Any new way to wait goes through `rest`, or a stop does nothing there. The watcher over services can't be stopped (`is_watcher`): turning off waits for it.
@@ -405,7 +412,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-30
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher's window; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

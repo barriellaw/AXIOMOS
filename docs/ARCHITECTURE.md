@@ -16,7 +16,7 @@ DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kern
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
-The kernel adds sixteen calls of its own (`0xA000` to `0xA00F`) so that translators can put
+The kernel adds seventeen calls of its own (`0xA000` to `0xA00F`, and `0xA029`) so that translators can put
 windows on the desktop, share the clipboard and let a person choose a file.
 
 ## From power-on to desktop
@@ -239,6 +239,7 @@ axiom/shell               command line (also /bin/sh)
 axiom/winrun              Windows translator
 axiom/dosrun              DOS translator
 axiom/unpack              opens .deb and .rpm packages and AppImages (also /bin/unpack)
+axiom/file-box            answers to `zenity`: shows AXIOM's box for a file (also /usr/local/bin/zenity)
 axiom/links               symbolic links to create at start
 axiom/files               where every file lies on the disk; written by src/image.rs, layout in system/list.rs
 bin/busybox               copied from this computer when it has one
@@ -389,7 +390,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA004` | `WIN_TITLE` | Sets a window's title |
 | `0xA005` | `EXPLAIN` | Why AXIOM can't run a file, or nothing |
 | `0xA006` | `POWER` | Turns AXIOM off, or restarts it, once its services have ended |
-| `0xA007` | `MESSAGE` | Shows a message box on the desktop |
+| `0xA007` | `MESSAGE` | Shows a message box on the desktop. Not for a script or a service, not with more than 60 windows, and of a text 4,000 characters |
 | `0xA008` | `SCREEN` | Screen size |
 | `0xA009` | `WIN_SIZE` | Resizes a window |
 | `0xA00A` | `TIME_PAGE` | Maps the time page at `mem::CLOCK` |
@@ -398,6 +399,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA00D` | `PICK_FILE` | Waits until the person has chosen a file to open, or a place to save |
 | `0xA00E` | `SETTINGS` | With 0, reads `/etc/axiom/settings` again and applies it. With 1, the number of the keyboard's layout |
 | `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
+| `0xA029` | `WIN_FOR` | For which program a window is, said by the one that made it: the X server. A box for a file belongs to all windows of the program that asked, or of the nearest one above it that has any. It decides nothing else |
 
 ## The Windows translator
 

@@ -231,6 +231,10 @@ Compiles `save/format.rs` directly. 20,000 rounds of saves cut short with random
 and 20,000 of damaged ones. What comes back is always some number of whole saves, and never less
 than what was flushed.
 
+### `tests/file_box.rs`
+
+What `/axiom/file-box` makes of the arguments that programs give `zenity`: every row of the table in spec 46, stage 5, names that aren't text, and 200,000 lists of arguments made at random. No QEMU.
+
 ### `tests/files_list.rs`
 
 No QEMU. Compares the start-up disk's list of files with the disk, and throws damaged lists at its reader.
@@ -464,6 +468,9 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `the_launcher_opens` | The ArtCraft launcher (egui, winit, Vulkan drawn by the processor): its list, a search typed on a German keyboard, closing. Skipped without `/usr/bin/artcraft-launcher`, also with `AXIOM_NO_SKIP=1` |
+| `a_craft_app_saves_a_picture`, `a_full_disk_saves_no_half_picture` | The launcher opens AniCraft 0.4.0 twice, which loads a picture through AXIOM's box and saves one; the same with a save disk that is full. Skipped, also with `AXIOM_NO_SKIP=1`, without the launcher, without the AppImage (below) and without KVM: the launcher draws about once a second then, and takes no press for a click that lasted longer than 0.8 seconds, on Linux too |
+| `the_launcher_installs` | By hand: `AXIOM_PICTURES=folder cargo test --test axiom the_launcher_installs -- --ignored --nocapture` clicks on `Install` and `Open` over the real Internet and fetches 37 MB. With `AXIOM_CUT=1` the network goes away in the middle, and nothing may be left that looks installed |
+| `a_linux_program_asks_for_a_file`, `a_box_opens_over_the_app_that_asked`, `a_message_has_limits`, `an_app_that_cannot_start_says_why`, `an_app_that_axiom_closes_has_a_reason`, `a_reason_takes_no_keys` | `zenity` as AXIOM answers it, from Terminal and from `hello-x --asks`; `MESSAGE` from anybody; an AppImage that is too large, without a terminal; an app with a window that takes all memory |
 | `brave_shows_a_page` | Brave from `/opt/brave.com/brave`, sandbox on, a profile of its own: a page from the disk, a click, a word, a link to BusyBox' web server, closing. Skipped without it, also with `AXIOM_NO_SKIP=1`. `AXIOM_WEB=https://… AXIOM_PICTURES=folder cargo test --test axiom brave_by_hand -- --ignored --nocapture` opens a real website and keeps pictures |
 | `brave_is_in_its_rooms` | The same Brave: `brave://sandbox` typed into its address bar and copied, and what `/proc` says of its programs; then number 1 of its zygote's room is ended. Skipped without Brave |
 | `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
@@ -547,6 +554,12 @@ tests/outside/<kind>/<name>.expect       committed; names a program on this comp
 programs/outside/<kind>/<name>           a program, ignored by git and left off other disks
 programs/outside/<kind>/<name>.expect    how to run it
 programs/outside/<kind>/<name>.files/    optional: what has to lie beside it, such as DLLs
+```
+
+One program there has no `.expect` file, because it needs clicks. `a_craft_app_saves_a_picture` and `a_full_disk_saves_no_half_picture` want AniCraft 0.4.0 as it came, and check its SHA-256; another version is skipped:
+
+```
+cd programs/outside/linux && curl -LO https://github.com/storytold/anicraft/releases/download/v0.4.0/anicraft-0.4.0-linux-x86_64.AppImage
 ```
 
 | Line | Meaning | Without it |

@@ -102,6 +102,8 @@ with a warning. That is used while building the first stages and never in a buil
 | `system/userland/src/bin/file-box/{main,ask}.rs` | **new**, stage 5. AXIOM's answer to `zenity` |
 | `system/userland/src/bin/unpack/main.rs` | Stage 5: says in a window why an AppImage can't start |
 | `system/kernel/src/{sys,task}.rs`, `system/userland/src/lib.rs`, `system/userland/src/bin/xserver/{main,tree}.rs` | Stage 5: `WIN_FOR`, `MESSAGE`'s limits, who started a program |
+| `src/image.rs` | Stage 6: tables for GTK and the usual typefaces |
+| `system/userland/src/bin/xserver/{tree,main}.rs`, `system/kernel/src/{desktop,sys}.rs`, `docs/ARCHITECTURE.md` | Stage 6: a window fits the screen; `SCREEN` with 1, `WIN_SIZE` moves |
 | `build.rs`, `docs/ARCHITECTURE.md` | Stage 5: `/axiom/file-box` and its other name; the table of calls |
 | `system/kernel/src/filter.rs` | **new**, 4a. Checks a filter's list and runs it. Imports nothing |
 | `system/kernel/src/{signal,sock,exec,main}.rs`, `net/` | 4a: signal 31. 4b: numbers and users as the reader sees them, each room's own network |
@@ -204,7 +206,7 @@ larger, most of it LLVM, and only when such a program is on it.
 
 **Waiting for a time far ahead.** Mesa waits for the next picture until a time that is nearly 300 years ahead. A time that a program gives is never allowed to run over in the kernel, or it is over at once.
 
-**Known and left:** the launcher brings its own title bar and gets AXIOM's too; a window higher than what is free ends behind the taskbar; a click carries no shift keys, so the program that gets the keyboard by one hears first of those at the last key, and of the right ones before the next.
+**Known and left:** the launcher brings its own title bar and gets AXIOM's too; a window higher than what is free ended behind the taskbar until stage 6; a click carries no shift keys, so the program that gets the keyboard by one hears first of those at the last key, and of the right ones before the next.
 
 **Done when** the window shows its list of apps as on Linux, a click and a word typed into its search box do what they do there, also on a German keyboard, and closing it ends it with 0.
 
@@ -411,9 +413,55 @@ Nobody waits for that message, and somebody may be typing: it lies behind the fr
 **`MESSAGE` gets limits** (`0xA007`; the kernel's own messages don't go through the call). Both texts are read first. Then: 6 for a script or a service, where nobody would read it, but not for the watcher over services; 24 when there are more than 60 windows and 12 when memory is short, as `PICK_FILE` has it.
 Of a title 200 characters count and of a text 4,000, cut before it is put into lines; more than 24 lines were never shown.
 
-**Stays out:** choosing a folder or several files, `--question`, the portal (51, which replaces `file-box`), the window that is higher than the free space, updating the launcher, signing in.
+**Stays out:** choosing a folder or several files, `--question`, the portal (51, which replaces `file-box`), the window that is higher than the free space (stage 6), updating the launcher, signing in.
 
 **Done when** a person clicks `Install` and `Open` in the launcher, loads a picture in the app and saves another, and after a restart that is on the save disk and reads as a picture on this computer. The same without the Internet runs by itself with the AppImage already there.
+
+### LibreOffice (stage 6)
+
+**Tried on 2026-12-31** with LibreOffice 24.2.7 as Ubuntu 24.04 packages it, 350 MB in `/usr/lib/libreoffice` and `/etc/libreoffice` and 142 MB of libraries, started with `/usr/lib/libreoffice/program/soffice`. Without a window it made a PDF from a text at the first try.
+With what is below, Writer and Calc open within 15 seconds in 1 GB. Typing, `=A1+A2`, menus, the boxes to open, save and print, saving as ODF and as Word's and Excel's kind, the question before unsaved work is lost, a second start beside the first, ending it from outside,
+and getting a document back after it was killed all needed nothing more. With a full save disk AXIOM's message says so, and after a restart the old document is there to the byte. This computer's LibreOffice opened what was saved: the text, the formula and its value.
+
+**Four things were in the way:**
+
+1. **GTK's picture library knows a file's kind only from `/usr/share/mime/mime.cache`.** Without that file it takes no picture for one, not even the one it shows for a missing picture, and GTK 3 ends the program. LibreOffice says that it crashed.
+2. **GTK 3's box for files needs its settings' descriptions** in `/usr/share/glib-2.0/schemas/gschemas.compiled`, and ends the program without them.
+3. **The boxes to open and to save are 1124 by 879 dots,** on Linux too. There the window manager makes them smaller. AXIOM didn't: `Save` and the list of kinds lay below the screen, and on a screen of 1280 by 800 no mouse reached them.
+4. **`fonts.conf` names no usual typeface.** Bold text came in Liberation Mono as soon as that was on the disk, because the one other typeface there has no bold letters.
+
+**1 and 2. Files for GTK** (`add_libraries`). None of them is copied where it tells what this computer has: both tables list what every installed program added, and disks get shared.
+
+| When the disk has | It gets | Made from |
+|---|---|---|
+| `libgdk_pixbuf-2.0.so.0` | `/usr/share/mime/mime.cache` | `update-mime-database` in a folder of its own with `/usr/share/mime/packages/freedesktop.org.xml` alone, and with `PKGSYSTEM_ENABLE_FSYNC=0`: 0.2 seconds instead of 6 |
+| `libgtk-3.so.0` or `libgtk-4.so.1` | `/usr/share/glib-2.0/schemas/gschemas.compiled` | `glib-compile-schemas` in the same way with `org.gtk.Settings.*` and `org.gtk.gtk4.Settings.*` |
+| `libgtk-3.so.0` | `libpixbufloader-svg.so`, what that needs, and `/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache` that names only it. GTK 3's check marks are SVG | Its own lines from this computer's file of that name |
+
+A file that is on the disk already stays. Where a tool or a source is missing, the file is left out and the disk is made all the same, as with every library. Tests make several disks at once: each has a folder of its own for that, which is gone afterwards. A disk without these libraries, so also the ISO, gets none of them.
+
+**3. A window fits the screen.** An X11 program's window that lies in no other and doesn't place itself (`override-redirect`) gets no larger than the free part. That is as wide as the screen and, in height, the screen without the bar (46), the title (34), and 4 dots above and below, as `Desk::open` has always placed windows: 1280 by 712 of 1280 by 800. Windows programs keep the limits that `winrun` has.
+
+- The kernel says how much that is: `SCREEN` (`0xA008`) with 1 gives that size, in the form of the answer to 0, which stays the whole screen. Anything else is 22.
+- **At least as large as the program says it must be:** `WM_NORMAL_HINTS` (32 bits wide, at least 7 numbers) with bit 16 has the least width and height as its 6th and 7th; without bit 16, but with bit 256 and 17 numbers, the 16th and 17th count. Numbers below 1 count as nothing. So in each direction: what was asked, but no more than the larger of free and least. Nothing gets larger than it was asked for. Steps and proportions in the hints are ignored: a terminal can get part of a line.
+- When: at `MapWindow` and at each `ConfigureWindow` while it is shown, before any memory or work is counted for the size. More than 16,384 is refused as before, also when it would be cut. The hints are read then and not watched. A window that isn't shown keeps the size that it was given, as its program may read it back.
+- **The program is told whenever a size was cut:** `ConfigureNotify` with the real one, also when that is the size the window has already and so nothing changes. GTK 3 waits for it and draws nothing before. In that case nothing is drawn or worked out anew: a program that asks for ever costs its own turn and nobody else's.
+  It is an ordinary event, not one marked as sent: no window is ever put into another one here, so its place is the root's in both. What isn't cut is told as before. When `MapWindow` fails afterwards, the smaller size stays.
+- The place that the server makes up for a window at 0, 0 is one at which it lies on the screen, if it can: programs push their menus aside from an edge that they believe near.
+- What the server says elsewhere (`GetGeometry`, `Present`, the windows inside by their gravity) goes by the real size.
+- `WIN_SIZE` moves a window without an owner that grows, each direction for itself: left or up by as much as the growth newly pushes beyond the free part, and never beyond the place at the left and upper edge where `Desk::open` begins. What a person has pushed off the screen stays there. One that gets smaller stays where it is.
+  While a mouse button is held in it nothing moves: it would run away from a pointer that pulls at its corner. This goes for Windows programs too. The X server isn't told of the move, as of none that a person makes.
+
+**4. Typefaces.** AXIOM's `fonts.conf` gives `sans-serif` to DejaVu Sans, `serif` to DejaVu Serif or Liberation Serif, `monospace` to DejaVu Sans Mono or Liberation Mono, in that order, takes `sans` for `sans-serif`, and gives any other name that isn't there to `sans-serif`. Before that, Arial, Times New Roman and Courier New go to Liberation Sans, Serif and Mono, which have the same widths: Word files name them. Where a typeface has no bold letters, fontconfig is told to have them made bolder (`embolden`), as on Linux. No more typefaces come along with it.
+
+**What LibreOffice itself needs** beside its folders is Liberation and OpenSymbol, as its package says: without them its texts are laid out otherwise than on Linux. The tests bring them along, and the recipe will.
+
+**Not mended, and only a warning or a flaw to look at:** no `/proc/self/mountinfo` (GLib calls it `/proc/mounts`), no word about changed files (`inotify`), no icon theme, so that folders in GTK's box have a stand-in, no Java, and a title above the picture shown while it starts.
+Two starts at the same moment with no profile yet: one of them may say that it can't start.
+
+**Stays out:** how a person gets LibreOffice (stages 7 and 8, 56); Impress, Draw, Base and Math; macros and extensions; printing on paper (60).
+
+**Done when** a new text and a new table are typed and saved inside AXIOM, the text with the mouse alone from `Save` on, a Word file from Linux is changed and saved, and after a restart this computer's LibreOffice reads all three: the words, the formula and its value.
 
 ### Files these programs read
 
@@ -513,7 +561,11 @@ When AXIOM is only being tried, they run from the image.
 - `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.
-- `attack`: `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
+- `libreoffice_saves_a_text_and_a_table`: as under "Done when" of stage 6. `a_full_disk_keeps_the_old_document`: a Word file is changed and saved with a full save disk; the message, and the old file after a restart. Both `SKIPPED` without LibreOffice or KVM.
+- `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
+- `tests/xserver.rs`: sizes with and without hints, hints with every kind of nonsense, a request that is cut to what is there already, menus and windows not yet shown, which nothing cuts; without a limit everything as in Xvfb.
+- `src/image.rs`: a disk with GTK has the three files, none of them names anything but the base packages, and a disk without GTK has none; what `fc-match` makes of `fonts.conf`.
+- `attack`: `SCREEN` with any number (stage 6); `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
   `attack_rooms`: rooms without end, `uid_map` written twice, by another and in pieces, rights that were given up, rooms that end while everything in them starts programs, every number (4b).
 
 ## Open questions

@@ -8520,6 +8520,45 @@ fn a_full_disk_saves_no_half_picture() {
     has(&t, &["\nout.png\n.\n"]);
     for f in [data, temp("craft-old"), temp("craft-big")] { let _ = fs::remove_file(f); }
 }
+/// From an empty `/home` to the app's first page, on the real Internet, by clicks on `Install` and `Open`. With `AXIOM_CUT` the network goes away in the middle of the download: the app must
+/// not count as installed then, and no file may lie there that looks like one.
+#[test]
+#[ignore = "by hand: fetches 37 MB from the Internet; AXIOM_PICTURES=folder, and AXIOM_CUT=1 to cut the network"]
+fn the_launcher_installs() {
+    if !ready() || !tools() { return; }
+    let Ok(launcher) = fs::read("/usr/bin/artcraft-launcher") else { println!("SKIPPED: artcraft-launcher is missing"); return };
+    let (data, cut) = (save_disk("installs", 256 << 10), std::env::var_os("AXIOM_CUT").is_some());
+    let mut d = desk_on(axiom_host::Net::Open, "installs", Some(&data), &[("/axiom/launcher", &launcher), ("/axiom/a", b"/axiom/launcher 2> /home/said\n")], &["-no-reboot"]);
+    d.appears(1);
+    d.r.end = Instant::now() + Duration::from_secs(300);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    while cards(&mut d).first() != Some(&0) { d.r.wait("the launcher's list of apps"); }
+    // It asks for the catalog first. The version stands there when it has it.
+    std::thread::sleep(Duration::from_secs(4));
+    keep_picture(&mut d, "installs-list");
+    const YELLOW: [u8; 3] = [218, 198, 4];
+    d.r.click(365, 324, 1);
+    until_dot(&mut d, 425, 345, YELLOW, "the question where to put it");
+    d.r.click(809, 539, 1);
+    // The line that grows from the left.
+    until_dot(&mut d, 80, 338, YELLOW, "the download to begin");
+    if cut {
+        d.r.say("{\"execute\":\"set_link\",\"arguments\":{\"name\":\"n0\",\"up\":false}}");
+        for n in 0..6 { std::thread::sleep(Duration::from_secs(8)); keep_picture(&mut d, &format!("installs-cut-{n}")); assert!(!dot(&mut d, 75, 225, YELLOW), "it counts as installed"); }
+    } else {
+        until_dot(&mut d, 75, 225, YELLOW, "the app to be installed");
+        keep_picture(&mut d, "installs-done");
+        opens_craft_app(&mut d, 1);
+        keep_picture(&mut d, "installs-open");
+    }
+    d.menu(0);
+    d.off("turning off after the installation");
+    let t = inside_with("installs2", "echo A\nbusybox find /home /var/tmp -type f\necho B\nbusybox sha256sum /home/Applications/*\n", &[], Some(&data));
+    println!("{t}");
+    let there = part(&t, "A", "B").contains(".AppImage\n");
+    assert!(there != cut && (cut || t.contains("5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88")), "{t}");
+    let _ = fs::remove_file(data);
+}
 /// Brave from its own package on this computer, with its sandbox on, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
 /// it may be missing even with `AXIOM_NO_SKIP`. `more` goes on the disk too, and `first` runs before it.
 fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&str, &str)]) -> Option<(Desk, PathBuf)> {

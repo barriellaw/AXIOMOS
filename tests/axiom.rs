@@ -7793,6 +7793,7 @@ fn the_last_save_is_not_lost_in_silence() {
     std::thread::sleep(Duration::from_millis(2000));
     assert!(d.c.try_wait().unwrap().is_none(), "it turned off without a word\n{}", d.log());
     // It can be used again: Terminal opens and takes keys.
+    d.r.stays();
     d.terminal("r m spc slash h o m e slash l a r g e");
     std::thread::sleep(Duration::from_millis(500));
     d.r.ends = true;

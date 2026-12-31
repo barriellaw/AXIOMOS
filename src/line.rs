@@ -79,6 +79,8 @@ impl Line {
     }
     /// From now on nothing is asked until AXIOM has started again.
     pub fn restarts(&mut self) { self.up = false; }
+    /// It stayed on after all, and can be asked again.
+    pub fn stays(&mut self) { (self.up, self.doubt) = (true, true); }
     fn send(&mut self, what: &str) -> Result<(), Silence> { self.to.write_all(what.as_bytes()).map_err(|_| { self.closed = true; Silence::Closed }) }
     fn answer(&mut self, end: Instant) -> Result<Vec<String>, Silence> {
         let mut r = Reader::default();

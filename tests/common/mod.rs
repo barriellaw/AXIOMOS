@@ -178,6 +178,11 @@ impl Remote {
         while let Some(no) = self.settled() { assert!(Instant::now() < end, "AXIOM took {what}, and then: {no}\n{}", self.state()); }
         assert!(!could || self.can() || self.ends, "AXIOM was gone after {what}. {}", self.last);
     }
+    /// AXIOM was told to turn off, and has a reason to stay on. After it once said that it is turning off nobody asks it any more: this waits until that is over, and asks again.
+    pub fn stays(&mut self) {
+        if let Some(l) = &mut self.line { l.stays(); }
+        while self.ask("settled").is_some_and(|a| a[0].contains("AXIOM is turning off")) { self.wait("AXIOM to stay on"); }
+    }
     /// AXIOM can be asked now, as far as is known.
     fn can(&self) -> bool { !self.blind && self.line.as_ref().is_some_and(|l| l.up()) }
     /// Waits for a window whose title begins like this, and gives its line.

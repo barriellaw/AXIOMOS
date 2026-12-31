@@ -78,6 +78,8 @@ pub struct Client {
     pub copies: Option<bool>, pub closed: Option<u32>, /** What it knows of the keyboard through XKEYBOARD. */ pub keys_of: crate::xkb::Keys, /** The number of its process, 0 when nobody knows, and those that started it, once somebody wanted to know. */ pub process: i32, makers: std::cell::OnceCell<Vec<i32>>, /** The windows whose size it hears of through Present, by the numbers it gave. */ pub shows: BTreeMap<u32, u32>,
 }
 pub struct Server<D: Desktop> {
+    /// How large a window can be and still be seen whole. Those that lie in no other and don't place themselves get no larger, unless they say that they must be.
+    pub space: (i32, i32),
     pub desk: D, pub screen: (u16, u16), font: Rc<Font>, pub clients: Vec<Option<Client>>, pub things: HashMap<u32, Thing>, atoms: Vec<Option<Atom>>, free: VecDeque<u32>, numbers: HashMap<Rc<str>, u32>,
     pictures: Meter, texts: Meter, pub now: u32, pub input: Input, pub clip: Copied, work: u64, /** Windows looked at since the work was last counted. */ steps: Cell<u64>, placed: i32, dropped: Vec<u32>,
     /// What to tell whoever runs the server, each once.
@@ -90,6 +92,7 @@ const OWN: &str = "_NET_SUPPORTED _NET_SUPPORTING_WM_CHECK _NET_WM_NAME _NET_WM_
 const ATOM_WINDOW: u32 = 33;
 pub const WM_HINTS: u32 = 35;
 const WM_NAME: u32 = 39;
+const WM_NORMAL_HINTS: u32 = 40;
 const WM_TRANSIENT_FOR: u32 = 68;
 /// The font's full name.
 const FONT_FULL: &str = "-axiom-fixed-medium-r-normal--18-180-72-72-c-90-iso8859-1";
@@ -108,7 +111,7 @@ impl<D: Desktop> Server<D> {
     pub fn new(desk: D, screen: (u16, u16), font: &'static [u8]) -> Self {
         let none = Window { parent: 0, kids: vec![], x: 0, y: 0, w: screen.0 as i32, h: screen.1 as i32, border: 0, only_input: false, mapped: true, menu: false, back: Fill::None, edge: Fill::None, gravity: 1, bit_gravity: 0, mask: 0, stops: 0, props: BTreeMap::new(), top: None };
         let mut s = Server {
-            desk, screen, font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], free: VecDeque::new(), numbers: HashMap::new(),
+            desk, screen, space: (LARGEST, LARGEST), font: Rc::new(Font::new(font)), clients: (0..PROGRAMS).map(|_| None).collect(), things: HashMap::new(), atoms: vec![], free: VecDeque::new(), numbers: HashMap::new(),
             pictures: Meter::new(PICTURES.0, PICTURES.1), texts: Meter::new(PROPERTIES.0, PROPERTIES.1), now: 1, input: Input::default(), clip: Copied::default(), work: 0, steps: Cell::new(0), placed: 0, dropped: vec![], log: vec![], said: HashSet::new(),
         };
         s.things.insert(ROOT, Thing { owner: !0, what: What::Window(Box::new(none)) });
@@ -543,8 +546,14 @@ impl<D: Desktop> Server<D> {
         if w.mapped { return Ok(()); }
         let (first, menu) = (w.parent == ROOT && !w.only_input, w.menu);
         if first {
-            // One that doesn't care where it is gets a place, so that windows of a program aren't all in the same one.
-            if !menu && (w.x, w.y) == (0, 0) { let n = self.placed; self.placed = (n + 1) % 7; let w = self.own(who, id)?; (w.x, w.y) = (100 + n * 26, 100 + n * 26); self.configured(id); }
+            if !menu {
+                let (old, nowhere) = ((w.w, w.h), (w.x, w.y) == (0, 0));
+                let new = self.fits(id, old);
+                if new != old { let w = self.own(who, id)?; (w.w, w.h) = new; self.follow(id, new.0 - old.0, new.1 - old.1); }
+                // One that doesn't care where it is gets a place, so that windows of a program aren't all in the same one. It lies on the screen there: programs keep their menus away from an edge.
+                if nowhere { let (n, room) = (self.placed, self.space); self.placed = (n + 1) % 7; let at = |room: i32, long: i32| (100 + n * 26).min(room - long).max(0); let w = self.own(who, id)?; (w.x, w.y) = (at(room.0, new.0), at(room.1, new.1)); }
+                if nowhere || new != old { self.configured(id); }
+            }
             self.open(who, id)?;
         }
         self.own(who, id)?.mapped = true;
@@ -553,6 +562,14 @@ impl<D: Desktop> Server<D> {
         self.unsettle(id, false);
         if first && !menu { self.focus_on(id); }
         Ok(())
+    }
+    /// The size a window gets that wants this one: in each direction no more than can be seen, or than it says it needs at least.
+    fn fits(&self, id: u32, (w, h): (i32, i32)) -> (i32, i32) {
+        let says = self.window(id).and_then(|w| w.props.get(&WM_NORMAL_HINTS)).filter(|p| p.format == 32);
+        let n = |i: usize| says.and_then(|p| p.data.get(i * 4..)?.first_chunk::<4>()).map(|b| i32::from_le_bytes(*b));
+        // The least size, or else the one it starts from.
+        let least = match (n(0).unwrap_or(0), n(6), n(16)) { (f, Some(h), _) if f & 16 != 0 => (n(5).unwrap_or(0), h), (f, _, Some(h)) if f & (16 | 256) == 256 => (n(15).unwrap_or(0), h), _ => (0, 0) };
+        (w.min(self.space.0.max(least.0)), h.min(self.space.1.max(least.1)))
     }
     fn unmap(&mut self, who: u32, id: u32) -> Res {
         let w = self.own(who, id)?;
@@ -595,7 +612,7 @@ impl<D: Desktop> Server<D> {
         }
         if new.2 == 0 || new.3 == 0 { return Err((VALUE, 0)); }
         if new.2.max(new.3) > LARGEST || new.4 > LARGEST { return Err((ALLOC, id)); }
-        let (parent, menu, only) = (w.parent, w.menu, w.only_input);
+        let (parent, menu, only, shown) = (w.parent, w.menu, w.only_input, w.mapped);
         if only && new.4 != 0 { return Err((MATCH, id)); }
         if let Some(s) = next_to && (order.is_none() || s == id || self.mine(who, s)?.parent != parent) { return Err((MATCH, s)); }
         let mut restacked = false;
@@ -611,7 +628,10 @@ impl<D: Desktop> Server<D> {
             p.kids.insert(to.min(p.kids.len()), id);
             restacked = to != at;
         }
-        if new == old && !restacked { return Ok(()); }
+        let asked = (new.2, new.3);
+        if parent == ROOT && !menu && !only && shown { (new.2, new.3) = self.fits(id, asked); }
+        // Whoever asked for more waits to hear what it got. Nothing is drawn for that.
+        if new == old && !restacked { if asked != (new.2, new.3) { self.configured(id); } return Ok(()); }
         if new != old {
             let sized = (new.2, new.3) != (old.2, old.3);
             if let Some(desk) = self.window(id).and_then(|w| w.top.as_ref()).map(|t| t.desk) {

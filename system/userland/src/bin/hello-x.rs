@@ -7,6 +7,8 @@
 //! that file is gone, for `--stranger`, which tries the same, and `--liar`, whose name looks as if that one had started it.
 //! `--asks NAME` opens a large window with that name and writes into `/home/NAME` what it hears. At O it asks for a file through `zenity`, at S the same through a shell, at D
 //! twice at once, and at E it asks and ends a second and a half later. At M it takes memory until AXIOM closes it, and at Q it ends with an error of its own.
+//! `--fits` opens a window larger than any screen here and writes into `/home/fits` each size it is told and each click. At S it asks for a small one, at G for the large one again, and at K it
+//! says that it needs 1000 by 750, and asks for more.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -68,6 +70,7 @@ fn main() {
     if a == "--stranger" || a == "--liar" { return helps(&mut s, base, root, &a[2..], std::fs::read_to_string("/tmp/window").unwrap().split(' ').next().unwrap().parse().unwrap()); }
     if a == "--child" { return helps(&mut s, base, root, &a[2..], std::env::args().nth(2).unwrap().parse().unwrap()); }
     if a == "--asks" { return asks(&mut s, window, root); }
+    if a == "--fits" { return fits(&mut s, window, root); }
     if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
@@ -88,6 +91,35 @@ fn main() {
     }
 }
 
+fn fits(s: &mut UnixStream, window: u32, root: u32) {
+    let out = std::fs::OpenOptions::new().append(true).create(true).open("/home/fits").unwrap();
+    let say = |t: String| (&out).write_all(t.as_bytes()).unwrap();
+    // Keys, buttons, and what becomes of the window.
+    s.write_all(&request(1, 0, &[window, root, 0, 1000 << 16 | 1500, 1 << 16, 0, 2 | 1 << 11, 0x204080, 5 | 1 << 17], &[])).unwrap();
+    s.write_all(&request(18, 0, &[window, 39, 31, 8, 4], b"fits")).unwrap();
+    s.write_all(&request(8, 0, &[window], &[])).unwrap();
+    let size = |w: u32, h: u32| request(12, 0, &[window, 12, w, h], &[]);
+    loop {
+        let e = heard(s);
+        match e[0] & 127 {
+            2 => match e[1] {
+                39 => s.write_all(&size(300, 200)).unwrap(),
+                42 => s.write_all(&size(1500, 1000)).unwrap(),
+                45 => {
+                    let mut hints = vec![window, 40, 41, 32, 18, 16, 0, 0, 0, 0, 1000, 750];
+                    hints.resize(5 + 18, 0);
+                    s.write_all(&request(18, 0, &hints, &[])).unwrap();
+                    s.write_all(&size(1100, 900)).unwrap();
+                }
+                _ => {}
+            },
+            4 => say(format!("click {} {}\n", u32at(&e, 24) & 0xFFFF, u32at(&e, 24) >> 16)),
+            22 => say(format!("size {} {}\n", u32at(&e, 20) & 0xFFFF, u32at(&e, 20) >> 16)),
+            0 => { say(format!("error {} for request {}\n", e[1], e[10])); std::process::exit(1) }
+            _ => {}
+        }
+    }
+}
 fn asks(s: &mut UnixStream, window: u32, root: u32) {
     let name = std::env::args().nth(2).unwrap();
     let out = std::fs::OpenOptions::new().append(true).create(true).open(format!("/home/{name}")).unwrap();

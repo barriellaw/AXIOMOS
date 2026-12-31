@@ -149,6 +149,8 @@ pub fn welcome() {
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
+/// How large the inside of a window can be that is seen whole: where `Desk::open` puts one, between the title above it and the bar.
+pub fn free_size() -> u64 { let d = desk(); (d.w as u64) << 32 | (d.h - BAR - TITLE - 8).max(1) as u64 }
 
 // ---- called from programs ----
 /// A program's window. With an owner it's a menu: no frame, placed at `x`, `y` in the owner.
@@ -195,10 +197,17 @@ pub fn has_event(pid: i32) -> bool { desk().wins.iter().any(|w| matches!(&w.body
 pub fn win_event(pid: i32) -> Option<[u32; 6]> {
     desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events, asked, .. } if *p == pid => { let e = events.pop_front(); if e.is_some_and(|e| e[1] == 5) { *asked = 0; } e } _ => None })
 }
+/// One that grows stays on the screen, as far as it was there. What a person has pushed off it stays off, and nothing moves under a button that is held: whoever pulls at a corner would chase it.
 pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return Err(22); }
+    let (sw, sh, held) = { let d = desk(); (d.w, d.h, matches!(d.drag, Drag::Inside(i) if i == id)) };
     let n = mine(id).ok_or(9)?;
     if mem::tight((w * h * 4) as usize) { return Err(12); }
+    if n.owner == 0 && !held {
+        // By how much it reaches beyond the end now, less what it did before, but not beyond the beginning.
+        let back = |at: i32, old: i32, new: i32, first: i32, end: i32| at - ((at + new - end).max(0) - (at + old - end).max(0)).clamp(0, (at - first).max(0));
+        (n.x, n.y) = (back(n.x, n.w, w, 0, sw), back(n.y, n.h, h, TITLE + 4, sh - BAR - 4));
+    }
     (n.w, n.h, n.face) = (w, h, Canvas::new(w, h));
     desk().dirty = true;
     Ok(())

@@ -461,6 +461,137 @@ fn titles_and_the_window_manager() {
     p.set(&mut s, 0, ROOT, 23, 31, 8, b"mine");
     assert_eq!((p.ask(&mut s, q(20, 0).w(ROOT).ws(&[23, 0, 0, 9]))[1], other.ask(&mut s, q(20, 0).w(ROOT).ws(&[23, 0, 0, 9]))[1]), (8, 0));
 }
+/// What a program says about its window's size: the least it needs, or else the size it starts from.
+fn hints(p: &P, s: &mut S, w: u32, flags: u32, least: (i32, i32), base: (i32, i32)) {
+    let mut v = [0i32; 18];
+    (v[0], v[5], v[6], v[15], v[16]) = (flags as i32, least.0, least.1, base.0, base.1);
+    p.set(s, 0, w, 40, 41, 32, &v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+}
+/// The size a program gets as an answer, and all sizes it was told of since it was last heard.
+fn sizes(p: &P, s: &mut S, w: u32) -> ((u16, u16), Vec<(u16, u16)>) {
+    let told = p.hear(s).iter().filter(|e| e[0] & 127 == 22 && u32at(e, 8) == w).map(|e| (u16at(e, 20), u16at(e, 22))).collect();
+    let g = p.ask(s, q(14, 0).w(w));
+    ((u16at(&g, 16), u16at(&g, 18)), told)
+}
+fn resize(p: &P, s: &mut S, w: u32, to: (u32, u32)) { p.say(s, q(12, 0).w(w).h(12).h(0).ws(&[to.0, to.1])); }
+#[test]
+fn a_window_gets_no_larger_than_the_screen() {
+    let mut s = server();
+    s.space = (1280, 712);
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 1124, 879], EVENTS, &[STRUCTURE]);
+    // One that keeps to the lower right corner of it, as a button would.
+    let k = p.window(&mut s, w, [1000, 800, 50, 20], 1 << 5, &[9]);
+    // As long as nobody sees it, it is what the program made.
+    assert_eq!(sizes(&p, &mut s, w), ((1124, 879), vec![]));
+    p.map(&mut s, w);
+    let (now, told) = sizes(&p, &mut s, w);
+    assert_eq!((now, told.last()), ((1124, 712), Some(&(1124, 712))));
+    assert_eq!((only(&s).w, only(&s).h), (1124, 712));
+    let g = p.ask(&mut s, q(14, 0).w(k));
+    assert_eq!((i16at(&g, 12), i16at(&g, 14)), (1000, 633));
+    // It asks again, and nothing changes. GTK 3 draws nothing until it hears what became of it.
+    s.flush();
+    let before = only(&s).paints;
+    for _ in 0..3 { resize(&p, &mut s, w, (1124, 879)); s.flush(); assert_eq!(sizes(&p, &mut s, w), ((1124, 712), vec![(1124, 712)])); }
+    assert_eq!(only(&s).paints, before, "nothing changed, and it was painted again");
+    // Each direction for itself, and what fits is left alone.
+    for (asked, got) in [((2000, 300), (1280, 300)), ((300, 2000), (300, 712)), ((1280, 712), (1280, 712)), ((640, 480), (640, 480)), ((16384, 16384), (1280, 712))] {
+        resize(&p, &mut s, w, asked);
+        assert_eq!(sizes(&p, &mut s, w), (got, vec![got]), "{asked:?}");
+        assert_eq!((only(&s).w, only(&s).h), got);
+    }
+    // What it already is, is no change, and says nothing.
+    resize(&p, &mut s, w, (1280, 712));
+    assert_eq!(sizes(&p, &mut s, w), ((1280, 712), vec![]));
+}
+/// A program without a wish gets a place from the server. It keeps its menus away from the screen's edges, so the window mustn't seem to hang over one.
+#[test]
+fn a_made_up_place_is_on_the_screen() {
+    let mut s = server();
+    s.space = (1280, 712);
+    let mut p = P::new(&mut s);
+    for (i, (asked, at)) in [((1280, 712), (0, 0)), ((1200, 600), (80, 112)), ((300, 200), (152, 152)), ((2000, 2000), (0, 0)), ((300, 700), (204, 12))].into_iter().enumerate() {
+        let w = p.window(&mut s, ROOT, [0, 0, asked.0, asked.1], 0, &[]);
+        p.map(&mut s, w);
+        let g = p.ask(&mut s, q(14, 0).w(w));
+        assert_eq!((i16at(&g, 12), i16at(&g, 14)), at, "{i}");
+    }
+    // One with a wish keeps it.
+    let w = p.window(&mut s, ROOT, [1000, 500, 900, 900], 0, &[]);
+    p.map(&mut s, w);
+    let g = p.ask(&mut s, q(14, 0).w(w));
+    assert_eq!((i16at(&g, 12), i16at(&g, 14), u16at(&g, 16), u16at(&g, 18)), (1000, 500, 900, 712));
+}
+#[test]
+fn a_window_stays_as_large_as_it_must_be() {
+    // What it says, what it asks for, what it gets.
+    let all = [
+        (16, (1124, 750), (0, 0), (1124, 879), (1124, 750)), (16, (1300, 100), (0, 0), (2000, 879), (1300, 712)),
+        // Nothing gets larger than it was asked for.
+        (16, (800, 900), (0, 0), (600, 400), (600, 400)), (16, (800, 900), (0, 0), (600, 800), (600, 800)),
+        // Without a least size the one it starts from counts, and with one it doesn't.
+        (256, (0, 0), (1124, 760), (1124, 879), (1124, 760)), (16 | 256, (10, 10), (1124, 760), (1124, 879), (1124, 712)),
+        // Without its bit a number says nothing.
+        (0, (1124, 750), (1124, 760), (1124, 879), (1124, 712)), (8, (1124, 750), (0, 0), (1124, 879), (1124, 712)),
+        // Nonsense.
+        (16, (-5, i32::MIN), (0, 0), (1500, 879), (1280, 712)), (16, (i32::MAX, i32::MAX), (0, 0), (1500, 879), (1500, 879)), (!0, (0, -1), (i32::MAX, 0), (1500, 879), (1280, 712)),
+    ];
+    for (i, (flags, least, base, asked, got)) in all.into_iter().enumerate() {
+        for later in [false, true] {
+            let mut s = server();
+            s.space = (1280, 712);
+            let mut p = P::new(&mut s);
+            let first = if later { (300, 200) } else { asked };
+            let w = p.window(&mut s, ROOT, [0, 0, first.0, first.1], EVENTS, &[STRUCTURE]);
+            hints(&p, &mut s, w, flags, least, base);
+            p.map(&mut s, w);
+            if later { resize(&p, &mut s, w, (asked.0 as u32, asked.1 as u32)); }
+            assert_eq!(sizes(&p, &mut s, w).0, got, "{i} {later}");
+            assert_eq!((only(&s).w, only(&s).h), got, "{i} {later}");
+        }
+    }
+    // Properties that are too short, or no list of numbers of 32 bits.
+    for (format, long) in [(32, 0), (32, 4), (32, 24), (8, 72), (16, 72)] {
+        let mut s = server();
+        s.space = (1280, 712);
+        let mut p = P::new(&mut s);
+        let w = p.window(&mut s, ROOT, [0, 0, 1124, 879], 0, &[]);
+        p.set(&mut s, 0, w, 40, 41, format, &vec![0x11u8; long]);
+        p.map(&mut s, w);
+        assert_eq!((only(&s).w, only(&s).h), (1124, 712), "{format} {long}");
+    }
+}
+#[test]
+fn only_windows_with_a_frame_are_made_to_fit() {
+    let mut s = server();
+    s.space = (1280, 712);
+    let mut p = P::new(&mut s);
+    // One without a frame says itself where it is: a menu, or a program over the whole screen.
+    let m = p.window(&mut s, ROOT, [0, 0, 1280, 800], OVERRIDE | EVENTS, &[1, STRUCTURE]);
+    p.map(&mut s, m);
+    assert_eq!(sizes(&p, &mut s, m).0, (1280, 800));
+    resize(&p, &mut s, m, (1300, 900));
+    assert_eq!(sizes(&p, &mut s, m).0, (1300, 900));
+    // Those inside others can be of any size.
+    let w = shown(&mut s, &mut p, 0);
+    let k = p.window(&mut s, w, [0, 0, 3000, 3000], 0, &[]);
+    p.map(&mut s, k);
+    resize(&p, &mut s, k, (4000, 4000));
+    assert_eq!(sizes(&p, &mut s, k).0, (4000, 4000));
+    // Hidden, it keeps what it is given, and is cut when it is shown again.
+    p.say(&mut s, q(10, 0).w(w));
+    resize(&p, &mut s, w, (900, 900));
+    assert_eq!(sizes(&p, &mut s, w).0, (900, 900));
+    p.map(&mut s, w);
+    assert_eq!(sizes(&p, &mut s, w).0, (900, 712));
+    // Who says nothing about a screen gets no limit.
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = p.window(&mut s, ROOT, [0, 0, 3000, 2000], 0, &[]);
+    p.map(&mut s, w);
+    assert_eq!((only(&s).w, only(&s).h), (3000, 2000));
+}
 #[test]
 fn menus_belong_to_the_newest_window() {
     let mut s = server();

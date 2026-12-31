@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. The rest is not built; stage 6 is next.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. The rest is not built; stage 7 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -514,7 +514,7 @@ When AXIOM is only being tried, they run from the image.
    missing. One page from the disk, then the web.
 4. **The filter (4a), then rooms (4b).** Brave with its sandbox: `brave://sandbox` says so, and a hostile program can't get out.
 5. **The launcher installs and starts a Craft app** as an AppImage.
-6. **LibreOffice** opens, changes and saves a text and a table. Its files open the same on Linux.
+6. **LibreOffice** opens, changes and saves a text and a table. Its files open the same on Linux. Built.
 7. **The Brave recipe**: built from source, sums recorded, that build used in all tests.
 8. **On from the start:** the full image, icons in the menu, links open in Brave.
 9. **A day in it:** ten named web pages, a video, a download, 30 tabs, printing to PDF, copy and
@@ -558,6 +558,10 @@ When AXIOM is only being tried, they run from the image.
 - `a_reason_takes_no_keys`: that message while somebody types into another program, and into the very one that is closed, and a second one of the same name.
 - `an_app_that_axiom_closes_has_a_reason`: a program with a window that takes all memory is gone, and a message says why; one that ends by itself leaves none, and neither does one without a window.
 - `a_craft_app_saves_a_picture`: stage 5 from the launcher's `Open` to the picture on the save disk, read on this computer. `a_full_disk_saves_no_half_picture`: the same with a full save disk. Both `SKIPPED` without the launcher, that AppImage or KVM.
+- `libreoffice_saves_a_text_and_a_table`: stage 6 as under its "Done when". `a_full_disk_keeps_the_old_document`: a changed Word file and a full save disk. Both `SKIPPED` without LibreOffice or KVM.
+- `a_window_fits_the_screen`: `hello-x --fits`, which asks for more than the screen, says how large it must be, and grows at the edge, also with a button held.
+- `tests/xserver.rs`: what a window gets for every kind of hint, that the program is told, that asking again draws nothing, and that menus, hidden windows and windows inside others stay as they are.
+- `gtk_finds_its_files_and_they_tell_nothing`, `usual_names_of_typefaces_lead_somewhere` (`cargo test --lib image`): the made tables name nothing but what belongs to every system, and what fontconfig answers for the usual names.
 - `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.

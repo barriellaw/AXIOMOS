@@ -5,6 +5,8 @@
 //! copies and never says what: both then wait until AXIOM's clipboard is empty.
 //! `--family` opens a window that a program started by one it starts tries to draw in and to read, as browsers do. Its number is in `/tmp/window` then, until
 //! that file is gone, for `--stranger`, which tries the same, and `--liar`, whose name looks as if that one had started it.
+//! `--asks NAME` opens a large window with that name and writes into `/home/NAME` what it hears. At O it asks for a file through `zenity`, at S the same through a shell, at D
+//! twice at once, and at E it asks and ends a second and a half later.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -63,6 +65,7 @@ fn main() {
     if a == "--family" { return family(&mut s, window, root); }
     if a == "--stranger" || a == "--liar" { return helps(&mut s, base, root, &a[2..], std::fs::read_to_string("/tmp/window").unwrap().split(' ').next().unwrap().parse().unwrap()); }
     if a == "--child" { return helps(&mut s, base, root, &a[2..], std::env::args().nth(2).unwrap().parse().unwrap()); }
+    if a == "--asks" { return asks(&mut s, window, root); }
     if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
@@ -83,6 +86,35 @@ fn main() {
     }
 }
 
+fn asks(s: &mut UnixStream, window: u32, root: u32) {
+    let name = std::env::args().nth(2).unwrap();
+    let out = std::fs::OpenOptions::new().append(true).create(true).open(format!("/home/{name}")).unwrap();
+    let (protocols, delete) = (atom(s, "WM_PROTOCOLS"), atom(s, "WM_DELETE_WINDOW"));
+    // Keys, buttons and the wheel.
+    s.write_all(&request(1, 0, &[window, root, 0, 600 << 16 | 900, 1 << 16, 0, 2 | 1 << 11, 0x204080, 5], &[])).unwrap();
+    s.write_all(&request(18, 0, &[window, 39, 31, 8, name.len() as u32], name.as_bytes())).unwrap();
+    s.write_all(&request(18, 0, &[window, protocols, 4, 32, 1, delete], &[])).unwrap();
+    s.write_all(&request(8, 0, &[window], &[])).unwrap();
+    let start = |program: &str, args: &[&str]| std::process::Command::new(program).args(args).stdout(out.try_clone().unwrap()).stderr(out.try_clone().unwrap()).spawn().unwrap();
+    let zenity = || start("zenity", &["--file-selection", "--filename=/home/d/letter.txt"]);
+    let say = |t: String| (&out).write_all(t.as_bytes()).unwrap();
+    loop {
+        let e = heard(s);
+        match e[0] & 127 {
+            2 => match e[1] {
+                32 => { let mut c = zenity(); std::thread::spawn(move || c.wait()); }
+                39 => { let mut c = start("busybox", &["sh", "-c", "zenity --file-selection; echo and its shell"]); std::thread::spawn(move || c.wait()); }
+                // Both at once: one of them has to be told that there is a box already.
+                40 => { let (mut a, mut b) = (zenity(), zenity()); let out = out.try_clone().unwrap(); std::thread::spawn(move || { let mut codes = [a.wait(), b.wait()].map(|s| s.unwrap().code().unwrap()); codes.sort(); (&out).write_all(format!("two boxes: {codes:?}\n").as_bytes()).unwrap(); }); }
+                26 => { zenity(); std::thread::sleep(Duration::from_millis(1500)); std::process::exit(0); }
+                k => say(format!("key {k}\n")),
+            },
+            4 => say(format!("button {}\n", e[1])),
+            33 if u32at(&e, 8) == protocols && u32at(&e, 12) == delete => say("asked to close\n".into()),
+            _ => {}
+        }
+    }
+}
 fn family(s: &mut UnixStream, window: u32, root: u32) {
     s.write_all(&request(1, 0, &[window, root, 0, 50 << 16 | 50, 1 << 16, 0, 0], &[])).unwrap();
     s.write_all(&request(43, 0, &[], &[])).unwrap();

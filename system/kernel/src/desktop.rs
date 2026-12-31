@@ -29,7 +29,7 @@ enum Body {
     About,
     Message { lines: Vec<String> },
     /// `asked`: when it was told that the person wants it closed. 0: it wasn't, or it has read that.
-    Program { pid: i32, events: VecDeque<[u32; 6]>, asked: u64 },
+    Program { pid: i32, /** For which program it is: its maker, until the X server says otherwise. */ of: i32, events: VecDeque<[u32; 6]>, asked: u64 },
     /// A question. `from` is the window it is about, which waits for the answer. Enter gives the marked button and
     /// Escape the last one.
     Ask { lines: Vec<String>, buttons: Vec<String>, mark: usize, from: Option<u64>, then: Then },
@@ -86,7 +86,7 @@ const PIECE: usize = 4096;
 /// `says`: what the first line tells, which is the kernel's. `loose`: capitals don't matter to the program. `first`: the name it suggested. `list`: Enter
 /// means what is selected in the list, and not the name. `sure`: the file they are asked about,
 /// its number and its version.
-struct Pick { pid: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: (String, u64, u64), born: u64 }
+struct Pick { pid: i32, /** To whose windows it belongs, and who is gone when nobody waits for it any more; 0 when that is only the program itself. */ of: i32, starter: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: (String, u64, u64), born: u64 }
 /// How long the answer may be, in bytes. A program couldn't use a longer path.
 pub const LONGEST: usize = 4096;
 /// What the answer is for. `Paste`: into which window, and the count of the clipboard they were asked about.
@@ -157,7 +157,7 @@ pub fn win_create(title: &str, w: i32, h: i32, owner: u64, x: i32, y: i32) -> Re
     if d.wins.len() > 60 { return Err(24); }
     if mem::tight((w * h * 4) as usize) { return Err(12); }
     let at = if owner != 0 { mine(owner).map(|o| (o.x + x, o.y + y)) } else { None };
-    let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, events: VecDeque::new(), asked: 0 });
+    let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, of: task::cur().proc.pid, events: VecDeque::new(), asked: 0 });
     if let Some((x, y)) = at { let (sw, sh) = (d.w, d.h - BAR); let n = d.wins.last_mut().unwrap(); (n.bare, n.owner, n.x, n.y) = (true, owner, x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0))); }
     Ok(id)
 }
@@ -191,7 +191,7 @@ static SEEN: Global<u64> = Global::new(0);
 pub fn events_seen() -> u64 { *SEEN.get() }
 pub fn has_event(pid: i32) -> bool { desk().wins.iter().any(|w| matches!(&w.body, Body::Program { pid: p, events, .. } if *p == pid && !events.is_empty())) }
 pub fn win_event(pid: i32) -> Option<[u32; 6]> {
-    desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events, asked } if *p == pid => { let e = events.pop_front(); if e.is_some_and(|e| e[1] == 5) { *asked = 0; } e } _ => None })
+    desk().wins.iter_mut().find_map(|w| match &mut w.body { Body::Program { pid: p, events, asked, .. } if *p == pid => { let e = events.pop_front(); if e.is_some_and(|e| e[1] == 5) { *asked = 0; } e } _ => None })
 }
 pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return Err(22); }
@@ -203,12 +203,30 @@ pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
 }
 pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
-pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); if let Some(id) = d.picks(pid) { unpick(id); } d.dirty |= n != d.wins.len(); }
+pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len();
+    // The boxes in which it asked, or in which AXIOM's stand-in for `zenity` asked for it: nobody is left to take the answer.
+    while let Some(id) = desk().wins.iter().find(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid || p.starter == pid)).map(|w| w.id) { unpick(id); }
+}
+/// The X server makes the windows of others, and says here for whom. That decides only which windows a box for a file belongs to.
+pub fn win_for(id: u64, whose: impl FnOnce() -> Result<i32, i32>) -> Result<(), i32> {
+    let Some(Win { body: Body::Program { of, .. }, .. }) = mine(id) else { return Err(9) };
+    *of = whose()?;
+    Ok(())
+}
+/// The program to whose windows a box belongs that this one asks for: the nearest that has one, from itself upwards through those that started it. A launcher
+/// further up has nothing to do with it. One that has ended leads nowhere: whoever took over its children didn't start them.
+fn belongs(d: &Desk, p: &Rc<Proc>) -> i32 {
+    let started = core::iter::successors(Some(p.clone()), |p| task::proc(p.starter)).take(64).take_while(|p| p.exited.get().is_none());
+    started.map(|p| p.pid).find(|n| d.wins.iter().any(|w| matches!(w.body, Body::Program { of, .. } if of == *n))).unwrap_or(p.pid)
+}
 /// Opens the box in which a person chooses a file for this program.
 pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, ending: &str) -> Result<u64, i32> {
     let (p, d, (w, h)) = (&task::cur().proc, desk(), (620, 470));
     if crate::alone(p) { return Err(6); }
-    if d.picks(p.pid).is_some() { return Err(16); }
+    // AXIOM's stand-in for `zenity` asks for whoever started it, and that one is named.
+    let asks = if p.exe.borrow().as_str() == "/axiom/file-box" && p.starter != 0 { Some(task::proc(p.starter).filter(|s| s.exited.get().is_none()).ok_or(3)?) } else { None };
+    let of = belongs(d, p);
+    if d.picks(of).is_some() || d.wins.iter().any(|w| matches!(&w.body, Body::Files { pick: Some(q), .. } if q.pid == p.pid)) { return Err(16); }
     if d.wins.len() > 60 { return Err(24); }
     // The nearest folder that is there. Nobody means the root when they name one that is gone.
     let mut path = if start.is_empty() { "/home".into() } else { fs::normalize(&task::cur().base().cwd.borrow().text, start) };
@@ -220,16 +238,16 @@ pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, endin
     let name = &fs::split(name).1.chars().take(crate::name::LONGEST).collect::<String>()[..];
     let items = list(&path, true);
     let sel = if save { 0 } else { items.iter().position(|i| i.name == name).unwrap_or(0) };
-    let who = brief(&p.name());
+    let who = brief(&asks.as_ref().unwrap_or(p).name());
     let says = format!("{} asks for a {}", if who.is_empty() { "A program" } else { &who }, if save { "place to save." } else { "file to open." });
     log_passing!("[axiom] {says}");
     // In front only when that program is, apart from messages: whoever does something else goes on with it.
     let front = d.wins.iter().rposition(|w| !w.hidden && !matches!(w.body, Body::Message { .. }));
-    let ours = front.is_some_and(|i| match &d.wins[i].body { Body::Program { pid, .. } => *pid == p.pid, Body::Term { tty, .. } => p.tty.borrow().as_ref().is_some_and(|t| Rc::ptr_eq(t, tty)), _ => false });
+    let ours = front.is_some_and(|i| match &d.wins[i].body { Body::Program { of: o, .. } => *o == of, Body::Term { tty, .. } => p.tty.borrow().as_ref().is_some_and(|t| Rc::ptr_eq(t, tty)), _ => false });
     let title = if title.is_empty() { if save { "Save as" } else { "Open" } } else { title };
     // An ending that isn't one could lead to another folder than the box shows.
     let ending = if ending.chars().any(|c| odd(c, loose)) { "" } else { ending };
-    let pick = Pick { pid: p.pid, says, save, loose, ending: ending.into(), name: name.into(), first: name.into(), list: false, why: String::new(), sure: (String::new(), 0, 0), born: arch::now_ns() };
+    let pick = Pick { pid: p.pid, of, starter: asks.map_or(0, |s| s.pid), says, save, loose, ending: ending.into(), name: name.into(), first: name.into(), list: false, why: String::new(), sure: (String::new(), 0, 0), born: arch::now_ns() };
     let id = d.open(title, w, h, Body::Files { path, items, sel, top: 0, pick: Some(pick) });
     let win = d.wins.pop().unwrap();
     d.wins.insert(if ours { front.unwrap() + 1 } else { 0 }, win);
@@ -666,11 +684,11 @@ impl Desk {
     }
     /// The question about this window that waits for an answer, or the box for a file that its program waits for.
     fn question(&self, id: u64) -> Option<u64> {
-        let pid = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Program { pid, .. } => Some(pid), _ => None });
-        self.wins.iter().find(|w| matches!(w.body, Body::Ask { from: Some(f), .. } if f == id)).map(|w| w.id).or_else(|| self.picks(pid?))
+        let of = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Program { of, .. } => Some(of), _ => None });
+        self.wins.iter().find(|w| matches!(w.body, Body::Ask { from: Some(f), .. } if f == id)).map(|w| w.id).or_else(|| self.picks(of?))
     }
-    /// The box in which somebody chooses a file for this program.
-    fn picks(&self, pid: i32) -> Option<u64> { self.wins.iter().find(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid)).map(|w| w.id) }
+    /// The box in which somebody chooses a file for the program with these windows.
+    fn picks(&self, of: i32) -> Option<u64> { self.wins.iter().find(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.of == of)).map(|w| w.id) }
     /// The answer to a program that asked for a file.
     fn chosen(&mut self, id: u64, path: String) { unpick(id); self.picked.push((id, path)); }
     fn lift(&mut self, id: u64) {
@@ -1069,7 +1087,7 @@ impl Desk {
         self.dirty |= moved || was != b;
         let (mx, my, bar) = (self.mx, self.my, self.h - BAR);
         // Programs that wait for a file hear of nothing else meanwhile, but that a button was let go.
-        let busy: Vec<i32> = self.wins.iter().filter_map(|w| match &w.body { Body::Files { pick: Some(p), .. } => Some(p.pid), _ => None }).collect();
+        let busy: Vec<i32> = self.wins.iter().filter_map(|w| match &w.body { Body::Files { pick: Some(p), .. } => Some(p.of), _ => None }).collect();
         if moved {
             match self.drag {
                 Drag::Move(id, dx, dy) => if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) { w.x = mx - dx; w.y = (my - dy).clamp(TITLE, bar - 4); },
@@ -1088,7 +1106,7 @@ impl Desk {
                 _ => {
                     let inside = if let Drag::Inside(id) = self.drag { Some(id) } else { None };
                     let top = self.wins.iter_mut().rev().find(|w| !w.hidden && (inside == Some(w.id) || inside.is_none() && mx >= w.x && mx < w.x + w.w && my >= w.y - TITLE && my < w.y + w.h));
-                    if let Some(w) = top && let Body::Program { events, pid, .. } = &mut w.body && !busy.contains(pid) && (inside.is_some() || my >= w.y) {
+                    if let Some(w) = top && let Body::Program { events, of, .. } = &mut w.body && !busy.contains(of) && (inside.is_some() || my >= w.y) {
                         let e = [w.id as u32, 2, (mx - w.x) as u32, (my - w.y) as u32, b as u32, 0];
                         // Only the latest position matters to a program that is behind.
                         match events.back_mut() { Some(l) if l[1] == 2 => { *l = e; *SEEN.get() += 1; } _ => if events.len() < 256 { tell(events, e) } }
@@ -1117,7 +1135,7 @@ impl Desk {
                 Body::Files { items, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, items.len() as i32 - 1) as usize,
                 Body::Settings { page, places, sel, .. } => *sel = (*sel as i32 + wheel).clamp(0, offers(page, places).len() as i32 - 1) as usize,
                 Body::Notes { text, .. } => { text.begin(matches!(self.drag, Drag::Inside(id) if id == w.id)); text.go((text.y as i32 + wheel * 3).max(0) as usize) }
-                Body::Program { events, pid, .. } => if !busy.contains(pid) { tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]) },
+                Body::Program { events, of, .. } => if !busy.contains(of) { tell(events, [w.id as u32, 7, wheel as u32, 0, 0, 0]) },
                 _ => {}
             }
         }
@@ -1136,7 +1154,7 @@ impl Desk {
         let id = was.filter(|was| !k.down && self.wins.iter().any(|w| w.id == *was)).unwrap_or(id);
         // Shift, Control or Alt alone may be the beginning of Alt+F4, which means this window and not what would come in front of it.
         let alone = matches!(k.code, 0x2A | 0x36 | 0x1D | 0x9D | 0x38 | 0xB8);
-        if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { pid, .. } if self.picks(pid).is_some())) { if !alone { self.raise(id); } return; }
+        if k.down && self.wins.iter().any(|w| w.id == id && matches!(w.body, Body::Program { of, .. } if self.picks(of).is_some())) { if !alone { self.raise(id); } return; }
         let w = self.wins.iter_mut().find(|w| w.id == id).unwrap();
         if let Body::Program { events, .. } = &mut w.body {
             if events.len() < 256 { tell(events, [id as u32, if k.down { 1 } else { 6 }, k.code as u32, k.ch as u32, k.shift as u32 | (k.ctrl as u32) << 1 | (k.alt as u32) << 2 | (k.third as u32) << 3 | (k.caps as u32) << 4, k.layout as u32]); }
@@ -1424,14 +1442,14 @@ pub fn windows() -> String {
 pub fn unsettled(but: &[u64]) -> Option<String> {
     let d = desk();
     if ps2::waits() || !d.queue.is_empty() || d.stopping.is_some() { return Some("what was typed or clicked last isn't handled yet".into()); }
-    let picking = |pid: i32| d.wins.iter().any(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid));
+    let picking = |of: i32| d.picks(of).is_some();
     for w in d.wins.iter().filter(|w| !w.hidden && !but.contains(&w.id)) {
         let why = match &w.body {
             Body::Term { proc: Some(p), .. } if p.exited.get().is_some() => "has a program that has just ended",
             Body::Term { proc: Some(_), tty, .. } if tty.pending() > 0 => "has keys that its program hasn't read",
             Body::Term { paste: Some(_), .. } => "hasn't taken all that was pasted",
             // It has a loop of its own while its box is open, and asks for no events. Nor does one that was stopped.
-            Body::Program { pid, .. } if picking(*pid) || task::proc(*pid).is_none_or(|p| p.stopped.get() != 0) => continue,
+            Body::Program { pid, of, .. } if picking(*of) || task::proc(*pid).is_none_or(|p| p.stopped.get() != 0) => continue,
             Body::Program { events, .. } if !events.is_empty() => "hasn't taken its events",
             Body::Program { pid, .. } if task::proc(*pid).is_some_and(|p| p.heard.get() < 2) => "hasn't finished with its last event",
             Body::Files { pick: Some(p), .. } if young(p) => "takes no press yet",

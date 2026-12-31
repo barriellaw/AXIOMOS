@@ -19,7 +19,7 @@ impl Base {
 
 /// What all threads of one program share.
 pub struct Proc {
-    pub pid: i32, pub ppid: Cell<i32>, pub pgid: Cell<i32>, pub sid: Cell<i32>,
+    pub pid: i32, /** Who made it, 0 for AXIOM itself. Never changed, whoever takes over orphans. */ pub starter: i32, pub ppid: Cell<i32>, pub pgid: Cell<i32>, pub sid: Cell<i32>,
     /** That of its first thread, for `/proc`. */ pub base: RefCell<Rc<Base>>, pub exe: RefCell<String>, pub cmdline: RefCell<Vec<u8>>,
     pub threads: Cell<u32>, pub exited: Cell<Option<i32>>, /** How it ends, once that is said: threads that are on their way out don't change it. */ ends: Cell<Option<i32>>, pub cpu_ns: Cell<u64>,
     pub tty: RefCell<Option<Rc<Tty>>>, pub actions: RefCell<Box<[Action; 65]>>, /** Signals for no thread in particular. */ waits: Waits,
@@ -401,7 +401,7 @@ pub fn new_proc(ppid: i32, from: Option<&Proc>, base: Rc<Base>, room: Option<Rc<
     let pid = number_in(&room);
     for r in core::iter::successors(Some(&room), |r| r.up.as_ref()) { r.living.set(r.living.get() + 1); }
     let p = Rc::new(Proc {
-        pid, ppid: Cell::new(ppid), pgid: Cell::new(from.map_or(pid, |f| f.pgid.get())), sid: Cell::new(from.map_or(pid, |f| f.sid.get())),
+        pid, starter: ppid, ppid: Cell::new(ppid), pgid: Cell::new(from.map_or(pid, |f| f.pgid.get())), sid: Cell::new(from.map_or(pid, |f| f.sid.get())),
         base: RefCell::new(base), exe: RefCell::new(from.map_or(String::new(), |f| f.exe.borrow().clone())),
         cmdline: RefCell::new(from.map_or(Vec::new(), |f| f.cmdline.borrow().clone())),
         threads: Cell::new(0), exited: Cell::new(None), ends: Cell::new(None), bounds: Cell::default(), cpu_ns: Cell::new(0), tty: RefCell::new(from.and_then(|f| f.tty.borrow().clone())),

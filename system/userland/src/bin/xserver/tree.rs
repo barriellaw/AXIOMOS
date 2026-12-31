@@ -7,6 +7,8 @@ use crate::{clip::Copied, draw::*, input::*, proto::*};
 /// What the desktop does for windows without a parent. `menu` is the window it belongs to and the place in it.
 pub trait Desktop {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64>;
+    /// Says for which process a window is. A box in which that one, or what it started, asks for a file then belongs to it.
+    fn is_for(&mut self, win: u64, process: i32);
     fn size(&mut self, win: u64, w: u16, h: u16) -> bool;
     fn paint(&mut self, win: u64, px: &[u32]);
     fn title(&mut self, win: u64, t: &str);
@@ -527,6 +529,7 @@ impl<D: Desktop> Server<D> {
         let place = of.and_then(|o| { let (x, y) = self.on_screen(o); Some((self.window(o)?.top.as_ref()?.desk, at.0 - x, at.1 - y)) });
         let title = self.title(id);
         let desk = self.desk.create(&title, ww as u16, wh as u16, place).ok_or((ALLOC, id))?;
+        if let Some(p) = self.client(who).map(|c| c.process).filter(|p| *p > 0) { self.desk.is_for(desk, p); }
         if let Some(w) = self.window_mut(id) { w.top = Some(Top { desk, of, face, owner, _cost: cost, dirty: true, stale: true }); }
         Ok(())
     }

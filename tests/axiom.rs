@@ -1928,6 +1928,22 @@ fn attack() {
     for at in [KERNEL, NOWHERE] { assert!(matches!(why(call!(0, f, at, 8)), -14 | -22)); }
     assert_eq!(call!(3, f), 0);
     let small = call!(0xA000, c"small".as_ptr(), 10, 10, 0, 0, 0);
+    // Whose window it is, says only who made it, and only a program that is there can have it. Somebody who may not is told that first.
+    let me = call!(39);
+    assert_eq!((call!(0xA029, small, me), call!(0xA029, small, call!(110)), call!(0xA029, small, me)), (0, 0, 0));
+    for n in [0, -1, -me, i32::MIN as i64, i32::MAX as i64] { assert_eq!((why(call!(0xA029, small, n)), why(call!(0xA029, small + 1000, n))), (-3, -9), "{n}"); }
+    for w in [0, -1, i64::MIN, i64::MAX] { assert_eq!(why(call!(0xA029, w, me)), -9, "{w}"); }
+    let mut s = 0i32;
+    let other = call!(57);
+    if other == 0 { call!(231, !(why(call!(0xA029, small, call!(39))) == -9 && why(call!(0xA029, small, me)) == -9) as i32); }
+    // It has ended, and nobody has asked how yet. Its window is nobody's then.
+    let mut about = [0u8; 128];
+    assert_eq!(call!(247, 1, other, about.as_mut_ptr(), 4 | 0x100_0000, 0), 0);
+    assert_eq!((why(call!(0xA029, small, other)), call!(61, other, &raw mut s, 0, 0), s, why(call!(0xA029, small, other))), (-3, other, 0, -3));
+    // A message is read before anything is said about it, and has an end.
+    let long = [vec![b'm'; 2 << 20], vec![0]].concat();
+    for at in [KERNEL, NOWHERE] { assert_eq!((why(call!(0xA007, at, c"m".as_ptr())), why(call!(0xA007, c"m".as_ptr(), at))), (-14, -14)); }
+    assert_eq!((why(call!(0xA007, long.as_ptr(), c"m".as_ptr())), why(call!(0xA007, c"m".as_ptr(), long.as_ptr())), why(call!(0xA007, c"m".as_ptr(), c"m".as_ptr()))), (-7, -7, -6));
     let mut large = vec![];
     let refused = loop { let w = call!(0xA000, c"large".as_ptr(), 4096, 4096, 0, 0, 0); if w < 0 { break why(w); } large.push(w); };
     assert_eq!((refused, why(call!(0xA009, small, 4096, 4096))), (-12, -12));
@@ -2564,7 +2580,7 @@ fn attack_rooms() {
         call!(81, root);
         bad.extend([call!(2, held.as_ptr(), 0) >= 0, call!(2, text("/new").as_ptr(), 0o101, 0o600) >= 0, call!(83, text("new").as_ptr(), 0o755) == 0, call!(88, text("/").as_ptr(), text("new").as_ptr()) == 0, call!(133, text("new").as_ptr(), 0o100600, 0) == 0, call!(91, root, 0o777) == 0]);
         bad.extend([call!(161, text("/").as_ptr()) == 0, call!(272, NEW) == 0, call!(56, NEW | 17, 0, 0, 0, 0) >= 0, call!(59, text("/bin/busybox").as_ptr(), 0, 0) == 0]);
-        bad.extend((0xA000..0xA028).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
+        bad.extend((0xA000..0xA030).filter(|n| *n != 0xA00A).map(|n| call!(n, 0, 0, 0, 0, 0) >= 0));
         bad
     });
     const COUNTS: i64 = 0x2000_0000;
@@ -3756,6 +3772,68 @@ fn a_linux_program_asks_for_a_file() {
     // A script has nobody to ask, and nobody to show anything to.
     let t = inside("filebox3", "zenity --file-selection\necho code $?\nzenity --info --text a\necho code $?\nzenity\necho code $?\n", &[]);
     has(&unlogged(&t), &["Nobody is there to answer: a script or a service asks.\ncode 255\nNobody is there to read this: a script or a service says it.\ncode 255\nAXIOM's box for files wasn't told what to ask for, so nothing was done.\ncode 255\n"]);
+}
+/// The X server makes the windows of all Linux programs, and the box is asked for by a program that the app started. It is the app's all the same: over its window, and as long
+/// as it is there, the app hears of nothing else. Other programs go on.
+#[test]
+fn a_box_opens_over_the_app_that_asked() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("whose", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let go = [PLACES, "/t/first --asks one &\nsleep 1\n/t/second --asks two\n"].concat();
+    let mut d = desk_with("whose", &data, &[("/t/first", &hello), ("/t/second", &hello), ("/t/go", go.as_bytes())]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    d.r.until_window("one");
+    d.r.until_window("two");
+    let front = |d: &mut Desk| { d.r.settle("the windows"); d.r.windows().unwrap().into_iter().find(|w| w.contains(" front ")).unwrap() };
+    // The bar has Programs, Terminal, these two and then the box.
+    let bar = |d: &mut Desk, i: u32| { d.r.click(116 + 170 * i + 40, 776, 1); d.r.settle("a window from the bar"); };
+    bar(&mut d, 2);
+    assert!(front(&mut d).ends_with("program \"one\""));
+    d.keys("o");
+    d.said("] first asks for a file to open.", 1);
+    d.r.settle("a box that has just come");
+    assert!(front(&mut d).contains("files \"Open\""), "the box is behind the app");
+    // A click on the app, its cross, a key, and its place in the bar: the box is what they get, every time.
+    let line = d.r.windows().unwrap().into_iter().find(|w| w.ends_with("\"one\"")).unwrap();
+    let at: Vec<i32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
+    let (x, y, w) = (at[1], at[2], at[3]);
+    for (i, j) in [(x + 8, y + 300), (x + w - 18, y - 18)] { d.r.click(i as u32, j as u32, 1); assert!(front(&mut d).contains("files \"Open\""), "after a click at {i} {j}: {:?}", d.r.windows()); }
+    bar(&mut d, 2);
+    assert!(front(&mut d).contains("files \"Open\""));
+    // The other one hears its keys meanwhile.
+    bar(&mut d, 3);
+    assert!(front(&mut d).ends_with("program \"two\""));
+    d.keys("x");
+    bar(&mut d, 2);
+    d.keys("ret");
+    d.r.settle("the answer");
+    assert!(front(&mut d).ends_with("program \"one\""), "{:?}", d.r.windows());
+    d.keys("x");
+    // Through a shell it is the same app's, and the shell that asks. It is called what its file is called.
+    d.keys("s");
+    d.said("] busybox asks for a file to open.", 1);
+    d.r.settle("a box that has just come");
+    assert!(front(&mut d).contains("files \"Open\""));
+    d.keys("esc");
+    // Two at once: one box, and a sentence for the other.
+    d.r.settle("no box");
+    d.keys("d");
+    d.said("] first asks for a file to open.", 2);
+    d.r.until_window("Files");
+    d.keys("alt+f4");
+    d.r.settle("a box that has just come");
+    d.keys("ret");
+    d.r.settle("the answer");
+    // Nobody is left to take an answer: the box goes with the app.
+    d.keys("e");
+    d.said("] first asks for a file to open.", 3);
+    while d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"") || w.ends_with("\"one\"")) { d.r.wait("the box to go with its app"); }
+    d.menu(0);
+    d.off("turning off after boxes of an X11 program");
+    let t = inside_with("whose2", "cat /home/one\necho .\ncat /home/two\necho .\n", &[], Some(&data));
+    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
+    let _ = fs::remove_file(data);
 }
 /// A program that says something without end fills neither the screen nor the memory, and a service says nothing: only the watcher speaks for it.
 #[test]

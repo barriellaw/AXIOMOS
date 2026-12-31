@@ -24,6 +24,8 @@ impl tree::Desktop for Screen {
         let n = syscall(WIN_CREATE, [cstr(title).as_ptr() as u64, w as u64, h as u64, of, x as u64, y as u64]);
         (n > 0).then_some(n as u64)
     }
+    // One that has ended meanwhile is no program any more, and then the window stays the server's.
+    fn is_for(&mut self, win: u64, process: i32) { syscall(WIN_FOR, [win, process as u64, 0, 0, 0, 0]); }
     fn size(&mut self, win: u64, w: u16, h: u16) -> bool { syscall(WIN_SIZE, [win, w as u64, h as u64, 0, 0, 0]) >= 0 }
     fn paint(&mut self, win: u64, px: &[u32]) { syscall(WIN_PAINT, [win, px.as_ptr() as u64, 0, 0, 0, 0]); }
     fn title(&mut self, win: u64, t: &str) { syscall(WIN_TITLE, [win, cstr(t).as_ptr() as u64, 0, 0, 0, 0]); }

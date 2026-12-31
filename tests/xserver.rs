@@ -39,7 +39,7 @@ use tree::{Desktop, MAKERS, Server};
 struct Win { title: String, w: u16, h: u16, menu: Option<(u64, i32, i32)>, px: Vec<u32>, paints: usize }
 impl Win { fn at(&self, x: usize, y: usize) -> u32 { self.px[y * self.w as usize + x] } }
 #[derive(Default)]
-struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool, /** Who started which process, and how often that was asked. */ family: BTreeMap<i32, i32>, asked: std::cell::Cell<u32> }
+struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool, /** For which process each window is. */ whose: Vec<(u64, i32)>, /** Who started which process, and how often that was asked. */ family: BTreeMap<i32, i32>, asked: std::cell::Cell<u32> }
 impl Desktop for Desk {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64> {
         if self.full { return None; }
@@ -47,6 +47,7 @@ impl Desktop for Desk {
         self.wins.insert(self.next, Win { title: title.into(), w, h, menu, ..Default::default() });
         Some(self.next)
     }
+    fn is_for(&mut self, win: u64, process: i32) { self.whose.push((win, process)); }
     fn size(&mut self, win: u64, w: u16, h: u16) -> bool { let v = self.wins.get_mut(&win).unwrap(); (v.w, v.h) = (w, h); true }
     fn paint(&mut self, win: u64, px: &[u32]) { let v = self.wins.get_mut(&win).unwrap(); assert_eq!(px.len(), v.w as usize * v.h as usize); v.px = px.to_vec(); v.paints += 1; }
     fn title(&mut self, win: u64, t: &str) { self.wins.get_mut(&win).unwrap().title = t.into(); }
@@ -547,6 +548,18 @@ fn about(b: &mut P, w: u32, own: u32, on: u32, one: u32, g: u32) -> [Vec<(&'stat
         ("grab a key", q(33, 0).w(w).h(0).b(&[38, 1, 1, 0, 0, 0])), ("moves", q(39, 0).w(w).ws(&[0, 0])), ("give it the keyboard", q(42, 0).w(w).w(0)), ("a picture for it", q(53, 24).w(id + 1001).w(w).h(5).h(5)), ("clear", q(61, 0).w(w).hs(&at)),
         ("copy from", q(62, 0).w(w).w(on).w(g).hs(&area)), ("copy inside", q(62, 0).w(w).w(w).w(g).hs(&area)), ("plane from", q(63, 0).w(w).w(on).w(g).hs(&area).w(1)), ("read", q(73, 2).w(w).hs(&at).w(!0)), ("choose", choose(w, 2, 1 << 6)), ("rotate", q(114, 0).w(w).h(1).h(0).w(39)),
     ]]
+}
+/// The desktop is told whose each window is, menus too, and nothing about one that nobody knows. The menu that a helper opens is the helper's.
+#[test]
+fn the_desktop_hears_whose_a_window_is() {
+    let mut s = server();
+    let mut new = |process: i32| { let p = P::new(&mut s); s.client(p.who).unwrap().process = process; p };
+    let (mut a, mut b, mut nobody) = (new(10), new(11), new(0));
+    for p in [&mut a, &mut nobody, &mut b] { let w = p.window(&mut s, ROOT, [0, 0, 50, 40], BACK, &[5]); p.map(&mut s, w); }
+    // One that asks for no frame, as menus do.
+    let m = a.window(&mut s, ROOT, [5, 5, 20, 20], BACK | 1 << 9, &[6, 1]);
+    a.map(&mut s, m);
+    assert_eq!(s.desk.whose, [(1, 10), (3, 11), (4, 10)]);
 }
 /// Browsers draw from a process of their own. It may look at the size of its program's window and draw in it, and nothing else; and nobody else may that.
 #[test]

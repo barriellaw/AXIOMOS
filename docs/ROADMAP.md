@@ -6,7 +6,7 @@ from looking for things that seem to work and don't. Items 37 to 62 were written
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
 those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
 what was left out everywhere or listed as in no spec. Items 83 to 96 were written at `694f24f`, so that AXIOM can be
-what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody. Every item
+what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody; 106 to 111 at `9bfff6f`, from faults in `docs/STATUS.md` that no spec had taken on. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -79,6 +79,12 @@ from one.
 | Turning off asks about Notes only | `ask_stop` in `desktop.rs`. Spec 103 |
 | A mistake in Files, Notes, Monitor or Settings stops the computer | They are in `desktop.rs`. Spec 104 |
 | Nothing says what fills the disk | `save/mod.rs` says only that it is full. Spec 105 |
+| The kernel sleeps a millisecond although there is work, and one long call stops everybody | `task::run_all`, `Open::read` in `fs.rs`; measured in `docs/STATUS.md`. Spec 106 |
+| The terminal says it is an `xterm` and never answers, has no mouse and misreads some signs | `csi` in `term.rs`, `Tty::out`. Spec 107 |
+| More than a dozen calls are known to answer otherwise than Linux | `docs/STATUS.md`. Spec 108 |
+| Fonts with PostScript outlines are refused, coloured emoji are boxes | `fonts` and `describe` in `system/font/truetype.rs`. Spec 109 |
+| GIFs stand still, colour profiles are ignored, WebP doesn't open | `system/userland/src/picture/`. Spec 110 |
+| Text boxes of Windows programs have no undo, and there is no box for colours | `control` in `winrun/gui.rs`; no `ChooseColorW`. Spec 111 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -209,6 +215,9 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 99 | [Groups nobody can leave](specs/99-groups.md) | none; 88, 73, 51 | medium | 48, 63, 73, 78 and 88 each need one, and would each make their own |
 | 100 | [The same answers as Linux](specs/100-same-answers.md) | none; 20 | medium | Makes a list of work by itself: each fault with the few lines that show it |
 | 101 | [An AXIOM that tests and agents can use](specs/101-driving-axiom.md) | none; 58 for stage 5 | medium | Stages 1 and 2 built 2026-12-30: `again.sh`, clicks stay behind the keys typed before them, and tests ask AXIOM whether a click arrived and is done with. An agent can't look at its own window |
+| 106 | [Nobody waits for a long call](specs/106-long-calls.md) | none | medium | Every start of a program costs a millisecond, a pipe stops at 64 MB a second, and 200 reading threads freeze the screen for 12 seconds |
+| 107 | [A terminal that programs can rely on](specs/107-terminal.md) | none | medium | `vim` and `tmux` ask the terminal questions that it never answers; no mouse in any of them |
+| 108 | [The known differences from Linux, mended](specs/108-known-differences.md) | none | medium, in small pieces | Nineteen differences with nobody to mend them, one of which hands out the kernel's addresses |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -243,6 +252,9 @@ It also needs 14, 20 and 35.
 | 103 | [Turning off without losing work](specs/103-turning-off-without-losing-work.md) | none; 40, 50, 51, 90 | medium | What isn't saved in any program but Notes is lost without a word |
 | 104 | [Files, Notes, Monitor and Settings as programs](specs/104-the-desktops-apps-as-programs.md) | 101; 29 for stage 2; 103 for stage 3; 28, 33, 102 for stage 4 | large | They run in the kernel: a wrong index in a list stops the computer |
 | 105 | [Room on the disk](specs/105-room-on-the-disk.md) | 39, 40; 35, 28, 57, 63, 50, 56, 73, 93 | medium | 40 keeps earlier versions, and nobody would know why nothing is free |
+| 109 | [Fonts of every common kind](specs/109-font-kinds.md) | none | medium | The fonts that Linux brings for Chinese, Japanese and Korean are refused |
+| 110 | [More kinds of picture](specs/110-picture-kinds.md) | none | medium | Most pictures saved from a website are WebP and don't open |
+| 111 | [What small Windows programs still miss](specs/111-small-windows-programs.md) | none for stages 1 to 3; 09 for stage 4 | medium | Control+Z does nothing in any Windows text box |
 
 ### Gate 3: a company can depend on it
 
@@ -339,6 +351,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 101 | Stages 3 and 4 | `desktop.rs`, `sys.rs`, `task.rs` | Stage 4 lets an agent look at its own window |
 | 102 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | 3 to 5 after 28's stage 3 |
 | 103 | Stages 1 to 4 | `desktop.rs`, `gui.rs` |  |
+| 106 | All stages | `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` | Agree with whoever builds 90: both change `run_all` |
+| 107 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 1 is nearly all in `term.rs`; only its keys are in `desktop.rs`. `sys.rs` and `task.rs` change a little, in stage 2 |
+| 108 | All stages, row by row | `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` | Good for a first piece of work. Tell the others which row you are in |
+| 109 | All stages | none | Hardly meets anybody |
+| 110 | All stages | none | Hardly meets anybody |
+| 111 | Stages 1 to 3 | `gui.rs` | Stage 4 waits for 09 |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
@@ -346,6 +364,8 @@ and 76 are ground others stand on; 79 and 78 are what sets AXIOM apart, and rest
 widen who can use it.
 
 **Of 97 to 105,** 101 and 100 come first: they make what everybody else builds easier to trust. Then 99, before 88, 73 and 48's stage 2 make groupings of their own; then 97 and 98, the riskiest, which touches `mem.rs` and `arch.rs`. Then 103 and 102. 104 waits for 101, and most of it for 29 and 103; 105 for 40.
+
+**Of 106 to 111,** 106 comes first: it makes every script, every build and every test of AXIOM's own quicker, and its first stage only measures. Then row 5 of 108, which stops handing out the kernel's addresses, and stages 1 and 2 of 107. 109, 110 and 111 meet hardly anybody, so they can go on beside anything.
 
 With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
@@ -521,7 +541,9 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Noticing that a virtual computer was copied (`vmgenid`) | Two copies would make the same random numbers for a moment. It matters when many copies of one saved state are started, which nobody does with AXIOM yet. Then a rule for 49 |
 | Certificates that were taken back | Browsers bring their own lists. For `fetch`, updates and the store a list has to come from somewhere every day; 53 can carry one when 62 has somebody who keeps it |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
-| Swap | 1024 MB is enough for the programs that run. `mem::alloc_user` already refuses politely |
+| Swap, or packing memory when it is short | The large programs that were tried take most of QEMU's 1024 MB: AniCraft 842 MB, and PhotoCraft doesn't fit (`docs/STATUS.md`). But a real PC has 8 GB or more, and `mem::alloc_user` refuses politely until then. Again when the diary of 48 has more than two programs closed for lack of memory. Then packing in memory comes first: it needs no disk and wears none out |
+| `RENDER`, more ways to draw for X11 programs | Every program that was tried goes on without it, and draws by itself. Again when LibreOffice (46, stage 6) or another program that people need shows otherwise; then it is a stage of 46 |
+| Small pictures beside the clock for programs in the back | No program that ran asked for them. They need D-Bus on Linux and `Shell_NotifyIcon` on Windows, and 57 has a better place for what a program wants to say |
 
 ## Keeping this file true
 

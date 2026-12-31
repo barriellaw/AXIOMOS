@@ -419,7 +419,6 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   signal 18 from elsewhere lets both go on.
 - Signals from 32 on don't queue: one of each waits, and the next is lost. A record sent with 129 or 297 arrives with its code, its error and the 16 bytes at 16, not all 128. Signal 17 doesn't say how much time the child used.
 - Timers (222) don't run on the clocks 3 to 6 and 11, a thread's own time among them (error 95), and a program has 32 at most.
-- `pipe` with room for only one more open file answers 24, as it should, but the first of its two ends stays open (read in the code, not tried).
 - Typing in line mode knows fewer keys than Linux: Control+W and Control+V do nothing special, Control+H always rubs out, other control letters are shown as they are and not as `^A`, and reading a terminal at a
   place (`pread`) answers 11 instead of 29.
 - A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
@@ -494,7 +493,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   start-up disk, never among a person's files.
 - The converters in Windows' C library (`mbstowcs` and its kin) turn bytes that are no letter into U+FFFD, where Windows says no. File names are refused before that; other text isn't.
 - **The kernel's small pieces of memory never become whole pages again.** A program that has enough of them taken, for example by opening long listings until nothing is left, leaves an AXIOM in which
-  other programs can't start, also after it ended. Found on 2026-12-28 when the names in a step of `attack` had to get shorter. Older than that; in no spec.
+  other programs can't start, also after it ended. Found on 2026-12-28 when the names in a step of `attack` had to get shorter. Older than that. Spec 48, stage 7.
 - Writing to a link that leads to nothing (`echo x > link`) puts a file in the link's place; Linux makes the file it leads to. Deleting `f/` deletes the file `f`; Linux says it is no folder. Both seen on 2026-12-28.
 - A path that takes over 4096 bytes on the save disk isn't saved, and a byte that is no text takes four there. The desktop says so, once in each start; `sync` still answers that all went well. A file that was saved and is then moved that deep is gone
   after the next start, from its old place too. Tried on 2026-12-28.
@@ -523,7 +522,6 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - On 2026-12-27 `attack` failed once on GitHub: after its last part 4 kB less was free than before. It passed 40 of 40 times on the owner's computer,
   and 560 further rounds of that part lost nothing. The kernel never gives back the pages its small objects once needed, so a rare new peak would
   explain it. That isn't proven. Spec 48, stage 7. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
-- Programs can't be stopped and continued (signals 19 to 22). Spec 24.
 - AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
 - **When memory runs out, the program that asks next is closed,** and that may be one that did nothing wrong: one that only writes to memory it has had all along, because `fork` promised it twice, or the
   server for Linux programs' windows. Closing the largest instead is spec 48. The watcher over services is spared.
@@ -641,10 +639,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
-`docs/ROADMAP.md` gives the full list of 105 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 111 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
 (files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written), 27 (the start-up disk read as needed), 30 (letters, sizes and font files) and 35 (the picture viewer and the kit for apps) are built, and so is 19 (packages and AppImages).
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 86 are not. Parts 37 to 105 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 92 are not. Parts 37 to 111 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

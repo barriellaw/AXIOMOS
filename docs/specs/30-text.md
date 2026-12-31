@@ -49,10 +49,10 @@ keyboards type.
 ## Out of scope
 
 - Chinese, Japanese and Korean in AXIOM's own lettering: thousands of shapes. Windows programs show them with a
-  TrueType file that has them (stage 4), such as WenQuanYi or IPA. The Noto fonts for them have PostScript outlines and don't work.
+  TrueType file that has them (stage 4), such as WenQuanYi or IPA. The Noto fonts for them have PostScript outlines and don't work: 109.
 - Right-to-left and joined scripts (Arabic, Hebrew, Hindi). They need text shaping. Spec 59, which
   also has input methods.
-- Colour emoji. PostScript outlines (`CFF `) inside font files. Hinting programs, small ready-made pictures and variable shapes in them: of such a font the standard shape is shown. Kerning.
+- Colour emoji. PostScript outlines (`CFF `) inside font files. Hinting programs, small ready-made pictures and variable shapes in them: of such a font the standard shape is shown. Now 109, but for hinting. Kerning: 59.
 
 ## Design
 
@@ -269,7 +269,7 @@ compares it with this computer's `wcwidth`.
   Default: leave it; it goes into "Known gaps".
 - **Fonts from this computer for tests of `truetype.rs`.** Default: use one that is there, and
   print `SKIPPED` otherwise. GitHub's runner has `fonts-dejavu-core` and `ffmpeg`.
-- **PostScript outlines.** Most free fonts for Chinese, Japanese and Korean have them. Default: a stage of its own, when a program needs it.
+- **PostScript outlines.** Most free fonts for Chinese, Japanese and Korean have them. 109 has them.
 
 ## Documents to write from
 

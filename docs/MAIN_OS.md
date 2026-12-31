@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 105 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 111 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -60,6 +60,9 @@ These are other people's programs. They run unchanged, get the same questions as
 | What a program started can be ended whole | A service whose child leaves its session and forks twice: after `services stop`, `ps` shows nothing of it | 99 |
 | Linux programs get Linux's answers | `AXIOM_TWIN=all cargo test --test twin`: no difference that `tests/answers/known.txt` doesn't name with a reason | 100 |
 | A failed test means something is broken | `./again.sh` with each test that `docs/STATUS.md` calls unexplained, 1,000 times on a busy computer: none fails, or it is known why | 101 |
+| Work isn't slowed by waiting for nothing | `waits spawns 1000` takes under half a second, `waits pipes 1000` under two; while `waits holds 200 64` runs, the pointer moves at least 5 times a second | 106 |
+| The terminal is what it says it is | `vim`, `tmux`, `less`, `htop` and `mc`, ten minutes each, with the mouse: no stray letters. A file full of questions, shown with `cat`, types nothing | 107 |
+| What is known to differ from Linux is mended | `differs all` here and in AXIOM: the same lines, but for those that `docs/STATUS.md` explains | 108 |
 
 ## Gate 2: everyone can use it, and trust it
 
@@ -93,6 +96,9 @@ These are other people's programs. They run unchanged, get the same questions as
 | Turning off loses nothing | Unsaved work in four programs of different kinds, then `Turn off`: each can be saved on the way. The plug pulled while typing in Notes: at most 35 seconds are missing | 103 |
 | A mistake in an app doesn't stop the computer | End Files, Notes, Monitor and Settings with signal 11 in the middle of their work: everything else goes on | 104 |
 | People can see what fills the disk | On a disk with earlier versions, a try and apps the lines of the page add up to its size, and what it says a deletion gives is what comes free | 105 |
+| Fonts that people have work | Every font file of an ordinary Linux computer is in the list of a Windows program, or `AXIOM_TRACE=1` says why not; a line of Japanese in Noto Sans CJK | 109 |
+| Pictures from phones and websites open | Twenty moving GIFs, ten photos with a wide profile, twenty WebP files: beside another computer nobody sees a difference | 110 |
+| A slip in a Windows program can be taken back | In three small Windows programs a deleted paragraph comes back with Control+Z, and by the right button's menu | 111 |
 
 ## Gate 3: a company can depend on it
 

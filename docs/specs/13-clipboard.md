@@ -232,6 +232,7 @@ message, exit 1, and the clipboard stays as it was. Typing `copy` in the shell s
 
 - **A second selection that pastes with the middle button, as on Linux desktops.** Default:
   no; one clipboard, and middle click in the terminal pastes it. 07 gives the same text for both names while no X11 program has selected something.
+  Once a program in the terminal has the mouse (107), the middle button is that program's, and pastes with Shift.
 - **File filters in the chooser** (`*.txt`). Default: show everything; add later.
 - **Should `PICK_FILE` be offered to DOS programs?** Default: no; nothing in DOS asks.
 - **Line ends pasted at AXIOM's prompt.** Default: spaces, while a line there is one line.

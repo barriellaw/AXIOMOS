@@ -75,6 +75,7 @@ more. 35 put moving them off until "the kit has proved itself", and `docs/STATUS
 
 ### Settings
 
+- If 107's stage 4 is built, the row `Sound when a terminal calls` comes along; it is a line in the settings file like the others.
 - Reads and changes `/etc/axiom/settings` with `settings/text.rs`, by `#[path]`: `change` alters one line and nothing else. Then calls `SETTINGS` op 0. **What it shows is what is in use,** from `/proc/axiom`, as `AGENTS.md` wants, never what the file says. `These choices last until AXIOM is turned off.` from `keeps`.
 - **In the order `choose` has:** the zone is looked for first; `/etc/axiom` is made if it isn't there; a link is followed, and the file it leads to is changed; one that leads nowhere, or something that is no file, gets the sentence of today; and `Programs keep their old time: /etc/localtime is no file.` stays. Read `choose` line by line before it goes.
 - **Somebody else may write at the same moment:** it writes with `REPLACE`, and after a 116 it begins anew with the new contents, 3 times at most.

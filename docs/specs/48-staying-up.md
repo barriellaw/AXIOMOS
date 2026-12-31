@@ -130,7 +130,8 @@ memory until it restarts. `docs/STATUS.md` names it, and stage 4's 1% can't be h
 - Who does the thirty days? Default: the owner, once the seven days have passed, with a backup
   made every day by the other system until then.
 - Swap to disk? Default: no; look again if the diary has more than two "closed because memory ran
-  out".
+  out". Then packing pages in memory is tried before a disk: it needs none. On a real PC with 8 GB
+  that may never come; in QEMU's 1 GB two large apps are enough.
 
 ## Documents to write from
 

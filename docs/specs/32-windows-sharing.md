@@ -180,7 +180,10 @@ Windows programs that are connected to the keeper). Not found is error 87.
 ## Open questions
 
 - **How slow is a named wait?** Two messages and two task switches; not measured. Default: write
-  the number down in the commit; if it is over 100 microseconds, look at the scheduler first.
+  the number down in the commit; if it is over 100 microseconds, look at the scheduler first: 106, stage 2.
+- **Window messages between two programs** (`FindWindow`, then `SendMessage` or `WM_COPYDATA`), by
+  which a second start hands its file to the first? Default: not here; again when a program that
+  somebody wants asks for it. What one program may send another is a question for 51 too.
 
 ## Documents to write from
 

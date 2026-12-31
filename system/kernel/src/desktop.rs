@@ -27,7 +27,8 @@ enum Body {
     /// `since`: when this page came.
     Settings { page: Page, places: Vec<(String, String)>, sel: usize, top: usize, why: &'static str, since: u64 },
     About,
-    Message { lines: Vec<String> },
+    /// `until`: no key closes it before then, and each one puts that off.
+    Message { lines: Vec<String>, until: u64 },
     /// `asked`: when it was told that the person wants it closed. 0: it wasn't, or it has read that.
     Program { pid: i32, /** For which program it is: its maker, until the X server says otherwise. */ of: i32, events: VecDeque<[u32; 6]>, asked: u64 },
     /// A question. `from` is the window it is about, which waits for the answer. Enter gives the marked button and
@@ -86,7 +87,7 @@ const PIECE: usize = 4096;
 /// `says`: what the first line tells, which is the kernel's. `loose`: capitals don't matter to the program. `first`: the name it suggested. `list`: Enter
 /// means what is selected in the list, and not the name. `sure`: the file they are asked about,
 /// its number and its version.
-struct Pick { pid: i32, /** To whose windows it belongs, and who is gone when nobody waits for it any more; 0 when that is only the program itself. */ of: i32, starter: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: (String, u64, u64), born: u64 }
+struct Pick { pid: i32, /** To whose windows it belongs. */ of: i32, /** Who started `file-box`, or 0: the box goes when that one ends, or the program itself. */ starter: i32, says: String, save: bool, loose: bool, ending: String, name: String, first: String, list: bool, why: String, sure: (String, u64, u64), born: u64 }
 /// How long the answer may be, in bytes. A program couldn't use a longer path.
 pub const LONGEST: usize = 4096;
 /// What the answer is for. `Paste`: into which window, and the count of the clipboard they were asked about.
@@ -159,6 +160,7 @@ pub fn win_create(title: &str, w: i32, h: i32, owner: u64, x: i32, y: i32) -> Re
     let at = if owner != 0 { mine(owner).map(|o| (o.x + x, o.y + y)) } else { None };
     let id = d.open(title, w, h, Body::Program { pid: task::cur().proc.pid, of: task::cur().proc.pid, events: VecDeque::new(), asked: 0 });
     if let Some((x, y)) = at { let (sw, sh) = (d.w, d.h - BAR); let n = d.wins.last_mut().unwrap(); (n.bare, n.owner, n.x, n.y) = (true, owner, x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0))); }
+    d.under_its_box(id);
     Ok(id)
 }
 fn mine(id: u64) -> Option<&'static mut Win> {
@@ -205,9 +207,12 @@ pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
 pub fn program_gone(p: &Proc) {
     let (d, pid) = (desk(), p.pid);
+    let its = |w: &Win| matches!(w.body, Body::Program { of, .. } if of == pid);
     // AXIOM closed it, and its window goes from under somebody's hands. What the terminal says lies behind other windows, or there is none. The desktop tells of those it started itself.
-    let shown = d.wins.iter().any(|w| matches!(w.body, Body::Program { of, .. } if of == pid)) && !d.quiet.iter().any(|q| q.0.pid == pid);
-    if shown && !p.story.borrow().is_empty() && !crate::alone(p) { let _ = program_says(&format!("{} stopped", p.name()), &p.story.borrow()); }
+    let shown = d.wins.iter().any(its) && !d.quiet.iter().any(|q| q.0.pid == pid);
+    let front = d.wins.iter().rfind(|w| !w.hidden).is_some_and(its);
+    if shown && !p.story.borrow().is_empty() && !crate::alone(p) { reason(&format!("{} stopped", p.name()), &p.story.borrow(), front); }
+    let d = desk();
     let n = d.wins.len();
     d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len();
     // The boxes in which it asked, or in which AXIOM's stand-in for `zenity` asked for it: nobody is left to take the answer.
@@ -217,6 +222,7 @@ pub fn program_gone(p: &Proc) {
 pub fn win_for(id: u64, whose: impl FnOnce() -> Result<i32, i32>) -> Result<(), i32> {
     let Some(Win { body: Body::Program { of, .. }, .. }) = mine(id) else { return Err(9) };
     *of = whose()?;
+    desk().under_its_box(id);
     Ok(())
 }
 /// The program to whose windows a box belongs that this one asks for: the nearest that has one, from itself upwards through those that started it. A launcher
@@ -229,7 +235,7 @@ fn belongs(d: &Desk, p: &Rc<Proc>) -> i32 {
 pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, ending: &str) -> Result<u64, i32> {
     let (p, d, (w, h)) = (&task::cur().proc, desk(), (620, 470));
     if crate::alone(p) { return Err(6); }
-    // AXIOM's stand-in for `zenity` asks for whoever started it, and that one is named.
+    // AXIOM's stand-in for `zenity` asks for whoever started it. Named is the program that ran in it before: mostly that very one, but one may also become `zenity` itself.
     let asks = if p.exe.borrow().as_str() == "/axiom/file-box" && p.starter != 0 { Some(task::proc(p.starter).filter(|s| s.exited.get().is_none()).ok_or(3)?) } else { None };
     let of = belongs(d, p);
     if d.picks(of).is_some() || d.wins.iter().any(|w| matches!(&w.body, Body::Files { pick: Some(q), .. } if q.pid == p.pid)) { return Err(16); }
@@ -244,7 +250,7 @@ pub fn pick(save: bool, loose: bool, title: &str, start: &str, name: &str, endin
     let name = &fs::split(name).1.chars().take(crate::name::LONGEST).collect::<String>()[..];
     let items = list(&path, true);
     let sel = if save { 0 } else { items.iter().position(|i| i.name == name).unwrap_or(0) };
-    let who = brief(&asks.as_ref().unwrap_or(p).name());
+    let who = if asks.is_some() { brief(&p.was.borrow()) } else { brief(&p.name()) };
     let says = format!("{} asks for a {}", if who.is_empty() { "A program" } else { &who }, if save { "place to save." } else { "file to open." });
     log_passing!("[axiom] {says}");
     // In front only when that program is, apart from messages: whoever does something else goes on with it.
@@ -282,6 +288,19 @@ pub fn program_says(title: &str, text: &str) -> Result<(), i32> {
     message(&cut(title, 200), &cut(text, 4000));
     Ok(())
 }
+/// Why AXIOM closed a program. Nobody waits for that, and somebody may be typing: it comes in front only when that program was there, and takes no key before they pause.
+/// Of one program that is started again and again, the last one's is enough.
+fn reason(title: &str, text: &str, front: bool) {
+    take_back(title);
+    if program_says(title, text).is_err() { return; }
+    let d = desk();
+    let mut w = d.wins.pop().unwrap();
+    if let Body::Message { until, .. } = &mut w.body { *until = arch::now_ns() + PAUSE; }
+    let at = if front { d.wins.len() } else { d.wins.iter().rposition(|w| !w.hidden).unwrap_or(d.wins.len()) };
+    d.wins.insert(at, w);
+    for w in &mut d.wins { w.stale = true; }
+}
+const PAUSE: u64 = 1_000_000_000;
 pub fn message(title: &str, text: &str) {
     let d = desk();
     let mut lines = wrap(&UI, text, 400);
@@ -289,7 +308,7 @@ pub fn message(title: &str, text: &str) {
     let h = 84 + lines.len() as i32 * 22;
     // Below the last one that is still open, if there is room: both have something to say.
     let y = d.wins.iter().rfind(|w| !w.hidden && matches!(w.body, Body::Message { .. })).map(|w| w.y + w.h + TITLE + 8);
-    d.open(title, 450, h, Body::Message { lines });
+    d.open(title, 450, h, Body::Message { lines, until: 0 });
     if let (Some(y), Some(w)) = (y, d.wins.last_mut()) && y + h <= d.h - BAR - 4 { w.y = y; }
 }
 
@@ -426,7 +445,7 @@ impl Win {
         match &mut self.body {
             Body::Program { .. } => {}
             Body::Term { tty, scroll, .. } => if let Screen::Window(t) = &tty.screen { t.borrow().draw(g, *scroll, focus) },
-            Body::Message { lines } => {
+            Body::Message { lines, .. } => {
                 g.fill(0, 0, w, h, PANEL);
                 for (i, l) in lines.iter().enumerate() { g.text(&UI, 24, 20 + i as i32 * 22, l, TEXT); }
                 button(g, w - 104, h - 46, 84, "OK", true);
@@ -688,6 +707,8 @@ impl Desk {
         let mut at = id;
         while let Some(q) = self.question(at) { self.lift(q); at = q; }
     }
+    /// A new window of a program whose box for a file waits for an answer: the box stays in front of it.
+    fn under_its_box(&mut self, id: u64) { if self.wins.last().is_some_and(|w| w.id == id) && self.question(id).is_some() { self.raise(id); } }
     /// The question about this window that waits for an answer, or the box for a file that its program waits for.
     fn question(&self, id: u64) -> Option<u64> {
         let of = self.wins.iter().find(|w| w.id == id).and_then(|w| match w.body { Body::Program { of, .. } => Some(of), _ => None });
@@ -1036,6 +1057,8 @@ impl Desk {
         let mut name = p.name.clone();
         if name.is_empty() { p.why = "Type a name for the file first.".into(); return; }
         if let Some(c) = name.chars().find(|c| odd(*c, p.loose)) { p.why = if c == '/' { "A name can't have / in it.".into() } else if c.is_control() { "A name can't have a sign in it that nobody sees.".into() } else { format!("This program can't use a name with {c} in it.") }; return; }
+        // Many programs cut it off, and would write to another file than the one that was asked about here.
+        if name.ends_with(char::is_whitespace) { p.why = "A name can't end with a space.".into(); return; }
         if matches!(&name[..], "." | "..") { p.why = "This name means a folder.".into(); return; }
         if let Some(n) = real(&name) && fs::lookup(&fs::normalize(path, &n)).is_ok_and(|n| n.is_dir()) { p.name = p.first.clone(); let full = fs::normalize(path, &n); return self.go(id, full); }
         if !name.contains('.') && !p.ending.is_empty() { name = format!("{name}.{}", p.ending); }
@@ -1200,6 +1223,7 @@ impl Desk {
                     _ => {}
                 }
             }
+            Body::Message { until, .. } if arch::now_ns() < *until => *until = arch::now_ns() + PAUSE,
             Body::Message { .. } => if matches!(k.ch, '\r' | '\x1b' | ' ') { self.close(id) },
             Body::Ask { buttons, mark, .. } => {
                 let (n, m) = (buttons.len(), *mark);
@@ -1460,6 +1484,7 @@ pub fn unsettled(but: &[u64]) -> Option<String> {
             Body::Program { pid, .. } if task::proc(*pid).is_some_and(|p| p.heard.get() < 2) => "hasn't finished with its last event",
             Body::Files { pick: Some(p), .. } if young(p) => "takes no press yet",
             Body::Settings { since, .. } if just_opened(*since) => "takes no press yet",
+            Body::Message { until, .. } if arch::now_ns() < *until => "takes no key yet",
             Body::Term { tty, .. } if tty.dirty.get() => "isn't drawn yet",
             _ if w.stale => "isn't drawn yet",
             _ => continue,

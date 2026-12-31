@@ -18,9 +18,9 @@ pub fn ready() -> bool {
 }
 /// Whether QEMU has a network of its own. Without one, AXIOM has none either.
 pub fn online() -> bool { let ok = axiom_host::has_network(); if !ok { skip("This QEMU was built without its own network"); } ok }
-/// How long one start of AXIOM may take. Without KVM everything is many times slower.
 /// Whether the virtual computer runs on this one's own processor. Without that it takes about eight times as long.
 pub fn fast() -> bool { format!("{:?}", axiom_host::computer(Path::new("x")).unwrap()).contains("kvm") }
+/// How long one start of AXIOM may take. Without KVM everything is many times slower.
 pub fn limit() -> Duration {
     // `again.sh` keeps all processors busy when it is asked to, and says so.
     Duration::from_secs(if fast() { 50 } else { 400 }) * if std::env::var_os("AXIOM_BUSY").is_some() { 4 } else { 1 }
@@ -232,6 +232,9 @@ impl Remote {
     pub fn typed(&mut self, what: &str) { self.settle(&format!("the keys {what}")); }
     /// `times` in a row at one place. Afterwards AXIOM is through with it, but maybe not a program that has a display server or `winrun` in between.
     pub fn click(&mut self, x: u32, y: u32, times: u32) { self.clicks(x, y, times, times > 1); }
+    /// As short as a finger's: let go without waiting until the press was taken. Programs made with egui, such as the ArtCraft launcher, take none for a click that lasted longer than 0.8 seconds,
+    /// on Linux too, and on a busy computer that wait alone can take as long.
+    pub fn tap(&mut self, x: u32, y: u32) { self.clicks(x, y, 1, true); }
     /// One after which AXIOM may be gone at once. The button is let go without waiting for the press.
     pub fn last_click(&mut self, x: u32, y: u32) { self.ends = true; self.clicks(x, y, 1, true); self.ends = !self.can(); }
     fn clicks(&mut self, x: u32, y: u32, times: u32, at_once: bool) {

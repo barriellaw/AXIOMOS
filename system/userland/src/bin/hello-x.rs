@@ -109,6 +109,19 @@ fn asks(s: &mut UnixStream, window: u32, root: u32) {
                 26 => { zenity(); std::thread::sleep(Duration::from_millis(1500)); std::process::exit(0); }
                 58 => loop { std::mem::forget(std::hint::black_box(vec![1u8; 1 << 20])); },
                 24 => std::process::exit(3),
+                // F, with time to go to another window before it happens.
+                41 => { std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(2500)); unsafe { std::ptr::null_mut::<u8>().write_volatile(1) } }); }
+                // N: an app goes on while its box is there, and may open another window.
+                57 => {
+                    let mut c = zenity(); std::thread::spawn(move || c.wait());
+                    std::thread::sleep(Duration::from_millis(1500));
+                    s.write_all(&request(1, 0, &[window + 9, root, 0, 200 << 16 | 300, 1 << 16, 0, 2, 0x802040], &[])).unwrap();
+                    s.write_all(&request(18, 0, &[window + 9, 39, 31, 8, 3], b"new")).unwrap();
+                    s.write_all(&request(8, 0, &[window + 9], &[])).unwrap();
+                }
+                // T: a program that becomes `zenity`. G: one that was gone before it could ask.
+                28 => { let mut c = start("busybox", &["sh", "-c", "exec zenity --file-selection"]); std::thread::spawn(move || c.wait()); }
+                42 => { start("busybox", &["sh", "-c", "(sleep 1; exec zenity --file-selection) &"]).wait().unwrap(); }
                 k => say(format!("key {k}\n")),
             },
             4 => say(format!("button {}\n", e[1])),

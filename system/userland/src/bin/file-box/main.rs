@@ -11,6 +11,7 @@ const NOBODY_SAID_YES: i32 = 1;
 fn why(e: std::io::Error, alone: &str) -> String {
     match e.raw_os_error() {
         Some(6) => alone.into(),
+        Some(3) => "The program that asked for a file has ended.".into(),
         Some(1) => "This program shut itself in, so it can't show anything.".into(),
         Some(12) => "There isn't enough free memory to show this.".into(),
         Some(16) => "This program asks for a file already. Answer that first.".into(),
@@ -29,6 +30,7 @@ fn carry_out(a: Ask) -> Result<i32, String> {
     let Some(path) = userland::pick_file(save, title, folder, name, ending, false).map_err(|e| why(e, "Nobody is there to answer: a script or a service asks."))? else { return Ok(NOBODY_SAID_YES) };
     let path = path.as_os_str().as_bytes();
     if !ask::one(path, split.as_deref()) { return Err(format!("The program would take {} for several files, because of a sign in its name. Give it another name first.", String::from_utf8_lossy(path))); }
+    if !ask::whole(path) { return Err(format!("The name {} ends with a space. Most programs leave that out, and would take another file. Give it another name first.", String::from_utf8_lossy(path).trim_end())); }
     let mut out = std::io::stdout();
     out.write_all(&[path, b"\n"].concat()).and_then(|_| out.flush()).map_err(|e| format!("The program that asked for a file doesn't take the answer: {e}."))?;
     Ok(0)

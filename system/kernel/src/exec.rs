@@ -234,6 +234,7 @@ pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mu
     let gone: Vec<_> = t.files().borrow_mut().iter_mut().filter_map(|s| s.take_if(|s| s.cloexec)).collect();
     crate::sys::shut(gone);
     for a in t.proc.actions.borrow_mut().iter_mut() { if a.handler != 1 { *a = Default::default(); } }
+    *t.proc.was.borrow_mut() = t.proc.name();
     *t.proc.exe.borrow_mut() = real.text;
     *t.proc.cmdline.borrow_mut() = argv.iter().flat_map(|a| a.iter().copied().chain([0])).collect();
     t.drop_timers();

@@ -34,6 +34,11 @@ fn where_the_box_begins() {
         assert_eq!(of(&["--file-selection", "--filename", given]), open("", folder, name), "{given}");
     }
 }
+/// Most programs cut off what is empty at the end of an answer, for the line end, and go for another file then.
+#[test]
+fn a_name_that_programs_cut_short() {
+    for (path, whole) in [(&b"/a/b"[..], true), (b"/a/b ", false), (b"/a/b\t", false), (b"/a/b\n", false), ("/a/b\u{a0}".as_bytes(), false), (b"/a /b", true), (b"/a/ b", true), (b"/a/b\xff", true), (b"/a/\xff ", false)] { assert_eq!(ask::whole(path), whole, "{path:?}"); }
+}
 #[test]
 fn the_ending_of_a_name_without_one() {
     let one = |name: &str, filters: &[&str]| { let mut a = vec!["--file-selection", "--save", "--filename", name]; for f in filters { a.extend(["--file-filter", f]); } match of(&a) { Ok(Ask::Save { ending, .. }) => ending, o => panic!("{o:?}") } };

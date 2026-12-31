@@ -39,6 +39,9 @@ fn of_filter(f: &[u8]) -> Option<String> {
 /// Whether a path is one path for whoever takes it apart at this sign.
 pub fn one(path: &[u8], split: Option<&[u8]>) -> bool { split.is_none_or(|s| s.is_empty() || s.len() > path.len() || !path.windows(s.len()).any(|w| w == s)) }
 
+/// Whether whoever cuts off what is empty at the end, as most do because of the line end, still has this path.
+pub fn whole(path: &[u8]) -> bool { !String::from_utf8_lossy(path).ends_with(char::is_whitespace) }
+
 pub fn read(args: &[OsString]) -> Result<Ask, String> {
     // What was said: where in the list, and the value. What comes last counts, but for filters, of which the first one does.
     let mut said: Vec<(usize, Vec<u8>)> = Vec::new();

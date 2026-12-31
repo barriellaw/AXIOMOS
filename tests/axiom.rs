@@ -3734,10 +3734,10 @@ fn a_linux_program_asks_for_a_file() {
     if !ready() || !tools() { return; }
     let data = save_disk("filebox", 1024);
     let ask = |what: &str| format!("zenity {what} >> /home/out\necho code $? >> /home/out\n");
-    let go = [PLACES.to_string(), "echo both > '/home/d/x|y'\necho 1 > '/home/d/sub/a b'\n".into(),
+    let go = [PLACES.to_string(), "echo both > '/home/d/x|y'\necho 1 > '/home/d/sub/a b'\necho 2 > '/home/d/w '\n".into(),
         ask("--file-selection --title 'Which one?' --filename=/home/d/letter.txt"), "zenity --file-selection --filename /home/d/ > /home/where\nbusybox sh -c 'cat \"$(cat /home/where)\" >> /home/out'\n".into(),
         ask("--no-markup --file-selection --save --confirm-overwrite --file-filter 'Text | *.txt' --filename '/home/d/a b'"), ask("--file-selection --save --filename=/home/d/letter.txt"), ask("--file-selection --save --filename=/home/d/letter.txt"),
-        ask("--file-selection --multiple --filename '/home/d/x|y'"), ask("--file-selection --multiple --separator=, --filename '/home/d/x|y'"),
+        ask("--file-selection --multiple --filename '/home/d/x|y'"), ask("--file-selection --multiple --separator=, --filename '/home/d/x|y'"), ask("--file-selection --filename '/home/d/w '"),
         "cd /home/d/sub\n".into(), ask("--file-selection --save --filename new"), "cd /\n".into(), ask("--file-selection --save --filename new"), "busybox sh -c '(zenity --file-selection --filename /home/d/letter.txt; echo code $? >> /home/out) | true'\n".into(),
         ask("--info --title Ready --text 'It is <b>done</b>.'"), "zenity --question --text 'Shall I?' 2> /dev/null\necho code $? >> /home/out\n".into(), "busybox sh -c 'zenity --file-selection --directory 2>> /home/out; echo code $? >> /home/out'\n".into()].concat();
     let mut d = desk_with("filebox", &data, &[("/t/go", go.as_bytes())]);
@@ -3748,8 +3748,11 @@ fn a_linux_program_asks_for_a_file() {
     // One whose name isn't text.
     box_opens(&mut d, 2);
     d.keys("p ret");
+    // With a space at its end the box would ask about one file, and the program write to another.
     box_opens(&mut d, 3);
-    d.keys("ret");
+    d.keys("spc ret");
+    shows(&mut d, "The box", &["A name can't end with a space."], &draw::UI);
+    d.keys("backspace ret");
     // No to replacing it, and then to all of it. The second time yes.
     box_opens(&mut d, 4);
     d.keys("ret");
@@ -3759,14 +3762,14 @@ fn a_linux_program_asks_for_a_file() {
     d.keys("ret");
     d.said("question: letter.txt is already here. Saving will replace it.", 2);
     d.keys("left ret");
-    for n in 6..11 { box_opens(&mut d, n); d.keys("ret"); }
+    for n in 6..12 { box_opens(&mut d, n); d.keys("ret"); }
     // The last three only say something.
     while d.r.windows().unwrap().iter().filter(|w| w.contains("\"Files\"")).count() < 2 { d.r.wait("three messages"); }
     let there = d.r.windows().unwrap();
     for title in ["\"Ready\"", "\"Files\""] { assert!(there.iter().any(|w| w.contains(title)), "no message {title}: {there:?}"); }
     d.menu(0);
     d.off("turning off after zenity");
-    has(&inside_with("filebox2", "cat /home/out\nls /home/d\ncat /home/d/letter.txt\n", &[], Some(&data)), &["/home/d/letter.txt\ncode 0\nodd\n/home/d/a b.txt\ncode 0\ncode 1\n/home/d/letter.txt\ncode 0\ncode 255\n/home/d/x|y\ncode 0\n/home/d/sub/new\ncode 0\n/home/new\ncode 0\ncode 255\ncode 1\ncode 255\n\
+    has(&inside_with("filebox2", "cat /home/out\nls /home/d\ncat /home/d/letter.txt\n", &[], Some(&data)), &["/home/d/letter.txt\ncode 0\nodd\n/home/d/a b.txt\ncode 0\ncode 1\n/home/d/letter.txt\ncode 0\ncode 255\n/home/d/x|y\ncode 0\ncode 255\n/home/d/sub/new\ncode 0\n/home/new\ncode 0\ncode 255\ncode 1\ncode 255\n\
         AXIOM's box for files doesn't know \"--directory\", so nothing was done.\ncode 255\n", "old\n"]);
     let _ = fs::remove_file(data);
     // A script has nobody to ask, and nobody to show anything to.
@@ -3816,10 +3819,30 @@ fn a_box_opens_over_the_app_that_asked() {
     d.r.settle("a box that has just come");
     assert!(front(&mut d).contains("files \"Open\""));
     d.keys("esc");
+    d.r.settle("no box");
+    // One that becomes `zenity` itself is named, not whoever started it.
+    d.keys("t");
+    d.said("] busybox asks for a file to open.", 2);
+    d.r.settle("a box that has just come");
+    d.keys("esc");
+    d.r.settle("no box");
+    // A new window of the app, while its box is there: the box stays in front.
+    d.keys("n");
+    d.said("] first asks for a file to open.", 2);
+    d.r.until_window("new");
+    assert!(front(&mut d).contains("files \"Open\""), "a new window covers the box: {:?}", d.r.windows());
+    d.keys("ret");
+    d.r.settle("the answer");
+    bar(&mut d, 2);
+    // Whoever asked is gone before it could.
+    d.keys("g");
+    d.r.until_window("Files");
+    shows(&mut d, "The message", &["The program that asked for a file has ended."], &draw::UI);
+    d.keys("ret");
     // Two at once: one box, and a sentence for the other.
     d.r.settle("no box");
     d.keys("d");
-    d.said("] first asks for a file to open.", 2);
+    d.said("] first asks for a file to open.", 3);
     d.r.until_window("Files");
     d.keys("alt+f4");
     d.r.settle("a box that has just come");
@@ -3827,12 +3850,44 @@ fn a_box_opens_over_the_app_that_asked() {
     d.r.settle("the answer");
     // Nobody is left to take an answer: the box goes with the app.
     d.keys("e");
-    d.said("] first asks for a file to open.", 3);
+    d.said("] first asks for a file to open.", 4);
     while d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"") || w.ends_with("\"one\"")) { d.r.wait("the box to go with its app"); }
     d.menu(0);
     d.off("turning off after boxes of an X11 program");
     let t = inside_with("whose2", "cat /home/one\necho .\ncat /home/two\necho .\n", &[], Some(&data));
-    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
+    has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
+    let _ = fs::remove_file(data);
+}
+/// Nobody waits for such a message, so it takes nothing from somebody who is typing: neither their front window, nor its keys, nor itself away at the next space.
+#[test]
+fn a_reason_takes_no_keys() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("typing", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_with("typing", &data, &[("/t/faller", &hello), ("/t/typist", &hello), ("/t/go", b"/t/faller --asks back &\nsleep 1\n/t/typist --asks front\nsleep 999\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    d.r.until_window("back");
+    d.r.until_window("front");
+    let bar = |d: &mut Desk, i: u32| { d.r.click(116 + 170 * i + 40, 776, 1); d.r.settle("a window from the bar"); };
+    bar(&mut d, 2);
+    d.keys("f");
+    bar(&mut d, 3);
+    d.r.until_window("faller stopped");
+    d.keys("y spc z");
+    let there = d.r.windows().unwrap();
+    assert!(there.last().unwrap().contains(" front ") && there.last().unwrap().ends_with("program \"front\"") && there.iter().any(|w| w.contains("faller stopped")), "{there:?}");
+    // The very program they type into: the message is in front then, and outlasts what they type.
+    d.keys("f");
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("typist stopped")) { d.r.stroke("spc"); }
+    for _ in 0..5 { d.r.stroke("spc"); }
+    let there = d.r.windows().unwrap();
+    assert!(there.last().unwrap().contains("typist stopped"), "{there:?}");
+    d.r.settle("a message");
+    d.keys("spc");
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains("typist stopped")));
+    d.menu(0);
+    d.off("turning off after two reasons");
+    has(&inside_with("typing2", "cat /home/front\n", &[], Some(&data)), &["key 29\nkey 65\nkey 52\n"]);
     let _ = fs::remove_file(data);
 }
 /// Its window goes in the middle of somebody's work. The reason stands in a window too then: the terminal, if there is one, lies behind others. One that ends by itself has said
@@ -8360,7 +8415,7 @@ fn craft_app(name: &str, data: &Path, more: &[(&str, &[u8])]) -> Option<Desk> {
     const APP: (&str, &str) = ("anicraft-0.4.0-linux-x86_64.AppImage", "5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88");
     let at = Path::new(axiom_host::ROOT).join("programs/outside/linux").join(APP.0);
     let (Ok(launcher), Ok(app)) = (fs::read("/usr/bin/artcraft-launcher"), fs::read(&at)) else { println!("SKIPPED: artcraft-launcher or {} is missing", APP.0); return None };
-    // The launcher shows a press after 5 seconds then, and doesn't take one that lasted longer than 0.8 for a click. Neither would a person get anywhere.
+    // It draws about once a second then, and what lies between a press and its end counts as more than the 0.8 seconds that a click may last there. Neither would a person get anywhere.
     if !fast() { println!("SKIPPED: without KVM the launcher is too slow for a click"); return None; }
     let sum = String::from_utf8(Command::new("sha256sum").arg(&at).output().unwrap().stdout).unwrap();
     assert!(sum.starts_with(APP.1), "{} isn't the file this test was written for: {sum}", at.display());
@@ -8378,7 +8433,7 @@ fn dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3]) -> bool { let p = d.r.pictu
 fn until_dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3], what: &str) { while !dot(d, x, y, c) { d.r.wait(what); } }
 /// The first card is AniCraft's. `n`: how many windows of it there are then.
 fn opens_craft_app(d: &mut Desk, n: usize) {
-    d.r.click(335, 324, 1);
+    d.r.tap(335, 324);
     while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() < n { d.r.wait("the app's window"); }
     // Its picture of a rabbit.
     until_dot(d, 100, 110, [218, 198, 4], "the app's first page");
@@ -8386,13 +8441,13 @@ fn opens_craft_app(d: &mut Desk, n: usize) {
 const MENU: [u8; 3] = [34, 34, 39];
 /// From its first page to a picture on its stage: `Back to the document`, `File`, `Import`, `Import to Stage…`. The box begins where the app is, and the picture is in `/home`.
 fn loads_a_picture(d: &mut Desk) {
-    d.r.click(1049, 121, 1);
+    d.r.tap(1049, 121);
     until_dot(d, 470, 480, [47, 98, 71], "the app's stage");
-    d.r.click(20, 55, 1);
+    d.r.tap(20, 55);
     until_dot(d, 245, 90, MENU, "the menu File");
-    d.r.click(60, 598, 1);
+    d.r.tap(60, 598);
     until_dot(d, 380, 703, MENU, "the menu Import");
-    d.r.click(313, 599, 1);
+    d.r.tap(313, 599);
     d.said("] anicraft asks for a file to open.", 1);
     d.r.until_window("Open");
     d.r.settle("a box that has just come");
@@ -8405,11 +8460,11 @@ fn loads_a_picture(d: &mut Desk) {
 }
 /// `File`, `Export`, `Export Frame as PNG…`, and a name without an ending. `there`: such a file is there already, and the box asks whether to replace it.
 fn saves_a_picture(d: &mut Desk, there: bool) {
-    d.r.click(20, 55, 1);
+    d.r.tap(20, 55);
     until_dot(d, 245, 90, MENU, "the menu File");
-    d.r.click(60, 565, 1);
+    d.r.tap(60, 565);
     until_dot(d, 470, 190, MENU, "the menu Export");
-    d.r.click(322, 191, 1);
+    d.r.tap(322, 191);
     d.said("] anicraft asks for a place to save.", 1);
     d.r.until_window("Save as");
     d.r.settle("a box that has just come");
@@ -8418,7 +8473,7 @@ fn saves_a_picture(d: &mut Desk, there: bool) {
     d.keys("ret");
     if there { d.said("question: out.png is already here. Saving will replace it.", 1); d.r.settle("a question"); keep_picture(d, "app-replace"); d.keys("left ret");
         // This app then asks the same itself, whatever the box said.
-        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); d.r.click(808, 487, 1);
+        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); d.r.tap(808, 487);
     }
 }
 /// What a file on the save disk has in it, byte for byte.
@@ -8467,20 +8522,20 @@ fn a_craft_app_saves_a_picture() {
     until_dot(&mut d, 526, 300, [250, 10, 20], "the app after the box");
     d.keys("alt+f4");
     until_dot(&mut d, 480, 461, [216, 52, 42], "its question about unsaved work");
-    d.r.click(480, 461, 1);
+    d.r.tap(480, 461);
     while d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")) { d.r.wait("the app to end"); }
     // Twice at once: two windows, and the end of one leaves the other what it runs from.
     d.r.end = Instant::now() + limit();
     opens_craft_app(&mut d, 1);
     // The launcher's place in the bar, after Programs and Terminal.
-    d.r.click(116 + 170 * 2 + 40, 776, 1);
+    d.r.tap(116 + 170 * 2 + 40, 776);
     while cards(&mut d).first() != Some(&0) { d.r.wait("the launcher in front"); }
     opens_craft_app(&mut d, 2);
     d.keys("alt+f4");
     while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() > 1 { d.r.wait("one of them to end"); }
-    d.r.click(116 + 170 * 3 + 40, 776, 1);
+    d.r.tap(116 + 170 * 3 + 40, 776);
     until_dot(&mut d, 100, 110, [218, 198, 4], "the other one in front");
-    d.r.click(1049, 121, 1);
+    d.r.tap(1049, 121);
     until_dot(&mut d, 470, 480, [47, 98, 71], "the other one's stage");
     d.menu(0);
     d.off("turning off after the app");
@@ -8535,18 +8590,17 @@ fn the_launcher_installs() {
     d.r.end = Instant::now() + Duration::from_secs(300);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
     while cards(&mut d).first() != Some(&0) { d.r.wait("the launcher's list of apps"); }
-    // It asks for the catalog first. The version stands there when it has it.
-    std::thread::sleep(Duration::from_secs(4));
+    d.r.pass(4000, "it fetches the catalog first, and shows the same buttons meanwhile");
     keep_picture(&mut d, "installs-list");
     const YELLOW: [u8; 3] = [218, 198, 4];
-    d.r.click(365, 324, 1);
+    d.r.tap(365, 324);
     until_dot(&mut d, 425, 345, YELLOW, "the question where to put it");
-    d.r.click(809, 539, 1);
+    d.r.tap(809, 539);
     // The line that grows from the left.
     until_dot(&mut d, 80, 338, YELLOW, "the download to begin");
     if cut {
         d.r.say("{\"execute\":\"set_link\",\"arguments\":{\"name\":\"n0\",\"up\":false}}");
-        for n in 0..6 { std::thread::sleep(Duration::from_secs(8)); keep_picture(&mut d, &format!("installs-cut-{n}")); assert!(!dot(&mut d, 75, 225, YELLOW), "it counts as installed"); }
+        for n in 0..6 { d.r.pass(8000, "a launcher that gives up says so at some time, and nobody knows when"); keep_picture(&mut d, &format!("installs-cut-{n}")); assert!(!dot(&mut d, 75, 225, YELLOW), "it counts as installed"); }
     } else {
         until_dot(&mut d, 75, 225, YELLOW, "the app to be installed");
         keep_picture(&mut d, "installs-done");

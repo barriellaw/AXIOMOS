@@ -7,7 +7,7 @@
 //! that file is gone, for `--stranger`, which tries the same, and `--liar`, whose name looks as if that one had started it.
 //! `--asks NAME` opens a large window with that name and writes into `/home/NAME` what it hears. At O it asks for a file through `zenity`, at S the same through a shell, at D
 //! twice at once, and at E it asks and ends a second and a half later. At M it takes memory until AXIOM closes it, and at Q it ends with an error of its own.
-//! `--fits` opens a window larger than any screen here and writes into `/home/fits` each size it is told and each click. At S it asks for a small one, at G for the large one again, and at K it
+//! `--fits` opens a window larger than any screen here and writes into `/home/fits` each size it is told and each click. At S it asks for a small one, at L for one a little larger, at G for the large one again, and at K it
 //! says that it needs 1000 by 750, and asks for more.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
@@ -105,6 +105,7 @@ fn fits(s: &mut UnixStream, window: u32, root: u32) {
             2 => match e[1] {
                 39 => s.write_all(&size(300, 200)).unwrap(),
                 42 => s.write_all(&size(1500, 1000)).unwrap(),
+                46 => s.write_all(&size(340, 240)).unwrap(),
                 45 => {
                     let mut hints = vec![window, 40, 41, 32, 18, 16, 0, 0, 0, 0, 1000, 750];
                     hints.resize(5 + 18, 0);

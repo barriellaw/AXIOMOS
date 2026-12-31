@@ -495,6 +495,10 @@ fn a_window_gets_no_larger_than_the_screen() {
     let before = only(&s).paints;
     for _ in 0..3 { resize(&p, &mut s, w, (1124, 879)); s.flush(); assert_eq!(sizes(&p, &mut s, w), ((1124, 712), vec![(1124, 712)])); }
     assert_eq!(only(&s).paints, before, "nothing changed, and it was painted again");
+    // Nor is anything worked out again: a real change costs many times as much.
+    let mut costs = |sizes: [(u32, u32); 2]| { let t = worked(); for i in 0..400 { resize(&p, &mut s, w, sizes[i % 2]); s.flush(); s.output(p.who).clear(); } worked() - t };
+    let (refused, changed) = (costs([(1124, 879), (1124, 880)]), costs([(1124, 711), (1124, 712)]));
+    assert!(refused * 5 < changed, "{refused} ms for what changes nothing, {changed} ms for what does");
     // Each direction for itself, and what fits is left alone.
     for (asked, got) in [((2000, 300), (1280, 300)), ((300, 2000), (300, 712)), ((1280, 712), (1280, 712)), ((640, 480), (640, 480)), ((16384, 16384), (1280, 712))] {
         resize(&p, &mut s, w, asked);
@@ -517,9 +521,10 @@ fn a_made_up_place_is_on_the_screen() {
         let g = p.ask(&mut s, q(14, 0).w(w));
         assert_eq!((i16at(&g, 12), i16at(&g, 14)), at, "{i}");
     }
-    // One with a wish keeps it.
-    let w = p.window(&mut s, ROOT, [1000, 500, 900, 900], 0, &[]);
+    // One with a wish keeps it, and hears what it got.
+    let w = p.window(&mut s, ROOT, [1000, 500, 900, 900], EVENTS, &[STRUCTURE]);
     p.map(&mut s, w);
+    assert_eq!(sizes(&p, &mut s, w).1, [(900, 712)]);
     let g = p.ask(&mut s, q(14, 0).w(w));
     assert_eq!((i16at(&g, 12), i16at(&g, 14), u16at(&g, 16), u16at(&g, 18)), (1000, 500, 900, 712));
 }
@@ -1675,6 +1680,20 @@ fn nobody_waits_long_for_another() {
     waits.push(("showing", longest(&mut s, &p, &fill([q(8, 0).w(top).done(), q(10, 0).w(top).done()].concat()))));
     p.map(&mut s, top);
     waits.push(("sizes", longest(&mut s, &p, &fill([2800, 2799].map(|w| q(12, 0).w(top).h(4).h(0).w(w).done()).concat()))));
+    s.gone(p.who);
+    // Four thousand beside each other. Whoever is told of a change hears which one is below, and somebody has to look for it.
+    s.space = (1280, 712);
+    let mut p = P::new(&mut s);
+    for _ in 0..4000 { p.window(&mut s, ROOT, [5, 5, 9, 9], 0, &[]); }
+    let last = p.window(&mut s, ROOT, [0, 0, 1280, 712], 0, &[]);
+    p.map(&mut s, last);
+    s.flush();
+    waits.push(("sizes that are cut", longest(&mut s, &p, &fill(q(12, 0).w(last).h(8).h(0).w(2000).done()))));
+    waits.push(("moves", longest(&mut s, &p, &fill([1, 2].map(|x| q(12, 0).w(last).h(1).h(0).w(x).done()).concat()))));
+    // That look counts as work: without it both took sixteen times as long as a large window's new size, and with it half.
+    let n = waits.len();
+    assert!(waits[n - 2..].iter().all(|w| w.1 < waits[n - 3].1 * 4), "{waits:?}");
+    s.space = (16384, 16384);
     s.gone(p.who);
     // Four thousand windows, each in the one before, that take their looks from one another.
     let mut p = P::new(&mut s);

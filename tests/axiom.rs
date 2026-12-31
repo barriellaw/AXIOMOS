@@ -8870,6 +8870,22 @@ fn a_window_fits_the_screen() {
     d.r.drag((150, 20), (1080, 500), Duration::from_millis(100));
     let there = until(&mut d, 300, 200);
     assert!(there[0] > 900 && there[1] > 500, "it wasn't moved: {there:?}");
+    // Now partly off the screen. What was pushed off stays off: it comes back by as much as it grows, and not at all while a button is held in it.
+    d.r.drag((there[0] + 150, there[1] - 18), (1250, 300), Duration::from_millis(100));
+    let off = until(&mut d, 300, 200);
+    assert!(off[0] + 300 > 1340, "it isn't over the edge: {off:?}");
+    d.keys("l");
+    assert_eq!(until(&mut d, 340, 240)[..2], [off[0] - 40, off[1]]);
+    d.keys("s");
+    until(&mut d, 300, 200);
+    d.r.point(off[0] + 10, off[1] + 50);
+    d.r.button("left", true);
+    d.keys("l");
+    assert_eq!(until(&mut d, 340, 240)[..2], [off[0] - 40, off[1]], "it ran away from the button");
+    d.r.button("left", false);
+    // Whole on the screen again, so that it has nothing to stay off with.
+    d.r.drag((1100, 300), (800, 400), Duration::from_millis(100));
+    assert!(until(&mut d, 340, 240)[0] < 900);
     d.keys("g");
     assert_eq!(until(&mut d, 1280, 712), whole);
     // It asks for what it can't get and has the size already.
@@ -8883,7 +8899,7 @@ fn a_window_fits_the_screen() {
     let said: Vec<&str> = t.lines().skip_while(|l| *l != "size 1280 712").collect();
     let mut once = said.clone();
     once.dedup();
-    assert_eq!(once, ["size 1280 712", "click 1279 711", "size 300 200", "size 1280 712", "size 1100 750"], "{t}");
+    assert_eq!(once, ["size 1280 712", "click 1279 711", "size 300 200", "size 340 240", "size 300 200", "click 50 50", "size 340 240", "size 1280 712", "size 1100 750"], "{t}");
     assert!(said.iter().filter(|l| **l == "size 1280 712").count() >= 3, "it wasn't told that nothing changed: {t}");
     let _ = fs::remove_file(data);
 }

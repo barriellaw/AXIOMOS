@@ -313,20 +313,25 @@ fn add_gtk(files: &mut Files, library: &dyn Fn(&Path) -> bool) {
     if (three || has(files, "libgtk-4.so.1")) && !files.contains_key(SCHEMAS)
         && let Some(b) = made(Path::new("/usr/share/glib-2.0/schemas"), &["org.gtk.Settings.", "org.gtk.gtk4.Settings."], "/usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas", "gschemas.compiled") { files.insert(SCHEMAS.into(), b); }
     if three && !files.contains_key(LOADERS) && !files.contains_key(SVG) && library(Path::new(SVG)) && let (Ok(b), Ok(list)) = (fs::read(SVG), fs::read_to_string(LOADERS)) {
-        // A piece for each, with an empty line behind it. It begins with the file's place.
-        let Some(own) = list.split("\n\n").map(|p| p.trim_start_matches('\n')).find(|p| p.starts_with(&format!("\"{SVG}\"\n"))) else { return };
-        files.insert(LOADERS.into(), format!("{own}\n\n").into_bytes());
+        let Some(own) = svg_lines(&list) else { return };
+        files.insert(LOADERS.into(), own.into_bytes());
         files.insert(SVG.into(), b);
         // It needs libraries of its own.
         add_libraries(files);
     }
 }
+/// What the list of what reads pictures says of SVG. It has a piece for each, which begins with the file's place and ends with an empty line.
+fn svg_lines(list: &str) -> Option<String> {
+    let list: String = list.split_inclusive('\n').filter(|l| !l.starts_with('#')).collect();
+    list.split("\n\n").map(|p| p.trim_start_matches('\n')).find(|p| p.starts_with(&format!("\"{SVG}\"\n"))).map(|p| format!("{p}\n\n"))
+}
 /// What a tool makes of the files in a folder whose names begin like this, in a new folder where nothing else is.
 fn made(from: &Path, names: &[&str], tool: &str, what: &str) -> Option<Vec<u8>> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let at = std::env::temp_dir().join(format!("axiom-made-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // One that is there already isn't ours to delete.
+    fs::create_dir(&at).ok()?;
     let run = || {
-        fs::create_dir(&at).ok()?;
         fs::create_dir(at.join("packages")).ok()?;
         // One tool looks into `packages`, the other into the folder itself.
         let to = if what == "mime.cache" { at.join("packages") } else { at.clone() };
@@ -485,6 +490,13 @@ mod tests {
         if let Some(f) = disk_with("libgdk_pixbuf-2.0.so.0") { assert_eq!([MIME, SCHEMAS, LOADERS].map(|n| f.contains_key(n)), [true, false, false]); }
         if let Some(f) = disk_with("libX11.so.6") { assert!(![MIME, SCHEMAS, LOADERS].iter().any(|n| f.contains_key(*n))); }
     }
+    /// The list begins with remarks, and no empty line parts them from the first piece.
+    #[test]
+    fn svg_is_found_wherever_it_stands_in_the_list() {
+        let (head, svg, other) = ("# GdkPixbuf Image Loader Modules file\n# Automatically generated file, do not edit\n#\n", format!("\"{SVG}\"\n\"svg\" 6 \"gdk-pixbuf\" \"Scalable Vector Graphics\" \"LGPL\"\n\"image/svg+xml\" \"\"\n\n"), "\"/usr/lib/other.so\"\n\"wmf\" 4 \"\"\n\n");
+        for list in [format!("{head}{svg}"), format!("{head}{svg}{other}"), format!("{head}{other}{svg}\n"), format!("{head}{other}{svg}{other}")] { assert_eq!(svg_lines(&list).as_ref(), Some(&svg), "{list}"); }
+        for list in ["".into(), head.into(), format!("{head}{other}")] { assert_eq!(svg_lines(&list), None); }
+    }
     /// Which typeface a program gets for a usual name, asked of this computer's fontconfig with AXIOM's settings.
     #[test]
     fn usual_names_of_typefaces_lead_somewhere() {
@@ -506,6 +518,8 @@ mod tests {
             ("Cantarell:bold", "DejaVu Sans"), ("No Such Name", "DejaVu Sans"), ("Liberation Mono:bold", "Liberation Mono"), ("Liberation Sans:bold", "Liberation Sans"),
             ("Arial:bold", "Liberation Sans"), ("Times New Roman", "Liberation Serif"), ("Courier New:bold", "Liberation Mono"),
         ] { assert_eq!(ask(&all, name), got, "{name}"); }
+        // `sans` is the same as `sans-serif`, also when another usual name follows.
+        assert_eq!(ask(&all, "sans,monospace"), "DejaVu Sans");
         // With AXIOM's one typeface all names lead there.
         for name in ["sans-serif:bold", "serif", "monospace", "Arial", "No Such Name:bold"] { assert_eq!(ask(&all[..1], name), "DejaVu Sans", "{name}"); }
         // One without bold letters gets them made, and no other does.

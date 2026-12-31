@@ -596,6 +596,8 @@ impl<D: Desktop> Server<D> {
     /// Says where a window is and how large.
     fn configured(&mut self, id: u32) {
         let Some(w) = self.window(id) else { return };
+        // All that lie beside it are looked at for the one below.
+        self.costs(self.window(w.parent).map_or(0, |p| p.kids.len() as u64));
         let below = self.window(w.parent).and_then(|p| p.kids.iter().take_while(|k| **k != id).filter(|k| self.owner(**k) == self.owner(id)).last().copied()).unwrap_or(0);
         let e = (w.x, w.y, w.w, w.h, w.border, w.menu);
         self.notify(id, |on| event(22, 0, W::default().w(on).w(id).w(below).h(e.0).h(e.1).h(e.2).h(e.3).h(e.4).u8(e.5 as u8)));

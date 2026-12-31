@@ -203,7 +203,13 @@ pub fn win_size(id: u64, w: i32, h: i32) -> Result<(), i32> {
 }
 pub fn win_close(id: u64) { if mine(id).is_some() { desk().close(id); } }
 pub fn win_title(id: u64, t: &str) { if let Some(w) = mine(id) { w.title = t.into(); desk().dirty = true; } }
-pub fn program_gone(pid: i32) { let d = desk(); let n = d.wins.len(); d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len();
+pub fn program_gone(p: &Proc) {
+    let (d, pid) = (desk(), p.pid);
+    // AXIOM closed it, and its window goes from under somebody's hands. What the terminal says lies behind other windows, or there is none. The desktop tells of those it started itself.
+    let shown = d.wins.iter().any(|w| matches!(w.body, Body::Program { of, .. } if of == pid)) && !d.quiet.iter().any(|q| q.0.pid == pid);
+    if shown && !p.story.borrow().is_empty() && !crate::alone(p) { let _ = program_says(&format!("{} stopped", p.name()), &p.story.borrow()); }
+    let n = d.wins.len();
+    d.wins.retain(|w| !matches!(w.body, Body::Program { pid: p, .. } if p == pid)); d.dirty |= n != d.wins.len();
     // The boxes in which it asked, or in which AXIOM's stand-in for `zenity` asked for it: nobody is left to take the answer.
     while let Some(id) = desk().wins.iter().find(|w| matches!(&w.body, Body::Files { pick: Some(p), .. } if p.pid == pid || p.starter == pid)).map(|w| w.id) { unpick(id); }
 }

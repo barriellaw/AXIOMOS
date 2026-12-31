@@ -725,7 +725,7 @@ fn finish(status: i32) {
         if !held.is_empty() { let led = led(); held.retain(|g| led.binary_search(g).is_ok()); }
         leave_terminal(&p);
         for n in p.locked.take() { if let Some(n) = n.upgrade() { n.unlock(Owner::Proc(p.pid)); } }
-        crate::desktop::program_gone(p.pid);
+        crate::desktop::program_gone(&p);
         p.exited.set(Some(status));
         let all = mourners(&p, None);
         let kids: Vec<_> = PROCS.get().values().filter(|c| c.ppid.get() == p.pid).cloned().collect();

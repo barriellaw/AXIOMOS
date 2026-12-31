@@ -3835,6 +3835,33 @@ fn a_box_opens_over_the_app_that_asked() {
     has(&t, &["/home/d/letter.txt\nkey 53\nand its shell\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\n.\nkey 53\n.\n"]);
     let _ = fs::remove_file(data);
 }
+/// Its window goes in the middle of somebody's work. The reason stands in a window too then: the terminal, if there is one, lies behind others. One that ends by itself has said
+/// goodbye in its own way, and one without a window has the terminal.
+#[test]
+fn an_app_that_axiom_closes_has_a_reason() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("closed", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_with("closed", &data, &[("/t/eater", &hello), ("/t/go", b"/t/eater --asks one\necho one $? >> /home/out\n/t/eater --asks two\necho two $? >> /home/out\nsleep 999\n")]);
+    d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
+    d.r.until_window("one");
+    d.r.settle("a window that has just come");
+    d.keys("q");
+    d.r.until_window("two");
+    d.r.settle("a window that has just come");
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains("stopped")), "{:?}", d.r.windows());
+    d.keys("m");
+    d.r.until_window("eater stopped");
+    shows(&mut d, "The message", &["eater needed more memory than this"], &draw::UI);
+    d.r.settle("a message");
+    let there = d.r.windows().unwrap();
+    assert!(there.last().unwrap().contains(" front ") && there.last().unwrap().ends_with("message \"eater stopped\"") && there.iter().filter(|w| w.contains(" message ")).count() == 1, "{there:?}");
+    d.keys("ret");
+    d.menu(0);
+    d.off("turning off after a program that ate memory");
+    has(&inside_with("closed2", "cat /home/out\n", &[], Some(&data)), &["one 3\ntwo 137\n"]);
+    let _ = fs::remove_file(data);
+}
 /// A program that says something without end fills neither the screen nor the memory, and a service says nothing: only the watcher speaks for it.
 #[test]
 fn a_message_has_limits() {
@@ -8326,6 +8353,172 @@ fn cards(d: &mut Desk) -> Vec<usize> {
     let p = d.r.picture();
     let light = |x: usize, y: usize| p[(y * 1280 + x) * 3..][..3].iter().all(|c| *c > 90);
     (0..6).filter(|i| (0..76 * 76).filter(|n| light(64 + i % 2 * 610 + n % 76, 214 + i / 2 * 184 + n / 76)).count() > 1500).collect()
+}
+/// The launcher with AniCraft, neither by this project, in the folder where the launcher itself puts what it installs. None: one of them isn't here. Nobody has the second unless it was
+/// fetched by hand (`docs/BUILD_AND_TEST.md`), so it may be missing even with `AXIOM_NO_SKIP`. Nothing stands in for anything AXIOM should have itself.
+fn craft_app(name: &str, data: &Path, more: &[(&str, &[u8])]) -> Option<Desk> {
+    const APP: (&str, &str) = ("anicraft-0.4.0-linux-x86_64.AppImage", "5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88");
+    let at = Path::new(axiom_host::ROOT).join("programs/outside/linux").join(APP.0);
+    let (Ok(launcher), Ok(app)) = (fs::read("/usr/bin/artcraft-launcher"), fs::read(&at)) else { println!("SKIPPED: artcraft-launcher or {} is missing", APP.0); return None };
+    let sum = String::from_utf8(Command::new("sha256sum").arg(&at).output().unwrap().stdout).unwrap();
+    assert!(sum.starts_with(APP.1), "{} isn't the file this test was written for: {sum}", at.display());
+    let place = format!("/home/Applications/{}", APP.0);
+    let all: Vec<(&str, &[u8])> = [("/axiom/launcher", &launcher[..]), (&place, &app), ("/axiom/a", b"/axiom/launcher 2> /home/said\necho gave $? >> /home/said\n")].into_iter().chain(more.iter().copied()).collect();
+    // Read whole at the start, the disk takes a third of the usual 1 GB, and the app is unpacked into memory.
+    let mut d = desk_on(axiom_host::Net::Closed, name, Some(data), &all, if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "2048"] } else { &["-no-reboot"] });
+    d.appears(1);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    while cards(&mut d).first() != Some(&0) { d.r.wait("the launcher's list of apps"); }
+    Some(d)
+}
+/// Whether the dot has this colour, more or less.
+fn dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3]) -> bool { let p = d.r.picture(); (0..3).all(|i| p[(y * 1280 + x) * 3 + i].abs_diff(c[i]) < 4) }
+fn until_dot(d: &mut Desk, x: usize, y: usize, c: [u8; 3], what: &str) { while !dot(d, x, y, c) { d.r.wait(what); } }
+/// The first card is AniCraft's. `n`: how many windows of it there are then.
+fn opens_craft_app(d: &mut Desk, n: usize) {
+    d.r.click(335, 324, 1);
+    while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() < n { d.r.wait("the app's window"); }
+    // Its picture of a rabbit.
+    until_dot(d, 100, 110, [218, 198, 4], "the app's first page");
+}
+const MENU: [u8; 3] = [34, 34, 39];
+/// From its first page to a picture on its stage: `Back to the document`, `File`, `Import`, `Import to Stage…`. The box begins where the app is, and the picture is in `/home`.
+fn loads_a_picture(d: &mut Desk) {
+    d.r.click(1049, 121, 1);
+    until_dot(d, 470, 480, [47, 98, 71], "the app's stage");
+    d.r.click(20, 55, 1);
+    until_dot(d, 245, 90, MENU, "the menu File");
+    d.r.click(60, 598, 1);
+    until_dot(d, 380, 703, MENU, "the menu Import");
+    d.r.click(313, 599, 1);
+    d.said("] anicraft asks for a file to open.", 1);
+    d.r.until_window("Open");
+    d.r.settle("a box that has just come");
+    assert!(d.r.windows().unwrap().last().unwrap().ends_with("files \"Open\""), "the box is behind the app: {:?}", d.r.windows());
+    keep_picture(d, "app-open");
+    // `Up one folder`, and then the picture's name.
+    d.keys("ret");
+    d.keys("i n dot");
+    d.keys("ret");
+}
+/// `File`, `Export`, `Export Frame as PNG…`, and a name without an ending. `there`: such a file is there already, and the box asks whether to replace it.
+fn saves_a_picture(d: &mut Desk, there: bool) {
+    d.r.click(20, 55, 1);
+    until_dot(d, 245, 90, MENU, "the menu File");
+    d.r.click(60, 565, 1);
+    until_dot(d, 470, 190, MENU, "the menu Export");
+    d.r.click(322, 191, 1);
+    d.said("] anicraft asks for a place to save.", 1);
+    d.r.until_window("Save as");
+    d.r.settle("a box that has just come");
+    d.keys(&format!("{}o u t", "backspace ".repeat("frame_0001.png".len())));
+    keep_picture(d, "app-save");
+    d.keys("ret");
+    if there { d.said("question: out.png is already here. Saving will replace it.", 1); d.r.settle("a question"); keep_picture(d, "app-replace"); d.keys("left ret");
+        // This app then asks the same itself, whatever the box said.
+        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); d.r.click(808, 487, 1);
+    }
+}
+/// What a file on the save disk has in it, byte for byte.
+fn kept(name: &str, at: &str, data: &Path) -> Vec<u8> {
+    let t = inside_with(name, &format!("echo BEGIN\nbusybox base64 {at}\necho END\n"), &[], Some(data));
+    let mut c = Command::new("base64").arg("-d").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    use std::io::Write;
+    let (mut to, text) = (c.stdin.take().unwrap(), part(&t, "BEGIN", "END").to_string());
+    let w = std::thread::spawn(move || to.write_all(text.as_bytes()));
+    let o = c.wait_with_output().unwrap();
+    w.join().unwrap().unwrap();
+    assert!(o.status.success(), "{t}");
+    o.stdout
+}
+/// The size of a PNG that is there to its end.
+fn whole_png(b: &[u8]) -> (u32, u32) {
+    let n = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+    assert!(b.starts_with(b"\x89PNG\r\n\x1a\n") && b.ends_with(b"IEND\xaeB`\x82"), "{} bytes", b.len());
+    (n(16), n(20))
+}
+/// Red above and blue below, as AXIOM's own PNG reader and the app both have to see it.
+fn picture_to_load(w: usize, h: usize, colour: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+    let (mut c, all) = (Command::new("magick").args(["-size", &format!("{w}x{h}"), "-depth", "8", "rgb:-", "png24:-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap(), (0..w * h).flat_map(|i| colour(i % w, i / w)).collect::<Vec<u8>>());
+    use std::io::Write;
+    let mut to = c.stdin.take().unwrap();
+    let t = std::thread::spawn(move || to.write_all(&all));
+    let o = c.wait_with_output().unwrap();
+    t.join().unwrap().unwrap();
+    o.stdout
+}
+/// The way of a person: `Open` in the launcher, a picture loaded into the app, another one saved, and after a restart it is there and reads as a picture on this computer.
+#[test]
+fn a_craft_app_saves_a_picture() {
+    if !ready() || !tools() { return; }
+    if Command::new("magick").arg("-version").output().is_err() { println!("SKIPPED: ImageMagick is missing"); return; }
+    let data = save_disk("craft", 4096 * 4);
+    let red = picture_to_load(320, 200, |_, y| if y < 100 { [250, 10, 20] } else { [10, 20, 250] });
+    let Some(mut d) = craft_app("craft", &data, &[("/home/in.png", &red)]) else { return };
+    opens_craft_app(&mut d, 1);
+    keep_picture(&mut d, "app-first");
+    loads_a_picture(&mut d);
+    until_dot(&mut d, 526, 300, [250, 10, 20], "the picture on the stage");
+    keep_picture(&mut d, "app-loaded");
+    saves_a_picture(&mut d, false);
+    // Its work isn't saved, only a picture of it. It asks about that itself.
+    until_dot(&mut d, 526, 300, [250, 10, 20], "the app after the box");
+    d.keys("alt+f4");
+    until_dot(&mut d, 480, 461, [216, 52, 42], "its question about unsaved work");
+    d.r.click(480, 461, 1);
+    while d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")) { d.r.wait("the app to end"); }
+    // Twice at once: two windows, and the end of one leaves the other what it runs from.
+    d.r.end = Instant::now() + limit();
+    opens_craft_app(&mut d, 1);
+    // The launcher's place in the bar, after Programs and Terminal.
+    d.r.click(116 + 170 * 2 + 40, 776, 1);
+    while cards(&mut d).first() != Some(&0) { d.r.wait("the launcher in front"); }
+    opens_craft_app(&mut d, 2);
+    d.keys("alt+f4");
+    while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() > 1 { d.r.wait("one of them to end"); }
+    d.r.click(116 + 170 * 3 + 40, 776, 1);
+    until_dot(&mut d, 100, 110, [218, 198, 4], "the other one in front");
+    d.r.click(1049, 121, 1);
+    until_dot(&mut d, 470, 480, [47, 98, 71], "the other one's stage");
+    d.menu(0);
+    d.off("turning off after the app");
+    let b = kept("craft2", "/home/Applications/out.png", &data);
+    assert_eq!(whole_png(&b), (1280, 720));
+    let at = temp("craft-out.png");
+    fs::write(&at, &b).unwrap();
+    // The picture lies in the middle: 480 to 800, 260 to 460.
+    let o = Command::new("magick").arg(&at).args(["-format", "%[fx:int(255*p{640,300}.r)] %[fx:int(255*p{640,300}.b)] %[fx:int(255*p{640,420}.r)] %[fx:int(255*p{640,420}.b)]", "info:"]).output().unwrap();
+    let c: Vec<i32> = String::from_utf8(o.stdout).unwrap().split_whitespace().map(|n| n.parse().unwrap()).collect();
+    assert!(c.len() == 4 && c[0] > 240 && c[1] < 30 && c[2] < 20 && c[3] > 240, "{c:?}");
+    for f in [at, data] { let _ = fs::remove_file(f); }
+}
+/// No room for the new picture: a window says so, and after a restart the old one is there to the last byte, and no half one.
+#[test]
+fn a_full_disk_saves_no_half_picture() {
+    if !ready() || !tools() { return; }
+    if Command::new("magick").arg("-version").output().is_err() { println!("SKIPPED: ImageMagick is missing"); return; }
+    let data = save_disk("craftfull", 2048);
+    // Half of the disk can be used, 1,020 KB, and 900 are taken. Noise gets no smaller, so that the new picture needs more than 190.
+    let mut n = 1u32;
+    let bytes: Vec<u8> = (0..900 << 10).map(|_| { n ^= n << 13; n ^= n >> 17; n ^= n << 5; n as u8 }).collect();
+    let noise = picture_to_load(320, 200, |x, y| std::array::from_fn(|i| bytes[(y * 320 + x) * 3 + i]));
+    let old = picture_to_load(16, 16, |_, _| [1, 2, 3]);
+    inside_with("craftfull1", "mkdir /home/Applications\ncp /t/old /home/Applications/out.png\ncp /t/big /home/big\n", &[("/t/old", &{ let p = temp("craft-old"); fs::write(&p, &old).unwrap(); p }), ("/t/big", &{ let p = temp("craft-big"); fs::write(&p, &bytes).unwrap(); p })], Some(&data));
+    let Some(mut d) = craft_app("craftfull", &data, &[("/home/in.png", &noise)]) else { return };
+    opens_craft_app(&mut d, 1);
+    loads_a_picture(&mut d);
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft") && w.contains('•')) { d.r.wait("the picture on the stage"); }
+    saves_a_picture(&mut d, true);
+    d.said("] the save disk is full", 1);
+    d.r.until_window("The save disk is full");
+    d.r.settle("a message");
+    keep_picture(&mut d, "app-full");
+    d.menu(0);
+    d.off("turning off with a full disk");
+    assert!(kept("craftfull2", "/home/Applications/out.png", &data) == old, "the old picture isn't what it was");
+    let t = inside_with("craftfull3", "busybox ls -A /home/Applications\necho .\n", &[], Some(&data));
+    has(&t, &["\nout.png\n.\n"]);
+    for f in [data, temp("craft-old"), temp("craft-big")] { let _ = fs::remove_file(f); }
 }
 /// Brave from its own package on this computer, with its sandbox on, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
 /// it may be missing even with `AXIOM_NO_SKIP`. `more` goes on the disk too, and `first` runs before it.

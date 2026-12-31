@@ -6,7 +6,7 @@
 //! `--family` opens a window that a program started by one it starts tries to draw in and to read, as browsers do. Its number is in `/tmp/window` then, until
 //! that file is gone, for `--stranger`, which tries the same, and `--liar`, whose name looks as if that one had started it.
 //! `--asks NAME` opens a large window with that name and writes into `/home/NAME` what it hears. At O it asks for a file through `zenity`, at S the same through a shell, at D
-//! twice at once, and at E it asks and ends a second and a half later.
+//! twice at once, and at E it asks and ends a second and a half later. At M it takes memory until AXIOM closes it, and at Q it ends with an error of its own.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -107,6 +107,8 @@ fn asks(s: &mut UnixStream, window: u32, root: u32) {
                 // Both at once: one of them has to be told that there is a box already.
                 40 => { let (mut a, mut b) = (zenity(), zenity()); let out = out.try_clone().unwrap(); std::thread::spawn(move || { let mut codes = [a.wait(), b.wait()].map(|s| s.unwrap().code().unwrap()); codes.sort(); (&out).write_all(format!("two boxes: {codes:?}\n").as_bytes()).unwrap(); }); }
                 26 => { zenity(); std::thread::sleep(Duration::from_millis(1500)); std::process::exit(0); }
+                58 => loop { std::mem::forget(std::hint::black_box(vec![1u8; 1 << 20])); },
+                24 => std::process::exit(3),
                 k => say(format!("key {k}\n")),
             },
             4 => say(format!("button {}\n", e[1])),

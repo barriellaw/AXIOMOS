@@ -150,6 +150,7 @@ fn an_empty_root_is_empty() {
     has(&unlogged(&t), &[r#"without a right: [-1, -1, -1, -2, -20]
 elsewhere: [-1, -1, -1, -1, -1, -2, -20, -2]
 the helper: 0, now in / 22
+through what is no folder: [-20, -20, -20]
 the root itself: [[1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1], [1, 1, 0, 0, 0, 0, -22, -1, 0, -1]]
 a name in it: [[-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2], [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2]]
 taking it away: [[-17, -17], [-2, -2], [-2, -2]]
@@ -185,6 +186,7 @@ fn process_rooms() {
     let t = inside("rooms-counts", "/programs/rooms counts\necho code $?\n", &[("/programs/rooms", Path::new(axiom_host::ROOMS))]);
     has(&unlogged(&t), &[r#"without a right: [-1, -22, -22]
 later children only: -22
+with the sender's own words: [[-1, -1, 0], [0, 0, 0]]
 a lock outside: 0
 a letter with another's name: -1, with its own: 1 true
 made: true
@@ -226,6 +228,7 @@ filter: 0
 its own filter: ended by 31
 a child of the child: code 0, then 1, it is number 3
 the end: code 0, and then the pipe says 0
+told to a newer thread: code 0, and then the pipe says 0
 so many in each other, and then: 3228
 nobody is left: -10
 code 0
@@ -250,7 +253,10 @@ one from outside: 1 1 true
 AXIOM's own calls: [-1, -1, -1, -1], turning off: -1, no call at all: [-38, -38]
 it is in the same: true
 a child: 0 -101
+ports only it has: [0, 0, 0]
+to its ports: -111 [1, 1]
 from outside: [0, -111, -111, 1, 0]
+what came to them: -11 -11
 it ended: code 0
 alone: [0, 4, 6, 6] 0, 1 -101
 once more: 0

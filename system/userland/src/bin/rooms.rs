@@ -185,6 +185,7 @@ fn root() {
         let (proc, etc) = (call!(2, c("/proc").as_ptr(), 0x20_0000), call!(2, c("/etc").as_ptr(), 0x20_0000));
         let hello = call!(2, c("/programs/rooms").as_ptr(), 0);
         println!("the helper: {}, now in {}", empty(), place());
+        println!("through what is no folder: {:?}", [hello, pipe()[0], call!(41, 1, 1, 0)].map(|f| call!(257, f, c("..").as_ptr(), 0x20_0000)));
         println!("the root itself: {:?}", ["/", ".", "..", "/..", "/../..", "/."].map(|p| paths(-100, p)));
         println!("a name in it: {:?}", ["/proc", "/etc/hostname", "etc", "../etc", "/proc/self/fd/0", "/dev/null"].map(|p| paths(-100, p)));
         println!("taking it away: {:?}", ["/", "/etc", "/proc"].map(|p| { let c = c(p); [call!(263, -100i64, c.as_ptr(), 0), call!(263, -100i64, c.as_ptr(), 0x200)] }));
@@ -298,6 +299,8 @@ fn crash() { unsafe { std::ptr::null_mut::<u8>().write_volatile(1); } }
 fn counts() {
     println!("without a right: {:?}", [PIDS, PIDS | 0x1_0D00, PIDS | USER | 0x1_0D00].map(|f| { let r = call!(56, f, 0, 0, 0, 0); if r == 0 { unsafe { _exit(0) } } r }));
     println!("later children only: {}", call!(272, PIDS));
+    // What AXIOM and `kill` say of a signal, a program may say only to itself. Signal 0 only asks.
+    println!("with the sender's own words: {:?}", [call!(110), call!(39)].map(|n| [0, -6, -1].map(|code| { let mut i = [0i32; 32]; i[2] = code; call!(129, n, 0, i.as_ptr()) })));
     // In a session of its own, so that signals to its group reach only what this part made.
     other("numbers", || { call!(112);
         for s in [10, 12] { handler(s, hears as *const () as u64); }
@@ -372,6 +375,12 @@ fn counts() {
         call!(72, p[0], 4, 0o4000);
         let mut b = 0u64;
         println!("the end: {}, and then the pipe says {}", how(s), call!(0, p[0], &raw mut b, 8)); });
+    // The thread that waits has its turn before those in the room: it came after number 1 and before them.
+    other("the end, told", || { let (p, go) = (pipe(), pipe());
+        let one = apart(USER | PIDS, || { named(); hear(go); for _ in 0..3 { apart(0, || loop { ms(1000); }); } });
+        call!(3, p[1]);
+        let (s, left) = std::thread::spawn(move || { say(go, 1); let s = status(one); call!(72, p[0], 4, 0o4000); let mut b = 0u64; (s, call!(0, p[0], &raw mut b, 8)) }).join().unwrap();
+        println!("told to a newer thread: {}, and then the pipe says {left}", how(s)); });
     // As deep as may be.
     fn deeper(n: u32, p: [i64; 2]) { let r = apart(PIDS, || deeper(n + 1, p)); if r < 0 { say(p, n as i64 * 100 - r); } else { status(r); } }
     other("deep", || { let p = pipe(); inside("deep", || deeper(1, p)); println!("so many in each other, and then: {}", hear(p)); });
@@ -416,8 +425,13 @@ fn nets() {
         println!("one from outside: {} {} {}", throw(kept, &far(HERE, 7002)), call!(1, talk, b"y".as_ptr(), 1), { let mut a = [0u8; 16]; let mut n = 16u32; call!(52, talk, a.as_mut_ptr(), &raw mut n); a[2..8] == far(HERE, 7001)[2..8] });
         println!("AXIOM's own calls: {:?}, turning off: {}, no call at all: {:?}", [0xA000, 0xA001, 0xA00B, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA006, 0), [39 | 0x4000_0000, 0xB000].map(|n| call!(n)));
         println!("a child: {} {}", { let same = own_net(); let p = apart(0, || println!("it is in the same: {}", own_net() == same)); status(p) }, connect_in(socket(2, 1), far(HERE, 7001)));
-        flush(); say(done, 1); hear(go); });
+        // Two that nobody outside has: whoever has one there is asked first, and that would hide it.
+        let (only, mail) = (socket(2, 1 | 0x800), socket(2, 2));
+        println!("ports only it has: {:?}", [bind_in(only, far([0; 4], 7004)), call!(50, only, 5), bind_in(mail, far([0; 4], 7005))]);
+        flush(); say(done, 1); hear(go);
+        println!("what came to them: {} {}", call!(288, only, 0, 0, 0), caught(mail)); });
     hear(done);
+    println!("to its ports: {} {:?}", connect_in(socket(2, 1), far(HERE, 7004)), { let s = socket(2, 2); [HERE, [10, 0, 2, 15]].map(|a| throw(s, &far(a, 7005))) });
     // From outside its ports and names aren't there.
     let more = connect_in(socket(2, 1), far(HERE, 7001));
     println!("from outside: {:?}", [more, connect_in(socket(2, 1), far([0; 4], 7003)), connect_un(socket(1, 2), "@rooms-in"), caught(post), connect_un(socket(1, 1), "@rooms")]);

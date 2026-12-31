@@ -797,7 +797,8 @@ fn clone(f: &Frame, flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> R
     if flags & 0x100 == 0 { let s = t.space(); let s = s.borrow(); need += mem::heap_cost(s.regions.len() * size_of::<mem::Region>()); }
     if flags & USERS != 0 { need += mem::heap_cost(size_of::<Users>() + 16); }
     let own = &t.proc.room;
-    // Its number 1 ended, and the caller is about to.
+    // Its number 1 ended, and the caller is about to. No program gets here like that today: nothing above waits, and whoever was ended leaves before its next step. It stays for the
+    // day on which something does: whoever began now would be in no list of those that end with number 1, and the room would never be told of.
     if own.over.get() { return Err(12); }
     task::tidy(own);
     need += own.grows().map(mem::heap_cost).sum::<u64>();

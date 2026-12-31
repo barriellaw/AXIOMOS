@@ -50,6 +50,8 @@ fn place() -> String {
 extern "C" fn moves(_: *mut u8) -> i32 { let r = call!(80, c"/usr".as_ptr()); call!(95, 0o70); DONE.store(1, SeqCst); r as i32 }
 /// It goes its own way first.
 extern "C" fn parts(a: *mut u8) -> i32 { if call!(272, FOLDER) != 0 { DONE.store(1, SeqCst); return 1; } moves(a) }
+/// It goes into a user room first, and says nothing of folders.
+extern "C" fn leaves(a: *mut u8) -> i32 { if call!(272, USER) != 0 { return 1; } moves(a) }
 extern "C" fn becomes(_: *mut u8) -> i32 { let e = Command::new("/proc/self/exe").arg("moves").exec(); eprintln!("{e}"); 1 }
 fn folders() {
     let from = || { go("/tmp"); call!(95, 0o22); };
@@ -137,6 +139,7 @@ fn users() {
         println!("from outside: {:?} {}", [write(&at("setgroups"), "deny"), write(&at("gid_map"), "8 0 1"), write(&at("uid_map"), "7 0 1")], words(&at("uid_map")));
         call!(1, a[1], &raw const c, 1); println!("it ended: {}", status(p)); });
     other("not together", || println!("not together: {:?} {}", [USER | 0x200 | 17, USER | 0x1_0F00].map(|f| call!(56, f, 0, 0, 0, 0)), std::thread::spawn(|| call!(272, USER)).join().unwrap()));
+    other("beside", || { go("/tmp"); call!(95, 0o22); println!("one that shares a folder and goes: {}, then {}", with(FOLDER | TOLD, leaves), place()); });
     other("deep", || { let mut n = 0; let last = loop { let r = enter(0, 0); if r[0] != 0 { break r } n += 1; }; println!("deep: {n}, then {last:?}"); });
     other("nothing else", || { println!("others in /proc: {:?}", ["/proc/self/status", "/proc/self/comm", "/proc/uptime", "/proc/self/new"].map(|f| write(f, "x")));
         println!("in pieces: {:?}", { call!(272, USER); let f = call!(2, c"/proc/self/setgroups".as_ptr(), 2); [call!(18, f, c"deny".as_ptr(), 4, 1), call!(1, f, c"deny".as_ptr(), 2), call!(1, f, c"deny".as_ptr(), 4), call!(1, f, c"deny".as_ptr(), 4)] });
@@ -336,6 +339,8 @@ fn counts() {
         call!(62, p, 10);
         println!("it ended: {}", how(status(p)));
         let x = sent(17); println!("told outside: {:?}", [x[0] as i64, x[1] as i64, (x[2] as i64 == p) as i64]); });
+    // This room alone is enough: no empty root, and the network is everybody's. The clock's page is there for all, and says only that this program has no memory in its place.
+    inside("AXIOM's own calls", || println!("AXIOM's own calls: {:?}, the clock's page: {}", [0xA000, 0xA001, 0xA002, 0xA005, 0xA006, 0xA007, 0xA008, 0xA00B, 0xA00C, 0xA00D, 0xA00E, 0xA00F].map(|n| call!(n, 0, 0, 0, 0, 0)), call!(0xA00A)));
     // What it has no handler for is nothing to number 1, but for 9 and 19.
     other("signals from outside", || {
         let say_so = pipe();

@@ -131,6 +131,7 @@ from outside: [4, 5, 5] 7 0 1
 called now: 7 8
 it ended: 0
 not together: [-22, -22] -22
+one that shares a folder and goes: 0, then /tmp 22
 deep: 32, then [-28, 4, -1, -1]
 others in /proc: [-1300, -1300, -1300, -200]
 in pieces: [-22, -22, 4, -22]
@@ -206,6 +207,7 @@ a letter from inside: true, heard 0
 now one from outside: [10, 0, 0, 0]
 it ended: code 0
 told outside: [17, 1, 1]
+AXIOM's own calls: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1], the clock's page: -14
 15: goes on, then ended by 9
 1: goes on, then ended by 9
 2: goes on, then ended by 9

@@ -103,6 +103,7 @@ While a picture is on the screen its buffer counts as in use by `free_now` (84),
 
 `Desk::open` always leaves room for the bar and the title, and 29 fills only what is above the bar. Op 5 is the other kind. The X11 server calls it for `_NET_WM_STATE_FULLSCREEN` and for a window without a frame that
 is as large as the screen; `winrun` for the same. The Windows key opens the menu over it, Alt+Tab changes windows, and a question from AXIOM lies on top: after each the window fills the screen again when it comes to the front.
+Such a window is left out where the X11 server cuts others to the free part (46, stage 6).
 
 ### Beats
 

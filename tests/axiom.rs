@@ -1933,6 +1933,9 @@ fn attack() {
     assert_eq!((call!(0xA029, small, me), call!(0xA029, small, call!(110)), call!(0xA029, small, me)), (0, 0, 0));
     for n in [0, -1, -me, i32::MIN as i64, i32::MAX as i64] { assert_eq!((why(call!(0xA029, small, n)), why(call!(0xA029, small + 1000, n))), (-3, -9), "{n}"); }
     for w in [0, -1, i64::MIN, i64::MAX] { assert_eq!(why(call!(0xA029, w, me)), -9, "{w}"); }
+    // How large the screen is, and how large a window can be on it. Nothing else can be asked there.
+    assert_eq!((call!(0xA008, 0), call!(0xA008, 1)), (1280 << 32 | 800, 1280 << 32 | 712));
+    for n in [2, 1 << 32, -1, i64::MIN, i64::MAX] { assert_eq!(why(call!(0xA008, n)), -22, "{n}"); }
     let mut s = 0i32;
     let other = call!(57);
     if other == 0 { call!(231, !(why(call!(0xA029, small, call!(39))) == -9 && why(call!(0xA029, small, me)) == -9) as i32); }
@@ -3000,7 +3003,7 @@ const SETTINGS: u32 = 8;
 /// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
 fn keep_picture(d: &mut Desk, name: &str) { if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); } }
 /// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
-impl Drop for Desk { fn drop(&mut self) { if std::thread::panicking() { eprintln!("What AXIOM says itself:\n{}", self.r.state()); } let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
+impl Drop for Desk { fn drop(&mut self) { if std::thread::panicking() { eprintln!("What AXIOM says itself:\n{}", self.r.state()); let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| keep_picture(self, "failed"))); } let _ = self.c.kill(); let _ = self.c.wait(); for f in &self.files { let _ = fs::remove_file(f); } } }
 
 #[test]
 fn the_desktop_can_be_used_with_a_mouse() {
@@ -8526,12 +8529,12 @@ fn taps(d: &mut Desk, x: u32, y: u32, what: &str, done: impl Fn(&mut Desk) -> bo
 fn opens_craft_app(d: &mut Desk, n: usize) {
     taps(d, 335, 324, "the app's window", |d| d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() >= n);
     // Its picture of a rabbit.
-    until_dot(d, 100, 110, [218, 198, 4], "the app's first page");
+    until_dot(d, 84, 110, [218, 198, 4], "the app's first page");
 }
 const MENU: [u8; 3] = [34, 34, 39];
 /// From its first page to a picture on its stage: `Back to the document`, `File`, `Import`, `Import to Stage…`. The box begins where the app is, and the picture is in `/home`.
 fn loads_a_picture(d: &mut Desk) {
-    taps(d, 1049, 121, "the app's stage", |d| dot(d, 470, 480, [47, 98, 71]));
+    taps(d, 1049, 121, "the app's stage", |d| dot(d, 470, 425, [47, 98, 71]));
     taps(d, 20, 55, "the menu File", |d| dot(d, 245, 90, MENU));
     taps(d, 60, 598, "the menu Import", |d| dot(d, 380, 703, MENU));
     taps(d, 313, 599, "the box to open", |d| d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"")));
@@ -8558,7 +8561,7 @@ fn saves_a_picture(d: &mut Desk, there: bool) {
     d.keys("ret");
     if there { d.said("question: out.png is already here. Saving will replace it.", 1); d.r.settle("a question"); keep_picture(d, "app-replace"); d.keys("left ret");
         // This app then asks the same itself, whatever the box said.
-        until_dot(d, 808, 487, [216, 52, 42], "the app's own question"); taps(d, 808, 487, "an end of its question", |d| !dot(d, 808, 487, [216, 52, 42]));
+        until_dot(d, 808, 443, [216, 52, 42], "the app's own question"); taps(d, 808, 443, "an end of its question", |d| !dot(d, 808, 443, [216, 52, 42]));
     }
 }
 /// What a file on the save disk has in it, byte for byte.
@@ -8606,8 +8609,8 @@ fn a_craft_app_saves_a_picture() {
     // Its work isn't saved, only a picture of it. It asks about that itself.
     until_dot(&mut d, 526, 300, [250, 10, 20], "the app after the box");
     d.keys("alt+f4");
-    until_dot(&mut d, 480, 461, [216, 52, 42], "its question about unsaved work");
-    taps(&mut d, 480, 461, "the app to end", |d| !d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")));
+    until_dot(&mut d, 480, 417, [216, 52, 42], "its question about unsaved work");
+    taps(&mut d, 480, 417, "the app to end", |d| !d.r.windows().unwrap().iter().any(|w| w.contains("\"AniCraft")));
     // Twice at once: two windows, and the end of one leaves the other what it runs from.
     d.r.end = Instant::now() + limit();
     opens_craft_app(&mut d, 1);
@@ -8618,8 +8621,8 @@ fn a_craft_app_saves_a_picture() {
     d.keys("alt+f4");
     while d.r.windows().unwrap().iter().filter(|w| w.contains("\"AniCraft")).count() > 1 { d.r.wait("one of them to end"); }
     d.r.tap(116 + 170 * 3 + 40, 776);
-    until_dot(&mut d, 100, 110, [218, 198, 4], "the other one in front");
-    taps(&mut d, 1049, 121, "the other one's stage", |d| dot(d, 470, 480, [47, 98, 71]));
+    until_dot(&mut d, 84, 110, [218, 198, 4], "the other one in front");
+    taps(&mut d, 1049, 121, "the other one's stage", |d| dot(d, 470, 425, [47, 98, 71]));
     d.menu(0);
     d.off("turning off after the app");
     let b = kept("craft2", "/home/Applications/out.png", &data);
@@ -8841,5 +8844,214 @@ fn the_launcher_opens() {
     d.menu(0);
     d.off("turning off after the launcher");
     has(&inside_with("launcher2", "cat /home/said\n", &[], Some(&data)), &["gave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// A window that is larger than the screen gets as large as can be seen, wherever it was before, and hears of it. One that says it must be larger gets its way.
+#[test]
+fn a_window_fits_the_screen() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("fits", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_on(axiom_host::Net::Closed, "fits", Some(&data), &[("/axiom/hello-x", &hello), ("/axiom/a", b"/axiom/hello-x --fits\n")], &["-no-reboot"]);
+    d.appears(1);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    // Between the title at the top and the bar at the bottom, 1280 by 800.
+    let until = |d: &mut Desk, w: u32, h: u32| loop { let n = in_front(d, "fits"); if (n[2], n[3]) == (w, h) { return n; } d.r.wait(&format!("a window of {w} by {h}")); };
+    let whole = [0, 38, 1280, 712];
+    assert_eq!(until(&mut d, 1280, 712), whole);
+    keep_picture(&mut d, "fits");
+    // Its last dot is on the screen, and is its own.
+    d.r.click(1279, 749, 1);
+    d.keys("s");
+    let small = until(&mut d, 300, 200);
+    assert_eq!(small[..2], whole[..2], "one that gets smaller stays where it is");
+    // Somebody takes it to the lower right corner by its title, and it grows there.
+    d.r.drag((150, 20), (1080, 500), Duration::from_millis(100));
+    let there = until(&mut d, 300, 200);
+    assert!(there[0] > 900 && there[1] > 500, "it wasn't moved: {there:?}");
+    // Now partly off the screen. What was pushed off stays off: it comes back by as much as it grows, and not at all while a button is held in it.
+    d.r.drag((there[0] + 150, there[1] - 18), (1250, 300), Duration::from_millis(100));
+    let off = until(&mut d, 300, 200);
+    assert!(off[0] + 300 > 1340, "it isn't over the edge: {off:?}");
+    d.keys("l");
+    assert_eq!(until(&mut d, 340, 240)[..2], [off[0] - 40, off[1]]);
+    d.keys("s");
+    until(&mut d, 300, 200);
+    d.r.point(off[0] + 10, off[1] + 50);
+    d.r.button("left", true);
+    d.keys("l");
+    assert_eq!(until(&mut d, 340, 240)[..2], [off[0] - 40, off[1]], "it ran away from the button");
+    d.r.button("left", false);
+    // Whole on the screen again, so that it has nothing to stay off with.
+    d.r.drag((1100, 300), (800, 400), Duration::from_millis(100));
+    assert!(until(&mut d, 340, 240)[0] < 900);
+    d.keys("g");
+    assert_eq!(until(&mut d, 1280, 712), whole);
+    // It asks for what it can't get and has the size already.
+    d.keys("g");
+    d.keys("k");
+    let tall = until(&mut d, 1100, 750);
+    assert_eq!(tall[1], 38, "its title has to stay where a mouse gets to it");
+    d.menu(0);
+    d.off("turning off with a large window");
+    let t = String::from_utf8(kept("fits2", "/home/fits", &data)).unwrap();
+    let said: Vec<&str> = t.lines().skip_while(|l| *l != "size 1280 712").collect();
+    let mut once = said.clone();
+    once.dedup();
+    assert_eq!(once, ["size 1280 712", "click 1279 711", "size 300 200", "size 340 240", "size 300 200", "click 50 50", "size 340 240", "size 1280 712", "size 1100 750"], "{t}");
+    assert!(said.iter().filter(|l| **l == "size 1280 712").count() >= 3, "it wasn't told that nothing changed: {t}");
+    let _ = fs::remove_file(data);
+}
+
+// ---- LibreOffice (46) ----
+const SOFFICE: &str = "/usr/lib/libreoffice/program/soffice";
+/// LibreOffice as this computer has it, for a disk. It isn't by this project, and nobody has to have it, so it may be missing even with `AXIOM_NO_SKIP`. Its two kinds of typefaces belong to its
+/// package. Nothing else is brought along here: what GTK needs has to come by itself.
+fn office() -> Option<axiom_host::image::Files> {
+    let folders = ["/usr/lib/libreoffice", "/etc/libreoffice", "/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/libreoffice"];
+    if let Some(f) = folders.iter().chain(&["/usr/lib/libreoffice/program/soffice.bin", "/usr/lib/libreoffice/program/libswlo.so", "/usr/lib/libreoffice/program/libsclo.so"]).find(|f| !Path::new(f).exists()) { println!("SKIPPED: LibreOffice is missing: {f}"); return None; }
+    if !fast() { println!("SKIPPED: without KVM LibreOffice takes too long to start"); return None; }
+    let mut all = axiom_host::image::Files::new();
+    for at in folders { axiom_host::image::add_tree(&mut all, Path::new(at), at).unwrap(); }
+    Some(all)
+}
+/// What this computer's LibreOffice makes of a file, without a window and with settings of its own: never those of whoever runs the tests.
+fn office_here(name: &str, bytes: &[u8], ending: &str, to: &str) -> Vec<u8> {
+    let at = temp(&format!("office-{name}"));
+    let _ = fs::remove_dir_all(&at);
+    fs::create_dir_all(at.join("out")).unwrap();
+    let from = at.join(format!("it.{ending}"));
+    fs::write(&from, bytes).unwrap();
+    let o = Command::new("timeout").args(["-k", "5", "120", SOFFICE, "--headless", "--norestore", &format!("-env:UserInstallation=file://{}/own", at.display()), "--convert-to", to, "--outdir"]).arg(at.join("out")).arg(&from)
+        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &at).env("SAL_USE_VCLPLUGIN", "svp").output().unwrap();
+    let got = fs::read(at.join("out").join(format!("it.{}", to.split(':').next().unwrap())));
+    let _ = fs::remove_dir_all(&at);
+    got.unwrap_or_else(|e| panic!("this computer's LibreOffice can't read {name}: {e}\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+}
+fn office_desk(name: &str, data: &Path, script: &str, more: &[(&str, &[u8])]) -> Option<Desk> {
+    let mut all = office()?;
+    all.insert("/axiom/a".into(), script.as_bytes().to_vec());
+    for (at, b) in more { all.insert(at.to_string(), b.to_vec()); }
+    let extra: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let mut d = desk_on(axiom_host::Net::Closed, name, Some(data), &extra, if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "3072"] } else { &["-no-reboot"] });
+    d.appears(1);
+    d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
+    Some(d)
+}
+/// Waits until this window is in front and drawn, and gives its place and size. A program hears nothing in a window that it hasn't drawn yet: it is black until then, and nobody would click there.
+fn in_front(d: &mut Desk, title: &str) -> [u32; 4] {
+    loop {
+        let l = d.r.until_window(title);
+        if l.contains(" front ") {
+            let n: Vec<u32> = l.split(' ').filter_map(|n| n.parse().ok()).collect();
+            // Near its lower edge, where there is no text. The list of windows is ahead of the screen.
+            d.r.settle(title);
+            if d.r.colour((n[1] + n[3] / 2) as usize, (n[2] + n[4] - 4).min(799) as usize) != [0; 3] { return [n[1], n[2], n[3], n[4]]; }
+        }
+        d.r.wait(&format!("{title} in front, and drawn"));
+    }
+}
+/// Presses a key that shows something and changes nothing, until LibreOffice reacts to it, and then goes back to the beginning. While it starts, it forgets what is typed, on Linux too, although all of its
+/// window is there.
+fn listens(d: &mut Desk, title: &str, key: &str) {
+    // What lies below its toolbars. A line that blinks is no answer.
+    let look = |d: &mut Desk, r: [u32; 4]| -> Vec<u8> { let p = d.r.picture(); (r[1] + 170..r[1] + 400).flat_map(|y| (r[0]..r[0] + r[2] - 80).map(move |x| ((y * 1280 + x) * 3) as usize)).map(|i| p[i + 1]).collect() };
+    let other = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 8).count() > 60;
+    loop {
+        let r = in_front(d, title);
+        let before = look(d, r);
+        let mut until = |keys: &str, moved: bool| {
+            d.keys(keys);
+            let end = Instant::now() + limit() / 10;
+            while Instant::now() < end { if other(&before, &look(d, r)) == moved { return true; } d.r.wait(&format!("an answer to {keys} in {title}")); }
+            false
+        };
+        if until(key, true) && until("ctrl+home", false) { return; }
+    }
+}
+/// LibreOffice's first window has a box in front of it that says something about the day.
+fn past_the_tip(d: &mut Desk) { in_front(d, "Tip of the Day"); d.keys("ret"); }
+/// A new text and a new table, and a Word file from Linux: typed, changed, saved and closed as a person does it, and then read by this computer's LibreOffice.
+#[test]
+fn libreoffice_saves_a_text_and_a_table() {
+    if !ready() || !tools() || office().is_none() { return; }
+    let word = office_here("word", b"One line.\nAnother line.\n", "txt", "docx");
+    let data = save_disk("office", 64 << 10);
+    let script = format!("for what in --writer --calc /home/word.docx; do /bin/sh {SOFFICE} $what; echo gave $?; done > /home/said 2>&1\n");
+    let Some(mut d) = office_desk("office", &data, "busybox sh /axiom/all\n", &[("/axiom/all", script.as_bytes()), ("/home/word.docx", &word)]) else { return };
+    past_the_tip(&mut d);
+    in_front(&mut d, "Untitled 1 — LibreOffice Writer");
+    d.keys("shift+h e l l o spc t h e r e");
+    d.keys("ctrl+s");
+    // The box wants to be larger than the screen. All of it has to be where a mouse gets to.
+    let [x, y, w, h] = in_front(&mut d, "Save");
+    keep_picture(&mut d, "office-save");
+    assert!(x + w <= 1280 && y >= 34 && y + h <= 754, "a part of the box can't be reached: {x} {y} {w} {h}");
+    d.keys("m i n e");
+    d.r.click(x + w - 50, y + h - 24, 1);
+    in_front(&mut d, "mine.odt — LibreOffice Writer");
+    keep_picture(&mut d, "office-text");
+    d.keys("alt+f4");
+    // Three programs in one start of AXIOM: each has the time that a test usually has for itself.
+    d.r.end = Instant::now() + limit();
+    listens(&mut d, "Untitled 1 — LibreOffice Calc", "right");
+    d.keys("4 0 ret 2 ret equal a 1 shift+equal a 2 ret");
+    d.keys("ctrl+s");
+    in_front(&mut d, "Save");
+    d.keys("s u m s ret");
+    in_front(&mut d, "sums.ods — LibreOffice Calc");
+    keep_picture(&mut d, "office-table");
+    d.keys("alt+f4");
+    d.r.end = Instant::now() + limit();
+    listens(&mut d, "word.docx — LibreOffice Writer", "shift+end");
+    d.keys("shift+n e w spc");
+    d.keys("ctrl+s");
+    in_front(&mut d, "Confirm File Format");
+    d.keys("ret");
+    in_front(&mut d, "word.docx — LibreOffice Writer");
+    // Nothing is left to save, or it would ask.
+    d.keys("alt+f4");
+    d.r.until_waits();
+    d.menu(0);
+    d.off("turning off after LibreOffice");
+    let said = String::from_utf8(kept("office-said", "/home/said", &data)).unwrap();
+    assert_eq!(said.matches("gave 0\n").count(), 3, "{said}");
+    let [mine, sums, new] = ["mine.odt", "sums.ods", "word.docx"].map(|n| kept(&format!("office-{n}"), &format!("/home/{n}"), &data));
+    let text = |name: &str, b: &[u8], ending: &str| String::from_utf8(office_here(name, b, ending, "txt:Text")).unwrap().trim_start_matches('\u{feff}').trim_end().to_string();
+    assert_eq!(text("mine", &mine, "odt"), "Hello there");
+    assert_eq!(text("new", &new, "docx"), "New One line.\nAnother line.");
+    assert_eq!(String::from_utf8(office_here("sums", &sums, "ods", "csv")).unwrap(), "40\n2\n42\n");
+    // Not only its value: a flat file shows the formula.
+    let flat = String::from_utf8(office_here("sums-flat", &sums, "ods", "fods")).unwrap();
+    assert!(flat.contains("table:formula=\"of:=[.A1]+[.A2]\"") && flat.contains("office:value=\"42\""), "the formula is gone");
+    let _ = fs::remove_file(data);
+}
+/// The save disk has no room for the changed document, nor for LibreOffice's own settings. It says so, and the old one is there to the byte afterwards.
+#[test]
+fn a_full_disk_keeps_the_old_document() {
+    if !ready() || !tools() || office().is_none() { return; }
+    let word = office_here("full-word", b"One line.\nAnother line.\n", "txt", "docx");
+    let data = save_disk("officefull", 2048);
+    // Half of the disk can be used, 1,020 KB. The document is on the disk before that is full.
+    with_files("officefull1", "cp /t/word /home/word.docx\n", &[("/t/word", &word)], Some(&data));
+    let fill = "dd if=/dev/urandom of=/home/filler bs=1024 count=$(($(df -k /home | tail -1 | awk '{print $4}') - 2)) 2> /dev/null\n";
+    let Some(mut d) = office_desk("officefull", &data, &format!("busybox sh /axiom/fill\n/bin/sh {SOFFICE} /home/word.docx 2> /tmp/said\n"), &[("/axiom/fill", fill.as_bytes())]) else { return };
+    d.said("] the save disk is full", 1);
+    in_front(&mut d, "The save disk is full");
+    d.keys("ret");
+    past_the_tip(&mut d);
+    listens(&mut d, "word.docx — LibreOffice Writer", "shift+end");
+    d.keys("shift+n e w spc");
+    d.keys("ctrl+s");
+    in_front(&mut d, "Confirm File Format");
+    d.keys("ret");
+    in_front(&mut d, "word.docx — LibreOffice Writer");
+    keep_picture(&mut d, "office-full");
+    d.keys("alt+f4");
+    d.r.until_waits();
+    d.menu(0);
+    d.off("turning off with a full disk");
+    assert!(kept("officefull2", "/home/word.docx", &data) == word, "the old document isn't what it was");
     let _ = fs::remove_file(data);
 }

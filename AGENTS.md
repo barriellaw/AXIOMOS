@@ -203,6 +203,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - `refresh_proc` fills only what the path leads to. Whatever goes through all programs there shows empty folders for the others; ask `task::procs` instead.
 - In `xserver`, who may draw in another process' window is decided by `near`, and only `paper` and the requests in spec 46 ask it. Whatever reads a window, or changes more than its dots, goes through `drawable`, `mine` or `owner`.
   An event of the pointer names device 4 as where it comes from (`source`): without it Qt's wheel stops.
+- How large an X11 program's window gets is decided in `fits` in `xserver/tree.rs`, nowhere else, and before anything is counted or drawn for it. Whenever that is less than was asked for, `configured` tells the program, also when nothing changes: GTK 3 draws nothing before.
 - In `winrun` the program's threads are counted in `THREADS`, never by `/proc`. A thread that is AXIOM's own starts with `own_thread` or the standard library, or the program waits for it for ever when its first thread leaves.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
@@ -347,6 +348,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - The nested cargo runs set `RUSTC_BOOTSTRAP=1` and use `-Zbuild-std`. Do not "fix" that:
   the kernel and loader compile `core` themselves, which is why the toolchain is pinned.
 - Every part is built from `system/crypto/vendor` and `rust-src`, never from the network. A library is added as `docs/EXTENDING.md` says.
+- Tables that this computer's programs add to (kinds of files, settings, readers for pictures) are never copied to a disk, because disks get shared and they tell what is installed here. `add_gtk` in `src/image.rs` makes them from what every system has.
 - A new file on the disk needs a `put` line in `build.rs`. Two disk paths that differ only in
   capital letters fail the image build on purpose.
 - The Windows samples link with `/nodefaultlib` and `/entry:start` (`system/samples/build.rs`).
@@ -409,10 +411,10 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2026-12-30
+## State on 2026-12-31
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

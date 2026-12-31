@@ -295,6 +295,7 @@ pub fn add_libraries(files: &mut Files) {
     }
     // This one starts only where its folder is, although an X server tells it all about the keyboard.
     if files.keys().any(|k| k.contains("/libxkbcommon.so")) { files.entry("/usr/share/X11/xkb/README".into()).or_insert_with(|| b"AXIOM's keyboards are in its X server.\n".to_vec()); }
+    add_gtk(files, &library);
     // The library that finds letters needs to know where, and something to find. One kind of them: every file on the disk takes memory.
     if files.keys().any(|k| k.contains("/libfontconfig.so")) {
         files.entry("/etc/fonts/fonts.conf".into()).or_insert_with(|| FONTS.into());
@@ -303,12 +304,85 @@ pub fn add_libraries(files: &mut Files) {
         }
     }
 }
+/// GTK, and the library with which it reads pictures, end a program that lacks these files. This computer's own tables have a line for everything that is installed here, and disks get shared:
+/// so they are made anew, from what belongs to every system. Without the tools for it there are none.
+fn add_gtk(files: &mut Files, library: &dyn Fn(&Path) -> bool) {
+    let has = |files: &Files, n: &str| files.keys().any(|k| k.rsplit('/').next() == Some(n));
+    let (pictures, three) = (has(files, "libgdk_pixbuf-2.0.so.0"), has(files, "libgtk-3.so.0"));
+    if pictures && !files.contains_key(MIME) && let Some(b) = made(Path::new("/usr/share/mime/packages"), &["freedesktop.org.xml"], "update-mime-database", "mime.cache") { files.insert(MIME.into(), b); }
+    if (three || has(files, "libgtk-4.so.1")) && !files.contains_key(SCHEMAS)
+        && let Some(b) = made(Path::new("/usr/share/glib-2.0/schemas"), &["org.gtk.Settings.", "org.gtk.gtk4.Settings."], "/usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas", "gschemas.compiled") { files.insert(SCHEMAS.into(), b); }
+    if three && !files.contains_key(LOADERS) && !files.contains_key(SVG) && library(Path::new(SVG)) && let (Ok(b), Ok(list)) = (fs::read(SVG), fs::read_to_string(LOADERS)) {
+        let Some(own) = svg_lines(&list) else { return };
+        files.insert(LOADERS.into(), own.into_bytes());
+        files.insert(SVG.into(), b);
+        // It needs libraries of its own.
+        add_libraries(files);
+    }
+}
+/// What the list of what reads pictures says of SVG. It has a piece for each, which begins with the file's place and ends with an empty line.
+fn svg_lines(list: &str) -> Option<String> {
+    let list: String = list.split_inclusive('\n').filter(|l| !l.starts_with('#')).collect();
+    list.split("\n\n").map(|p| p.trim_start_matches('\n')).find(|p| p.starts_with(&format!("\"{SVG}\"\n"))).map(|p| format!("{p}\n\n"))
+}
+/// What a tool makes of the files in a folder whose names begin like this, in a new folder where nothing else is.
+fn made(from: &Path, names: &[&str], tool: &str, what: &str) -> Option<Vec<u8>> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let at = std::env::temp_dir().join(format!("axiom-made-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // One that is there already isn't ours to delete.
+    fs::create_dir(&at).ok()?;
+    let run = || {
+        fs::create_dir(at.join("packages")).ok()?;
+        // One tool looks into `packages`, the other into the folder itself.
+        let to = if what == "mime.cache" { at.join("packages") } else { at.clone() };
+        let mut some = false;
+        for f in fs::read_dir(from).ok()?.flatten() {
+            let name = f.file_name().into_string().unwrap_or_default();
+            if name.ends_with(".xml") && names.iter().any(|n| name.starts_with(n)) { fs::copy(f.path(), to.join(&name)).ok()?; some = true; }
+        }
+        // It says that nobody will look for its table here, and would wait for the disk after each of a thousand small files.
+        let o = std::process::Command::new(tool).arg(&at).env("PKGSYSTEM_ENABLE_FSYNC", "0").output().ok()?;
+        if !some || !o.status.success() { return None; }
+        fs::read(at.join(what)).ok()
+    };
+    let got = run();
+    let _ = fs::remove_dir_all(&at);
+    got
+}
+/// What GTK looks for by itself: which kinds of files there are, its own settings, and what reads SVG pictures.
+const MIME: &str = "/usr/share/mime/mime.cache";
+const SCHEMAS: &str = "/usr/share/glib-2.0/schemas/gschemas.compiled";
+const LOADERS: &str = "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache";
+const SVG: &str = "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so";
+/// For the library that finds letters. DejaVu Sans is on every disk that needs one; the others count when somebody brings them.
 const FONTS: &str = r#"<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
   <dir>/usr/share/fonts</dir>
   <dir>/home/fonts</dir>
   <cachedir>/var/tmp/fontconfig</cachedir>
+  <!-- Names that Word files have, for typefaces with the same widths. -->
+  <alias binding="same"><family>Arial</family><accept><family>Liberation Sans</family></accept></alias>
+  <alias binding="same"><family>Times New Roman</family><accept><family>Liberation Serif</family></accept></alias>
+  <alias binding="same"><family>Courier New</family><accept><family>Liberation Mono</family></accept></alias>
+  <!-- The usual names, and any that isn't there. -->
+  <match><test name="family"><string>sans</string></test><edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>
+  <match>
+    <test name="family" qual="all" compare="not_eq"><string>sans-serif</string></test>
+    <test name="family" qual="all" compare="not_eq"><string>serif</string></test>
+    <test name="family" qual="all" compare="not_eq"><string>monospace</string></test>
+    <edit name="family" mode="append_last"><string>sans-serif</string></edit>
+  </match>
+  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+  <alias><family>serif</family><prefer><family>DejaVu Serif</family><family>Liberation Serif</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family><family>Liberation Mono</family></prefer></alias>
+  <!-- Bold letters for a typeface that has none. -->
+  <match target="font">
+    <test name="weight" compare="less_eq"><const>medium</const></test>
+    <test target="pattern" name="weight" compare="more_eq"><const>bold</const></test>
+    <edit name="embolden" mode="assign"><bool>true</bool></edit>
+    <edit name="weight" mode="assign"><const>bold</const></edit>
+  </match>
 </fontconfig>
 "#;
 
@@ -372,6 +446,85 @@ mod tests {
         }
         // It needs a library that lies in a folder of PulseAudio's.
         if let Some(f) = with("/usr/bin/ffplay") { assert!(f.keys().any(|k| k.contains("/pulseaudio/libpulsecommon-")), "{:?}", f.keys()); }
+    }
+    const LIBS: &str = "/usr/lib/x86_64-linux-gnu";
+    /// A disk with this library of this computer on it, and all it brings along.
+    fn disk_with(library: &str) -> Option<Files> {
+        let Ok(b) = fs::read(format!("{LIBS}/{library}")) else { println!("SKIPPED: {library} is missing"); return None };
+        let mut f = Files::from([(format!("/lib/x86_64-linux-gnu/{library}"), b)]);
+        add_libraries(&mut f);
+        Some(f)
+    }
+    fn contains(b: &[u8], n: &str) -> bool { b.windows(n.len()).any(|w| w == n.as_bytes()) }
+    /// GTK ends a program that lacks these files. They are made for the disk: this computer's own would tell what is installed on it.
+    #[test]
+    fn gtk_finds_its_files_and_they_tell_nothing() {
+        let there = |p: &str| Path::new(p).exists();
+        if !there("/usr/bin/update-mime-database") || !there("/usr/share/mime/packages/freedesktop.org.xml") || !there(&format!("{LIBS}/glib-2.0/glib-compile-schemas")) { println!("SKIPPED: the tools for GTK's files are missing"); return; }
+        let Some(f) = disk_with("libgtk-3.so.0") else { return };
+        let mime = f.get(MIME).expect("no table of kinds of files");
+        assert!(contains(mime, "image/png") && contains(mime, "image/svg+xml"));
+        // Kinds that only other programs of this computer brought here.
+        let types = |b: &str| -> std::collections::BTreeSet<String> { b.split("<mime-type ").skip(1).filter_map(|t| t.split("type=\"").nth(1)?.split('"').next().map(String::from)).collect() };
+        let base = fs::read_to_string("/usr/share/mime/packages/freedesktop.org.xml").unwrap();
+        let mut others = 0;
+        for p in fs::read_dir("/usr/share/mime/packages").unwrap().flatten() {
+            // Some of them are second names in the one that belongs to every system.
+            for t in types(&String::from_utf8_lossy(&fs::read(p.path()).unwrap())).iter().filter(|t| !base.contains(&format!("\"{t}\""))) { others += 1; assert!(!contains(mime, &format!("{t}\0")), "{t}, of {:?}", p.path()); }
+        }
+        println!("{others} kinds of files are known only here");
+        let schemas = f.get(SCHEMAS).expect("no descriptions of settings");
+        assert!(contains(schemas, "org.gtk.Settings.FileChooser") && !contains(schemas, "org.gnome.") && !contains(schemas, "org.freedesktop."));
+        // The list of what reads pictures names the one that is there, and no other.
+        if there(SVG) {
+            let l = String::from_utf8(f.get(LOADERS).expect("no list of what reads pictures").clone()).unwrap();
+            assert_eq!(l.lines().filter(|l| l.contains(".so\"")).collect::<Vec<_>>(), [format!("\"{SVG}\"")]);
+            assert!(l.contains("\"image/svg+xml\"") && f.contains_key(SVG) && f.keys().any(|k| k.contains("/librsvg-2.so")));
+        }
+        // What somebody put there stays.
+        let mut f = f;
+        for n in [MIME, SCHEMAS, LOADERS] { f.insert(n.into(), b"mine".to_vec()); }
+        add_libraries(&mut f);
+        for n in [MIME, SCHEMAS, LOADERS] { assert_eq!(f[n], b"mine", "{n}"); }
+        // The library for pictures alone needs to know kinds of files, and nothing else. A disk without either gets nothing.
+        if let Some(f) = disk_with("libgdk_pixbuf-2.0.so.0") { assert_eq!([MIME, SCHEMAS, LOADERS].map(|n| f.contains_key(n)), [true, false, false]); }
+        if let Some(f) = disk_with("libX11.so.6") { assert!(![MIME, SCHEMAS, LOADERS].iter().any(|n| f.contains_key(*n))); }
+    }
+    /// The list begins with remarks, and no empty line parts them from the first piece.
+    #[test]
+    fn svg_is_found_wherever_it_stands_in_the_list() {
+        let (head, svg, other) = ("# GdkPixbuf Image Loader Modules file\n# Automatically generated file, do not edit\n#\n", format!("\"{SVG}\"\n\"svg\" 6 \"gdk-pixbuf\" \"Scalable Vector Graphics\" \"LGPL\"\n\"image/svg+xml\" \"\"\n\n"), "\"/usr/lib/other.so\"\n\"wmf\" 4 \"\"\n\n");
+        for list in [format!("{head}{svg}"), format!("{head}{svg}{other}"), format!("{head}{other}{svg}\n"), format!("{head}{other}{svg}{other}")] { assert_eq!(svg_lines(&list).as_ref(), Some(&svg), "{list}"); }
+        for list in ["".into(), head.into(), format!("{head}{other}")] { assert_eq!(svg_lines(&list), None); }
+    }
+    /// Which typeface a program gets for a usual name, asked of this computer's fontconfig with AXIOM's settings.
+    #[test]
+    fn usual_names_of_typefaces_lead_somewhere() {
+        let at = std::env::temp_dir().join(format!("axiom-fonts-{}", std::process::id()));
+        let form = |fonts: &[&str], name: &str, form: &str| {
+            let _ = fs::remove_dir_all(&at);
+            fs::create_dir_all(at.join("f")).unwrap();
+            for f in fonts { fs::copy(format!("/usr/share/fonts/truetype/{f}"), at.join("f").join(f.rsplit('/').next().unwrap())).unwrap(); }
+            fs::write(at.join("c"), FONTS.replace("/usr/share/fonts", &at.join("f").display().to_string()).replace("/home/fonts", "/nowhere").replace("/var/tmp/fontconfig", &at.join("k").display().to_string())).unwrap();
+            let o = std::process::Command::new("fc-match").args(["-f", form, name]).env("FONTCONFIG_FILE", at.join("c")).output().unwrap();
+            assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8(o.stdout).unwrap()
+        };
+        let ask = |fonts: &[&str], name: &str| form(fonts, name, "%{family[0]}");
+        let all = ["dejavu/DejaVuSans.ttf", "liberation/LiberationMono-Regular.ttf", "liberation/LiberationMono-Bold.ttf", "liberation/LiberationSerif-Regular.ttf", "liberation/LiberationSerif-Bold.ttf", "liberation/LiberationSans-Bold.ttf"];
+        if std::process::Command::new("fc-match").arg("--version").output().is_err() || all.iter().any(|f| !Path::new("/usr/share/fonts/truetype").join(f).exists()) { println!("SKIPPED: fc-match or a typeface is missing"); return; }
+        for (name, got) in [
+            ("sans-serif", "DejaVu Sans"), ("sans-serif:bold", "DejaVu Sans"), ("Sans:bold", "DejaVu Sans"), ("serif", "Liberation Serif"), ("serif:bold", "Liberation Serif"), ("monospace", "Liberation Mono"),
+            ("Cantarell:bold", "DejaVu Sans"), ("No Such Name", "DejaVu Sans"), ("Liberation Mono:bold", "Liberation Mono"), ("Liberation Sans:bold", "Liberation Sans"),
+            ("Arial:bold", "Liberation Sans"), ("Times New Roman", "Liberation Serif"), ("Courier New:bold", "Liberation Mono"),
+        ] { assert_eq!(ask(&all, name), got, "{name}"); }
+        // `sans` is the same as `sans-serif`, also when another usual name follows.
+        assert_eq!(ask(&all, "sans,monospace"), "DejaVu Sans");
+        // With AXIOM's one typeface all names lead there.
+        for name in ["sans-serif:bold", "serif", "monospace", "Arial", "No Such Name:bold"] { assert_eq!(ask(&all[..1], name), "DejaVu Sans", "{name}"); }
+        // One without bold letters gets them made, and no other does.
+        for (name, got) in [("sans-serif:bold", "True"), ("sans-serif", ""), ("monospace:bold", ""), ("Arial:bold", "")] { assert_eq!(form(&all, name, "%{embolden}"), got, "{name}"); }
+        let _ = fs::remove_dir_all(&at);
     }
     /// A program that loads what it needs for a window by name has it in no list. Its own words say so.
     #[test]

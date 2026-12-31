@@ -202,7 +202,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 43 | [Battery, sleep and heat](specs/43-power.md) | 37 | large | A laptop would run hot and flat |
 | 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38; 49 for stage 7; 63 | very large | Spec 06 reaches only QEMU's network |
 | 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38; 43 for some microphones | large | No video calls |
-| 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30; 40 on a real PC | very large | Without a browser nobody switches. Stages 1 and 2 built 2026-12-30: a program that asks for a filter is no longer told that it has one, and the launcher shows its window. Stages 3 and 4 built 2026-12-30: Brave shows pages, and each page is shut into rooms and a filter. Stage 5 built 2026-12-30: the launcher installs AniCraft, which opens and saves a picture |
+| 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30; 40 on a real PC | very large | Without a browser nobody switches. Stages 1 and 2 built 2026-12-30: a program that asks for a filter is no longer told that it has one, and the launcher shows its window. Stages 3 and 4 built 2026-12-30: Brave shows pages, and each page is shut into rooms and a filter. Stage 5 built 2026-12-30: the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31: LibreOffice opens, changes and saves a text and a table |
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
 | 49 | [Cryptography, keys and certificates](specs/49-cryptography.md) | none; 63 for the keeper | medium | Stages 1, 2 and 4 built 2026-12-28: random numbers, sums, sealing, signatures, passwords, certificates and `fetch`. The keeper of secrets (5) comes after 50: before there are accounts it would protect nothing |
@@ -292,7 +292,7 @@ In order of worth: 90 and 88 first, being small, needed by all, and useful outsi
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
 Suggested order, if one agent works alone: the rest of 46 (a browser), which waits for nothing any more but 40, and that only on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, 35, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
-of 37, stages 1 and 2 of 64, stage 1 of 28 and of 30, and stages 1 to 5 of 46 are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
+of 37, stages 1 and 2 of 64, stage 1 of 28 and of 30, and stages 1 to 6 of 46 are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
 
@@ -330,7 +330,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
-| 46 | Stage 6, LibreOffice | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Large. Stages 1 to 5 are built: Brave runs with its sandbox on, and the launcher installs an app |
+| 46 | Stage 7, the Brave recipe | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Large. A build of Brave takes hours, and a computer with 100 GB of free disk. Stages 1 to 6 are built: Brave runs with its sandbox on, the launcher installs an app, and LibreOffice saves its files |
 | 48 | Stages 1, 2 and 7 | `desktop.rs`, `mem.rs` | Stage 1 only measures. Stage 7: the kernel's heap gives pages back |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 59 | Stages 1 to 4 | `sys.rs` | Large. Touches every text a person sees, so agree with whoever changes one |
@@ -542,7 +542,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Certificates that were taken back | Browsers bring their own lists. For `fetch`, updates and the store a list has to come from somewhere every day; 53 can carry one when 62 has somebody who keeps it |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |
 | Swap, or packing memory when it is short | The large programs that were tried take most of QEMU's 1024 MB: AniCraft 842 MB, and PhotoCraft doesn't fit (`docs/STATUS.md`). But a real PC has 8 GB or more, and `mem::alloc_user` refuses politely until then. Again when the diary of 48 has more than two programs closed for lack of memory. Then packing in memory comes first: it needs no disk and wears none out |
-| `RENDER`, more ways to draw for X11 programs | Every program that was tried goes on without it, and draws by itself. Again when LibreOffice (46, stage 6) or another program that people need shows otherwise; then it is a stage of 46 |
+| `RENDER`, more ways to draw for X11 programs | Every program that was tried goes on without it, LibreOffice too (46, stage 6), and draws by itself. Again when another program that people need shows otherwise; then it is a stage of 46 |
 | Small pictures beside the clock for programs in the back | No program that ran asked for them. They need D-Bus on Linux and `Shell_NotifyIcon` on Windows, and 57 has a better place for what a program wants to say |
 
 ## Keeping this file true

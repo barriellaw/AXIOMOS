@@ -252,9 +252,10 @@ lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
 ```
 
 `image::add_libraries` reads each ELF file's needed-library list and copies those libraries
-from this computer, then repeats for the libraries themselves. It copies libraries only. A
+from this computer, then repeats for the libraries themselves. A
 program that needs other support files (Python's standard library, for example) will start and
-then fail.
+then fail. For GTK there is `add_gtk`: it makes the tables without which GTK 3 ends a program (kinds of files, descriptions of
+settings, the reader for SVG) from what belongs to every system. This computer's own tables name what is installed here and never get on a disk.
 
 ## Devices
 
@@ -391,8 +392,8 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA005` | `EXPLAIN` | Why AXIOM can't run a file, or nothing |
 | `0xA006` | `POWER` | Turns AXIOM off, or restarts it, once its services have ended |
 | `0xA007` | `MESSAGE` | Shows a message box on the desktop. Not for a script or a service, not with more than 60 windows, and of a text 4,000 characters |
-| `0xA008` | `SCREEN` | Screen size |
-| `0xA009` | `WIN_SIZE` | Resizes a window |
+| `0xA008` | `SCREEN` | With 0 the screen's size, with 1 the largest size at which a window with a title lies on it whole. Anything else is 22 |
+| `0xA009` | `WIN_SIZE` | Resizes a window. One without an owner that grows moves left or up by what would newly lie off the screen, but not while a button is held in it |
 | `0xA00A` | `TIME_PAGE` | Maps the time page at `mem::CLOCK` |
 | `0xA00B` | `CLIP_SET` | Puts a text on the clipboard, for all programs |
 | `0xA00C` | `CLIP_GET` | The text on the clipboard, and how often it has changed |

@@ -5,7 +5,7 @@
 
 ## Why
 
-AXIOM reads font files whose letters are TrueType outlines (`glyf`), built in 30. Of the 2,023 font files on the computer that builds AXIOM, counted on 2026-12-31, 63 have PostScript outlines (`CFF `) instead and are refused, 22 can change their weight and are drawn at one weight only, and one is a font of coloured pictures.
+AXIOM reads font files whose letters are TrueType outlines (`glyf`), built in 30. Of the 2,023 font files on the computer that builds AXIOM, counted on 2026-12-31, 63 have PostScript outlines (`CFF `) instead and are refused, 8 (under 22 names) can change their weight and are drawn at one weight only, and one is a font of coloured pictures.
 63 of 2,023 sounds like little. But they include all four files of Noto CJK, which is what Linux systems mostly bring for Chinese, Japanese and Korean, and the 35 that stand in for Helvetica, Times and their kin. A program asks for `Noto Sans CJK JP`, and gets AXIOM's own letters, which end with an
 empty box for each sign.
 
@@ -35,56 +35,76 @@ empty box for each sign.
 |---|---|
 | `system/font/truetype.rs` | `CFF ` and `CFF2` in `describe` and `glyph`; weight; which coloured picture a letter has |
 | `system/font/postscript.rs` | **new**. The small machine and its tables. Imports nothing. Included by `truetype.rs`, never by the kernel |
-| `system/userland/src/typefaces.rs` | A `File` has a weight; finding a font with coloured pictures |
-| `system/userland/src/text.rs` | `Letter` can have colours; `source` knows of the coloured font |
-| `system/userland/src/kit/canvas.rs` | Draws a coloured letter |
-| `system/userland/src/bin/winrun/fonts.rs` | Listing a family with several weights |
+| `system/userland/src/typefaces.rs` | A `File` has a weight; fonts of one file share its bytes; more files; finding the font with coloured pictures |
+| `system/userland/src/text.rs` | `Which::Coloured`, `signs`; `Letter` can have colours |
+| `system/userland/src/kit/canvas.rs`, `system/userland/src/kit/ui.rs` | Go through a text with `signs`; draw a coloured letter |
+| `system/userland/src/kit/mod.rs` | Has the coloured font read on a thread of its own |
+| `system/userland/src/bin/winrun/fonts.rs` | Goes by `File::weight`; lists a family with a bold one |
+| `system/kernel/src/exec.rs`, `tests/axiom.rs` | The sentence for such a file, which says today that it can't be shown |
 | `tests/font.rs`, `tests/common/made_font.rs` | Below. The second makes font files for tests today; look where it lies |
 
 ## Contracts
 
 ### PostScript outlines (`CFF `)
 
-- A file or a font in a `ttcf` that begins with `OTTO` needs `CFF ` in the place of `loca` and `glyf`. The other six tables are needed as before. The sentence `its letters are PostScript outlines, which AXIOM can't read yet` goes. Which kind of outline counts is said by the tables, not by the first four bytes: some files lie there. Both kinds in one file: `glyf` counts.
+- A file or a font in a `ttcf` that begins with `OTTO` needs `CFF ` in the place of `loca` and `glyf`. The other six tables are needed as before. The sentence `its letters are PostScript outlines, which AXIOM can't read yet` goes from `truetype.rs`, and `identify` in `exec.rs` says of an `OTTO` file what it says of a TrueType one. Which kind of outline counts is said by the tables, not by the first four bytes. Both kinds in one file: `glyf` counts.
 - **Tables believed:** the header; the four lists at the beginning; from the first entry of the second one `CharStrings` (17), `Private` (18), `FontMatrix` (12 7), `CharstringType` (12 6, only 2), and for fonts with many signs `ROS` (12 30), `FDArray` (12 36), `FDSelect` (12 37, kinds 0 and 3); from `Private` only `Subrs` (19). Everything else is passed over, names and alphabets included: which sign is which letter says
   `cmap`, how wide it is `hmtx`. More signs in `CharStrings` than `maxp` says don't count; fewer: "no such letter".
-- `FontMatrix`: only where it is there and isn't one over `unitsPerEm`; in a font with several parts both are multiplied. Limits: each number from -4 to 4 per unit, or the font is refused with `the size of its letters makes no sense`.
-- **The machine:** a stack of 48 numbers in 16.16; 10 calls deep; 200,000 steps, 8,192 points and 512 outlines for one letter, together with everything it calls. Known: all that move, draw lines and curves, `hflex` and its three kin, the marks for hints and their masks (counted, because the mask's length depends on them), `callsubr`, `callgsubr`, `return`, `endchar`, and `div`, `neg`,
+- **`FontMatrix`** is written as decimal text (operator 30). A font with several parts has one for all, one for each part, or both. One that is missing counts as 1 if the other is there; if both are missing, the font has one over `unitsPerEm`. (Seven files of Unifont have only the part's. The 0.001 that Adobe names for a missing one would make them a thousandth of their size.) What counts is the product times `unitsPerEm`, in 1/2^30. Within a thousandth of 1 it is 1:
+  Loma has 0.000488281 for 1/2048. Beyond 4, or so that it flattens every letter: refused, `the size of its letters makes no sense`.
+- **The machine:** a stack of 48 numbers in 16.16; 10 calls deep; 200,000 steps, 8,192 points and 512 outlines for one letter, together with everything it calls. Run over every letter of the 63 files on 2026-12-31, by a trial program, the most was 48 numbers, 9 calls, 4,304 steps, 2,040 points and 75 outlines. Known: all that move, draw lines and curves, `hflex` and its three kin, the marks for hints and their masks, `callsubr`, `callgsubr`, `return`, `endchar`, and `div`, `neg`,
   `add`, `sub`, `abs`, `drop`, `exch`, `dup`. Any other sign, too few or too many numbers, a call to a list's outside, a number beyond ±32,767: "no such letter", which draws the box.
-- `endchar` with four numbers more, an old way to put an accent on a letter: "no such letter". Stage 1 counts in how many of the 63 fonts it occurs; if in any, it is built, with both parts at the first level only.
+- **Two things that look like too many numbers and aren't.** The first of a letter's marks, masks, moves or `endchar` may have one number more, in front: how wide the letter is. It is dropped. 778 of the 855 letters of Nimbus Sans have it. And numbers that stand before a mask are vertical marks whose sign was left out: they are counted with the others, or the mask's length is wrong. 57,253 letters of Noto Sans CJK have that.
+- `endchar` with four numbers more, an old way to put an accent on a letter, is in none of the 63 files: "no such letter".
 - An outline that isn't closed is closed. A curve has two points beside it, not one: `trace` gets a second kind of bend, cut into as many lines as keep it within 1/16 dot, 64 at most, as for the other kind.
 - The ink isn't moved to where `hmtx` says that it begins: that rule of `draw` is for `glyf`. These outlines are drawn where they are.
 - Their direction is the other way round. `Cover::dots` takes the amount without its sign, so nothing has to be turned.
-- A font with 65,535 signs in a file of 19 MB (Noto Sans CJK) fits into the limits of `typefaces.rs` (32 MB a file, 64 MB in one program). A list of so many entries is never walked, only looked into.
-- **What a Windows program hears:** the same as for other files, kind 4 and 0x27. **Not confirmed** what Windows says in `ntmFlags` for such fonts; look it up. `GetFontData` gives the bytes of `CFF ` like any other table.
+- **Fonts of one file share its bytes.** Noto Sans CJK has its fonts for Japan, Korea and China in one file of 19 MB, and `Found::load` reads that file again for each. Four of them would pass the 64 MB that one program may hold. A list of 65,535 entries is never walked, only looked into.
+- **What a Windows program hears:** the same as for other files. `ntmFlags` has bit 17 (`NTM_PS_OPENTYPE`) in the place of bit 18. **Not confirmed** that Windows says kind 4 and 0x27 for such fonts. `GetFontData` gives the bytes of `CFF ` like any other table.
 
 ### Weight that can be chosen (`fvar`)
 
-- Believed: `fvar` with at most 16 axes, `avar`, `gvar` for `glyf`, the changes inside `CFF2` (`blend`, `vsindex`), `HVAR` for how wide letters are. `MVAR`, `cvar` and names of ready-made points on the axes: passed over.
-- **Only the axis `wght` is ever moved.** The others stay where the font puts them. A program asks for a weight from 100 to 900 and gets it, held to what the axis has. Then letters aren't made bold (`Size::bold` is 0) unless the axis ends below 600.
-- A `File` is a font's bytes and a place on the axis. Two weights of one font share the bytes and have different numbers (`File::id`), so what was drawn is kept apart. At most 9 weights of one font are open in a program; beyond that the nearest one is given.
-- In a list such a family has its ordinary weight and, where the axis reaches 700, a bold one. `ChooseFont` shows it once.
-- `gvar`: at most 4,096 sets of changes for a letter; points that no set names move with their neighbours by the usual rule; every sum is held to ±32,767. Without `gvar` or with one that is damaged: the letter as it lies in the file.
-- `HVAR` and the outline must agree: an advance is changed by the same place on the axis or not at all. `text::advance` reads no outline, as today.
+- Believed: `fvar` with at most 16 axes, `avar`, `gvar` for `glyf`, `CFF2`, `HVAR` for how wide letters are. `MVAR`, `cvar` and names of ready-made points on the axes: passed over.
+- **An axis counts only when everything for it is there:** `HVAR`, and `gvar` or the list of changes in `CFF2`, each with a head that makes sense. `describe` looks. Otherwise the font is as if it had no axis: letters are made bold as today. All eight files here have all of it.
+- **Only the axis `wght` is ever moved.** The others stay where the font puts them. A program asks for a weight from 100 to 900 and gets it, held to what the axis has.
+- **`File::weight`** is what this `File` is drawn with; `about.weight` stays what the file says, because all weights share one `About`. By `File::weight` go: whether letters are made bold (`Font::own` and `find` in `winrun/fonts.rs`), `Font::weight`, `ntmFlags`, what is borrowed from AXIOM's lettering (`lent`), and `asked` for a listed font. `Found::live` holds one `File` for each weight, and so does what a program added itself.
+- **`pick`:** a font whose axis reaches the weight has distance 0. A separate file with exactly that weight wins against it, then the first by its path.
+- Two weights of one font share the bytes and have different numbers (`File::id`), so what was drawn is kept apart. At most 9 weights of one font are open in a program; beyond that the nearest one is given.
+- In a list such a family has the weight that the file says, under the file's style, and, where the axis reaches 700 and the file's own is below 600, one more: weight 700, style `Bold`, full name the family's and ` Bold`. `ChooseFont` shows the family once.
+- **`gvar`:** changes for a letter are sums over sets, each with its share. Points that no set names move with their neighbours by the usual rule, in letters with outlines of their own. **In a letter that is joined from others** the numbers are its parts: a set moves their places, and nothing is worked out for those that it doesn't name. (4,845 of the 6,494 joined letters in the eight files have a part that moves.) After the last point or part come four more, for the letter's edges: read and dropped.
+  `draw` moves the ink by two numbers of the file, `hmtx`'s beginning and the letter's own least x: both stay the file's, or the change is undone. Every sum is held to ±32,767. A letter whose changes make no sense is drawn as it lies in the file; its advance stays the changed one, because `advance` can't know.
+- **`HVAR`:** `text::advance` reads no outline, as today. The shares of all regions are worked out once, when the `File` is made.
+- **`CFF2` is a format of its own,** though its letters look alike: its head is another, there are no lists of names or texts, lists count in 32 bits, the stack has 513 numbers, `FDSelect` has kind 4 too and may be missing with one part, and the list of changes is entry 24 of the first table. `vsindex` and `blend` are 15 and 16 in letters, 22 and 23 in `Private`. There is no `endchar`, no `return` and no width: a letter ends where its bytes end.
+  None of the 2,023 files here has it, so only a made font tests it. Built last in its stage, and left out if nobody has such a file by then: `it is of a newer kind that AXIOM can't read yet`.
+- **What one letter may cost,** with all its parts and sets: 1,000,000 numbers read from `gvar`; 64 sets; lists of point numbers count each time they are read. 512 regions in a font. `vsindex` once in a letter, before the first `blend`. Beyond: the letter as it lies in the file, or no axis when it is the regions. (The format allows 4,095 sets and 32,767 numbers in each, for each of 256 parts: 34 billion steps from a file of a few MB. The most in the files here is 5 sets.)
 
 ### Colour
 
-- Believed: `CBLC` with `CBDT` (kinds 17, 18 and 19: a PNG for each sign), `sbix` with `png `, and `COLR` version 0 with `CPAL` (coloured layers of ordinary outlines, 64 for a letter at most). `COLR` version 1 and `SVG `: such a letter is drawn from `glyf` or `CFF ` when there is one.
-- The PNG goes through `picture::read`, with `room` of 4 MB. It is made smaller by the average of the dots it covers, and larger never beyond twice; it is as high as the line. The set of pictures that is taken is the smallest one that is high enough, else the largest.
-- A font without `glyf` and `CFF ` isn't in any list for Windows programs.
-- **Which font:** the first by its path that has one of the three, looked for once in a program and only when a letter of the kind is needed. A letter counts as such when AXIOM's own lettering lacks it and it lies in `1F000` to `1FAFF` or `2600` to `27BF`, or `FE0F` follows. `FE0F` itself takes no room.
-- `source` in `text.rs` decides it, as it decides everything of that sort, so that measuring and drawing agree. `Letter::colours: Option<...>`, `0xAARRGGBB` for each dot. Text in one colour stays in one colour; a coloured letter keeps its own, and selected text shows it on the selection's ground.
-- Without such a font: the box, as today. AXIOM brings none. Noto Color Emoji may be passed on (its licence is OFL 1.1) and is 10 MB; a person puts it into `/home/fonts`, or 56 offers it.
+- Believed: `CBLC` with `CBDT` (kinds 17, 18 and 19: a PNG for each sign), `sbix` with `png `, and `COLR` version 0 with `CPAL` (coloured layers of ordinary outlines). `COLR` version 1 and `SVG `: such a letter is drawn from `glyf` or `CFF ` when there is one. `describe` takes a font without outlines when it has `CBLC` and `CBDT`, or `sbix`; today it refuses Noto Color Emoji for that.
+- **Limits:** 64 sizes and 4,096 lists in `CBLC`, 64 sizes in `sbix`; 64 layers, which share the points and steps of *one* letter. Layer colour `0xFFFF` means the text's own: it counts as the ink of ordinary text in `kit/look.rs`, whatever colour the text has. What is kept can't know that.
+- The PNG goes through `picture::png` (never `picture::read`, which would hand it to the reader for JPEG if it begins like one), with 4 MB of room. It is made smaller by the average of the dots it covers, and larger never beyond twice. The set of pictures that is taken is the smallest one that is high enough, else the largest.
+- **How large:** the font's ascent and descent together are the line's height. The advance is `hmtx`'s in that measure, so it needs no picture; the picture stands in the middle of it, held to the line's height. In a line of 20 dots a sign of Noto Color Emoji is 21 wide.
+- **Which signs:** `signs(text)` in `text.rs` walks a text and gives, for each letter, where it begins and its `Which`. A letter becomes `Which::Coloured` when it isn't ASCII, the coloured font has a picture for it, and either AXIOM's own lettering lacks it or `FE0F` follows. So `©` stays a letter and `©` with `FE0F` gets its colour. With `FE0E` behind it a sign is never coloured. Both of these take no room, as today. No list of ranges is needed: ⭐, ⏰ and ⬛ lie outside of the usual ones.
+  Every place in `canvas.rs` and `ui.rs` that goes through letters goes through `signs`, over the whole text: how far it is to the caret is asked as "the width of this text up to there", never as the width of a piece, or a caret before an `FE0F` would shift the line.
+- **Only the kit makes `Which::Coloured`.** `source` and all that `winrun` calls never look for a coloured font: that would read a file under the lock on its state. A font without outlines isn't listed for Windows programs, and not found by its name either.
+- **Which font:** the first by its path that has a coloured picture for `1F600`. So a text font with three coloured signs doesn't hide it.
+- **When it is read:** `run` in `kit/mod.rs` starts a thread at the first sign that AXIOM's lettering lacks, which looks through the folders and reads the file; then the window is drawn anew. Until then, and if there is none, there is the box. Looking through 2,000 files on the thread that answers the window would be felt.
+- **What is kept:** `Letter::colours` is a `0xAARRGGBB` for each dot, empty for ordinary letters; `dots` is then how much of each dot is covered. `Kept` counts both against its 8 MB. The `Look` has the coloured file's number in `file`: with 0 there, sign 65 of that font and AXIOM's own letter 65 would be shown for each other. Selected text shows its signs in their colours on the selection's ground.
+- AXIOM brings no such font. Noto Color Emoji may be passed on (its licence is OFL 1.1) and is 10 MB; a person puts it into `/home/fonts`.
+
+### More files
+
+- `look` takes the first 1,024 files by their path and says nothing of the others. All eight fonts with an axis lie behind that here, and a second name of a file counts too. `FILES` becomes 4,096, which is `ENTRIES`; second names don't count; and one line under `AXIOM_TRACE=1` says how many were left out: `[axiom] N more font files weren't looked at: there are too many.` Measure how long the first look takes with 2,000 files in QEMU. Over half a second: lists are made on a thread as above, and the number stays.
 
 ## Stages
 
-1. **`CFF `.** Most of the gain.
-2. **Weight,** with `CFF2`.
+1. **`CFF `, and more files.** Most of the gain.
+2. **Weight,** `CFF2` last.
 3. **Colour.**
 
 ## Done when
 
-- Of the font files on this computer all but the one of coloured pictures are listed, and `AXIOM_TRACE=1` gives a reason for each that isn't.
+- With this computer's `/usr/share/fonts` in AXIOM, every file but the one of coloured pictures is listed, or `AXIOM_TRACE=1` gives a reason. (`tests/font.rs` does the same without QEMU.)
 - A small Windows program that asks for `Noto Sans CJK JP` shows a line of Japanese, compared with the same line drawn by FreeType.
 - A family with an axis shows three weights that a person can tell apart, side by side.
 - An app made with the kit shows five emoji in colour with Noto Color Emoji in `/home/fonts`, and five boxes without.
@@ -92,11 +112,12 @@ empty box for each sign.
 ## Tests
 
 - `letters_look_as_others_draw_them` gets a made `OTTO` font and, when they are there, `NimbusSans-Regular.otf` and Noto Sans CJK, at the same sizes and with the same distance of 20.
-- **Weight:** `ffmpeg` draws such a font at its ordinary weight only. A made font has changes that can be worked out by hand. **Not confirmed** what else to compare with: when this computer has FreeType's headers, a few lines of C that call `FT_Set_Var_Design_Coordinates`.
-- `lies_in_a_font_file_are_refused` gets, for each stage: a list whose places run backwards or past the end; a call to itself; 48 and 49 numbers on the stack; a mask without hints; a letter of nothing but calls (10 deep, 200,000 steps); parts that name a part that isn't there; an axis whose least is more than its most; changes for points that don't exist; a picture that says it has 16,384 dots on
-  a side; layers that name themselves.
+- **Weight:** `ffmpeg` draws such a font at its ordinary weight only. Made fonts have changes that can be worked out by hand: one with a joined letter whose part moves, one with `CFF2`. To compare with others FreeType's headers are needed (`FT_Set_Var_Design_Coordinates`), and this computer hasn't got them: the test uses them when they are there, and says so when not.
+- `lies_in_a_font_file_are_refused` gets, for each stage: a list whose places run backwards or past the end; a call to itself; 48 and 49 numbers on the stack; a mask without hints; a width before a sign that has none; a `FontMatrix` of nothing but 0, and one that makes a letter 1,000 times too large; a letter of nothing but calls (10 deep, 200,000 steps); parts that name a part that isn't there; an axis whose least is more than its most; changes for points that don't exist, 32,767 of them in 4,095 sets for 256 parts; 65,535 regions; a picture that says it has 16,384 dots on
+  a side, and one that is a JPEG; 65,535 sizes; 64 layers with the largest letter each.
 - `a_damaged_font_file_does_no_harm` with the new made fonts: every byte, every two bytes, and at random. A time for the worst letter: under 50 ms.
-- `an_app_shows_emoji`, and in the Windows tests one more line for the list of fonts.
+- `an_app_shows_emoji`: also with the caret before and behind an `FE0F`, and with a letter and a sign of the same number. In the Windows tests one more line for the list of fonts, and a program that asks for Noto Color Emoji by its name and gets AXIOM's digits.
+- `tests/font.rs:656` and `tests/axiom.rs:6393` expect the old sentences and are changed.
 
 ## Open questions
 

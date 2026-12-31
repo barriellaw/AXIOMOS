@@ -88,6 +88,7 @@ True: go on, whatever happened. False: the thread is to end (`Task::dying`), so 
 | Everything else, above all `mem::user` on memory that is a file, saving, and the desktop | Nothing. The old way |
 
 - **The address of a page fault is read once,** from CR2, before anything can wait, and handed on. Today it is read again behind (`arch.rs`, `task.rs`, `sys.rs`); by then another program's fault may have changed it.
+- 106 has another way to the same end, `Open::claim`: a call takes its part of the file before it begins, and nobody needs a turn. If it is built, use it for 0, 19, 1 and 20 and leave the turn out; 40 and 326 then read their place anew after a wait, as the table says.
 - **A read that moves the place in the file is one at a time for each `Open`:** in a loop with waits two threads, or a parent and its child, would else get every other piece. `pread` takes no turn.
   - **Whatever uses the file's own place takes the turn:** 0, 19, 1, 20, 8 (`lseek`), and 40 and 326 without an address. An `lseek` in the middle would else be undone when the read sets the place at its end.
   - Others wait as `warm` does: only signal 9 ends it. **The turn of a program that is stopped or held doesn't count:** another takes it, since a parent and its child can share the file and the one that has the turn may get none itself. Whoever goes on after such a rest takes the turn again and begins from the place as it is then; it writes the place only while it has the turn.

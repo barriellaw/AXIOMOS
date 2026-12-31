@@ -33,21 +33,26 @@ raise a count wherever something changes that somebody may wait for. There are d
 
 **It can't go round for ever.** A thread that only waits costs one more round for each call it makes, and none after that.
 
-**A long call gives way by the clock, not by bytes.** 1 MB from memory takes about 0.1 ms, from a disk far more. The call asks after each piece how long this turn has lasted.
+**A long call gives way by the clock, not by bytes.** 1 MB from memory takes 0.3 to 1 ms by the figures above, from a disk far more. The call asks after each piece how long this turn has lasted.
 
 **A program notices nothing.** Linux never cuts a read from an ordinary file short because of a signal, and programs rely on it. So a signal waits until the call is done, as today. Only a thread that is being ended leaves in the middle.
 
-**What was one step for others stays one step where Linux promises it.** Two threads that read through the same open file never get the same bytes, and two that append never write over each other. Linux doesn't promise more: a reader may see half of somebody's long write.
+**A place in a file is claimed, not locked.** A call that will read or write in pieces first says which part of the file is its own, in one step: the file's place moves to behind it, and for a file that gets longer, its length too. Then it does the pieces, and nobody has to wait for it. A lock would be simpler to think of, and wrong here: a program that is stopped by another of its threads would keep it,
+and everybody who writes to that file would hang, the watcher over services among them.
+
+**What that costs** is that others can see a long write half done, and at the end of a file zeros where the rest will be. Two long writes to the *same* place can end up mixed, in pieces of 256 KB, where Linux would leave one of them whole. Programs that share a file so take a lock on it. Both are written down in `docs/STATUS.md`. What programs do rely on holds: two threads that read through the same open file never get the same bytes,
+and two that append never write over each other.
 
 ## Where it goes
 
 | File | Change |
 |---|---|
-| `system/kernel/src/task.rs` | `Task::fresh`; `rest`; the end of `run_all`; `lasted()` and `pause()`; the longest turns (stage 1) |
-| `system/kernel/src/sys.rs` | `syscall` sets `fresh`; `getrandom` (318), `readv` and `writev` (19, 20), 40 and 326 go through the same pieces |
-| `system/kernel/src/fs.rs` | `Open::read` and `Open::write` in pieces; `Open::turn`, `Node::writer`; a pipe's writer is `fresh` after each piece |
-| `system/kernel/src/sock.rs` | The same for whoever sends or receives a long piece |
-| `system/userland/src/bin/waits.rs` | Three more tests of its kind: `spawns`, `pipes`, `holds` |
+| `system/kernel/src/task.rs` | `Task::fresh`, `Task::useful` in `yield_now`; the end of `run_all`; `lasted()` and `pause()`; the longest stretches (stage 1) |
+| `system/kernel/src/sys.rs` | `syscall` sets `fresh` and measures; `read`, `write`, `readv`, `writev` and `getrandom` (318) in pieces |
+| `system/kernel/src/fs.rs` | `Open::claim`; `Node::extend`; large files as `Data::Shared`; a pipe's writer is `fresh` after each piece |
+| `system/kernel/src/sock.rs`, `system/kernel/src/net/inet.rs` | Whoever sends or receives a long piece is `fresh` after each |
+| `system/kernel/src/driven.rs`, `src/line.rs`, `tests/driven.rs` | A question `rounds`: how many there have been (stage 1) |
+| `system/userland/src/bin/waits.rs` | Three more tests of its kind: `spawns`, `pipes`, `holds`. Its first line says that it prints no times; that changes |
 | `tests/common/mod.rs` | Gathers `target/axiom-held.txt`, as it does `axiom-missing.txt` |
 | `tests/axiom.rs` | The tests below, and steps in `attack` |
 
@@ -55,39 +60,61 @@ raise a count wherever something changes that somebody may wait for. There are d
 
 ### Measuring
 
-`run_all` knows how long each turn took (`had`). A turn of more than 8 ms can't be a program that calculates, which is cut after 5 ticks, so it was a call. The kernel keeps the longest such turn for each call's number, and says it once for each number and doubling, with `log!`:
+A turn isn't a call: many short ones fit into one turn. So `syscall` measures each call by itself, and not its whole length but the longest stretch in which nobody else had a turn: a stretch begins when the call does or when it gets its next turn, and ends when it gives way or is done. Page faults that read a file are measured in the same way, all together.
+The kernel keeps the longest stretch in a table of fixed size: one place for each number up to 511, one for all others, one for page faults. A number is whatever a program says, so nothing may grow with it. From 2 ms on it says a new longest one with `log!`, once for each doubling:
 
 `[axiom] call 0 kept everybody waiting for 57 ms`
 
 No name of a program or a file is in it. `cargo test` gathers these lines in `target/axiom-held.txt`: the number, the longest time, the test. Without KVM everything takes longer, so the file says in its first line whether there was KVM.
 
-`waits spawns N` starts `/bin/true` or, without it, itself with nothing to do, `N` times one after the other, and prints microseconds for each. `waits pipes MB` passes so many through a pipe between two programs in pieces of 64 KB and prints MB a second. `waits holds THREADS MB` reads from `/dev/zero`, while one more thread sleeps for 1 ms again and again and prints the longest time it was kept.
+`waits spawns N` starts `/bin/true` or, without it, itself with nothing to do, `N` times one after the other, and prints microseconds for each. `waits pipes MB` passes so many through a pipe between two programs in pieces of 64 KB and prints MB a second. `waits holds THREADS MB` reads from `/dev/zero` in so many threads, all into one buffer (200 of their own wouldn't fit into 1 GB), while one more thread sleeps for 1 ms again and again and prints the longest time it was kept.
 
 ### No sleep while there is work
 
 - `Task::fresh: Cell<bool>`. `syscall` sets it before the call is looked at, and so does whoever makes a thread.
-- `rest(idle)`: the turn counts as idle only when `idle` is true and `fresh` was already false. It sets `fresh` to false. The places that call `yield_now(true)` themselves (the parent in `clone` that waits for a `vfork`) go through the same rule: let them call one function.
+- `Task::useful: Cell<bool>` is new, and `run_all` goes by it in the place of `idle`. `yield_now(idle)` sets it: true when `idle` is false or `fresh` was still true; then `fresh` becomes false. All ways to wait end there: `rest`, `Task::stop`, and the parent in `clone` that waits for a `vfork`.
+- **`Task::idle` keeps its meaning,** that the thread waits: `/proc` shows `S` or `R` by it. A program in `sleep 100` gives way once and then has no turn for 100 seconds; if `idle` said that this turn did something, it would show as running all that time.
 - A call that moved something and waits again in the same call sets `fresh` again: a pipe's writer after `Pipe::put`, a socket's sender after each piece, a receiver that waits for all (`MSG_WAITALL`).
 - `run_all` also says yes when a thread was added in this round: the list is longer at the end than its copy was, before those that are done are taken out.
-- `doze` is unchanged: its thread is `asleep` and gets no turn. The round in which it falls asleep isn't idle. A program that sleeps 1,000 times a second costs 1,000 more rounds.
-- 90 changes who comes next and how long a round lasts. The answer of `run_all` keeps its meaning: false says "the processor may rest". Whoever builds second reads the other spec first.
+- `doze` is unchanged: its thread is `asleep` and gets no turn. The round in which it falls asleep was useful. A program that sleeps 1,000 times a second costs 1,000 more rounds.
+- 90 changes who comes next and how long a round lasts. There `run_all` answers until when the processor may rest. With both built, a round in which some turn was useful answers "not at all". Whoever builds second reads the other spec first.
 
 ### Long reads and writes
 
 ```rust
 /// How long the current turn has lasted, in nanoseconds.
 pub fn lasted() -> u64
-/// In the middle of long work: lets the others go on if this turn has lasted for `HELD`. Error 4 only when the thread is being ended.
+/// In the middle of long work: lets the others go on if this turn has lasted for `HELD`. Error 4 only when `Task::dying` says so.
 pub fn pause() -> Result<(), i32>
 ```
 
-- `HELD` is 500,000 ns. With 200 threads in long calls a round then takes about 100 ms and not 12 s. **Not confirmed** as the best number: stage 3 measures 250,000, 500,000 and 1,000,000 and writes down what each costs in speed and gives in time.
-- `pause` isn't `give_way`: that one fails when a signal waits, and `/dev/random` needs it so. `pause` goes on until the work is done, unless `Task::killed` says that the thread ends. A stopped program stops at the end of its call, as today.
-- A piece is 256 KB. After each: `pause()`, then `mem::still(rest, true)` for a read and `still(rest, false)` for a write, because another thread may have unmapped the rest. What fails after the first piece ends the call with what was done; what fails before it is the error.
-- This is for `What::Node`, `Dev::Zero`, `Dev::Full` and `getrandom`. Nothing of a file is borrowed while others go on: `read_at` and `write_at` are asked anew for each piece, and a file that became shorter meanwhile ends the read.
-- **A read by place** (`pread`) needs nothing more. **A read that goes on from the last place** takes `Open::turn` first, a flag; a second thread that wants it waits with `block`. `Open::off` moves after each piece. Whoever leaves gives the flag back, also when its thread is ended: a guard whose `Drop` does it, and nothing between taking and giving back may end the thread without coming back through it.
-- **A write to a file** of more than one piece takes `Node::writer` in the same way. With `O_APPEND` the end is looked up once, with the flag held. A short write (one piece) waits while somebody holds the flag, or it would land in the middle of an append.
-- A write that is longer than the program's limit, or meets a seal, is refused or cut before the first piece, not in the middle: `unsealed` and `TOO_LONG` are asked for the whole length first, and again with each piece.
+In `fs.rs`:
+
+```rust
+/// Takes the next `len` bytes for this call alone, at the place of this open file, or at the file's end (`O_APPEND`). Where they begin, and how many they are.
+pub fn claim(&self, len: u64, writes: bool) -> Result<(u64, u64), i32>
+/// Makes the file at least so long, with zeros, or says no and changes nothing.
+pub fn extend(&self, len: u64) -> Result<(), i32>
+```
+
+- `HELD` is 500,000 ns. With 200 threads in long calls a round then takes 100 to 150 ms and not 12 s. **Not confirmed** as the best number: stage 3 measures 250,000, 500,000 and 1,000,000 and writes down what each costs in speed and gives in time.
+- `pause` isn't `give_way`: that one fails when a signal waits, and `/dev/random` needs it so. `pause` goes on until the work is done, or until `Task::dying`: that is true as soon as 9 has come. `Task::killed` would be too late, because it is set only when some thread of the program ends its call.
+- A program that is stopped in the middle, by another of its threads, rests there and goes on later. It holds nothing that others need.
+- This is for ordinary files, `/dev/zero`, `/dev/full` and `getrandom`, in `sys.rs`: 0, 1, 17, 18, 19, 20, 318. A piece is 256 KB. A call with no more than that goes the way it goes today, in one step.
+- **The buffer is checked piece by piece,** each right before it is used, the first one too: `user_mut` or `user` for the next 256 KB only. Today `read` checks all of it first, which brings every page of it into memory: at about 0.9 µs for each new page (26) that is 15 ms for 64 MB, and 240 for the 1 GB that a call may ask for. So `Open::read` and `Open::write` get one piece at a time, with a place.
+  What fails at the first piece is the error, at a later one the end: the answer is what was done before it. For a pipe, a terminal or a socket no more of a reader's buffer is checked than they can give at once.
+- `pause` comes between two pieces, never after the last: a program that calculates and reads a little in between keeps its 5 ticks.
+- **A read by place** claims nothing. **A read that goes on from the file's own place** claims: `off` moves at once to behind what it will read, which is no more than the file has now. A write that isn't `O_APPEND` does the same for all of its length.
+- **When a call ends early,** because the file became shorter, memory went, or 9 came, `off` goes back to where it really ended, but only if it still is where this call had put it. Otherwise somebody has moved it since, and it stays.
+- **A write that makes the file longer** calls `extend` for its whole length before the first piece. That needs memory once and not with each piece: `grow` would otherwise double again and again, or, where twice the size doesn't fit, copy the whole file for every 256 KB. With `O_APPEND` the claimed part begins at the end as it was, so another writer's lies behind it. When such a call ends early, the file is made shorter again if it still has the length that this call gave it; otherwise zeros stay.
+- **From 16 MB on a file is `Data::Shared`,** made so by `extend`: its missing pages read as zeros and are made when they are written, so making it longer costs nothing, and its pages never move. Smaller ones stay as they are; `extend` fills at most 16 MB with zeros there. Room for all of it is asked for first, as `replace` does.
+  - **Memory has to come back.** Today `Pages::cut` keeps every page until the file is gone, since a program may have it mapped. A log of 500 MB that is emptied would keep 500 MB. `Pages` remembers whether `Node::frame` ever gave out one of its pages; as long as it hasn't, `cut` gives pages back.
+  - **Not confirmed** that nothing gets slower: `Data::bytes` copies such a file where it borrowed before. Measure starting a program of 100 MB that was just written, and saving it.
+- A limit on the file's size, and a seal, are asked for the whole length before anything is claimed: `unsealed` and `TOO_LONG`. A seal can still come in between: then that is the end.
+- Whoever makes the file shorter in the middle of a long write finds it longer again afterwards, with zeros where nothing was written since. `ftruncate`, `O_TRUNC` and `replace` wait for nobody.
+- **`readv` and `writev`** claim once, for all their parts, and count pieces over all of them. Today `writev` to a file is one step; up to 256 KB it stays one.
+- **40 and 326** copy at most 1 MB at once and stay uncut. Two of them, or one and a read, through the same open file then take turns as today, because nothing gives way between reading its place and setting it.
+- **98 plans a turn for each open file** (`Open`), for the same reason as here. With `claim` it needs none for reading and writing. Whoever builds second uses what the first one built.
 - Between two pieces nothing is kept of what `lazy.rs` found. The rule that nothing may ask for memory between finding a piece and having copied from it holds inside `read_at`, as today.
 
 ### Other calls
@@ -96,7 +123,6 @@ Stage 4 takes `target/axiom-held.txt` from a whole `cargo test` with KVM and goe
 
 | Call | What holds | What to do |
 |---|---|---|
-| `write` that makes a file larger | `grow` in `fs.rs` copies all of it when its memory has to move | From 16 MB on the file becomes `Data::Shared`, whose pages never move. **Not confirmed** that nothing else gets slower: measure reading it, saving it, and its memory |
 | The end of many programs at once (`finish`) | 100 to 146 ms for 300 without KVM (`STATUS.md`) | Measure with KVM first. One `finish` can't be cut: the rule in `AGENTS.md` wants all children moved before any signal goes out |
 | `exit` or `munmap` of a program with much memory | Giving back each page | Measure. Pages in pieces of 2,048, with `pause` between them only where the space is no longer in use |
 | `fork` of a large program | Going through its page table | Measure. Not cut: another thread could change what is being copied |
@@ -107,7 +133,7 @@ A call that can't be cut without giving up a promise stays as it is, with its re
 
 1. **Measuring:** the longest turns, `waits`, the file. Then both suspected causes are tried by hand, and what comes out is written into `docs/STATUS.md`, also when it was something else.
 2. **No sleep while there is work.**
-3. **Long reads and writes give way.**
+3. **Long reads and writes give way.** Large files as `Data::Shared` first, then the pieces: the other way round writing would get slower.
 4. **Other calls,** one at a time, longest first.
 
 ## Done when
@@ -123,9 +149,12 @@ A call that can't be cut without giving up a promise stays as it is, with its re
 - `a_long_read_lets_others_go_on`: `waits holds 4 64`; the sleeping thread is never kept for more than 50 ms with KVM.
 - `two_threads_read_one_file`: a file of 64 MB with a number in every 8 bytes, read by 4 threads through one open file: every number comes once.
 - `two_threads_append`: 4 threads append 8 pieces of 4 MB, each full of its own number: every piece is whole.
-- `a_signal_doesnt_cut_a_read`: a timer rings every millisecond during a read of 64 MB from a file: it answers 64 MB.
-- `nobody_waits_for_nothing`: an empty desktop for 2 seconds; the kernel's count of rounds stays under 2,500 (one for each tick is 2,000).
-- `attack`: a second thread unmaps the buffer in the middle of a long read and of a long write; makes the file shorter; is ended with 9 while it holds `Open::turn` and `Node::writer`, after which a third program reads and writes the same file; 200 threads wait for one flag and all are ended.
+- `a_signal_doesnt_cut_a_read`: a timer rings every millisecond, without `SA_RESTART`, while two threads each read 64 MB through one open file: both answer 64 MB.
+- `nobody_waits_for_nothing`: an empty desktop for 2 seconds; the answers to `rounds` before and after differ by less than 2,500 (one for each tick is 2,000).
+- `sleeping_is_not_running`: a program in `sleep` is `S` in `/proc`, also one that waits for a futex.
+- `a_file_gives_its_memory_back`: 200 MB written in one call, emptied, and `memory` on the line of 101 says so.
+- `attack`: a second thread unmaps the buffer in the middle of a long read and of a long write; one makes the file shorter in the middle of a long write, which then has the length that the write gave it; one moves the place with `lseek`, and it stays there; a program stops itself with 19 from a second thread in the middle of a long append, while another program appends to the same file and isn't kept waiting; 9 in the middle of a read of 1 GB by 200 threads, after which all are gone within a second;
+  `readv` with 1,024 parts of 1 MB in the same memory; a write of 1 GB to a file when only 100 MB are free, which answers 28 and changes nothing; calls with numbers from 512 to 4 billion, after which the kernel has as much memory as before.
 - Each stage once more with `AXIOM_READ_ALL=1`.
 
 ## Open questions

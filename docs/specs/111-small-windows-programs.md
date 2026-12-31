@@ -27,7 +27,7 @@ Small Windows programs with windows run. Each of these spoils one that otherwise
 
 **As Windows does it, also where that is odd.** Undo in a Windows text box goes back one step, and the second press goes forward again. Programs and people count on it.
 
-**The box for colours is AXIOM's own,** like the one for fonts: the same way of making a window, the same keys. It looks like the rest of AXIOM, and gives back exactly what Windows' would.
+**The box for colours is AXIOM's own,** like the one for fonts (`choose` in `fonts.rs`): a dialog of `winrun`'s with ordinary controls, but for the patches of colour, which are a control of their own. It gives back what Windows' would, in the same places.
 
 **The older runtimes are names, not new code.** Most of their functions are in `crt.rs` already, under `msvcrt`. What differs is written down function by function, not guessed.
 
@@ -36,48 +36,56 @@ Small Windows programs with windows run. Each of these spoils one that otherwise
 | File | Change |
 |---|---|
 | `system/userland/src/bin/winrun/gui.rs` | `Win::undo`; the messages; the menu of a text box |
-| `system/userland/src/bin/winrun/res.rs` | A menu that belongs to a control (`track`) |
-| `system/userland/src/bin/winrun/kernel.rs` | `end_thread` |
+| `system/userland/src/bin/winrun/res.rs` | `track` ends when its owner has gone; `ChooseColorW/A` beside `ChooseFont` |
+| `system/userland/src/bin/winrun/kernel.rs` | `end_thread`, `ExitProcess` |
+| `system/userland/src/bin/winrun/fmt.rs` | The older way to write numbers |
+| `system/keys.rs`, `tests/keys.rs` | The menu key: `0xDD` is `0x5D` for Windows. Today `windows` answers 0 |
 | `system/userland/src/bin/winrun/colours.rs` | **new**. `ChooseColorW/A` |
 | `system/userland/src/bin/winrun/main.rs` | The three runtimes in `BUILT_IN`; which copy counts |
-| `system/userland/src/bin/winrun/crt.rs` | What they have and `msvcrt` hasn't |
-| `system/samples/src/bin/` | `undoes.rs`, `leaves.rs`, `paints.rs`: **new** |
+| `system/userland/src/bin/winrun/crt.rs` | `flush_at_end`; what the three have and `msvcrt` hasn't |
+| `system/samples/src/bin/`, `system/samples/build.rs` | `undoes.rs`, `leaves.rs`, `paints.rs`: **new**. Each needs its line in `build.rs`, or it isn't linked like the others |
 | `tests/axiom.rs` | The tests below |
 
 ## Contracts
 
 ### Undo and the menu
 
-- `Win::undo: Option<(usize, String, String)>`: where, what was there, what is there now. One for each box, no longer than the box's text.
-- **What makes a step:** typing, Backspace, Delete, cutting, pasting, `WM_CLEAR`, and `EM_REPLACESEL` when `w` isn't 0. Letters typed one behind the other are one step, and so are letters taken by Backspace, or by Delete, one behind the other. A click, an arrow, a line end or any other change begins a new one. `WM_SETTEXT` and `EM_REPLACESEL` with 0 empty it.
-- `EM_UNDO` (`0xC7`), `WM_UNDO` (`0x304`), Control+Z and Alt+Backspace swap the two texts, select what came back, and send `EN_CHANGE` (`0x300`) to the parent. The answer is 1, or 0 when there was nothing. `EM_CANUNDO` (`0xC6`) says whether there is; `EM_EMPTYUNDOBUFFER` (`0xCD`) forgets it. 13 says that `EM_CANUNDO` answers 0: that sentence there is changed too.
+- `Win::undo: Option<Undo>`, with `at` (counted in characters, as `caret` is), `was`, `is`, and `open: Option<How>`, where `How` is typing, Backspace or Delete. One for each box. `was` and `is` are what `Win::replace` took out and put in, after it has cut line ends. Neither can be longer than the box's text was before or after that change.
+- **What makes a step:** typing, Backspace, Delete, cutting, pasting, `WM_CLEAR`, and `EM_REPLACESEL` when `w` isn't 0. Letters typed one behind the other are one step, and so are letters taken by Backspace, or by Delete, one behind the other. The step is closed (`open` is None) by a click, an arrow, `EM_SETSEL`, a line end, the loss of the focus and undo itself; whatever comes then begins a new one. `EM_REPLACESEL` with 0 empties it, and so does a new text from the program: that ends in `SetWindowTextA`, not in `control`.
+- `EM_UNDO` (`0xC7`), `WM_UNDO` (`0x304`), Control+Z and Alt+Backspace swap the two texts, select what came back, and send `EN_CHANGE` (`0x300`) to the parent. The answer is 1, or 0 when there was nothing; in a box of one line always 1, as Microsoft's page says. `control` ends in 0 for every message today, so these return by themselves. `EM_CANUNDO` (`0xC6`) says whether there is; `EM_EMPTYUNDOBUFFER` (`0xCD`) forgets it. 13 says that `EM_CANUNDO` answers 0: that sentence there is changed too.
 - Not in boxes that can't be changed. In boxes for passwords undo works and shows nothing. What was there is dropped with the window.
-- **The menu:** `WM_CONTEXTMENU` (`0x7B`), which the box gets when the right button is let go over it (`0x205`), and, with -1 for the place, from Shift+F10 and the menu key. The program may take the message itself; otherwise the box shows `Undo`, a line, `Cut`, `Copy`, `Paste`, `Delete`, a line, `Select all`. What can't be done now is grey: `Cut`, `Copy` and `Delete` without a selection,
+- **The menu:** `WM_CONTEXTMENU` (`0x7B`) with the box in `w` and the place in `l`, as `ClientToScreen` counts it. The box sends it to itself with `send`, after the lock on the state is let go, when the right button is let go over it (`0x205`), and with -1 for the place at Shift+F10 and the menu key. So a program that has put its own function before the box's sees it first. A right click gives the box the focus and leaves the selection alone. If the message gets as far as the box, it shows `Undo`, a line, `Cut`, `Copy`, `Paste`, `Delete`, a line, `Select all`. What can't be done now is grey: `Cut`, `Copy` and `Delete` without a selection,
   the first two in boxes for passwords, `Paste` without a text on the clipboard, everything that changes in a box that can't be changed.
-- A choice does exactly what its message does. The menu is shown with `track`, and no lock on the state is held meanwhile. If the box or its window is gone when a choice comes, nothing happens.
+- A choice does exactly what its message does. The entries go into `State::menus` under a new number, `track` shows them, and they are taken out again. Its place is in the top window, menu bar included, as `TrackPopupMenu` works it out; for -1 it is below the caret. `0x117` goes to the box.
+- **`track` looks whether its owner is still there** after it has sent `0x117` and in every round, and ends with 0 if not. Today a program that destroys the window in `0x117` gets a menu with a frame and a title, which stays until somebody clicks. If the box is gone when a choice comes, nothing happens. Timers don't run while a menu is open, today and afterwards.
 - **Not confirmed** that Windows selects everything that came back after an undo, in boxes of one line and of many: look at the documentation and, if there is one, at a real Windows.
 
 ### The end of the first thread
 
-- `end_thread`, in the branch where the first thread waits until the others are done, calls `crt::flush_all` before `std::process::exit`. Functions left with `atexit` are **not** called: `ExitThread` isn't `exit`.
-- The same for the last thread, when the first one left before.
-- **Not confirmed:** what the older `msvcrt.dll` does. The newer runtime writes out what it holds when the last thread ends. If they differ, the older one is served as well as the newer: nobody is harmed by text that arrives.
-- `flush_all` takes the lock on `STREAMS`. A thread that was ended while it held that would keep the program from ending: `lock` there takes a broken lock too, and after 200 ms the program ends without writing.
+- `flush_at_end` in `crt.rs` writes out what all streams hold. It tries to get the lock on `STREAMS` for 200 ms (`try_lock`, then 5 ms of sleep), takes a lock that a panic left broken, and gives up after that. It has to: `on` holds that lock while it reads, so a thread that waits in `getchar` has it for as long as nobody types. What isn't written then is lost, as today.
+- `end_thread` calls it before `std::process::exit`, where the first thread has waited for the others. `ExitProcess` calls it in the place of `flush_all`: there a thread that waits in `getchar` makes the program hang today. `flush_all` stays as it is for `fflush(0)`, `_write`, `system` and `exit`, which may wait.
+- Functions left with `atexit` are **not** called: `ExitThread` isn't `exit`.
+- **Not confirmed:** what the older `msvcrt.dll` does when the last thread ends. If it loses the text, AXIOM writes it all the same: nobody is harmed by text that arrives.
 
 ### The box for colours
 
-- `CHOOSECOLORW` and `A` are the same 72 bytes: size at 0, window at 8, colour at 24 (`0x00BBGGRR`), a list of 16 colours at 32, flags at 40, a function of the program's at 56. Another size: 0, and `CommDlgExtendedError` says 1, as `ChooseFont` does.
-- The window: 48 fixed colours in 6 rows of 8, the program's 16 in 2 rows of 8 below, three fields `Red`, `Green`, `Blue` (0 to 255), a patch of the colour as it is now, `OK`, `Cancel`, and `Keep this colour`, which puts it into the next of the 16. `CC_RGBINIT` (1) starts with the program's colour, otherwise black.
+- `CHOOSECOLORW` and `A` are the same 72 bytes: size at 0, window at 8, colour at 24 (`0x00BBGGRR`), a list of 16 colours at 32, flags at 40, a function of the program's at 56. No structure: 0, and `CommDlgExtendedError` says 2; another size: 1; no window to be had: `0xFFFF`; all as in `ChooseFont`. No list at 32: sixteen times white, and nothing is written back. Only the lowest 24 bits of a colour count.
+- The window, `Color`: 48 fixed colours in 6 rows of 8, the program's 16 in 2 rows of 8 below, three fields `Red`, `Green`, `Blue` (0 to 255), a patch of the colour as it is now, `OK`, `Cancel`, and `Keep this colour`, which puts it into the next of the 16: the first at the first time, after the last the first again. `CC_RGBINIT` (1) starts with the program's colour, otherwise black.
+- **The 48:** the first 40 are eight hues (0, 30, 60, 120, 180, 210, 240, 300 degrees) in five rows: light (saturation 100%, lightness 75%), full (100%, 50%), dull (50%, 50%), dark (100%, 25%), very dark (100%, 13%); the last row is eight greys from black to white in equal steps. Windows' own are others; no program can tell, because only the chosen one comes back.
+- **The patches** are one control with a class and a function of its own (`Kind::Plain`, and `0x1_0000` in its style so that Tab stops there), once for the 48 and once for the 16. It draws at `0xF`, takes `0x201`, and arrows and space at `0x100`; `dialog_key` leaves those to it. A second click within the time that a text box takes for a double one counts as such, because `pump` never makes a `0x203`. What a box knows is kept in a list of open ones, as `boxes` in `fonts.rs`.
 - The arrows go from colour to colour, Tab from part to part, the space bar or a click chooses, Enter is `OK`, Escape `Cancel`, a double click chooses and ends.
-- After `OK` 1 comes back, and the colour is at 24. The 16 are written back in both cases, as Windows does. After `Cancel` 0, and `CommDlgExtendedError` 0.
+- After `OK` 1 comes back, and the colour is at 24. After `Cancel` 0, and `CommDlgExtendedError` 0. The 16 are written back in both cases. **Not confirmed** for `Cancel`: Microsoft's page says only that they are when a person has changed them.
 - A program's own function (`CC_ENABLEHOOK`) and its own form (`CC_ENABLETEMPLATE`) aren't used; `ChooseFont` has the same limit. `CC_FULLOPEN` and `CC_PREVENTFULLOPEN` change nothing: there is one form.
-- Not a number, or over 255: the same way as in the box for fonts, `Not a colour`, `Each of the three has to be a number from 0 to 255.`
+- Not a number, or over 255: the same way as in the box for fonts, `Not a colour`, `Each of the three has to be a number from 0 to 255.` `Keep this colour` says the same.
 
 ### The older runtimes
 
 - `msvcr100`, `msvcr110`, `msvcr120` go into `BUILT_IN`. A copy that lies beside the program counts first, as `module` does for `vcruntime140`: its programs fit it best.
-- **First a list, then code.** `llvm-objdump -p` or `winrun`'s own reader, over programs that somebody has, says which functions are asked for. **Not confirmed** which those are. Known to differ from `msvcrt`: `_except1`, `__crtUnhandledException`, `__crtTerminateProcess`, `_crt_debugger_hook`, `_calloc_crt` and its kin, `_lock` and `_unlock`, `__clean_type_info_names_internal`; from 120 on the mathematical functions of C99.
-- `printf` and its family in these print an exponent with three digits (`1e+005`) and `%S`, `%n` in the old way; `ucrtbase` with two. `fmt.rs` gets that as a choice that goes with the library through which the function was found, not as a switch for the whole program.
+- **First a list, then code.** `llvm-objdump -p` over programs that somebody has says which functions are asked for. **Not confirmed** which those are. From the lists of exports that MinGW-w64 publishes for 64 bits (`msvcr100.def.in` and its kin, read on 2026-12-31), these are in the runtimes and not in `winrun`: `??2@YAPEAX_K@Z` (new), `??3@YAXPEAX@Z` (delete), `?terminate@@YAXXZ`, `__crt_debugger_hook`, `_set_output_format`,
+  `_calloc_crt` and its kin in all three; `__crtUnhandledException`, `__crtTerminateProcess`, `__crtSetUnhandledExceptionFilter` from 110 on; C99's mathematical functions from 120 on. Look each up again before building it: `winrun` grows. Names with `?` and `@` can't be written in `api!`; they go in by hand, as `more` in `res.rs` does.
+- **How numbers are written goes by the function, not by the library:** all built-in libraries share one table from name to address, so `printf` can't know through which it was found. `printf`, `sprintf` and their kin under their own names are what `msvcrt` and these three have; programs for `ucrtbase` call `__stdio_common_vfprintf` and its kin. So the first kind gets the old way and the second keeps today's:
+  an exponent has at least three digits (`1e+005`), what isn't finite is `1.#INF`, `-1.#INF`, `1.#QNAN`, `-1.#IND`, cut and padded like a number, and `_set_output_format(1)` makes it two digits for the whole program. That changes what programs for `msvcrt` print today, to what they print on Windows; tests that have the old text are changed with it.
+  **Not confirmed**, and to be compared with a program that ran on Windows: how `1.#INF` is cut when a precision is given. `%S` means the other width than the function's own, in both kinds. `%n` writes, as today; Microsoft turned it off, and a program that uses it would stop there.
 - The block of a stream is 48 bytes in all three, as in `msvcrt` (`Blocks` in `crt.rs`), and `__iob_func` gives the first of three.
 - C++ exceptions go through `__CxxFrameHandler3`, which 09 builds. Without it such a program starts, and stops at its first exception.
 
@@ -95,9 +103,11 @@ They share nothing but `winrun`, and can be built in any order or by different p
 ## Tests
 
 - `a_windows_text_box_goes_back`: `undoes` prints the text and `EM_CANUNDO` after each of 30 steps; typing, Backspace, pasting, undo twice, a password, a box that can't be changed.
-- `a_text_box_has_a_menu`: by the right button and by Shift+F10; a program that takes `WM_CONTEXTMENU` itself sees no menu; a box that a timer destroys while its menu is open.
-- `the_last_words_are_written`: `leaves` writes a line without its end into a file with `fputs`, and its first thread leaves with `ExitThread`, once with another thread that goes on for 100 ms and once alone.
-- `a_colour_is_chosen`: `paints` prints what came back for a click, for the three fields, for Escape, with a wrong size; and the 16.
+- `a_text_box_has_a_menu`: by the right button, by Shift+F10 and by the menu key; in a dialog too; a program that takes `WM_CONTEXTMENU` itself sees no menu; a program that destroys the box, and one that destroys the window, when `0x117` comes.
+- The test with `pad` that expects `undo: 0` after a Backspace expects 1 from then on.
+- `the_last_words_are_written`: `leaves` writes a line without its end into a file with `fputs`, and its first thread leaves with `ExitThread`, once with another thread that goes on for 100 ms and once alone. A third time a second thread waits in `getchar` and the first calls `ExitProcess`: the program ends within a second. Samples have no C library; this one names `msvcrt` as the others name `kernel32`.
+- `a_colour_is_chosen`: `paints` prints what came back for a click, for the three fields, for Escape, with a wrong size, without a structure, without a list; and the 16.
+- `numbers_are_written_the_old_way`: `printf` and `__stdio_common_vfprintf` side by side.
 - `attack` isn't touched: nothing here is in the kernel.
 
 ## Open questions

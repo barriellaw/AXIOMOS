@@ -40,9 +40,12 @@ look pale. And a picture saved from a website is WebP more often than not, and d
 | `system/userland/src/picture/webp.rs` | **new**. The file's parts, and pictures without loss |
 | `system/userland/src/picture/vp8.rs` | **new**. Pictures with loss |
 | `system/userland/src/picture/png.rs`, `system/userland/src/picture/jpeg.rs` | Hand out the profile's bytes |
+| `system/userland/src/kit/ui.rs`, `tests/kit.rs` | `Seen::again`: other dots at the same place |
 | `system/userland/src/bin/viewer.rs` | Shows a film; the space bar |
 | `system/kernel/src/exec.rs` | `WebP picture` |
 | `tests/pictures.rs` | Each kind, and damaged ones |
+| `.github/workflows/test.yml` | `webp`, for `cwebp` and `dwebp`: GitHub's run fails when a tool is missing |
+| `AGENTS.md` | The rule about `Seen`: one for each picture, or one for each film |
 
 ## Contracts
 
@@ -50,40 +53,55 @@ look pale. And a picture saved from a website is WebP more often than not, and d
 
 ```rust
 pub struct Film { .. }
-/// None: it is one picture only, and `read` is for that.
-pub fn film(b: Vec<u8>, room: usize) -> Result<Option<Film>, String>
+/// Whether there is more than one picture in it. Looks only at the parts' heads.
+pub fn moves(b: &[u8]) -> bool
+/// `room`: memory besides `b`, as for `read`.
+pub fn film(b: Vec<u8>, room: usize) -> Result<Film, String>
 impl Film {
-    /// Makes the next picture in the place of the last one, and says for how many milliseconds it is to be seen. None: that was the last.
+    /// Makes the next picture, and says for how many milliseconds it is to be seen. None: that was the last, and there are no more rounds.
     pub fn next(&mut self) -> Option<u32>
+    /// The screen as it is now. Its size never changes.
     pub fn now(&self) -> &Picture
 }
 ```
 
-- `Film` holds the file, the screen, and once more the screen when a picture says "put back what was there". `room` counts all three.
+- **Memory:** `Film` holds the file and the screen; once more the screen, from the first picture on that says "put back what was there"; and for WebP the dots of the picture that is being laid over. The viewer has one more that waits and the one it shows. `room` has to be enough for all five, and each must pass `fits`. Where there isn't so much, or `film` says no, the viewer shows the first picture with `read`, as today: a GIF that opens now must not stop opening.
 - **How long:** the file says it in hundredths of a second. 0 and 1 mean 100 ms, as in every browser: such files were made for programs that couldn't be faster. More than 60 seconds counts as 60.
-- **What happens to a picture after its time:** 0 and 1 it stays; 2 its place becomes see-through; 3 what was there before comes back. Anything else is 0. A place outside the screen is cut; the screen is as large as the first picture and the file say, and doesn't grow later.
-- **How often:** what `NETSCAPE2.0` says, 0 is for ever; without it once. At the end the last picture stays.
-- The first thing that makes no sense is the end of the film. What came before it goes on being shown, and `whole` is false, so the title says `(incomplete)`.
+- **What happens to a picture after its time:** 0 and 1 it stays; 2 its place becomes see-through; 3 what was there before comes back. Anything else is 0. The screen is as large as the first picture and the file say, and doesn't grow later. What lies outside of it is cut.
+- **Each picture's own size must pass `fits`,** however little of it is on the screen, or the film ends before it. Otherwise one of 65,535 x 65,535 dots beside a screen of ten takes 1.6 MB of file and 11 seconds, measured with today's `unpack` on 2026-12-31, and it comes again in every round.
+- **How often:** `NETSCAPE2.0` in a GIF says how many times *more*: n is n + 1 rounds. 0 is for ever, and no such part is one round. `Film` begins the next round itself. At the end the last picture stays.
+- **Damage:** the first thing that makes no sense is the end of the film; it goes round with the pictures before it, and `whole` is false, so the title says `(incomplete)`. Of a picture that breaks off in the middle the rest shows what lay under it, and it is the last. In the first picture the rest is grey, as in `read`. A file that ends between two pictures without its end mark is whole.
 - `read` and `size` are unchanged: the first picture.
-- **In the viewer** the reading thread makes each picture and hands it over; the window's thread never does. At most one waits. When making one takes longer than the last one was to be seen, the film gets slower and leaves nothing out. The space bar stops it and lets it go on; `.` shows the next one while it is stopped. The title says
-  `(paused)`. While the window is hidden or behind others the film goes on: AXIOM tells no program about that today (29).
-- Before the next file is read, the film is let go, as a picture is.
+
+**In the viewer** the reading thread makes each picture, the window's thread never does.
+
+- `Ask::Next(film)` asks for one; the window sends it when it has taken the last one, so at most one waits. `Said::Next(film, dots, ms)` carries a copy. `film` counts the films: an answer with an old number is dropped, or a picture would appear under the next file's name. `busy` isn't set for it, because the arrow keys wait for that.
+- The window keeps the point in time at which the next picture is due, and asks with `ui.wake_in` for what is left until then. The app's function runs several times for an event, so counting there would be wrong. When a picture comes late the film gets slower and leaves nothing out.
+- `Ui::picture` draws from what `Seen` kept, so a new picture alone would change nothing on the screen. `Seen::again()` says "other dots, the same size": what is in view is worked out anew, and size and place stay as the person chose them. A new `Seen` for each picture would lose them ten times a second.
+- The film is let go when the next file is to be read (`Load`), not when it is looked for (`Find`): at the end of a folder there is none, and the film goes on.
+- The space bar stops it and lets it go on; `.` shows the next one while it is stopped. The title says `(paused)`. While the window is hidden or behind others the film goes on: AXIOM tells no program about that today (29).
 
 ### Colour profiles
 
-- PNG: `iCCP` (packed, at most 1 MB unpacked), otherwise `sRGB` (then nothing is to be done), otherwise `gAMA` with or without `cHRM`. JPEG: the `APP2` pieces that begin with `ICC_PROFILE`, in their order, at most 1 MB together. WebP: `ICCP`.
-- Understood: profiles for a screen or an input (`mntr`, `scnr`, `spac`) with colours in `RGB ` or `GRAY`, joined by `XYZ `, with `rXYZ`, `gXYZ`, `bXYZ` and `rTRC`, `gTRC`, `bTRC` (or `kTRC`), whose curves are `curv` or `para` kinds 0 to 4. Everything else, tables (`A2B0`) and printers' colours included, is ignored.
+- PNG: `iCCP` (packed, at most 1 MB unpacked), otherwise `sRGB` (then nothing is to be done), otherwise `gAMA`. JPEG: the `APP2` pieces that begin with `ICC_PROFILE`, in their order, at most 1 MB together. WebP: `ICCP`.
+- **`gAMA` of 45,455, give or take 100,** without `cHRM` or with sRGB's, is how programs write "sRGB": nothing is done. Taken as a plain power it would change 216 of the 256 values, by up to 8 steps. Any other `gAMA` is a plain power, with the colours of `cHRM` or else sRGB's. `cHRM` without `gAMA` is ignored.
+- Understood: profiles for a screen or an input (`mntr`, `scnr`, `spac`) with colours in `RGB ` or `GRAY`, joined by `XYZ `, with `rXYZ`, `gXYZ`, `bXYZ` and `rTRC`, `gTRC`, `bTRC` (or `kTRC`), whose curves are `curv` or `para` kinds 0 to 4. One that has tables (`A2B0`) as well goes by its curves. One with tables only, or for printers' colours, is ignored, and so is a grey one in a picture with colours or the other way round. A grey one has only its curve.
+- **White:** a profile's nine numbers are for D50, so sRGB's have to be those for D50 too (from sRGB's own profile). `cHRM` has a white of its own: it is brought to D50 by the way that is called Bradford.
 - Each value goes through its curve, then one table of nine numbers (the profile's, and back to sRGB with the same white point), then sRGB's curve, and is rounded to 8 bits. What sRGB can't show is held at the edge, each colour by itself.
-- **A profile that is sRGB changes nothing, to the last bit:** if all nine numbers are within 0.002 of what sRGB has and 256 steps of each curve within half a step, the picture isn't touched. So the comparison of JPEGs with libjpeg goes on holding for most photos.
-- Damaged curves (numbers that aren't rising, a power below 0.1 or above 10): ignored, the whole profile.
+- **A profile that is sRGB changes nothing, to the last bit:** if all nine numbers are within 0.002 of what sRGB has and each of the 256 values comes out within half a step of what it was, the picture isn't touched. Three common sRGB profiles were tried: at most 0.0004 and 0.03. So the comparison of JPEGs with libjpeg goes on holding for most photos.
+- Damaged curves (numbers that fall, a power below 0.1 or above 10): ignored, the whole profile.
+- `mod.rs` converts after reading, with 8 bits for each colour. PNGs with 16 bits are the exception, see "Open questions".
 - Under a third of a second for 12 million dots, beside what reading takes.
 
 ### WebP
 
-- The file: `RIFF`, a length, `WEBP`, then `VP8 `, `VP8L`, or `VP8X` with `ALPH`, `ICCP`, `ANIM`, `ANMF`, `EXIF`. The turn in `EXIF` is obeyed, with the same reader as for JPEG. Unknown parts are passed over. The length in the head doesn't matter; the file's end does.
-- **Without loss (`VP8L`):** all four ways of changing (prediction, colour, green taken off, a palette), the colour cache of up to 11 bits, groups of codes by a small picture. At most 16,384 on a side, which is `SIDE`. Codes: every length checked to be a full set before one is used. A picture of codes may ask for at most as many groups as it has dots, and each is counted against `room`.
-- **With loss (`VP8 `):** single pictures as in RFC 6386: both filters, all four sizes of token partitions, segments. Worked out in whole numbers and equal to the last bit in brightness and colour, as the RFC demands. To red, green and blue as `libwebp` does without options, with its smooth way of enlarging colours; "nearly the same" would test nothing, as 35 says of JPEG.
-- **See-through:** `ALPH` with and without packing, and its four filters. **Moving:** a `Film`; each picture is laid over or put in the place, its place cleared afterwards or not.
+- The file: `RIFF`, a length, `WEBP`, then `VP8 `, `VP8L`, or `VP8X` with `ALPH`, `ICCP`, `ANIM`, `ANMF`, `EXIF`. The turn in `EXIF` is obeyed, with the same reader as for JPEG (`turned`), which has to take it with and without `Exif\0\0` in front: here it is mostly without. That part comes *behind* the dots, so the viewer, which gives `size` the first 256 KB, may open a window of the wrong shape for a turned picture; `size` says what it can see, and the picture itself is right. Unknown parts are passed over. The length in the head doesn't matter; the file's end does.
+- **Without loss (`VP8L`):** all four ways of changing (prediction, colour, green taken off, a palette), the colour cache of up to 11 bits, groups of codes by a small picture. At most 16,384 on a side, which is `SIDE`. Codes: a full set, or exactly one sign, which then takes no bits (8,192 x 8,192 dots of one colour are a file of 38 bytes). None, too few or too many: damaged. A picture of codes may ask for at most as many groups as it has dots, and each is counted against `room`.
+- **With loss (`VP8 `):** single pictures as in RFC 6386: both filters, all four sizes of token partitions, segments. Worked out in whole numbers and equal to the last bit in brightness and colour, as the RFC demands. To red, green and blue by the rules below, which gave what `dwebp` gives in all 181,602 dots of 12 files on 2026-12-31; "nearly the same" would test nothing, as 35 says of JPEG.
+  - Colours have half the size. Each of U and V for a dot: `(9a + 3b + 3c + d + 8) >> 4`, where `a` is the nearest, `b` the one beside it, `c` the one above or below, `d` the one across. At an edge the nearest one counts again.
+  - With `m(v, k) = v * k >> 8`: red `m(Y, 19077) + m(V, 26149) - 14234`, green `m(Y, 19077) - m(U, 6419) - m(V, 13320) + 8708`, blue `m(Y, 19077) + m(U, 33050) - 17685`, each `>> 6` and held to 0 to 255.
+- **See-through:** `ALPH` with and without packing, and its four filters. **Moving:** a `Film`. Times are in thousandths of a second; up to 10 count as 100. `ANIM` says how many rounds there are in all, not how many more. Its background colour is ignored: what is empty is see-through. A picture is put in its place or laid over what is there, and its place is made see-through afterwards or not. One that reaches outside of the canvas is damage. `size` is the canvas.
+  **Not confirmed:** how a half see-through dot over another one is rounded. The builder finds it from the format's own formula and compares with `magick`; where they differ by 1, the test allows 1 for those dots alone.
 - Damage: what there is, the rest grey, `whole` false. Without one whole row the picture is damaged.
 - `kind` knows it by `RIFF` at 0 and `WEBP` at 8, and so does `identify`: label `WebP picture`, and the same sentence as for the others.
 
@@ -96,22 +114,22 @@ Each is of use alone. 3 before 4, because `ALPH` is packed in the way of 3.
 ## Done when
 
 - Twenty GIFs, ten photos from phones with a wide profile and twenty WebP files, saved from websites by somebody else than the builder, are opened in AXIOM and compared by eye with this computer.
-- The comparisons below pass, and no damaged file takes more than 2 seconds or more memory than `room`.
+- The comparisons below pass, and no damaged file takes more than 2 seconds or more memory than `room`, for a film in each call of `next`.
 
 ## Tests
 
-- **Films:** every picture against `magick FILE -coalesce`, dot for dot, for files made with each way of going on, places outside, see-through parts and both orders of rows; the times; a thousand pictures of a million dots within the memory of three.
-- **Profiles:** `magick FILE -profile sRGB.icc` for four profiles (Display P3, Adobe RGB, one with a plain power, a grey one), at most 2 apart in each colour. **Not confirmed** that `magick` here is built with Little CMS and which way of rounding it takes; look first. A picture with an sRGB profile is untouched.
-- **WebP:** `dwebp` here, dot for dot, for files that `cwebp` made with `-lossless` at each effort, and with loss at five qualities, sharpness and strengths of filter, sizes from 1x1 to 300x200 and one of 16,383.
-- `lies` for each: a film whose picture says it lies at 65,535; a profile whose parts overlap, are empty or a megabyte of points; codes with one sign, with none, too full; a palette with 256 colours and dots that name others; token partitions that run past the end; an `ANMF` in an `ANMF`.
-- `a_gif_moves` in QEMU: two pictures of the window differ, and after the space bar they don't.
+- **Films:** every picture against `magick FILE -coalesce`, dot for dot, for files whose first picture has a see-through colour and whose later ones lie at most partly outside: ways 0 to 4 mixed, both orders of rows. (Of 600 such files none differed on 2026-12-31. With others `magick` fills in the background colour, or gives up.) All else, such as pictures quite outside and a first one that is smaller than the screen, against numbers that the test makes itself, as `a_gif_on_its_screen` does. The times; a thousand pictures of a million dots within the memory of five.
+- **Profiles:** `magick FILE -profile sRGB.icc` for four profiles (Display P3, Adobe RGB, one with a plain power, a grey one), at most 2 apart in each colour; a trial on 2026-12-31 gave 1. The test writes the profiles itself, a few hundred bytes each. A `magick` without Little CMS (`magick -version` says `lcms`) is a `SKIPPED`. A picture with an sRGB profile is untouched. `magick` doesn't look at `gAMA`, so that is compared with numbers from the test.
+- **WebP:** `dwebp` here, dot for dot, for files that `cwebp` made with `-lossless` at each effort, and with loss at five qualities, sharpness and strengths of filter, sizes from 1x1 to 300x200 and one of 16,383. With `ALPH` too. `dwebp` refuses moving ones: those come from `img2webp` and `webpmux`, and are compared with `magick FILE -coalesce`.
+- `lies` for each: a film whose picture says it lies at 65,535, and one of 65,535 x 65,535 beside a small screen; a film of a million pictures without dots; a profile whose parts overlap, are empty or a megabyte of points; codes with no sign, with too few, too full; a palette with 256 colours and dots that name others; token partitions that run past the end; an `ANMF` in an `ANMF`.
+- `a_gif_moves` in QEMU: two pictures of the window differ, and after the space bar they don't; made larger, it stays so from picture to picture; with the arrow key the next file comes, also in the middle of a film.
 - The tests in `tests/pictures.rs` that count memory (`taken`) run for each new kind.
 
 ## Open questions
 
 - PNGs that move (`acTL`)? Default: the first picture. Few people have one. `Film` would take it in an afternoon.
 - Should the viewer say that it ignored a profile? Default: no; nobody could do anything about it.
-- Pictures with 16 bits and a wide profile lose a little by being rounded before the conversion? Default: PNG converts before it rounds, if that costs less than a tenth more time.
+- Pictures with 16 bits and a wide profile lose a little by being rounded before the conversion? Default: `png.rs` gives the profile's curve its 16 bits, if that costs less than a tenth more time; otherwise as all others.
 
 ## Documents to write from
 

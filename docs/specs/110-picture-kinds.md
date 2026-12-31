@@ -39,12 +39,12 @@ look pale. And a picture saved from a website is WebP more often than not, and d
 | `system/userland/src/picture/colour.rs` | **new**. Reads a profile and converts |
 | `system/userland/src/picture/webp.rs` | **new**. The file's parts, and pictures without loss |
 | `system/userland/src/picture/vp8.rs` | **new**. Pictures with loss |
-| `system/userland/src/picture/png.rs`, `system/userland/src/picture/jpeg.rs` | Hand out the profile's bytes |
+| `system/userland/src/picture/png.rs`, `system/userland/src/picture/jpeg.rs` | Hand out the profile's bytes, and whether the file is grey |
 | `system/userland/src/kit/ui.rs`, `tests/kit.rs` | `Seen::again`: other dots at the same place |
 | `system/userland/src/bin/viewer.rs` | Shows a film; the space bar |
 | `system/kernel/src/exec.rs` | `WebP picture` |
 | `tests/pictures.rs` | Each kind, and damaged ones |
-| `.github/workflows/test.yml` | `webp`, for `cwebp` and `dwebp`: GitHub's run fails when a tool is missing |
+| `.github/workflows/test.yml` | `webp`, for `cwebp` and `dwebp`: GitHub's run fails when a tool is missing. **Not confirmed:** that `img2webp` and `webpmux` come with it there, and which ImageMagick GitHub has. Version 6 may lay moving WebP together otherwise than the 7.1 that the comparisons here were tried with |
 | `AGENTS.md` | The rule about `Seen`: one for each picture, or one for each film |
 
 ## Contracts
@@ -62,6 +62,8 @@ impl Film {
     pub fn next(&mut self) -> Option<u32>
     /// The screen as it is now. Its size never changes.
     pub fn now(&self) -> &Picture
+    /// Gives the file's bytes back, for `read`, when the first `next` gave nothing.
+    pub fn file(self) -> Vec<u8>
 }
 ```
 
@@ -75,7 +77,7 @@ impl Film {
 
 **In the viewer** the reading thread makes each picture, the window's thread never does.
 
-- **What the two say:** `Ask::Load(path, n)`: the window counts the files it asks for. `Said::Loaded(n, Result<(Picture, Option<u32>), String>)`: the first picture, and how long it is to be seen, or `None` when it stands still. Where `moves` and `film` say yes it comes from the first `next`; if that gives nothing, from `read`. `Ask::Next(n)`: the window sends it when it has taken the last one, so at most one waits. `Said::Next(n, Option<(Picture, u32)>)`: a copy, or `None` at the end.
+- **What the two say:** `Ask::Load(path, n)`: the window counts the files it asks for. `Said::Loaded(n, Result<(Picture, Option<u32>), String>)`: the first picture, and how long it is to be seen, or `None` when it stands still. Where `moves` and `film` say yes it comes from the first `next`; if that gives nothing, from `read`, with the bytes that `Film::file` gives back. `Ask::Next(n)`: the window sends it when it has taken the last one, so at most one waits. `Said::Next(n, Option<(Picture, u32)>)`: a copy, or `None` at the end.
   An answer with an old number is dropped, or a picture would appear under the next file's name. `busy` isn't set for `Next`, because the arrow keys wait for that. The title is made anew when a picture's `whole` changes.
 - The window keeps the point in time at which the next picture is due, and asks with `ui.wake_in` for what is left until then, **but only when that picture is there already.** While it is still being made the window asks for nothing, and the other thread's `ring` wakes it: `wake_in(0)` would draw the window again and again, and take the processor from the thread that makes the picture. The app's function runs several times for an event, so counting there would be wrong. When a picture comes late the film gets slower and leaves nothing out.
 - `Ui::picture` draws from what `Seen` kept, so a new picture alone would change nothing on the screen. `Seen::again()` says "other dots, the same size": what is in view is worked out anew, and size and place stay as the person chose them. A new `Seen` for each picture would lose them ten times a second.

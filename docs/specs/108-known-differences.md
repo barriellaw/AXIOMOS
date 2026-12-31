@@ -54,11 +54,11 @@ into anew. Brave asks for `mincore` hundreds of times. `fexecve` fails for a pro
 | 5 | `st_ino` of pipes and sockets, and `pipe:[N]`, `socket:[N]` | a number that is counted | bits 4 to 35 of an address in the kernel; for a pipe the link says only `pipe` | `meta_open`, `pipe` in `fs.rs`, `open` in `sock.rs` |
 | 6 | A script whose first line has a path without `/` at its beginning | looked for from the current folder | doesn't start | `recognise`, `exec` |
 | 7 | A script whose interpreter isn't there, a Linux program whose loader isn't | 2 | 8 | `recognise`, `exec` |
-| 8 | `execveat` with an empty path for a file that was deleted, renamed over, or comes from `memfd_create` | starts | 2 | arm 322, `exec` |
+| 8 | `execveat` with an empty path for a file that was deleted, renamed over, or comes from `memfd_create` | starts | 2 | arm 322, `exec`; `refresh_proc`, `Kind::Leads`, `Pages`; `finish` |
 | 9 | Writing to `/proc/self/comm`, `/proc/N/comm`, `/proc/N/task/M/comm` | sets the name, own threads only | 13 | `open`, `What::Name` |
 | 10 | `getppid` and `/proc` of a program whose parent has ended | 1 | 0 | `Task::parent` |
 | 11 | `Tgid` and `NSpid` in `/proc/N/status` | there | only in `/proc/N/task/M/status` | `refresh_proc` |
-| 12 | The record of signal 17: `si_utime`, `si_stime` | the child's times, in hundredths | 0 | `Told`, `ended` |
+| 12 | The record of signal 17: `si_utime`, `si_stime` | the child's times, in hundredths | 0 | `Told`, `tell` |
 | 13 | `sys` in `time`, `getrusage`, `wait4`, `times`, `/proc/N/stat` | the kernel's part | always 0 | `Task::inside` |
 | 14 | `clone` with `CLONE_SIGHAND` and `CLONE_VM` but no `CLONE_THREAD` | shares the handlers | own handlers | `Proc::actions` |
 | 15 | Signals 32 to 64 | each one that is sent arrives, in order | one of each waits | `Waits` |

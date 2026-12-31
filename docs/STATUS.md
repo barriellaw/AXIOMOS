@@ -5,7 +5,7 @@ Last checked 2026-12-30. Update this file when something new runs or stops runni
 
 ## Verified on 2026-12-30
 
-`cargo test` with `AXIOM_NO_SKIP=1`: 669 passed, 19 ignored (fifteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
+`cargo test` with `AXIOM_NO_SKIP=1`: 685 passed, 20 ignored (sixteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `attack_rooms`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other four are run by
 hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, of `d827e24`, with the launcher's window, and of `78107d9`, with Brave, on 2026-12-30. Of `eea0ef7`, with 101's stage 2, two failed there: `prctl_tells_the_truth` and `keys_and_clicks_keep_their_order`. Both were faults of the tests on a slow computer and are mended (`4cf8060`); that hasn't run there yet. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -124,8 +124,12 @@ hand), on a host with KVM. GitHub's runner passed all tests of `4472d05` on 2026
   itself in less than a second.
 - They get error 38 for `rseq` (334) and `clone3` (435), as every program made with this computer's C library does, and go on.
 - On every test run where it is installed, the **ArtCraft launcher** 0.21.3 (Rust: egui, winit, wgpu with Vulkan drawn by the processor) shows its list of apps, finds one by what is typed on a German keyboard, and closes.
-- On every test run where it is installed, **Brave** 1.101.68 from its own package, **with its sandbox off** (46, stage 3; only to find what is missing, so not a browser for anybody): a page from the disk after about 2 s, its script at a click and at a typed word, a link to a page from a server inside AXIOM, and closing it. Also without KVM.
+- On every test run where it is installed, **Brave** 1.101.68 from its own package, **with its sandbox on** since stage 4b of 46: a page from the disk after about 2 s, its script at a click and at a typed word, a link to a page from a server inside AXIOM, and closing it. Also without KVM.
   By hand on 2026-12-30, over the real Internet: `https://example.com` and `https://getaxiomos.org`.
+- What Brave's own page about its sandbox says inside AXIOM, on every test run where it is installed: `You are adequately sandboxed.`, rooms for numbers and the network, the filter, and no to Yama, which AXIOM hasn't. That page only shows what the browser believes, so `/proc` is looked at too:
+  each page's process has no rights, a filter, a user and a network room other than the terminal's, and a process room of its own inside the zygote's. When number 1 of the zygote's room is ended, nobody of that room is left.
+- Rooms (46, stage 4b), on every test run: a program of AXIOM's takes the steps of Chromium's zygote itself and then tries to reach files, programs, sockets and AXIOM's own calls outside, and the one it aims at watches. With rooms alone nothing gets through, nor with a filter too. Without either, 130 of the same tries do.
+  Rooms couldn't be compared with this computer's Linux, which gives a program in a new user room no rights. What is right is taken from the manual pages.
 - Filters over a program's own calls (46, stage 4a), on every test run: the program `filters` prints the same inside AXIOM as on this computer's Linux 7.0, and `filter.rs` takes, refuses and answers 4,000 random lists as that Linux does.
 - 39 calls are asked with each single bit that a flag can have, and how programs with several threads end is compared, also after `exec`: the same as on Linux 7.0, but for the bits named in spec 46, stage 4a.
 - The wheel in `kdialog`, `zenity` and `yad`, on every test run. Memory with seals, numbers of files opened again and the list of threads answer as this computer's Linux does, compared on every test run by the program `seals`. With KVM the list is there in
@@ -414,7 +418,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   place (`pread`) answers 11 instead of 29.
 - A program that stores up whatever it reads can use all the memory, and is then closed. `script` does so with input that never ends, here and on Linux.
 - **Websites: a certificate that was taken back isn't noticed.** Whoever stole a website's key can use it until the certificate runs out. Browsers mostly notice.
-- Making a folder, a link, a socket or a device in `/proc` says yes, and it is gone at the next look. Linux refuses.
+- Changing the rights of a file in `/proc` says yes and does nothing. Linux refuses. Making, writing and deleting something there is refused.
 - **Tests of the desktop that wait for fixed times.** Since 101, stage 2, a click, a key and a command in Terminal are waited for by asking AXIOM. With every processor kept busy, on 2026-12-30: `the_desktop_can_be_used_with_a_mouse` failed 0 of 200 times (21 of 200 before), `a_program_is_asked_to_close` 0 of 120
   (13 of 120), `shift_gives_a_safe_start` and `a_shaky_hand_saves_what_is_there` 0 of 200 each, and of the tests that are new or changed most, `settled_tells_the_truth` 0 of 100 and `a_program_that_starts_others_without_end` 0 of 48. The spec asks for 1,000 of each, which nobody has run. Before, 11 of 19 failures of the first were AXIOM's own: a click overtook a key (`5e0fb22`). The rest was the test, which turned AXIOM off before the typed line was carried out.
   145 places in `tests/` still sleep, of 191; most wait for what a Windows or X11 program does. `tests/docs.rs` lets that number only fall.
@@ -554,7 +558,8 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   whether a person can lose a key that way hasn't been looked for. `prctl_tells_the_truth` failed once in nine runs that day: two processes of `asks children` print without waiting for each other, and this computer's Linux printed them the other way round.
 - **The ArtCraft launcher's window** (spec 46): it brings a title bar of its own and gets AXIOM's too. It is 752 rows high where 712 are free, so its lower edge lies behind the taskbar; the desktop doesn't make windows fit, and "maximize" does nothing. Its libraries, Vulkan's and LLVM among
   them, add about 200 MB to the start-up disk of whoever adds it. Installed inside AXIOM from its package it would lack them. It asks for call 144 (`sched_setscheduler`), gets error 38 and goes on.
-- **Brave** (46, stage 3): with its sandbox on it hasn't been tried. With 1 GB of memory and its files read at the start (from a CD, 491 MB) its window opens and its pages stop with "Error code: 5"; with 2 GB they come. It keeps nothing of what it fetched, because a kept file can't be mapped shared for writing (error 19). No sound was tried, no download, no film, no second window. Its window is higher than the free space, like the launcher's. It fetches lists of what to block, tens of megabytes: on a save disk of 128 MB AXIOM said that it was full.
+- **Brave** (46): its *pages* are shut in. The browser itself, what draws with the graphics card, and what fetches from the network are not: they can do what any program in AXIOM can. It has to be started with `/axiom/as-person`, because it refuses to be user 0, which everybody is until 50; nothing in the menu does that yet, and AXIOM doesn't bring Brave along.
+  With 1 GB of memory and its files read at the start (from a CD, 491 MB) its window opens and its pages stop with "Error code: 5"; with 2 GB they come. It keeps nothing of what it fetched, because a kept file can't be mapped shared for writing (error 19). No sound was tried, no download, no film, no second window. Its window is higher than the free space, like the launcher's. It fetches lists of what to block, tens of megabytes: on a save disk of 128 MB AXIOM said that it was full.
   Its libraries for certificates are brought along only when they are on the computer that makes the disk. Each program that a browser starts can draw over the browser's window (not read it).
 - **A number opened only to name a file (`O_PATH`) can be read** in AXIOM; on Linux that is error 9. Found on 2026-12-30, older than that.
 - **A Windows program whose first thread leaves with `ExitThread` loses text that C's functions still hold back,** such as `puts` into a file. Found on 2026-12-30, older than that.
@@ -566,17 +571,23 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - One processor. No AVX.
 - Everybody is user 0. Run inside AXIOM: `setuid(1000)` and `chown` answer 0 and change nothing, and
   a file with mode 000 opens. A service that gives up its rights is told that it has. Spec 50.
-- A program can put filters over its own calls (46, stage 4a), but can't shut itself into a room: no rooms for users, program numbers or the network, and no empty root. `clone` and `unshare` refuse them. So no browser's sandbox works yet. Spec 46, stage 4b.
+- Rooms (46, stage 4b) are what Chromium's sandbox needs and no more. A map has one line for one number. There are no rooms for mounts, names, messages, control groups or times (22), none can be entered from outside (`setns`, 38), and `chroot` leads only into an empty root (1): `bwrap` and containers don't work. Spec 89, stage 2.
+  `/proc` shows a program in a process room only what lies in there, but under the outermost numbers. A program in a room that still has a terminal can read what is typed there and say who is in front, as on Linux.
+  A program that shut itself in and kept a folder open from before can still go through that folder, as on Linux.
+  What goes on outside can be counted from a room, though nobody there can be named or reached: how many programs there are (by its own limit of threads, and by how far the numbers of new files jump), and how many sockets are open. The 1,024 sockets of AXIOM are for all: a page's process that takes them all leaves none for others until it ends.
+  `prctl(23)` says of each right that no program can have it, while `CapBnd` in `/proc/N/status` names them all, as a room gives them. Programs that hear a yes go on to give them up for good (24), which is refused.
+- The numbers of sockets and pipes that `fstat` gives are pieces of addresses in the kernel. `getpriority` answers 0, of which the C library makes 20, and a clock that doesn't exist (99) is taken for one. `/proc/N/status` has no `Tgid` and no `NSpid`; `/proc/N/task/M/status` has. Run on 2026-12-30, older than that.
+- Opening a terminal, a pipe or a socket by its number (`/proc/self/fd/N`) gives the same open file again, so what is asked for then, such as not to wait, is ignored. Linux opens a terminal and a pipe anew. Run on 2026-12-30, older than that.
+- Two sockets of different kinds can't have the same name without a file (98); on Linux they can. Run on 2026-12-30, older than that.
   No filter asks another program for its answer (the listener), none is told to a tracer, and there is no strict mode: each is refused. What a filter only wants noted ("log") is let through and not noted.
-  Only AXIOM's own test programs have used filters. No browser has: Brave asks for a room first.
   A filter written for Linux that names what is forbidden and lets the rest go doesn't cover AXIOM's own calls: with files and signals forbidden, a program could still read and set the clipboard. One that names what is allowed does.
 - A child made with `CLONE_SIGHAND`, but not as a thread, has its own handlers. Linux shares them.
 - Only the calls that `filters odd` asks were compared with Linux for bits nobody knows. Others may still ignore some.
 - Without KVM, 300 programs that end at once keep all others waiting for 100 to 146 ms when they hand on their children, and for about 130 when each has 3,641 filters. `others_go_on_when_many_end` allows 100, so it fails there. Measured on 2026-12-30; the first was the same before stage 4a of spec 46.
 - A program that said with `prctl` 4 that it isn't to be looked into still shows its open files and where its memory lies in `/proc`: everybody is user 0. The memory itself nobody gets to see. Spec 50.
 - A program without a parent has 0 as its parent's number; on Linux that is 1. One that looks for 1 to find out that its parent has ended doesn't notice.
-- `execveat` with an empty path and the number of an open file (`fexecve`) answers 2; Linux starts that file. Run on 2026-12-30.
-- One thread can't give another a name: writing to `/proc/self/task/N/comm` is refused (13). What is written to `/proc/N/comm` is lost, though the program is told yes (run on 2026-12-30): the files there are made anew at each look.
+- `execveat` with an empty path starts the open file with that number (`fexecve`) only while it still has its name: one that was deleted or whose name another file has by now, and one from `memfd_create`, are 2. Linux starts them.
+- One thread can't give another a name: writing to `/proc/self/task/N/comm` is refused (13). So is `/proc/N/comm`; Linux takes both.
 - No inotify (watching folders) or io_uring.
 - What a program used is counted as its own time only: the kernel's time isn't told apart, so `sys` is always 0 in `time` (24).
 - **Every program can read and replace what is on the clipboard**, also one in the background, and nobody is told. Spec 51. Don't leave a password there: `clip < /dev/null` empties it.

@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. The rest is not built. Stage 4b, the rooms, is next; the contracts of both halves were written anew on 2026-12-30 after a fresh reader found that the rooms couldn't be built from them.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. The rest is not built; stage 5 is next.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -303,7 +303,7 @@ There are no other ways into the kernel: `int 0x80`, `sysenter` and the page for
 
 **Done when** `filters_hold` says the same here and in AXIOM, except for what is AXIOM's own above; `attack` holds; and Brave without its sandbox still passes its test. Brave can't prove this half: with its sandbox on it asks for a room first and stops.
 Bits that nobody knows are refused as Linux does, because filters are written for that: one that forbids `mprotect` with exactly 5 let 0x105 go by, and AXIOM did it. 39 calls were compared bit by bit on 2026-12-30, and 15 changed. Six things that Linux does and AXIOM doesn't are 22 instead of a yes:
-`madvise` for a child that finds nothing there or lacks the piece (18, 10), a fixed place for `mremap`, `pipe2` with whole messages (0x4000) or for the kernel's news (0x80), and `execveat` that only asks (0x10000).
+`madvise` for a child that finds nothing there or lacks the piece (18, 10) and for bringing pages in now (22, 23), a fixed place for `mremap`, `pipe2` with whole messages (0x4000) or for the kernel's news (0x80), and `execveat` that only asks (0x10000).
 
 **How a program ends** is said once, by whoever ends all of it or by its last thread that goes on. Threads that `exec` left behind don't change it. Whoever was ended before its first turn never has one.
 
@@ -323,6 +323,9 @@ Places: 39, 186, 218, 110, the answers of 56 to 58 with `ptid` (the caller's) an
 `/proc` shows outermost numbers until 89 can mount another, and to a program in a process room only what lies in it. That is asked at each step and each listing for whoever reads: there is one node for all.
 
 **Number 1** of a room takes over its orphans, also when somebody outside asked for them (36). Signals from inside that it has no handler for are dropped, 9 and 19 too; from outside only 9 and 19 work without one. **A fault, or a filter's answer, always ends it:** every page's process is a number 1. With it ends everything in its room, deeper ones too, before `wait4` tells of it; `clone` into that room is 12.
+
+**Where AXIOM is stricter or says less than Linux:** `kill(0)` and a group's number reach nobody outside the room, though number 1 begins in the group of whoever made it. (A terminal that it was handed does: changing its size, or reading from it in the background, tells the group there, as on Linux.) A room remembers the 1,024 newest numbers and all that somebody still goes by: an older one of a program that has long gone is 0 when a signal tells of it late.
+A program that has ended has no `/proc/N/ns/net`, as on Linux.
 
 **Users.** `/proc/N/uid_map`, `gid_map` and `setgroups` are open files of their own kind: a write reaches the room. Until 4b every other write into `/proc` went into a node that the next look threw away; now it is 13. One line, length 1, in one write from the start; the number inside may be another than the one outside. Written by whoever is in the room or in the one round it as the user who made it, asked of who opened the file and of who writes.
 `gid_map` needs `deny` in `setgroups` first (1). Twice: 1. More lines, a range, pieces: 22. A number that isn't there outside: 1. Without a map a program is 65534.
@@ -424,11 +427,13 @@ When AXIOM is only being tried, they run from the image.
 - `filters_hold`: programs that switch on a filter and then try what it forbids, also after `exec`
   and from a second thread; every wrong argument; signal 31 to the last register; compared with Linux.
 - `tests/filter.rs`, without QEMU: lists made at random never panic and never take more steps than they are long; this computer's Linux takes and refuses the same ones.
-- `a_room_holds`: the hostile program of 4b.
+- `a_room_holds`: the hostile program of 4b. The same tries once without any room, where they must work.
+- `brave_is_in_its_rooms`: the text of `brave://sandbox`, `/proc`, and the end of the zygote's number 1.
+- `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms`, `folders_are_shared`: every answer of the contract above, against a list from the manual pages. `tests/rooms.rs`: the rules, without QEMU.
 - `tests/apps.rs`, with `AXIOM_APPS=1`: each app starts, shows its window, does one thing. Prints
   `SKIPPED: <name>` when the files aren't there.
 - `attack`: seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
-  rooms made 10,000 deep, `uid_map` written twice (4b).
+  `attack_rooms`: rooms without end, `uid_map` written twice, by another and in pieces, rights that were given up, rooms that end while everything in them starts programs, every number (4b).
 
 ## Open questions
 

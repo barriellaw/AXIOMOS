@@ -249,6 +249,10 @@ It also reads font files with `truetype.rs`. `tests/common/made_font.rs` makes s
 Compiles `notes.rs` directly. 20,000 random texts come back byte for byte, and random edits do what they do to a plain
 list of characters and line ends.
 
+### `tests/rooms.rs`
+
+Compiles `rooms.rs` directly: who may write a room's maps and with what in them, rights that only become fewer, numbers in rooms inside rooms, and what a room forgets of numbers that are gone.
+
 ### `tests/filter.rs`
 
 Compiles `filter.rs` directly. 4,000 random lists of a filter are put over a program on this computer: Linux takes and refuses the same ones, and says the same about a call with random arguments.
@@ -460,7 +464,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `windows_programs_share_the_clipboard`, `a_windows_text_box_copies_and_pastes` | `pad.exe` (`system/samples`): formats, promises, positions, a password, a program that is busy when the keys come |
 | `x11_programs_share_the_clipboard`, `xclip_copies_and_pastes` | `hello-x`, a Windows program and `xclip`, both ways, without any window event: the server has to wake up by itself |
 | `the_launcher_opens` | The ArtCraft launcher (egui, winit, Vulkan drawn by the processor): its list, a search typed on a German keyboard, closing. Skipped without `/usr/bin/artcraft-launcher`, also with `AXIOM_NO_SKIP=1` |
-| `brave_shows_a_page` | Brave from `/opt/brave.com/brave`, sandbox off, a profile of its own: a page from the disk, a click, a word, a link to BusyBox' web server, closing. Skipped without it, also with `AXIOM_NO_SKIP=1`. `AXIOM_WEB=https://… AXIOM_PICTURES=folder cargo test --test axiom brave_by_hand -- --ignored --nocapture` opens a real website and keeps pictures |
+| `brave_shows_a_page` | Brave from `/opt/brave.com/brave`, sandbox on, a profile of its own: a page from the disk, a click, a word, a link to BusyBox' web server, closing. Skipped without it, also with `AXIOM_NO_SKIP=1`. `AXIOM_WEB=https://… AXIOM_PICTURES=folder cargo test --test axiom brave_by_hand -- --ignored --nocapture` opens a real website and keeps pictures |
+| `brave_is_in_its_rooms` | The same Brave: `brave://sandbox` typed into its address bar and copied, and what `/proc` says of its programs; then number 1 of its zygote's room is ended. Skipped without Brave |
+| `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
+| `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |
+| `a_hostile_program_cannot_leave_its_rooms` | `attack_rooms`: the part of `attack` about rooms, in an AXIOM of its own. Rooms that end while everything in them starts programs, each number there is, rights that were given up |
+| `as_person_starts_a_program` | `/axiom/as-person`: who the program is then, and what is said when it can't be started |
 | `filters_hold` | `filters` (which lists are taken, what each answer does, the signal and its registers, children, `exec`, all threads at once, another program's threads, how programs with several threads end, and bits that nobody knows) prints the same here and inside AXIOM. `filters PART` runs one part: `arguments`, `lists`, `answers`, `signal`, `heirs`, `together`, `threads`, `ends`, `odd`; `own` and `end` are for AXIOM alone |
 | `seals_hold`, `a_number_is_opened_again`, `a_program_lists_its_threads` | `seals` prints the same here and inside AXIOM: every seal against every way to change memory, names of numbers, the list of threads. `seals PART` runs one part: `seals`, `busy`, `opened`, `threads` |
 | `a_programs_own_helper_draws_in_its_window` | `hello-x --family`, the helper it starts, and two strangers, one of which has a name that looks like the family's |

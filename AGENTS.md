@@ -38,8 +38,8 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter`, `rooms` |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `as-person`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters`, `rooms` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
@@ -68,6 +68,7 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, what the terminal does with wide ones, and font files, also damaged ones, without QEMU. Writes all letters to `target/letters.ppm` |
 | `tests/filter.rs` | Filters that programs put over their own calls: `filter.rs` in the kernel beside this computer's Linux, without QEMU |
+| `tests/rooms.rs` | The rules for rooms that programs make: users, rights and numbers in `rooms.rs`, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |
 | `tests/settings.rs` | The settings file's text and changing it, names of zones, the list of places, and what the clock says, without QEMU |
 | `tests/keys.rs` | Keyboard layouts, compared with this computer's, without QEMU |
@@ -136,6 +137,7 @@ cargo test --test settings        # only the settings file's text and the clock'
 cargo test --test keys            # only keyboard layouts (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test filter          # only filters over a program's own calls, beside this computer's Linux (no QEMU needed)
+cargo test --test rooms           # only the rules for rooms that programs shut themselves into (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cargo test --test sound           # only converting and mixing sound (no QEMU needed)
 cargo test --test names           # only names that aren't text (no QEMU needed)
@@ -205,6 +207,13 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - A program's filters (`filter.rs`) are asked first in `syscall`, before anything looks at the call, with the 32-bit number that is then carried out. A new way into the kernel, or a second look at a register, goes round them.
   What a filter lets through must be safe by itself: a call that takes a program's number and a thread's (`tgkill`) checks that they belong together. `clone` and `unshare` refuse rooms and what else they don't do: a yes would be believed.
   A bit that nobody knows, or that would be left undone, is 22: `strange` in `sys.rs` has the calls whose bits are a plain list, and `odd` in `filters.rs` compares them with Linux. A new call with flags goes into both.
+- In the kernel the number of a program, thread, group or session is always the outermost one. Whatever a program reads or names goes through `Task::shown` or `Task::meant` (`named` in `sys.rs` finds the program), at the moment when it reads: what waits keeps the outermost number.
+  A new call that takes or gives such a number, a path, a user number, a port or a name without a file needs that, and a try in `rooms holds`, or it is a way out of a browser's sandbox.
+- Whoever is told no about a program outside its room is told the same as about one that nobody has, by every call and in every number that counts: `Way::place` and `getdents` leave it out before anything is looked at.
+- A program's path is a `Way`, made by `path_at`. The functions in `fs.rs` that take only a text (`resolve`, `lookup`, `parent`, `create`) are for what AXIOM itself looks up: with a program's path they lead out of its empty root. A path that is kept is a `Spot`: the text alone doesn't say in which tree it is.
+- A new call of AXIOM's own lies between `0xA000` and `0xAFFF`, or `walled` lets rooms use it. A new kind of socket goes by `Sock::wires`, never by the room of who holds it. Rights are asked with `Who::may`, for the room that the thing belongs to.
+- `rooms.rs` imports nothing from the kernel. Whatever is newly believed there needs a case in `tests/rooms.rs` and a try in `attack_rooms`, which is the part of `attack` about rooms.
+- How a program ended is told only by `Proc::told`: number 1 of a room has ended when nobody is left in it. `/axiom/as-person` protects nothing and goes with 50.
 - How a program ends is set once, in `Proc::ends`, by `exit_all`. Ending one thread goes through `exit_one`, which looks whether another goes on, and never through `Proc::threads`: that still counts threads which `exec` left behind.
   A new thread begins at `first_turn`, so that `leave` looks before its first step. In `finish`, `Proc::files` is handed to a thread that goes on, or a file stays open for nobody.
   Whatever makes a thread hands the caller's `filters` and `bound` on. Nobody counts as an administrator there before 50, though all are user 0.
@@ -396,7 +405,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2026-12-30
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher's window; Brave shows pages, but only with its sandbox off, so it is for nobody yet), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher's window; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

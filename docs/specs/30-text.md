@@ -269,7 +269,7 @@ compares it with this computer's `wcwidth`.
   Default: leave it; it goes into "Known gaps".
 - **Fonts from this computer for tests of `truetype.rs`.** Default: use one that is there, and
   print `SKIPPED` otherwise. GitHub's runner has `fonts-dejavu-core` and `ffmpeg`.
-- **PostScript outlines.** Most free fonts for Chinese, Japanese and Korean have them. Default: a stage of its own, when a program needs it.
+- **PostScript outlines.** Most free fonts for Chinese, Japanese and Korean have them. 109 has them.
 
 ## Documents to write from
 

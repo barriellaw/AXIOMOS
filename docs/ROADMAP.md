@@ -352,7 +352,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 102 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | 3 to 5 after 28's stage 3 |
 | 103 | Stages 1 to 4 | `desktop.rs`, `gui.rs` |  |
 | 106 | All stages | `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` | Agree with whoever builds 90: both change `run_all` |
-| 107 | All stages | `desktop.rs` | Stage 1 touches `term.rs` only |
+| 107 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 1 is nearly all in `term.rs`; only its keys are in `desktop.rs`. `sys.rs` and `task.rs` change a little, in stage 2 |
 | 108 | All stages, row by row | `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` | Good for a first piece of work. Tell the others which row you are in |
 | 109 | All stages | none | Hardly meets anybody |
 | 110 | All stages | none | Hardly meets anybody |

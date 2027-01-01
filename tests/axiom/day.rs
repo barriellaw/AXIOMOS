@@ -44,18 +44,44 @@ fn prepared() -> (PathBuf, String) {
 }
 
 /// The line that says how it went, also when a test ends in the middle.
-struct Said { item: &'static str, version: String, numbers: Vec<String>, least: u64, passed: bool }
-impl Drop for Said { fn drop(&mut self) { println!("DAY {} | {} | {}; at least {} MB free; Brave {}", self.item, if self.passed { "passed" } else { "failed" }, self.numbers.join(", "), self.least, self.version); } }
-/// What `/proc` says of every page's process: its rights, its filter and its room for numbers, and that of the Terminal. Such a process is alone in a room inside the zygote's room.
-const PROC: &str = r#"room() { busybox readlink /proc/$1/ns/pid; }
-own=$(room self)
-for p in /proc/[0-9]*; do n=${p#/proc/}; up=$(busybox sed -n 's/^PPid:.//p' $p/status 2> /dev/null); mine=$(room $n); above=$(room $up)
-    busybox grep -q brave $p/cmdline 2> /dev/null && [ -n "$above" ] && [ "$mine" != "$own" ] && [ "$above" != "$own" ] && [ "$above" != "$mine" ] || continue
-    echo page $(busybox sed -n 's/^CapEff:.//p;s/^Seccomp:.//p' $p/status) $mine $own >> /home/sandbox; done
+struct Said { item: &'static str, version: String, numbers: Vec<String>, least: u64, how: &'static str }
+impl Drop for Said { fn drop(&mut self) { println!("DAY {} | {} | {}; at least {} MB free; Brave {}", self.item, self.how, self.numbers.join(", "), self.least, self.version); } }
+/// What `/proc` says of every process of Brave's: its number, its parent, its rights, its filter, its room for numbers, and how Brave started it. A page's process is a copy of the zygote and has its line.
+const PROC: &str = r#"echo >> /home/sandbox
+for p in /proc/[0-9]*; do n=${p#/proc/}
+    busybox grep -q brave $p/cmdline 2> /dev/null || continue
+    kind=$(busybox tr '\0' '\n' < $p/cmdline | busybox grep -e '^--type=' -e '^--no-zygote-sandbox' | busybox tr '\n' ' ')
+    echo brave $n $(busybox sed -n 's/^PPid:.//p;s/^CapEff:.//p;s/^Seccomp:.//p' $p/status) $(busybox readlink /proc/$n/ns/pid) $kind >> /home/sandbox; done
 "#;
+/// How many processes of pages there are, if all are behind everything: no rights, a filter, and a room that nobody else is in. The zygote and the one helper that makes the pages' processes for it are the only others with its line.
+fn all_shut_in(t: &str) -> usize {
+    let all: Vec<Vec<&str>> = t.lines().filter_map(|l| l.strip_prefix("brave ")).map(|l| l.split_whitespace().collect()).collect();
+    let inner: Vec<_> = all.iter().filter(|p| p[5..] == ["--type=zygote"]).collect();
+    let of = |n: &str| inner.iter().find(|p| p[0] == n);
+    let first: Vec<_> = inner.iter().filter(|p| of(p[1]).is_none()).collect();
+    assert_eq!(first.len(), 1, "one zygote was to be there: {all:#?}");
+    let helpers: Vec<_> = inner.iter().filter(|p| p[1] == first[0][0]).collect();
+    assert!(helpers.len() == 1 && helpers[0][4] == first[0][4], "one helper in the zygote's room was to be there: {all:#?}");
+    let pages: Vec<_> = inner.iter().filter(|p| p[0] != first[0][0] && p[0] != helpers[0][0]).collect();
+    for p in &pages { assert!(p[1] == helpers[0][0] && p[2].chars().all(|c| c == '0') && p[3] == "2" && all.iter().filter(|o| o[4] == p[4]).count() == 1, "{p:?} isn't behind all of it: {all:#?}"); }
+    assert!(!pages.is_empty(), "no page has a process: {all:#?}");
+    pages.len()
+}
+/// Needs no Brave: the list is one that AXIOM gave, with a page's process changed in one thing at a time.
+#[test]
+fn a_page_that_is_not_shut_in_is_noticed() {
+    let list = |page: &str| format!("brave 12 0 0000000000000000 0 pid:[1]\nbrave 22 12 0000000000000000 0 pid:[1] --type=zygote --no-zygote-sandbox\nbrave 23 12 0000000000000000 0 pid:[2] --type=zygote\n\
+        brave 25 23 0000000000200000 0 pid:[2] --type=zygote\nbrave 64 25 0000000000000000 2 pid:[3] --type=zygote\n{page}\n");
+    let noticed = |page: &str| std::panic::catch_unwind(|| all_shut_in(&list(page))).is_err();
+    assert_eq!(all_shut_in(&list("brave 93 25 0000000000000000 2 pid:[4] --type=zygote")), 2);
+    for (page, what) in [("brave 93 25 0000000000000000 2 pid:[1] --type=zygote", "in the Terminal's room"), ("brave 93 25 0000000000000000 2 pid:[2] --type=zygote", "in the zygote's room"), ("brave 93 25 0000000000000000 2 pid:[3] --type=zygote", "in another page's room"),
+        ("brave 93 25 0000000000000000 0 pid:[4] --type=zygote", "without a filter"), ("brave 93 25 0000000000200000 2 pid:[4] --type=zygote", "with a right"), ("brave 93 12 0000000000000000 2 pid:[4] --type=zygote", "not made by the helper")] {
+        assert!(noticed(page), "a page's process {what}");
+    }
+}
 /// By AXIOM's log. The graphics process ends twice at the start, because there is no `libGL.so.1`, in a way it chose itself, and Brave goes on without it.
 fn nothing_ended(log: &str) {
-    let bad: Vec<_> = log.lines().filter(|l| ["no memory left", "fault vec", "ended by its own filter", "panic"].iter().any(|w| l.contains(w))).collect();
+    let bad: Vec<_> = log.lines().filter(|l| ["no memory left", "fault vec", "ended by its own filter", "ended by signal", "panic"].iter().any(|w| l.contains(w))).collect();
     assert!(bad.is_empty(), "something ended: {bad:#?}");
 }
 struct Day { d: Option<Desk>, said: Said, data: PathBuf, disk: PathBuf }
@@ -75,7 +101,7 @@ fn day(item: &'static str, minutes: u64, files: Vec<(&str, Vec<u8>)>, then: &str
     let memory = std::env::var("AXIOM_DAY_MEMORY").ok();
     let args: Vec<&str> = ROOMY.iter().copied().chain(memory.iter().flat_map(|m| ["-m", m.as_str()])).chain(more.iter().copied()).collect();
     let d = desk_of(axiom_host::computer_on(axiom_host::Net::Open, &disk, Some(&data)).unwrap(), Some("yes"), item, &args);
-    let mut day = Day { d: Some(d), said: Said { item, version, numbers: vec![], least: u64::MAX, passed: false }, data, disk };
+    let mut day = Day { d: Some(d), said: Said { item, version, numbers: vec![], least: u64::MAX, how: "failed" }, data, disk };
     let d = day.d();
     d.r.end = Instant::now() + Duration::from_secs(minutes * 60);
     d.appears(1);
@@ -146,6 +172,20 @@ impl Day {
         if !name.is_empty() { keep_picture(self.d(), &format!("{name}-down")); }
         (took, before.chunks_exact(3).zip(after.chunks_exact(3)).filter(|(a, b)| a != b).count())
     }
+    /// Goes through the leaves with Ctrl+Tab, from the tab before the first: how long the slowest took to show its title and its colour, and which never did.
+    fn goes_through(&mut self, leaves: usize) -> (Duration, Vec<String>) {
+        let (mut slowest, mut bad) = (Duration::ZERO, vec![]);
+        for n in 1..=leaves {
+            self.d().keys("ctrl+tab");
+            let (begun, title) = (Instant::now(), format!("\"Leaf {n:02}"));
+            loop {
+                if self.shows(&title) && self.d().r.colour(640, 500).iter().zip(colour_of(n)).all(|(a, b)| a.abs_diff(b) < 4) { slowest = slowest.max(begun.elapsed()); break; }
+                if begun.elapsed() > Duration::from_secs(20) { keep_picture(self.d(), &format!("tab-{n:02}")); let t = self.title(); bad.push(format!("{n}: {t}")); break; }
+                self.free();
+            }
+        }
+        (slowest, bad)
+    }
     /// Plays the film to its end and says what its title was then, and how many seconds that took.
     fn plays(&mut self, name: &str) -> Result<(String, f32), String> {
         if self.tab("file:///axiom/film.html", "Film ready", 30).is_none() { return Err(format!("the film never came: {}", self.title())); }
@@ -183,7 +223,7 @@ impl Day {
         self.d().r.click(640, 500, 1);
         self.d().keys("ctrl+v");
         let wanted: String = format!("Grüße für 5 €\nzweite Zeile {n}x").bytes().map(|b| format!("{b:02x}")).collect();
-        let there = self.within(10, |d| d.title().contains(&wanted));
+        let there = self.within(10, |d| d.title() == format!("Field {wanted} - Brave"));
         if pictures { keep_picture(self.d(), "clipboard-field"); }
         if there { Ok(self.title()) } else { Err(format!("wanted {wanted}, got {}", self.title())) }
     }
@@ -224,11 +264,12 @@ impl Day {
         let mut d = self.d.take().unwrap();
         d.menu(0);
         let log = d.off("turning off after Brave");
+        if let Ok(to) = std::env::var("AXIOM_PICTURES") { fs::write(format!("{to}/log.txt"), &log).unwrap(); }
         nothing_ended(&log);
         let t = inside_with(&format!("{}-after", self.said.item), &format!("cat /home/sandbox\n{script}"), &[], Some(&self.data)).replace('\r', "");
         has(&t, &["You are adequately sandboxed."]);
-        let pages: Vec<Vec<&str>> = t.lines().filter_map(|l| l.strip_prefix("page ")).map(|l| l.split(' ').collect()).collect();
-        assert!(!pages.is_empty() && pages.iter().all(|p| p.len() == 4 && p[0].chars().all(|c| c == '0') && p[1] == "2" && p[2] != p[3]), "a page's process isn't behind all of it: {pages:?}");
+        let pages = all_shut_in(&t);
+        self.note(format!("{pages} processes of pages shut in"));
         t
     }
 }
@@ -246,17 +287,18 @@ const PAGES: [(&str, &str); 13] = [("en.wikipedia.org/wiki/Operating_system", "O
 #[ignore = "by hand: needs the Internet and AXIOM_DAY=folder"]
 fn day_pages() {
     let Some(mut day) = day("pages", 25, vec![], "", &[]) else { return };
-    let mut good = 0;
+    let mut bad = vec![];
     for (n, (address, title)) in PAGES.iter().enumerate() {
         let (took, moved) = day.visits(address, title, &format!("page-{:02}", n + 1));
-        if took.is_some() && moved > 20_000 { good += 1; }
+        if n < 10 && (took.is_none() || moved <= 20_000) { bad.push(address); }
         let title = day.title();
         day.note(format!("{address}: {}, {moved} dots moved, \"{title}\"", took.map_or("no title".into(), |t| format!("{:.1} s", t.as_secs_f32()))));
         day.d().keys("ctrl+w");
     }
     day.over("");
-    assert!(good >= 10, "only {good} pages came and moved");
-    day.said.passed = true;
+    // One to spare takes the place of a page that asks for a person. Only somebody who looks can say that this was it.
+    assert!(bad.is_empty(), "these didn't come or didn't move: {bad:?}");
+    day.said.how = "passed";
 }
 
 /// A minute of a film with a tone.
@@ -294,7 +336,7 @@ fn day_video() {
     let (long, tone) = (s.len() as f64 / 48000.0, hertz(s));
     day.note(format!("{long:.1} s of sound, {tone:.0} Hz"));
     assert!(long >= 55.0 && (tone - 440.0).abs() < 9.0, "{long} s, {tone} Hz");
-    day.said.passed = true;
+    day.said.how = "passed";
 }
 
 const MANY: usize = 50 << 20;
@@ -319,7 +361,7 @@ fn day_download() {
     keep_picture(day.d(), "download-there");
     let t = day.over("busybox ls -l /home/Downloads\nbusybox sha256sum /home/Downloads/large.bin\n");
     assert!(t.contains(&sum), "{t}");
-    day.said.passed = true;
+    day.said.how = "passed";
 }
 
 const LEAVES: usize = 30;
@@ -346,21 +388,12 @@ fn day_tabs() {
     // The first of all is the one that Brave opened itself.
     day.d().keys("ctrl+tab");
     day.d().r.pass(1000, "that page has no title that is known here");
-    let (mut slowest, mut bad) = (Duration::ZERO, vec![]);
-    for n in 1..=LEAVES {
-        day.d().keys("ctrl+tab");
-        let (begun, title) = (Instant::now(), format!("\"Leaf {n:02}"));
-        loop {
-            if day.shows(&title) && day.d().r.colour(640, 500).iter().zip(colour_of(n)).all(|(a, b)| a.abs_diff(b) < 4) { slowest = slowest.max(begun.elapsed()); break; }
-            if begun.elapsed() > Duration::from_secs(20) { keep_picture(day.d(), &format!("tab-{n:02}")); let t = day.title(); bad.push(format!("{n}: {t}")); break; }
-            day.free();
-        }
-    }
+    let (slowest, bad) = day.goes_through(LEAVES);
     day.note(format!("the slowest was there after {:.1} s", slowest.as_secs_f32()));
     if !bad.is_empty() { day.note(format!("not there: {bad:?}")); }
     day.over("");
     assert!(bad.is_empty(), "{bad:?}");
-    day.said.passed = true;
+    day.said.how = "passed";
 }
 
 /// Whether this computer's `pdftotext` finds the page's words in a PDF on AXIOM's disk, and how large that is.
@@ -387,7 +420,7 @@ fn day_pdf() {
     assert!(at.ends_with(".pdf") && !at.contains('\n'), "one PDF was to be there: {at}");
     let size = has_words(&at, &day.data);
     day.note(format!("{at}, {size} bytes"));
-    day.said.passed = true;
+    day.said.how = "passed";
 }
 
 const LINES: &str = "<!doctype html><meta charset=utf-8><title>Line</title><style>pre { font-size: 40px }</style><pre id=p>Grüße für 5 €\nzweite Zeile </pre><script>p.append(location.search.slice(1)); onload = () => getSelection().selectAllChildren(p); document.oncopy = () => { document.title = 'Line copied' }</script>";
@@ -399,7 +432,7 @@ fn day_clipboard() {
     let title = day.to_notes_and_back(1, true).unwrap();
     day.note(title);
     day.over("");
-    day.said.passed = true;
+    day.said.how = "passed";
 }
 
 /// A page that says in its title that it was clicked, and then what the script in the Terminal has counted: the KB in `/home` and in `/var/tmp`, the programs, and the bytes of the download and of the PDF.
@@ -410,7 +443,8 @@ impl Day {
     /// Back to the page that is clicked, the last of the tabs that stay.
     fn home(&mut self) -> bool {
         for n in 0..5 {
-            if self.within(1, |d| d.title().starts_with("Click")) { return true; }
+            // A second Ctrl+W before the first was heard would close this page too.
+            if self.within(if n == 0 { 1 } else { 5 }, |d| d.title().starts_with("Click")) { return true; }
             if n > 1 { self.d().keys("esc"); }
             let leaf = self.title().starts_with("Leaf");
             self.d().keys(if leaf { "ctrl+9" } else { "ctrl+w" });
@@ -507,7 +541,17 @@ done ) > /dev/null 2>&1 &
             if how.is_ok() { f.2 = 0; } else { (f.1, f.2) = (f.1 + 1, f.2 + 1); keep_picture(day.d(), &format!("long-{turn:02}-{item}")); }
             assert!(f.2 < 2, "{item} failed twice in a row: {how:?}");
         }
-        if hourly { minute(&mut day, &mut all); keep_picture(day.d(), &format!("long-hour-{}", turn / ROUNDS + 1)); }
+        if hourly {
+            minute(&mut day, &mut all);
+            keep_picture(day.d(), &format!("long-hour-{}", turn / ROUNDS + 1));
+            // The tabs that nobody looked at are still there, and no more: behind the last one is the page that is clicked.
+            day.d().keys("ctrl+tab");
+            day.d().r.pass(1000, "Brave's own first page has no title that is known here");
+            let (slowest, bad) = day.goes_through(8);
+            day.d().keys("ctrl+tab");
+            assert!(bad.is_empty() && day.within(5, |d| d.title().starts_with("Click")), "not all tabs are still there: {bad:?}, {}", day.title());
+            println!("  {:6.0} s, turn {turn}, the tabs: the slowest after {:.1} s", begun.elapsed().as_secs_f32(), slowest.as_secs_f32());
+        }
         let end = Duration::from_secs(round * 60 * (turn as u64 + 1));
         while begun.elapsed() < end {
             minute(&mut day, &mut all);
@@ -532,5 +576,6 @@ done ) > /dev/null 2>&1 &
         // Files that were needed once may stay. What they grow by in the last three hours says whether it ends.
         assert!(hour(hours - 1, files) - hour(hours - 3, files) <= 0.1 * then, "the files grow without end");
     }
-    day.said.passed = true;
+    // Fewer hours can't say whether something grows.
+    day.said.how = if hours >= 8 && round >= 10 { "passed" } else { "tried" };
 }

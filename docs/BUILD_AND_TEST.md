@@ -120,8 +120,8 @@ AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_ -- --ignored
 AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_long -- --ignored --nocapture      # 8 hours
 ```
 
-`AXIOM_DAY` takes 3 GB: the save disk with Brave, installed once. Delete `brave.version` there to install anew. Each test prints `DAY item | passed or failed | numbers`, and whether the pages look right only somebody who looks at the pictures can say.
-`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes.
+`AXIOM_DAY` takes 3 GB: the save disk with Brave, installed once. Delete `brave.version` there to install anew. Each test prints `DAY item | passed or failed | numbers` and leaves AXIOM's log as `log.txt` beside the pictures, and whether the pages look right only somebody who looks at the pictures can say.
+`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes; it then says `tried` and not `passed`, because that is too short to see whether something grows. The film is measured by time: nothing else that is large may run beside it.
 
 ## The launcher, and the full image
 
@@ -413,6 +413,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `much_from_many_services_is_written_down_early` | What services print is written down when all of it together is 1 MB, not only after 30 seconds |
 | `a_program_without_end_is_closed_with_the_reason`, `services_outlast_a_program_that_takes_all_memory` | The message when memory runs out, and that services and turning off go on while a program takes all of it |
 | `timers_ring_as_they_do_on_linux`, `who_sent_a_signal` | `rings` (timers that send a signal; who sent one, to a handler, a signal file and call 128; faults) prints the same on this computer and inside AXIOM. Its part `chip` needs KVM: QEMU's own processor raises neither of the two faults in it as a real one does |
+| `the_log_says_who_gave_up` | A program that ends by signal 4 to 8, 11 or 31 is named in the log, and one that somebody ended with 1, 2, 9, 13 or 15 isn't |
 | `some_timers_there_are_not` | Clocks AXIOM has no timers for, and the 33rd timer. Also a timer without a signal that is off, where Linux before October 2026 answers wrongly |
 | `programs_and_threads_have_a_limit` | The rest of `limits`, only inside AXIOM: threads and programs, what the shell says, and what is kept back for programs that the kernel started |
 | `a_program_larger_than_its_limit_doesnt_start` | `limits` with 100 MB more in its header starts without a limit and with 128 MB, and is refused with 64 MB |

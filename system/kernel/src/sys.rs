@@ -86,9 +86,13 @@ pub fn leave(f: &mut Frame) {
             return;
         };
         let a = t.proc.actions.borrow()[sig as usize];
-        if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig) } else { task::exit_all(sig) } continue; }
-        match deliver(f, sig, told, a) { Ok(()) => return, Err(12) => task::no_memory(), Err(_) => task::exit_all(11) }
+        if a.handler <= 1 { if matches!(sig, 19..=22) { t.stop(sig) } else { gave_up(sig); task::exit_all(sig) } continue; }
+        match deliver(f, sig, told, a) { Ok(()) => return, Err(12) => task::no_memory(), Err(_) => { gave_up(11); task::exit_all(11) } }
     }
+}
+/// Says in the log that a program ended by a signal that means a fault: it called `abort`, or sent itself once more what it had caught. Nothing else would tell.
+fn gave_up(sig: i32) {
+    if matches!(sig, 4..=8 | 11 | 31) { log_passing!("[axiom] {} (pid {}) ended by signal {sig}", cur().proc.plain_name(), cur().proc.pid); }
 }
 /// The program's own filters, before anything else is done or looked at (46). Yes: the call isn't made, and its answer is there.
 fn filtered(n: u64, a: &[u64; 6], f: &mut Frame) -> bool {

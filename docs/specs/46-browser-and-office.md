@@ -643,8 +643,8 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 
 Written on 2027-01-01, before anything was measured. Each item is a test of its own in `tests/axiom/day.rs`, by hand, because they need the Internet, the real Brave, `ffmpeg` and `pdftotext`. Each is run three times, and all three have to pass.
 
-**The same for all:** Brave is the makers' own package, installed by `Get Brave` and started from the menu with no options of ours. 2,560 MB of memory, KVM, a save disk of 2,560 MB, the network open. At the beginning of every run `brave://sandbox` says `You are adequately sandboxed.`, and `/proc` says of every page's process that it has no rights, a filter, and a room for numbers that isn't the Terminal's: the first is only what Brave believes.
-**No program may end in a way that it didn't choose.** AXIOM shows a message only for a program that owned a window, and a page's process owns none, so AXIOM's log is searched for `no memory left`, `fault vec` and `ended by its own filter`. One exception, because it is known and does no harm: Brave's graphics process ends twice at the start, for want of `libGL.so.1`.
+**The same for all:** Brave is the makers' own package, installed by `Get Brave` and started from the menu with no options of ours. 2,560 MB of memory, KVM, a save disk of 2,560 MB, the network open. At the beginning of every run `brave://sandbox` says `You are adequately sandboxed.`, and `/proc` says of every page's process that it has no rights, a filter, and a room for numbers that nobody else is in: the first is only what Brave believes. A page's process is a copy of Brave's zygote and can't be told from it by its line, so every process with that line is looked at, and only the zygote and its one helper may be otherwise.
+**No program may end in a way that it didn't choose.** AXIOM shows a message only for a program that owned a window, and a page's process owns none, so AXIOM's log is searched for `no memory left`, `fault vec`, `ended by its own filter` and `ended by signal`. The last is there since this stage: a program that finds a fault in itself calls `abort`, and nothing told of that (`the_log_says_who_gave_up`). One exception, because it is known and does no harm: Brave's graphics process ends twice at the start, for want of `libGL.so.1`.
 
 | Item | Passes when |
 |---|---|
@@ -659,7 +659,7 @@ Written on 2027-01-01, before anything was measured. Each item is a test of its 
 **The pages:** `en.wikipedia.org/wiki/Operating_system`, `github.com/rust-lang/rust`, `bbc.com/news`, `developer.mozilla.org`, `doc.rust-lang.org/book`, `openstreetmap.org`, `archive.org`, `news.ycombinator.com`, `duckduckgo.com/?q=weather` and the film "Big Buck Bunny" on `youtube.com`.
 To spare: `rust-lang.org`, `gutenberg.org`, `kernel.org`. One of them takes the place of a page that wants to know first whether a person is there, or shows nothing but a question about cookies.
 
-**Eight hours:** ten tabs stay open: Brave's own first one, eight pages from the disk and the page that is clicked. Pages from the Internet are opened and closed again, so that a site that grows by itself isn't taken for AXIOM. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF and a picture of the screen; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
+**Eight hours:** ten tabs stay open: Brave's own first one, eight pages from the disk and the page that is clicked. Pages from the Internet are opened and closed again, so that a site that grows by itself isn't taken for AXIOM. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF, a picture of the screen, and a look at each of the eight pages from the disk, which have to be there with their title and colour; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
 Every minute, but not in the middle of the film, a line says how much memory is free, how large `/home` and `/var/tmp` are (both lie in memory), how many programs there are, and how long it took from a click on a page until its title had changed. It passes when
 
 - no item failed twice in a row, and nothing ended as above;
@@ -671,20 +671,23 @@ Every minute, but not in the middle of the film, a line says how much memory is 
 
 | Item | Before anything was mended | After, three runs or more |
 |---|---|---|
-| Ten pages | One run: all ten came, and the three to spare | Passed. Titles after 0.4 to 1.0 s; all thirteen looked at, and right |
-| A film | Two runs: 307 and 308 of 1,800 pictures lost, **failed** | Passed six times: 7, 35, 38, 42, 49 and 156 lost, 60.0 s of 440 Hz |
-| A download | One run: 50 MB in 5.5 s. Whether they were right wasn't looked at | Passed: 5.1 to 5.5 s, the SHA-256 right after a restart |
-| 30 tabs | Five runs, one of them with 4 GB: nothing could be typed after the ninth page, **failed** | Passed. The slowest was there after 0.2 s. 195 to 225 MB free with all 30, 108 at the least |
-| A PDF | One run: the file was made. Its text wasn't looked at | Passed: 52 KB, `pdftotext` finds the words |
-| Copy and paste | One run: the text arrived unchanged | Passed, unchanged to the byte |
+| Ten pages | One run: all ten came, and the three to spare | Passed six times. Titles after 0.4 to 1.1 s; all thirteen looked at, and right |
+| A film | Two runs: 307 and 308 of 1,800 pictures lost, **failed** | Passed nine times: 7, 32, 35, 38, 42, 46, 47, 49 and 156 lost, 60.0 s of 440 Hz. Once more were lost than may be, 187, see below |
+| A download | Two runs: 50 MB in 5.3 and 5.5 s. Whether they were right wasn't looked at | Passed: 5.0 to 5.5 s, the SHA-256 right after a restart |
+| 30 tabs | Five runs, one of them with 4 GB: nothing could be typed after the ninth tab, **failed** | Passed. The slowest was there after 0.2 s. 188 to 225 MB free with all 30, 101 at the least |
+| A PDF | Two runs: the file was made. Its text wasn't looked at | Passed: 52 KB, `pdftotext` finds the words |
+| Copy and paste | Two runs: the text arrived unchanged | Passed, unchanged to the byte |
 | Eight hours | Not run | Not finished yet |
 
 "Before" has fewer than three runs: nothing behind the ninth tab could be measured until the first fault was mended.
+After the two mends one PDF and one copy were still counted as failed, by the test and not by AXIOM: it didn't allow for a line that `pdftotext` breaks, and it didn't answer Notes, which asks about text that isn't saved.
+The last three runs of each are with a stricter look at the processes and the log, after a review. In one of them a page stayed open because Ctrl+W did nothing (*guessed*: the page was still busy).
+**The film is near its limit when the computer is busy.** The 187 were lost in the first minute of an attempt at the eight hours, which was given up for the stricter tests, while cargo compiled and ran all tests beside it; that this was why isn't proven. The next film there lost 12, and six in a trial of an hour 11 to 113.
 
 **Two faults, both in what was built already:**
 
 - *The keyboard went to nobody.* Brave gives it to a bubble without a frame, which it opens at the tenth tab, to go back to the window around it. Around a bubble is only the screen, and the X server then gave the keyboard to nobody, for good. Now that means the window in front, as it does everywhere else (`a_bubble_that_goes_gives_the_keyboard_back`).
-- *The shadows of windows took most of the time.* For every new picture the desktop mixed eight layers of shadow over the whole area of each window, which then covered them. With four windows that took 15 ms of the 33 that a film has for a picture. Now a shadow is only drawn where it is seen, and looks the same to the dot (`a_shadow_is_only_drawn_where_it_is_seen`).
+- *The shadows of windows took half of the time.* For every new picture the desktop mixed eight layers of shadow over the whole area of each window, which then covered them. With four windows that took 15 ms of the 33 that a film has for a picture. Now a shadow is only drawn where it is seen, and looks the same to the dot (`a_shadow_is_only_drawn_where_it_is_seen`).
 
 Not AXIOM's: the bubble takes what is typed at that moment, once, and Brave leaves out a click on a page that it hasn't drawn yet (*guessed* for the second). No item fails because of an emoji that is an empty box, or of the button in the bar, which loses its light while a hint is up; both are in `docs/STATUS.md`.
 
@@ -772,7 +775,7 @@ Tests named here that need a Brave on the disk went with `b604829` and come back
 - The launcher's paid parts? The apps it installs are free; making pictures with AI in ArtCraft
   uses services that cost money. Default: AXIOM says nothing and pays nothing; the launcher tells
   people itself.
-- MIT-SHM makes drawing faster. Default: no. Measured in stage 9: while a film of 1280 by 720 runs, the X server takes 12 of 100 parts of the processor, and the film keeps within its limit without it.
+- MIT-SHM makes drawing faster. Default: no. Measured in stage 9: while a film of 1280 by 720 runs, the X server takes 12 of 100 parts of the processor, and the film stays within its limit without it, except once on a busy computer.
 
 ## Documents to write from
 

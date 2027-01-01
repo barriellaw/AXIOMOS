@@ -41,7 +41,7 @@ one that can say no.
 | `system/kernel/src/drm/intel/film.rs` | **new**, stage 5. The chip's part that makes films |
 | `system/userland/src/bin/clips.rs` | **new**. `/axiom/clips`: the last moments, and the page with them |
 | `system/userland/src/bin/xserver/` | The Composite extension, for the windows that were allowed |
-| `system/userland/src/bin/portal.rs` | **new**, unless 51's stage 4 has made it. "Screen cast" and one key, on D-Bus, for OBS and browsers |
+| `system/userland/src/bin/portal/main.rs` | **new**, unless 116 has made it. "Screen cast" and one key, on D-Bus, for OBS and browsers |
 | `apps/obs/recipe.toml`, `apps/discord/recipe.toml` | **new** |
 
 ## Contracts

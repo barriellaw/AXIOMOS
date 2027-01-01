@@ -5,7 +5,7 @@
 
 ## Why
 
-`docs/STATUS.md` names more than a dozen calls that answer otherwise than Linux, each found by running or reading, most of them on 2026-12-30. No spec owns them: 100 finds differences and leaves mending to others, 75 has the calls that say yes and do nothing, 23 is built. So they stay, and each program that meets one is looked
+`docs/STATUS.md` names more than a dozen calls that answer otherwise than Linux, each found by running or reading, most of them on 2026-12-30. Rows 20 and 21 came from `target/axiom-missing.txt`. No spec owns them: 100 finds differences and leaves mending to others, 75 has the calls that say yes and do nothing, 23 is built. So they stay, and each program that meets one is looked
 into anew. Brave asks for `mincore` hundreds of times. `fexecve` fails for a program that was just written into memory, which is how some programs start their helpers. A daemon that watches whether its parent is gone never notices. And `fstat` hands out pieces of the kernel's addresses, which is a present to whoever attacks it.
 
 ## In scope
@@ -66,6 +66,8 @@ into anew. Brave asks for `mincore` hundreds of times. `fexecve` fails for a pro
 | 17 | `timer_create` for a thread's own time (3 and -2) and for clock 11 | works | 95 | `make_timer` |
 | 18 | Two sockets of different kinds with the same name without a file | allowed; connecting to one of another kind is 111 | 98; 91 | `HIDDEN`, `find` |
 | 19 | `mincore` (27) | says which pages are there | 38 | a new arm |
+| 20 | `mlock`, `munlock`, `mlockall`, `munlockall`, `mlock2` (149 to 152, 325) | the pages are there from then on | 38 | new arms |
+| 21 | `mbind`, `set_mempolicy`, `get_mempolicy` (237 to 239) | 38 where Linux was built without NUMA | 38, and a line in the log as for a call that is missing | an arm that says no without the line |
 
 ### What needs more words
 
@@ -107,6 +109,9 @@ into anew. Brave asks for `mincore` hundreds of times. `fexecve` fails for a pro
 - **18.** The key becomes room, kind, name, in all three places in `sock.rs` where it is used: `find`, `bind`, and the search for a name when a program leaves it to the kernel. `Kind` needs an order for that. A path with a file stays as it is: there Linux has 98 and 91 as well.
 - **19.** The address must be a whole page, otherwise 22; a length of 0 is 0; a page that belongs to no region, 12; then no room for the answer, 14. One byte for each page: 1 when the caller's own page table has the page now, otherwise 0. It never says whether *AXIOM* has the page of a file in memory: that would tell one program what another one has read. After each 1 GB that was looked at it lets others go on, with 106's `pause` if that is there. `give_way` is wrong here:
   it fails with 4 when a signal waits, and `mincore` has no such answer. Without 106 one call looks at 1 GB at most, and a longer one is 12, which goes into `docs/STATUS.md`. After each pause the answer's place is checked again (`still(.., true)`).
+- **20.** Asked for by `ffplay` (`target/axiom-missing.txt`). AXIOM never takes a page away from a program, so "stays" is true already, and what is left is "is there": each page of the range is fetched as a first touch would (`Space::fault`), 12 for a hole or when memory is short, and then those that were fetched stay. The address goes down to a whole page. `mlock2` knows bit 1 (fetch nothing now); `mlockall` 1, 2 and 4, where 0, 4 alone and more are 22. 2 means also what comes later: it is refused with 12, because nobody would keep that promise. Limit 8 isn't asked before 50, since all are user 0. The two that take it back check the range and say 0.
+  Pauses as in 19.
+- **21.** The answer is right as it is: with one processor and one piece of memory there is nothing to choose. libnuma asks once and does without.
 
 ### `differs`
 
@@ -120,7 +125,7 @@ Each row can be built and committed alone. In this order, because rows of a stag
 2. **Starting programs:** 6 to 8.
 3. **Programs about each other:** 9 to 14. 13 last, after measuring.
 4. **Signals and clocks:** 15 to 17.
-5. **Names and memory:** 18 and 19.
+5. **Names and memory:** 18 to 21.
 
 With a row goes its line in `docs/STATUS.md`, and its line in `tests/answers/known.txt`, if 100 is built.
 

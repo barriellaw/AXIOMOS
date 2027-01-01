@@ -4,6 +4,9 @@ use std::arch::asm;
 
 #[path = "../../font/draw.rs"]
 pub mod draw;
+#[path = "../../apps.rs"]
+pub mod apps;
+pub mod begin;
 pub mod kit;
 pub mod picture;
 pub mod squeeze;

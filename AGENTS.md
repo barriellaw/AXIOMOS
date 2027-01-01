@@ -47,6 +47,8 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, headers, the record) and `squash` (the file system in an AppImage) |
 | `system/userland/src/bin/file-box/` | AXIOM's answer to `zenity`, by which Linux programs ask for a file (46): `main` (the box) and `ask` (the arguments), which makes no system calls. The portal of 51 takes its place |
 | `system/userland/src/bin/open/` | `/axiom/open`, which Linux programs know as `xdg-open` and `x-www-browser` (46): `main` (finds the app and starts it) and `what` (what may be opened), which makes no system calls |
+| `system/userland/src/begin.rs` | Starts an app that has nothing to do with whoever asked, for `open` and `get-brave` |
+| `system/userland/src/bin/get-brave/` | `/axiom/get-brave` (46), the window that fetches Brave from its makers: `main` (the window and the steps) and `index` (what their lists say), which makes no system calls |
 | `system/userland/src/squeeze.rs` | Decompressors for `unpack` and for PNG: gzip, zlib, xz, zstd. No system calls |
 | `system/userland/src/kit/` | For AXIOM's own apps with a window (35): `mod` (`run`, the only one with system calls), `ui` (the controls), `canvas`, `look` |
 | `system/userland/src/picture/` | Reads pictures (35): `png`, `jpeg`, `gif`, `bmp`; `show` lays one into a window. No system calls. Never in the kernel |
@@ -73,6 +75,8 @@ Deeper reference, read when the task needs it:
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, what the terminal does with wide ones, and font files, also damaged ones, without QEMU. Writes all letters to `target/letters.ppm` |
 | `tests/signed.rs` | Signatures made by GnuPG, and damaged ones, beside `system/crypto/src/signed.rs`, without QEMU |
+| `tests/get_brave.rs` | Lists of packages, also odd and damaged ones, beside `get-brave/index.rs`, without QEMU |
+| `tests/axiom/get_brave.rs` | Part of `tests/axiom.rs`: how Brave gets on a disk, from a server with a made-up one |
 | `tests/filter.rs` | Filters that programs put over their own calls: `filter.rs` in the kernel beside this computer's Linux, without QEMU |
 | `tests/rooms.rs` | The rules for rooms that programs make: users, rights and numbers in `rooms.rs`, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |

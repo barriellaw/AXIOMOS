@@ -87,6 +87,21 @@ fn things_are_where_they_belong() {
     // Too small for all of it: nothing breaks, and nothing is drawn outside.
     for (w, h) in [(1, 1), (30, 500), (500, 30), (90, 90)] { let mut ui = new(w, h); ui.draw(&mut frame); assert_eq!(ui.canvas.px.len(), (w * h) as usize); }
 }
+/// It fills what is there, from nothing to all of it, whatever the numbers are.
+#[test]
+fn a_bar_shows_how_much_is_done() {
+    let blue = |part: u64, of: u64| {
+        let mut ui = new(232, 60);
+        ui.draw(&mut |ui| ui.bar(part, of));
+        // 16 at each side, and the middle of a bar that is 12 high.
+        let line = &ui.canvas.px[(16 + 6) * 232..][..232];
+        assert!(line[..16].iter().chain(&line[216..]).all(|p| *p != look::ACCENT), "{part} of {of}");
+        line.iter().filter(|p| **p == look::ACCENT).count()
+    };
+    // The outermost dot of each round end is mixed with what is behind it.
+    assert_eq!([blue(0, 100), blue(50, 100), blue(100, 100)], [0, 98, 198]);
+    assert_eq!([blue(7, 0), blue(0, 0), blue(300, 100), blue(u64::MAX, u64::MAX), blue(1, 1000)], [0, 0, 198, 198, 0]);
+}
 #[test]
 fn a_button_says_yes_once() {
     let (mut ui, yes, other, mut busy) = (new(300, 100), Cell::new(0), Cell::new(0), false);

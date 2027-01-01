@@ -45,7 +45,7 @@ impl Seen {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind { Button, Check, Choose, Text, List, Picture }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum What { Row, Column, Gap, Spring, Words, Control(Kind) }
+enum What { Row, Column, Gap, Spring, Words, Bar, Control(Kind) }
 /// `end`: the first one that isn't in it. `grow`: whether it takes what is left, across and down.
 struct Node { id: u64, what: What, w: i32, h: i32, grow: (bool, bool), end: usize, at: Rect }
 impl Node { fn loose(&self) -> bool { matches!(self.what, What::Gap | What::Spring) } }
@@ -317,6 +317,15 @@ impl Ui {
     }
     pub fn label(&mut self, s: &str) { self.words(s, false) }
     pub fn heading(&mut self, s: &str) { self.words(s, true) }
+    /// How much of something is done: `part` of `of`. It is as wide as there is room.
+    pub fn bar(&mut self, part: u64, of: u64) {
+        let at = self.thing(0, What::Bar, 60, 12, (true, false));
+        if self.pass != Pass::Draw { return; }
+        self.canvas.framed(at, 6, EDGE, DEEP);
+        // Less than its round ends would look like a dot beside it.
+        let wide = (at.w as u128 * part.min(of) as u128 / of.max(1) as u128) as i32;
+        if wide >= 12 { self.canvas.round(Rect { w: wide, ..at }, 6, ACCENT); }
+    }
     /// Yes when it was pressed.
     pub fn button(&mut self, s: &str) -> bool {
         let id = self.id(Kind::Button, s);

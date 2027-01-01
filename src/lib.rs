@@ -49,6 +49,8 @@ pub const UNPACK: &str = env!("AXIOM_UNPACK");
 pub const HELLO_X: &str = env!("AXIOM_HELLO_X");
 /// The app that `docs/EXTENDING.md` shows.
 pub const TO_DO: &str = env!("AXIOM_TO_DO");
+/// The program that fetches Brave. It goes on a disk only together with the libraries that Brave needs.
+pub const GET_BRAVE: &str = env!("AXIOM_GET_BRAVE");
 /// AXIOM's letters of one width, which its X11 server draws with.
 pub const MONO: &str = env!("AXIOM_MONO");
 /// The Windows program that uses sockets, for the tests.

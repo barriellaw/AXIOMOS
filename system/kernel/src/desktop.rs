@@ -98,7 +98,7 @@ enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64
 enum After { Nothing, Close, Stop(bool) }
 struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64, /** How often a person had pressed something when its program last brought it forward. */ raised: u64 }
 #[derive(Clone, PartialEq)]
-enum Do { Terminal, /** One under `/apps`: its name, what starts it, and whether `/axiom/as-person` does that. */ App(String, String, bool), Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
+enum Do { Terminal, /** Whether AXIOM has just started. Then it shows a window only if there is something to ask. */ GetBrave(bool), /** One under `/apps`: its name, what starts it, and whether `/axiom/as-person` does that. */ App(String, String, bool), Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
 /// A line of the menu. An app has its picture there, others a dot.
 struct Line { name: String, does: Do, icon: Option<Vec<u8>> }
@@ -149,7 +149,12 @@ pub fn welcome() {
     let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
     match task::spawn("/axiom/xserver", &[], "/", Some(&tty)) { Ok(p) => desk().quiet.push((p, tty, None)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
     desk().queue.push(Do::Files("/programs".into()));
+    // After that window, or it would lie over this one.
+    if !crate::safe() && has_get_brave() { desk().queue.push(Do::GetBrave(true)); }
 }
+/// Fetches a web browser from its makers (46). It is on a disk only together with the libraries that the browser needs.
+const GET_BRAVE: &str = "/axiom/get-brave";
+fn has_get_brave() -> bool { fs::resolve(GET_BRAVE, true).is_ok_and(|n| n.0.is_file()) }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
 /// How large the inside of a window can be that is seen whole: where `Desk::open` puts one, between the title above it and the bar.
 pub fn free_size() -> u64 { let d = desk(); (d.w as u64) << 32 | (d.h - BAR - TITLE - 8).max(1) as u64 }
@@ -882,6 +887,12 @@ impl Desk {
                 let over = format!("{name} stopped");
                 if person { self.known("/axiom/as-person", &[start], "/home", &name, over) } else { self.known(&start, &[], "/home", &name, over) }
             }
+            Do::GetBrave(first) => {
+                let there = self.quiet.iter().find(|q| *q.0.exe.borrow() == GET_BRAVE && q.0.exited.get().is_none()).map(|q| q.0.pid);
+                if let Some(id) = self.wins.iter().find(|w| matches!(w.body, Body::Program { pid, .. } if Some(pid) == there)).map(|w| w.id) { return self.raise(id); }
+                let how: &[String] = if first { &["--start".into()] } else { &[] };
+                self.known(GET_BRAVE, how, "/home", "Get Brave", "Get Brave stopped".into());
+            }
             Do::Restart | Do::Off => self.ask_stop(matches!(d, Do::Restart)),
         }
     }
@@ -890,7 +901,10 @@ impl Desk {
         let own = [line("Terminal", Do::Terminal), line("Programs", Do::Files("/programs".into())), line("Files", Do::Files("/home".into())), line("Notes", Do::Notes(String::new())), line("Monitor", Do::Monitor), line("Settings", Do::Settings), line("About AXIOM", Do::About)];
         // As many apps and programs as the screen has room for: AXIOM's own lines and the two below always have to be in sight.
         let most = ((self.h - BAR - 28) / 32).min(18) as usize - 2;
-        let mut v = our_apps(most.saturating_sub(own.len()).min(6));
+        let mut brave = !has_get_brave();
+        each_app(|id, _, _| brave |= id == "brave");
+        let mut v = our_apps(most.saturating_sub(own.len() + !brave as usize).min(6));
+        if !brave { v.push(line("Get Brave", Do::GetBrave(false))); }
         v.extend(own);
         for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < most { v.push(line(&i.name, Do::Run(format!("/programs/{}", i.name)))); } }
         v.push(line("Restart", Do::Restart));

@@ -4,6 +4,8 @@ use std::{fs, io::Write, os::unix::net::UnixStream, path::{Path, PathBuf}, proce
 mod common;
 #[path = "common/made_font.rs"]
 mod made_font;
+#[path = "axiom/get_brave.rs"]
+mod get_brave;
 use common::*;
 
 #[test]

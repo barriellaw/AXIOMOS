@@ -1,31 +1,11 @@
 //! The signature on a list of packages, as `get-brave` checks it (46): made here by GnuPG, with keys that only these tests have. `system/crypto/src/signed.rs` is what is tested, through `knows`.
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, process::Command};
 
 mod common;
-use common::*;
+use common::{signer::Signer, *};
 
-/// Somebody with keys of their own. GnuPG keeps a program running for each folder, which has to end with it.
-struct Signer(PathBuf);
-impl Drop for Signer { fn drop(&mut self) { let _ = Command::new("gpgconf").arg("--homedir").arg(&self.0).args(["--kill", "all"]).output(); let _ = fs::remove_dir_all(&self.0); } }
-impl Signer {
-    fn new(name: &str) -> Option<Signer> {
-        if Command::new("gpg").arg("--version").output().is_err() { skip("GnuPG is missing"); return None; }
-        let at = temp(name);
-        fs::create_dir(&at).unwrap();
-        fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        Some(Signer(at))
-    }
-    fn at(&self, f: &str) -> PathBuf { self.0.join(f) }
-    fn gpg(&self, more: &[&str]) -> Vec<u8> {
-        let o = Command::new("gpg").arg("--homedir").arg(&self.0).args(["--batch", "--yes", "--quiet", "--pinentry-mode", "loopback", "--passphrase", ""]).args(more).output().unwrap();
-        assert!(o.status.success(), "gpg {more:?}: {}", String::from_utf8_lossy(&o.stderr));
-        o.stdout
-    }
-    fn key(&self, who: &str, kind: &str) -> Vec<u8> { self.gpg(&["--quick-generate-key", who, kind, "sign", "never"]); self.gpg(&["--export", who]) }
-    fn sign(&self, who: &str, text: &str, more: &[&str]) -> String {
-        fs::write(self.at("text"), text).unwrap();
-        String::from_utf8(self.gpg(&[&["--local-user", who][..], more, &["--clear-sign", "--output", "-", self.at("text").to_str().unwrap()]].concat())).unwrap()
-    }
+trait Says { fn says(&self, keys: &[u8], signed: &[u8]) -> Option<String>; }
+impl Says for Signer {
     /// What AXIOM makes of it. None: nothing counts as signed.
     fn says(&self, keys: &[u8], signed: &[u8]) -> Option<String> {
         fs::write(self.at("keys"), keys).unwrap();

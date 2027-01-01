@@ -69,6 +69,7 @@ impl Ui {
     pub fn row(&mut self, f: impl FnOnce(&mut Ui)); pub fn column(&mut self, f: impl FnOnce(&mut Ui));
     pub fn space(&mut self, px: i32); pub fn fill(&mut self); pub fn margin(&mut self, px: i32);
     pub fn label(&mut self, s: &str); pub fn heading(&mut self, s: &str); pub fn title(&mut self, s: &str);
+    pub fn bar(&mut self, part: u64, of: u64);            // how much of something is done
     pub fn button(&mut self, s: &str) -> bool; pub fn check(&mut self, s: &str, on: &mut bool) -> bool;
     pub fn choose(&mut self, s: &str, among: &[&str], at: &mut usize) -> bool;
     pub fn text(&mut self, id: &str, t: &mut String) -> bool;

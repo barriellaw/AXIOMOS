@@ -6,6 +6,8 @@ mod common;
 mod made_font;
 #[path = "axiom/get_brave.rs"]
 mod get_brave;
+#[path = "axiom/day.rs"]
+mod day;
 use common::*;
 
 #[test]

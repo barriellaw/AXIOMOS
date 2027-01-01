@@ -2,7 +2,7 @@
 use super::*;
 use common::{signer::Signer, tls};
 
-const LINE: u32 = TERMINAL + 1;
+pub(super) const LINE: u32 = TERMINAL + 1;
 /// A server with its own archive. What it has can change while AXIOM runs.
 struct Shop { signer: Signer, key: Vec<u8>, folder: tls::Folder, server: tls::Server }
 impl Shop {
@@ -39,7 +39,7 @@ impl Shop {
 }
 /// What is there of Brave, and whether something is still fetching it.
 const LEFT: &str = "busybox ls -1d /tmp/get-brave /apps /apps/brave/* /var/lib/axiom/get-brave 2> /dev/null; busybox pidof fetch\n";
-const ROOMY: &[&str] = &["-no-reboot", "-m", "2560"];
+pub(super) const ROOMY: &[&str] = &["-no-reboot", "-m", "2560"];
 fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 /// Its program writes down who started it and shows a window, `Hello`.
 fn package(version: &str) -> Vec<u8> {
@@ -53,14 +53,14 @@ fn package(version: &str) -> Vec<u8> {
 fn large(name: &str) -> PathBuf { let data = save_disk(name, 2560 << 10); inside_with(&format!("{name}-hosts"), NAMED, &[], Some(&data)); data }
 const NAMED: &str = "echo 10.0.2.2 right.test >> /etc/hosts\n";
 /// Clicks on a button: they are in the last line of the window, and the words above may have the same in them.
-fn press(d: &mut Desk, button: &str) {
+pub(super) fn press(d: &mut Desk, button: &str) {
     let low = |d: &mut Desk| { let w: Vec<usize> = d.r.until_window("Get Brave").split(' ').filter_map(|n| n.parse().ok()).collect(); let mut p = d.r.picture(); p[..(w[2] + w[4] - 50) * 1280 * 3].fill(0); shown(&p, button, &draw::UI) };
     let (x, y) = loop { if let Some(at) = low(d) { break at; } d.r.wait(&format!("the button {button}")); };
     d.r.click(x as u32 + 8, y as u32 + 8, 1);
 }
-fn says(d: &mut Desk, words: &[&str]) { shows(d, "Get Brave", words, &draw::UI); }
-fn there(d: &mut Desk, title: &str) -> bool { let t = format!("\"{title}"); d.r.windows().unwrap().iter().any(|w| w.contains(&t)) }
-fn goes(d: &mut Desk, title: &str) { while there(d, title) { d.r.wait(&format!("the window {title} to go")); } }
+pub(super) fn says(d: &mut Desk, words: &[&str]) { shows(d, "Get Brave", words, &draw::UI); }
+pub(super) fn there(d: &mut Desk, title: &str) -> bool { let t = format!("\"{title}"); d.r.windows().unwrap().iter().any(|w| w.contains(&t)) }
+pub(super) fn goes(d: &mut Desk, title: &str) { while there(d, title) { d.r.wait(&format!("the window {title} to go")); } }
 /// What `LEFT` finds on a save disk, and what else was written down there.
 fn kept(name: &str, data: &Path) -> String { let t = inside_with(name, &format!("echo look\n{LEFT}echo heard\ncat /home/heard 2> /dev/null\necho left\ncat /home/left 2> /dev/null\necho over\n"), &[], Some(data)); t.split_once("look\n").unwrap().1.split_once("over\n").unwrap().0.into() }
 /// Writes down what `LEFT` finds just now.
@@ -294,6 +294,12 @@ fn too_little_memory_loses_nothing() {
     assert_eq!(sums(&inside_with("toolittle3", SUMS, &[], Some(&data))), all);
     let _ = fs::remove_file(data);
 }
+/// Whether Brave has a window.
+pub(super) fn window(d: &mut Desk) -> bool { d.r.windows().unwrap().iter().any(|w| w.contains(" program ") && !w.contains("\"Get Brave")) }
+/// Waits until the real one is there, which takes longer than `says` waits.
+pub(super) fn installed(d: &mut Desk) {
+    loop { let p = d.r.picture(); if shown(&p, "is in the menu now.", &draw::UI).is_some() { return; } assert!(shown(&p, "Try again", &draw::UI).is_none(), "it failed"); d.r.wait("Brave to be installed"); }
+}
 /// The real one, from its makers: on a disk as `cargo run` makes it, or on a saved disc, started with the very commands that stand beside it. Installing, a page from the Internet, GTK's box to save it, what Brave says of its sandbox; and after another start it is still there.
 #[test]
 #[ignore = "by hand: fetches 160 MB from the Internet; AXIOM_PICTURES=folder, and AXIOM_FULL=README.md of builds/ for a disc started as it says there"]
@@ -319,7 +325,6 @@ fn the_real_brave() {
         d.appears(1);
         d
     };
-    let window = |d: &mut Desk| d.r.windows().unwrap().iter().any(|w| w.contains(" program ") && !w.contains("\"Get Brave"));
     // Brave asks the page before it obeys Ctrl+L, and until a busy page has answered, the page gets what is typed. So it is typed again when nothing came of it.
     let goes_to = |d: &mut Desk, keys: &str, title: &str| for n in 0.. {
         assert!(n < 4, "Brave never showed {title}: {:?}", d.r.windows());
@@ -333,8 +338,7 @@ fn the_real_brave() {
     let (mut d, begun) = (start("realbrave1"), Instant::now());
     says(&mut d, &["Brave is a web browser."]);
     press(&mut d, "Install");
-    // Longer than `says` waits.
-    loop { let p = d.r.picture(); if shown(&p, "is in the menu now.", &draw::UI).is_some() { break; } assert!(shown(&p, "Try again", &draw::UI).is_none(), "it failed"); d.r.wait("Brave to be installed"); }
+    installed(&mut d);
     println!("installed after {:?}", begun.elapsed());
     keep_picture(&mut d, "real-ready");
     press(&mut d, "Open Brave");

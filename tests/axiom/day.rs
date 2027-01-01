@@ -174,6 +174,8 @@ impl Day {
     }
     /// Goes through the leaves with Ctrl+Tab, from the tab before the first: how long the slowest took to show its title and its colour, and which never did.
     fn goes_through(&mut self, leaves: usize) -> (Duration, Vec<String>) {
+        // Or the pointer lies over the dot whose colour is looked at.
+        self.d().r.point(900, 600);
         let (mut slowest, mut bad) = (Duration::ZERO, vec![]);
         for n in 1..=leaves {
             self.d().keys("ctrl+tab");

@@ -12,7 +12,7 @@ hand, among them `the_launcher_installs` and `the_real_brave`), on a host with K
 ## What has run
 
 - On every test run: **AXIOM offers to install Brave** at its first start (`get-brave`, 46), with a small made-up package from a server on this computer: installing and opening it, `Not now`, `Cancel`, a wrong sum, a wrong signature, a cut connection, turning off in the middle, an update, too little room or memory, and no save disk. Nothing is left behind by any that fails.
-  By hand on 2027-01-01, with KVM, the real one from Brave's server, 1.101.68: installed 33 to 40 seconds after the desktop was there, from a disk and from a disc. `https://example.com`, GTK's box to save it, `You are adequately sandboxed.`, and there again after another start.
+  By hand on 2027-01-01, with KVM, the real one from Brave's server, 1.101.68: installed 26 to 42 seconds after the desktop was there, from a disk, and from a disc of `save-build.sh` started with the commands in its README. `https://example.com`, GTK's box to save it, `You are adequately sandboxed.`, and there again after another start.
 
 **Linux, 64-bit, terminal**
 
@@ -575,6 +575,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - **Windows of X11 programs fit the screen, but only roughly:** steps and proportions that a program names are ignored, so a terminal can get part of a line, and one that says it must be larger than the screen still is. Windows programs aren't made to fit (`winrun` has limits of its own).
   One that is partly off the screen and grows and shrinks in turns comes back a little each time.
 - **`a_hostile_program_cannot_reach_the_kernel` failed once** on 2026-12-31 beside busy runs of LibreOffice, and what it said wasn't kept. The same program passed 11 of 11 times right after, and 60 of 60 later with every processor busy. The cause isn't known.
+- **Not explained:** with `AXIOM_READ_ALL=1`, five of 20 whole runs of `tests/axiom.rs` with `get-brave` had one failure on 2027-01-01, all within 45 minutes, and none of 15 without it. `a_hostile_program_cannot_leave_its_rooms` and `large_app_images_fit_or_say_so` didn't finish, `an_app_made_with_the_kit` was held up for more than 1.5 seconds (twice), and the sound of `dos_programs_can_do_what_they_like_to_the_speaker` ran dry. The last ten whole runs with it passed. Alone they passed too: the first 150 of 150 times, the second 91 of 91, the third 200 of 200; the last wasn't repeated alone. The computer had other work and 7 GB swapped out. Nothing that changed is known to touch them, and a cause wasn't found.
 - **`nobody_waits_long_for_another` has a limit of two seconds that is too short for a busy computer:** with 16 at once and every processor busy beside them, 15 of 48 took 2.0 to 4.4 seconds for one large picture on 2026-12-31, and 14 of 48 with the code of the day before. Alone it takes a fraction of that.
 - **Boxes for files that Linux programs ask for** (`file-box`, 46): they show all files, whatever kinds the program named, and begin in the program's working folder, which for an app from the launcher is `/home/Applications`. No folder and not several files can be chosen, and a question (`--question`) is refused with a sentence. Programs that know only D-Bus' portal get no box at all (51).
   An app that replaces a file may ask once more itself: AniCraft does.

@@ -10,7 +10,7 @@ depend on which, and holds the decisions several of them share.
 1. Read `AGENTS.md`. Its kernel rules apply to every spec that touches `system/kernel/`.
 2. Read the spec's "Needs first" line. If that part is not built, build it first or stop.
 3. A spec names real files, functions and line numbers as they were on 2026-12-26 (commit
-   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`; 63 to 74 at `09e55e1`; 75 to 82 at `02dfb36`; 83 to 96 at `694f24f`; 97 to 105 at `93fc600`; 106 to 111 at `9bfff6f`). The code moves. If a name is
+   `7710354`; specs 22 to 36 at `9b17f8e`; 37 to 62 at `cbe00a4`; 63 to 74 at `09e55e1`; 75 to 82 at `02dfb36`; 83 to 96 at `694f24f`; 97 to 105 at `93fc600`; 106 to 111 at `9bfff6f`; 112 to 117 at `4197172`). The code moves. If a name is
    gone, find where it went before going on; do not
    recreate it.
 4. Build one stage at a time. Each stage ends in something that runs and has a test. Commit
@@ -43,6 +43,9 @@ So that several agents, who can't see each other, build without undoing each oth
    The second readers found serious faults in eight of the nine: only 97 and 48's stage had none. All were
    mended. **Nobody new has read them since either:** begin with a reader of your own.
    The same goes for 106 to 111, read twice on 2026-12-31: the second readers found serious faults in all six.
+   112 to 117 were read twice on 2027-01-01, and there too the second readers found serious faults in all six: a check of
+   signatures that took forged sums, a package that could start programs by itself, a certificate that passed because the
+   program said what time it was. Nobody new has read them since.
 4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
    `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
    at once can make each other's time limits run out: before you call a test broken, run it alone.

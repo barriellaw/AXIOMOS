@@ -6,7 +6,7 @@ from looking for things that seem to work and don't. Items 37 to 62 were written
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
 those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
 what was left out everywhere or listed as in no spec. Items 83 to 96 were written at `694f24f`, so that AXIOM can be
-what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody; 106 to 111 at `9bfff6f`, from faults in `docs/STATUS.md` that no spec had taken on. Every item
+what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody; 106 to 111 at `9bfff6f`, from faults in `docs/STATUS.md` that no spec had taken on; 112 to 117 at `4197172`, from what programs asked for and didn't get, and from what builders needed and didn't have. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -85,6 +85,12 @@ from one.
 | Fonts with PostScript outlines are refused, coloured emoji are boxes | `fonts` and `describe` in `system/font/truetype.rs`. Spec 109 |
 | GIFs stand still, colour profiles are ignored, WebP doesn't open | `system/userland/src/picture/`. Spec 110 |
 | Text boxes of Windows programs have no undo, and there is no box for colours | `control` in `winrun/gui.rs`; no `ChooseColorW`. Spec 111 |
+| A Linux terminal can end with part of a line, the middle button reaches no window, and a program that asks to fill the screen gets no answer | `fits` in `xserver/tree.rs`; request 25 in `xserver/input.rs`; `Desk::mouse`. Spec 112 |
+| Windows programs that let the network go on by itself fail, and none can check a website | `listed` in `winrun/net.rs`; `CreateIoCompletionPort` in `winrun/extra.rs`. Spec 113 |
+| `.msi` packages are refused | `exec::identify`. Spec 114 |
+| The same commit gives different discs on two computers | `add_libraries` in `src/image.rs` copies what the builder's computer has. Spec 115 |
+| Linux programs that ask for a file over D-Bus get no box | No bus is started; `file-box` answers to `zenity` only. Spec 116 |
+| A test that failed once leaves nothing to look at | `docs/STATUS.md`, four times; `temp` in `tests/common/mod.rs`. Spec 117 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -121,7 +127,7 @@ Gate 1   37 real PC ──┬─► 38 USB ──► 45 sound, camera, Bluetooth
          63 services, stage 4   (24, 43, 44, 50, 51; the rest is built, before 44, 48, 49's keeper, 53, 54, 56, 61)
          65 more PCs, stage 1   (alone)     14, 29 ──► 72 making it yours
          75 calls that say yes  (alone)
-         97 the right time   98 waiting for disks   99 groups   100 same answers   101 driving AXIOM   (each alone)
+         97 the right time   98 waiting for disks   99 groups   100 same answers   101 driving AXIOM   117 test runs   (each alone)
 
 Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app store ◄── 19, 49
          39, 49, 50 ──► 52 encryption          39, 40, 49 ──► 53 updates ──► 55 installing
@@ -133,9 +139,10 @@ Gate 2   40, 49 ──► 50 accounts ──► 51 permissions ──► 56 app 
          73, 74 ──► 79 assistants                         52, 53, 54, 57, 74 ──► 78 is it all right?
          35, 56 ──► 80 making apps                        52, 67 ──► 77 fingerprints and cards
          101 ──► 104 the desktop's apps ◄── 29, 103, 28, 33, 102      39, 40 ──► 105 room on the disk
-         102 pictures, files and dragging   103 turning off   (each alone)
+         102 pictures, files and dragging   103 turning off   113 Windows programs on the network   (each alone)
+         29 ──► 112 Linux windows, stages 3 and 4        31 ──► 114 Windows packages, stage 4        116 session bus ──► 51, stage 4
 
-Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases
+Gate 3   50, 51, 53, 56 ──► 61 many computers       53, 56 ──► 62 releases ◄── 115 the same libraries
          gate 1, 47 ──► 68 whole systems             44, 63 ──► 76 company networks
          61 ──► 81 shared computers                  82 without its makers, stage 1   (alone)
 
@@ -201,7 +208,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 42 | [Screens and graphics](specs/42-screens.md) | 37 | very large | One size, chosen by the firmware; no second screen |
 | 43 | [Battery, sleep and heat](specs/43-power.md) | 37 | large | A laptop would run hot and flat |
 | 44 | [Networks on real PCs](specs/44-real-networks.md) | 06, 38; 49 for stage 7; 63 | very large | Spec 06 reaches only QEMU's network |
-| 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10, 38; 43 for some microphones | large | No video calls |
+| 45 | [Real sound, camera and Bluetooth](specs/45-sound-camera-bluetooth.md) | 10 for stages 1 and 2; 38 for stage 3 on; 43 for some microphones | large | No video calls |
 | 46 | [Brave, the ArtCraft launcher and LibreOffice](specs/46-browser-and-office.md) | 06, 07, 10, 19, 26, 27, 30; 40 on a real PC | very large | Without a browser nobody switches. Stages 1 and 2 built 2026-12-30: a program that asks for a filter is no longer told that it has one, and the launcher shows its window. Stages 3 and 4 built 2026-12-30: Brave shows pages, and each page is shut into rooms and a filter. Stage 5 built 2026-12-30: the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31: LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31: Brave from its source. Stage 8 built 2027-01-01: Brave and the launcher in the menu, links and pages open in Brave, and an image with both. Brave was taken out the same day, until Brave Software has said yes; since then the first start offers to fetch it from its makers |
 | 47 | [AXIOM for developers](specs/47-developers.md) | 04, 06, 24, 40; 46 and 49 for stage 2 on | large | Techies are the first users |
 | 48 | [Speed and staying up](specs/48-staying-up.md) | none for stages 1 and 2; 37, 40, 41; 63 | medium | Nothing has run for longer than a test |
@@ -217,7 +224,8 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 101 | [An AXIOM that tests and agents can use](specs/101-driving-axiom.md) | none; 58 for stage 5 | medium | Stages 1 and 2 built 2026-12-30: `again.sh`, clicks stay behind the keys typed before them, and tests ask AXIOM whether a click arrived and is done with. An agent can't look at its own window |
 | 106 | [Nobody waits for a long call](specs/106-long-calls.md) | none | medium | Every start of a program costs a millisecond, a pipe stops at 64 MB a second, and 200 reading threads freeze the screen for 12 seconds |
 | 107 | [A terminal that programs can rely on](specs/107-terminal.md) | none | medium | `vim` and `tmux` ask the terminal questions that it never answers; no mouse in any of them |
-| 108 | [The known differences from Linux, mended](specs/108-known-differences.md) | none | medium, in small pieces | Nineteen differences with nobody to mend them, one of which hands out the kernel's addresses |
+| 108 | [The known differences from Linux, mended](specs/108-known-differences.md) | none | medium, in small pieces | Twenty-one differences with nobody to mend them, one of which hands out the kernel's addresses |
+| 117 | [Test runs that leave evidence](specs/117-test-runs-that-leave-evidence.md) | none | small | A test that guards the kernel failed once, and what it said is gone. Every other builder gains by it |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -226,7 +234,7 @@ It also needs 14, 20 and 35.
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
 | 50 | [Accounts, sign-in and screen lock](specs/50-accounts.md) | 40, 49 | large | Everybody is the administrator |
-| 51 | [Apps that ask before they reach](specs/51-permissions.md) | 46, 50 | very large | Any program can read every file |
+| 51 | [Apps that ask before they reach](specs/51-permissions.md) | 46, 50; 116 for stage 4 | very large | Any program can read every file |
 | 52 | [Encrypted disk and a checked start](specs/52-encryption.md) | 39, 40, 49, 50 | large | A lost laptop gives everything away |
 | 53 | [Updates that can be undone](specs/53-updates.md) | 39, 40, 44, 49; 63 | medium | There is no way to fix a flaw on somebody's computer |
 | 54 | [Backup, restore and reset](specs/54-backup.md) | 40, 49; 38, 44, 63 | medium | One broken disk loses everything |
@@ -255,17 +263,22 @@ It also needs 14, 20 and 35.
 | 109 | [Fonts of every common kind](specs/109-font-kinds.md) | none | medium | The fonts that Linux brings for Chinese, Japanese and Korean are refused |
 | 110 | [More kinds of picture](specs/110-picture-kinds.md) | none | medium | Most pictures saved from a website are WebP and don't open |
 | 111 | [What small Windows programs still miss](specs/111-small-windows-programs.md) | none for stages 1 to 3; 09 for stage 4 | medium | Control+Z does nothing in any Windows text box |
+| 112 | [Linux windows that behave](specs/112-linux-windows-that-behave.md) | none for stages 1 and 2; 29 for stages 3 and 4 | medium | Half a line at the bottom of a terminal; the middle button does nothing; two titles on one window |
+| 113 | [Windows programs on the network](specs/113-windows-programs-on-the-network.md) | none | large | Only curl has run. Tools written in Go and Rust ask for what is refused today |
+| 114 | [Windows installer packages](specs/114-windows-installer-packages.md) | none for stages 1 to 3; 31 for stage 4 | medium | Many programs come as `.msi` and in no other way |
+| 116 | [A session bus, and boxes for files](specs/116-a-session-bus-and-file-boxes.md) | none | medium | Programs that know only the portal can't open a file. 51, 57, 72, 80 and 92 count on a bus |
 
 ### Gate 3: a company can depend on it
 
 | # | Spec | Needs first | Size | Why now |
 |---|---|---|---|---|
 | 61 | [Managing many computers](specs/61-managing-many.md) | 50, 51, 52, 53, 56; 63, 69 | very large | A company can't set up 500 computers by hand |
-| 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 to 3; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
+| 62 | [Releases a company can rely on](specs/62-releases.md) | none for stages 1 and 3; 115 for stage 2; 53, 56; 20, 64 for stage 6 | medium | No promise exists about support, flaws or what is inside |
 | 68 | [Another whole system in a window](specs/68-whole-systems.md) | 37, 40, 41, 42, 47; 51 | very large | The way out for the one program AXIOM can't run |
 | 76 | [Company and school networks](specs/76-company-networks.md) | 44, 49, 51, 63; 46, 74 for stage 2; 52 for stage 3; 61 for stage 5 | large | A company's computer couldn't join the network it is meant to be managed from |
 | 81 | [Computers many people use](specs/81-shared-computers.md) | 47, 49, 50, 51, 52, 53, 60, 61, 63; 58, 59 for stage 4; 69, 74 for stage 5; 76 | medium | Classrooms, libraries, front desks |
 | 82 | [AXIOM without its makers](specs/82-without-its-makers.md) | none for stage 1; 49 for stages 2 and 3; 37, 52, 53, 55, 57 for stage 4; 62 for stage 5 | medium | The first thing a company asks: and if you stop? Stage 1 is two papers |
+| 115 | [The same Linux libraries on every disc](specs/115-the-same-libraries.md) | none | medium | Nobody chose the versions that go out, and two builders can't get the same disc |
 
 ### Gate G: people who play
 
@@ -330,11 +343,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 34 | Stages 1 to 4 | `desktop.rs`, `sys.rs`, `task.rs` | Large |
 | 36 | Stages 1 to 4 | none | Host only |
 | 37 | Stage 5 in QEMU | `arch.rs`, `desktop.rs` | Stage 4 needs the owner and the reference PC |
+| 45 | Stages 1 and 2 | `sys.rs` | Recording, and sound for programs that know only PulseAudio. 10 is built; no USB is needed for these two |
 | 46 | Stage 9, a day in it | `desktop.rs`, `fs.rs`, `sys.rs`, `task.rs` | Large, and nobody knows yet what it will find. Brave is there once a person has clicked on `Install` ("Get Brave" in 46). Stages 1 to 8 are built: the launcher is in the menu of a full image, links open in an app that says it opens them, and LibreOffice saves its files |
 | 48 | Stages 1, 2 and 7 | `desktop.rs`, `mem.rs` | Stage 1 only measures. Stage 7: the kernel's heap gives pages back |
 | 49 | Stage 3 with its first user, 40 or 52; 5 after 50 | `arch.rs`, `fs.rs`, `sys.rs`, `task.rs` | 40, 50, 52 to 54 wait for it |
 | 59 | Stages 1 to 4 | `sys.rs` | Large. Touches every text a person sees, so agree with whoever changes one |
-| 62 | Stages 1 to 3 | none | Papers and the same bytes twice |
+| 62 | Stages 1 and 3 | none | Papers and the list of parts. Stage 2, the same bytes twice, comes after 115 |
 | 65 | Stage 1 | `arch.rs`, `task.rs` | Needs a person with VirtualBox, VMware or Hyper-V |
 | 66 | Stages 1 and 2 | `desktop.rs` | The rest waits for 46 and 56 |
 | 74 | Stage 1, the Monitor's numbers | `desktop.rs`, `fs.rs`, `sock.rs`, `sys.rs`, `task.rs` |  |
@@ -357,6 +371,12 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 109 | All stages | none | Hardly meets anybody |
 | 110 | All stages | none | Hardly meets anybody |
 | 111 | Stages 1 to 3 | `gui.rs` | Stage 4 waits for 09 |
+| 112 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | Stage 1 is one function in `xserver`. 3 and 4 after 29 |
+| 113 | All stages | none | Only `winrun`. Agree with whoever builds 32: both change how work that goes on ends |
+| 114 | Stages 1 to 3 | none | Stages 1 and 2 need no QEMU |
+| 115 | All stages | none | Host only. Before stage 2 of 62 |
+| 116 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
+| 117 | All stages | none | **First.** Touches the tests' shared file, so tell the others when it goes in |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
@@ -366,6 +386,8 @@ widen who can use it.
 **Of 97 to 105,** 101 and 100 come first: they make what everybody else builds easier to trust. Then 99, before 88, 73 and 48's stage 2 make groupings of their own; then 97 and 98, the riskiest, which touches `mem.rs` and `arch.rs`. Then 103 and 102. 104 waits for 101, and most of it for 29 and 103; 105 for 40.
 
 **Of 106 to 111,** 106 comes first: it makes every script, every build and every test of AXIOM's own quicker, and its first stage only measures. Then row 5 of 108, which stops handing out the kernel's addresses, and stages 1 and 2 of 107. 109, 110 and 111 meet hardly anybody, so they can go on beside anything.
+
+**Of 112 to 117,** 117 comes first: after it, a failure that happens once can be looked into. Then 115, which 62 needs and which says what is on a disc. 112's first two stages are small. 113, 114 and 116 each open AXIOM to programs that can't be used at all today, and none of them meets another.
 
 With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
@@ -540,6 +562,9 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
 | Wayland | X11 serves the programs that have run (decision 5). A second display server in the same words as `xserver` is worth it when a program people need has given X11 up |
 | `io_uring` | A second way to make every call, with its own history of flaws. Programs that use it have another way when it is refused. Again when 47 or 89 shows one that hasn't |
 | DirectSound and WASAPI outside Proton | `winmm` serves the Windows programs that have run. Games come through Proton, which brings its own |
+| Pens and drawing tablets | No program was seen that missed one, and they come by USB (38). Then XInput 2, which `xserver` has, can carry pressure |
+| Installers that are programs (NSIS, Inno Setup) | Many are 32-bit (**not confirmed** how many), so after 08. 114 opens the kind that is a table |
+| Music in MIDI | It needs a synthesizer and recorded instruments whose licence allows passing them on. 45 first: there it gets a place to play |
 | Noticing that a virtual computer was copied (`vmgenid`) | Two copies would make the same random numbers for a moment. It matters when many copies of one saved state are started, which nobody does with AXIOM yet. Then a rule for 49 |
 | Certificates that were taken back | Browsers bring their own lists. For `fetch`, updates and the store a list has to come from somewhere every day; 53 can carry one when 62 has somebody who keeps it |
 | Servers | The goal is a main OS for people. 63, 69 and 47 make small ones possible; nobody promises more |

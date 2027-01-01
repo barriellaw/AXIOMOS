@@ -1,7 +1,7 @@
 # 51. Apps that ask before they reach
 
 **Status:** Not built.
-**Needs first:** 46 (stages 1 and 4), 50.
+**Needs first:** 46 (stages 1 and 4), 50; 116 for stage 4.
 **Needed by:** 56, 60, 61, 67, 68, 69, 70, 73, 74, 76, 78, 79, 80, 81.
 
 ## Why
@@ -132,7 +132,7 @@ only for Settings, which is known by its place on the checked system disk (52), 
    read Documents.
 2. **Questions, Settings.**
 3. **Network, camera, microphone, screen, input,** and X11's walls.
-4. **The portal:** boxes, open a link, take a screenshot, for unmodified programs. It takes the place of `/axiom/file-box`, which answers to `zenity` since stage 5 of 46. For a link it asks `/axiom/open` (46), which stays for programs that look for `xdg-open`.
+4. **The portal:** 116 has made it, with boxes, links, and light or dark. Here it learns to ask: a chosen file is given to that app alone, a screenshot needs `screen`, and each app's own bus names are checked. The number that the bus gives isn't proof of who asks: a process can connect, hand the line to a child and become another program. So the kernel notes for a local socket which program connected it, and a line whose program has changed since gets no permission. `/axiom/file-box`, which answers to `zenity` since stage 5 of 46, and `/axiom/open` stay for programs that look for those, under the same rules.
 5. **The processor's leaks:** separate page tables for kernel and programs where the processor
    needs it; clearing its guesses between apps; two apps never at once on one core; clocks no finer
    than 1 microsecond for apps without a window in front. Measure the cost of each.

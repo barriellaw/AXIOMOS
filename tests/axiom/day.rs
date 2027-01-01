@@ -1,6 +1,7 @@
 //! A day in Brave (46, stage 9): the real one, from its makers, used as a person would. All by hand, because it needs the Internet, 3 GB of room and this computer's `ffmpeg` and `pdftotext`:
 //! `AXIOM_DAY=folder AXIOM_PICTURES=folder cargo test --test axiom day_ -- --ignored --nocapture --test-threads=1`. Brave is installed once, onto a save disk in `AXIOM_DAY`, and every test uses a copy.
 //! Each prints a line, `DAY item | passed or failed | numbers`. What counts as passed is in the spec.
+//! `day_long` takes eight hours and writes a line a minute into `long.tsv`, beside the pictures. `AXIOM_DAY_HOURS` and `AXIOM_DAY_ROUND`, in minutes instead of ten, make a short one to try it with: an hour is always six rounds.
 use super::{get_brave::{installed, press, says, window, LINE, ROOMY}, *};
 
 fn folder() -> PathBuf { let f = PathBuf::from(std::env::var_os("AXIOM_DAY").expect("AXIOM_DAY=folder says where Brave's disk is, or may go")); fs::create_dir_all(&f).unwrap(); f }
@@ -52,6 +53,11 @@ for p in /proc/[0-9]*; do n=${p#/proc/}; up=$(busybox sed -n 's/^PPid:.//p' $p/s
     busybox grep -q brave $p/cmdline 2> /dev/null && [ -n "$above" ] && [ "$mine" != "$own" ] && [ "$above" != "$own" ] && [ "$above" != "$mine" ] || continue
     echo page $(busybox sed -n 's/^CapEff:.//p;s/^Seccomp:.//p' $p/status) $mine $own >> /home/sandbox; done
 "#;
+/// By AXIOM's log. The graphics process ends twice at the start, because there is no `libGL.so.1`, in a way it chose itself, and Brave goes on without it.
+fn nothing_ended(log: &str) {
+    let bad: Vec<_> = log.lines().filter(|l| ["no memory left", "fault vec", "ended by its own filter", "panic"].iter().any(|w| l.contains(w))).collect();
+    assert!(bad.is_empty(), "something ended: {bad:#?}");
+}
 struct Day { d: Option<Desk>, said: Said, data: PathBuf, disk: PathBuf }
 /// AXIOM with Brave open, started from the menu. `files` are on the start-up disk, and what is in `/axiom/www` comes from a server on port 8000 too. Brave has said by then that its sandbox is on.
 /// `then` is for a script that goes on in the Terminal after that; `through` waits for it.
@@ -102,8 +108,8 @@ impl Day {
         self.d().r.until_line(|w| w.contains(" front ") && w.contains(" program "), "Brave in front");
     }
     fn shows(&mut self, words: &str) -> bool { self.d().r.windows().unwrap().iter().any(|w| w.contains(words)) }
-    /// Brave's title, without what it adds.
-    fn title(&mut self) -> String { let all = self.d().r.windows().unwrap(); all.iter().rev().find(|w| w.contains(" program ")).and_then(|w| w.split('"').nth(1)).unwrap_or("").to_string() }
+    /// Brave's title, with what it adds. Menus and hints are windows without one.
+    fn title(&mut self) -> String { let all = self.d().r.windows().unwrap(); all.iter().rev().filter(|w| w.contains(" program ")).filter_map(|w| w.split('"').nth(1)).find(|t| !t.is_empty()).unwrap_or("").to_string() }
     /// Opens an address in a new tab, where Brave takes what is typed without asking a page first, and says how long it took until the title was there. An address is typed again only while the tab is still a new one.
     fn tab(&mut self, address: &str, title: &str, patience: u64) -> Option<Duration> {
         self.d().keys("ctrl+t");
@@ -116,11 +122,93 @@ impl Day {
         loop {
             if self.shows(title) { return Some(begun.elapsed()); }
             if begun.elapsed() > Duration::from_secs(patience) { return None; }
-            if typed.elapsed() > Duration::from_secs(20) && self.shows("\"New Tab") { println!("  typed again: {address}"); self.d().keys("ctrl+l"); self.d().keys(&keys); typed = Instant::now(); }
+            if typed.elapsed() > Duration::from_secs(20) && self.shows("\"New Tab") { println!("  typed again: {address}"); keep_picture(self.d(), "typed-again"); self.d().keys("ctrl+l"); self.d().keys(&keys); typed = Instant::now(); }
             self.free();
             self.d().r.wait(title);
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+    /// Waits this long at most.
+    fn within(&mut self, seconds: u64, is: impl Fn(&mut Day) -> bool) -> bool {
+        let begun = Instant::now();
+        loop { if is(self) { return true; } if begun.elapsed() > Duration::from_secs(seconds) { return false; } self.free(); std::thread::sleep(Duration::from_millis(100)); }
+    }
+    /// Opens a page and turns the wheel over it: how long its title took, and how many dots of the screen the wheel changed.
+    fn visits(&mut self, address: &str, title: &str, name: &str) -> (Option<Duration>, usize) {
+        let took = self.tab(address, title, 60);
+        self.d().r.pass(8000, "pictures come after the title");
+        if !name.is_empty() { keep_picture(self.d(), name); }
+        let before = self.d().r.picture();
+        self.d().r.point(640, 500);
+        for _ in 0..5 { self.d().r.button("wheel-down", true); self.d().r.button("wheel-down", false); }
+        self.d().r.pass(3000, "the page moves, and draws what comes into sight");
+        let after = self.d().r.picture();
+        if !name.is_empty() { keep_picture(self.d(), &format!("{name}-down")); }
+        (took, before.chunks_exact(3).zip(after.chunks_exact(3)).filter(|(a, b)| a != b).count())
+    }
+    /// Plays the film to its end and says what its title was then, and how many seconds that took.
+    fn plays(&mut self, name: &str) -> Result<(String, f32), String> {
+        if self.tab("file:///axiom/film.html", "Film ready", 30).is_none() { return Err(format!("the film never came: {}", self.title())); }
+        self.d().r.click(640, 400, 1);
+        let (begun, mut kept) = (Instant::now(), name.is_empty());
+        while !self.shows("\"Film over") {
+            if self.shows("\"Film broken") || self.shows("\"Film refused") || begun.elapsed() > Duration::from_secs(180) { return Err(self.title()); }
+            if !kept && begun.elapsed() > Duration::from_secs(20) { keep_picture(self.d(), name); kept = true; }
+            self.free();
+            self.d().r.pass(500, "the film runs");
+        }
+        let (title, took) = (self.title(), begun.elapsed().as_secs_f32());
+        let n: Vec<f64> = title.split(' ').filter_map(|w| w.parse().ok()).collect();
+        if took <= 66.0 && n[2] > 1700.0 && n[1] <= n[2] / 10.0 { Ok((title, took)) } else { Err(format!("{title} after {took} s")) }
+    }
+    /// Takes two lines from a page to Notes, adds a letter and brings them back into a page's field. The number makes them different each time.
+    fn to_notes_and_back(&mut self, n: usize, pictures: bool) -> Result<String, String> {
+        if self.tab(&format!("file:///axiom/line.html?{n}"), "\"Line", 30).is_none() { return Err(format!("the page with the lines never came: {}", self.title())); }
+        self.d().r.pass(1000, "the page draws what is chosen");
+        self.d().keys("ctrl+c");
+        if !self.within(10, |d| d.shows("\"Line copied")) { return Err("the page was never asked for its text".into()); }
+        if pictures { keep_picture(self.d(), "clipboard-page"); }
+        self.d().keys("ctrl+w");
+        self.d().menu(NOTES);
+        let at: Vec<u32> = self.d().r.until_line(|w| w.contains(" front ") && !w.contains(" program "), "Notes in front").split(' ').filter_map(|n| n.parse().ok()).collect();
+        // All of what it has is replaced. With a letter that only Notes has added it can't be the page's own text that arrives.
+        self.d().keys("ctrl+a ctrl+v x");
+        if pictures { keep_picture(self.d(), "clipboard-notes"); }
+        self.d().keys("ctrl+a ctrl+c");
+        // Saved with its button, or AXIOM asks about it.
+        self.d().r.click(at[1] + at[3] - 52, at[2] + 18, 1);
+        self.d().keys("alt+f4");
+        self.forward();
+        if self.tab("file:///axiom/field.html", "\"Field", 30).is_none() { return Err(format!("the page with the field never came: {}", self.title())); }
+        self.d().r.click(640, 500, 1);
+        self.d().keys("ctrl+v");
+        let wanted: String = format!("Grüße für 5 €\nzweite Zeile {n}x").bytes().map(|b| format!("{b:02x}")).collect();
+        let there = self.within(10, |d| d.title().contains(&wanted));
+        if pictures { keep_picture(self.d(), "clipboard-field"); }
+        if there { Ok(self.title()) } else { Err(format!("wanted {wanted}, got {}", self.title())) }
+    }
+    /// Loads the large file. Brave asks where it may go, as it does everywhere.
+    fn fetches(&mut self, name: &str) -> Result<(), String> {
+        if self.tab("http://127.0.0.1:8000/large.bin", "wants to save", 30).is_none() { return Err(format!("Brave never asked where it may go: {:?}", self.d().r.windows())); }
+        self.d().r.pass(2000, "GTK draws its box");
+        if !name.is_empty() { keep_picture(self.d(), name); }
+        self.d().keys("ret");
+        if self.within(20, |d| !d.shows("wants to save")) { Ok(()) } else { Err("the box stays".into()) }
+    }
+    /// Prints a page into a file.
+    fn prints(&mut self, pictures: bool) -> Result<(), String> {
+        if self.tab("file:///axiom/violets.html", "\"Violets", 30).is_none() { return Err(format!("the page never came: {}", self.title())); }
+        self.d().keys("ctrl+p");
+        self.d().r.pass(8000, "Brave never says when it has drawn what it would print");
+        if pictures { keep_picture(self.d(), "pdf-print"); }
+        self.d().keys("ret");
+        if !self.within(30, |d| d.shows("\"Save File")) { return Err(format!("no box for the file: {:?}", self.d().r.windows())); }
+        self.d().r.pass(2000, "GTK draws its box");
+        if pictures { keep_picture(self.d(), "pdf-box"); }
+        self.d().keys("ret");
+        if !self.within(30, |d| !d.shows("\"Save File")) { return Err("the box stays".into()); }
+        self.d().r.pass(8000, "the file is written");
+        Ok(())
     }
     /// Waits for the script in the Terminal. Its window is behind Brave's.
     fn through(&mut self, what: &str) { while !self.d().r.windows().unwrap().iter().any(|w| w.contains(" term ") && w.ends_with("\" waits")) { self.free(); self.d().r.wait(what); std::thread::sleep(Duration::from_millis(200)); } }
@@ -136,9 +224,7 @@ impl Day {
         let mut d = self.d.take().unwrap();
         d.menu(0);
         let log = d.off("turning off after Brave");
-        // The graphics process ends twice at the start, because there is no `libGL.so.1`, and Brave goes on without it.
-        let bad: Vec<_> = log.lines().filter(|l| ["no memory left", "fault vec", "ended by its own filter", "panic"].iter().any(|w| l.contains(w))).collect();
-        assert!(bad.is_empty(), "something ended: {bad:#?}");
+        nothing_ended(&log);
         let t = inside_with(&format!("{}-after", self.said.item), &format!("cat /home/sandbox\n{script}"), &[], Some(&self.data)).replace('\r', "");
         has(&t, &["You are adequately sandboxed."]);
         let pages: Vec<Vec<&str>> = t.lines().filter_map(|l| l.strip_prefix("page ")).map(|l| l.split(' ').collect()).collect();
@@ -151,27 +237,18 @@ impl Drop for Day { fn drop(&mut self) {
     self.d = None; for f in [&self.data, &self.disk] { let _ = fs::remove_file(f); }
 } }
 
+/// The last three are to spare.
+const PAGES: [(&str, &str); 13] = [("en.wikipedia.org/wiki/Operating_system", "Operating system"), ("github.com/rust-lang/rust", "GitHub"), ("www.bbc.com/news", "BBC"), ("developer.mozilla.org", "MDN"), ("doc.rust-lang.org/book", "The Rust Programming Language"),
+    ("www.openstreetmap.org", "OpenStreetMap"), ("archive.org", "Internet Archive"), ("news.ycombinator.com", "Hacker News"), ("duckduckgo.com/?q=weather", "DuckDuckGo"), ("www.youtube.com/watch?v=aqz-KE-bpKQ", "Big Buck Bunny"),
+    ("www.rust-lang.org", "Rust Programming Language"), ("www.gutenberg.org", "Project Gutenberg"), ("www.kernel.org", "The Linux Kernel Archives")];
 /// Ten pages from the Internet and three to spare, for those that want to know first whether a person is there. Whether their pictures and letters are right only somebody who looks can say.
 #[test]
 #[ignore = "by hand: needs the Internet and AXIOM_DAY=folder"]
 fn day_pages() {
     let Some(mut day) = day("pages", 25, vec![], "", &[]) else { return };
-    let pages = [("en.wikipedia.org/wiki/Operating_system", "Operating system"), ("github.com/rust-lang/rust", "GitHub"), ("www.bbc.com/news", "BBC"), ("developer.mozilla.org", "MDN"), ("doc.rust-lang.org/book", "The Rust Programming Language"),
-        ("www.openstreetmap.org", "OpenStreetMap"), ("archive.org", "Internet Archive"), ("news.ycombinator.com", "Hacker News"), ("duckduckgo.com/?q=weather", "DuckDuckGo"), ("www.youtube.com/watch?v=aqz-KE-bpKQ", "Big Buck Bunny"),
-        ("www.rust-lang.org", "Rust Programming Language"), ("www.gutenberg.org", "Project Gutenberg"), ("www.kernel.org", "The Linux Kernel Archives")];
     let mut good = 0;
-    for (n, (address, title)) in pages.iter().enumerate() {
-        let took = day.tab(address, title, 60);
-        day.d().r.pass(8000, "pictures come after the title");
-        let name = format!("page-{:02}", n + 1);
-        keep_picture(day.d(), &name);
-        let before = day.d().r.picture();
-        day.d().r.point(640, 500);
-        for _ in 0..5 { day.d().r.button("wheel-down", true); day.d().r.button("wheel-down", false); }
-        day.d().r.pass(3000, "the page moves, and draws what comes into sight");
-        let after = day.d().r.picture();
-        keep_picture(day.d(), &format!("{name}-down"));
-        let moved = before.chunks_exact(3).zip(after.chunks_exact(3)).filter(|(a, b)| a != b).count();
+    for (n, (address, title)) in PAGES.iter().enumerate() {
+        let (took, moved) = day.visits(address, title, &format!("page-{:02}", n + 1));
         if took.is_some() && moved > 20_000 { good += 1; }
         let title = day.title();
         day.note(format!("{address}: {}, {moved} dots moved, \"{title}\"", took.map_or("no title".into(), |t| format!("{:.1} s", t.as_secs_f32()))));
@@ -209,46 +286,33 @@ fn day_video() {
     let (file, card) = wav("video");
     let card: Vec<&str> = card.iter().map(|a| a.as_str()).collect();
     let Some(mut day) = day("video", 10, vec![("/axiom/film.html", FILM.into()), ("/axiom/film.webm", film())], "", &card) else { return };
-    assert!(day.tab("file:///axiom/film.html", "Film ready", 30).is_some(), "{}", day.title());
-    day.d().r.click(640, 400, 1);
-    let begun = Instant::now();
-    let mut kept = false;
-    while !day.shows("\"Film over") && begun.elapsed() < Duration::from_secs(180) {
-        assert!(!day.shows("\"Film broken") && !day.shows("\"Film refused"), "{}", day.title());
-        if !kept && begun.elapsed() > Duration::from_secs(20) { keep_picture(day.d(), "video"); kept = true; }
-        day.free();
-        day.d().r.pass(500, "the film runs");
-    }
-    let title = day.title();
-    let begun_to_end = begun.elapsed().as_secs_f32();
-    day.note(format!("{title} after {begun_to_end:.0} s"));
+    let (title, took) = day.plays("video").unwrap();
+    day.note(format!("{title} after {took:.0} s"));
     day.over("");
     let all = heard(&file);
     let s = sounding(&all);
     let (long, tone) = (s.len() as f64 / 48000.0, hertz(s));
     day.note(format!("{long:.1} s of sound, {tone:.0} Hz"));
-    let n: Vec<f64> = title.split(' ').filter_map(|w| w.parse().ok()).collect();
-    assert!(begun_to_end <= 66.0, "{begun_to_end} s");
-    assert!(title.starts_with("Film over") && n[2] > 1700.0 && n[1] <= n[2] / 10.0, "{title}");
     assert!(long >= 55.0 && (tone - 440.0).abs() < 9.0, "{long} s, {tone} Hz");
     day.said.passed = true;
 }
 
+const MANY: usize = 50 << 20;
+/// A file that can't be made smaller, and its SHA-256.
+fn large() -> (Vec<u8>, String) {
+    let mut b = vec![0; MANY];
+    std::io::Read::read_exact(&mut fs::File::open("/dev/urandom").unwrap(), &mut b).unwrap();
+    let sum = sha256(&b).iter().map(|b| format!("{b:02x}")).collect();
+    (b, sum)
+}
 #[test]
 #[ignore = "by hand: needs the Internet and AXIOM_DAY=folder"]
 fn day_download() {
-    const MANY: usize = 50 << 20;
-    let mut b = vec![0; MANY];
-    std::io::Read::read_exact(&mut fs::File::open("/dev/urandom").unwrap(), &mut b).unwrap();
-    let sum: String = sha256(&b).iter().map(|b| format!("{b:02x}")).collect();
+    let (b, sum) = large();
     let then = format!("until [ \"$(busybox stat -c %s /home/Downloads/large.bin 2> /dev/null)\" = {MANY} ]; do busybox sleep 0.5; done\n");
     let Some(mut day) = day("download", 8, vec![("/axiom/www/large.bin", b)], &then, &[]) else { return };
     let begun = Instant::now();
-    // Brave asks where it may go, as it does everywhere.
-    assert!(day.tab("http://127.0.0.1:8000/large.bin", "wants to save", 30).is_some(), "{:?}", day.d().r.windows());
-    day.d().r.pass(2000, "GTK draws its box");
-    keep_picture(day.d(), "download");
-    day.d().keys("ret");
+    day.fetches("download").unwrap();
     day.through("the download");
     day.note(format!("{:.1} s", begun.elapsed().as_secs_f32()));
     day.d().r.pass(3000, "Brave looks through what it has fetched");
@@ -259,16 +323,17 @@ fn day_download() {
 }
 
 const LEAVES: usize = 30;
+fn leaf(n: usize) -> Vec<u8> {
+    let ([r, g, b], text) = (colour_of(n), "<p>A page has words, and people read them. ".repeat(200));
+    format!("<!doctype html><title>Leaf {n:02}</title><style>body {{ margin: 0 }} div {{ height: 700px; background: rgb({r},{g},{b}) }}</style><div></div>{text}<script>const held = new Uint8Array(5 << 20).fill({n})</script>").into_bytes()
+}
 /// Different ones, and far enough from each other to be told apart.
 fn colour_of(n: usize) -> [u8; 3] { [30 + (n % 5) as u8 * 50, 30 + (n / 5) as u8 * 35, 140] }
 #[test]
 #[ignore = "by hand: needs the Internet and AXIOM_DAY=folder"]
 fn day_tabs() {
-    let (names, text) = ((1..=LEAVES).map(|n| format!("/axiom/p/{n:02}.html")).collect::<Vec<_>>(), "<p>A page has words, and people read them. ".repeat(200));
-    let files = names.iter().enumerate().map(|(i, at)| {
-        let [r, g, b] = colour_of(i + 1);
-        (at.as_str(), format!("<!doctype html><title>Leaf {:02}</title><style>body {{ margin: 0 }} div {{ height: 700px; background: rgb({r},{g},{b}) }}</style><div></div>{text}<script>const held = new Uint8Array(5 << 20).fill({i} + 1)</script>", i + 1).into_bytes())
-    }).collect();
+    let names: Vec<_> = (1..=LEAVES).map(|n| format!("/axiom/p/{n:02}.html")).collect();
+    let files = names.iter().enumerate().map(|(i, at)| (at.as_str(), leaf(i + 1))).collect();
     let Some(mut day) = day("tabs", 20, files, "", &[]) else { return };
     let none = day.free();
     day.note(format!("{none} MB free without them"));
@@ -298,70 +363,174 @@ fn day_tabs() {
     day.said.passed = true;
 }
 
-#[test]
-#[ignore = "by hand: needs the Internet, pdftotext and AXIOM_DAY=folder"]
-fn day_pdf() {
-    const WORDS: &str = "Seventeen violets stand beside the harbour";
-    let page = format!("<!doctype html><title>Violets</title><h1>{WORDS}</h1>{}", "<p>More about them. ".repeat(100));
-    let Some(mut day) = day("pdf", 8, vec![("/axiom/violets.html", page.into_bytes())], "", &[]) else { return };
-    assert!(day.tab("file:///axiom/violets.html", "\"Violets", 30).is_some(), "{}", day.title());
-    day.d().keys("ctrl+p");
-    day.d().r.pass(8000, "Brave never says when it has drawn what it would print");
-    keep_picture(day.d(), "pdf-print");
-    let windows = day.d().r.windows().unwrap().len();
-    day.d().keys("ret");
-    while day.d().r.windows().unwrap().len() <= windows { day.d().r.wait("the box for the file"); }
-    day.d().r.pass(2000, "GTK draws its box");
-    keep_picture(day.d(), "pdf-box");
-    day.d().keys("ret");
-    while day.d().r.windows().unwrap().len() > windows { day.d().r.wait("the box to go"); }
-    day.d().r.pass(8000, "the file is written");
-    let t = day.over("echo LIST\nbusybox find /home -name '*.pdf'\necho OVER\n");
-    let at = part(&t, "LIST", "OVER").trim().to_string();
-    assert!(at.ends_with(".pdf") && !at.contains('\n'), "one PDF was to be there: {at}");
+/// Whether this computer's `pdftotext` finds the page's words in a PDF on AXIOM's disk, and how large that is.
+fn has_words(at: &str, data: &Path) -> u64 {
     let pdf = temp("day.pdf");
-    fs::write(&pdf, kept("pdf-file", &at, &day.data)).unwrap();
+    fs::write(&pdf, kept("pdf-file", at, data)).unwrap();
     let o = Command::new("pdftotext").arg(&pdf).arg("-").output().expect("pdftotext reads it");
     // Where a line of the page ends is no fault.
     let text = String::from_utf8_lossy(&o.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
     let size = fs::metadata(&pdf).unwrap().len();
     let _ = fs::remove_file(pdf);
-    day.note(format!("{at}, {size} bytes"));
     assert!(o.status.success() && text.contains(WORDS), "{text}\n{}", String::from_utf8_lossy(&o.stderr));
+    size
+}
+const WORDS: &str = "Seventeen violets stand beside the harbour";
+fn violets() -> Vec<u8> { format!("<!doctype html><title>Violets</title><h1>{WORDS}</h1>{}", "<p>More about them. ".repeat(100)).into_bytes() }
+#[test]
+#[ignore = "by hand: needs the Internet, pdftotext and AXIOM_DAY=folder"]
+fn day_pdf() {
+    let Some(mut day) = day("pdf", 8, vec![("/axiom/violets.html", violets())], "", &[]) else { return };
+    day.prints(true).unwrap();
+    let t = day.over("echo LIST\nbusybox find /home -name '*.pdf'\necho OVER\n");
+    let at = part(&t, "LIST", "OVER").trim().to_string();
+    assert!(at.ends_with(".pdf") && !at.contains('\n'), "one PDF was to be there: {at}");
+    let size = has_words(&at, &day.data);
+    day.note(format!("{at}, {size} bytes"));
     day.said.passed = true;
 }
 
+const LINES: &str = "<!doctype html><meta charset=utf-8><title>Line</title><style>pre { font-size: 40px }</style><pre id=p>Grüße für 5 €\nzweite Zeile </pre><script>p.append(location.search.slice(1)); onload = () => getSelection().selectAllChildren(p); document.oncopy = () => { document.title = 'Line copied' }</script>";
+const FIELD: &str = "<!doctype html><meta charset=utf-8><title>Field</title><style>* { margin: 0 } textarea { width: 100vw; height: 100vh; font-size: 40px }</style><textarea id=t></textarea><script>t.oninput = () => { document.title = 'Field ' + [...new TextEncoder().encode(t.value)].map(b => b.toString(16).padStart(2, '0')).join('') }</script>";
 #[test]
 #[ignore = "by hand: needs the Internet and AXIOM_DAY=folder"]
 fn day_clipboard() {
-    const LINE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Line</title><style>pre { font-size: 40px }</style><pre id=p>Grüße für 5 €\nzweite Zeile</pre><script>onload = () => getSelection().selectAllChildren(p); document.oncopy = () => { document.title = 'Line copied' }</script>";
-    const FIELD: &str = "<!doctype html><meta charset=utf-8><title>Field</title><style>* { margin: 0 } textarea { width: 100vw; height: 100vh; font-size: 40px }</style><textarea id=t></textarea><script>t.oninput = () => { document.title = 'Field ' + [...new TextEncoder().encode(t.value)].map(b => b.toString(16).padStart(2, '0')).join('') }</script>";
-    let Some(mut day) = day("clipboard", 8, vec![("/axiom/line.html", LINE_PAGE.into()), ("/axiom/field.html", FIELD.into())], "", &[]) else { return };
-    assert!(day.tab("file:///axiom/line.html", "\"Line", 30).is_some());
-    day.d().r.pass(1000, "the page draws what is chosen");
-    day.d().keys("ctrl+c");
-    while !day.shows("\"Line copied") { day.d().r.wait("the page to be asked for its text"); }
-    keep_picture(day.d(), "clipboard-page");
-    day.d().menu(NOTES);
-    day.d().r.until_line(|w| w.contains(" front ") && !w.contains(" program "), "Notes in front");
-    day.d().keys("ctrl+v x");
-    keep_picture(day.d(), "clipboard-notes");
-    // With a letter that only Notes has added it can't be the page's own text that arrives.
-    day.d().keys("ctrl+a ctrl+c");
-    // Or AXIOM asks about it before it turns off. The button is where Notes has it in a window of the size it opens with.
-    day.d().r.click(952, 229, 1);
-    day.forward();
-    assert!(day.tab("file:///axiom/field.html", "\"Field", 30).is_some());
-    day.d().r.click(640, 500, 1);
-    day.d().keys("ctrl+v");
-    let wanted: String = "Grüße für 5 €\nzweite Zeilex".bytes().map(|b| format!("{b:02x}")).collect();
-    let begun = Instant::now();
-    while !day.shows("\"Field ") && begun.elapsed() < Duration::from_secs(10) { day.d().r.wait("the text in the field"); }
-    while day.title().split(' ').nth(1).is_none_or(|t| t.len() < 4) && begun.elapsed() < Duration::from_secs(10) { day.d().r.wait("the text in the field"); }
-    keep_picture(day.d(), "clipboard-field");
-    let title = day.title();
-    day.note(title.clone());
-    assert!(title.contains(&wanted), "wanted {wanted}");
+    let Some(mut day) = day("clipboard", 8, vec![("/axiom/line.html", LINES.into()), ("/axiom/field.html", FIELD.into())], "", &[]) else { return };
+    let title = day.to_notes_and_back(1, true).unwrap();
+    day.note(title);
     day.over("");
+    day.said.passed = true;
+}
+
+/// A page that says in its title that it was clicked, and then what the script in the Terminal has counted: the KB in `/home` and in `/var/tmp`, the programs, and the bytes of the download and of the PDF.
+const CLICK: &str = "<!doctype html><title>Click 0</title><body style='height: 100vh; margin: 0; background: #246'><script>let n = 0; onpointerdown = async () => { const m = ++n; document.title = 'Click ' + m; let t = 'nothing'; try { t = (await (await fetch('state', { cache: 'no-store' })).text()).trim() } catch (e) {} if (m == n) document.title = `Click ${m} is ${t}` }</script>";
+struct Minute { at: f64, free: u64, home: u64, tmp: u64, click: f64 }
+fn median(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
+impl Day {
+    /// Back to the page that is clicked, the last of the tabs that stay.
+    fn home(&mut self) -> bool {
+        for n in 0..5 {
+            if self.within(1, |d| d.title().starts_with("Click")) { return true; }
+            if n > 1 { self.d().keys("esc"); }
+            let leaf = self.title().starts_with("Leaf");
+            self.d().keys(if leaf { "ctrl+9" } else { "ctrl+w" });
+        }
+        false
+    }
+    /// A click on that page, and what the page says then.
+    fn clicks(&mut self, n: usize) -> (f64, Vec<u64>) {
+        self.d().r.point(640, 500);
+        let (begun, title) = (Instant::now(), format!("\"Click {n}"));
+        self.d().r.button("left", true);
+        while !self.shows(&title) { assert!(begun.elapsed() < Duration::from_secs(60), "the page didn't hear click {n}: {}", self.title()); }
+        let took = begun.elapsed().as_secs_f64();
+        self.d().r.button("left", false);
+        assert!(self.within(20, |d| d.title().contains(" is ")), "the page never heard what there is: {}", self.title());
+        let title = self.title();
+        let said: Vec<u64> = title.split(" is ").nth(1).unwrap().split(' ').map_while(|n| n.parse().ok()).collect();
+        assert_eq!(said.len(), 5, "{title}");
+        (took, said)
+    }
+}
+#[test]
+#[ignore = "by hand: takes 8 hours and needs the Internet, ffmpeg, pdftotext and AXIOM_DAY=folder"]
+fn day_long() {
+    use std::io::Write;
+    const ROUNDS: usize = 6;
+    let of = |name: &str, usual: u64| std::env::var(name).map_or(usual, |n| n.parse().unwrap());
+    let (hours, round) = (of("AXIOM_DAY_HOURS", 8) as usize, of("AXIOM_DAY_ROUND", 10));
+    let (b, sum) = large();
+    // What is older than five rounds goes before the hour's next download and PDF come.
+    let then = format!(r#"busybox mkdir -p /tmp/s
+busybox cp /axiom/click.html /tmp/s/index.html
+busybox httpd -p 8001 -h /tmp/s
+( while :; do
+    busybox find /home/Downloads -type f -mmin +{} -exec busybox rm -f {{}} ';' 2> /dev/null
+    size() {{ busybox stat -c %s "$1" 2> /dev/null || echo 0; }}
+    set -- $(busybox du -sk /home) $(busybox du -sk /var/tmp)
+    echo $1 $3 $(busybox ls -d /proc/[0-9]* | busybox wc -l) $(size /home/Downloads/large.bin) $(size /home/Downloads/Violets.pdf) > /tmp/s/new
+    busybox mv /tmp/s/new /tmp/s/state
+    busybox sleep 15
+done ) > /dev/null 2>&1 &
+"#, 5 * round);
+    let names: Vec<_> = (1..=8).map(|n| format!("/axiom/p/{n:02}.html")).collect();
+    let mut files: Vec<(&str, Vec<u8>)> = names.iter().enumerate().map(|(i, at)| (at.as_str(), leaf(i + 1))).collect();
+    files.extend([("/axiom/www/large.bin", b), ("/axiom/click.html", CLICK.into()), ("/axiom/film.html", FILM.into()), ("/axiom/film.webm", film()), ("/axiom/line.html", LINES.into()), ("/axiom/field.html", FIELD.into()), ("/axiom/violets.html", violets())]);
+    // The sound goes nowhere, at the speed at which it would be heard.
+    let card = axiom_host::sound("none");
+    let card: Vec<&str> = if axiom_host::has_sound() { card.iter().map(|a| a.as_str()).collect() } else { vec![] };
+    let Some(mut day) = day("long", 20, files, &then, &card) else { return };
+    // With the one that Brave opened itself these are ten.
+    for n in 1..=8 { assert!(day.tab(&format!("file:///axiom/p/{n:02}.html"), &format!("\"Leaf {n:02}"), 60).is_some(), "{}", day.title()); }
+    assert!(day.tab("http://127.0.0.1:8001/", "\"Click 0", 60).is_some(), "{}", day.title());
+    day.d().r.pass(3000, "Brave leaves out a click on a page that it hasn't drawn yet");
+    let mut table = fs::File::create(std::env::var_os("AXIOM_PICTURES").map_or_else(folder, PathBuf::from).join("long.tsv")).unwrap();
+    writeln!(table, "seconds\tfree MB\thome KB\tvar-tmp KB\tprograms\tclick ms").unwrap();
+    let (begun, mut all, mut failed) = (Instant::now(), Vec::<Minute>::new(), std::collections::BTreeMap::<&str, (u32, u32, u32)>::new());
+    let mut minute = |day: &mut Day, all: &mut Vec<Minute>| -> Vec<u64> {
+        // Long enough for all of one item. Whoever waits longer hangs, and the test says so.
+        day.d().r.end = Instant::now() + Duration::from_secs(600);
+        assert!(day.home(), "the page to click never came back: {:?}", day.d().r.windows());
+        let (click, said) = day.clicks(all.len() + 1);
+        let free = day.free();
+        let m = Minute { at: begun.elapsed().as_secs_f64(), free, home: said[0], tmp: said[1], click };
+        writeln!(table, "{:.0}\t{free}\t{}\t{}\t{}\t{:.0}", m.at, m.home, m.tmp, said[2], click * 1000.0).unwrap();
+        all.push(m);
+        nothing_ended(&day.d().log());
+        said
+    };
+    for turn in 0..hours * ROUNDS {
+        let hourly = turn % ROUNDS == ROUNDS - 1;
+        for item in ["page", "leaf", "film", "notes", "download", "pdf"] {
+            if matches!(item, "download" | "pdf") && !hourly { continue; }
+            let said = minute(&mut day, &mut all);
+            let (address, title) = PAGES[turn % 10];
+            let how = match item {
+                "page" => match day.visits(address, title, "") { (Some(t), moved) if moved > 20_000 => Ok(format!("{address} {:.1} s", t.as_secs_f32())), (t, moved) => Err(format!("{address} {t:?}, {moved} dots moved")) },
+                "leaf" => day.tab("file:///axiom/violets.html", "\"Violets", 30).map(|t| format!("{:.1} s", t.as_secs_f32())).ok_or_else(|| day.title()),
+                "film" => day.plays("").map(|(t, s)| format!("{t} after {s:.0} s")),
+                "notes" => day.to_notes_and_back(turn + 1, false),
+                "download" if said[3] != 0 => Err(format!("the one before is still there: {} bytes", said[3])),
+                "pdf" if said[4] != 0 => Err(format!("the one before is still there: {} bytes", said[4])),
+                "download" => day.fetches("").and_then(|_| {
+                    for _ in 0..8 { day.d().r.pass(8000, "the script counts only now and then"); if minute(&mut day, &mut all)[3] == MANY as u64 { return Ok("50 MB".into()); } }
+                    Err("it isn't there".into())
+                }),
+                _ => day.prints(false).and_then(|_| {
+                    for _ in 0..4 { day.d().r.pass(8000, "the script counts only now and then"); let n = minute(&mut day, &mut all)[4]; if n > 1000 { return Ok(format!("{n} bytes")); } }
+                    Err("it isn't there".into())
+                }),
+            };
+            println!("  {:6.0} s, turn {turn}, {item}: {how:?}", begun.elapsed().as_secs_f32());
+            let f = failed.entry(item).or_default();
+            f.0 += 1;
+            if how.is_ok() { f.2 = 0; } else { (f.1, f.2) = (f.1 + 1, f.2 + 1); keep_picture(day.d(), &format!("long-{turn:02}-{item}")); }
+            assert!(f.2 < 2, "{item} failed twice in a row: {how:?}");
+        }
+        if hourly { minute(&mut day, &mut all); keep_picture(day.d(), &format!("long-hour-{}", turn / ROUNDS + 1)); }
+        let end = Duration::from_secs(round * 60 * (turn as u64 + 1));
+        while begun.elapsed() < end {
+            minute(&mut day, &mut all);
+            std::thread::sleep(end.saturating_sub(begun.elapsed()).min(Duration::from_secs(60)));
+        }
+    }
+    minute(&mut day, &mut all);
+    for (item, (times, bad, _)) in &failed { day.note(format!("{item} {} of {times}", times - bad)); }
+    let hour = |n: usize, of: fn(&Minute) -> f64| { let long = (round * 60) as f64 * ROUNDS as f64; median(all.iter().filter(|m| (m.at / long) as usize == n).map(of).collect()) };
+    let (free, files, click) = (|m: &Minute| m.free as f64, |m: &Minute| (m.home + m.tmp) as f64 / 1024.0, |m: &Minute| m.click);
+    for n in 0..hours { day.note(format!("hour {}: {:.0} MB free, {:.0} MB of files, a click {:.0} ms", n + 1, hour(n, free), hour(n, files), hour(n, click) * 1000.0)); }
+    let slowest = all.iter().map(|m| m.click).fold(0.0, f64::max);
+    day.note(format!("the slowest click {slowest:.1} s"));
+    day.d().r.end = Instant::now() + Duration::from_secs(600);
+    let t = day.over("busybox sha256sum /home/Downloads/large.bin\n");
+    assert!(t.contains(&sum), "{t}");
+    has_words("/home/Downloads/Violets.pdf", &day.data);
+    assert!(slowest <= 10.0 && hour(hours - 1, click) <= 2.0 * hour(0, click), "clicks became slow");
+    if hours > 2 {
+        let (then, now) = (hour(1, free), hour(hours - 1, free));
+        assert!(now + hour(hours - 1, files) - hour(1, files) >= 0.9 * then, "something holds more and more memory");
+        // Files that were needed once may stay. What they grow by in the last three hours says whether it ends.
+        assert!(hour(hours - 1, files) - hour(hours - 3, files) <= 0.1 * then, "the files grow without end");
+    }
     day.said.passed = true;
 }

@@ -659,12 +659,12 @@ Written on 2027-01-01, before anything was measured. Each item is a test of its 
 **The pages:** `en.wikipedia.org/wiki/Operating_system`, `github.com/rust-lang/rust`, `bbc.com/news`, `developer.mozilla.org`, `doc.rust-lang.org/book`, `openstreetmap.org`, `archive.org`, `news.ycombinator.com`, `duckduckgo.com/?q=weather` and the film "Big Buck Bunny" on `youtube.com`.
 To spare: `rust-lang.org`, `gutenberg.org`, `kernel.org`. One of them takes the place of a page that wants to know first whether a person is there, or shows nothing but a question about cookies.
 
-**Eight hours:** ten tabs stay open. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF and a picture of the screen; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
-Every minute a line says how much memory is free, how large `/home` and `/var/tmp` are (both lie in memory), how many programs there are, and how long it took from a click on a page until its title had changed. It passes when
+**Eight hours:** ten tabs stay open: Brave's own first one, eight pages from the disk and the page that is clicked. Pages from the Internet are opened and closed again, so that a site that grows by itself isn't taken for AXIOM. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF and a picture of the screen; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
+Every minute, but not in the middle of the film, a line says how much memory is free, how large `/home` and `/var/tmp` are (both lie in memory), how many programs there are, and how long it took from a click on a page until its title had changed. It passes when
 
 - no item failed twice in a row, and nothing ended as above;
-- the median of free memory in the last hour, with what `/home` and `/var/tmp` grew by added, is at most a tenth below that of the second hour. Files that grow without end are a failure too;
-- the median click takes at most twice as long in the last hour as in the first, and none took more than 10 seconds;
+- the median of free memory in the last hour, with what `/home` and `/var/tmp` grew by added, is at most a tenth below that of the second hour. Files that grow without end are a failure too: in the last three hours they grow by at most a tenth of what was free in the second;
+- the median click takes at most twice as long in the last hour as in the first, and none took more than 10 seconds. About 200 ms of each are Brave's own (*guessed*: Chromium collects changes of a title for that long);
 - AXIOM then turns off, and after a restart the last download and the last PDF are there.
 
 ## Stages

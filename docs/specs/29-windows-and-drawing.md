@@ -68,7 +68,7 @@ and Windows programs expect to be told.
 limit. Flags: 1 can be resized, 2 can fill the screen, 4 can be hidden. Others are error 22;
 someone else's window is error 9. A window that never calls it stays as today. Least size is
 at least 120 by 60, greatest at most 4096 by 4096 (`win_create`'s limit); a least above a
-greatest is error 22. 112 adds flag 8, what lies above bit 8, and a fifth argument; until then that argument must be 0.
+greatest is error 22. 112 adds flag 8, bits 8 to 11, a fifth argument, and state 3 of event 9; until then that argument must be 0.
 
 ### Event 9: the window has a new size
 

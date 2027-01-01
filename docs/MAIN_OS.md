@@ -100,7 +100,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | Fonts that people have work | Every font file of an ordinary Linux computer is in the list of a Windows program, or `AXIOM_TRACE=1` says why not; a line of Japanese in Noto Sans CJK | 109 |
 | Pictures from phones and websites open | Twenty moving GIFs, ten photos with a wide profile, twenty WebP files: beside another computer nobody sees a difference | 110 |
 | A slip in a Windows program can be taken back | In three small Windows programs a deleted paragraph comes back with Control+Z, and by the right button's menu | 111 |
-| Linux windows keep to what they were made for | Pull a terminal from Ubuntu smaller, line by line: never part of one. Mark a word, press the middle button in another program: it is there. No window has two titles | 112 |
+| Linux windows keep to what they were made for | Pull a terminal from Ubuntu smaller, line by line: never part of one. Mark a word, press the middle button in another Linux program: it is there. No window has two titles | 112 |
 | Windows programs reach the web, and no further than they should | `rclone` and `xh`, as their makers publish them, fetch a page by `https`; from a server with another name's certificate neither does | 113 |
 | A Windows package can be opened and taken back | The `.msi` of 7-Zip and of PuTTY: the program starts from the menu; after taking it out, a list of all files is as before | 114 |
 | Linux programs ask for files as they do elsewhere | A program that knows only the portal opens three pictures at once and saves one; the box names it and lies over its window | 116 |

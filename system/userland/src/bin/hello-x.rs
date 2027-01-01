@@ -9,6 +9,7 @@
 //! twice at once, and at E it asks and ends a second and a half later. At M it takes memory until AXIOM closes it, and at Q it ends with an error of its own.
 //! `--fits` opens a window larger than any screen here and writes into `/home/fits` each size it is told and each click. At S it asks for a small one, at L for one a little larger, at G for the large one again, and at K it
 //! says that it needs 1000 by 750, and asks for more.
+//! `--forward NAME MS` opens a window with that name and asks every so many milliseconds to lie above all others.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -71,6 +72,7 @@ fn main() {
     if a == "--child" { return helps(&mut s, base, root, &a[2..], std::env::args().nth(2).unwrap().parse().unwrap()); }
     if a == "--asks" { return asks(&mut s, window, root); }
     if a == "--fits" { return fits(&mut s, window, root); }
+    if a == "--forward" { return forward(&mut s, window, root); }
     if a == "--speed" { return speed(&mut s, window, gc, root); }
     let (protocols, delete) = (atom(&mut s, "WM_PROTOCOLS"), atom(&mut s, "WM_DELETE_WINDOW"));
     // 300 by 200, white until it is drawn on, and it wants to know when it can be seen.
@@ -91,6 +93,17 @@ fn main() {
     }
 }
 
+fn forward(s: &mut UnixStream, window: u32, root: u32) {
+    let (name, every) = (std::env::args().nth(2).unwrap(), std::env::args().nth(3).unwrap().parse().unwrap());
+    s.write_all(&request(1, 0, &[window, root, 0, 200 << 16 | 300, 1 << 16, 0, 2, 0x204080], &[])).unwrap();
+    s.write_all(&request(18, 0, &[window, 39, 31, 8, name.len() as u32], name.as_bytes())).unwrap();
+    s.write_all(&request(8, 0, &[window], &[])).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(every))).unwrap();
+    loop {
+        // What it hears is of no use here, but has to be taken. 0: the server is gone.
+        match s.read(&mut [0; 4096]) { Ok(0) => return, Ok(_) => continue, Err(_) => s.write_all(&request(12, 0, &[window, 1 << 6, 0], &[])).unwrap() }
+    }
+}
 fn fits(s: &mut UnixStream, window: u32, root: u32) {
     let out = std::fs::OpenOptions::new().append(true).create(true).open("/home/fits").unwrap();
     let say = |t: String| (&out).write_all(t.as_bytes()).unwrap();

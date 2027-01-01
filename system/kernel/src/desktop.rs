@@ -96,7 +96,7 @@ enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64
 /// What goes on once a text is saved.
 #[derive(Clone, Copy, PartialEq)]
 enum After { Nothing, Close, Stop(bool) }
-struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64 }
+struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64, /** How often a person had pressed something when its program last brought it forward. */ raised: u64 }
 #[derive(Clone, PartialEq)]
 enum Do { Terminal, /** One under `/apps`: its name, what starts it, and whether `/axiom/as-person` does that. */ App(String, String, bool), Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
@@ -235,6 +235,18 @@ pub fn win_for(id: u64, whose: impl FnOnce() -> Result<i32, i32>) -> Result<(), 
     desk().under_its_box(id);
     Ok(())
 }
+/// Keys and buttons so far.
+fn presses() -> u64 { let t = ps2::took(); t.keys + t.downs }
+/// A program brings its own window to the front: a browser that got another page while something lay over it. It may open a new window there at any time, so this gives it nothing new.
+/// Once for each key or click, or two that both want to be in front would fight without end.
+pub fn win_raise(id: u64) -> Result<(), i32> {
+    let Some(w) = mine(id) else { return Err(9) };
+    let (now, d) = (presses(), desk());
+    if d.wins.last().is_some_and(|w| w.id == id && !w.hidden) || w.raised == now { return Ok(()); }
+    w.raised = now;
+    d.raise(id);
+    Ok(())
+}
 /// The program to whose windows a box belongs that this one asks for: the nearest that has one, from itself upwards through those that started it. A launcher
 /// further up has nothing to do with it. One that has ended leads nowhere: whoever took over its children didn't start them.
 fn belongs(d: &Desk, p: &Rc<Proc>) -> i32 {
@@ -364,6 +376,11 @@ fn small(dir: &fs::Node, name: &str, least: usize, most: usize) -> Option<Vec<u8
     let mut b = vec![0; len];
     (n.read_at(0, &mut b) == Ok(len)).then_some(b)
 }
+/// Whether an app's program is there, an ordinary file in the app's own folder. No link is followed: a thousand long chains of them would take seconds, in which nobody else has a turn.
+fn has_program(dir: &fs::NodeRef, id: &str, start: &str) -> bool {
+    let Some(way) = start.strip_prefix("/apps/").and_then(|s| s.strip_prefix(id)).and_then(|s| s.strip_prefix('/')) else { return false };
+    way.split('/').try_fold(dir.clone(), |at, part| at.get(part)).is_some_and(|n| n.is_file())
+}
 /// Every app under `/apps` (46), in no order. Every program can write there until 50: whatever isn't what the workshop writes doesn't count, and nothing there may take long or much memory.
 fn each_app(mut f: impl FnMut(&str, apps::App, &fs::Node)) {
     const THINGS: usize = 1000;
@@ -375,7 +392,7 @@ fn each_app(mut f: impl FnMut(&str, apps::App, &fs::Node)) {
     for (id, n) in dir.list() {
         if !n.is_dir() { continue; }
         match small(&n, "App", 1, apps::MOST).as_deref().and_then(|b| apps::parse(&id, b)) {
-            Some(a) if fs::lookup(a.start).is_ok_and(|p| p.is_file()) => f(&id, a, &n),
+            Some(a) if has_program(&n, &id, a.start) => f(&id, a, &n),
             _ => wrong += 1,
         }
     }
@@ -664,7 +681,7 @@ impl Desk {
         let k = (id % 7) as i32 * 26;
         let x = ((self.w - w) / 2 + k - 60).clamp(0, (self.w - w).max(0));
         let y = ((self.h - BAR - h) / 2 + k - 50).clamp(TITLE + 4, (self.h - BAR - h - 4).max(TITLE + 4));
-        self.wins.push(Win { id, title: title.into(), x, y, w, h, body, hidden: false, face: Canvas::new(w, h), stale: true, bare: false, owner: 0 });
+        self.wins.push(Win { id, title: title.into(), x, y, w, h, body, hidden: false, face: Canvas::new(w, h), stale: true, bare: false, owner: 0, raised: presses() });
         self.dirty = true;
         id
     }

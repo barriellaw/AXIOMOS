@@ -1760,6 +1760,7 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
         0xA008 => match a[0] { 0 => desktop::screen_size(), 1 => desktop::free_size(), _ => return Err(22) },
         0xA00E => match a[0] { 0 => { crate::settings::apply()?; 0 } 1 => crate::settings::layout() as u64, _ => return Err(22) },
         0xA029 => { desktop::win_for(a[0], || named(a[1] as i32).ok().filter(|p| p.exited.get().is_none()).map(|p| p.pid).ok_or(3))?; 0 }
+        0xA02A => { desktop::win_raise(a[0])?; 0 }
         0xA00F => unnamed(What::Windows(p.pid), "windows", 0)?,
         0xA00A => { mem::user_mut(mem::CLOCK, 4096)?; let s = task::cur().space(); s.borrow_mut().clock = true; s.borrow().show_time(); 0 }
         _ => { log_passing!("[axiom] {} asked for unknown system call {n}", p.plain_name()); return Err(38) }

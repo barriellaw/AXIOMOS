@@ -23,6 +23,8 @@ pub fn is_name(s: &str) -> bool { !s.is_empty() && s.trim() == s && s.chars().co
 /// A kind of thing that an app opens: `http`, `html`.
 pub fn is_kind(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) }
 
+/// So many folders deep in its version's own an app's program lies at most: whoever looks whether it is there takes that many steps.
+const DEEPEST: usize = 32;
 /// None: this isn't what the workshop writes, and the app doesn't count.
 pub fn parse<'a>(id: &str, text: &'a [u8]) -> Option<App<'a>> {
     if text.len() > MOST || !is_id(id) { return None; }
@@ -35,7 +37,7 @@ pub fn parse<'a>(id: &str, text: &'a [u8]) -> Option<App<'a>> {
     }
     let [Some(name), Some(version), Some(start), person, opens] = all else { return None };
     let inside = start.strip_prefix("/apps/")?.strip_prefix(id)?.strip_prefix('/')?.strip_prefix(version)?.strip_prefix('/')?;
-    let good = is_name(name) && is_version(version) && inside.split('/').all(|p| !matches!(p, "" | "." | "..")) && person.is_none_or(|p| p == "yes") && opens.is_none_or(|o| o.split(' ').all(is_kind));
+    let good = is_name(name) && is_version(version) && inside.split('/').count() <= DEEPEST && inside.split('/').all(|p| !matches!(p, "" | "." | "..")) && person.is_none_or(|p| p == "yes") && opens.is_none_or(|o| o.split(' ').all(is_kind));
     good.then_some(App { name, version, start, person: person.is_some(), opens: opens.unwrap_or("") })
 }
 impl App<'_> { pub fn opens(&self, kind: &str) -> bool { is_kind(kind) && self.opens.split(' ').any(|k| k == kind) } }

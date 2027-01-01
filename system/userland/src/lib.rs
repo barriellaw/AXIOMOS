@@ -75,6 +75,8 @@ pub const SETTINGS: u64 = 0xA00E;
 pub const WIN_WAIT: u64 = 0xA00F;
 /// For which program a window is that this one made (46).
 pub const WIN_FOR: u64 = 0xA029;
+/// Brings a window of this program to the front.
+pub const WIN_RAISE: u64 = 0xA02A;
 
 pub fn cstr(s: impl AsRef<[u8]>) -> Vec<u8> { s.as_ref().iter().copied().filter(|b| *b != 0).chain([0]).collect() }
 /// What a translator was started with: its program and the words for it. Those programs know names only as text. Bytes that are none would

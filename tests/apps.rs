@@ -324,6 +324,9 @@ fn lies_in_an_app_file_are_refused() {
         assert_ne!(lie, TRUE);
         assert_eq!(parse("some", lie.as_bytes()), None, "{lie}");
     }
+    // No app lies deeper than 32 folders, and looking for its program takes that long at most.
+    let deep = |n: usize| TRUE.replace("bin/some", &vec!["d"; n].join("/"));
+    assert!(parse("some", deep(32).as_bytes()).is_some() && parse("some", deep(33).as_bytes()).is_none());
     for id in ["", "other", "Some", "..", "some/1.2.3", "so me"] { assert_eq!(parse(id, TRUE.as_bytes()), None, "{id}"); }
     let filled = |n: usize| { let more = n - TRUE.len() - 7; format!("{TRUE}").replace("opens ", &format!("opens {} ", "h".repeat(more + 6))) };
     assert!(parse("some", filled(MOST).as_bytes()).is_some() && filled(MOST).len() == MOST && parse("some", filled(MOST + 1).as_bytes()).is_none());

@@ -39,7 +39,7 @@ use tree::{Desktop, MAKERS, Server};
 struct Win { title: String, w: u16, h: u16, menu: Option<(u64, i32, i32)>, px: Vec<u32>, paints: usize }
 impl Win { fn at(&self, x: usize, y: usize) -> u32 { self.px[y * self.w as usize + x] } }
 #[derive(Default)]
-struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool, /** For which process each window is. */ whose: Vec<(u64, i32)>, /** Who started which process, and how often that was asked. */ family: BTreeMap<i32, i32>, asked: std::cell::Cell<u32> }
+struct Desk { wins: BTreeMap<u64, Win>, next: u64, full: bool, /** AXIOM's clipboard: how often it changed, and the text. */ clip: (u64, String), no_room: bool, /** Which windows were brought forward. */ raised: Vec<u64>, /** For which process each window is. */ whose: Vec<(u64, i32)>, /** Who started which process, and how often that was asked. */ family: BTreeMap<i32, i32>, asked: std::cell::Cell<u32> }
 impl Desktop for Desk {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64> {
         if self.full { return None; }
@@ -48,6 +48,7 @@ impl Desktop for Desk {
         Some(self.next)
     }
     fn is_for(&mut self, win: u64, process: i32) { self.whose.push((win, process)); }
+    fn raise(&mut self, win: u64) { assert!(self.wins.contains_key(&win)); self.raised.push(win); }
     fn size(&mut self, win: u64, w: u16, h: u16) -> bool { let v = self.wins.get_mut(&win).unwrap(); (v.w, v.h) = (w, h); true }
     fn paint(&mut self, win: u64, px: &[u32]) { let v = self.wins.get_mut(&win).unwrap(); assert_eq!(px.len(), v.w as usize * v.h as usize); v.px = px.to_vec(); v.paints += 1; }
     fn title(&mut self, win: u64, t: &str) { self.wins.get_mut(&win).unwrap().title = t.into(); }
@@ -920,6 +921,34 @@ fn keys_go_where_the_keyboard_is() {
     p.fine(&mut s, q(42, 2).w(kid).w(0));
     p.fine(&mut s, q(10, 0).w(kid));
     assert_eq!((focus(&mut s, &p), p.error(&mut s, q(42, 2).w(kid).w(0))), (w, 8));
+}
+/// A program that wants to lie above all others is put there by the desktop: a browser does that when it is given another page.
+#[test]
+fn a_program_brings_its_window_forward() {
+    let mut s = server();
+    let (mut a, mut b) = (P::new(&mut s), P::new(&mut s));
+    let w = shown(&mut s, &mut a, EVENTS);
+    let other = shown(&mut s, &mut b, EVENTS);
+    let desk = |s: &S| s.desk.wins.keys().copied().collect::<Vec<_>>();
+    let (first, second) = (desk(&s)[0], desk(&s)[1]);
+    let above = |w: u32, how: u32| q(12, 0).w(w).h(1 << 6).h(0).w(how);
+    a.fine(&mut s, above(w, 0));
+    assert_eq!(s.desk.raised, [first]);
+    b.fine(&mut s, above(other, 0));
+    // Also when the server itself had it on top already.
+    b.fine(&mut s, above(other, 0));
+    assert_eq!(s.desk.raised, [first, second, second]);
+    // Not by going down, above one certain other, with a window inside, one that isn't shown, or a menu.
+    let kid = a.window(&mut s, w, [0, 0, 20, 20], EVENTS, &[EVENTS]);
+    a.map(&mut s, kid);
+    let hidden = a.window(&mut s, ROOT, [0, 0, 20, 20], EVENTS, &[EVENTS]);
+    let menu = a.window(&mut s, ROOT, [0, 0, 20, 20], EVENTS | 1 << 9, &[1, EVENTS]);
+    a.map(&mut s, menu);
+    for r in [above(w, 1), above(w, 3), above(kid, 0), above(hidden, 0), above(menu, 0), q(12, 0).w(w).h(3 << 5).h(0).w(menu).w(0)] { a.fine(&mut s, r); }
+    assert_eq!(s.desk.raised.len(), 3);
+    // Nor another program's.
+    assert_ne!(b.error(&mut s, above(w, 0)), 0);
+    assert_eq!(s.desk.raised.len(), 3);
 }
 #[test]
 fn a_click_brings_the_keyboard_back() {

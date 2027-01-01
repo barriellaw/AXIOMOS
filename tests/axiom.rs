@@ -1932,13 +1932,16 @@ fn attack() {
     let me = call!(39);
     assert_eq!((call!(0xA029, small, me), call!(0xA029, small, call!(110)), call!(0xA029, small, me)), (0, 0, 0));
     for n in [0, -1, -me, i32::MIN as i64, i32::MAX as i64] { assert_eq!((why(call!(0xA029, small, n)), why(call!(0xA029, small + 1000, n))), (-3, -9), "{n}"); }
-    for w in [0, -1, i64::MIN, i64::MAX] { assert_eq!(why(call!(0xA029, w, me)), -9, "{w}"); }
+    for w in [0, -1, i64::MIN, i64::MAX] { assert_eq!((why(call!(0xA029, w, me)), why(call!(0xA02A, w))), (-9, -9), "{w}"); }
+    // To the front as often as it likes: it is moved once for each key or click.
+    for _ in 0..1000 { assert_eq!(call!(0xA02A, small), 0); }
+    assert_eq!(why(call!(0xA02A, small + 1000)), -9);
     // How large the screen is, and how large a window can be on it. Nothing else can be asked there.
     assert_eq!((call!(0xA008, 0), call!(0xA008, 1)), (1280 << 32 | 800, 1280 << 32 | 712));
     for n in [2, 1 << 32, -1, i64::MIN, i64::MAX] { assert_eq!(why(call!(0xA008, n)), -22, "{n}"); }
     let mut s = 0i32;
     let other = call!(57);
-    if other == 0 { call!(231, !(why(call!(0xA029, small, call!(39))) == -9 && why(call!(0xA029, small, me)) == -9) as i32); }
+    if other == 0 { call!(231, !(why(call!(0xA029, small, call!(39))) == -9 && why(call!(0xA029, small, me)) == -9 && why(call!(0xA02A, small)) == -9) as i32); }
     // It has ended, and nobody has asked how yet. Its window is nobody's then.
     let mut about = [0u8; 128];
     assert_eq!(call!(247, 1, other, about.as_mut_ptr(), 4 | 0x100_0000, 0), 0);
@@ -3084,6 +3087,12 @@ busybox mkdir -p /tmp/l13/1 l16; echo > /tmp/l13/1/it
 printf 'name A lie\nversion 1\nstart /apps/l16/1/it\n' > l16/App
 busybox mkdir -p l17/1/it
 printf 'name A lie\nversion 1\nstart /apps/l17/1/it\n' > l17/App
+lie l18 'name A lie\nversion 1\nstart /apps/l18/1/it\n'
+rm l18/1/it
+busybox ln -s ../../l4/1/it l18/1/it
+busybox mkdir l19
+busybox ln -s ../l4/1 l19/1
+printf 'name A lie\nversion 1\nstart /apps/l19/1/it\n' > l19/App
 lie L15 'name A lie\nversion 1\nstart /apps/L15/1/it\n'
 rm first/Icon
 busybox dd if=/dev/zero bs=2305 count=1 | busybox tr '\000' '\377' > first/Icon
@@ -9185,7 +9194,7 @@ fn a_link_opens_in_brave() {
     const COUNT: &str = "n=0; for p in /proc/[0-9]*; do busybox tr '\\0' ' ' < $p/cmdline 2> /dev/null | busybox grep '^/apps/brave/[^ ]*/brave ' | busybox grep -qv -e --type= && n=$((n + 1)); done; echo $n programs >> /home/many\n";
     let first = "busybox httpd -p 8000 -h /axiom/www\nx-www-browser http://127.0.0.1:8000/one.html\necho first gave $? >> /home/many\n";
     let second = format!("{COUNT}xdg-open http://127.0.0.1:8000/two.html\necho second gave $? >> /home/many\nbusybox sleep 4\n{COUNT}echo done >> /home/many\n");
-    let more = [&COLOURS[..], &[("/axiom/b", first), ("/axiom/c", &second)]].concat();
+    let more = [&COLOURS[..], &[("/axiom/b", first), ("/axiom/c", &second), ("/axiom/e", "xdg-open http://127.0.0.1:8000/one.html\n")]].concat();
     let Some(mut d) = desk_with_apps("bravelink", &data, &more) else { return };
     let run = |d: &mut Desk, what: &str| { d.keys("ctrl+alt+t"); d.r.until_waits(); d.keys(&format!("b u s y b o x spc s h spc slash a x i o m slash {what} ret")); };
     let begun = Instant::now();
@@ -9202,6 +9211,13 @@ fn a_link_opens_in_brave() {
     while d.r.windows().unwrap().iter().filter(|w| w.contains(" term ") && w.ends_with("\" waits")).count() != 2 { d.r.wait("the second script to be through"); }
     let all = d.r.windows().unwrap();
     assert_eq!(all.iter().filter(|w| w.contains(" program ")).count(), 1, "{all:?}");
+    // It lies in front of the Terminal now, or a person whose program covers it would see nothing. So it does after it was put away.
+    let in_front = |d: &mut Desk| { d.r.until_line(|w| w.contains(" front ") && w.contains(" program "), "Brave in front"); };
+    in_front(&mut d);
+    d.put_away("Two");
+    run(&mut d, "e");
+    while !mostly(&mut d, [0xA0, 0x14, 0x78]) { d.r.wait("the first page again"); }
+    in_front(&mut d);
     d.menu(0);
     d.off("turning off with Brave open");
     let t = inside_with("bravelink2", "cat /home/many\n", &[], Some(&data));
@@ -9327,6 +9343,26 @@ fn a_link_in_the_launcher_opens_in_brave() {
     let _ = fs::remove_file(data);
 }
 
+/// A program may bring its own window to the front, once for each key or click: two that always want to be there don't fight without end.
+#[test]
+fn programs_come_forward() {
+    if !ready() { return; }
+    let data = save_disk("forward", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_with("forward", &data, &[("/axiom/hello-x", &hello), ("/axiom/f", b"/axiom/hello-x --forward One 300 &\n/axiom/hello-x --forward Two 170 &\nwait\n")]);
+    d.terminal("b u s y b o x spc s h spc slash a x i o m slash f");
+    for w in ["One", "Two"] { d.r.until_window(w); }
+    d.keys("ctrl+alt+t");
+    let both = |d: &mut Desk| { let all = d.r.windows().unwrap(); all[all.len() - 2..].iter().all(|w| w.contains(" program ")) };
+    while !both(&mut d) { d.r.wait("both programs in front of the new Terminal"); }
+    d.r.pass(1000, "each has asked some times more, and nothing tells when it has given up");
+    let before = d.r.windows();
+    // More than once, because they would take turns. Each has a rhythm of its own, or the same one would always be the last.
+    for _ in 0..8 { d.r.pass(130, "nobody has pressed anything, so nothing may move"); assert_eq!(d.r.windows(), before); }
+    d.menu(0);
+    d.off("turning off with both there");
+    let _ = fs::remove_file(data);
+}
 /// A window that is larger than the screen gets as large as can be seen, wherever it was before, and hears of it. One that says it must be larger gets its way.
 #[test]
 fn a_window_fits_the_screen() {

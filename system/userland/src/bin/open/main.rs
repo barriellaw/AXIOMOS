@@ -26,6 +26,12 @@ fn told(at: &Path) -> Option<Vec<u8>> {
     f.take(apps::MOST as u64 + 1).read_to_end(&mut b).ok()?;
     Some(b)
 }
+/// Whether an app's program is there, an ordinary file to which no link leads on the way from the app's own folder, as in `has_program` in the kernel.
+fn has_program(id: &str, start: &str) -> bool {
+    let all: Vec<&Path> = Path::new(start).ancestors().take_while(|p| *p != Path::new("/apps").join(id)).collect();
+    // From above: what lies behind a link isn't even looked at.
+    all.iter().enumerate().rev().all(|(i, p)| fs::symlink_metadata(p).is_ok_and(|m| if i == 0 { m.is_file() } else { m.is_dir() }))
+}
 /// What starts the first app, by the name of its folder, that says it opens this kind.
 fn app_for(kind: &str) -> Option<(String, String, bool)> {
     const THINGS: usize = 1000;
@@ -35,7 +41,7 @@ fn app_for(kind: &str) -> Option<(String, String, bool)> {
     if there.len() > THINGS { return None; }
     let mut all: Vec<String> = there.into_iter().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).filter_map(|e| e.file_name().into_string().ok()).filter(|n| apps::is_id(n)).collect();
     all.sort();
-    all.iter().find_map(|id| { let b = told(&Path::new("/apps").join(id).join("App"))?; apps::parse(id, &b).filter(|a| a.opens(kind) && fs::metadata(a.start).is_ok_and(|m| m.is_file())).map(|a| (a.name.into(), a.start.into(), a.person)) })
+    all.iter().find_map(|id| { let b = told(&Path::new("/apps").join(id).join("App"))?; apps::parse(id, &b).filter(|a| a.opens(kind) && has_program(id, a.start)).map(|a| (a.name.into(), a.start.into(), a.person)) })
 }
 /// Starts a program that goes on by itself: the end of whoever asked, Control and C in its Terminal, and the files and settings that it has don't touch it. Says when the program has begun, or why not.
 fn start(words: &[Vec<u8>], person: bool) -> Result<(), i32> {

@@ -9,6 +9,8 @@ pub trait Desktop {
     fn create(&mut self, title: &str, w: u16, h: u16, menu: Option<(u64, i32, i32)>) -> Option<u64>;
     /// Says for which process a window is. A box in which that one, or what it started, asks for a file then belongs to it.
     fn is_for(&mut self, win: u64, process: i32);
+    /// Brings a window in front of all others, also one that was put away.
+    fn raise(&mut self, win: u64);
     fn size(&mut self, win: u64, w: u16, h: u16) -> bool;
     fn paint(&mut self, win: u64, px: &[u32]);
     fn title(&mut self, win: u64, t: &str);
@@ -632,6 +634,8 @@ impl<D: Desktop> Server<D> {
         }
         let asked = (new.2, new.3);
         if parent == ROOT && !menu && !only && shown { (new.2, new.3) = self.fits(id, asked); }
+        // In front of everything, not only of what this server knows of.
+        if order == Some(0) && next_to.is_none() && parent == ROOT && !menu && shown && let Some(desk) = self.window(id).and_then(|w| w.top.as_ref()).map(|t| t.desk) { self.desk.raise(desk); }
         // Whoever asked for more waits to hear what it got. Nothing is drawn for that.
         if new == old && !restacked { if asked != (new.2, new.3) { self.configured(id); } return Ok(()); }
         if new != old {

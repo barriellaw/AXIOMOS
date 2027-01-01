@@ -375,7 +375,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 113 | All stages | none | Only `winrun`. Agree with whoever builds 32: both change how work that goes on ends |
 | 114 | Stages 1 to 3 | none | Stages 1 and 2 need no QEMU |
 | 115 | All stages | none | Host only. Before stage 2 of 62 |
-| 116 | All stages | `desktop.rs`, `sys.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
+| 116 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
 | 117 | All stages | none | **First.** Touches the tests' shared file, so tell the others when it goes in |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of

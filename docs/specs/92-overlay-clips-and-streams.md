@@ -67,7 +67,7 @@ one that can say no.
 
 - The question of 51: `<app> wants to record your screen.`, with 51's buttons. **The kernel draws the choice** of a window or a whole screen, and remembers which app got which until that
   app ends. Op 4 answers 1 for anything else. A program can't name a window it wasn't given.
-- The portal asks in the name of the program that called it, whose number comes from the socket (`SO_PEERCRED`). The permission and the dot are that program's, never the portal's.
+- The portal asks in the name of the program that called it, whose number the bus gives (`GetConnectionUnixProcessID`; the socket's `SO_PEERCRED` is the bus itself, 116). The permission and the dot are that program's, never the portal's.
 - **As long as somebody looks,** a dot is in the bar, and over a full-screen game in the corner: it can be made small and not taken away. Clips and OBS alike.
 - Through the portal: the version of `org.freedesktop.portal.ScreenCast` whose pictures travel by PipeWire. **Not confirmed** how small a part of PipeWire is enough; stage 4 traces OBS and Brave. By X11's Composite
   (what OBS calls window capture): only windows the person picked exist for that program.

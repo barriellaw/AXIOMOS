@@ -5344,7 +5344,7 @@ fn app_images_wait_for_their_programs() {
         busybox ash -c '/programs/last 30 & sleep 0.4; kill -15 $!; wait $!; echo code $?; {look}'\necho D\n\
         busybox ash -c '/programs/fork; echo code $?; {look}; sleep 1.5; /programs/quick; {look}'\necho E\n/programs/deep\nbusybox ash -c '{look}'\necho F\n\
         busybox ash -c 'trap \"\" 1; /programs/hup; echo code $?'\n/programs/hup\necho code $?\necho G\n\
-        busybox ash -c 'HOLD=3 /programs/hold --ignored --exact holds_on --nocapture >/dev/null 2>&1 & sleep 0.3; /programs/quick & sleep 1.7; kill -15 $!; wait $!; echo code $?; /programs/quick'\necho H\n");
+        busybox ash -c 'HOLD=5 /programs/hold --ignored --exact holds_on --nocapture >/dev/null 2>&1 & sleep 0.3; /programs/quick & sleep 1.7; kill -15 $!; wait $!; echo code $?; /programs/quick'\necho H\n");
     let t = with_files("apps", &script, &[("/programs/app", &app), ("/programs/quick", &quick), ("/programs/last", &last), ("/programs/fork", &fork), ("/programs/deep", &deep), ("/programs/hup", &hup), ("/programs/hold", &fs::read(std::env::current_exe().unwrap()).unwrap())], None);
     assert_eq!(part(&t, "A", "B"), "in /tmp/.appimage-app-0\nin /tmp/.appimage-app-1\nstill here\nthere: .appimage-app-0\nstill here\nthere:\n");
     let b = part(&t, "B", "C");
@@ -5354,7 +5354,7 @@ fn app_images_wait_for_their_programs() {
     assert_eq!(part(&t, "D", "E"), "code 4\nthere: .appimage-fork-0\nstill here\nquick\nthere:\n");
     assert_eq!(part(&t, "E", "F"), "deep 1100\nthere:\n");
     assert_eq!(part(&t, "F", "G").lines().filter(|l| !l.contains("angup")).collect::<Vec<_>>(), ["lived", "code 0", "code 129"]);
-    // Whoever only waits for another package says so, and can be ended.
+    // Whoever only waits for another package says so after a second, and can be ended. Both have to get that far while it is held.
     let g = part(&t, "G", "H");
     assert_eq!(g.lines().filter(|l| !l.contains("erminated")).collect::<Vec<_>>(), ["Waiting until another package is done.", "code 143", "Waiting until another package is done.", "quick"], "{g}");
 }

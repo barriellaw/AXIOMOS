@@ -263,3 +263,81 @@ fn brave_isnt_offered_where_it_has_no_room() {
     d.off("turning off after a safe start");
     for f in [small, data] { let _ = fs::remove_file(f); }
 }
+/// A disk with Brave, started by somebody with too little memory for it, here to a smaller scale: AXIOM says so, changes nothing on that disk, and with enough memory all of it is there again.
+#[test]
+fn too_little_memory_loses_nothing() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("toolittle", 704 << 10);
+    const SUMS: &str = "busybox sha256sum /apps/brave/1/* /home/mine\n";
+    let fill = (0..6).map(|n| format!("busybox dd if=/dev/urandom of=/apps/brave/1/{n} bs=1M count=50 2> /dev/null\n")).collect::<String>();
+    let sums = |t: &str| t.lines().filter(|l| l.contains("  /")).map(|l| l.trim().to_string()).collect::<Vec<_>>();
+    let all = sums(&inside_with("toolittle1", &format!("mkdir /apps\nmkdir /apps/brave\nmkdir /apps/brave/1\n{fill}echo mine > /home/mine\n{SUMS}"), &[], Some(&data)));
+    assert_eq!(all.len(), 7);
+    let before = sha256(&fs::read(&data).unwrap());
+    // The last of the two sizes that is given counts.
+    let mut d = desk_on(axiom_host::Net::None, "toolittle2", Some(&data), &[], &["-no-reboot", "-fw_cfg", "name=opt/axiom/anymemory,string=1", "-m", "256"]);
+    d.appears(1);
+    d.r.until_window("Some files weren't brought back");
+    keep_picture(&mut d, "too-little");
+    d.menu(0);
+    let said = d.off("turning off with too little memory");
+    assert!(before == sha256(&fs::read(&data).unwrap()), "the disk was changed\n{said}");
+    assert_eq!(sums(&inside_with("toolittle3", SUMS, &[], Some(&data))), all);
+    let _ = fs::remove_file(data);
+}
+/// The real one, from its makers: on a disk as `cargo run` makes it, or on a finished disc. Installing, a page from the Internet, GTK's box to save it, what Brave says of its sandbox; and after another start it is still there.
+#[test]
+#[ignore = "by hand: fetches 160 MB from the Internet; AXIOM_PICTURES=folder, and AXIOM_FULL=FILE.iso for a finished disc"]
+fn the_real_brave() {
+    if !ready() { return; }
+    let (data, own) = (save_disk("realbrave", 2560 << 10), temp("realbrave.img"));
+    let disk = std::env::var_os("AXIOM_FULL").map(PathBuf::from).unwrap_or_else(|| { axiom_host::make_disk_with(&own, &[], Default::default(), axiom_host::browser(false).unwrap()).unwrap(); own.clone() });
+    let start = |name: &str| { let mut d = desk_of(axiom_host::computer_on(axiom_host::Net::Open, &disk, Some(&data)).unwrap(), Some("yes"), name, ROOMY); d.r.end = Instant::now() + Duration::from_secs(240); d.appears(1); d };
+    let window = |d: &mut Desk| d.r.windows().unwrap().iter().any(|w| w.contains(" program ") && !w.contains("\"Get Brave"));
+    // Brave asks the page before it obeys Ctrl+L, and until a busy page has answered, the page gets what is typed. So it is typed again when nothing came of it.
+    let goes_to = |d: &mut Desk, keys: &str, title: &str| for n in 0.. {
+        assert!(n < 4, "Brave never showed {title}: {:?}", d.r.windows());
+        d.keys("ctrl+l");
+        d.r.pass(1000, "Brave never says when its address bar is ready");
+        d.keys(keys);
+        let typed = Instant::now();
+        while !there(d, title) && typed.elapsed() < Duration::from_secs(10) { d.r.wait(title); }
+        if there(d, title) { d.r.pass(2000, "the page is drawn"); return; }
+    };
+    let (mut d, begun) = (start("realbrave1"), Instant::now());
+    says(&mut d, &["Brave is a web browser."]);
+    press(&mut d, "Install");
+    // Longer than `says` waits.
+    loop { let p = d.r.picture(); if shown(&p, "is in the menu now.", &draw::UI).is_some() { break; } assert!(shown(&p, "Try again", &draw::UI).is_none(), "it failed"); d.r.wait("Brave to be installed"); }
+    println!("installed after {:?}", begun.elapsed());
+    keep_picture(&mut d, "real-ready");
+    press(&mut d, "Open Brave");
+    while !window(&mut d) { d.r.wait("Brave's window"); }
+    d.r.pass(6000, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
+    keep_picture(&mut d, "real-first");
+    goes_to(&mut d, "e x a m p l e dot c o m ret", "Example Domain");
+    keep_picture(&mut d, "real-page");
+    d.keys("ctrl+s");
+    d.r.pass(4000, "the box to save a page opens");
+    keep_picture(&mut d, "real-save");
+    d.keys("ret");
+    d.r.pass(3000, "the page is saved");
+    goes_to(&mut d, "b r a v e shift+semicolon slash slash s a n d b o x ret", "Sandbox Status");
+    keep_picture(&mut d, "real-sandbox");
+    d.keys("alt+f4");
+    while window(&mut d) { d.r.wait("Brave's window to go"); }
+    d.menu(0);
+    d.off("turning off with Brave installed");
+    let t = inside_with("realbrave2", "busybox df -m /home\nbusybox du -sm /apps/brave\nbusybox find /home/Downloads\ncat /apps/brave/App\nbusybox ls -1 /apps/brave /tmp\n", &[], Some(&data));
+    println!("{t}");
+    let mut d = start("realbrave3");
+    d.r.pass(8000, "a newer one would be asked for and offered by now");
+    assert!(!there(&mut d, "Get Brave"), "it is offered again");
+    d.menu(LINE);
+    while !window(&mut d) { d.r.wait("Brave's window after another start"); }
+    d.r.pass(5000, "Brave draws its first page");
+    keep_picture(&mut d, "real-again");
+    d.menu(0);
+    d.off("turning off with Brave open");
+    for f in [data, own] { let _ = fs::remove_file(f); }
+}

@@ -9030,7 +9030,7 @@ fn a_full_disc_has_its_apps() {
     if !ready() { return; }
     let iso = temp("fulldisc.iso");
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
-    axiom_host::make_iso_with(&iso, &[], "With it: With an icon 1\n", stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello).into_iter().collect()).unwrap();
+    axiom_host::make_iso_with(&iso, &[], "With it: With an icon 1\n", stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello).into_iter().collect(), Default::default()).unwrap();
     for how in ["cd", "stick"] {
         let data = save_disk(&format!("fulldisc{how}"), 1024);
         let c = axiom_host::computer_on(axiom_host::Net::Closed, &iso, Some(&data)).unwrap();

@@ -63,18 +63,28 @@ pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.
 /// `programs/outside` holds programs for the tests; the test that wants them adds them itself.
-pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { make_disk_with(to, extra, image::Files::new()) }
+pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { make_disk_with(to, extra, image::Files::new(), image::Files::new()) }
 /// The same with files that are in memory already, such as those of `apps`.
-pub fn make_disk_with(to: &Path, extra: &[(&str, &Path)], more: image::Files) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra, more)?)?) }
+pub fn make_disk_with(to: &Path, extra: &[(&str, &Path)], more: image::Files, browser: image::Files) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra, more, browser)?)?) }
 /// The same as a disc. `about` says what is on it: on the disc, and in AXIOM's `/axiom/build.txt`.
-pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> { make_iso_with(to, extra, about, image::Files::new()) }
+pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> { make_iso_with(to, extra, about, image::Files::new(), image::Files::new()) }
 /// The same with files that are in memory already.
-pub fn make_iso_with(to: &Path, extra: &[(&str, &Path)], about: &str, more: image::Files) -> io::Result<()> {
-    let mut files = gather(extra, more)?;
+pub fn make_iso_with(to: &Path, extra: &[(&str, &Path)], about: &str, more: image::Files, browser: image::Files) -> io::Result<()> {
+    let mut files = gather(extra, more, browser)?;
     files.insert("/axiom/build.txt".into(), about.into());
     std::fs::write(to, iso::build(&files, about)?)
 }
-fn gather(extra: &[(&str, &Path)], mut files: image::Files) -> io::Result<image::Files> {
+/// The program that fetches Brave, with what Brave needs: the third part of a disk. Otherwise why this computer can't give it. `public` is for a disc that may be passed on, so it also brings the licences.
+pub fn browser(public: bool) -> Result<image::Files, String> {
+    let mut files = image::browser_libraries().map_err(|l| format!("this computer lacks {}", l.join(", ")))?;
+    if public { let of = image::packages(&files).map_err(|e| e.to_string())?; image::add_licences(&mut files, &of).map_err(|e| e.to_string())?; }
+    let certs = Path::new(ROOT).join("system/certs/brave");
+    for (at, from) in [("/axiom/get-brave", PathBuf::from(GET_BRAVE)), ("/axiom/brave.keys", certs.join("keys.gpg")), ("/axiom/brave.address", certs.join("address"))] {
+        files.insert(at.into(), std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?);
+    }
+    Ok(files)
+}
+fn gather(extra: &[(&str, &Path)], mut files: image::Files, browser: image::Files) -> io::Result<image::Files> {
     image::add_tree(&mut files, Path::new(SYSTEM), "")?;
     image::add_tree(&mut files, &Path::new(ROOT).join("programs"), "/programs")?;
     files.retain(|at, _| !at.starts_with("/programs/outside/"));
@@ -84,6 +94,8 @@ fn gather(extra: &[(&str, &Path)], mut files: image::Files) -> io::Result<image:
     }
     image::add_zones(&mut files)?;
     image::add_libraries(&mut files);
+    // Last, so that whatever another program brought along stays as that one needs it.
+    for (at, b) in browser { files.entry(at).or_insert(b); }
     image::tells_nothing(&files)?;
     Ok(files)
 }

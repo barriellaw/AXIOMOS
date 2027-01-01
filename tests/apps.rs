@@ -500,3 +500,24 @@ fn get_sh_believes_only_the_right_key() {
     for h in &homes { let _ = std::process::Command::new("gpgconf").arg("--homedir").arg(h).args(["--kill", "all"]).output(); fs::remove_dir_all(h).unwrap(); }
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A disk as `cargo run` makes it lets people install Brave, and so does a disc, with the licences of what it holds. One for a script is as small as before.
+#[test]
+fn a_normal_disk_offers_brave() {
+    if let Err(why) = axiom_host::browser(true) { return common::skip(&why); }
+    let run = |args: &[&str]| { let o = std::process::Command::new(std::env::var("CARGO_BIN_EXE_axiom-os").unwrap()).args(args).output().unwrap(); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); String::from_utf8(o.stdout).unwrap() };
+    let program = fs::read(axiom_host::GET_BRAVE).unwrap();
+    let holds = |b: &[u8], what: &[u8]| b.windows(what.len()).any(|w| w == what);
+    for (flag, name) in [("--disk", "offers.img"), ("--iso", "offers.iso")] {
+        let to = temp(name);
+        run(&[flag, to.to_str().unwrap()]);
+        let b = fs::read(&to).unwrap();
+        fs::remove_file(&to).unwrap();
+        assert!(holds(&b, &program[..4096]) && holds(&b, b"https://brave-browser-apt-release.s3.brave.com/"), "{name} doesn't offer Brave");
+        assert!(holds(&b, b"GNU LIBRARY GENERAL PUBLIC LICENSE") == (flag == "--iso"), "{name}: licences");
+        // GitHub takes no larger file, and every build goes there.
+        assert!(b.len() < 100 << 20, "{name} has {} MB", b.len() >> 20);
+    }
+    let list = run(&["--packages"]);
+    assert!(list.lines().count() > 50 && list.lines().all(|l| l.split(' ').count() == 4) && list.lines().any(|l| l.contains(" gtk+3.0 ")), "{list}");
+}

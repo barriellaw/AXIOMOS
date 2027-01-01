@@ -21,10 +21,11 @@ cargo run -- FLAGS
   --disk FILE      only write the disk image
   --iso FILE       only write AXIOM as a disc (an ISO file)
   --about FILE     with --iso: a text about the disc, put on it as BUILD.TXT
+  --packages       only list the packages that the libraries on such a disc come from
   --cd FILE        start AXIOM from this disc, not from the code here";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, apps: bool, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, apps: bool, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, packages: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -37,6 +38,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--no-data" => w.no_data = true,
             "--no-net" => w.no_net = true,
             "--apps" => w.apps = true,
+            "--packages" => w.packages = true,
             "--add" => w.add.push(must(next, "a file or folder")?),
             "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
@@ -68,6 +70,11 @@ fn run(w: Want) -> io::Result<i32> {
         println!("{}", name.as_deref().unwrap_or("That address isn't in the kernel's instructions."));
         return Ok(if name.is_some() { 0 } else { 1 });
     }
+    if w.packages {
+        let files = axiom_host::image::browser_libraries().map_err(|l| io::Error::other(format!("this computer lacks {}", l.join(", "))))?;
+        for p in axiom_host::image::packages(&files)? { println!("{} {} {} {}", p.name, p.version, p.source, p.source_version); }
+        return Ok(0);
+    }
     let mut add = Vec::new();
     for p in &w.add {
         let p = p.canonicalize().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))?;
@@ -79,7 +86,7 @@ fn run(w: Want) -> io::Result<i32> {
         let apps = if w.apps { not_public(to)?; apps()? } else { Apps::default() };
         let mut about = match &w.about { Some(f) => std::fs::read_to_string(f).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", f.display())))?, None => "AXIOM OS\n".into() };
         if w.apps { about = format!("{}\n\nWith it: {}\n\nThis disc needs a computer with 2 GB of memory. All of it is read at the start, which takes a while.\n", about.trim_end(), apps.names.join(", ")); }
-        axiom_host::make_iso_with(to, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), &about, apps.files)?;
+        axiom_host::make_iso_with(to, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), &about, apps.files, browser(true))?;
         print!("{}", apps.said);
         println!("Wrote {}, {} MB", to.display(), std::fs::metadata(to)?.len() / 1_000_000);
         return Ok(0);
@@ -100,7 +107,7 @@ fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
     if let (true, Some(to)) = (w.apps, &w.disk) { not_public(to)?; }
     let apps = if w.apps { apps()? } else { Apps::default() };
     let data = if w.disk.is_some() { None } else { keep(w)? };
-    axiom_host::make_disk_with(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), apps.files)?;
+    axiom_host::make_disk_with(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), apps.files, if w.script.is_some() { Default::default() } else { browser(false) })?;
     print!("{}", apps.said);
     if w.disk.is_some() {
         println!("Wrote {}", disk.display());
@@ -119,6 +126,10 @@ fn not_public(to: &Path) -> io::Result<()> {
         return Err(io::Error::other("The full image can't go into builds/: that folder is public, and the apps on it are other people's. Whether each may be passed on has to be settled first."));
     }
     Ok(())
+}
+/// What lets people install Brave, or nothing and a sentence. AXIOM works without it.
+fn browser(public: bool) -> axiom_host::image::Files {
+    axiom_host::browser(public).unwrap_or_else(|why| { eprintln!("Brave can't be installed in this AXIOM: {why}."); Default::default() })
 }
 #[derive(Default)]
 struct Apps { files: axiom_host::image::Files, /** Each with its version */ names: Vec<String>, /** What to say about them once they are on the disk */ said: String }
@@ -145,7 +156,10 @@ fn start(w: &Want, disk: &Path, data: Option<(PathBuf, std::fs::File)>) -> io::R
     if net == Net::Open && !axiom_host::has_network() { eprintln!("This QEMU was built without its own network, so AXIOM starts without one."); }
     match &w.script { Some(s) => script(net, disk, s, at), None => window(net, disk, &w.log, at) }
 }
-const ROOM: u64 = 256 << 20;
+/// Brave takes half a gigabyte, twice that while it is updated, and each half of the file has to hold everything. The file takes up only what is used.
+const ROOM: u64 = 2560 << 20;
+/// For a start with a window or with kept files, which are all in memory: installing Brave needs this much. With more than 2,816, this kind of computer puts some of it where AXIOM doesn't look.
+const MEMORY: [&str; 2] = ["-m", "2560"];
 /// The file AXIOM keeps its files in, made first when it isn't there. Holding on to it tells
 /// another start of AXIOM that it is in use.
 fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
@@ -165,6 +179,7 @@ fn keep(w: &Want) -> io::Result<Option<(PathBuf, std::fs::File)>> {
 fn absent(e: io::Error) -> io::Error { io::Error::new(e.kind(), format!("the virtual computer (qemu-system-x86_64) didn't start: {e}")) }
 fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Path>) -> io::Result<i32> {
     let mut c: Command = axiom_host::computer_on(net, disk, data)?;
+    c.args(MEMORY);
     if !axiom_host::has_sound() { eprintln!("This computer's QEMU has no sound card AXIOM can use, so AXIOM will be silent."); }
     else if let Some(way) = axiom_host::speaker() { c.args(axiom_host::sound(way)); }
     else { eprintln!("QEMU found no way to play sound on this computer, so AXIOM will be silent."); c.args(axiom_host::sound("none")); }
@@ -186,7 +201,7 @@ fn window(net: Net, disk: &Path, log: &Option<Option<PathBuf>>, data: Option<&Pa
 }
 /// Shows what the script prints as it arrives, leaving out what the firmware says first.
 fn script(net: Net, disk: &Path, script: &Path, data: Option<&Path>) -> io::Result<i32> {
-    let mut c = axiom_host::scripted_on(net, disk, script, data)?.args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
+    let mut c = axiom_host::scripted_on(net, disk, script, data)?.args(if data.is_some() { &MEMORY[..] } else { &[] }).args(["-serial", "stdio"]).stdout(Stdio::piped()).spawn().map_err(absent)?;
     let (mut from, mut all, mut shown, mut buf) = (c.stdout.take().unwrap(), Vec::new(), None, [0u8; 4096]);
     loop {
         let n = from.read(&mut buf)?;

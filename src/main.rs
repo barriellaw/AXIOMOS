@@ -82,7 +82,7 @@ fn run(w: Want) -> io::Result<i32> {
         axiom_host::make_iso_with(to, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), &about, apps.files)?;
         print!("{}", apps.said);
         println!("Wrote {}, {} MB", to.display(), std::fs::metadata(to)?.len() / 1_000_000);
-        if w.apps { println!("Don't pass this file on: Brave Software hasn't said yes yet."); }
+        if w.apps { println!("{NOT_FOR_OTHERS}"); }
         return Ok(0);
     }
     if let Some(cd) = &w.cd {
@@ -103,9 +103,14 @@ fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
     let data = if w.disk.is_some() { None } else { keep(w)? };
     axiom_host::make_disk_with(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), apps.files)?;
     print!("{}", apps.said);
-    if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
+    if w.disk.is_some() {
+        println!("Wrote {}", disk.display());
+        if w.apps { println!("{NOT_FOR_OTHERS}"); }
+        return Ok(0);
+    }
     start(w, disk, data)
 }
+const NOT_FOR_OTHERS: &str = "Don't pass this file on: Brave Software hasn't said yes yet.";
 /// Whatever lies in the folder `builds` beside `save-build.sh` is published with the next push. Goes by where a file would really be, after links and `..`.
 fn not_public(to: &Path) -> io::Result<()> {
     let mut at = to.to_path_buf();

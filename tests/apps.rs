@@ -379,6 +379,12 @@ fn the_flag_says_what_it_cannot_do() {
     let b = fs::read(&iso).unwrap();
     for what in ["With it: Some App 1.2.3\n", "2 GB of memory"] { assert!(b.windows(what.len()).filter(|w| *w == what.as_bytes()).count() == 2, "{what}"); }
     fs::remove_file(&iso).unwrap();
+    let disk = temp("apps-flag-full.img");
+    let (code, said) = disc("--disk", &disk);
+    assert!(code == Some(0) && said.contains("Don't pass this file on: Brave Software hasn't said yes yet."), "{said}");
+    fs::remove_file(&disk).unwrap();
+    // Nor does either get into git by accident, where one would write it without thinking.
+    for f in ["axiom.iso", "axiom.img"] { assert!(std::process::Command::new("git").args(["check-ignore", "-q", f]).current_dir(env!("CARGO_MANIFEST_DIR")).status().unwrap().success(), "{f}"); }
     let public = dir.join("repo/builds");
     fs::create_dir_all(public.join("deeper")).unwrap();
     fs::write(dir.join("repo/save-build.sh"), "").unwrap();

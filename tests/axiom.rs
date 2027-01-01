@@ -9080,6 +9080,15 @@ fn brave_opens_from_the_menu() {
     while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the page"); }
     keep_picture(&mut d, "brave-menu");
     assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" term ") || w.contains(" message ")));
+    // Once more while it is open: another window of the same program, and nobody says that Brave stopped.
+    d.menu(BRAVE);
+    while d.r.windows().unwrap().iter().filter(|w| w.contains(" program ")).count() != 2 { d.r.wait("Brave's second window"); }
+    d.r.pass(2000, "the second start ends by itself, and only a message would tell");
+    keep_picture(&mut d, "brave-twice");
+    println!("{:?}", d.r.windows());
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" message ")), "{:?}", d.r.windows());
+    d.keys("alt+f4");
+    while d.r.windows().unwrap().iter().filter(|w| w.contains(" program ")).count() != 1 { d.r.wait("the second window to go"); }
     d.keys("alt+f4");
     while d.r.windows().unwrap().iter().any(|w| w.contains(" program ")) { d.r.wait("the window to go"); }
     d.menu(0);
@@ -9315,13 +9324,17 @@ fn brave_opens_after_a_hard_end() {
         d.r.pass(500, "the same");
         d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
         while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait(&format!("the page at the {start} start")); }
-        // Its lock is on the disk by then.
         if start == "first" { d.r.pass(6000, "AXIOM saves every few seconds, and says nothing when it has"); }
         let _ = d.c.kill();
         let _ = d.c.wait();
+        if start == "first" {
+            // The lock has to be there for the second start to mean anything. Looked for in a copy, or that look would be an ordinary start and end in between.
+            let copy = temp("bravehard-copy.img");
+            fs::copy(&data, &copy).unwrap();
+            has(&inside_with("bravehard2", "busybox find /home -name 'Singleton*'\n", &[], Some(&copy)), &["SingletonLock"]);
+            let _ = fs::remove_file(copy);
+        }
     }
-    let t = inside_with("bravehard2", "busybox find /home -name 'Singleton*'\n", &[], Some(&data));
-    has(&t, &["SingletonLock"]);
     let _ = fs::remove_file(data);
 }
 /// The way of a real link: the launcher's own library looks for a browser. There is no network here, so the page itself never comes.
@@ -9334,7 +9347,8 @@ fn a_link_in_the_launcher_opens_in_brave() {
     while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
     // GitHub, in the line at the bottom.
     d.r.tap(1096, 732);
-    while !d.r.windows().unwrap().iter().any(|w| w.contains("Brave\"")) { d.r.wait("Brave, which opens the link"); }
+    // Its title says where it went. Opened without the address it would show something of its own.
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("\"github.com - Brave\"")) { d.r.wait("Brave with the address of the link"); }
     d.r.pass(4000, "the picture for a person should show what Brave makes of it");
     keep_picture(&mut d, "launcher-link");
     println!("{:?}", d.r.windows());

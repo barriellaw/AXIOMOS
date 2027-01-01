@@ -46,7 +46,7 @@ allowed it. A browser that asked that way had no sandbox and didn't know. Now it
 - What these three need from the kernel, the window server and the disk.
 - The filter and the separate rooms that Brave's sandbox is made of.
 - The recipe that builds Brave from source, and the one for the launcher.
-- Both present and ready on a fresh AXIOM; Brave as what opens links.
+- The launcher present and ready on a full AXIOM, Brave offered at the first start; Brave as what opens links.
 
 ## Out of scope
 
@@ -578,7 +578,7 @@ With `--script`, `--disk`, `--add`, `--data` and, since stage 8, `--iso` it goes
 - **What is asked for is hostile.** An address is UTF-8, has at most 8,192 bytes, something after `://`, and no space, no control character and no letter that can't be seen. An app gets one argument that begins with `http://`, `https://` or `/`, never one that it could take for an option: the part before `://` is handed on in small letters. No shell is involved.
 - It starts the app apart from whoever asked: a session of its own, `/dev/null` for input and output, no other open file, `/home` as its folder, signals and the rights of new files as at any start, and the same variables that the desktop gives a program, **not those of the program that asked**: an AppImage has paths of its own libraries in them, and Brave would load those. The list of them is in `system/apps.rs`, which the kernel reads too. Control+C, the end of the program that had the link, or its closed terminal don't touch the app.
 - It doesn't wait for the app, because many programs wait for it. For an app with `person yes` it makes the room itself, with the function that `as-person` uses, so that it knows whether the app's own program began. It ends with 0 when that is so, 1 for a wrong use, 2 when the file isn't there, 3 when nothing opens that, 4 when it couldn't be started. So does `xdg-open` elsewhere. Many programs read neither that nor what it says: where its errors don't go to a terminal, it also shows its sentence in a message.
-- Without an app for it: `Nothing here opens web pages. Brave comes with AXIOM's full image.`
+- Without an app for it: `Nothing here opens web pages yet.`, and where `Get Brave` is, that it can be had there.
 - Whether a browser is open already is the browser's business: Brave finds its first window through its profile and gives it the address. Then it asks to lie above all others (`ConfigureWindow`), and its window comes in front of what covers it, also after it was put away: otherwise a person who clicked would see nothing.
   For that there is `WIN_RAISE` (`0xA02A`: window; 0 when done, 9 for a window that isn't the caller's), which the X server calls for a shown window of a program that asks to be on top of all, not for menus and not above one certain other. A box for a file or a question comes along in front of its window. It gives no more than opening a new window does: whoever asks all the time can take the front, and with it the next keys, while a person types elsewhere. Once for each key or click, or two programs that both want to be in front would fight without end.
 - **In Files,** a double-click on an `.html` or `.htm` file goes to `/axiom/open` when an app says that it opens `html`. That goes by the name alone, before anything looks into the file. Without such an app everything is as before, and Notes opens a page. `.pdf` the same, else what was said before. Brave says `pdf`, because one was seen in it on 2027-01-01.
@@ -596,7 +596,7 @@ The key was published in the same release as the files and nowhere else that we 
 ### Two images
 
 `axiom.iso` stays small and is what `save-build.sh` makes. `cargo run -- --iso FILE --apps` makes
-the full one, with Brave and the launcher in it. **The full
+the full one, with the launcher in it (and Brave, once it is back). **The full
 image never goes in `builds/`**, and isn't given to anyone before Brave's answer: making one says so, and a place in `builds/` is refused, also by way of a link, and also for a disk with `--apps`. The full one is
 what a person who installs AXIOM should get; the small one is for work on AXIOM.
 
@@ -639,6 +639,34 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 3. That version will be old by then. Enter the newest in the recipe and build it, which takes about 21 minutes to fetch and 2 hours and 16 minutes to compile.
 4. Before anybody else gets it: Brave Software's yes in writing, for the name and the logo; a `Release` build, which needs `brave_services_key`; and an answer about licences for H.264 and AAC. All of it is under "Open questions".
 
+### A day in it (stage 9)
+
+Written on 2027-01-01, before anything was measured. Each item is a test of its own in `tests/axiom/day.rs`, by hand, because they need the Internet, the real Brave, `ffmpeg` and `pdftotext`. Each is run three times, and all three have to pass.
+
+**The same for all:** Brave is the makers' own package, installed by `Get Brave` and started from the menu with no options of ours. 2,560 MB of memory, KVM, a save disk of 2,560 MB, the network open. At the beginning of every run `brave://sandbox` says `You are adequately sandboxed.`, and `/proc` says of every page's process that it has no rights, a filter, and a room for numbers that isn't the Terminal's: the first is only what Brave believes.
+**No program may end in a way that it didn't choose.** AXIOM shows a message only for a program that owned a window, and a page's process owns none, so AXIOM's log is searched for `no memory left`, `fault vec` and `ended by its own filter`. One exception, because it is known and does no harm: Brave's graphics process ends twice at the start, for want of `libGL.so.1`.
+
+| Item | Passes when |
+|---|---|
+| Ten pages, without signing in | The title is there within 60 seconds, the wheel moves the page, and somebody who looks at the pictures finds its text and pictures right |
+| A film | 60 seconds of VP9, 1280 by 720, 30 pictures a second, with a tone of 440 Hz in Opus, from the disk and as wide as the page. It plays to its end within 66 seconds, loses at most a tenth of its pictures, and at least 55 seconds of sound with 440 Hz, 9 more or fewer, reach the sound card |
+| A download | 50 MB from a server inside AXIOM are in `/home/Downloads`, and after a restart their SHA-256 is right |
+| 30 tabs | 30 different pages from the disk, each with 200 paragraphs and a script that holds 5 MB. Ctrl+Tab through all of them shows each one's title and colour within 20 seconds. Brave may load one again; one that crashed has no colour |
+| A PDF | Ctrl+P, `Save as PDF`, the box for the file. After a restart `pdftotext` on this computer finds the words of the page |
+| Copy and paste | Two lines with `ü` and `€` go from a page to Notes, and with one letter more from there into a page's field, unchanged to the byte |
+| Eight hours | As below |
+
+**The pages:** `en.wikipedia.org/wiki/Operating_system`, `github.com/rust-lang/rust`, `bbc.com/news`, `developer.mozilla.org`, `doc.rust-lang.org/book`, `openstreetmap.org`, `archive.org`, `news.ycombinator.com`, `duckduckgo.com/?q=weather` and the film "Big Buck Bunny" on `youtube.com`.
+To spare: `rust-lang.org`, `gutenberg.org`, `kernel.org`. One of them takes the place of a page that wants to know first whether a person is there, or shows nothing but a question about cookies.
+
+**Eight hours:** ten tabs stay open. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF and a picture of the screen; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
+Every minute a line says how much memory is free, how large `/home` and `/var/tmp` are (both lie in memory), how many programs there are, and how long it took from a click on a page until its title had changed. It passes when
+
+- no item failed twice in a row, and nothing ended as above;
+- the median of free memory in the last hour, with what `/home` and `/var/tmp` grew by added, is at most a tenth below that of the second hour. Files that grow without end are a failure too;
+- the median click takes at most twice as long in the last hour as in the first, and none took more than 10 seconds;
+- AXIOM then turns off, and after a restart the last download and the last PDF are there.
+
 ## Stages
 
 1. **`prctl` answers truthfully.** No other stage or spec needed. Built.
@@ -651,17 +679,19 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 7. **The Brave recipe**: built from source, its sum recorded, that build used in all tests. Built.
 8. **On from the start:** the full image, icons in the menu, links open in Brave, the launcher's recipe ("On from the start" above). Built. Before anybody gets that image: Brave's answer, and a `Release` build.
 9. **A day in it:** ten named web pages, a video, a download, 30 tabs, printing to PDF, copy and
-   paste with Notes.
+   paste with Notes ("A day in it" above). First in QEMU, then on the reference PC, which waits for 40 and for drivers.
 
 ## Done when
 
 - Everything in stage 9 works with the sandbox on, for 8 hours, on the reference PC.
-- A fresh full image shows Brave and the ArtCraft launcher in the menu, and both open without a
-  download.
+- A fresh full image shows the ArtCraft launcher in the menu, which opens without a download, and
+  `Get Brave`, which installs Brave. With Brave back on the image ("Putting Brave back"), both open without a download.
 - PhotoCraft or another Craft app, installed by the launcher inside AXIOM, opens and saves a
   picture.
 
 ## Tests
+
+Tests named here that need a Brave on the disk went with `b604829` and come back with it ("Putting Brave back"). Stage 9 uses the makers' own package.
 
 - `others_go_on_when_many_end`: how long nobody else has a turn when hundreds of threads or programs end that are taken over and asked for signals.
 - `prctl_tells_the_truth`: names, signals, children and flags compared with this computer's Linux through a small

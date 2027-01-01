@@ -42,9 +42,10 @@ Several agents build AXIOM at once, each with a whole `cargo test` beside the ot
 | `.cargo/config.toml` | **new**. Names the runner |
 | `tests/run.sh` | **new**. The runner |
 | `tests/seeds.sh` | **new**. The files without QEMU again and again, each time with new numbers |
-| `tests/common/mod.rs` | `temp` with a number for each test; `said`; `attempt_with` and `missing` use them |
+| `tests/common/mod.rs` | `temp` with a number for each test; `kept_at`; `attempt_with` uses it |
 | `tests/common/dice.rs` | **new**. `start` |
-| `tests/axiom.rs` | `desk_of` and `Drop for Desk` |
+| `tests/axiom.rs`, `tests/network.rs`, `tests/iso.rs` | Every file that is given to `-serial file:`, and the picture in `Desk::off`, by `kept_at`; `Drop for Desk`. `a_window_hears_at_once_that_a_sound_ended` leaves its `wtold.data` behind today |
+| `tests/run.rs` | **new**. `a_failed_run_is_kept`, and the tests of `temp` and `start` |
 | `tests/rules.rs` | **new**. The rules |
 | `tests/filter.rs`, `tests/locks.rs`, `tests/notes.rs`, `tests/packets.rs`, `tests/pictures.rs`, `tests/saves.rs`, `tests/services.rs`, `tests/sound.rs`, `tests/squeeze.rs`, `tests/xserver.rs`, `tests/kit.rs`, `tests/files_list.rs`, `tests/apps.rs`, `tests/fetch.rs`, `tests/kept.rs`, `tests/settings.rs`, `tests/font.rs`, `tests/driven.rs`, `tests/names.rs`, `tests/open.rs`, `tests/file_box.rs`, `tests/processor.rs` | Where their numbers begin |
 | `again.sh` | `AXIOM_KEEP` for each run |
@@ -62,7 +63,7 @@ Several agents build AXIOM at once, each with a whole `cargo test` beside the ot
 - **The same word in the same test gives the same path,** as today. Tests rely on it.
 - **A thread without a name gets 0.** Tests start such threads and some run scripts in them (`std::thread::scope` around `inside`). They share their words with each other, as today, and never with a test's own thread. So a test that makes a file in its own thread and looks for it from another must hand the path over. Whoever builds this looks through every `spawn` in `tests/` that leads to `temp`.
 - The test's name isn't in the path. A socket's path may have 107 bytes on Linux, the longest test name has 58, and `again.sh` has a folder of its own in front.
-- Names that are made without `temp`, such as `axiom-letters-` in `tests/font.rs`, have the process in them and are used by one test each. They stay. `axiom-shows.ppm` in `tests/axiom.rs` has neither: it goes through `said`.
+- Names that are made without `temp`, such as `axiom-letters-` in `tests/font.rs`, have the process in them and are used by one test each. They stay. `axiom-shows.ppm` in `tests/axiom.rs` has neither: it goes through `kept_at`.
 
 ### What a run keeps
 
@@ -80,16 +81,18 @@ For a test, `tests/run.sh`:
 
 1. Makes `target/axiom-runs/<date>T<time>Z-<its process>-<test file>/`, such as `20270101T210312Z-4711-axiom`. If it can't, it starts the test without keeping anything and says so in one line. **A full disk or a missing folder never makes a test fail that would have passed.**
 2. Starts the test with `AXIOM_KEEP=<that folder, whole path>`. Its two outputs go on to where they went, each to its own, and both into `output.txt`.
-3. Waits for the test, then for the two copies, **for at most 5 seconds:** a virtual computer that a test left behind still has the output open, and would hold them for ever.
-4. Ends with the test's own exit code, or 128 and the signal's number.
+3. Waits for the test, then for the two copies, **for at most 5 seconds:** a virtual computer that a test left behind still has the output open, and would hold them for ever. Then it ends the two copies, or `| tail -3` would still wait for them.
+4. Ends with the test's own exit code. When a signal ended the test, the runner ends itself by the same one, so that cargo names it as it does today and ends with 101.
 
-A test that passed leaves only a line in `target/axiom-runs/all.tsv`, and its folder is deleted. Otherwise the folder stays, `about.txt` is written into it, and the last line on the error output is:
+**Control+C ends the test as it does today.** In bash both simple ways are wrong (tried): a test started with `&` doesn't hear it, and for one in front the runner ends too, before it has written anything. So the runner starts the test in front, with a `trap` of its own for 2, 15 and 1 that only notes them, and `about.txt` is there from the start with `when`, `commit`, `with` and `arguments`; the rest comes at the end. One without `ended with:` was stopped from outside, and its folder stays.
+
+A test that passed leaves only a line in `target/axiom-runs/all.tsv`, and its folder is deleted. Otherwise the folder stays, `about.txt` is written into it, and the last line on the error output is, with the whole path, because `save-build.sh` runs the tests in a folder of its own:
 
 ```
-What this run said is in target/axiom-runs/20270101T210312Z-4711-axiom
+What this run said is in /home/someone/AXIOM_OS/target/axiom-runs/20270101T210312Z-4711-axiom
 ```
 
-`all.tsv` has one line for each run of a test file, appended in one write, with tabs: date and time in UTC, test file, `passed` or `failed`, seconds, commit, `+` when there were changes that aren't committed, the variables of step "about", the arguments. Tabs and line ends in an argument become spaces.
+`all.tsv` has one line for each run of a test file, appended in one write, with tabs: date and time in UTC, test file, `passed` or `failed`, how many tests passed and how many failed (from `test result:`), seconds, commit, `+` when there were changes that aren't committed, the variables of step "about", the arguments. Tabs and line ends in an argument become spaces. A run in which no test ran leaves no line: `cargo test NAME` starts every test file, and `-- --list` runs none. The commit is read at the beginning, with `git --no-optional-locks`, or an agent that commits meanwhile finds the index locked.
 
 `about.txt`:
 
@@ -104,35 +107,37 @@ busy: 23.10 of 16 processors when it began, 31.52 when it ended; 1204 MB of memo
 again: AXIOM_READ_ALL=1 ./again.sh axiom:a_hostile_program_cannot_reach_the_kernel 20 8
 ```
 
-- **Of the variables only those that begin with `AXIOM_`** are written down, without `AXIOM_KEEP`. The others can hold secrets, and GitHub's copy is public.
-- `failed:` and `again:` have a line for each test that `output.txt` says `test <name> ... FAILED` about, at most 20. Where a run ended without saying so (a signal, `abort`), `failed: none named` and `again:` with `cargo test --test <file>`.
+- **Of the variables only those that begin with `AXIOM_`** are written down, without `AXIOM_KEEP` and without those that `build.rs` sets by `cargo:rustc-env` (26 of them, such as `AXIOM_SYSTEM`): cargo hands them to the runner too. Their names are read from `build.rs`. The others can hold secrets, and GitHub's copy is public.
+- `failed:` and `again:` have a line for each test in the last list that `output.txt` has under `failures:`, at most 20. The lines `test <name> ... FAILED` look otherwise with `-q`, and with `--nocapture` and one thread. `again.sh` refuses tests that are marked `ignored`: for those `cargo test --test <file> <name> -- --ignored --exact`. Where a run ended without saying so (a signal, `abort`), `failed: none named` and `again:` with `cargo test --test <file>`.
 - `busy` is from `/proc/loadavg`, `nproc` and `/proc/meminfo`. What can't be read is left out.
 - Afterwards at most 20 folders stay: the oldest go, by their names. **Only folders directly in `target/axiom-runs` whose name has exactly that shape are ever deleted,** never through a link, and not one that is younger than a day while its process is still there.
 
-**What AXIOM said.** `said(word, end)` in `tests/common/mod.rs` gives `$AXIOM_KEEP/<test>/<word>.<end>` and makes the folder, or `temp("<word>.<end>")` without `AXIOM_KEEP`. In the thread's name everything but letters, digits and `_` becomes `-`; a thread without a name is `other`.
+**What AXIOM said.** `kept_at(word, end)` in `tests/common/mod.rs` gives `$AXIOM_KEEP/<test>/<word>.<end>` and makes the folder, or `temp("<word>.<end>")` without `AXIOM_KEEP`. In the thread's name everything but letters, digits and `_` becomes `-`; a thread without a name is `other`.
 
-- `attempt_with` and `desk_of` put the serial line there, and `Drop for Desk`, when the test is failing, a last picture of the screen (`stuck.ppm`, as `again.sh` has it today). With `AXIOM_KEEP` those files aren't deleted by the test. `AXIOM_PICTURES` goes on working.
+- `attempt_with`, `desk_of` and the dozen places that start QEMU by themselves (`hard_times`, `tone` and others: look for `-serial`) put the serial line there, and `Drop for Desk`, when the test is failing, a last picture of the screen (`stuck.ppm`, as `again.sh` has it today). With `AXIOM_KEEP` those files aren't deleted by the test. `AXIOM_PICTURES` goes on working.
 - A word that is used a second time in one test gets `-2`, `-3`: the start before a restart is often the one that matters.
 - **Disks aren't kept.** They are 100 MB and more, hold this computer's libraries, and the command makes them again.
 - What was said when nothing failed is deleted with the folder. Before that one whole run may need some 100 MB there (**not confirmed**: measure it, and write the number into `docs/BUILD_AND_TEST.md`).
 
 **`again.sh`** gives each run `AXIOM_KEEP=$to`, the folder it has already. It starts the test file itself, so the runner isn't in the way.
 
-**On GitHub** a step `if: failure()` uploads `target/axiom-runs` as `axiom-runs`. The log there is public already, and the folder holds nothing else: output, AXIOM's serial lines, pictures of AXIOM's own screen.
+**On GitHub** a step `if: failure() || cancelled()` uploads `target/axiom-runs` as `axiom-runs`. A job that ran out of time or was replaced by a newer one counts as cancelled. The log there is public already, and the folder holds nothing else: output, AXIOM's serial lines, pictures of AXIOM's own screen.
 
 ### Random numbers
 
 ```rust
 /// Where a test's random numbers begin: `n`, unless AXIOM_SEED says to take others. Never 0, which xorshift never leaves.
 pub fn start(n: u64) -> u64
+/// The same with the seed given, for its test.
+fn from(n: u64, seed: u64) -> u64
 ```
 
 - Without `AXIOM_SEED`, or when it is 0, the answer is `n`: every test does exactly what it does today. Otherwise it is `n ^ seed`, stirred once (the finishing steps of `splitmix64`), and 1 in place of 0. What isn't a number from 0 to 2^64 - 1 is an error with a sentence, not 0.
-- Each call says `random numbers from AXIOM_SEED=<seed>` on the error output, so that it stands in the output of a failed test.
+- With a seed, the first call of each test says `random numbers from AXIOM_SEED=<seed>` on the error output, so that it stands in the output of a failed test.
 - Files without `mod common` take it with `#[path = "common/dice.rs"] mod dice;`. The ten `struct Dice` stay as they are: they differ in what they offer, and one for all would change what every test throws.
 - **It is used where nonsense is made, and only there.** A test that compares with a fixed result, or asserts how many of its trials went well, keeps its number. Before a place is changed its test runs with 200 seeds. One that fails then has found a fault in AXIOM, or has an assertion that held by luck: the first is mended or written down in `docs/STATUS.md`, in a commit of its own, the second gets a reason in a comment and keeps its number.
 
-**Every night** `nightly.yml` runs the files that need no QEMU ten times, each time with another `AXIOM_SEED` from the clock and the round, `--no-fail-fast`, for at most 60 minutes, and keeps `target/axiom-runs` when something failed. GitHub starts such a file only from the branch `main`, so the owner decides when it gets there; until then `workflow_dispatch` doesn't work either, and the same loop is run by hand: `tests/seeds.sh 10`, which the workflow calls too (**new**, a few lines).
+**Every night** `nightly.yml` checks out `dev` by name, as 100 does, because a job by the clock gets `main` otherwise. It runs the files that use `start` ten times with `AXIOM_NO_SKIP=1` and the packages of `test.yml`, each time with another `AXIOM_SEED` from the clock and the round, `--no-fail-fast`, for at most 60 minutes, and keeps `target/axiom-runs` when something failed. GitHub starts such a file only from the branch `main`, so the owner decides when it gets there; until then `workflow_dispatch` doesn't work either, and the same loop is run by hand: `tests/seeds.sh 10`, which the workflow calls too (**new**, a few lines). It finds the files by looking for `dice::start`, and begins no round that wouldn't end within the time: the longest so far is its guess.
 
 **A seed that found something becomes a test with its number in the source,** in the commit that mends the fault.
 
@@ -156,25 +161,25 @@ pub fn start(n: u64) -> u64
 ## Stages
 
 1. **Names.** `temp` with its number. The four shared words need no other change.
-2. **What a run keeps.** The runner, `said`, `again.sh`, GitHub.
+2. **What a run keeps.** The runner, `kept_at`, `again.sh`, GitHub.
 3. **Rules.** `tests/rules.rs`, and the three files in `build.rs`.
 4. **New numbers.** `start`, file by file, then the nightly job.
 
-Each is of use alone. 2 before 4, or a seed that finds something is lost again.
+Each is of use alone. An agent looks into `target/axiom-runs` of its worktree before it removes that (step 7 of "From a stage to a commit" in `docs/specs/README.md`): it goes with it. 2 before 4, or a seed that finds something is lost again.
 
 ## Done when
 
 - **Break it on purpose:** a failing assertion is put into one test of `tests/axiom.rs`, and `cargo test >/dev/null 2>&1` is run whole. One folder under `target/axiom-runs` has the whole output and AXIOM's own log of that test, and its `again:` line, pasted, fails in the same way.
 - `cargo run`, `cargo run -- --script FILE` and its exit code are as before, with the keyboard, and stopped with Control+C.
-- Ten whole runs in a row with nothing broken leave ten times as many lines in `all.tsv` as there are test files, no folder, and nothing of theirs in the temporary folder.
+- Ten whole runs in a row with nothing broken leave ten times as many lines in `all.tsv` as cargo says `Running` for files in which a test ran, no folder, and nothing of theirs in the temporary folder.
 - 200 seeds have gone through every file that uses `start`.
 
 ## Tests
 
 - In `tests/rules.rs`, tests of the tools themselves, on texts in the test: words in comments (also nested ones), in strings with `\"`, in `r#"…"#`, beside `'"'` and beside a lifetime; `use std::{collections::HashMap, fs}`; `unsafely`. Each rule finds a made-up file that breaks it.
 - `temp`: two threads with different names get different paths, one gets the same twice, and a path with the longest word in use and the folder of `again.sh` has at most 107 bytes.
-- `a_failed_run_is_kept`: starts `tests/run.sh` with a small script in a folder named `deps`, in a folder of its own. It passes, fails with 101, ends by signal 6, prints 20 MB, prints on both outputs, leaves a child behind that holds the output for 30 seconds, and has a place where no folder can be made. Each time: the exit code, what came through, what was kept, and how long it took. With 25 old folders, one of them a link to a folder outside and one named otherwise: 20 stay, and those two aren't touched. An `AXIOM_` variable is written down, one named `SECRET` isn't.
-- `start`: without the variable it is `n`; never 0 over a million seeds, `n` itself among them.
+- `a_failed_run_is_kept`: starts `tests/run.sh` with a small script in a folder named `deps`, in a folder of its own. It passes, fails with 101, ends by signal 6, prints 20 MB, prints on both outputs, leaves a child behind that holds the output for 30 seconds, gets Control+C (2 to its whole group) in the middle, and has a place where no folder can be made. Each time: the exit code, what came through, what was kept, and how long it took. With 25 old folders, one of them a link to a folder outside and one named otherwise: 20 stay, and those two aren't touched. An `AXIOM_` variable is written down, one named `SECRET` isn't, nor is `AXIOM_SYSTEM`.
+- `from`: with 0 it is `n`; never 0 over a million seeds, `n` itself among them.
 - No `attack` step: nothing in the kernel changes.
 
 ## Open questions

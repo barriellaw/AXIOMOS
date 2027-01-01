@@ -21,7 +21,8 @@ Linux programs need shared libraries, and AXIOM takes them from whichever comput
 - Building libraries from their source. It would take hours and a compiler for each. The source goes along as today (`save-build.sh`).
 - The same bytes for AXIOM's own programs, and dates in the image: 62, stage 2.
 - Updating libraries on a computer that runs AXIOM: 53. Packages that a person installs there: 19, 56.
-- Programs in `/programs` from this computer, and the tests that use them. They need the libraries they were made with, so those go on coming from here.
+- Programs in `/programs` from this computer, and the tests that use them. They need the libraries they were made with, so those go on coming from here, and `--add` with a disc from the list can only bring what the list has libraries for.
+- Support files of 11: whoever builds 11 takes them through `From`, or leaves them out of a disc from the list.
 - Brave and LibreOffice themselves: 46.
 
 ## Design
@@ -43,27 +44,28 @@ Linux programs need shared libraries, and AXIOM takes them from whichever comput
 | `system/libraries/renew.py` | **new**. Makes both anew, beside `system/certs/renew.py` in kind |
 | `system/libraries/ubuntu.gpg` | **new**. The public keys with which Ubuntu signs its lists, and in a comment file beside it where they come from |
 | `src/libraries.rs` | **new**. Reads the list, gets packages, unpacks them |
-| `src/image.rs` | `From`; `add_libraries`, `add_zones`, `add_gtk`, `add_licences`, `browser_libraries` and `packages` take it |
-| `src/main.rs`, `src/lib.rs` | `--libraries` |
-| `build.rs` | BusyBox stays out of `AXIOM_SYSTEM` and is put on the disk by `src/image.rs`, from the same source as the libraries |
+| `src/image.rs` | `From`; `add_libraries`, `add_zones`, `add_gtk`, `add_licences`, `browser_libraries` and `packages` take it; `busybox_of`, for BusyBox from the list |
+| `src/main.rs`, `src/lib.rs` | `--libraries`; `gather`, `make_disk_with`, `make_iso_with` and `browser` take `From`; `make_disk` and `make_iso` stay with `Here` |
+| `tests/apps.rs`, `tests/axiom.rs`, `tests/axiom/get_brave.rs` | Their calls of those functions say `Here`. `the_flag_says_what_it_cannot_do` and `a_normal_disk_offers_brave` start the workshop with `--iso`: they get `--libraries here`, or an offline `cargo test` fails |
+| `.github/workflows/test.yml` | Gets the packages before the tests and keeps them |
 | `save-build.sh` | Uses the list; asks the workshop for the packages as today |
 | `system/userland/src/squeeze.rs`, `system/userland/src/bin/unpack/boxes.rs` | Nothing. `src/libraries.rs` compiles them in by `#[path]`, as `tests/squeeze.rs` does |
 | `tests/libraries.rs` | **new** |
-| `docs/BUILD_AND_TEST.md`, `AGENTS.md` | How to get and renew them; the new files |
+| `docs/BUILD_AND_TEST.md`, `AGENTS.md` | How to get and renew them; the new files. The sentence "Libraries that an app's programs need come from this computer" gets "but for a disc from the list" |
 
 ## Contracts
 
 ### `packages.tsv`
 
-One line for each package, sorted by name, with tabs: name, version, source package, source version, bytes of the `.deb`, its SHA-256. Lines that begin with `#` say what the list is for and when it was made. All are for `amd64` or for every processor.
+One line for each package, sorted by name, with tabs: name, version, `amd64` or `all`, source package, source version, bytes of the `.deb`, its SHA-256. Lines that begin with `#` say what the list is for and when it was made.
 
 ```
-libexpat1	2.6.1-2build1	expat	2.6.1-2build1	87896	<64 digits>
+libexpat1	2.6.1-2build1	amd64	expat	2.6.1-2build1	86992	<64 digits>
 ```
 
 - **Names:** `[a-z0-9][a-z0-9+.-]*`. Versions: `[0-9][A-Za-z0-9.+~:-]*`. They become parts of an address and of a file's name, so anything else ends the build with the line's number. The `:` of a version is left out of the file's name, as Ubuntu does.
 - At most 400 lines, 300 MB for one package, 2 GB for all.
-- What is in it: whatever `browser_libraries` and the programs of `apps/` ask for (`needed`), what those load by name (the rules in `add_libraries`), `libc-bin`, `tzdata`, `busybox-static`, `fonts-dejavu-core`, `base-files` for the common licences, and for the three tools below `shared-mime-info`, `libglib2.0-0t64`, `libgdk-pixbuf-2.0-0`. On 2026-12-31 a public disc had libraries of 93 packages (46).
+- What is in it: whatever `browser_libraries` and the programs of `apps/` ask for (`needed`), what those load by name (the rules in `add_libraries`), `libc-bin`, `tzdata`, `busybox-static`, `fonts-dejavu-core`, `base-files` for the common licences, `gcc-14-base`, to which the licence of `libgcc-s1` is a link, and for the three tools below `shared-mime-info`, `libglib2.0-0t64`, `libgdk-pixbuf-2.0-0` and what those need (`libxml2`, `libicu74`, `liblzma5`, `libstdc++6`), and `librsvg2-common` with its needs, for SVG. `tzdata-legacy` isn't: names such as `US/Eastern` are missing on a disc from the list, and `docs/STATUS.md` says so. On 2026-12-31 a public disc had libraries of 93 packages (46).
 
 ### Getting them
 
@@ -91,7 +93,7 @@ impl From {
 }
 ```
 
-Whatever in `src/image.rs` reads a file of this computer with `fs::read`, `canonicalize`, `read_dir` or `read_link` asks that instead. `/lib`, `/lib64`, `/bin` and `/sbin` are links to their like under `/usr` in the table, as in every Ubuntu of today; no package brings them. **Under `List` nothing is read from this computer's folders at all.** What the list hasn't is an error, never a file from here:
+Whatever in `src/image.rs` reads a file of this computer's system with `fs::read`, `canonicalize`, `read_dir` or `read_link` asks that instead. Not so what belongs to the builder: `add_tree` and `add_folder` (the repository, `--add`) and the folder in which `made` works. `/lib`, `/lib64`, `/bin` and `/sbin` are links to their like under `/usr` in the table, as in every Ubuntu of today. Of the packages only `base-files` may bring them, and only the same. **Under `List` nothing is read from this computer's folders at all.** `add_libraries` returns an `io::Result`. A library that a program or another library names itself (`DT_NEEDED`), or a program's loader, and that neither the list nor the app's own folder has, is an error, never a file from here. What is only looked for stays as it is today, left out without a word: the two names in `DRIVER`, and the rules for what is loaded by name. `browser` in `src/main.rs` makes a sentence of an error and goes on without Brave's part; under `List` it ends the run instead.
 
 ```
 These libraries aren't in system/libraries/packages.tsv: libfoo.so.2 (for /programs/foo).
@@ -106,9 +108,15 @@ A disc for others takes none from this computer. To try it here: --libraries her
 <folder>/lib64/ld-linux-x86-64.so.2 --library-path <folder>/usr/lib/x86_64-linux-gnu <folder>/usr/bin/update-mime-database <input>
 ```
 
-with no variable of this computer but `LC_ALL=C` and `XDG_DATA_DIRS`. That works on any Linux for this processor, whatever its C library. Tried with this computer's own on 2027-01-01: two runs in two folders gave the same bytes for `mime.cache` (157,560) and `gschemas.compiled` (4,712). `gdk-pixbuf-query-loaders` writes the folder's path in front of each reader's, which has to be taken off; `svg_lines` in `src/image.rs` reads the rest as today.
+with `--inhibit-cache` before `--library-path`, and no variables but `LC_ALL=C`, `HOME` and `XDG_DATA_DIRS`, both the folder, and `PKGSYSTEM_ENABLE_FSYNC=0`. Without `--inhibit-cache` the loader takes a library that the folder lacks from this computer, without a word (tried); without the last one `update-mime-database` needs seconds for what takes none. `gdk-pixbuf-query-loaders` gets each reader's path as its argument: without one it lists this computer's. That works on any Linux for this processor, whatever its C library. Tried with this computer's own on 2027-01-01: two runs in two folders gave the same bytes for `mime.cache` (157,560) and `gschemas.compiled` (4,712). `gdk-pixbuf-query-loaders` writes the folder's path in front of each reader's, which has to be taken off; `svg_lines` in `src/image.rs` reads the rest as today.
 
-These three are the only programs from the list that run on the builder's computer.
+Besides these three only BusyBox from the list runs on the builder's computer, with `--list`.
+
+### BusyBox
+
+`build.rs` goes on putting this computer's on the disk, so nothing changes for the tests and for `here`. Under `List`, `busybox_of` puts that of `busybox-static` in its place, and for the links the names that it gives itself. **Their lines come before all others in the list of links,** whether the builder has a BusyBox or not: `system/kernel/src/fs.rs` keeps the first line for a name, and behind AXIOM's own `/bin/sh` would become another program.
+
+It has the C library in it, which is under the LGPL. `save-build.sh` says today from what source, by asking `dpkg` for `Built-Using`. Under `List` that field is read from the package's own `control`, by a few lines in `src/libraries.rs`; `boxes::control` doesn't give it.
 
 ### `--libraries`
 
@@ -118,20 +126,20 @@ These three are the only programs from the list that run on the builder's comput
 | `--libraries list`, `--libraries here` | Where this disc's come from. Without it: `list` with `--iso`, otherwise `here` |
 | `--libraries sums` | Prints `files.tsv` as it would be now, and ends |
 
-`--iso` without the packages ends with: `The libraries for a disc aren't here yet: 93 packages, 61 MB. Get them with: cargo run -- --libraries get` (with the numbers from the list). `tests/iso.rs` makes its discs with `here`.
+`--iso` without the packages ends with: `The libraries for a disc aren't here yet: 93 packages, 61 MB. Get them with: cargo run -- --libraries get` (with the numbers from the list). `--libraries get` and `sums` take `--list FILE`, for a list that isn't in its place yet; `--iso` and `--disk` refuse that. `--packages` answers for the same source as the disc: `save-build.sh` calls it with `--libraries list`.
 
-`axiom/about.md` on the disc, and `details.md` of a saved build, say `Libraries: from the list of <date>` or `Libraries: from the computer that made this disc`. `save-build.sh` refuses the second.
+`/axiom/build.txt` and `BUILD.TXT` on the disc, and `details.md` of a saved build, say `Libraries: from the list of <date>` or `Libraries: from the computer that made this disc`. `src/main.rs` adds the line to what it hands `make_iso_with`, which stays as it is: `tests/iso.rs` compares that text. `save-build.sh` refuses the second. It builds in `target/iso-source`, which has a `target` of its own, so it links or copies `target/libraries/debs` there before the tests.
 
 ### `files.tsv`
 
-Path, SHA-256, package, sorted by path, for a disc with everything in the list, made files too. It is the proof: whoever runs `--libraries sums` gets the same bytes or a line that differs. `tests/libraries.rs` compares them when the packages are there.
+Path, SHA-256 or `-> <where a link leads>`, package, sorted by path. What a disc gets follows from the programs on it, and the launcher isn't in git, so this is a disc of its own, always the same: all that `browser(true)`, `add_zones`, `add_gtk`, `add_licences` and BusyBox bring, made files too, and the libraries for a fixed list of names in `src/libraries.rs` (`LAUNCHER`), which are what the launcher's program asks for. A test compares `LAUNCHER` with the real program when it is there. It is the proof: whoever runs `--libraries sums` gets the same bytes or a line that differs. `tests/libraries.rs` compares them when the packages are there.
 
 ### Renewing
 
-`system/libraries/renew.py` with no argument: reads `InRelease` of `noble`, `noble-updates` and `noble-security`, checks the signature with `gpgv` and only the keys in `ubuntu.gpg`, then `Packages.xz` by the sum in it, and writes the newest version of each package of the list. What a package newly needs (`Depends`) isn't added by itself: the script names it, and whoever runs it decides.
+`system/libraries/renew.py` with no argument: reads `InRelease` of `noble`, `noble-updates` and `noble-security`, checks the signature with `gpgv` and only the keys in `ubuntu.gpg`, then `Packages.xz` by the sum in it, and writes the newest version of each package of the list. `universe` is read too, for `libasound2-plugins` and `busybox-static` (**not confirmed** for the second). It compares versions by Debian's rules, `~` included, in a function of its own, because `dpkg` isn't everywhere. What a package newly needs (`Depends`) isn't added by itself: the script names it, and whoever runs it decides.
 
-- It shows the difference (`libexpat1 2.6.1-2build1 -> 2.6.1-2ubuntu0.3`) and writes both files only with `--write`, after `cargo run -- --libraries get` and `sums` went well.
-- **A list older than today's is refused:** the date in `InRelease` may not lie before the one in the head of `packages.tsv`.
+- It shows the difference (`libexpat1 2.6.1-2build1 -> 2.6.1-2ubuntu0.3`) and writes both files only with `--write`: it puts the new list into `target/libraries/new.tsv`, runs `cargo run -- --libraries get --list` and `sums --list` with it, and moves both into place when that went well.
+- **An old answer is refused:** the head of `packages.tsv` has the date of each of the three `InRelease`, and none may lie before its own of last time. That of `noble` itself never changes again.
 - `renew.py --flaws` prints each package for which `noble-security` has a newer version, and ends with 1 if there are any. A release asks that (62); tests don't, or they would turn red by themselves one morning.
 
 After a renewal the whole `cargo test` runs, and the checks by hand of 46 on a disc with `--libraries list`. The commit says what changed.
@@ -146,7 +154,7 @@ After a renewal the whole `cargo test` runs, and the checks by hand of 46 on a d
 
 - On two computers, one of which isn't a Debian or Ubuntu, `cargo run -- --libraries sums` prints the same, and it is `files.tsv`.
 - A disc made there starts, Brave is installed on it with `Get Brave` and opens a page, and the launcher starts.
-- `strace -f -e trace=file` of the workshop during `--iso` shows no file opened under `/usr/lib`, `/usr/share` or `/etc` but by the workshop's own loader and by `curl`.
+- `strace -f -e trace=file` of the workshop during `--iso` shows no file opened under `/usr/lib`, `/usr/share` or `/etc` but by the workshop's own loader, by `curl` and by `sha256sum`, with which `src/apps.rs` already makes its sums and `src/libraries.rs` does too; and `/etc/ld.so.preload`, for which every loader looks.
 
 ## Tests
 
@@ -156,7 +164,7 @@ After a renewal the whole `cargo test` runs, and the checks by hand of 46 on a d
 - With small packages made by the test (`tar_of` in `tests/common/mod.rs` and its like for `.deb`): links in a circle, out of the tree, over `/lib`; two packages with one path, the same and different contents; a file cut short; one byte changed after it was got, which is noticed when it is read again. Nothing is left behind in `target/libraries`.
 - `List` never reads from here: a tree that lacks a library which this computer has gives the sentence, with the right name.
 - With the packages there: `files.tsv` is what comes out. Otherwise `SKIPPED`; GitHub gets them in a step before the tests and keeps them by the sum of `packages.tsv`.
-- In QEMU, `a_disc_from_the_list`, with the packages there: `hello-x`, `aplay`'s library and a GTK window of `zenity`, if the list has what it needs; else with `here` as today.
+- In QEMU, `a_disc_from_the_list`, with the packages there: AXIOM starts from a disc made with `list`, and `update-mime-database` of the list itself runs in it, which needs the C library, GLib and libxml2. `/bin/sh` is BusyBox. It never falls back to `here`: without the packages it says `SKIPPED`.
 - No `attack` step: the kernel doesn't change.
 
 ## Open questions

@@ -11,6 +11,7 @@ cargo run -- FLAGS
   --script FILE    run a script inside AXIOM without a window, and exit with its code;
                    it keeps no files unless --data is given too
   --data FILE      keep AXIOM's files in this file instead; it is made if it isn't there
+  --new-data FILE  only make a new, empty file for --data
   --no-data        keep nothing: new and changed files are lost when AXIOM is turned off
   --no-net         start without a network. With one, programs in AXIOM can reach the
                    Internet, your home network, and services on this computer itself
@@ -25,7 +26,7 @@ cargo run -- FLAGS
   --cd FILE        start AXIOM from this disc, not from the code here";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, apps: bool, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, packages: bool, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, apps: bool, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, new_data: Option<PathBuf>, no_data: bool, no_net: bool, packages: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -35,6 +36,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--log" => w.log = Some(next.map(PathBuf::from)),
             "--script" => w.script = Some(must(next, "a file")?),
             "--data" => w.data = Some(must(next, "a file")?),
+            "--new-data" => w.new_data = Some(must(next, "a file")?),
             "--no-data" => w.no_data = true,
             "--no-net" => w.no_net = true,
             "--apps" => w.apps = true,
@@ -70,6 +72,7 @@ fn run(w: Want) -> io::Result<i32> {
         println!("{}", name.as_deref().unwrap_or("That address isn't in the kernel's instructions."));
         return Ok(if name.is_some() { 0 } else { 1 });
     }
+    if let Some(p) = &w.new_data { axiom_host::new_save(p, ROOM).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", p.display())))?; return Ok(0); }
     if w.packages {
         let files = axiom_host::image::browser_libraries().map_err(|l| io::Error::other(format!("this computer lacks {}", l.join(", "))))?;
         for p in axiom_host::image::packages(&files)? { println!("{} {} {} {}", p.name, p.version, p.source, p.source_version); }

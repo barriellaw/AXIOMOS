@@ -518,6 +518,17 @@ fn a_normal_disk_offers_brave() {
         // GitHub takes no larger file, and every build goes there.
         assert!(b.len() < 100 << 20, "{name} has {} MB", b.len() >> 20);
     }
+    // What `save-build.sh` saves beside a disc is the start of such a file, and the rest of it is empty.
+    let data = temp("offers.data");
+    let _ = fs::remove_file(&data);
+    run(&["--new-data", data.to_str().unwrap()]);
+    let mut start = vec![0; 4096];
+    std::io::Read::read_exact(&mut fs::File::open(&data).unwrap(), &mut start).unwrap();
+    let long = fs::metadata(&data).unwrap().len();
+    fs::write(&data, &start).unwrap();
+    fs::File::options().write(true).open(&data).unwrap().set_len(long).unwrap();
+    assert!(long == 2560 << 20 && axiom_host::is_save(&data).unwrap());
+    fs::remove_file(&data).unwrap();
     let list = run(&["--packages"]);
     assert!(list.lines().count() > 50 && list.lines().all(|l| l.split(' ').count() == 4) && list.lines().any(|l| l.contains(" gtk+3.0 ")), "{list}");
 }

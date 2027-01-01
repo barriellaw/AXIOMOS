@@ -285,14 +285,31 @@ fn too_little_memory_loses_nothing() {
     assert_eq!(sums(&inside_with("toolittle3", SUMS, &[], Some(&data))), all);
     let _ = fs::remove_file(data);
 }
-/// The real one, from its makers: on a disk as `cargo run` makes it, or on a finished disc. Installing, a page from the Internet, GTK's box to save it, what Brave says of its sandbox; and after another start it is still there.
+/// The real one, from its makers: on a disk as `cargo run` makes it, or on a saved disc, started with the very commands that stand beside it. Installing, a page from the Internet, GTK's box to save it, what Brave says of its sandbox; and after another start it is still there.
 #[test]
-#[ignore = "by hand: fetches 160 MB from the Internet; AXIOM_PICTURES=folder, and AXIOM_FULL=FILE.iso for a finished disc"]
+#[ignore = "by hand: fetches 160 MB from the Internet; AXIOM_PICTURES=folder, and AXIOM_FULL=README.md of builds/ for a disc started as it says there"]
 fn the_real_brave() {
     if !ready() { return; }
-    let (data, own) = (save_disk("realbrave", 2560 << 10), temp("realbrave.img"));
-    let disk = std::env::var_os("AXIOM_FULL").map(PathBuf::from).unwrap_or_else(|| { axiom_host::make_disk_with(&own, &[], Default::default(), axiom_host::browser(false).unwrap()).unwrap(); own.clone() });
-    let start = |name: &str| { let mut d = desk_of(axiom_host::computer_on(axiom_host::Net::Open, &disk, Some(&data)).unwrap(), Some("yes"), name, ROOMY); d.r.end = Instant::now() + Duration::from_secs(240); d.appears(1); d };
+    let (data, own) = (temp("realbrave.data"), temp("realbrave.img"));
+    let _ = fs::remove_file(&data);
+    let saved = std::env::var_os("AXIOM_FULL").map(PathBuf::from);
+    let mut way: Vec<String> = vec![];
+    if let Some(saved) = &saved {
+        let text = fs::read_to_string(saved).unwrap();
+        let line = |begins: &str| text.lines().find_map(|l| l.strip_prefix("    ").filter(|l| l.starts_with(begins))).unwrap_or_else(|| panic!("no {begins} in\n{text}")).replace("axiom-files.img", data.to_str().unwrap());
+        for l in [line("cp "), line("truncate ")] { assert!(Command::new("sh").arg("-c").arg(&l).current_dir(saved.parent().unwrap().join("latest")).status().unwrap().success(), "{l}"); }
+        way = line("qemu-system-x86_64 ").split(' ').skip(1).map(String::from).collect();
+    } else {
+        axiom_host::new_save(&data, 2560 << 20).unwrap();
+        axiom_host::make_disk_with(&own, &[], Default::default(), axiom_host::browser(false).unwrap()).unwrap();
+    }
+    let start = |name: &str| {
+        let c = match &saved { Some(s) => { let mut c = Command::new("qemu-system-x86_64"); c.args(&way).current_dir(s.parent().unwrap().join("latest")); c } None => axiom_host::computer_on(axiom_host::Net::Open, &own, Some(&data)).unwrap() };
+        let mut d = desk_of(c, Some("yes"), name, if saved.is_some() { &["-no-reboot"] } else { ROOMY });
+        d.r.end = Instant::now() + Duration::from_secs(240);
+        d.appears(1);
+        d
+    };
     let window = |d: &mut Desk| d.r.windows().unwrap().iter().any(|w| w.contains(" program ") && !w.contains("\"Get Brave"));
     // Brave asks the page before it obeys Ctrl+L, and until a busy page has answered, the page gets what is typed. So it is typed again when nothing came of it.
     let goes_to = |d: &mut Desk, keys: &str, title: &str| for n in 0.. {

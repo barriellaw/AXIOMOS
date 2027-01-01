@@ -29,8 +29,8 @@ that "almost runs" usually names what to add.
 
 ## One of AXIOM's own system calls
 
-1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00F` and `0xA029` are in use, and
-   those between them are promised to specs. A call that no spec names gets a new row there first.
+1. Take the number from `docs/ROADMAP.md`, decision 6. `0xA00F`, `0xA029` and `0xA02A` are in use, and
+   those between the first two are promised to specs. A call that no spec names gets a new row there first.
    `system/kernel/src/sys.rs`: add the arm.
 2. `system/userland/src/lib.rs`: add the constant with the same number.
 3. `docs/ARCHITECTURE.md`: add a row to the table.
@@ -203,6 +203,13 @@ What the example can't show:
 - When the window closes the program ends at once: a thread that is writing is cut off, and a `BufWriter` isn't emptied.
 - An app that has something to lose asks `if ui.on_close()`, says what would be lost, and ends with `ui.close()`. One that doesn't ask ends at once.
 - `docs/specs/35-app-kit.md` lists all there is, under "The kit".
+
+### A large program by others
+
+1. `apps/NAME/recipe.toml`: `name`, `version`, `released`, `licence`, `source`, `tag`, `file` (a `.tar.zst` or `.tar.gz` in `apps/built/`), its `sum` and `start`, the program's path in it. Also `icon`, a picture in it; `opens`, of `http`, `https`, `html` and `pdf`; `person = true` when it refuses to be user 0; `needs`, `asks` and `comes`. `docs/specs/46-browser-and-office.md` says what each is for, and the two recipes there are can be copied.
+2. Beside it the script that makes the file: `build.sh`, as Brave has it, or `get.sh`, as the launcher has it, which checks the makers' signature (`signed-by`). Neither replaces a file that is there.
+3. `cargo run -- --apps --data NEW_FILE`: its line is in the menu. What it lacks is in the log and in `target/axiom-missing.txt`.
+4. A test that clicks on that line (`desk_with_apps` in `tests/axiom.rs`), and lines in `docs/STATUS.md` for what ran.
 
 ### An app inside the kernel
 

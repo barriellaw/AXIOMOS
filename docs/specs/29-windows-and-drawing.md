@@ -17,7 +17,8 @@ stage 1 starts by measuring.
 - **Nothing fills the screen.** The title bar has "close" and "hide" only.
 - **The menu forgets programs.** `menu_items` stops at 16 entries, 6 of them AXIOM's own, so
   with more than 10 programs the rest are missing without a word. With 16 it is nearly as
-  tall as the screen. Any key closes it, so it can't be used without a mouse.
+  tall as the screen. Any key closes it, so it can't be used without a mouse. Since 46, stage 8, up to six apps from `/apps` come
+  first, with their icons (`our_apps`), and take that room from the programs.
 - **Alt+Tab goes to the oldest window**, not the last one used: `key` raises `wins.first()`.
 - **Monitor cuts its list off** at the bottom of the window.
 

@@ -33,18 +33,20 @@ Deeper reference, read when the task needs it:
 | `system/bootinfo.rs` | `BootInfo`, the struct the loader hands the kernel. Compiled into both. |
 | `system/kept.rs` | The memory where the kernel's messages outlive a restart. Compiled into the loader and the kernel |
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. and the yearly rule for Windows. The kernel's clock, `winrun`, `dosrun` and `services` use it |
+| `system/apps.rs` | What the desktop is told about an app (46): reads `/apps/<name>/App`, and the variables that every program started by the desktop gets. The workshop, the kernel and `open` use it |
 | `system/keys.rs` | Keyboard layouts: what a key gives with Shift, Control and the third level, and its number for Windows. The kernel, `xserver` and `winrun` use it |
 | `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `web`, secure connections, never in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter`, `rooms` |
-| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `as-person`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters`, `rooms` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
+| `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `as-person`, `file-box`, `open`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters`, `rooms` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
 | `system/userland/src/bin/dosrun/` | DOS translator: 8086 model (`cpu.rs`), the PC's speaker (`speaker.rs`), DOS and BIOS services (`main.rs`) |
 | `system/userland/src/bin/unpack/` | Opens `.deb` and `.rpm` packages and AppImages: `main` (placing, taking out, starting) and two files without system calls, `boxes` (archives, headers, the record) and `squash` (the file system in an AppImage) |
 | `system/userland/src/bin/file-box/` | AXIOM's answer to `zenity`, by which Linux programs ask for a file (46): `main` (the box) and `ask` (the arguments), which makes no system calls. The portal of 51 takes its place |
+| `system/userland/src/bin/open/` | `/axiom/open`, which Linux programs know as `xdg-open` and `x-www-browser` (46): `main` (finds the app and starts it) and `what` (what may be opened), which makes no system calls |
 | `system/userland/src/squeeze.rs` | Decompressors for `unpack` and for PNG: gzip, zlib, xz, zstd. No system calls |
 | `system/userland/src/kit/` | For AXIOM's own apps with a window (35): `mod` (`run`, the only one with system calls), `ui` (the controls), `canvas`, `look` |
 | `system/userland/src/picture/` | Reads pictures (35): `png`, `jpeg`, `gif`, `bmp`; `show` lays one into a window. No system calls. Never in the kernel |
@@ -56,7 +58,7 @@ Deeper reference, read when the task needs it:
 | `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
 | `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
-| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, `apps/brave/` so far, with what builds it. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
+| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, `apps/brave/` and `apps/artcraft-launcher/` so far, with what builds or gets it. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
 | `src/apps.rs` | Reads the recipes, checks the packed files and lays them out for the disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
@@ -92,6 +94,7 @@ Deeper reference, read when the task needs it:
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
 | `tests/network.rs` | The network inside AXIOM, to this computer, and against one that means harm |
 | `tests/file_box.rs` | What `file-box` makes of a program's arguments, without QEMU |
+| `tests/open.rs` | Which addresses and files `open` takes, without QEMU |
 | `tests/files_list.rs` | The start-up disk's list, and lies in it, without QEMU |
 | `tests/outside.rs`, `tests/outside/` | Runs programs not written for AXIOM, from `.expect` files |
 | `tests/common/` | What the test files share |
@@ -115,7 +118,7 @@ cargo run -- --add PATH           # also put a file or folder in /programs
 cargo run -- --apps               # also bring the programs of apps/ along; ends with a sentence when one hasn't been built
 cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
-cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now
+cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now; with --apps the full one, which nobody else may have yet
 cargo run -- --cd FILE.iso        # start AXIOM from an ISO file
 ./again.sh NAME 200 16 busy       # one test 200 times, 16 at once, with every processor kept busy beside it
 ./save-build.sh                   # save a checked ISO of the last commit in builds/
@@ -142,6 +145,7 @@ cargo test --test services        # only service files, the watcher's rules, tim
 cargo test --test settings        # only the settings file's text and the clock's (no QEMU needed)
 cargo test --test keys            # only keyboard layouts (no QEMU needed)
 cargo test --test file_box        # only what file-box makes of arguments (no QEMU needed)
+cargo test --test open            # only what open makes of its argument (no QEMU needed)
 cargo test --test files_list      # only the start-up disk's list of files (no QEMU needed)
 cargo test --test filter          # only filters over a program's own calls, beside this computer's Linux (no QEMU needed)
 cargo test --test rooms           # only the rules for rooms that programs shut themselves into (no QEMU needed)
@@ -331,6 +335,12 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - In `fetch`, only `main.rs` makes system calls. Nothing in `http.rs` may panic, loop for ever or take memory because a server says so, and an answer that can be read in two ways is refused.
   Whatever is newly believed from a server needs a lie about it in `tests/fetch.rs`. No option, variable or setting may change whom it trusts; tests put another list in the place of `/axiom/roots.pem`.
   Only the very file that a run wrote gets its name or is deleted: `Part` looks at the file's number, because a person may have replaced it.
+- Nothing under `/apps` is believed: every program can write there until 50. The menu and Files ask `each_app` in `desktop.rs`, `open` has the same rules in `app_for`, and a change to one belongs into the other. Whatever is newly believed there needs a lie in `LIES` in `tests/axiom.rs`, which the menu and `open` are both shown.
+  `system/apps.rs` imports nothing, takes no memory and never panics. An icon is decoded in the workshop, never in the kernel.
+  Whether an app's program is there is looked up without following a link (`has_program` in both): a thousand chains of links would stop everything for seconds.
+- A window comes to the front by its program's wish only through `win_raise`, once for each key or click, or two programs fight for the place without end.
+- What `open` hands to an app begins with `http://`, `https://` or `/`, or a link could be an option such as `--no-sandbox`. Only `what` in `what.rs` decides that, and it makes no system calls and never panics.
+  An app that it starts has nothing of whoever asked: no variable, no open file, no session. After `fork` there is only one thread, and it has to stay so, or the child may not ask for memory.
 - In `services`, only `main.rs` makes system calls. Nothing in the other three files may panic, loop for ever or take memory because a file, a service or
   a client says so. `main.rs` never waits for one of them: whatever is new goes through its one `poll`. Between `fork` and `execve` (`child`) nothing may ask for memory.
   Its own files are opened with `open` there, never with `fs` directly: a service may have put a pipe in their place.
@@ -354,6 +364,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   the kernel and loader compile `core` themselves, which is why the toolchain is pinned.
 - `src/apps.rs` puts an app on the disk whole or not at all, and only under `/apps/<name>/<version>/`. Whatever is newly believed from a recipe or a packed file needs a lie about it in `tests/apps.rs`.
   Libraries that an app's programs need come from this computer, as for `programs/`. Where they lie on the disk is never the app's word: `add_libraries` in `src/image.rs` takes only plain paths in its `PLACES`, and any number in a program may be a lie.
+  The full image (`--apps` with `--iso` or `--disk`) is refused in `builds/`, which is public; `not_public` in `src/main.rs` goes by the real folder.
   `build.sh` deletes and overwrites. Whatever it newly does to a folder or a file first makes sure that it is its own, with a try in `the_build_script_keeps_to_its_own`.
   Compiling an app has no network: what it needs is got in the step `fetch`. A recipe's sum is changed only for a file that has passed the app's tests.
 - Every part is built from `system/crypto/vendor` and `rust-src`, never from the network. A library is added as `docs/EXTENDING.md` says.
@@ -391,7 +402,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 
 - Linux system call: an arm in `call` in `system/kernel/src/sys.rs`.
 - AXIOM's own system call: the number `docs/ROADMAP.md`, decision 6, gives it, never simply the next one
-  after `0xA00A`: those up to `0xA029` are promised to specs. The same constant goes in
+  after `0xA00A`: those up to `0xA02A` are promised to specs. The same constant goes in
   `system/userland/src/lib.rs`.
 - X11 request: `run` in `system/userland/src/bin/xserver/tree.rs`.
 - Windows function: inside the `api!` block of the matching file in `winrun/`.
@@ -420,10 +431,10 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2026-12-31
+## State on 2027-01-01
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave shows pages with its sandbox on, started with `/axiom/as-person`), and 16-bit DOS `.com` and `.exe` programs. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave shows pages and PDFs with its sandbox on), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has Brave and the launcher in its menu, and links and pages open in Brave. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

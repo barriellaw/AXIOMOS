@@ -16,7 +16,7 @@ DOS .com/.exe  ──►  /axiom/dosrun  ──────────►  kern
 ```
 
 Adding support for another system means writing another translator, not changing the kernel.
-The kernel adds seventeen calls of its own (`0xA000` to `0xA00F`, and `0xA029`) so that translators can put
+The kernel adds eighteen calls of its own (`0xA000` to `0xA00F`, `0xA029` and `0xA02A`) so that translators can put
 windows on the desktop, share the clipboard and let a person choose a file.
 
 ## From power-on to desktop
@@ -250,6 +250,7 @@ programs/hello-dos.com
 programs/colours.com
 lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
 apps/brave/1.101.68/...   only with --apps: what apps/built/ has, checked and unpacked by src/apps.rs
+apps/brave/App, Icon      what the menu, Files and /axiom/open know about it, written by src/apps.rs
 ```
 
 `image::add_libraries` reads each ELF file's needed-library list and copies those libraries
@@ -259,7 +260,11 @@ then fail. For GTK there is `add_gtk`: it makes the tables without which GTK 3 e
 settings, the reader for SVG) from what belongs to every system. This computer's own tables name what is installed here and never get on a disk.
 
 Large programs by others come as recipes (46): `apps/<name>/recipe.toml` names a packed file in `apps/built/`, its SHA-256 and what starts it. `src/apps.rs` checks the sum, unpacks the file with the
-readers that `unpack` uses inside AXIOM, and gives the disk either all of it, under `/apps/<name>/<version>/`, or nothing. The libraries its programs need come from this computer, by `add_libraries`. Such a file is built by hand, by `build.sh` beside the recipe, and is never in git.
+readers that `unpack` uses inside AXIOM, and gives the disk either all of it, under `/apps/<name>/<version>/`, or nothing. The libraries its programs need come from this computer, by `add_libraries`. Such a file is built by hand, by `build.sh` beside the recipe, or got from its makers and checked, by `get.sh`, and is never in git.
+
+Beside the version's folder the workshop writes `App`, lines such as `name Brave`, `start /apps/brave/1.101.68/brave` and `opens http https html pdf`, and `Icon`, 24 by 24 dots that are already decoded, because no reader of pictures gets into the kernel. `system/apps.rs` reads the first, in the workshop, the kernel and `open`.
+Every program can write there until 50, so each of them leaves out what isn't exactly so: links, pipes, other sizes, a program that isn't there. `menu_items` in `desktop.rs` puts the apps above Terminal. `Desk::run` gives an `.html` or `.pdf` file to `/axiom/open` when an app opens that kind.
+`/axiom/open`, which Linux programs know as `xdg-open` and `x-www-browser`, decides what may be opened (`what.rs`, without system calls) and starts the app in a session of its own, with the desktop's variables and not with those of whoever asked.
 
 ## Devices
 
@@ -405,6 +410,7 @@ Numbers are in `system/kernel/src/sys.rs`; the same constants are in
 | `0xA00E` | `SETTINGS` | With 0, reads `/etc/axiom/settings` again and applies it. With 1, the number of the keyboard's layout |
 | `0xA00F` | `WIN_WAIT` | A file that can be read when `WIN_EVENT` has something, for `poll` and epoll |
 | `0xA029` | `WIN_FOR` | For which program a window is, said by the one that made it: the X server. A box for a file belongs to all windows of the program that asked, or of the nearest one above it that has any. It decides nothing else |
+| `0xA02A` | `WIN_RAISE` | Brings a window of the program that asks to the front, also one that was put away; once for each key or click of the person |
 
 ## The Windows translator
 

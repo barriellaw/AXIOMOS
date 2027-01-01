@@ -122,6 +122,11 @@ To look at a new build by hand: `AXIOM_WEB=https://… AXIOM_PICTURES=folder car
 
 `apps/built/` is ignored by git. The built Brave isn't passed on to anyone, not even in a build of AXIOM, until Brave Software has said yes (46).
 
+## The launcher, and the full image
+
+`apps/artcraft-launcher/get.sh` gets the ArtCraft launcher from its makers, checks it with `gpg` and puts it into `apps/built/`. With both files there, `cargo run -- --iso FILE --apps` makes an image of 945 MB in 48 seconds (2027-01-01). It needs 2 GB of memory, which `--cd` gives it. It isn't for others either, and can't be written into `builds/`.
+To see it start as a person would: `AXIOM_FULL=FILE AXIOM_PICTURES=FOLDER cargo test --test axiom a_full_image -- --ignored --nocapture`, and the same with `AXIOM_HOW=stick`. A new working tree has no `apps/built/`: copy it there, or the tests with Brave say `SKIPPED`.
+
 ## Running
 
 ```
@@ -136,7 +141,7 @@ cargo run -- --add PATH         # also put a file or folder in /programs; may re
 cargo run -- --apps             # also bring the programs of apps/ along; ends with a sentence when one hasn't been built. Takes 2 GB of memory here and some 20 seconds more
 cargo run -- --where ADDRESS    # name the kernel function at an address, start nothing
 cargo run -- --disk axiom.img   # write the disk image and stop
-cargo run -- --iso axiom.iso    # write an ISO file and stop; --about FILE describes it
+cargo run -- --iso axiom.iso    # write an ISO file and stop; --about FILE describes it, --apps brings the apps along
 cargo run -- --cd FILE.iso      # start from an ISO file; goes with --script, --log and --data
 ```
 
@@ -292,6 +297,12 @@ wrap around, and programs that wait for each other in a circle.
 
 Reads recipes with every kind of mistake and unpacks files that lie: links, `..`, names twice, too large, cut off, and changed at random. Nothing of those may get on a disk. Every recipe in `apps/` has to be readable, and none may come from the future.
 Programs with wild numbers in their headers may do no harm, nor say where libraries go. `apps/brave/build.sh` runs with stand-ins for Docker, git and the compiler: it has to leave a person's folder and a file that was tested alone, to follow no link that something in the container left, and to find the builder's name.
+
+`apps/artcraft-launcher/get.sh` runs with a key made for the test: a changed archive, a changed list, another key and a link in the file's place give a sentence and leave nothing.
+
+### `tests/open.rs`
+
+Compiles `open/what.rs` directly: which addresses and files are taken, which sentence each other gets, and arguments made at random, none of which may come out as something that an app could take for an option.
 
 ### `tests/names.rs`
 
@@ -502,6 +513,11 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `brave_shows_a_page` | Brave as `apps/brave/build.sh` builds it, sandbox on, a profile of its own: a page from the disk, a click, a word, a link to BusyBox' web server, closing. Nothing may lie between the address and the page: Brave's own build says there that it reports its use, and ours reports nothing. Skipped without `apps/built/`, also with `AXIOM_NO_SKIP=1`; a packed file with another sum fails. `AXIOM_WEB=https://… AXIOM_PICTURES=folder cargo test --test axiom brave_by_hand -- --ignored --nocapture` opens a real website and keeps pictures |
 | `brave_is_in_its_rooms` | The same Brave: `brave://sandbox` typed into its address bar and copied, and what `/proc` says of its programs; then number 1 of its zygote's room is ended. Skipped without Brave |
 | `brave_says_whose_build_it_is` | The same Brave: `brave://version` typed and copied says `unofficial build for AXIOM` and the recipe's version. Skipped without Brave |
+| `apps_are_in_the_menu`, `a_link_opens_in_an_app`, `without_an_app_notes_opens_pages`, `what_a_link_opened_stays`, `a_full_disc_has_its_apps` | The menu, `xdg-open` and Files with an app made of `hello-x`, so that they run everywhere: its icon, what it is told, that Control+C and closed windows don't touch it, and the same from a disc and a stick |
+| `programs_come_forward` | `hello-x --forward`, twice: both want to lie above all others, and after a key each gets there once |
+| `lies_under_apps_do_no_harm`, `lies_under_apps_open_nothing` | What a program may write under `/apps`: links, pipes, 40 MB, paths that lead out, 3,000 folders. The menu keeps its own lines and `open` starts nothing. Whatever is newly believed there needs a lie in `LIES` |
+| `brave_opens_from_the_menu`, `the_launcher_opens_from_the_menu`, `a_link_opens_in_brave`, `a_link_in_the_launcher_opens_in_brave`, `brave_shows_a_pdf`, `brave_opens_after_a_hard_end` | The real ones. Skipped without `apps/built/`, also with `AXIOM_NO_SKIP=1` |
+| `a_full_image_shows_brave_and_the_launcher` | By hand, see "The launcher, and the full image" |
 | `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
 | `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |
 | `a_hostile_program_cannot_leave_its_rooms` | `attack_rooms`: the part of `attack` about rooms, in an AXIOM of its own. Rooms that end while everything in them starts programs, each number there is, rights that were given up |

@@ -1401,9 +1401,11 @@ impl Desk {
         for (label, i) in ICONS { let (x, y) = icon_at(self.h, i); icon(g, x, y, &icon_do(i)); g.centered(&UI, x - 23, y + 53, 96, label, 0x05080F); g.centered(&UI, x - 24, y + 52, 96, label, TEXT); }
         let front = self.wins.iter().rev().find(|w| !w.hidden && !w.bare).map(|w| w.id);
         for w in self.wins.iter().filter(|w| !w.hidden) {
-            if w.bare { for i in 0..6 { g.round(w.x - 6 + i, w.y - 4 + i, w.w + 12 - 2 * i, w.h + 12 - 2 * i, 10 - i, 0, 20); } g.blit(&w.face, w.x, w.y); continue; }
+            if w.bare { for i in 0..6 { g.round_but(w.x - 6 + i, w.y - 4 + i, w.w + 12 - 2 * i, w.h + 12 - 2 * i, 10 - i, 0, 20, [w.x, w.y, w.w, w.h]); } g.blit(&w.face, w.x, w.y); continue; }
             let on = front == Some(w.id);
-            for i in 0..8 { g.round(w.x - 8 + i, w.y - TITLE - 4 + i, w.w + 16 - 2 * i, w.h + TITLE + 16 - 2 * i, 16 - i, 0, if on { 16 } else { 8 }); }
+            // The frame lies over all of its shadow but the edge. Its first and last ten rows have the round corners.
+            let under = [w.x - 1, w.y - TITLE + 10, w.w + 2, w.h + TITLE - 19];
+            for i in 0..8 { g.round_but(w.x - 8 + i, w.y - TITLE - 4 + i, w.w + 16 - 2 * i, w.h + TITLE + 16 - 2 * i, 16 - i, 0, if on { 16 } else { 8 }, under); }
             g.round(w.x - 1, w.y - TITLE, w.w + 2, w.h + TITLE + 1, 10, if on { 0x1C2640 } else { 0x161D30 }, 255);
             g.text_clip(&BOLD, w.x + 14, w.y - TITLE + 7, w.w - 90, &w.title, if on { TEXT } else { MUTED });
             let (cx, cy) = (w.x + w.w - 18, w.y - TITLE / 2);

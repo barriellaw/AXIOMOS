@@ -38,6 +38,7 @@ pub fn mix(a: u32, b: u32, t: u32) -> u32 {
     let g = ((a & 0xFF00) * (255 - t) + (b & 0xFF00) * t + 0x8000) >> 8 & 0xFF00;
     rb | g
 }
+fn inside([x, y, w, h]: [i32; 4], px: i32, py: i32) -> bool { px >= x && px < x + w && py >= y && py < y + h }
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas { Canvas { w, h, px: vec![0; (w * h) as usize] } }
     pub fn dot(&mut self, x: i32, y: i32, c: u32, a: u32) {
@@ -57,18 +58,30 @@ impl Canvas {
         let (a, b) = ((2 * dx + 1) as u64, (2 * dy + 1) as u64);
         (r * 256 + 128 - ((a * a + b * b) << 14).isqrt() as i32).clamp(0, 255) as u32
     }
-    pub fn round(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u32, a: u32) {
+    pub fn round(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u32, a: u32) { self.round_but(x, y, w, h, r, c, a, [0; 4]); }
+    /// The same, but not inside `but`: something is going to lie there, and nobody would see it.
+    pub fn round_but(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u32, a: u32, but: [i32; 4]) {
         let r = r.min(w / 2).min(h / 2);
-        self.tint(x, y + r, w, h - 2 * r, c, a);
+        self.tint_but(x, y + r, w, h - 2 * r, c, a, but);
         for i in 0..r {
             for (yy, k) in [(y + r - 1 - i, i), (y + h - r + i, i)] {
-                self.tint(x + r, yy, w - 2 * r, 1, c, a);
+                self.tint_but(x + r, yy, w - 2 * r, 1, c, a, but);
                 for j in 0..r {
                     let v = Self::corner(j, k, r) * a / 255;
-                    if v > 0 { self.dot(x + r - 1 - j, yy, c, v); self.dot(x + w - r + j, yy, c, v); }
+                    if v > 0 { for px in [x + r - 1 - j, x + w - r + j] { if !inside(but, px, yy) { self.dot(px, yy, c, v); } } }
                 }
             }
         }
+    }
+    fn tint_but(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32, a: u32, [bx, by, bw, bh]: [i32; 4]) {
+        // The rows above it, beside it and below it.
+        let (top, end) = (by.clamp(y, y + h.max(0)), (by + bh).clamp(y, y + h.max(0)));
+        if bw <= 0 || top >= end { return self.tint(x, y, w, h, c, a); }
+        let (left, right) = (bx.clamp(x, x + w.max(0)), (bx + bw).clamp(x, x + w.max(0)));
+        self.tint(x, y, w, top - y, c, a);
+        self.tint(x, top, left - x, end - top, c, a);
+        self.tint(right, top, x + w - right, end - top, c, a);
+        self.tint(x, end, w, y + h - end, c, a);
     }
     /// A one-pixel rounded outline.
     pub fn outline(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u32, a: u32) {

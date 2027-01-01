@@ -721,3 +721,23 @@ fn a_letter_has_a_budget() {
     println!("{:?}", begin.elapsed());
     assert!(begin.elapsed().as_millis() < 2000, "{:?}", begin.elapsed());
 }
+
+/// A shadow is drawn in layers, and a window lies over most of them. What it will cover isn't drawn: with a few large windows that took longer than all the rest of the screen.
+#[test]
+fn a_shadow_is_only_drawn_where_it_is_seen() {
+    let window = |g: &mut gfx::Canvas, [x, y, w, h]: [i32; 4]| g.round(x, y, w, h, 10, 0x1C2640, 255);
+    let noise = |w: i32, h: i32| { let mut g = gfx::Canvas::new(w, h); for (i, p) in g.px.iter_mut().enumerate() { *p = (i as u32).wrapping_mul(0x9E37_79B1) >> 8; } g };
+    // In the middle, over each edge, as large as the screen, and too small to have a middle.
+    for at in [[40, 30, 120, 90], [-30, 20, 100, 60], [150, 100, 120, 90], [60, -20, 80, 50], [0, 0, 200, 150], [-20, -20, 260, 200], [50, 50, 20, 20], [50, 50, 6, 4]] {
+        let [x, y, w, h] = at;
+        let (mut all, mut seen) = (noise(200, 150), noise(200, 150));
+        let before = noise(200, 150);
+        for i in 0..8 { all.round(x - 7 + i, y - 4 + i, w + 14 - 2 * i, h + 15 - 2 * i, 16 - i, 0, 16); }
+        let under = [x, y + 10, w, h - 20];
+        for i in 0..8 { seen.round_but(x - 7 + i, y - 4 + i, w + 14 - 2 * i, h + 15 - 2 * i, 16 - i, 0, 16, under); }
+        for yy in under[1].max(0)..(under[1] + under[3]).min(150) { for xx in x.max(0)..(x + w).min(200) { let n = (yy * 200 + xx) as usize; assert_eq!(seen.px[n], before.px[n], "{at:?}: drawn at {xx}, {yy}, where the window comes"); } }
+        window(&mut all, at);
+        window(&mut seen, at);
+        assert!(all.px == seen.px, "{at:?}: it looks different");
+    }
+}

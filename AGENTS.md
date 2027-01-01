@@ -56,6 +56,8 @@ Deeper reference, read when the task needs it:
 | `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
 | `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
+| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, `apps/brave/` so far, with what builds it. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
+| `src/apps.rs` | Reads the recipes, checks the packed files and lays them out for the disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
@@ -84,6 +86,7 @@ Deeper reference, read when the task needs it:
 | `tests/fetch.rs` | Addresses, and damaged and lying answers of web servers, without QEMU |
 | `deny.toml` | Which libraries there may be. GitHub checks it, and asks for known flaws |
 | `tests/sound.rs` | Converts and mixes sound with `snd/mix.rs`, without QEMU |
+| `tests/apps.rs` | Recipes and packed files, also harmful and damaged ones, without QEMU |
 | `tests/names.rs` | Names that aren't text, kept and given back with `name.rs`, without QEMU |
 | `tests/driven.rs` | The words on that line, without QEMU |
 | `tests/kept.rs` | Damaged kept memory at `system/kept.rs`, without QEMU |
@@ -109,6 +112,7 @@ cargo run -- --no-data            # keep nothing
 cargo run -- --no-net             # no network; with one, programs in AXIOM reach the Internet, the home network and this computer
 cargo run -- --log                # the window, plus the kernel's messages in this terminal
 cargo run -- --add PATH           # also put a file or folder in /programs
+cargo run -- --apps               # also bring the programs of apps/ along; ends with a sentence when one hasn't been built
 cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
 cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now
@@ -143,6 +147,7 @@ cargo test --test filter          # only filters over a program's own calls, bes
 cargo test --test rooms           # only the rules for rooms that programs shut themselves into (no QEMU needed)
 cargo test --test locks           # only the rules for file locks (no QEMU needed)
 cargo test --test sound           # only converting and mixing sound (no QEMU needed)
+cargo test --test apps            # only recipes and packed files (no QEMU needed)
 cargo test --test names           # only names that aren't text (no QEMU needed)
 cd site && bun run test           # only the website
 ```
@@ -347,6 +352,10 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   `system/` needs its own `cargo:rerun-if-changed` line there, or edits will not rebuild.
 - The nested cargo runs set `RUSTC_BOOTSTRAP=1` and use `-Zbuild-std`. Do not "fix" that:
   the kernel and loader compile `core` themselves, which is why the toolchain is pinned.
+- `src/apps.rs` puts an app on the disk whole or not at all, and only under `/apps/<name>/<version>/`. Whatever is newly believed from a recipe or a packed file needs a lie about it in `tests/apps.rs`.
+  Libraries that an app's programs need come from this computer, as for `programs/`. Where they lie on the disk is never the app's word: `add_libraries` in `src/image.rs` takes only plain paths in its `PLACES`, and any number in a program may be a lie.
+  `build.sh` deletes and overwrites. Whatever it newly does to a folder or a file first makes sure that it is its own, with a try in `the_build_script_keeps_to_its_own`.
+  Compiling an app has no network: what it needs is got in the step `fetch`. A recipe's sum is changed only for a file that has passed the app's tests.
 - Every part is built from `system/crypto/vendor` and `rust-src`, never from the network. A library is added as `docs/EXTENDING.md` says.
 - Tables that this computer's programs add to (kinds of files, settings, readers for pictures) are never copied to a disk, because disks get shared and they tell what is installed here. `add_gtk` in `src/image.rs` makes them from what every system has.
 - A new file on the disk needs a `put` line in `build.rs`. Two disk paths that differ only in

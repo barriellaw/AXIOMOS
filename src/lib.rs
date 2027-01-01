@@ -1,5 +1,6 @@
 //! The workshop around AXIOM: packing its disk and opening it in a virtual computer.
 extern crate alloc;
+pub mod apps;
 pub mod image;
 pub mod iso;
 /// How a save disk is laid out: the kernel's own file.
@@ -60,15 +61,16 @@ pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// Builds a disk with the system, the `programs` folder and any extra files or folders.
 /// `programs/outside` holds programs for the tests; the test that wants them adds them itself.
-pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra)?)?) }
+pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { make_disk_with(to, extra, image::Files::new()) }
+/// The same with files that are in memory already, such as those of `apps`.
+pub fn make_disk_with(to: &Path, extra: &[(&str, &Path)], more: image::Files) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra, more)?)?) }
 /// The same as a disc. `about` says what is on it: on the disc, and in AXIOM's `/axiom/build.txt`.
 pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> {
-    let mut files = gather(extra)?;
+    let mut files = gather(extra, image::Files::new())?;
     files.insert("/axiom/build.txt".into(), about.into());
     std::fs::write(to, iso::build(&files, about)?)
 }
-fn gather(extra: &[(&str, &Path)]) -> io::Result<image::Files> {
-    let mut files = image::Files::new();
+fn gather(extra: &[(&str, &Path)], mut files: image::Files) -> io::Result<image::Files> {
     image::add_tree(&mut files, Path::new(SYSTEM), "")?;
     image::add_tree(&mut files, &Path::new(ROOT).join("programs"), "/programs")?;
     files.retain(|at, _| !at.starts_with("/programs/outside/"));

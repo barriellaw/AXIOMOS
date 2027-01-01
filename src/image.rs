@@ -34,7 +34,7 @@ impl Fat {
             let (attr, first, len) = match t { Tree::Dir(d) => (0x10, self.dir(d, &format!("{at}/{name}"), Some(0)), 0), Tree::File(b) => { let first = self.store(b); self.places.insert(format!("{at}/{name}"), (first, b.len())); (0x20, first, b.len()) } };
             // Every file gets a generated short name; the real one is in the long entries.
             // The firmware looks for its two fixed names, so those stay as they are.
-            let short = match name.as_str() { "EFI" => *b"EFI        ", "BOOT" => *b"BOOT       ", "BOOTX64.EFI" => *b"BOOTX64 EFI", _ => { let mut s = *b"AX~00000   "; s[3..8].copy_from_slice(format!("{n:05}").as_bytes()); s } };
+            let short = match name.as_str() { "EFI" => *b"EFI        ", "BOOT" => *b"BOOT       ", "BOOTX64.EFI" => *b"BOOTX64 EFI", _ => { let mut s = *b"AX~00000   "; s[3..8].copy_from_slice(format!("{n:05X}").as_bytes()); s } };
             let sum = short.iter().fold(0u8, |s, c| s.rotate_right(1).wrapping_add(*c));
             let mut long: Vec<u16> = name.encode_utf16().collect();
             let parts = long.len().div_ceil(13);
@@ -181,18 +181,20 @@ pub fn add_folder(files: &mut Files, dir: &Path, at: &str) -> io::Result<()> {
 const DRIVER: [&str; 2] = ["/usr/share/vulkan/icd.d/lvp_icd.json", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"];
 /// The shared libraries a Linux program asks for, found the way Linux finds them.
 fn needed(b: &[u8]) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
-    let u = |o: usize, n: usize| b.get(o..o + n).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
+    // Every number here is the file's own word, and can be any.
+    let u = |o: usize, n: usize| b.get(o..o.checked_add(n)?).map(|s| s.iter().rev().fold(0u64, |v, c| v << 8 | *c as u64));
     if !b.starts_with(b"\x7fELF\x02\x01") || u(18, 2)? != 62 { return None; }
     let (ph, n) = (u(32, 8)? as usize, u(56, 2)? as usize);
-    let seg: Vec<[u64; 4]> = (0..n).filter_map(|i| { let p = ph + i * 56; Some([u(p, 4)?, u(p + 8, 8)?, u(p + 16, 8)?, u(p + 32, 8)?]) }).collect();
-    let file = |va: u64| seg.iter().find(|s| s[0] == 1 && va >= s[2] && va < s[2] + s[3]).map(|s| (va - s[2] + s[1]) as usize);
-    let text = |o: usize| b.get(o..).map(|s| String::from_utf8_lossy(s.split(|c| *c == 0).next().unwrap_or(&[])).into_owned());
+    let seg: Vec<[u64; 4]> = (0..n).filter_map(|i| { let p = ph.checked_add(i * 56).filter(|p| *p < b.len())?; Some([u(p, 4)?, u(p + 8, 8)?, u(p + 16, 8)?, u(p + 32, 8)?]) }).collect();
+    let file = |va: u64| seg.iter().find(|s| s[0] == 1 && va >= s[2] && va - s[2] < s[3]).and_then(|s| (va - s[2]).checked_add(s[1])).map(|o| o as usize);
+    // No name of a file is longer.
+    let text = |o: usize| b.get(o..).map(|s| String::from_utf8_lossy(s[..s.len().min(4096)].split(|c| *c == 0).next().unwrap_or(&[])).into_owned());
     let interp = seg.iter().find(|s| s[0] == 3).and_then(|s| text(s[1] as usize));
     let (mut names, mut paths, mut table) = (vec![], vec![], 0);
     if let Some(d) = seg.iter().find(|s| s[0] == 2) {
-        let e: Vec<(u64, u64)> = (0..d[3] / 16).map_while(|i| { let o = (d[1] + i * 16) as usize; Some((u(o, 8)?, u(o + 8, 8)?)) }).take_while(|e| e.0 != 0).collect();
+        let e: Vec<(u64, u64)> = (0..(d[3] / 16).min(4096)).map_while(|i| { let o = d[1].checked_add(i * 16).filter(|o| *o < b.len() as u64)? as usize; Some((u(o, 8)?, u(o + 8, 8)?)) }).take_while(|e| e.0 != 0).collect();
         for (k, v) in &e { if *k == 5 { table = file(*v)?; } }
-        for (k, v) in &e { match k { 1 => names.push(text(table + *v as usize)?), 15 | 29 => paths.extend(text(table + *v as usize)?.split(':').map(String::from)), _ => {} } }
+        for (k, v) in &e { match k { 1 => names.push(text(table.checked_add(*v as usize)?)?), 15 | 29 => paths.extend(text(table.checked_add(*v as usize)?)?.split(':').map(String::from)), _ => {} } }
     }
     Some((interp, names, paths))
 }
@@ -238,6 +240,8 @@ pub fn add_libraries(files: &mut Files) {
     // A program decides what it asks for, so only libraries in the usual places are handed out.
     let allowed: Vec<PathBuf> = PLACES.iter().filter_map(|p| Path::new(p).canonicalize().ok()).collect();
     let library = |p: &Path| p.canonicalize().is_ok_and(|p| p.is_file() && allowed.iter().any(|a| p.starts_with(a)));
+    // Where a program says something lies is also where it goes on the disk. So the path itself has to be in one of those places, without a way round.
+    let plain = |p: &str| PLACES.iter().any(|a| p.strip_prefix(a).is_some_and(|r| r.is_empty() || r.starts_with('/'))) && p.split('/').skip(1).all(|c| !matches!(c, "" | "." | ".."));
     let mut todo: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     while let Some((at, data)) = todo.pop() {
         let Some((interp, mut names, paths)) = needed(&data) else { continue };
@@ -256,15 +260,17 @@ pub fn add_libraries(files: &mut Files) {
                 }
             }
         }
+        // Chromium loads this one by name, and the program that draws for it crashes without it.
+        if !at.rsplit('/').next().unwrap().contains(".so") && !names.iter().any(|n| n == "libX11-xcb.so.1") && says("libX11-xcb.so.1") { names.push("libX11-xcb.so.1".into()); }
         // This one, for keys and certificates, does all its work through others, and says only while it runs that they are missing.
         if names.iter().any(|n| n == "libnss3.so") { names.extend(["libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so"].map(String::from)); }
         let dir = at.rsplit_once('/').map_or("", |d| d.0);
-        for name in interp.into_iter().chain(names.into_iter().filter(|n| !n.contains('/'))) {
+        for name in interp.into_iter().filter(|i| plain(i)).chain(names.into_iter().filter(|n| !n.contains('/'))) {
             let places: Vec<PathBuf> = if name.starts_with('/') { vec![PathBuf::from(&name)] } else { PLACES.iter().map(|p| Path::new(p).join(&name)).collect() };
             let beside = paths.iter().map(|p| p.replace("$ORIGIN", dir).replace("${ORIGIN}", dir)).any(|p| files.contains_key(&format!("{}/{name}", p.trim_end_matches('/'))));
             if beside { continue; }
             // Some libraries have others in a folder of their own, and say where: PulseAudio's does.
-            let own = paths.iter().filter(|p| p.starts_with('/') && !p.contains("..")).map(|p| format!("{}/{name}", p.trim_end_matches('/'))).find(|p| library(Path::new(p)));
+            let own = paths.iter().map(|p| p.trim_end_matches('/')).filter(|p| plain(p)).map(|p| format!("{p}/{name}")).find(|p| library(Path::new(p)));
             let Some(found) = own.as_ref().map(PathBuf::from).or_else(|| places.into_iter().find(|p| library(p))) else { continue };
             // The dynamic loader looks in /lib/x86_64-linux-gnu by default.
             let to = if name.starts_with('/') { name.clone() } else { own.unwrap_or_else(|| format!("/lib/x86_64-linux-gnu/{name}")) };
@@ -556,6 +562,9 @@ mod tests {
         }
         // GTK 4 has the library in its list and draws without it. The driver would only take 140 MB.
         if let Ok(b) = fs::read("/usr/bin/zenity") { let mut f = Files::from([("/programs/p".into(), b)]); add_libraries(&mut f); assert!(!f.keys().any(|k| k.contains("lvp") || k.contains("libLLVM"))); }
+        // Chromium's way: this one alone. A library that names it, as those of X11 do, gets nothing because of that.
+        let one = |at: &str| { let f = with(at, "libX11-xcb.so.1"); (has(&f, all[1]), has(&f, all[2])) };
+        assert_eq!((one("/apps/some/1/p"), one("/apps/some/1/p.so.1")), ((here(all[1]), false), (false, false)));
         // The library for keys and certificates says only while it runs that it finds no others: Brave has it in its list, and so has `curl` of some systems.
         if let Ok(b) = fs::read("/usr/lib/x86_64-linux-gnu/libsmime3.so") {
             let mut f = Files::from([("/programs/p.so".into(), b)]);

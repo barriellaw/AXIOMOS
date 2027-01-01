@@ -9,6 +9,9 @@
 # Where AXIOM keeps its files between starts
 /axiom-data.img*
 
+# Other people's apps, built from the recipes beside it. Large, and some may not be passed on
+/apps/built/
+
 # What save-build.sh is working on
 /builds/.new-*
 

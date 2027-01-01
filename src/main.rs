@@ -15,6 +15,7 @@ cargo run -- FLAGS
   --no-net         start without a network. With one, programs in AXIOM can reach the
                    Internet, your home network, and services on this computer itself
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
+  --apps           also put the apps on the disk that apps/ has recipes for, such as Brave
   --where ADDRESS  name the kernel function at an address, and start nothing
   --disk FILE      only write the disk image
   --iso FILE       only write AXIOM as a disc (an ISO file)
@@ -22,7 +23,7 @@ cargo run -- FLAGS
   --cd FILE        start AXIOM from this disc, not from the code here";
 
 #[derive(Default)]
-struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, place: Option<u64> }
+struct Want { log: Option<Option<PathBuf>>, script: Option<PathBuf>, add: Vec<PathBuf>, disk: Option<PathBuf>, iso: Option<PathBuf>, apps: bool, about: Option<PathBuf>, cd: Option<PathBuf>, data: Option<PathBuf>, no_data: bool, no_net: bool, place: Option<u64> }
 fn read(args: Vec<String>) -> Result<Want, String> {
     let (mut w, mut it) = (Want::default(), args.into_iter().peekable());
     while let Some(a) = it.next() {
@@ -34,6 +35,7 @@ fn read(args: Vec<String>) -> Result<Want, String> {
             "--data" => w.data = Some(must(next, "a file")?),
             "--no-data" => w.no_data = true,
             "--no-net" => w.no_net = true,
+            "--apps" => w.apps = true,
             "--add" => w.add.push(must(next, "a file or folder")?),
             "--where" => w.place = Some(next.and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok()).ok_or("--where needs an address such as 0xffffffff80012a40 after it.")?),
             "--disk" => w.disk = Some(must(next, "a file")?),
@@ -50,7 +52,8 @@ fn read(args: Vec<String>) -> Result<Want, String> {
     if w.iso.is_some() && (w.disk.is_some() || w.cd.is_some() || w.script.is_some() || w.log.is_some() || w.data.is_some() || w.no_data) { return Err("--iso only writes a disc; of the other flags, only --about and --add go with it.".into()); }
     if w.no_net && (w.disk.is_some() || w.iso.is_some()) { return Err("--no-net is about starting AXIOM; it can't be used with --disk or --iso.".into()); }
     if w.about.is_some() && w.iso.is_none() { return Err("--about describes a disc, so it needs --iso too.".into()); }
-    if w.cd.is_some() && (w.disk.is_some() || !w.add.is_empty()) { return Err("--cd starts a finished disc; --disk and --add can't be used with it.".into()); }
+    if w.cd.is_some() && (w.disk.is_some() || !w.add.is_empty() || w.apps) { return Err("--cd starts a finished disc; --disk, --add and --apps can't be used with it.".into()); }
+    if w.apps && w.iso.is_some() { return Err("--apps can't be used with --iso yet.".into()); }
     if w.cd.as_ref().is_some_and(|c| !c.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))) { return Err("--cd needs a file whose name ends in .iso.".into()); }
     Ok(w)
 }
@@ -90,10 +93,28 @@ fn run(w: Want) -> io::Result<i32> {
     done
 }
 fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
+    // First what can fail for good: an app that is missing leaves nothing behind.
+    let (apps, said) = if w.apps { apps()? } else { Default::default() };
     let data = if w.disk.is_some() { None } else { keep(w)? };
-    axiom_host::make_disk(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>())?;
+    axiom_host::make_disk_with(disk, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), apps)?;
+    print!("{said}");
     if w.disk.is_some() { println!("Wrote {}", disk.display()); return Ok(0); }
     start(w, disk, data)
+}
+/// Every app that has a recipe, or none: whoever asked for them shouldn't find out inside AXIOM that one is missing. And what to say about them once they are on the disk.
+fn apps() -> io::Result<(axiom_host::image::Files, String)> {
+    // Tests have a folder of their own.
+    let from = std::env::var_os("AXIOM_APPS_FROM").map_or(Path::new(axiom_host::ROOT).join("apps"), PathBuf::from);
+    let (mut all, mut said) = (axiom_host::image::Files::new(), String::new());
+    let names = axiom_host::apps::names(&from).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", from.display())))?;
+    if names.is_empty() { return Err(io::Error::other(format!("There is no recipe in {}.", from.display()))); }
+    for id in names {
+        let (r, files) = axiom_host::apps::find(&from, &id).map_err(|e| match e { axiom_host::apps::Lack::Missing(w) | axiom_host::apps::Lack::Wrong(w) => io::Error::other(w) })?;
+        said += &format!("{} {} is on the disk. It starts with {}\n", r.name, r.version, r.start);
+        if let Some(w) = r.old(axiom_host::apps::today()) { said += &format!("{w}\n"); }
+        all.extend(files);
+    }
+    Ok((all, said))
 }
 /// `data` is held until AXIOM is turned off, so that no other AXIOM uses the same file.
 fn start(w: &Want, disk: &Path, data: Option<(PathBuf, std::fs::File)>) -> io::Result<i32> {

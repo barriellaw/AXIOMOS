@@ -249,6 +249,7 @@ programs/clicker.exe
 programs/hello-dos.com
 programs/colours.com
 lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
+apps/brave/1.101.68/...   only with --apps: what apps/built/ has, checked and unpacked by src/apps.rs
 ```
 
 `image::add_libraries` reads each ELF file's needed-library list and copies those libraries
@@ -256,6 +257,9 @@ from this computer, then repeats for the libraries themselves. A
 program that needs other support files (Python's standard library, for example) will start and
 then fail. For GTK there is `add_gtk`: it makes the tables without which GTK 3 ends a program (kinds of files, descriptions of
 settings, the reader for SVG) from what belongs to every system. This computer's own tables name what is installed here and never get on a disk.
+
+Large programs by others come as recipes (46): `apps/<name>/recipe.toml` names a packed file in `apps/built/`, its SHA-256 and what starts it. `src/apps.rs` checks the sum, unpacks the file with the
+readers that `unpack` uses inside AXIOM, and gives the disk either all of it, under `/apps/<name>/<version>/`, or nothing. The libraries its programs need come from this computer, by `add_libraries`. Such a file is built by hand, by `build.sh` beside the recipe, and is never in git.
 
 ## Devices
 

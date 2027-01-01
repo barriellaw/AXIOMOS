@@ -1,0 +1,20 @@
+# Where Brave is built: Ubuntu, what Chromium's own script asks for, and the Node and pnpm that Brave's package.json wants.
+# `build.sh` makes it. Everything it downloads has a sum, but for Ubuntu's packages, which their own signatures cover.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+ARG CHROMIUM CHROMIUM_DEPS_SUM
+ARG NODE=26.15.1 NODE_SUM=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+ARG PNPM=11.29.1 PNPM_SUM=c13adfdbf6ba9addb9714ca4dc9538819d49c16ed3f142ff1d509c259df825378f6884aa6c673b0c67ded5d08e7ca5e052393a4d638f72ef3981472989836c73
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl file git libatomic1 lsb-release python3 python-is-python3 sudo xz-utils zstd
+RUN set -eu; cd /tmp; \
+    curl -sSfL -o node.tar.xz "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz"; echo "$NODE_SUM  node.tar.xz" | sha256sum -c; \
+    tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner; \
+    curl -sSfL -o pnpm.tgz "https://registry.npmjs.org/pnpm/-/pnpm-$PNPM.tgz"; echo "$PNPM_SUM  pnpm.tgz" | sha512sum -c; \
+    npm install -g ./pnpm.tgz; rm node.tar.xz pnpm.tgz
+RUN set -eu; curl -sSfL "https://chromium.googlesource.com/chromium/src/+/refs/tags/$CHROMIUM/build/install-build-deps.py?format=TEXT" | base64 -d > /tmp/deps.py; \
+    echo "$CHROMIUM_DEPS_SUM  /tmp/deps.py" | sha256sum -c; python3 /tmp/deps.py --no-prompt --no-syms --no-arm --no-chromeos-fonts --no-nacl; rm /tmp/deps.py; rm -rf /var/lib/apt/lists/*
+# Nobody's name gets into the browser: the folder and the user are called the same everywhere.
+ARG USER_ID=1000
+RUN userdel -r ubuntu 2>/dev/null || true; useradd -u "$USER_ID" -m -d /home/builder builder
+USER builder
+WORKDIR /build

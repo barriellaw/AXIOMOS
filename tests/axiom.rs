@@ -8712,25 +8712,42 @@ fn the_launcher_installs() {
     assert!(there != cut && (cut || t.contains("5e0699ae4c7a91ecea39c05091e8d77cb02d5640f7cd7b5c817b916354f9cb88")), "{t}");
     let _ = fs::remove_file(data);
 }
-/// Brave from its own package on this computer, with its sandbox on, and what it is to open. None: it isn't here. Few have it, GitHub's computers neither, so
-/// it may be missing even with `AXIOM_NO_SKIP`. `more` goes on the disk too, and `first` runs before it.
+/// Brave as `apps/brave` builds it from its source, with its sandbox on, and what it is to open. None: it isn't here. Building it takes hours, and GitHub's computers
+/// don't have it, so it may be missing even with `AXIOM_NO_SKIP`; a file that isn't the recipe's is a failure. `more` goes on the disk too, and `first` runs before it.
 fn brave(name: &str, net: axiom_host::Net, first: &str, opens: &str, more: &[(&str, &str)]) -> Option<(Desk, PathBuf)> {
     if !ready() { return None; }
-    let from = Path::new("/opt/brave.com/brave");
-    if !from.join("brave").exists() { println!("SKIPPED: Brave is missing"); return None; }
+    let (recipe, mut all) = match axiom_host::apps::find(&Path::new(axiom_host::ROOT).join("apps"), "brave") {
+        Ok(a) => a,
+        Err(axiom_host::apps::Lack::Missing(why)) => { println!("SKIPPED: Brave is missing. {why}"); return None; }
+        Err(axiom_host::apps::Lack::Wrong(why)) => panic!("{why}"),
+    };
+    println!("Brave {}, built from its source, {}", recipe.version, recipe.sum);
     // On the web it fetches lists of what to block, tens of megabytes.
     let data = save_disk(name, 4096 * 128);
-    let mut all = axiom_host::image::Files::new();
-    axiom_host::image::add_tree(&mut all, from, "/axiom/brave").unwrap();
     for (at, text) in more { all.insert(at.to_string(), text.as_bytes().to_vec()); }
     // What it says goes into a file of its own: its crash reporter goes on for a moment after it, and would write over the last line.
-    all.insert("/axiom/b".into(), format!("{first}/axiom/as-person /axiom/brave/brave --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n").into_bytes());
+    all.insert("/axiom/b".into(), format!("{first}/axiom/as-person {} --no-first-run --user-data-dir=/home/brave {opens} 2> /home/said\necho gave $? > /home/gave\n", recipe.start).into_bytes());
     let extra: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
     // Read whole at the start, it alone takes half of the usual 1 GB, and what is left isn't enough for a page.
     let mut d = desk_on(net, name, Some(&data), &extra, if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "2048"] } else { &["-no-reboot"] });
     d.appears(1);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash b");
     Some((d, data))
+}
+/// From the page that all of these start with to one of Brave's own, whose text goes on the clipboard until what waits for it there turns AXIOM off.
+/// Brave opens those only for a person: on its command line they do nothing.
+fn copies_brave_page(d: &mut Desk, name: &str, title: &str) {
+    while d.r.colour(640, 400) != [0x14, 0xA0, 0x3C] { d.r.wait("the page"); }
+    d.keys("ctrl+l");
+    d.r.pass(500, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
+    d.keys(&format!("b r a v e shift+semicolon slash slash {name} ret"));
+    d.r.until_window(title);
+    d.r.pass(500, "a script of the page writes its text");
+    keep_picture(d, &format!("brave-{}", name.replace(' ', "")));
+    d.r.click(900, 600, 1);
+    // Nothing says when that script is done, and without KVM it takes seconds.
+    d.r.ends = true;
+    while d.c.try_wait().unwrap().is_none() && Instant::now() < d.r.end { d.keys("ctrl+a ctrl+c"); d.r.pass(500, "what waits for the text looks at it"); }
 }
 /// A browser, not by this project: a page from the disk whose script runs, a click and a word typed into it, a link to a page from a server, and closing it.
 #[test]
@@ -8747,13 +8764,15 @@ i.oninput = () => { if (i.value == "any") document.body.style.background = "#a0a
     let shows = |d: &mut Desk, c: [u8; 3]| d.r.picture().chunks_exact(3).filter(|p| (0..3).all(|i| p[i].abs_diff(c[i]) < 3)).count() > 10_000;
     while !shows(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the page"); }
     println!("the page is there after {:?}", begun.elapsed());
+    // Brave's own build has a bar here at its first start, about the use that it reports. Ours reports nothing, so the page begins where the bar would be.
+    assert_eq!(d.r.colour(640, 140), [0x14, 0xA0, 0x3C], "there is something between the address and the page");
     // Browsers pass over what is clicked in the first moments of a page, so nobody hits what has only just come. The pointer covers the very place.
-    while d.r.colour(260, 300) != [0x14, 0x50, 0xA0] { d.r.click(333, 325, 1); std::thread::sleep(Duration::from_millis(300)); d.r.wait("what the page does at a click"); }
-    d.r.click(300, 484, 1);
+    while d.r.colour(260, 244) != [0x14, 0x50, 0xA0] { d.r.click(333, 269, 1); std::thread::sleep(Duration::from_millis(300)); d.r.wait("what the page does at a click"); }
+    d.r.click(300, 432, 1);
     d.keys("a n y");
     while !shows(&mut d, [0xA0, 0xA0, 0x14]) { d.r.wait("what the page does at a word"); }
     keep_picture(&mut d, "brave");
-    d.r.click(733, 325, 1);
+    d.r.click(733, 269, 1);
     while !shows(&mut d, [0x78, 0x14, 0xA0]) { d.r.wait("the page from the server"); }
     println!("all of it after {:?}", begun.elapsed());
     d.keys("alt+f4");
@@ -8787,15 +8806,7 @@ look after >> /home/rooms
 "#;
     let more = [("/axiom/look", LOOK), ("/axiom/end", "poweroff\n"), ("/axiom/page.html", "<!doctype html><body style='background: #14a03c'>")];
     let Some((mut d, data)) = brave("rooms", axiom_host::Net::Closed, "busybox sh /axiom/look 2> /home/looked &\n", "file:///axiom/page.html", &more) else { return };
-    while d.r.colour(640, 400) != [0x14, 0xA0, 0x3C] { d.r.wait("the page"); }
-    d.keys("ctrl+l");
-    d.r.pass(500, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
-    d.keys("b r a v e shift+semicolon slash slash s a n d b o x ret");
-    d.r.until_window("Sandbox Status");
-    d.r.pass(500, "a script of the page writes its text");
-    keep_picture(&mut d, "brave-sandbox");
-    d.r.click(900, 600, 1);
-    d.keys("ctrl+a ctrl+c");
+    copies_brave_page(&mut d, "s a n d b o x", "Sandbox Status");
     d.off("what looks at Brave's programs turns off");
     let t = inside_with("rooms2", "cat /home/text /home/rooms\n", &[], Some(&data));
     has(&t, &["Layer 1 Sandbox\tNamespace", "PID namespaces\tYes", "Network namespaces\tYes", "Seccomp-BPF sandbox\tYes", "Seccomp-BPF sandbox supports TSYNC\tYes", "You are adequately sandboxed."]);
@@ -8812,12 +8823,27 @@ look after >> /home/rooms
     assert!(first.len() == 1 && away.len() > 2 && !after.is_empty() && after.iter().all(|l| away.iter().all(|a| a[1] != l[1])), "somebody of the room is left\n{t}");
     let _ = fs::remove_file(data);
 }
-/// Any website, to look at: a picture every three seconds goes where `AXIOM_PICTURES` says.
+/// Nobody may take it for Brave's own build: its page about itself says whose it is, and that it is the version of the recipe.
+#[test]
+fn brave_says_whose_build_it_is() {
+    let first = "busybox sh -c 'until clip --paste 2> /dev/null | busybox grep -q Chromium; do busybox sleep 0.2; done; clip --paste > /home/text; /axiom/shell /axiom/end' &\n";
+    let more = [("/axiom/end", "poweroff\n"), ("/axiom/page.html", "<!doctype html><body style='background: #14a03c'>")];
+    let Some((mut d, data)) = brave("whose", axiom_host::Net::Closed, first, "file:///axiom/page.html", &more) else { return };
+    copies_brave_page(&mut d, "v e r s i o n", "About Version");
+    d.off("what reads the page turns off");
+    let recipe = axiom_host::apps::find(&Path::new(axiom_host::ROOT).join("apps"), "brave").unwrap().0;
+    has(&inside_with("whose2", "cat /home/text\n", &[], Some(&data)), &["unofficial build for AXIOM", &recipe.version]);
+    let _ = fs::remove_file(data);
+}
+/// Any website, to look at: a picture every three seconds goes where `AXIOM_PICTURES` says. `AXIOM_CLICKS="640,572 …"` clicks there, one place after each picture.
+/// With `AXIOM_WEB=--force-first-run` it is what Brave shows somebody who starts it for the first time.
 #[test]
 #[ignore = "by hand: AXIOM_WEB=https://… AXIOM_PICTURES=folder"]
 fn brave_by_hand() {
     let Some((mut d, data)) = brave("web", axiom_host::Net::Open, "", &std::env::var("AXIOM_WEB").unwrap(), &[]) else { return };
-    for n in 0..8 { std::thread::sleep(Duration::from_secs(3)); keep_picture(&mut d, &format!("web-{n}")); }
+    let clicks = std::env::var("AXIOM_CLICKS").unwrap_or_default();
+    let mut clicks = clicks.split_whitespace().map(|c| { let (x, y) = c.split_once(',').unwrap(); (x.parse().unwrap(), y.parse().unwrap()) });
+    for n in 0..8 { std::thread::sleep(Duration::from_secs(3)); keep_picture(&mut d, &format!("web-{n}")); if let Some((x, y)) = clicks.next() { d.r.click(x, y, 1); } }
     d.keys("alt+f4");
     std::thread::sleep(Duration::from_secs(3));
     d.menu(0);

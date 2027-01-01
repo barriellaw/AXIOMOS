@@ -75,7 +75,9 @@ fn number(b: &[u8]) -> Result<u64, Bad> {
 }
 /// Where a link leads. It may be anywhere: nothing is placed through a link of the package's own.
 pub fn leads(b: &[u8]) -> Result<String, Bad> { let t = shown(b)?; if t.len() > LENGTH { return Err(Unsafe(LONG)); } if t.is_empty() { return Err(Damaged("a link in it leads nowhere")); } Ok(t.into()) }
-pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
+pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> { tar_until(b).map(|t| t.0) }
+/// Also says where the end mark begins, or the archive's own end where it has none: whoever wants to know whether all of it was read looks at what follows.
+pub fn tar_until(b: &[u8]) -> Result<(Vec<Entry<'_>>, usize), Bad> {
     let (mut all, mut at) = (Vec::new(), 0usize);
     // What came before an entry and belongs to it: its long name, its long target, its size.
     let (mut name, mut target, mut long) = (None::<&[u8]>, None::<&[u8]>, None::<u64>);
@@ -132,7 +134,7 @@ pub fn tar(b: &[u8]) -> Result<Vec<Entry<'_>>, Bad> {
         if all.len() == MANY { return Err(Unsafe(CROWD)); }
         all.push(Entry { path, mode: number(&h[100..108])? as u32, time: number(&h[136..148])?, what });
     }
-    Ok(all)
+    Ok((all, at.min(b.len())))
 }
 
 /// The archive in an `.rpm`.

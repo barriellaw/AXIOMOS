@@ -971,6 +971,29 @@ fn a_click_brings_the_keyboard_back() {
     happens(&mut s, 1, 4, &[50, 50, 1]);
     assert_eq!(types(&mut s), [w]);
 }
+/// A browser gives the keyboard to a bubble without a frame, to go back to the one around it. Around it is only the screen, and that means the window in front.
+#[test]
+fn a_bubble_that_goes_gives_the_keyboard_back() {
+    let mut s = server();
+    let mut p = P::new(&mut s);
+    let w = shown(&mut s, &mut p, KEYS);
+    let types = |s: &mut S, p: &P| { p.hear(s); happens(s, 1, 1, &[30, 97, 0]); happens(s, 1, 6, &[30, 97, 0]); p.hear(s).iter().filter(|e| e[0] == 2).map(|e| u32at(e, 12)).collect::<Vec<_>>() };
+    // Hidden, and gone for good.
+    for end in [10, 4] {
+        let bubble = p.window(&mut s, ROOT, [0, 0, 9, 9], OVERRIDE | EVENTS, &[1, KEYS]);
+        p.map(&mut s, bubble);
+        p.fine(&mut s, q(42, 2).w(bubble).w(0));
+        assert_eq!(types(&mut s, &p), [bubble]);
+        p.fine(&mut s, q(end, 0).w(bubble));
+        assert_eq!(types(&mut s, &p), [w], "{end}");
+    }
+    // One that wants nobody to have it then is obeyed.
+    let bubble = p.window(&mut s, ROOT, [0, 0, 9, 9], OVERRIDE | EVENTS, &[1, KEYS]);
+    p.map(&mut s, bubble);
+    p.fine(&mut s, q(42, 0).w(bubble).w(0));
+    p.fine(&mut s, q(10, 0).w(bubble));
+    assert_eq!(types(&mut s, &p), []);
+}
 #[test]
 fn a_window_that_closes_holds_no_shift_key() {
     let mut s = server();

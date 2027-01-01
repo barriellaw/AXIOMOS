@@ -113,6 +113,16 @@ starts the file as a CD and as a USB stick.
 `AXIOM_PICTURES=FOLDER cargo test --test axiom the_real_brave -- --ignored --nocapture` installs the real one over the Internet, 160 MB, opens a page, saves it, looks at `brave://sandbox` and
 starts AXIOM again. With `AXIOM_FULL=FOLDER/README.md`, where `save-build.sh --to FOLDER` saved a disc, it starts that disc with the commands that stand there. Everything else about it is tested with a made-up package (`tests/axiom/get_brave.rs`).
 
+**A day in Brave** (46, stage 9), with `ffmpeg` and `pdftotext` on this computer:
+
+```
+AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_ -- --ignored --nocapture --test-threads=1 --skip day_long
+AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_long -- --ignored --nocapture      # 8 hours
+```
+
+`AXIOM_DAY` takes 3 GB: the save disk with Brave, installed once. Delete `brave.version` there to install anew. Each test prints `DAY item | passed or failed | numbers`, and whether the pages look right only somebody who looks at the pictures can say.
+`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes.
+
 ## The launcher, and the full image
 
 `apps/artcraft-launcher/get.sh` gets the ArtCraft launcher from its makers, checks it with `gpg` and puts it into `apps/built/`. With that file there, `cargo run -- --iso FILE --apps` makes the full image. It can't be written into `builds/`.
@@ -522,6 +532,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `brave_isnt_offered_where_it_has_no_room` | A small save disk, 1 GB of memory, no save disk, a safe start |
 | `too_little_memory_loses_nothing` | 300 MB of files and 256 MB of memory: AXIOM says so, and the save disk isn't touched |
 | `the_real_brave` | By hand: see "Brave, as a person gets it" |
+| `day_pages`, `day_video`, `day_download`, `day_tabs`, `day_pdf`, `day_clipboard`, `day_long` | `tests/axiom/day.rs`, by hand: a day in Brave, see there |
 | `a_full_image_shows_the_launcher` | By hand, see "The launcher, and the full image" |
 | `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
 | `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |

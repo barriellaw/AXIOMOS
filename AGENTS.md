@@ -77,6 +77,7 @@ Deeper reference, read when the task needs it:
 | `tests/signed.rs` | Signatures made by GnuPG, and damaged ones, beside `system/crypto/src/signed.rs`, without QEMU |
 | `tests/get_brave.rs` | Lists of packages, also odd and damaged ones, beside `get-brave/index.rs`, without QEMU |
 | `tests/axiom/get_brave.rs` | Part of `tests/axiom.rs`: how Brave gets on a disk, from a server with a made-up one |
+| `tests/axiom/day.rs` | Part of `tests/axiom.rs`, by hand: a day in the real Brave (46, stage 9) |
 | `tests/filter.rs` | Filters that programs put over their own calls: `filter.rs` in the kernel beside this computer's Linux, without QEMU |
 | `tests/rooms.rs` | The rules for rooms that programs make: users, rights and numbers in `rooms.rs`, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |

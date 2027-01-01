@@ -667,6 +667,27 @@ Every minute, but not in the middle of the film, a line says how much memory is 
 - the median click takes at most twice as long in the last hour as in the first, and none took more than 10 seconds. About 200 ms of each are Brave's own (*guessed*: Chromium collects changes of a title for that long);
 - AXIOM then turns off, and after a restart the last download and the last PDF are there.
 
+**What was measured on 2027-01-01,** with Brave 1.101.68 from its makers, on a computer with 28 processors and KVM, up to nine AXIOMs side by side:
+
+| Item | Before anything was mended | After, three runs or more |
+|---|---|---|
+| Ten pages | One run: all ten came, and the three to spare | Passed. Titles after 0.4 to 1.0 s; all thirteen looked at, and right |
+| A film | Two runs: 307 and 308 of 1,800 pictures lost, **failed** | Passed six times: 7, 35, 38, 42, 49 and 156 lost, 60.0 s of 440 Hz |
+| A download | One run: 50 MB in 5.5 s. Whether they were right wasn't looked at | Passed: 5.1 to 5.5 s, the SHA-256 right after a restart |
+| 30 tabs | Five runs, one of them with 4 GB: nothing could be typed after the ninth page, **failed** | Passed. The slowest was there after 0.2 s. 195 to 225 MB free with all 30, 108 at the least |
+| A PDF | One run: the file was made. Its text wasn't looked at | Passed: 52 KB, `pdftotext` finds the words |
+| Copy and paste | One run: the text arrived unchanged | Passed, unchanged to the byte |
+| Eight hours | Not run | Not finished yet |
+
+"Before" has fewer than three runs: nothing behind the ninth tab could be measured until the first fault was mended.
+
+**Two faults, both in what was built already:**
+
+- *The keyboard went to nobody.* Brave gives it to a bubble without a frame, which it opens at the tenth tab, to go back to the window around it. Around a bubble is only the screen, and the X server then gave the keyboard to nobody, for good. Now that means the window in front, as it does everywhere else (`a_bubble_that_goes_gives_the_keyboard_back`).
+- *The shadows of windows took most of the time.* For every new picture the desktop mixed eight layers of shadow over the whole area of each window, which then covered them. With four windows that took 15 ms of the 33 that a film has for a picture. Now a shadow is only drawn where it is seen, and looks the same to the dot (`a_shadow_is_only_drawn_where_it_is_seen`).
+
+Not AXIOM's: the bubble takes what is typed at that moment, once, and Brave leaves out a click on a page that it hasn't drawn yet (*guessed* for the second). No item fails because of an emoji that is an empty box, or of the button in the bar, which loses its light while a hint is up; both are in `docs/STATUS.md`.
+
 ## Stages
 
 1. **`prctl` answers truthfully.** No other stage or spec needed. Built.
@@ -733,6 +754,7 @@ Tests named here that need a Brave on the disk went with `b604829` and come back
 - `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
 - `tests/xserver.rs`: sizes with and without hints, hints with every kind of nonsense, a request that is cut to what is there already, menus and windows not yet shown, which nothing cuts; without a limit everything as in Xvfb.
 - `src/image.rs`: a disk with GTK has the three files, none of them names anything but the base packages, and a disk without GTK has none; what `fc-match` makes of `fonts.conf`.
+- Stage 9, by hand: `day_pages`, `day_video`, `day_download`, `day_tabs`, `day_pdf`, `day_clipboard` and `day_long`, as in "A day in it". On every test run, for what they found: `a_bubble_that_goes_gives_the_keyboard_back` (`tests/xserver.rs`) and `a_shadow_is_only_drawn_where_it_is_seen` (`tests/font.rs`).
 - Stage 8. `tests/apps.rs`: what the workshop writes, icons, lies in an `App` file, `.tar.gz`, and `get.sh` with changed files and another key. `tests/open.rs`: every row of the table, and arguments made at random. `programs_come_forward`, `a_box_comes_forward_with_its_program`, `apps_are_in_the_menu`, `a_link_opens_in_an_app`, `what_a_link_opened_stays` with a small app made for the test, so that they run everywhere; `lies_under_apps_do_no_harm` for the menu, `lies_under_apps_open_nothing` for `open`, and `a_full_disc_has_its_apps`, as a CD and as a stick.
   With the real ones, `SKIPPED` without their files: `brave_opens_from_the_menu`, `the_launcher_opens_from_the_menu`, `a_link_opens_in_brave`, `a_link_in_the_launcher_opens_in_brave`, `brave_shows_a_pdf`, `brave_opens_after_a_hard_end`. By hand `a_full_image_shows_brave_and_the_launcher`.
 - `attack`: `SCREEN` with any number (stage 6); `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
@@ -750,8 +772,7 @@ Tests named here that need a Brave on the disk went with `b604829` and come back
 - The launcher's paid parts? The apps it installs are free; making pictures with AI in ArtCraft
   uses services that cost money. Default: AXIOM says nothing and pays nothing; the launcher tells
   people itself.
-- MIT-SHM makes drawing faster. Default: no at first, since Brave opened without it; look at it
-  when measuring stage 9.
+- MIT-SHM makes drawing faster. Default: no. Measured in stage 9: while a film of 1280 by 720 runs, the X server takes 12 of 100 parts of the processor, and the film keeps within its limit without it.
 
 ## Documents to write from
 

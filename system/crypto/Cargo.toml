@@ -9,7 +9,7 @@ publish = false
 # `full` is for programs. The kernel builds only what it uses. `web` can never be in the kernel: `ring` has assembly and C, and asks the system.
 [features]
 full = ["dep:argon2", "dep:blake2", "dep:chacha20poly1305", "dep:ed25519-dalek", "dep:poly1305", "dep:subtle"]
-web = ["dep:rustls", "dep:webpki"]
+web = ["dep:ring", "dep:rustls", "dep:webpki"]
 [dependencies]
 chacha20 = { version = "=0.10.2", default-features = false, features = ["cipher", "zeroize"] }
 sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
@@ -18,6 +18,7 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "z
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"], optional = true }
 subtle = { version = "=2.6.1", default-features = false, optional = true }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"], optional = true }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki = { package = "rustls-webpki", version = "=0.103.17", default-features = false, optional = true }
 # Nothing here calls these two. The libraries above use them, and don't ask them to wipe what they leave behind: this does.

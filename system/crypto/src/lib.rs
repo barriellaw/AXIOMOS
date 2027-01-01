@@ -5,7 +5,7 @@
 //! the kernel never has, a library asks the system for random numbers.
 #![no_std]
 #![forbid(unsafe_code)]
-#[cfg(feature = "full")]
+#[cfg(any(feature = "full", feature = "web"))]
 extern crate alloc;
 pub mod known;
 #[cfg(feature = "full")]
@@ -15,6 +15,8 @@ pub mod random;
 mod secrets;
 #[cfg(feature = "full")]
 pub use secrets::*;
+#[cfg(feature = "web")]
+pub mod signed;
 #[cfg(feature = "web")]
 pub mod web;
 use chacha20::{ChaCha20, cipher::{KeyIvInit, StreamCipher}};

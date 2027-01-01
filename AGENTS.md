@@ -35,8 +35,8 @@ Deeper reference, read when the task needs it:
 | `system/zone.rs` | Time zones: offsets, and when clocks first show a time. and the yearly rule for Windows. The kernel's clock, `winrun`, `dosrun` and `services` use it |
 | `system/apps.rs` | What the desktop is told about an app (46): reads `/apps/<name>/App`, and the variables that every program started by the desktop gets. The workshop, the kernel and `open` use it |
 | `system/keys.rs` | Keyboard layouts: what a key gives with Shift, Control and the third level, and its number for Windows. The kernel, `xserver` and `winrun` use it |
-| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `web`, secure connections, never in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
-| `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand |
+| `system/crypto/` | AXIOM's cryptography, for the kernel and for programs: the only place that names libraries for it (`lib`; `random`, the generator; `secrets`, sealing, signatures and passwords, not in the kernel; `web`, secure connections, and `signed`, OpenPGP signatures on lists of packages, never in the kernel; `known` and `known_secrets`, published examples). `vendor/` is other people's code: **never edit it** |
+| `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand. `brave/` has the keys whose signature counts for Brave (46), and how to renew them |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
 | `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter`, `rooms` |
@@ -72,6 +72,7 @@ Deeper reference, read when the task needs it:
 | `axiom-data.img` | The owner's own files from inside AXIOM. Ignored by git. **Never delete it or use it in a test** |
 | `tests/notes.rs` | Opens, edits and saves texts with `notes.rs`, without QEMU |
 | `tests/font.rs` | Every letter, what the terminal does with wide ones, and font files, also damaged ones, without QEMU. Writes all letters to `target/letters.ppm` |
+| `tests/signed.rs` | Signatures made by GnuPG, and damaged ones, beside `system/crypto/src/signed.rs`, without QEMU |
 | `tests/filter.rs` | Filters that programs put over their own calls: `filter.rs` in the kernel beside this computer's Linux, without QEMU |
 | `tests/rooms.rs` | The rules for rooms that programs make: users, rights and numbers in `rooms.rs`, without QEMU |
 | `tests/locks.rs` | Takes and lets go of file locks with `lock.rs`, without QEMU |

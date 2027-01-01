@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. **Brave was taken out again on 2027-01-01 (`b604829`), until Brave Software has said yes:** see "Putting Brave back". What stages 7 and 8 say of Brave below is how it was built and how it returns. Stage 9 is not built.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. **Brave was taken out again on 2027-01-01 (`b604829`), until Brave Software has said yes:** see "Putting Brave back". Since the same day AXIOM offers at its first start to fetch Brave's own build from its makers (`58bd413` and the commits after it): see "Get Brave". What stages 7 and 8 say of Brave below is how it was built and how it returns. Stage 9 is not built.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -76,9 +76,9 @@ AXIOM's repository holds only the recipe, the version and the sums.
 
 Brave's own signed Linux package has fixes at once, the keys and the name. But it isn't what the
 owner asked for, and **it can't simply go in an image either**: Brave's terms let a person install
-and use it, not pass it on. The way out if Brave says no: the image holds no Brave, and the first
-start with a network offers `Get Brave`, which fetches the package from Brave's own address to
-that person's computer and checks its signature.
+and use it, not pass it on. The way out until Brave says yes, and if it says no: the image holds no
+Brave, and the first start offers to fetch the package from Brave's own address to that person's
+computer, with its signature checked ("Get Brave" below).
 
 **The launcher is a small Rust program.** It draws by itself (`egui`), needs no browser parts, and
 is offered under MIT or Apache 2.0. Its own page calls it early alpha. It installs apps with `apt`
@@ -603,6 +603,33 @@ what a person who installs AXIOM should get; the small one is for work on AXIOM.
 In the full image the apps lie **unpacked** under `/apps/`, as on a disk made with `--apps`, and run from there when AXIOM is only being tried: a packed file can't run. `/axiom/build.txt` names each with its version.
 Installing (55) copies them to `/apps` on the Files partition, where they are apps like any other: 56 updates and removes them. Whether the image that installs also brings them packed, to save room, is for 55 to say.
 
+### Get Brave
+
+`/axiom/get-brave` is a window that fetches Brave's own package for Debian from `brave-browser-apt-release.s3.brave.com` and puts it under `/apps/brave`, as if the person had installed it. Nothing of Brave is on a disk or a disc. What the person clicks on is what Brave's terms ask for: the window names the makers and the address of the terms, and nothing is fetched before.
+
+**It goes on a disk only together with the libraries that Brave asks a system for,** and the kernel looks only for that file. `cargo run`, `--disk` and `--iso` put both there; the disks of the tests and of `--script` don't have them. Where a library is missing on the computer that makes the disk, both stay out and a sentence says which (`image::browser_libraries`). They are 49 MB. GTK's reader of SVG pictures isn't among them: with it they would be about 45 MB more. A check mark in GTK's own windows is missing for that.
+
+| When | What the person sees |
+|---|---|
+| First start with a desktop | The window opens by itself: what Brave is, how much is fetched and how much it takes, its terms, `Install` and `Not now` |
+| `Install` | A bar with MB, `Checking`, `Installing`. `Cancel` until installing begins. Then `Open Brave` |
+| `Not now` | The window doesn't come back by itself (`/var/lib/axiom/get-brave`). The menu has a line `Get Brave` while Brave isn't installed |
+| No network, a wrong sum, a wrong signature, a cut connection | One sentence and `Try again`. Nothing is left behind, and the window comes back at the next start |
+| Less than 522 MB of room on the save disk, or less than about 1,900 MB of free memory | It doesn't open by itself. From the menu it says what is missing, before anything is fetched |
+| No save disk | It doesn't open by itself. From the menu it says that Brave will be gone when AXIOM is turned off |
+| A safe start, a start with a script | Nothing |
+| Brave is installed | Each start asks Brave's server once, quietly. If there is a newer version the window offers `Update`, for which Brave has to be closed. Never an older one |
+
+**What it believes.** `InRelease` has to be signed by one of Brave's three keys in `system/certs/brave` (`crypto/src/signed.rs`: OpenPGP version 4, RSA, SHA-256, and nothing else). That names the sum of `Packages.gz`, which names version, size and sum of the package. `fetch` gets each of the three, `unpack --to` unpacks, both with no more rights than before.
+
+**Nothing half done stays.** It is unpacked in `/tmp`, which isn't kept, and moved to `/apps/brave/<version>` in one step. `App` is written last, and without it the menu passes the folder over. At each start, folders whose names are versions and that `App` doesn't name are deleted. `Brave is ready` comes once all of it is on the save disk.
+
+**Memory and room.** All kept files are in memory until 40 is built. So a start with a window or with kept files has 2,560 MB, and a new file for AXIOM's files is 2,560 MB long. Measured on 2027-01-01: the least that stayed free was 1,226 MB while installing and 730 MB during an update. With 2,048 MB an update fails and the old version stays. A disk with Brave starts with 1,024 MB too. A file made before has 256 MB, in which Brave has no room: whoever wants Brave makes a new one.
+
+**The public disc** has the licence of each of the 93 packages that the libraries come from. Their source, about 450 MB, goes with a release on GitHub: `save-build.sh` collects it. Somebody who knows licences should look at this before a disc is published.
+
+With Brave on the image again, as below, all that `get-brave` has to do is look for newer versions.
+
 ### Putting Brave back
 
 Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`tests/axiom/brave.rs`, and the one of `build.sh` in `tests/apps.rs`), its part of `docs/BUILD_AND_TEST.md`, and the sentences that named it. What any app uses stayed.
@@ -670,6 +697,7 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 - `gtk_finds_its_files_and_they_tell_nothing`, `usual_names_of_typefaces_lead_somewhere` (`cargo test --lib image`): the made tables name nothing but what belongs to every system, and what fontconfig answers for the usual names.
 - `the_launcher_installs`, by hand (`--ignored`): from an empty `/home` to the open app over the real Internet, and with the network cut in between.
 - `tests/apps.rs`, without QEMU: every line a recipe may and may not have, how old a version is, a missing and a changed file, and archives with links, `..`, devices, two files of one name, lies about sizes and random damage.
+- "Get Brave": `tests/signed.rs` and `tests/get_brave.rs`, without QEMU, for signatures made by `gpg` and for lists, whole, changed and cut. `brave_is_fetched_at_the_first_start`, `what_goes_wrong_with_brave_leaves_nothing`, `not_now_is_remembered` and `brave_isnt_offered_where_it_has_no_room`, with a small made-up package from a server on this computer; `too_little_memory_loses_nothing`; `a_browser_finds_its_libraries` and `a_normal_disk_offers_brave` for the disk. By hand `the_real_brave`, over the Internet.
 - `brave_says_whose_build_it_is`: the text of `brave://version`.
 - `libreoffice_saves_a_text_and_a_table`: as under "Done when" of stage 6. `a_full_disk_keeps_the_old_document`: a Word file is changed and saved with a full save disk; the message, and the old file after a restart. Both `SKIPPED` without LibreOffice or KVM.
 - `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
@@ -684,8 +712,7 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 
 - **Will Brave Software allow a self-built Brave under its name, and give it keys for its lists?**
   Only the owner can ask. Default: build it, call it unofficial, give it to nobody outside the
-  project until there is a written yes. If the answer is no: `Get Brave` at the first start, as
-  described under Design.
+  project until there is a written yes. Until then, and if the answer is no: "Get Brave" above.
 - **A build for people needs `brave_services_key`,** and H.264 and AAC, which Brave always builds in, may need a licence before the build is passed on. Both go into the same question to Brave Software.
   Default until then: `Static`, for tests only.
 - Where does the build run? GitHub's free runners don't have the disk or the hours. Default: the

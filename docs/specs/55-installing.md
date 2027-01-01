@@ -106,7 +106,8 @@ desktop, and as a button on page 5: `Look at the programs on this computer`.
 
 The desktop, with a small window: `Welcome, <name>.` Three things, each can be left out: bring
 your files over; set up a backup (54); a two-minute look round. It comes back in Settings, not by
-itself. Brave and the ArtCraft launcher are in the menu and are **not** opened by themselves.
+itself. The ArtCraft launcher is in the menu and is **not** opened by itself. Brave is offered in a window of its own until
+Brave Software lets it come along ("Get Brave" in 46, built 2027-01-01); that question belongs on this page then, as a fourth thing.
 
 ### Moving in
 

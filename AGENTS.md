@@ -60,7 +60,7 @@ Deeper reference, read when the task needs it:
 | `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
 | `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
-| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, so far only `apps/artcraft-launcher/`, with what builds or gets it. Brave's was taken out on 2027-01-01 until Brave Software has said yes: "Putting Brave back" in 46 says how it returns. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
+| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, so far only `apps/artcraft-launcher/`, with what builds or gets it. Brave's was taken out on 2027-01-01 until Brave Software has said yes: "Putting Brave back" in 46 says how it returns. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave, nor its makers' package:** Brave Software hasn't said yes. AXIOM fetches that package for whoever asks ("Get Brave" in 46) |
 | `src/apps.rs` | Reads the recipes, checks the packed files and lays them out for the disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
@@ -394,7 +394,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
   its own, then merged into `dev`. `cargo test --test docs what_to_build_next -- --ignored --nocapture` says what can be started.
 - Work on `dev`. `testing` is the review branch. Do not push to `main` unless the owner says
   the work is production-ready.
-- `builds/` is public once pushed and adds about 6 MB per build for good. Run `save-build.sh` only when
+- `builds/` is public once pushed and adds some 40 MB per build for good (GitHub takes no file over 100 MB, and a disc has 96). The source that `save-build.sh` leaves in `target/` has to be published first, as a release. Run `save-build.sh` only when
   the owner asks for a build.
 - Never `git add -A` or `git add .`. Stage files by name.
 - `craft.json`, `feed.json`, `usage.json`, `inbox/`, `investigation.cany/`, `pinned/`,
@@ -439,7 +439,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2027-01-01
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave showed pages and PDFs with its sandbox on, and is out until Brave Software has said yes), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has the launcher in its menu. Links and pages open in an app that says it opens them, and none that comes along does. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave showed pages and PDFs with its sandbox on, and doesn't come along until Brave Software has said yes: the first start offers to fetch it from its makers, `get-brave`), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has the launcher in its menu. Links and pages open in an app that says it opens them, and none that comes along does: Brave does once it is installed. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

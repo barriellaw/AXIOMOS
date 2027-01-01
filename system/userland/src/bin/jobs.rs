@@ -365,8 +365,17 @@ fn keys() {
         call!(16, s, 0x540B, 2);
     }
     call!(16, s, SET, old.as_ptr());
-    // A read that waits, and is stopped, moved behind or both.
-    let reader = |l: [i32; 2]| { let p = start(|| { call!(109, 0, 0); let mut b = [0u8; 64]; tell(l, 0); tell(l, call!(0, s, b.as_mut_ptr(), 64) as i32); }); call!(109, p, p); ioctl(s, FRONT, p as u32); hear(l); ms(60); p };
+    // A read that waits, and is stopped, moved behind or both. It begins only in front, or a slow computer stops it with 21 before anything was typed; and nothing goes on
+    // before it waits, or it is moved behind first and stays stopped for ever.
+    let reader = |l: [i32; 2]| {
+        let p = start(|| { call!(109, 0, 0); let mut f = 0u32; while f != me() as u32 { ms(1); call!(16, s, 0x540F, &raw mut f); } let mut b = [0u8; 64]; tell(l, 0); tell(l, call!(0, s, b.as_mut_ptr(), 64) as i32); });
+        call!(109, p, p);
+        ioctl(s, FRONT, p as u32);
+        hear(l);
+        for _ in 0..600 { if state(p) == 'S' { break; } ms(5); }
+        ms(60);
+        p
+    };
     let l = line();
     let p = reader(l);
     ioctl(s, FRONT, group() as u32);

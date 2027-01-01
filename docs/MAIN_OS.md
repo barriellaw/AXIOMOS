@@ -24,7 +24,7 @@ only when every check in its table has passed.
 The owner chose these on 2026-12-26.
 
 - **Brave** is the default browser, built from Brave's published source. Spec 46 says how, and
-  what must be settled with Brave Software first.
+  what must be settled with Brave Software first. Until it is, no browser comes along.
 - **The ArtCraft launcher**, from getartcraft.com, is installed from the start. It installs and
   updates the Craft apps, such as PhotoCraft and WordCraft. Specs 46 and 56.
 - LibreOffice is in the app store, not on the disk from the start.

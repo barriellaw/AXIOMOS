@@ -207,7 +207,7 @@ What the example can't show:
 ### A large program by others
 
 1. `apps/NAME/recipe.toml`: `name`, `version`, `released`, `licence`, `source`, `tag`, `file` (a `.tar.zst` or `.tar.gz` in `apps/built/`), its `sum` and `start`, the program's path in it. Also `icon`, a picture in it; `opens`, of `http`, `https`, `html` and `pdf`; `person = true` when it refuses to be user 0; `needs`, `asks` and `comes`. `docs/specs/46-browser-and-office.md` says what each is for, and the two recipes there are can be copied.
-2. Beside it the script that makes the file: `build.sh`, as Brave has it, or `get.sh`, as the launcher has it, which checks the makers' signature (`signed-by`). Neither replaces a file that is there.
+2. Beside it the script that makes the file: `build.sh`, which builds it from its source, or `get.sh`, as the launcher has it, which checks the makers' signature (`signed-by`). Neither replaces a file that is there.
 3. `cargo run -- --apps --data NEW_FILE`: its line is in the menu. What it lacks is in the log and in `target/axiom-missing.txt`.
 4. A test that clicks on that line (`desk_with_apps` in `tests/axiom.rs`), and lines in `docs/STATUS.md` for what ran.
 

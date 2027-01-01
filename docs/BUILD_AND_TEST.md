@@ -121,7 +121,7 @@ AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_long -- --ign
 ```
 
 `AXIOM_DAY` takes 3 GB: the save disk with Brave, installed once. Delete `brave.version` there to install anew. Each test prints `DAY item | passed or failed | numbers` and leaves AXIOM's log as `log.txt` beside the pictures, and whether the pages look right only somebody who looks at the pictures can say.
-`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes; it then says `tried` and not `passed`, because that is too short to see whether something grows. The film is measured by time: nothing else that is large may run beside it.
+`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes; it then says `tried` and not `passed`, because that is too short to see whether something grows. A processor with fast and slow cores: the tests stay on the fast ones by themselves (`taskset`), because the film fails on a slow one. `AXIOM_DAY_ANY_CORE=1` leaves that out.
 
 ## The launcher, and the full image
 

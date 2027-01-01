@@ -85,10 +85,18 @@ fn nothing_ended(log: &str) {
     assert!(bad.is_empty(), "something ended: {bad:#?}");
 }
 struct Day { d: Option<Desk>, said: Said, data: PathBuf, disk: PathBuf }
+/// Stays on the fast cores of a processor that has slow ones too, with all that is started from here. AXIOM has one processor, and a film on a slow one is another measurement.
+fn on_fast_cores() {
+    let Ok(fast) = fs::read_to_string("/sys/devices/cpu_core/cpus") else { return };
+    let o = Command::new("taskset").args(["-a", "-c", "-p", fast.trim(), &std::process::id().to_string()]).output().expect("taskset keeps this on the fast cores");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    println!("  on the processors {}", fast.trim());
+}
 /// AXIOM with Brave open, started from the menu. `files` are on the start-up disk, and what is in `/axiom/www` comes from a server on port 8000 too. Brave has said by then that its sandbox is on.
 /// `then` is for a script that goes on in the Terminal after that; `through` waits for it.
 fn day(item: &'static str, minutes: u64, files: Vec<(&str, Vec<u8>)>, then: &str, more: &[&str]) -> Option<Day> {
     if !ready() { return None; }
+    if std::env::var_os("AXIOM_DAY_ANY_CORE").is_none() { on_fast_cores(); }
     let (first, version) = prepared();
     let (data, disk) = (temp(&format!("{item}.data")), temp(&format!("{item}.start")));
     assert!(Command::new("cp").arg("--sparse=always").args([&first, &data]).status().unwrap().success());

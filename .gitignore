@@ -19,5 +19,8 @@
 # What save-build.sh is working on
 /builds/.new-*
 
+# What a disc that was started there as its README says has kept: private
+/builds/**/axiom-files.img
+
 # The website, getaxiomos.org. Kept on this computer only
 /site/

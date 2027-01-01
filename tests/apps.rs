@@ -2,6 +2,7 @@
 use axiom_host::apps::{self, Lack};
 use std::{fs, path::Path};
 mod common;
+use common::png;
 use common::temp;
 
 const GOOD: &str = r#"# About it
@@ -90,19 +91,6 @@ fn packed(b: &[u8]) -> Vec<u8> {
 }
 fn tar(all: &[Vec<u8>]) -> Vec<u8> { packed(&[all.concat(), vec![0; 1024]].concat()) }
 fn crc(b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 })) }
-/// A PNG with see-through dots, `0xAARRGGBB`, without packing it.
-fn png(w: usize, h: usize, dot: impl Fn(usize, usize) -> u32) -> Vec<u8> {
-    let raw: Vec<u8> = (0..h).flat_map(|y| std::iter::once(0).chain((0..w).flat_map(|x| dot(x, y).rotate_left(8).to_be_bytes()).collect::<Vec<_>>())).collect();
-    let mut z = vec![0x78, 1];
-    let all: Vec<&[u8]> = raw.chunks(0xFFFF).collect();
-    for (i, c) in all.iter().enumerate() { z.push((i + 1 == all.len()) as u8); z.extend((c.len() as u16).to_le_bytes()); z.extend((!(c.len() as u16)).to_le_bytes()); z.extend(*c); }
-    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), c| { let a = (a + *c as u32) % 65521; (a, (a + b) % 65521) });
-    z.extend((b << 16 | a).to_be_bytes());
-    let mut out = b"\x89PNG\r\n\x1A\n".to_vec();
-    let head = [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
-    for (kind, data) in [(b"IHDR", &head), (b"IDAT", &z), (b"IEND", &vec![])] { let all = [&kind[..], data].concat(); out.extend((data.len() as u32).to_be_bytes()); out.extend(&all); out.extend(crc(&all).to_be_bytes()); }
-    out
-}
 /// The same for gzip: stored blocks, and the sum and the length that it ends with.
 fn gzipped(b: &[u8]) -> Vec<u8> {
     let mut z = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3];
@@ -511,4 +499,36 @@ fn get_sh_believes_only_the_right_key() {
     }
     for h in &homes { let _ = std::process::Command::new("gpgconf").arg("--homedir").arg(h).args(["--kill", "all"]).output(); fs::remove_dir_all(h).unwrap(); }
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// A disk as `cargo run` makes it lets people install Brave, and so does a disc, with the licences of what it holds. One for a script is as small as before.
+#[test]
+fn a_normal_disk_offers_brave() {
+    if let Err(why) = axiom_host::browser(true) { return common::skip(&why); }
+    let run = |args: &[&str]| { let o = std::process::Command::new(std::env::var("CARGO_BIN_EXE_axiom-os").unwrap()).args(args).output().unwrap(); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); String::from_utf8(o.stdout).unwrap() };
+    let program = fs::read(axiom_host::GET_BRAVE).unwrap();
+    let holds = |b: &[u8], what: &[u8]| b.windows(what.len()).any(|w| w == what);
+    for (flag, name) in [("--disk", "offers.img"), ("--iso", "offers.iso")] {
+        let to = temp(name);
+        run(&[flag, to.to_str().unwrap()]);
+        let b = fs::read(&to).unwrap();
+        fs::remove_file(&to).unwrap();
+        assert!(holds(&b, &program[..4096]) && holds(&b, b"https://brave-browser-apt-release.s3.brave.com/"), "{name} doesn't offer Brave");
+        assert!(holds(&b, b"GNU LIBRARY GENERAL PUBLIC LICENSE") == (flag == "--iso"), "{name}: licences");
+        // GitHub takes no larger file, and every build goes there.
+        assert!(b.len() < 100 << 20, "{name} has {} MB", b.len() >> 20);
+    }
+    // What `save-build.sh` saves beside a disc is the start of such a file, and the rest of it is empty.
+    let data = temp("offers.data");
+    let _ = fs::remove_file(&data);
+    run(&["--new-data", data.to_str().unwrap()]);
+    let mut start = vec![0; 4096];
+    std::io::Read::read_exact(&mut fs::File::open(&data).unwrap(), &mut start).unwrap();
+    let long = fs::metadata(&data).unwrap().len();
+    fs::write(&data, &start).unwrap();
+    fs::File::options().write(true).open(&data).unwrap().set_len(long).unwrap();
+    assert!(long == 2560 << 20 && axiom_host::is_save(&data).unwrap());
+    fs::remove_file(&data).unwrap();
+    let list = run(&["--packages"]);
+    assert!(list.lines().count() > 50 && list.lines().all(|l| l.split(' ').count() == 4) && list.lines().any(|l| l.contains(" gtk+3.0 ")), "{list}");
 }

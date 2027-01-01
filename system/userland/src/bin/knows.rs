@@ -1,8 +1,9 @@
 //! Checks AXIOM's cryptography against published examples, here and inside AXIOM. Only tests use it. `knows` checks everything,
 //! `knows NAME` one thing. `knows memory` asks for a password at the highest cost, 4 GB, without looking whether there is so much.
 //! `knows roots FILE` counts the roots in a list. `knows web HOST:PORT NAME TRUST NOW SECONDS` gets `/answer` from there, if it is sure that it is NAME.
+//! `knows signed KEYS FILE` says what was signed in FILE, if one of KEYS did.
 //! `fetch` can't be told whom to trust or what time it is; this can, which is why it isn't on AXIOM's disk.
-use crypto::{Cost, Sum, known, known_secrets, password, web::{No, Trust, web}};
+use crypto::{Cost, Sum, known, known_secrets, password, signed::{Keys, signed}, web::{No, Trust, web}};
 use std::{alloc::{GlobalAlloc, Layout, System}, io::{ErrorKind, Read, Write}, net::TcpStream, sync::atomic::{AtomicUsize, Ordering::SeqCst}, time::Duration};
 
 /// Looks into every large piece of memory that is given back, and counts the bytes in it that aren't zero.
@@ -43,6 +44,11 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a.first().map(|a| &a[..]) {
         Some("web") => { let r = asks(&a[1..]); println!("{}", r.as_ref().unwrap_or_else(|e| e)); std::process::exit(r.is_err() as i32); }
+        Some("signed") => {
+            let read = |i: usize| a.get(i).and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
+            let Some(keys) = Keys::read(&read(1)) else { println!("keys none"); std::process::exit(1) };
+            match signed(&read(2), &keys) { Some(t) => return print!("{} keys\n{t}", keys.count()), None => { println!("not signed"); std::process::exit(1) } }
+        }
         Some("roots") => { let n = a.get(1).and_then(|f| Trust::read(&std::fs::read(f).ok()?)).map(|t| t.count().to_string()); return println!("roots {}", n.as_deref().unwrap_or("none")); }
         _ => {}
     }

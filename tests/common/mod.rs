@@ -3,6 +3,7 @@
 use axiom_host::line::{Line, Silence};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{Duration, Instant}};
 
+pub mod signer;
 pub mod tls;
 pub fn temp(name: &str) -> PathBuf { std::env::temp_dir().join(format!("axiom-test-{}-{name}", std::process::id())) }
 /// Something a test needs is missing. Fine at home; with AXIOM_NO_SKIP=1 nothing may go unchecked.
@@ -491,6 +492,20 @@ pub fn tar_of(all: &[Piece]) -> Vec<u8> {
     }
     t.resize(t.len() + 1024, 0);
     t
+}
+/// A PNG with see-through dots, `0xAARRGGBB`, without packing it.
+pub fn png(w: usize, h: usize, dot: impl Fn(usize, usize) -> u32) -> Vec<u8> {
+    let raw: Vec<u8> = (0..h).flat_map(|y| std::iter::once(0).chain((0..w).flat_map(|x| dot(x, y).rotate_left(8).to_be_bytes()).collect::<Vec<_>>())).collect();
+    let mut z = vec![0x78, 1];
+    let all: Vec<&[u8]> = raw.chunks(0xFFFF).collect();
+    for (i, c) in all.iter().enumerate() { z.push((i + 1 == all.len()) as u8); z.extend((c.len() as u16).to_le_bytes()); z.extend((!(c.len() as u16)).to_le_bytes()); z.extend(*c); }
+    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), c| { let a = (a + *c as u32) % 65521; (a, (a + b) % 65521) });
+    z.extend((b << 16 | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1A\n".to_vec();
+    let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+    let head = [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    for (kind, data) in [(b"IHDR", &head), (b"IDAT", &z), (b"IEND", &vec![])] { let all = [&kind[..], data].concat(); out.extend((data.len() as u32).to_be_bytes()); out.extend(&all); out.extend(crc(&all).to_be_bytes()); }
+    out
 }
 /// gzip that packs nothing.
 pub fn gz(b: &[u8]) -> Vec<u8> {

@@ -84,7 +84,7 @@ everything inside it: use `fs::scrap` (since 2026-12-26 `Drop` for `Node` does t
 | `system/kernel/src/main.rs` | `mod save;` `desktop::letter()` (makes `welcome.txt`) and `save::init()` after `dev::init()`; `save::tick()` in the main loop; `save::now()` at the top of `power` |
 | `system/kernel/src/desktop.rs` | `welcome.txt` moves to `letter()`; turning off waits once when saving failed (text below) |
 | `src/lib.rs` | `new_save(path, bytes)`, `check_save(path)`. `computer_with(disk, data)` comes from spec 01 |
-| `src/main.rs` | `--data FILE` and `--no-data`. Default `axiom-data.img` in the repository root, made with 256 MB of room when missing. `--script` uses no save disk unless `--data` is given |
+| `src/main.rs` | `--data FILE` and `--no-data`. Default `axiom-data.img` in the repository root, made with 2,560 MB of room when missing (256 until 2027-01-01). `--script` uses no save disk unless `--data` is given |
 | `.gitignore` | `/axiom-data.img` |
 
 ## Contracts
@@ -251,7 +251,7 @@ from the menu and finds it again.
 - **A newer start-up disk and an older saved copy of the same file.** Default: the saved copy
   wins, because the person changed it. Files the person never changed are not saved, so new
   system files are never hidden.
-- **Size of the save disk.** Default: 256 MB, each half 128 MB. A bigger one has to be made new.
+- **Size of the save disk.** 2,560 MB, each half 1,280 MB, since 46 offers Brave, which takes 490 and twice that during an update; until 2027-01-01 it was 256. A bigger one has to be made new.
 - **Closing the QEMU window** is like pulling the plug: up to 30 seconds of changes are lost.
 
 ## Documents to write from

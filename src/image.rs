@@ -245,6 +245,10 @@ pub fn add_libraries(files: &mut Files) {
     let mut todo: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     while let Some((at, data)) = todo.pop() {
         let Some((interp, mut names, paths)) = needed(&data) else { continue };
+        // ALSA, most programs' way to sound, plays through /dev/dsp with this one: /etc/asound.conf says so. It does nothing without its own settings.
+        if at.ends_with("/libasound.so.2") { for at in ["/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so", "/usr/share/alsa/alsa.conf"] {
+            if !files.contains_key(at) && let Ok(b) = fs::read(at) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
+        } }
         // Programs made with winit, as most in Rust with a window are, load what they need for it by name, and have it in no list.
         let says = |n: &str| data.windows(n.len()).any(|w| w == n.as_bytes());
         if !at.rsplit('/').next().unwrap().contains(".so") && !names.iter().any(|n| n.starts_with("libxkbcommon")) && says("libxkbcommon-x11.so.0") {
@@ -278,10 +282,6 @@ pub fn add_libraries(files: &mut Files) {
             if let Ok(b) = fs::read(found) && b.starts_with(b"\x7fELF") { files.insert(to.clone(), b.clone()); todo.push((to, b)); }
             // Qt opens windows through this one, looks for it here, and has it in no list. It needs libraries of its own.
             const WINDOWS: &str = "/usr/lib/x86_64-linux-gnu/qt5/plugins/platforms/libqxcb.so";
-            // ALSA, most programs' way to sound, plays through /dev/dsp with this one: /etc/asound.conf says so. It does nothing without its own settings.
-            if name == "libasound.so.2" { for at in ["/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_oss.so", "/usr/share/alsa/alsa.conf"] {
-                if !files.contains_key(at) && let Ok(b) = fs::read(at) { files.insert(at.into(), b.clone()); todo.push((at.into(), b)); }
-            } }
             if name == "libQt5Gui.so.5" && !files.contains_key(WINDOWS) && library(Path::new(WINDOWS)) && let Ok(b) = fs::read(WINDOWS) { files.insert(WINDOWS.into(), b.clone()); todo.push((WINDOWS.into(), b)); }
         }
     }
@@ -309,6 +309,51 @@ pub fn add_libraries(files: &mut Files) {
             if !files.contains_key(at) && let Ok(b) = fs::read(at) { files.insert(at.into(), b); }
         }
     }
+}
+/// What Brave asks a system for, by name, in the list of its program or while it runs. Brave itself isn't here: `/axiom/get-brave` fetches it.
+const BROWSER: [&str; 31] = ["libgtk-3.so.0", "libnss3.so", "libnssutil3.so", "libsmime3.so", "libnspr4.so", "libX11.so.6", "libX11-xcb.so.1", "libxcb.so.1", "libXrandr.so.2", "libXfixes.so.3", "libXext.so.6", "libXdamage.so.1",
+    "libXcomposite.so.1", "libxkbcommon.so.0", "libudev.so.1", "libpango-1.0.so.0", "libgobject-2.0.so.0", "libgio-2.0.so.0", "libglib-2.0.so.0", "libgbm.so.1", "libexpat.so.1", "libdbus-1.so.3", "libcups.so.2", "libcairo.so.2",
+    "libatspi.so.0", "libatk-bridge-2.0.so.0", "libatk-1.0.so.0", "libasound.so.2", "libgcc_s.so.1", "libdl.so.2", "libpthread.so.0"];
+/// The libraries a browser needs, from this computer, or the names of what this computer lacks. GTK's reader of SVG pictures stays out: it would double the size, and only check marks in GTK's own windows use it.
+pub fn browser_libraries() -> Result<Files, Vec<String>> { libraries_for(&BROWSER) }
+fn libraries_for(names: &[&str]) -> Result<Files, Vec<String>> {
+    let mut files = Files::from([(LOADERS.to_string(), b"# No pictures but those GTK reads by itself.\n".to_vec())]);
+    for n in names { if let Ok(b) = fs::read(format!("/usr/lib/x86_64-linux-gnu/{n}")) { files.insert(format!("/lib/x86_64-linux-gnu/{n}"), b); } }
+    add_libraries(&mut files);
+    let there: std::collections::BTreeSet<&str> = files.keys().map(|k| k.rsplit('/').next().unwrap()).collect();
+    let asked = files.values().filter_map(|b| needed(b)).flat_map(|n| n.1).chain(names.iter().chain(&["libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so", "libasound_module_pcm_oss.so", "alsa.conf", "mime.cache", "gschemas.compiled", "DejaVuSans.ttf", "ld-linux-x86-64.so.2"]).map(|n| n.to_string()));
+    let lacks: std::collections::BTreeSet<String> = asked.filter(|n| !there.contains(n.as_str())).collect();
+    if lacks.is_empty() { Ok(files) } else { Err(lacks.into_iter().collect()) }
+}
+/// A package of this computer's Linux that something on a disk comes from.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Package { pub name: String, pub version: String, pub source: String, pub source_version: String }
+/// The packages that `browser_libraries` come from, for a disc that is passed on: their licences ask for their text and their source to go along.
+pub fn packages(files: &Files) -> io::Result<Vec<Package>> {
+    let ask = |args: &[&str], of: &[String]| -> io::Result<String> {
+        let o = std::process::Command::new("dpkg-query").args(args).args(of).env("LC_ALL", "C").output().map_err(|e| io::Error::new(e.kind(), format!("dpkg-query, which knows the packages of a Debian or Ubuntu, didn't start: {e}")))?;
+        if !o.status.success() { return Err(io::Error::other(format!("not everything is from a package: {}", String::from_utf8_lossy(&o.stderr).trim()))); }
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    // Those that are made here are made from a file of a package.
+    let from = files.keys().filter(|k| !matches!(k.as_str(), LOADERS | "/etc/fonts/fonts.conf" | "/usr/share/X11/xkb/README")).map(|k| match k.as_str() {
+        MIME => "/usr/share/mime/packages/freedesktop.org.xml", SCHEMAS => "/usr/share/glib-2.0/schemas/org.gtk.Settings.FileChooser.gschema.xml", k => k });
+    let from = from.map(|k| Path::new(k).canonicalize().map(|p| p.display().to_string()).map_err(|e| io::Error::new(e.kind(), format!("{k}: {e}")))).collect::<io::Result<Vec<_>>>()?;
+    let mut names: Vec<String> = ask(&["-S"], &from)?.lines().filter(|l| !l.starts_with("diversion by")).filter_map(|l| l.split_once(": ")).flat_map(|l| l.0.split(", ")).map(String::from).collect();
+    names.sort();
+    names.dedup();
+    let mut all: Vec<Package> = ask(&["-W", "-f", "${Package} ${Version} ${source:Package} ${source:Version}\n"], &names)?.lines().filter_map(|l| { let mut w = l.split(' ').map(String::from); Some(Package { name: w.next()?, version: w.next()?, source: w.next()?, source_version: w.next()? }) }).collect();
+    all.sort();
+    all.dedup();
+    Ok(all)
+}
+/// Puts the licences of these packages on the disk, where Debian and Ubuntu have them.
+pub fn add_licences(files: &mut Files, of: &[Package]) -> io::Result<()> {
+    let read = |at: &str| fs::read(at).map_err(|e| io::Error::new(e.kind(), format!("{at}: {e}")));
+    for p in of { let at = format!("/usr/share/doc/{}/copyright", p.name); let b = read(&at)?; files.insert(at, b); }
+    // Most of them name one of these instead of repeating it.
+    for f in fs::read_dir("/usr/share/common-licenses")? { let at = f?.path().display().to_string(); let b = read(&at)?; files.insert(at, b); }
+    Ok(())
 }
 /// GTK, and the library with which it reads pictures, end a program that lacks these files. This computer's own tables have a line for everything that is installed here, and disks get shared:
 /// so they are made anew, from what belongs to every system. Without the tools for it there are none.
@@ -495,6 +540,29 @@ mod tests {
         // The library for pictures alone needs to know kinds of files, and nothing else. A disk without either gets nothing.
         if let Some(f) = disk_with("libgdk_pixbuf-2.0.so.0") { assert_eq!([MIME, SCHEMAS, LOADERS].map(|n| f.contains_key(n)), [true, false, false]); }
         if let Some(f) = disk_with("libX11.so.6") { assert!(![MIME, SCHEMAS, LOADERS].iter().any(|n| f.contains_key(*n))); }
+    }
+    /// All of a browser's libraries or none: one that is missing would only be noticed once somebody has fetched the browser.
+    #[test]
+    fn a_browser_finds_its_libraries() {
+        let lacks = libraries_for(&["libX11.so.6", "libnowhere.so.1"]).unwrap_err();
+        assert!(lacks.contains(&"libnowhere.so.1".into()) && !lacks.contains(&"libX11.so.6".into()), "{lacks:?}");
+        let mut f = match browser_libraries() { Ok(f) => f, Err(w) => { println!("SKIPPED: {} is missing", w.join(", ")); return; } };
+        let size = |f: &Files| f.values().map(|b| b.len()).sum::<usize>() >> 20;
+        assert!(size(&f) < 55, "{} MB", size(&f));
+        assert!(!f.contains_key(SVG) && !f.keys().any(|k| k.contains("librsvg")) && f[LOADERS].starts_with(b"#"));
+        tells_nothing(&f).unwrap();
+        // Somebody's own program with GTK on the same disk keeps the reader that it has now.
+        if Path::new(SVG).exists() && let Some(mut own) = disk_with("libgtk-3.so.0") {
+            let lines = own[LOADERS].clone();
+            for (at, b) in f.clone() { own.entry(at).or_insert(b); }
+            assert!(own[LOADERS] == lines && own.contains_key(SVG));
+        }
+        let of = match packages(&f) { Ok(p) => p, Err(e) => { println!("SKIPPED: {e}"); return; } };
+        let named = |n: &str| of.iter().any(|p| p.source == n && !p.version.is_empty() && !p.source_version.is_empty());
+        for n in ["gtk+3.0", "nss", "glibc", "shared-mime-info", "fonts-dejavu", "alsa-plugins"] { assert!(named(n), "{n} in {of:?}"); }
+        add_licences(&mut f, &of).unwrap();
+        assert!(contains(&f["/usr/share/doc/libnss3/copyright"], "MPL") && f.contains_key("/usr/share/common-licenses/LGPL-2.1"));
+        println!("{} files from {} packages, {} MB", f.len(), of.len(), size(&f));
     }
     /// The list begins with remarks, and no empty line parts them from the first piece.
     #[test]

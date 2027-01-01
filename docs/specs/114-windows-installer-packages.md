@@ -40,7 +40,7 @@ Two were read whole with a small script on 2027-01-01: 7-Zip 25.01 and PuTTY 0.8
 | `system/userland/src/bin/unpack/cab.rs` | **new**. Cabinets. No system calls |
 | `system/userland/src/squeeze.rs` | `mszip` and `lzx`; `blocks` is told how far back it may copy |
 | `system/userland/src/bin/unpack/main.rs` | `Package::open` knows the third kind; `unpacked`, `place`, `programs`, `wrapped`, `list`, `remove` for it |
-| `system/userland/src/bin/unpack/boxes.rs` | `Bad::Unknown` and `Bad::Unsafe` hold a `Cow<'static, str>`, for names out of the package; `Bad::Says(String)`, a whole sentence |
+| `system/userland/src/bin/unpack/boxes.rs` | `Bad::Says(String)`, a whole sentence, for whatever names something out of the package. The other three stay as they are, or today's tests and `squash.rs` don't compile |
 | `system/kernel/src/exec.rs` | `identify`: `.msi` is a `Family::Package` |
 | `system/userland/src/bin/winrun/kernel.rs` | `environment`: `ProgramFiles`, `ProgramW6432`, `CommonProgramFiles`, `ProgramData` |
 | `tests/msi.rs` | **new**. Without QEMU |
@@ -65,7 +65,7 @@ Begins with `D0 CF 11 E0 A1 B1 1A E1`. Sectors of 512 bytes (version 3) or 4,096
 `_Tables` and `_Columns` say what there is. A table lies column by column: all values of the first, then the second. Bit `0x800` of a column's type: a text, by number. Otherwise a number of 2 bytes, or of 4 when the lower 8 bits are 4, stored with its highest bit turned over; 0 is none. Type `0x900` is a stream, and takes 2 bytes, also where a text's number takes 3 (**not confirmed** for 3).
 
 - A table whose bytes don't divide evenly by a row is damaged. A missing table is an empty one, a missing column makes its table empty.
-- Code pages: 0 and 65001 (UTF-8), 1252, and plain ASCII in any other. A letter above 127 elsewhere, in a text that is used for a path, a name or something shown: `Unknown("code page 932")`. In others it doesn't matter.
+- Code pages: 0 and 65001 (UTF-8), 1252, and plain ASCII in any other. A letter above 127 elsewhere, in a text that is used for a path, a name or something shown: `Bad::Says`, with today's sentence of `unknown` and `code page 932` in it. In others it doesn't matter.
 - At most 1,000,000 rows, 200,000 files, 64 MB of text.
 - What a person sees of a package's own words (`ProductName`, `Manufacturer`, `LaunchCondition`, names of steps) has no control characters, and at most 300 letters.
 
@@ -82,13 +82,14 @@ A step of kind 19 in `InstallExecuteSequence` whose condition is true is the sam
 `NOT`, `AND`, `OR`, `XOR`, `EQV`, `IMP`, brackets, `= <> < > <= >= >< << >>`, `~` for "capitals don't matter", numbers, `"texts"`, `%variables`, and names of properties. A property that isn't there is the empty text, and alone it is false.
 
 - Known from the start: everything in `Property`, and over it, whatever the package says: `VersionNT` and `VersionNT64` 603, as Windows 10 gives them (**not confirmed** here), `WindowsBuild` as `RtlGetVersion` in `winrun` has it, `VersionMsi` `5.00`, `Msix64` and `Intel64` 6, `MsiNTProductType` 1, `Privileged` and `AdminUser` 1, `ALLUSERS` 1 (7-Zip's own is 2), `UILevel` 2, as without windows. `INSTALLLEVEL` is 1 if the package has none. The names of Windows' folders below are there, as `C:\...\`. `Installed` and `REMOVE` aren't.
-- Every condition with the same text is judged once. `><`, `<<` and `>>` look at the first 4,096 letters of each side.
+- **Every comparison looks at the first 4,096 letters of each side,** `=` too, and all conditions of a package together may look at 16 million. What comes after that counts as one that can't be read. Without this, two long texts and some thousand conditions keep a processor busy for days. `><` is done in one pass, not by trying every place.
+- A condition with the same text and the same properties is judged once; a step that changes a property begins anew.
 - `$ ? & !` before a name ask about parts that are there. Such a condition, or one that can't be read, makes its row count as left out, and is said.
 - At most 64 brackets deep and 4,096 letters.
 
 ### What goes where
 
-1. Parts (`Feature`): those with a level from 1 to `INSTALLLEVEL`, after the rows of `Condition`, and only under a part that is in too. Their components by `FeatureComponents`, and of those the ones whose own condition is true. So PuTTY's icon on the desktop, a part of level 2, stays out.
+1. Parts (`Feature`), whose upper parts go at most 64 deep and never in a circle: those with a level from 1 to `INSTALLLEVEL`, after the rows of `Condition`, and only under a part that is in too. Their components by `FeatureComponents`, and of those the ones whose own condition is true. So PuTTY's icon on the desktop, a part of level 2, stays out.
 2. Each component's folder by `Directory`. **A name to which Windows gives a meaning wins over what its row says:** in both packages the row of `ProgramFiles64Folder` has the upper folder `TARGETDIR` and a name such as `PFiles` or `Files`, which nobody should see.
 
    | Name | Folder |
@@ -97,23 +98,25 @@ A step of kind 19 in `InstallExecuteSequence` whose condition is true is the sam
    | `ProgramFilesFolder`, which Windows keeps for 32 bits | `/Program Files (x86)` |
    | `CommonFiles64Folder`, `CommonFilesFolder` | `Common Files` in the one or the other |
    | `CommonAppDataFolder` | `/ProgramData` |
-   | `AppDataFolder`, `LocalAppDataFolder` | `/home`, where `winrun` says they are |
-   | `TARGETDIR` | `/Program Files/<name>`, for files right in it |
+   | `AppDataFolder`, `LocalAppDataFolder` | `/home`, where `winrun` says they are. **A file whose first folder or own name there begins with `.` is left out,** and said: `.config/axiom/services` starts programs by itself, `.windows` is 31's store |
+   | `TARGETDIR` | `/Program Files/<name>` with the record's name, for files right in it and for every folder below it that has no meaning of its own. Never `/`: a package could write to `/bin` |
    | `ProgramMenuFolder`, `DesktopFolder`, `StartupFolder` | No files; see "The menu" |
    | `WindowsFolder`, `System64Folder`, `SystemFolder`, `System16Folder`, `FontsFolder`, `TempFolder`, `WindowsVolume`, `AdminToolsFolder`, `CommonFiles6432Folder`, `FavoritesFolder`, `NetHoodFolder`, `PersonalFolder`, `PrimaryVolumePath`, `PrintHoodFolder`, `ProgramFiles6432Folder`, `RecentFolder`, `SendToFolder`, `StartMenuFolder`, `TemplateFolder` | Files there are left out, and said |
 
    Only these names have a meaning. `BinFolder` or `INSTALLFOLDER` is the package's own, and goes by 3. `C:\` is `/` in AXIOM, so a program that looks for `C:\Program Files` finds it.
-3. Other rows: the part of `DefaultDir` before a `:`, of that what comes after a `|`, and `.` for "the same folder". A value from `Property` with the row's name goes before, and over that one from a step of kind 35 or 51 in `InstallExecuteSequence` whose condition is true; these are done in the order of `Sequence`. Only if it is `[Name]something` and leads under one of the folders above. At most 64 deep, and never in a circle.
-4. Files by `File.Component_`, named by what comes after `|` in `FileName`. **Each name is looked at before it is joined to a path:** one that is empty, `.` or `..`, or holds `/`, `\` or `:`, is `Unsafe`, in `Directory`, `File` and `Shortcut` alike. `fitting` then has the last word on the whole path. It alone isn't enough: it takes `/` for a new folder, and `\` for a letter.
+3. Other rows: the part of `DefaultDir` before a `:`, of that what comes after a `|`, and `.` for "the same folder". A value from `Property` with the row's name goes before, and over that one from a step of kind 35 or 51 in `InstallExecuteSequence` whose condition is true; these are done in the order of `Sequence`, each condition judged when its turn comes, and all other conditions after the last. **The value:** every `[Name]` in it is filled in, as in `[ProgramFiles64Folder][Manufacturer]\[ProductName]`; it is split at `\`, empty pieces are skipped, and each piece is looked at as in 4. It has to begin with one of the folders above, or the step counts as left out. The step sets the property too. At most 64 deep, and never in a circle.
+4. Files by `File.Component_`, named by what comes after `|` in `FileName`. **Each name is looked at before it is joined to a path:** one that is empty, `.` or `..`, or holds `/`, `\` or `:`, is `Unsafe`, in `Directory`, `File` and `Shortcut` alike. (`.` in `DefaultDir` is the one exception, by 3.) `fitting` then has the last word on the whole path. It alone isn't enough: it takes `/` for a new folder, and `\` for a letter.
 5. Two files with one path, also when only capitals differ: `two things in it would get the same place`. `msi.rs` looks at that itself, because `plan` tells capitals apart. Two *folders* that differ only in capitals become the first of them.
 
-Files get mode 644, `.exe` and `.com` 755, and the time from the cabinet. `File.Attributes` with `0x2000`, or a package whose summary says so (property 15, bit 2, and no `0x4000` on the file), means a file that isn't packed: refused as below, for a file beside the package.
+Files get mode 644, `.exe` and `.com` 755, and the time from the cabinet. `File.Attributes` with `0x2000`, or a package whose property 15 in the summary doesn't have the bit of value 2 or does have that of value 4 (and no `0x4000` on the file), means a file that isn't packed: `Its files are beside it, which AXIOM can't use yet.`
 
 ### Cabinets
 
 `Media.Cabinet` beginning with `#` names a stream. Without `#` it is a file beside the package: `A part of it, <name>, is in another file, which AXIOM can't use yet.` Files are found by their name in the cabinet, which is `File.File`.
 
-`MSCF`, version 1.3; folders, files, then blocks of at most 32 KB. Ways of packing: 0 none, 1 MSZIP, 3 LZX with a window of 2^15 to 2^21 (bits 8 to 12); 2 (Quantum) is unknown. PuTTY has 1, 7-Zip 3 with 2^21. A cabinet that goes on in another is unknown. A block's sum is checked when it isn't 0. Files may not lie over each other in a folder's bytes, and each ends within them.
+`MSCF`, version 1.3; folders, files, then blocks of at most 32 KB. Ways of packing: 0 none, 1 MSZIP, 3 LZX with a window of 2^15 to 2^21 (bits 8 to 12); 2 (Quantum) is unknown. PuTTY has 1, 7-Zip 3 with 2^21. A cabinet that goes on in another is unknown.
+
+**The same bytes are unpacked once.** In the compound file a sector belongs to one chain; in a cabinet a block belongs to one folder; each cabinet is unpacked once, however many rows of `Media` name it; and a block that gives no bytes is damaged. Otherwise a small file names the same blocks 65,535 times, or has blocks that never come up against a limit. A block's sum is checked when it isn't 0. Files may not lie over each other in a folder's bytes, and each ends within them.
 
 ```rust
 /// Blocks that begin with `CK`, each packed by itself but able to copy from the 32 KB before it.
@@ -146,16 +149,16 @@ It brought these programs: PuTTY, Pageant, PSFTP, PuTTYgen. They are in Programs
 To take it out again: unpack --remove PuTTY-release-0.83-64-bit
 ```
 
-The numbers and names are an example; the test counts them. With a step that is code the third line says first: `1 step that runs its own program was left out, so it may not work.`
+By these rules, worked out with a script: PuTTY gives what stands here, and 7-Zip 106 files, one link and `16 settings in the registry`. The links in Programs aren't counted as files, though `Plan::files` counts links today. With a step that is code the third line says first: `1 step that runs its own program was left out, so it may not work.`
 
 `--list` shows folders and files as for `.deb`, and then the same "Left out" line. `--to` places the tree below the folder.
 
 ### The record, the menu, and taking out
 
 - The name for the record: `ProductName`, each run of letters that `named` doesn't take as one `-`, no `-` or `.` at the ends, at most 100 long; if nothing is left, `package`. `ProductVersion` is the version, `0` when `versioned` refuses it.
-- Beside `<name>.files` lies `<name>.msi` with `ProductCode` and `UpgradeCode`, one line each, written before `.files`. Without `.files` it means nothing, and the next start of `unpack` deletes it. Both go together.
+- Beside `<name>.files` lies `<name>.msi` with `ProductCode` and `UpgradeCode`, one line each, written before `.files`. Without `.files` it means nothing, and whoever holds `alone` next deletes it: `--list` and `--installed` don't, because they could come between the two writes. A `.deb` or `.rpm` that takes a name deletes a `<name>.msi` first. Both go together.
 - **The same `ProductCode`** is the same package: what 19 says about opening one a second time, its program starts. **Another `ProductCode` with the same `UpgradeCode`,** or a record of that name from something else: today's sentence, `... is already here. To take it out first: unpack --remove <name>`. A package without an `UpgradeCode` is compared by name only.
-- **The menu:** for each row of `Shortcut` under `ProgramMenuFolder` or `DesktopFolder`, or a folder below them, whose component is in, whose target is a placed `.exe` and that has no arguments, a link `/programs/<name of the shortcut>.exe`, once for each target, the first by `Shortcut.Shortcut`. So 7-Zip's is `7-Zip File Manager.exe`. `Target` is `[#file]` or `[Folder]name`; a shortcut whose target is a part's name (an "advertised" one) means the component's `KeyPath`. `identify` follows the link, and `winrun` finds its folder by the real path. The links are in the record. A name that is there already gets none. With `--to` none are made.
+- **The menu:** for each row of `Shortcut` under `ProgramMenuFolder` or `DesktopFolder`, or a folder below them, whose component is in, whose target is a placed `.exe` and that has no arguments, a link `/programs/<name of the shortcut>.exe`, once for each target, the first by `Shortcut.Shortcut`. Of two with one name and different targets the first gets it, before `plan` sees them: it would refuse the whole package. So 7-Zip's is `7-Zip File Manager.exe`. `Target` is `[#file]` or `[Folder]name`; a shortcut whose target is a part's name (an "advertised" one) means the component's `KeyPath`. `identify` follows the link, and `winrun` finds its folder by the real path. The links are in the record. A name that is there already gets none. With `--to` none are made.
 - **The desktop's menu has room for 16 lines** and shows programs by name as far as they fit, so the sentence says "in Programs", which is the window with all of them.
 - `programs` takes those links for this kind, not its own four folders. With one, it is started; with more, they are named.
 - `wrapped` learns the first eight bytes, or a `.deb` whose only program is an `.msi` would have it installed without anybody asking for that.
@@ -165,10 +168,11 @@ The numbers and names are an example; the test counts them. With a step that is 
 Into the store of 31 through its `hive.rs`, not through Windows functions.
 
 - `Root`: 0 `HKEY_CLASSES_ROOT`, 1 `HKEY_CURRENT_USER`, 2 `HKEY_LOCAL_MACHINE`, 3 `HKEY_USERS`, -1 the same as 2, since `ALLUSERS` is 1.
-- `Value`: `#x` and digits, bytes; `#%`, a text with variables in it; `#` and a number, 32 bits; `##`, a text that begins with `#`; with `[~]` in it, several texts; else a text. Without a value and with `Name` `+`, `*` or `-`: make the key, the same, or nothing now.
+- `Value`: `#x` and digits, bytes; `#%`, a text with variables in it; `#` and a number, 32 bits; `##`, a text that begins with `#`; with `[~]` in it, several texts; else a text. Without a value and with `Name` `+`, `*` or `-`: make the key, the same, or nothing now. With neither `Name` nor a value: make the key, as three of PuTTY's rows want.
+- **Rows of a component for 32 bits** (`Component.Attributes` without `0x100`) are left out and counted. 7-Zip writes the same value twice, once for each kind of program, and on Windows they go to two places.
 - In `Key`, `Name` and `Value`: `[Name]` a property, `[#file]` a file's path, `[$component]` its folder, `[\x]` the letter x. Paths are `C:\...`. Anything else in brackets leaves the row out, and it is counted.
-- `<name>.msi` gets a line for each value that was written: key, name, and the SHA-256 of what was written, the first two in the same way as `hive.rs` writes them. Taking the package out deletes a value only when it is still that one, and then each key that is empty and that the package made. Values that were there before are left alone when placing, and counted.
-- At most 10,000 rows, 1 MB for one value. Rows are written after the files, as one change of the store. When that fails, the files go out again.
+- `<name>.msi` gets a line for each value: key, name, and the SHA-256 of what is written, the first two in the same way as `hive.rs` writes them; and a line for each key that wasn't there. **These lines are on the disk before the store changes,** and a package that was only half placed is undone by them. Taking the package out deletes a value only when it is still that one, and then each key that is empty and that the package made. Values that were there before are left alone when placing, and counted. So are those that 31 answers by itself without having them in the store, such as `CurrentBuild` and `Shell Folders`: what is in the store wins over them, and one package would change them for every program.
+- At most 10,000 rows, 1 MB for one value, 16 MB for all: many rows can name one long text. Rows are written after the files, as one change of the store. When that fails, the files go out again.
 
 ## Stages
 
@@ -191,7 +195,7 @@ aa8e5036d973688f1e8622fbe9ab22e037346e0def0197bf5e7cdf37da4e223d  putty-64bit-0.
 `tests/msi.rs`, without QEMU:
 
 - Packages made by the test, `msi_of(tables, files)` with MSZIP by stored blocks: so that each lie is one changed value.
-- **Lies,** each refused or left out as written above: a chain in a circle; a stream longer than the file; a column of a type that doesn't exist; a text's number past the end; a folder that is its own upper one; `..\..\axiom\kernel` as a file's name; a folder `/axiom`; a cabinet with more bytes than `FileSize` says; a file in the table and not in the cabinet; two files over each other; 65 brackets; two names that differ in capitals; a folder in the package with a `_StringPool` of its own; a million rows with one long condition each. Then `a_harmful_package_does_nothing` in `tests/axiom.rs` with three of them.
+- **Lies,** each refused or left out as written above: a chain in a circle; a stream longer than the file; a column of a type that doesn't exist; a text's number past the end; a folder that is its own upper one, and a part; `..\..\axiom\kernel` as a file's name; a folder `axiom` and one `bin` below `TARGETDIR`, which land in the package's own; a service file below `AppDataFolder`; a step with three names in its value, and with `..` in one; 65,535 folders of a cabinet on one block; blocks without bytes; two equal texts of 16 MB compared 8,000 times; a cabinet with more bytes than `FileSize` says; a file in the table and not in the cabinet; two files over each other; 65 brackets; two names that differ in capitals; a folder in the package with a `_StringPool` of its own; a million rows with one long condition each. Then `a_harmful_package_does_nothing` in `tests/axiom.rs` with three of them.
 - 200,000 damaged copies within a minute: no panic, and never more memory than the limit.
 - A small packer for LZX in the test, with all three kinds of block, a code of 16 bits, a copy across two blocks and the turned addresses: `gcab` can't pack it, so nothing else would try `lzx` without the real packages.
 - `.deb`, `.rpm` and AppImages: today's tests stay as they are. New: a `.deb` whose one program is an `.msi`.

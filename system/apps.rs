@@ -4,6 +4,11 @@
 
 /// The most bytes that an `App` file has.
 pub const MOST: usize = 4096;
+/// What every program that the desktop starts gets told. `open` gives an app the same. What programs only put aside to be faster next time isn't kept: there can be more of it than room on the save disk.
+/// The last one is for GTK 3: it crashed at the first key when the X server had XInput and not yet XKEYBOARD, unless it kept to X11's own events.
+pub const VARIABLES: [&str; 8] = ["PATH=/bin:/usr/bin:/programs:/usr/local/bin:/usr/games", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0", "XDG_CACHE_HOME=/var/tmp/cache", "GDK_CORE_DEVICE_EVENTS=1"];
+/// Text is UTF-8. Only with the C library's file about letters there: without it, some programs complain.
+pub const LETTERS: (&str, &str) = ("/usr/lib/locale/C.utf8/LC_CTYPE", "LANG=C.UTF-8");
 /// Dots on a side of an `Icon` file, each `0xAARRGGBB` with the lowest byte first.
 pub const SIDE: usize = 24;
 

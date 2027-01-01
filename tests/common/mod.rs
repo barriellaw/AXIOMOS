@@ -189,7 +189,7 @@ impl Remote {
     pub fn until_window(&mut self, title: &str) -> String { let t = format!("\"{title}"); self.until_line(|w| w.contains(&t), &format!("the window {title}")) }
     /// Waits until whoever has the Terminal in front wants to read and there is nothing: what was typed before is done.
     pub fn until_waits(&mut self) { self.until_line(|w| w.contains(" front ") && w.ends_with("\" waits"), "a Terminal in front, in which something waits for keys"); }
-    fn until_line(&mut self, is: impl Fn(&str) -> bool, what: &str) -> String {
+    pub fn until_line(&mut self, is: impl Fn(&str) -> bool, what: &str) -> String {
         loop {
             let all = self.windows().unwrap_or_else(|| panic!("AXIOM is gone, or can't be asked: {what}"));
             if let Some(w) = all.iter().rev().find(|w| is(w)) { return w.clone(); }

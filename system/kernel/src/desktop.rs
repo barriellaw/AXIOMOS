@@ -105,7 +105,7 @@ struct Line { name: String, does: Do, icon: Option<Vec<u8>> }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
     wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<Line>>, dirty: bool, frame: u64, /** How often the screen was drawn. */ drawn: u64,
-    minute: u64, keeps: bool, click: (u64, i32, i32), /** And the name by which a person knows it, where that is another one than its file has. */ quiet: Vec<(Rc<Proc>, Rc<Tty>, Option<String>)>, queue: Vec<Do>, stopping: Option<bool>,
+    minute: u64, keeps: bool, click: (u64, i32, i32), /** And what stands over the message if it fails, where its file's name would tell a person nothing. */ quiet: Vec<(Rc<Proc>, Rc<Tty>, Option<String>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
     /// When a selection that is pulled over the edge of its window goes on.
@@ -364,26 +364,33 @@ fn small(dir: &fs::Node, name: &str, least: usize, most: usize) -> Option<Vec<u8
     let mut b = vec![0; len];
     (n.read_at(0, &mut b) == Ok(len)).then_some(b)
 }
-/// The first so many apps under `/apps` (46), in the order of their names. Every program can write there until 50: whatever isn't what the workshop writes doesn't count, and nothing there may take long or much memory.
-fn our_apps(most: usize) -> Vec<Line> {
+/// Every app under `/apps` (46), in no order. Every program can write there until 50: whatever isn't what the workshop writes doesn't count, and nothing there may take long or much memory.
+fn each_app(mut f: impl FnMut(&str, apps::App, &fs::Node)) {
     const THINGS: usize = 1000;
-    let Ok((dir, _)) = fs::resolve("/apps", false) else { return Vec::new() };
-    if most == 0 || mem::tight(1 << 20) { return Vec::new(); }
-    if dir.count() > THINGS { log!("[axiom] there are more than {THINGS} things in /apps, so the menu shows no apps"); return Vec::new(); }
-    let (mut all, mut wrong) = (Vec::new(), 0);
+    let Ok((dir, _)) = fs::resolve("/apps", false) else { return };
+    // A thousand names and icons.
+    if mem::tight(4 << 20) { return; }
+    if dir.count() > THINGS { return log!("[axiom] there are more than {THINGS} things in /apps, so no app there is shown or opened"); }
+    let mut wrong = 0;
     for (id, n) in dir.list() {
         if !n.is_dir() { continue; }
         match small(&n, "App", 1, apps::MOST).as_deref().and_then(|b| apps::parse(&id, b)) {
-            Some(a) if fs::lookup(a.start).is_ok_and(|p| p.is_file()) => all.push((a.name.to_lowercase(), id, Line { name: a.name.into(), does: Do::App(a.name.into(), a.start.into(), a.person), icon: None }, n)),
+            Some(a) if fs::lookup(a.start).is_ok_and(|p| p.is_file()) => f(&id, a, &n),
             _ => wrong += 1,
         }
     }
-    if wrong > 0 { log!("[axiom] {wrong} of the folders in /apps say nothing about an app that the menu could show"); }
-    all.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-    all.truncate(most);
-    const DOTS: usize = apps::SIDE * apps::SIDE * 4;
-    all.into_iter().map(|(_, _, mut l, n)| { l.icon = small(&n, "Icon", DOTS, DOTS); l }).collect()
+    if wrong > 0 { log!("[axiom] {wrong} of the folders in /apps say nothing about an app that is there"); }
 }
+/// The first so many of them, in the order of their names, as lines of the menu.
+fn our_apps(most: usize) -> Vec<Line> {
+    let mut all = Vec::new();
+    each_app(|id, a, n| all.push((a.name.to_lowercase(), String::from(id), Line { name: a.name.into(), does: Do::App(a.name.into(), a.start.into(), a.person), icon: small(n, "Icon", DOTS, DOTS) })));
+    const DOTS: usize = apps::SIDE * apps::SIDE * 4;
+    all.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    all.into_iter().take(most).map(|a| a.2).collect()
+}
+/// For which word in an app's `opens` a file is, by its name alone.
+fn for_an_app(name: &str) -> Option<&'static str> { let n = name.to_ascii_lowercase(); [(".html", "html"), (".htm", "html"), (".pdf", "pdf")].iter().find(|e| n.ends_with(e.0)).map(|e| e.1) }
 fn size(n: u64) -> String { if n < 1024 { format!("{n} bytes") } else if n < 1 << 20 { format!("{} KB", n >> 10) } else { format!("{}.{} MB", n >> 20, (n >> 10 & 1023) * 10 / 1024) } }
 /// Not a program, and nothing is wrong with that.
 fn opens(f: Family) -> bool { matches!(f, Family::Document | Family::Picture) }
@@ -780,6 +787,12 @@ impl Desk {
         let (dir, name) = fs::split(path);
         let Ok(n) = fs::lookup(path) else { return };
         if !n.is_file() { return message(name, "It isn't a file with text in it."); }
+        // A page goes to the app for it, whatever is in it. Without one, everything is as if there were no apps.
+        if let Some(kind) = for_an_app(name) {
+            let mut there = false;
+            each_app(|_, a, _| there |= a.opens(kind));
+            if there { return self.known("/axiom/open", &[path.into()], dir, name, format!("{name} wasn't opened")); }
+        }
         // Text in other alphabets' old encodings can be looked at. A picture can't: it has zeros in it.
         let a = exec::identify(name, &n, &fs::Eyes::KERNEL);
         let text = if a.family == Family::Document { is_text(&n, a.label == "Document") } else { Ok(false) };
@@ -797,6 +810,12 @@ impl Desk {
     fn hidden(&mut self, path: &str, args: &[String], dir: &str, name: &str) {
         let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
         match task::spawn(path, args, dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty, None)), Err(e) => message(name, &e) }
+    }
+    /// The same with other words over that.
+    fn known(&mut self, path: &str, args: &[String], dir: &str, name: &str, over: String) {
+        let before = self.quiet.len();
+        self.hidden(path, args, dir, name);
+        if let Some(q) = self.quiet.get_mut(before) { q.2 = Some(over); }
     }
     fn notes(&mut self, path: &str) {
         let cant = |why: &str| { log_passing!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };
@@ -842,9 +861,8 @@ impl Desk {
             Do::Run(p) => self.run(&p),
             // It has a window of its own, which comes by itself: a Terminal beside it would only be in the way.
             Do::App(name, start, person) => {
-                let before = self.quiet.len();
-                if person { self.hidden("/axiom/as-person", &[start], "/home", &name) } else { self.hidden(&start, &[], "/home", &name) }
-                if let Some(q) = self.quiet.get_mut(before) { q.2 = Some(name); }
+                let over = format!("{name} stopped");
+                if person { self.known("/axiom/as-person", &[start], "/home", &name, over) } else { self.known(&start, &[], "/home", &name, over) }
             }
             Do::Restart | Do::Off => self.ask_stop(matches!(d, Do::Restart)),
         }
@@ -1489,7 +1507,7 @@ pub fn tick() {
             let t = t.borrow();
             let said: Vec<String> = t.cells.chunks(t.cols).map(|r| r.iter().filter(|c| !c.half).map(|c| c.c).collect::<String>().trim_end().to_string()).filter(|l| !l.is_empty()).collect();
             let story = p.story.borrow();
-            message(&format!("{} stopped", known.as_deref().unwrap_or(&p.name())), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
+            message(&known.unwrap_or_else(|| format!("{} stopped", p.name())), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
         }
     }
     if d.dirty { d.dirty = false; d.paint(); d.drawn += 1; d.frame = arch::now_ns() + 12_000_000; crate::tty::state(crate::kept::DESKTOP); }

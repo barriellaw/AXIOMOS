@@ -9070,6 +9070,192 @@ fn the_launcher_opens_from_the_menu() {
     let _ = fs::remove_file(data);
 }
 
+/// What a link opens in these tests: it writes down everything it was given, and then shows a window.
+const HEARS: &[u8] = b"#!/bin/busybox sh\n{ echo got $# \"$1\"; echo lent \"$LD_LIBRARY_PATH\" \"$DISPLAY\"; echo in $(busybox pwd); for i in 0 1 2; do busybox readlink /proc/self/fd/$i; done; busybox readlink /proc/$$/fd/7 || echo no seven; } >> /home/heard\nexec /axiom/hello-x\n";
+fn hearing(more: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
+    let mut all = stand_in("first", "Reads pages", "person yes\nopens http https html\n", None, HEARS);
+    all.push(("/axiom/hello-x".into(), fs::read(axiom_host::HELLO_X).unwrap()));
+    all.extend(more.iter().map(|(n, b)| (n.to_string(), b.to_vec())));
+    all
+}
+impl Desk {
+    fn has_windows(&mut self, title: &str, n: usize) { let t = format!("\"{title}"); while self.r.windows().unwrap().iter().filter(|w| w.contains(&t)).count() != n { self.r.wait(&format!("{n} windows {title}")); } }
+}
+/// A link from a program, and a page that is double-clicked in Files. What isn't a link starts nothing.
+#[test]
+fn a_link_opens_in_an_app() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("links", 4096);
+    const ASKS: &[u8] = b"cd /home\nexport LD_LIBRARY_PATH=/nowhere\nexec 7< /axiom/b\nxdg-open 'HTTPS://example.com/a?b=c#d' < /axiom/b\necho gave $?\nfor w in --no-sandbox 'javascript:alert(1)' file:///home/b.html /programs/hello-linux /home gone.html 'https://a b' x.html; do /axiom/open \"$w\" 2>> /home/said; echo \"$w\" gave $?; done >> /home/said\nxdg-open https://a https://b 2>> /home/said; echo two gave $? >> /home/said\nxdg-open a.pdf 2>> /home/said; echo pdf gave $? >> /home/said\n[ $(busybox readlink /usr/local/bin/x-www-browser) = /axiom/open ] && echo both names >> /home/said\n";
+    let mut d = desk_with("links", &data, &lent(&hearing(&[("/axiom/b", ASKS), ("/home/b.html", b"<p>"), ("/home/a.pdf", b"%PDF-"), ("/home/x.html/in", b"")])));
+    d.terminal("b u s y b o x spc s h spc slash a x i o m slash b");
+    d.has_windows("Hello", 1);
+    // Where its words go to no terminal, they come in a message: eight that were refused one after the other, and then two.
+    d.has_windows("This wasn't opened", 10);
+    d.r.until_line(|w| w.contains(" term ") && w.ends_with("\" waits"), "the Terminal to be through");
+    d.menu(FILES);
+    shows(&mut d, "Files", &["b.html"], &draw::UI);
+    let (x, y) = shown(&d.r.picture(), "b.html", &draw::UI).unwrap();
+    d.r.click(x as u32 - 6, y as u32 + 10, 2);
+    d.has_windows("Hello", 2);
+    d.has_windows("This wasn't opened", 10);
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" notes ")));
+    d.menu(0);
+    d.off("turning off after the links");
+    let t = inside_with("links2", "cat /home/heard\necho .\ncat /home/said\n", &[], Some(&data));
+    let heard = |what: &str| format!("got 1 {what}\nlent  :0\nin /home\n/dev/null\n/home/heard\n/dev/null\nno seven\n");
+    has(&t, &[&heard("https://example.com/a?b=c#d"), &heard("/home/b.html"), "--no-sandbox gave 1\n", "javascript:alert(1) gave 1\n", "file:///home/b.html gave 1\n", "/programs/hello-linux gave 1\n", "/home gave 1\n", "gone.html gave 2\n", "https://a b gave 1\n", "x.html gave 1\n", "two gave 1\n", "pdf gave 3\n", "both names\n",
+        "open knows no options.", "There is no file called gone.html.", "x.html isn't a file", "Nothing here opens PDF files yet."]);
+    assert!(t.matches("got 1 ").count() == 2 && t.matches("no seven").count() == 2, "{t}");
+    let _ = fs::remove_file(data);
+}
+/// Without an app for it everything is as it was before there was one.
+#[test]
+fn without_an_app_notes_opens_pages() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("nolinks", 1024);
+    let mut d = desk_with("nolinks", &data, &[("/home/b.html", b"<p>words"), ("/axiom/b", b"xdg-open https://example.com/\necho gave $?\n")]);
+    d.terminal("b u s y b o x spc s h spc slash a x i o m slash b");
+    shows(&mut d, "Terminal", &["Nothing here opens web pages. Brave comes with AXIOM's full image.", "gave 3"], &draw::MONO);
+    d.keys("alt+f4");
+    d.menu(FILES);
+    shows(&mut d, "Files", &["b.html"], &draw::UI);
+    let (x, y) = shown(&d.r.picture(), "b.html", &draw::UI).unwrap();
+    d.r.click(x as u32 - 6, y as u32 + 10, 2);
+    while !d.r.windows().unwrap().iter().any(|w| w.contains(" front ") && w.contains(" notes ")) { d.r.wait("Notes"); }
+    d.menu(0);
+    d.off("turning off after Notes");
+    let _ = fs::remove_file(data);
+}
+/// A browser that was opened by a link isn't ended by what ends the program that had the link: Control and C, its Terminal, or a terminal that another program made for it.
+#[test]
+fn what_a_link_opened_stays() {
+    if !ready() || !tools() { return; }
+    let data = save_disk("stays", 4096);
+    let script = fs::read("/usr/bin/script").ok();
+    if script.is_none() { println!("SKIPPED: script is missing, so only Terminal is tried"); }
+    let mut more: Vec<(&str, &[u8])> = vec![("/axiom/b", b"xdg-open https://one\n[ -e /axiom/script ] && /axiom/script -qec 'xdg-open https://two' /dev/null\nbusybox sleep 1000\n")];
+    if let Some(s) = &script { more.push(("/axiom/script", s)); }
+    let mut d = desk_with("stays", &data, &lent(&hearing(&more)));
+    let n = 1 + script.is_some() as usize;
+    d.terminal("b u s y b o x spc s h spc slash a x i o m slash b");
+    d.has_windows("Hello", n);
+    // The Terminal is behind them, and larger.
+    d.r.click(300, 400, 1);
+    d.r.until_line(|w| w.contains(" front ") && w.contains(" term "), "the Terminal in front");
+    d.keys("ctrl+c");
+    d.r.until_waits();
+    d.has_windows("Hello", n);
+    d.keys("alt+f4");
+    d.has_windows("Terminal", 0);
+    d.r.pass(500, "a program that is told to end needs a moment for it, and nothing says that none was told");
+    d.has_windows("Hello", n);
+    d.menu(0);
+    d.off("turning off after all that");
+    let _ = fs::remove_file(data);
+}
+
+const COLOURS: [(&str, &str); 3] = [("/axiom/page.html", "<!doctype html><title>A page</title><body style='background: #14a03c'>"), ("/axiom/www/one.html", "<!doctype html><title>One</title><body style='background: #a01478'>"), ("/axiom/www/two.html", "<!doctype html><title>Two</title><body style='background: #7814a0'>")];
+/// With Brave closed a link opens it, and with Brave open it comes as another page in the same window, from the same program.
+#[test]
+fn a_link_opens_in_brave() {
+    let data = save_disk("bravelink", 4096 * 128);
+    const COUNT: &str = "n=0; for p in /proc/[0-9]*; do busybox tr '\\0' ' ' < $p/cmdline 2> /dev/null | busybox grep '^/apps/brave/[^ ]*/brave ' | busybox grep -qv -e --type= && n=$((n + 1)); done; echo $n programs >> /home/many\n";
+    let first = "busybox httpd -p 8000 -h /axiom/www\nx-www-browser http://127.0.0.1:8000/one.html\necho first gave $? >> /home/many\n";
+    let second = format!("{COUNT}xdg-open http://127.0.0.1:8000/two.html\necho second gave $? >> /home/many\nbusybox sleep 4\n{COUNT}echo done >> /home/many\n");
+    let more = [&COLOURS[..], &[("/axiom/b", first), ("/axiom/c", &second)]].concat();
+    let Some(mut d) = desk_with_apps("bravelink", &data, &more) else { return };
+    let run = |d: &mut Desk, what: &str| { d.keys("ctrl+alt+t"); d.r.until_waits(); d.keys(&format!("b u s y b o x spc s h spc slash a x i o m slash {what} ret")); };
+    let begun = Instant::now();
+    run(&mut d, "b");
+    while !mostly(&mut d, [0xA0, 0x14, 0x78]) { d.r.wait("the first page"); }
+    println!("the first link after {:?}", begun.elapsed());
+    keep_picture(&mut d, "link-first");
+    let begun = Instant::now();
+    run(&mut d, "c");
+    while !mostly(&mut d, [0x78, 0x14, 0xA0]) { d.r.wait("the second page"); }
+    println!("the second link after {:?}", begun.elapsed());
+    keep_picture(&mut d, "link-second");
+    d.r.until_line(|w| w.contains(" term ") && w.ends_with("\" waits"), "the second script to be through");
+    while d.r.windows().unwrap().iter().filter(|w| w.contains(" term ") && w.ends_with("\" waits")).count() != 2 { d.r.wait("the second script to be through"); }
+    let all = d.r.windows().unwrap();
+    assert_eq!(all.iter().filter(|w| w.contains(" program ")).count(), 1, "{all:?}");
+    d.menu(0);
+    d.off("turning off with Brave open");
+    let t = inside_with("bravelink2", "cat /home/many\n", &[], Some(&data));
+    has(&t, &["first gave 0\n1 programs\nsecond gave 0\n1 programs\ndone\n"]);
+    let _ = fs::remove_file(data);
+}
+/// One page with a coloured square in its middle.
+fn small_pdf() -> Vec<u8> {
+    let draws = "0.078 0.627 0.235 rg 50 50 300 300 re f";
+    let parts = ["<< /Type /Catalog /Pages 2 0 R >>".to_string(), "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(), "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R >>".into(), format!("<< /Length {} >>\nstream\n{draws}\nendstream", draws.len())];
+    let (mut b, mut at) = (String::from("%PDF-1.4\n"), Vec::new());
+    for (i, p) in parts.iter().enumerate() { at.push(b.len()); b += &format!("{} 0 obj\n{p}\nendobj\n", i + 1); }
+    let table = b.len();
+    b += "xref\n0 5\n0000000000 65535 f \n";
+    for a in at { b += &format!("{a:010} 00000 n \n"); }
+    (b + &format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n")).into_bytes()
+}
+/// With a double-click in Files, as a page is opened too.
+#[test]
+fn brave_shows_a_pdf() {
+    if !ready() { return; }
+    let data = save_disk("bravepdf", 4096 * 128);
+    let pdf = String::from_utf8(small_pdf()).unwrap();
+    let Some(mut d) = desk_with_apps("bravepdf", &data, &[("/home/a.pdf", &pdf)]) else { return };
+    d.menu(FILES);
+    shows(&mut d, "Files", &["a.pdf"], &draw::UI);
+    let (x, y) = shown(&d.r.picture(), "a.pdf", &draw::UI).unwrap();
+    d.r.click(x as u32 - 6, y as u32 + 10, 2);
+    while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the square in the PDF"); }
+    keep_picture(&mut d, "brave-pdf");
+    d.menu(0);
+    d.off("turning off after the PDF");
+    let _ = fs::remove_file(data);
+}
+/// What Brave keeps says that it is open. After AXIOM lost its power that is no longer so.
+#[test]
+fn brave_opens_after_a_hard_end() {
+    let data = save_disk("bravehard", 4096 * 128);
+    for start in ["first", "second"] {
+        let Some(mut d) = desk_with_apps("bravehard", &data, &COLOURS) else { return };
+        d.menu(BRAVE);
+        while !d.r.windows().unwrap().iter().any(|w| w.contains(" program ")) { d.r.wait("Brave's window"); }
+        d.r.pass(3000, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
+        keep_picture(&mut d, &format!("hard-{start}"));
+        d.keys("ctrl+l");
+        d.r.pass(500, "the same");
+        d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
+        while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait(&format!("the page at the {start} start")); }
+        // Its lock is on the disk by then.
+        if start == "first" { d.r.pass(6000, "AXIOM saves every few seconds, and says nothing when it has"); }
+        let _ = d.c.kill();
+        let _ = d.c.wait();
+    }
+    let t = inside_with("bravehard2", "busybox find /home -name 'Singleton*'\n", &[], Some(&data));
+    has(&t, &["SingletonLock"]);
+    let _ = fs::remove_file(data);
+}
+/// The way of a real link: the launcher's own library looks for a browser. There is no network here, so the page itself never comes.
+#[test]
+fn a_link_in_the_launcher_opens_in_brave() {
+    let data = save_disk("launchlink", 4096 * 128);
+    let Some(mut d) = desk_with_apps("launchlink", &data, &[]) else { return };
+    if !fast() { return println!("SKIPPED: without KVM the launcher is too slow for a click"); }
+    d.menu(LAUNCHER);
+    while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
+    // GitHub, in the line at the bottom.
+    d.r.tap(1096, 732);
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("Brave\"")) { d.r.wait("Brave, which opens the link"); }
+    d.r.pass(4000, "the picture for a person should show what Brave makes of it");
+    keep_picture(&mut d, "launcher-link");
+    println!("{:?}", d.r.windows());
+    d.menu(0);
+    d.off("turning off with both open");
+    let _ = fs::remove_file(data);
+}
+
 /// A window that is larger than the screen gets as large as can be seen, wherever it was before, and hears of it. One that says it must be larger gets its way.
 #[test]
 fn a_window_fits_the_screen() {

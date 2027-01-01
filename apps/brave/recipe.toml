@@ -15,6 +15,6 @@ sum = "1c9699a34faef3f03e670620dd8f9ea405db4c962873c7478318042ebc7b393a"
 start = "brave"
 icon = "icon.png"
 person = true
-opens = ["http", "https", "html"]
+opens = ["http", "https", "html", "pdf"]
 needs = ["network", "notices"]
 asks = ["camera", "microphone", "screen", "location"]

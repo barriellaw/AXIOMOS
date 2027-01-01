@@ -108,6 +108,16 @@ pub fn same_file(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>)
     let of = |p: &std::path::Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.dev(), m.ino()));
     of(a.as_ref()).is_some_and(|x| of(b.as_ref()) == Some(x))
 }
+/// Makes this program, and whatever it becomes, somebody who isn't the administrator: user 1000 in a user room of its own (46). That protects nothing, and goes with 50. In a room like this already, there is nothing to do.
+pub fn become_person() -> std::io::Result<()> {
+    const NEW_USERS: u64 = 0x1000_0000;
+    if syscall(102, [0; 6]) != 0 { return Ok(()); }
+    let r = syscall(272, [NEW_USERS, 0, 0, 0, 0, 0]);
+    if r < 0 { return Err(std::io::Error::from_raw_os_error(-r as i32)); }
+    // In this order: the group's name is taken only from someone who can't change groups any more.
+    for (file, text) in [("setgroups", "deny"), ("gid_map", "1000 0 1"), ("uid_map", "1000 0 1")] { std::fs::write(std::path::Path::new("/proc/self").join(file), text)?; }
+    Ok(())
+}
 /// Why AXIOM can't run a file, or nothing if it can.
 pub fn explain(path: impl AsRef<[u8]>) -> Option<String> {
     let (p, mut b) = ([path.as_ref(), &[0]].concat(), vec![0u8; 600]);

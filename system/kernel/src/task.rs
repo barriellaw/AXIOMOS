@@ -803,11 +803,7 @@ pub fn spawn(path: &str, args: &[String], cwd: &str, tty: Option<&Rc<Tty>>) -> R
     let t = add(p.pid, p.clone(), Rc::new(RefCell::new(space)), files, base, Frame::default());
     let mut argv = vec![crate::name::raw(path)];
     argv.extend(args.iter().map(|a| crate::name::raw(a)));
-    // What programs only put aside to be faster next time isn't kept: there can be more of it than room on the save disk.
-    // The last one is for GTK 3: it crashed at the first key when the X server had XInput and not yet XKEYBOARD, unless it kept to X11's own events.
-    let env = ["PATH=/bin:/usr/bin:/programs:/usr/local/bin:/usr/games", "HOME=/home", "TERM=xterm-256color", "USER=root", "SHELL=/bin/sh", "DISPLAY=:0", "XDG_CACHE_HOME=/var/tmp/cache", "GDK_CORE_DEVICE_EVENTS=1"].iter().copied()
-        // Text is UTF-8. Only with the C library's file about letters there: without it, some programs complain.
-        .chain(crate::fs::lookup("/usr/lib/locale/C.utf8/LC_CTYPE").is_ok().then_some("LANG=C.UTF-8")).map(|s| s.as_bytes().to_vec()).collect();
+    let env = crate::apps::VARIABLES.iter().copied().chain(crate::fs::lookup(crate::apps::LETTERS.0).is_ok().then_some(crate::apps::LETTERS.1)).map(|s| s.as_bytes().to_vec()).collect();
     let before = CUR.get().replace(t.clone());
     let r = crate::exec::exec(crate::fs::Way::from(&t.base().cwd.borrow(), path, Eyes::KERNEL), argv, env, t.frame());
     *CUR.get() = before;

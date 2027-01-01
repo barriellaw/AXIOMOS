@@ -122,7 +122,8 @@ then gets a line for `.lnk`, and `winrun` starts the target.
   `CreateProcessW` does. On a folder or a document it asks the desktop to do what a
   double-click does, through a new call, **`OPEN_PATH` (`0xA011`)**: `(path address)`; 0, or
   error 2 when there is nothing there. The kernel puts `Do::Files` or `Do::Run` in
-  `Desk::queue`. Web addresses answer 31, "no program for this". `runas` is "open".
+  `Desk::queue`. Web addresses go to `/axiom/open` (46);
+  31, "no program for this", when that ends with 3. `runas` is "open".
 - `OPEN_PATH` starts programs from a system call, so at most 8 wait in the queue; more is
   error 11.
 - `SHFileOperationW` (copy, move, delete, rename, without questions), `SHCreateDirectoryExW`,

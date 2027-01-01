@@ -111,7 +111,11 @@ with a warning. That is used while building the first stages and never in a buil
 | `system/kernel/src/sys.rs` | `prctl` answers truthfully; `seccomp`, `capget`, `capset`, `unshare`, `chroot` |
 | `system/kernel/src/task.rs` | A program's filter, its rights, its room |
 | `system/kernel/src/fs.rs` | `/proc/self/maps`, `smaps`, `mountinfo`, `/proc/N/task/M/...`, a small `/sys` |
-| `system/kernel/src/desktop.rs` | Stage 5: whose window it is, and who asks in the box. What opens a link and an `.html` file |
+| `system/kernel/src/desktop.rs` | Stage 5: whose window it is, and who asks in the box. Stage 8: apps in the menu, with their icons; an `.html` file goes to `/axiom/open` |
+| `system/apps.rs` | **new**, stage 8. Reads what the desktop is told about an app. Imports nothing. In the workshop, the kernel and `open` |
+| `system/userland/src/bin/open/{main,what}.rs` | **new**, stage 8. `/axiom/open`, also `/usr/local/bin/xdg-open`: what opens a link and a page from the disk. `what.rs` makes no system calls |
+| `apps/artcraft-launcher/{get.sh,release-signing-key.asc}` | **new**, stage 8. Gets the published file and checks it |
+| `src/{apps,lib,main}.rs`, `build.rs` | Stage 8: `.tar.gz`, `icon`, `person`, `signed-by`; `--iso` with `--apps`; memory for `--cd` |
 | `tests/apps.rs` | **new**, stage 7. Recipes and packed files, also damaged ones, without QEMU |
 
 ## Contracts
@@ -526,30 +530,77 @@ Which version: the newest that Brave has released. For this stage that is 1.101.
 4. Libraries that its programs need come from this computer, as for `programs/`, and only to where libraries lie, whatever a program says.
 
 What it says, and then nothing is started: `Brave isn't here yet: apps/built/<file> is missing. apps/brave/build.sh makes it, which takes hours.` and `apps/built/<file> isn't the file that the recipe of Brave names. It was changed, or built again.`
-With `--script`, `--disk`, `--add` and `--data` it goes; with `--iso` only from stage 8 on, and with `--cd` never: `--apps can't be used with --iso yet.`
+With `--script`, `--disk`, `--add`, `--data` and, since stage 8, `--iso` it goes; with `--cd` never, because that is a finished disc.
 
 **All tests of Brave use this build,** found and checked by the same functions. They print which it is. Without the file they print `SKIPPED: Brave is missing`, also with `AXIOM_NO_SKIP=1`; with a wrong sum they fail. Brave's own package on this computer is no longer looked at: a green run would say nothing about ours.
 
 **Not in this stage:** the launcher's recipe, the menu, links and the full image (8), LibreOffice's recipe (56, which has the store), fetching packed files from an address (56).
 
 - The launcher (stage 8): its published `linux-x86_64.tar.gz` (25 MB packed in version 0.21.3), checked
-  against the release's `SHA256SUMS.txt` **and** its signature, whose key is stored in the recipe.
+  against the release's `SHA256SUMS.txt` **and** its signature. The key lies beside the recipe, which has its fingerprint: a recipe's texts are one line long.
   If the owner wants it built from source too, `cargo build --locked` at the tag; default: the
   published file.
 - The launcher's own update button works until 56 is built. After that the store updates it.
 
 **Done when,** for stage 7: from an empty folder the four steps give a packed file whose sum is in the recipe; `brave_shows_a_page` and `brave_is_in_its_rooms` pass with it, also with `AXIOM_READ_ALL=1` and without KVM; its page `brave://version` says `unofficial build for AXIOM` and the recipe's version; a page from the web opens by hand; and a damaged recipe, a missing file, a changed file and an archive that means harm each end in one sentence, with nothing on the disk.
 
+### On from the start (stage 8)
+
+**What the desktop is told about an app.** The workshop has read the recipe and checked the packed file. It writes two small files beside the folder of the version, and the kernel and `open` read nothing else of an app. A version can't be called `app` or `icon`: the disk doesn't tell capitals apart.
+
+| File | What is in it |
+|---|---|
+| `/apps/<id>/App` | At most 4,096 bytes of UTF-8. Lines `key value`, each ended by a line end: `name Brave`, `version 1.101.68`, `start /apps/brave/1.101.68/brave`, and, where the recipe says so, `person yes` and `opens http https html` |
+| `/apps/<id>/Icon` | 24 times 24 dots of four bytes, `0xAARRGGBB` with the lowest byte first, from the top left: 2,304 bytes. Missing when the recipe names no icon |
+
+- `system/apps.rs` reads the first: `parse(id, text)`. It imports nothing, takes no memory and never panics. `name`, `version` and `start` have to be there. A key that is unknown or there twice, an empty value, a last line without its end, a name of more than 40 letters or with one that can't be seen, a `start` that isn't below `/apps/<id>/<version>/` or has `.`, `..` or nothing between two slashes: all of it is no app. What the workshop writes it reads back with the same function, so a recipe that the desktop wouldn't take is an error there.
+- New lines of a recipe: `icon = "<path in the packed file>"`, a picture that `picture/` reads, at most 1,024 dots on a side; `person = true`: it is started with `/axiom/as-person`, until 50; `signed-by = "<40 digits, 0 to 9 and A to F>"`, for the script that gets it. `file` may also end in `.tar.gz`. Pictures are read and made small **in the workshop**: `picture/` never gets into the kernel.
+- Updating (56) writes a new folder and then a new `App`. That is the changed name of which 56 speaks.
+- **Everything under `/apps` can be changed by every program until 50,** and such a change is kept like any other. So the menu, Files and `open` believe nothing there. Only folders and ordinary files count: a link, a pipe or a folder in the place of one of the two files is no app or no icon. Sizes are looked at before anything is read, and nothing is waited for.
+  An app whose `start` isn't there is none. With more than 1,000 things in `/apps` there are no apps, and the log says so.
+- An app's line in the menu starts what it says with the rights of the person who clicks, which today is what any program can do by itself.
+
+**The menu.** Apps come first, above Terminal, in the order of their names, at most 6, and never so many that one of AXIOM's own lines has no room. Then AXIOM's own lines, then `/programs` as far as there is room. An app's line has its icon in the place of the dot, or the dot where there is none, and all names begin at the same place.
+
+- A click starts the program in `/home`, without a Terminal. If it ends with an error, what it said comes in a message, as for other programs with windows, under the app's own name.
+- The desktop's six icons stay as they are. Nothing starts by itself. In a safe start the apps are in the menu too: only a person's click starts them.
+- 29 makes the menu scroll and searches it; 56 adds the apps that are installed.
+
+**What opens a link.** `/axiom/open WHAT`, also called `/usr/local/bin/xdg-open` and `/usr/local/bin/x-www-browser`, the names by which Linux programs look for it. The launcher's library (`webbrowser` 1.2.4) tries the variable `BROWSER`, which isn't set, then asks `xdg-settings`, which AXIOM doesn't have, and then starts `x-www-browser`; it never starts `xdg-open`.
+
+| WHAT | What happens |
+|---|---|
+| `http://…` or `https://…`, in any capitals | The first app, by `id`, whose `opens` has `http` or `https` gets it |
+| A file whose name ends in `.html` or `.htm`, in any capitals | The same with `html`. It gets the whole path. It has to be an ordinary file, also at the end of a link |
+| The same with `.pdf` | The same with `pdf` |
+| Anything else: an option, `file:`, `mailto:`, `javascript:`, a program, a folder, two of them, nothing | Refused with a sentence. Nothing starts |
+
+- **What is asked for is hostile.** An address is UTF-8, has at most 8,192 bytes, something after `://`, and no space, no control character and no letter that can't be seen. An app gets one argument that begins with `http://`, `https://` or `/`, never one that it could take for an option: the part before `://` is handed on in small letters. No shell is involved.
+- It starts the app apart from whoever asked: a session of its own, `/dev/null` for input and output, no other open file, `/home` as its folder, signals and the rights of new files as at any start, and the same variables that the desktop gives a program, **not those of the program that asked**: an AppImage has paths of its own libraries in them, and Brave would load those. The list of them is in `system/apps.rs`, which the kernel reads too. Control+C, the end of the program that had the link, or its closed terminal don't touch the app.
+- It doesn't wait for the app, because many programs wait for it. For an app with `person yes` it makes the room itself, with the function that `as-person` uses, so that it knows whether the app's own program began. It ends with 0 when that is so, 1 for a wrong use, 2 when the file isn't there, 3 when nothing opens that, 4 when it couldn't be started. So does `xdg-open` elsewhere. Many programs read neither that nor what it says: where its errors don't go to a terminal, it also shows its sentence in a message.
+- Without an app for it: `Nothing here opens web pages. Brave comes with AXIOM's full image.`
+- Whether a browser is open already is the browser's business: Brave finds its first window through its profile and gives it the address.
+- **In Files,** a double-click on an `.html` or `.htm` file goes to `/axiom/open` when an app says that it opens `html`. That goes by the name alone, before anything looks into the file. Without such an app everything is as before, and Notes opens a page. `.pdf` the same, else what was said before. Brave says `pdf` only if a PDF has been seen in it.
+- `OPEN_PATH` (33) is another thing: it does what a double-click does, and will lead here for these files. `ShellExecute` with a web address can use `/axiom/open`.
+
+**The launcher's file.** `apps/artcraft-launcher/get.sh` gets the archive, `SHA256SUMS.txt` and `SHA256SUMS.txt.asc` of the recipe's version. `gpg`, with an empty folder of its own that knows only the key beside the recipe, has to say that the list is signed, and the fingerprint **of the main key** in its answer has to be `signed-by`, with exactly one good signature: that gpg ends with 0 isn't enough. Then the archive's sum has to be both the list's and the recipe's. Only a whole and checked file gets its name in `apps/built/`, never over another file and never through a link.
+The key was published in the same release as the files and nowhere else that we found. So it says that later versions come from the same people, and nothing about the first. The archive itself is used unchanged: its sum is the one its makers publish.
+
+**Brave is packed again** with `product_logo_64.png` of its source as `icon.png`, without compiling. The logo is Brave Software's, like the name: both are in the question that only the owner can ask.
+
+**Memory.** Measured on 2027-01-01 with every file read at the start, as from a CD, and the launcher opened beside a page in Brave: with 1,536 MB both work and at least 346 MB stay free, with 2,048 MB 860 MB. So a disc file of more than 200 MB gets 2,048 MB wherever AXIOM is started from it, as a CD or as a stick, and any other 1,024 as before. Everything else keeps 1,024, also with `--apps`: those files are read when they are needed. A computer needs 2 GB for the full image, and the image's own text says so, and that reading it takes a while: the loader starts it with less, and then pages stop with "Error code: 5".
+
+**Done when,** for stage 8: a disk and an image made with `--apps` show both apps with their icons in the menu, above Terminal; both open with one click, without a network, from a disk, a CD and a USB stick; a link opens in Brave, whether it is open or not, and also after AXIOM was turned off with Brave open; a click on a real link in the launcher does; an `.html` file opens in Brave from Files, and in Notes without an app; and lies under `/apps`, hostile links, a changed archive and a list signed with another key do nothing but give a sentence.
+
 ### Two images
 
 `axiom.iso` stays small and is what `save-build.sh` makes. `cargo run -- --iso FILE --apps` makes
-the full one, about 550 MB larger before packing, with Brave and the launcher in it. **The full
-image never goes in `builds/`**, and isn't given to anyone before Brave's answer. The full one is
+the full one, with Brave and the launcher in it. **The full
+image never goes in `builds/`**, and isn't given to anyone before Brave's answer: making one says so, and a place in `builds/` is refused, also by way of a link, and also for a disk with `--apps`. The full one is
 what a person who installs AXIOM should get; the small one is for work on AXIOM.
 
-In the image the apps are packed files under `/axiom/with/`. Installing (55) unpacks them to
-`/apps` on the Files partition, where they are apps like any other: 56 updates and removes them.
-When AXIOM is only being tried, they run from the image.
+In the full image the apps lie **unpacked** under `/apps/`, as on a disk made with `--apps`, and run from there when AXIOM is only being tried: a packed file can't run. `/axiom/build.txt` names each with its version.
+Installing (55) copies them to `/apps` on the Files partition, where they are apps like any other: 56 updates and removes them. Whether the image that installs also brings them packed, to save room, is for 55 to say.
 
 ## Stages
 
@@ -561,7 +612,7 @@ When AXIOM is only being tried, they run from the image.
 5. **The launcher installs and starts a Craft app** as an AppImage.
 6. **LibreOffice** opens, changes and saves a text and a table. Its files open the same on Linux. Built.
 7. **The Brave recipe**: built from source, its sum recorded, that build used in all tests.
-8. **On from the start:** the full image, icons in the menu, links open in Brave, the launcher's recipe. Before anybody gets that image: Brave's answer, and a `Release` build.
+8. **On from the start:** the full image, icons in the menu, links open in Brave, the launcher's recipe ("On from the start" above). Before anybody gets that image: Brave's answer, and a `Release` build.
 9. **A day in it:** ten named web pages, a video, a download, 30 tabs, printing to PDF, copy and
    paste with Notes.
 
@@ -614,7 +665,9 @@ When AXIOM is only being tried, they run from the image.
 - `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
 - `tests/xserver.rs`: sizes with and without hints, hints with every kind of nonsense, a request that is cut to what is there already, menus and windows not yet shown, which nothing cuts; without a limit everything as in Xvfb.
 - `src/image.rs`: a disk with GTK has the three files, none of them names anything but the base packages, and a disk without GTK has none; what `fc-match` makes of `fonts.conf`.
-- `attack`: `SCREEN` with any number (stage 6); `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
+- Stage 8. `tests/apps.rs`: what the workshop writes, icons, lies in an `App` file, `.tar.gz`, and `get.sh` with changed files and another key. `tests/open.rs`: every row of the table, and arguments made at random. `apps_are_in_the_menu`, `a_link_opens_in_an_app`, `what_a_link_opened_stays` with a small app made for the test, so that they run everywhere; `lies_under_apps_do_no_harm`.
+  With the real ones, `SKIPPED` without their files: `brave_opens_from_the_menu`, `the_launcher_opens_from_the_menu`, `a_link_opens_in_brave`, `brave_opens_after_a_hard_end`. `a_full_disc_has_its_apps` in `tests/iso.rs`; by hand `a_full_image_shows_brave_and_the_launcher`.
+- `attack`: lies under `/apps` while the menu opens (stage 8); `SCREEN` with any number (stage 6); `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
   `attack_rooms`: rooms without end, `uid_map` written twice, by another and in pieces, rights that were given up, rooms that end while everything in them starts programs, every number (4b).
 
 ## Open questions

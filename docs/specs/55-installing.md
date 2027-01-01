@@ -63,7 +63,7 @@ then uses the free space.
 | 7 | The recovery key (52) | |
 | 8 | `Ready. AXIOM will <erase everything on Samsung 512 GB, including Windows and all files on it>.` | The button says what it does: `Erase and install` |
 
-- After the system is copied, the apps that come with it (46) are unpacked to `/apps` on Files.
+- After the system is copied, the apps that come with it are copied to `/apps` on Files. In the full image they lie unpacked under `/apps/` (46).
 - Then a bar with true progress and `<n> minutes left` once it can be known. The stick may come
   out when the page says so.
 - **Checks before page 8:** charger in or battery above 50%; disk healthy (39); at least 40 GB;

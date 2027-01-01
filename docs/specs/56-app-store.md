@@ -77,7 +77,7 @@ rule rather than a hole in this one.
 
 ### Brave and the ArtCraft launcher
 
-- Both are ordinary recipes with `comes = true`: packed in the full image, unpacked to `/apps` on
+- Both are ordinary recipes with `comes = true`: in the full image (46), copied to `/apps` on
   the Files partition **once**, when AXIOM is installed (55). They aren't in the system copies,
   which are read-only (39). So they can be removed, and an update of AXIOM never looks at them. A
   list of what was removed, `/apps/removed`, keeps a repair from the image from bringing them

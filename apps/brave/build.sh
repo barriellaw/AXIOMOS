@@ -24,15 +24,16 @@ settings="--gn dcheck_always_on:false --gn symbol_level:0 --gn blink_symbol_leve
 # What the browser is made of. A compile that came to its end leaves this, and nothing else is packed.
 made="$commit $(cat "$here/unofficial.patch" <(echo "$settings") | sha256sum | cut -d' ' -f1)"
 
-# What is run there may write in all of FOLDER, and a step deletes in it: so it is one that `fetch` has made, never one with anything else in it.
-mark=$work/.axiom-brave
+# What is run there is other people's and may write in all of FOLDER/build, and a step deletes in it: so FOLDER is one that `fetch` has made, never one with anything else in it.
+# What this script itself writes and believes lies beside that, where nothing in the container gets to: a link in its place would lead to any file of whoever builds.
+mark=$work/.axiom-brave build=$work/build
 ours() { [ -f "$mark" ] || no "$work isn't a folder that the step fetch has made."; }
 
 # Runs a script in the container. Sources lie at /build there, whatever FOLDER is called here, so that no name from this computer gets into the browser.
 inside() {
     docker run --rm --init --name "axiom-brave-$step" --hostname axiom --network "$1" --cap-drop ALL --security-opt no-new-privileges --pids-limit 16384 \
         --cpuset-cpus "${CPUS:-0-$(($(nproc) - 1))}" --cpu-shares 128 --memory "$memory" --memory-swap "$memory" \
-        -v "$work:/build" -v "$here:/recipe:ro" -e HOME=/build/home -e "TAG=$tag" -e "COMMIT=$commit" -e "SOURCE=$source" -e "CHROMIUM=$chromium" -e "TOOLS=$tools" -e "VERSION=$version" -e "FILE=$file" -e "SETTINGS=$settings" \
+        -v "$build:/build" -v "$here:/recipe:ro" -e HOME=/build/home -e "TAG=$tag" -e "COMMIT=$commit" -e "SOURCE=$source" -e "CHROMIUM=$chromium" -e "TOOLS=$tools" -e "VERSION=$version" -e "FILE=$file" -e "SETTINGS=$settings" \
         -e GIT_TERMINAL_PROMPT=0 -e DEPOT_TOOLS_METRICS=0 "$image" bash -euo pipefail -c "$2"
 }
 
@@ -41,8 +42,9 @@ image)
     docker build --progress=plain -t "$image" --build-arg "CHROMIUM=$chromium" --build-arg "CHROMIUM_DEPS_SUM=$(of chromium-deps-sum)" --build-arg "USER_ID=$(id -u)" - < "$here/Containerfile" ;;
 fetch)
     [ -f "$mark" ] || [ ! -e "$work" ] || { [ -d "$work" ] && [ -z "$(ls -A "$work")" ]; } || no "$work has something in it already. Name a new folder."
-    mkdir -p "$work"/{src,home}; touch "$mark"
+    mkdir -p "$build"; touch "$mark"
     inside bridge '
+        mkdir -p src home
         # Under its own name only when it is whole.
         [ -d src/brave ] || { rm -rf brave.new; git clone --quiet --depth 1 --branch "$TAG" "$SOURCE" brave.new; mv brave.new src/brave; }
         cd src/brave
@@ -83,22 +85,23 @@ pack)
         [ -z "$(find . ! -type f ! -type d)" ] || { echo "There is something in it that is neither a file nor a folder."; exit 1; }
         [ -z "$(find . -perm /6000)" ] || { echo "There is a program in it that takes the rights of its owner."; exit 1; }
         find . -type f -printf "%P\n" | LC_ALL=C sort | tar --format=ustar --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime=@0 --no-recursion -cf - -T - | zstd -q -19 -T0 -f -o "/build/$FILE"'
+    for it in "$build/$file" "$build/packed"; do [ ! -L "$it" ] && { [ -f "$it" ] || [ "$it" = "$build/packed" ]; } || no "$it isn't an ordinary file or folder. It isn't used."; done
     # A second look: nothing in there may tell who built it, also not in names of files or in letters of two bytes. Text in packed files isn't found by this.
     for name in "$work" "$HOME" "$(id -un)" "$(uname -n)"; do
         [ ${#name} -ge 6 ] || continue
         wide=$(sed -E 's/[^a-zA-Z0-9]/\\&@@/g; s/[a-zA-Z0-9]/&@@/g; s/@@/\\x00/g' <<< "$name")
         for how in F P; do
-            found=0; LC_ALL=C grep -rqa"$how" -e "$([ $how = F ] && echo "$name" || echo "$wide")" "$work/packed" || found=$?
+            found=0; LC_ALL=C grep -rqa"$how" -e "$([ $how = F ] && echo "$name" || echo "$wide")" "$build/packed" || found=$?
             [ $found = 1 ] || no "The name \"$name\" is in what was built, or it couldn't be looked for. The file isn't used."
         done
-        ! grep -qF -- "$name" <<< "$(find "$work/packed" -printf '%P\n')" || no "A file in what was built is called \"$name\". It isn't used."
+        ! grep -qF -- "$name" <<< "$(find "$build/packed" -printf '%P\n')" || no "A file in what was built is called \"$name\". It isn't used."
     done
-    sum=$(sha256sum "$work/$file" | cut -d' ' -f1) to=$here/../built/$file
+    sum=$(sha256sum "$build/$file" | cut -d' ' -f1) to=$here/../built/$file
     mkdir -p "$here/../built"
     # The one that is there may be the only one that was tested.
-    if [ -e "$to" ] && [ "$(sha256sum "$to" | cut -d' ' -f1)" != "$sum" ]; then no "apps/built/$file is there already and is another one, so it stays. The new one is $work/$file, with the sum $sum"; fi
+    if [ -e "$to" ] && [ "$(sha256sum "$to" | cut -d' ' -f1)" != "$sum" ]; then no "apps/built/$file is there already and is another one, so it stays. The new one is $build/$file, with the sum $sum"; fi
     # Under its own name only when it is whole.
-    cp "$work/$file" "$to.new"; mv "$to.new" "$to"
+    cp "$build/$file" "$to.new"; mv "$to.new" "$to"
     echo "$(($(stat -c %s "$to") / 1000000)) MB"; echo "file = \"$file\""; echo "sum = \"$sum\"" ;;
 *) no "There is no step called $step." ;;
 esac

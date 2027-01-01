@@ -113,7 +113,7 @@ apps/brave/build.sh FOLDER compile    # without a network
 apps/brave/build.sh FOLDER pack       # into apps/built/, and says the sum for apps/brave/recipe.toml
 ```
 
-`FOLDER` is a new one, outside this repository: the steps write and delete in it, so `fetch` refuses one that has something in it, and the others refuse one that `fetch` hasn't made. Another version of Brave needs another folder.
+`FOLDER` is a new one, outside this repository: the steps write and delete in it, so `fetch` refuses one that has something in it, and the others refuse one that `fetch` hasn't made. What runs in the container gets only `FOLDER/build`; what the script itself believes lies beside it. Another version of Brave needs another folder.
 `pack` takes only what was compiled from what the recipe, the patch and the settings say now, and never replaces another file in `apps/built/`: that may be the one that was tested. `CPUS=4-23 MEMORY=40g` in front leaves room for other work: with 20 processors and 40 GB compiling took 2 hours and 16 minutes on 2026-12-31, and sources and result took 49 GB together. Each step goes on where it stopped.
 Don't run the tests beside it, or their time limits run out; `docker pause axiom-brave-compile` stops it for so long.
 
@@ -291,7 +291,7 @@ wrap around, and programs that wait for each other in a circle.
 ### `tests/apps.rs`
 
 Reads recipes with every kind of mistake and unpacks files that lie: links, `..`, names twice, too large, cut off, and changed at random. Nothing of those may get on a disk. Every recipe in `apps/` has to be readable, and none may come from the future.
-Programs with wild numbers in their headers may do no harm, nor say where libraries go. `apps/brave/build.sh` runs with stand-ins for Docker, git and the compiler: it has to leave a person's folder and a file that was tested alone, and to find the builder's name.
+Programs with wild numbers in their headers may do no harm, nor say where libraries go. `apps/brave/build.sh` runs with stand-ins for Docker, git and the compiler: it has to leave a person's folder and a file that was tested alone, to follow no link that something in the container left, and to find the builder's name.
 
 ### `tests/names.rs`
 

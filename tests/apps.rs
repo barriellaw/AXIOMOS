@@ -369,6 +369,16 @@ o=../out/Static; mkdir -p $o/locales $o/resources; for f in brave a.pak locales/
     not(&work, "pack", &[], "is there already and is another one");
     assert!(fs::read(&file).unwrap() == first);
     fs::write(repo.join("unofficial.patch"), patch).unwrap();
+    // What is run in there is other people's. It can't make this script write or read anywhere else, by a link where the script's own files would be, or in the place of the packed one.
+    let mine = write(home.join("letter"), "private");
+    tool("pnpm", &format!("{}[ -z \"$LINK\" ] || for f in .made .axiom-brave; do ln -sfn \"$LINK\" \"$SEEN.build/$f\"; done\n", fs::read_to_string(bin.join("pnpm")).unwrap()));
+    tool("zstd", "#!/usr/bin/env bash\n[ -z \"$LINK\" ] || { cat > /dev/null; ln -sfn \"$LINK\" \"${@: -1}\"; exit 0; }\nPATH=${PATH#*:} exec zstd \"$@\"\n");
+    all("compile", &[("LINK", mine.to_str().unwrap())]);
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "private");
+    fs::remove_file(&file).unwrap();
+    not(&work, "pack", &[("LINK", mine.to_str().unwrap())], "isn't an ordinary file");
+    assert!(!file.exists() && fs::read_to_string(&mine).unwrap() == "private");
+    all("pack", &[]);
     // Who built it is found in a file, also in letters of two bytes, and in a file's name.
     for wide in [false, true] {
         if wide { tool("pnpm", &fs::read_to_string(bin.join("pnpm")).unwrap().replace("echo \"${INSIDE:-$f}\"", &format!("printf '{}'", home.to_str().unwrap().chars().map(|c| format!("{c}\\000")).collect::<String>()))); }

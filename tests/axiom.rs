@@ -859,10 +859,12 @@ fn many_listings() {
     macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n $(, $a as u64)*) } } }
     // Listings kept open until the kernel has no room for more. Bytes that are no text take four times their size there.
     // The last of the memory goes in small steps, each followed by a large listing, so that one of them comes out short.
-    for (dir, n) in [("/tmp/large", 20_000), ("/tmp/small", 1600)] {
+    let dirs = [("/tmp/large", 20_000), ("/tmp/small", 1600)];
+    let name = |i: i32| { let mut b = vec![0xFF; 250]; b.extend(format!("{i:05}").bytes()); <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(b) };
+    for (dir, n) in dirs {
         fs::create_dir(dir).unwrap();
         std::env::set_current_dir(dir).unwrap();
-        for i in 0..n { let mut b = vec![0xFF; 250]; b.extend(format!("{i:05}").bytes()); fs::write(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&b), "").unwrap(); }
+        for i in 0..n { fs::write(name(i), "").unwrap(); }
     }
     let mut b = vec![0u8; 65536];
     let mut list = |dir: &std::ffi::CStr| { let d = call!(2, dir.as_ptr(), 0o200000, 0); (d, call!(217, d, b.as_mut_ptr(), 65536) > 0) };
@@ -872,8 +874,13 @@ fn many_listings() {
     while list(c"/tmp/small").1 { let (d, all) = list(c"/tmp/large"); refused += !all as u32; call!(3, d); }
     assert!(refused > 5, "{refused}");
     for d in 3..1024 { call!(3, d); }
-    std::env::set_current_dir("/").unwrap();
-    for dir in ["/tmp/large", "/tmp/small"] { fs::remove_dir_all(dir).unwrap(); }
+    // By name: `remove_dir_all` would list them, and whether the pieces that are free now have room for that depends on how much memory there was at the start.
+    for (dir, n) in dirs {
+        std::env::set_current_dir(dir).unwrap();
+        for i in 0..n { fs::remove_file(name(i)).unwrap(); }
+        std::env::set_current_dir("/").unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
     println!("listed until the memory was full");
 }
 #[test]

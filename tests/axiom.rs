@@ -9386,6 +9386,26 @@ fn programs_come_forward() {
     d.off("turning off with both there");
     let _ = fs::remove_file(data);
 }
+/// A program that comes forward while it waits for a file brings its box along, and the box is what a person sees and types into.
+#[test]
+fn a_box_comes_forward_with_its_program() {
+    if !ready() { return; }
+    let data = save_disk("forwardbox", 1024);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let mut d = desk_with("forwardbox", &data, &[("/axiom/hello-x", &hello)]);
+    d.terminal("slash a x i o m slash h e l l o minus x spc minus minus f o r w a r d spc shift+t h r e e spc 2 0 0 spc b o x");
+    d.r.until_window("Three");
+    box_opens(&mut d, 1);
+    d.keys("ctrl+alt+t");
+    let top = |d: &mut Desk| { let all = d.r.windows().unwrap(); (all[all.len() - 2].clone(), all[all.len() - 1].clone()) };
+    loop { let (below, front) = top(&mut d); if below.contains("\"Three\"") && front.contains(" files ") { break; } d.r.wait(&format!("the program in front of the new Terminal, and its box in front of it, not {below} and {front}")); }
+    // The next key is the box's: it goes.
+    d.keys("esc");
+    while d.r.windows().unwrap().iter().filter(|w| w.contains(" files ")).count() != 1 { d.r.wait("the box to go"); }
+    d.menu(0);
+    d.off("turning off with the program there");
+    let _ = fs::remove_file(data);
+}
 /// A window that is larger than the screen gets as large as can be seen, wherever it was before, and hears of it. One that says it must be larger gets its way.
 #[test]
 fn a_window_fits_the_screen() {

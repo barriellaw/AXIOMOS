@@ -240,9 +240,10 @@ fn presses() -> u64 { let t = ps2::took(); t.keys + t.downs }
 /// A program brings its own window to the front: a browser that got another page while something lay over it. It may open a new window there at any time, so this gives it nothing new.
 /// Once for each key or click, or two that both want to be in front would fight without end.
 pub fn win_raise(id: u64) -> Result<(), i32> {
-    let Some(w) = mine(id) else { return Err(9) };
+    if mine(id).is_none() { return Err(9); }
     let (now, d) = (presses(), desk());
-    if d.wins.last().is_some_and(|w| w.id == id && !w.hidden) || w.raised == now { return Ok(()); }
+    if d.wins.last().is_some_and(|w| w.id == id && !w.hidden) { return Ok(()); }
+    let Some(w) = d.wins.iter_mut().find(|w| w.id == id && w.raised != now) else { return Ok(()) };
     w.raised = now;
     d.raise(id);
     Ok(())

@@ -515,6 +515,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `brave_says_whose_build_it_is` | The same Brave: `brave://version` typed and copied says `unofficial build for AXIOM` and the recipe's version. Skipped without Brave |
 | `apps_are_in_the_menu`, `a_link_opens_in_an_app`, `without_an_app_notes_opens_pages`, `what_a_link_opened_stays`, `a_full_disc_has_its_apps` | The menu, `xdg-open` and Files with an app made of `hello-x`, so that they run everywhere: its icon, what it is told, that Control+C and closed windows don't touch it, and the same from a disc and a stick |
 | `programs_come_forward` | `hello-x --forward`, twice: both want to lie above all others, and after a key each gets there once |
+| `a_box_comes_forward_with_its_program` | The same program while it waits for a file: its box comes along and gets the next key |
 | `lies_under_apps_do_no_harm`, `lies_under_apps_open_nothing` | What a program may write under `/apps`: links, pipes, 40 MB, paths that lead out, 3,000 folders. The menu keeps its own lines and `open` starts nothing. Whatever is newly believed there needs a lie in `LIES` |
 | `brave_opens_from_the_menu`, `the_launcher_opens_from_the_menu`, `a_link_opens_in_brave`, `a_link_in_the_launcher_opens_in_brave`, `brave_shows_a_pdf`, `brave_opens_after_a_hard_end` | The real ones. Skipped without `apps/built/`, also with `AXIOM_NO_SKIP=1` |
 | `a_full_image_shows_brave_and_the_launcher` | By hand, see "The launcher, and the full image" |

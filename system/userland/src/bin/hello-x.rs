@@ -9,7 +9,7 @@
 //! twice at once, and at E it asks and ends a second and a half later. At M it takes memory until AXIOM closes it, and at Q it ends with an error of its own.
 //! `--fits` opens a window larger than any screen here and writes into `/home/fits` each size it is told and each click. At S it asks for a small one, at L for one a little larger, at G for the large one again, and at K it
 //! says that it needs 1000 by 750, and asks for more.
-//! `--forward NAME MS` opens a window with that name and asks every so many milliseconds to lie above all others.
+//! `--forward NAME MS` opens a window with that name and asks every so many milliseconds to lie above all others. With `box` behind it, it also asks for a file.
 use std::{io::{ErrorKind, Read, Write}, os::unix::net::UnixStream, time::{Duration, Instant}};
 
 const PLACE: &str = "/tmp/.X11-unix/X0";
@@ -99,9 +99,12 @@ fn forward(s: &mut UnixStream, window: u32, root: u32) {
     s.write_all(&request(18, 0, &[window, 39, 31, 8, name.len() as u32], name.as_bytes())).unwrap();
     s.write_all(&request(8, 0, &[window], &[])).unwrap();
     s.set_read_timeout(Some(Duration::from_millis(every))).unwrap();
+    let mut asks = std::env::args().nth(4).is_some();
     loop {
         // What it hears is of no use here, but has to be taken. 0: the server is gone.
         match s.read(&mut [0; 4096]) { Ok(0) => return, Ok(_) => continue, Err(_) => s.write_all(&request(12, 0, &[window, 1 << 6, 0], &[])).unwrap() }
+        // Only now is its window there for sure, to which the box belongs.
+        if std::mem::take(&mut asks) { std::process::Command::new("/axiom/file-box").arg("--file-selection").spawn().unwrap(); }
     }
 }
 fn fits(s: &mut UnixStream, window: u32, root: u32) {

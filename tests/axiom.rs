@@ -4668,6 +4668,13 @@ fn light_now(d: &mut Desk) -> Option<(usize, usize, usize)> {
 /// The same, once it stays as it is.
 fn light(d: &mut Desk) -> (usize, usize, usize) { let mut last = None; loop { let now = light_now(d); if let Some(l) = now && now == last { return l; } last = now; d.r.wait("the window to stay as it is"); } }
 fn light_gone(d: &mut Desk) { while light_now(d).is_some() { d.r.wait("the window to go"); } }
+/// How many dark dots such a window has: letters, mostly.
+fn dark(d: &mut Desk) -> usize {
+    let (x, top, y) = light(d);
+    let p = d.r.picture();
+    let wide = (x..1280).take_while(|x| p[(top * 1280 + x) * 3] > 200).count();
+    (top..y).flat_map(|y| (x..x + wide).map(move |x| (y * 1280 + x) * 3)).filter(|i| p[*i..i + 3].iter().all(|c| *c < 110)).count()
+}
 /// OK is the right one of two buttons below everything else.
 fn click_ok(d: &mut Desk) {
     let (x, top, y) = light(d);
@@ -4931,9 +4938,10 @@ fn a_program_that_shares(name: &str) {
         busybox sh -c 'until clip --paste | busybox grep -q zwei; do busybox sleep 0.1; done; busybox printf drei | clip; echo seen >> /home/said' &\n{ask}");
     let mut d = desk_with(&format!("{name}c"), &data, &[(&format!("/axiom/{name}"), &program), ("/axiom/a", script.as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash a x i o m slash a");
-    light(&mut d);
+    let empty = dark(&mut d);
     d.keys("ctrl+v");
-    light(&mut d);
+    // It asks for the text and goes on: Enter would be quicker than the answer. The line where one types comes and goes, and is less than this.
+    loop { let now = dark(&mut d); if now >= empty + 60 { break; } d.r.wait("what was pasted to be seen"); }
     if let Ok(to) = std::env::var("AXIOM_PICTURES") { std::thread::sleep(Duration::from_secs(1)); d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}c.ppm")).unwrap(); }
     d.keys("ret");
     light_gone(&mut d);

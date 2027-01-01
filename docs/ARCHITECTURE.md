@@ -96,7 +96,7 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - The kernel's heap hands out slots of 16 to 2,048 bytes and, above that, whole pages with an unmapped one behind them. The first two words of a free slot are the next
   slot and a check, both turned over with two random numbers and the slot's address. A wrong check, or something given back twice, stops the kernel with a message.
   It finds accidents. It doesn't stop somebody who can already write where they like. Spec 64 lists what it misses.
-- QEMU is started with 1024 MB (`src/lib.rs`).
+- QEMU is started with 1024 MB (`src/lib.rs`), and by `cargo run` with a window or with kept files with 2560 (`src/main.rs`), which installing Brave needs (46).
 
 ## Programs and taking turns
 

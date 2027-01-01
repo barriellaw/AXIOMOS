@@ -238,7 +238,7 @@ mv -nT "$work/build" "$to/$build"
     echo
     echo "AXIOM keeps its files in a file on your computer. Make that once, from the small one beside the disc. It can grow to 2.5 GB, and takes up only what is used:"
     echo
-    echo "    cp $files axiom-files.img"
+    echo "    install -m 600 $files axiom-files.img"
     echo "    truncate -s $((long >> 20))M axiom-files.img"
     echo
     echo "Then start AXIOM with QEMU and its OVMF firmware:"

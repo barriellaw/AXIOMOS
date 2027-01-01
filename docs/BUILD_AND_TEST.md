@@ -230,6 +230,14 @@ building a stage, change the spec's status and the roadmap's row together.
 
 How `fetch` reads addresses and what web servers say, without a network and without QEMU: `system/userland/src/bin/fetch/http.rs`. Add a lie here for whatever is newly believed from a server.
 
+### `tests/signed.rs`
+
+Who signed a text (`system/crypto/src/signed.rs`): signatures that GnuPG makes here with keys of its own, and the same changed, cut, of another kind and by somebody else. Without QEMU. By hand, one of Brave's own lists.
+
+### `tests/get_brave.rs`
+
+What Brave's lists say, and what is left out of them (`get-brave/index.rs`): versions, sizes, sums, damaged lists, and when there is too little room or memory. Without QEMU.
+
 ### `tests/network.rs`
 
 | Test | Checks |
@@ -508,6 +516,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_box_comes_forward_with_its_program` | The same program while it waits for a file: its box comes along and gets the next key |
 | `lies_under_apps_do_no_harm`, `lies_under_apps_open_nothing` | What a program may write under `/apps`: links, pipes, 40 MB, paths that lead out, 3,000 folders. The menu keeps its own lines and `open` starts nothing. Whatever is newly believed there needs a lie in `LIES` |
 | `the_launcher_opens_from_the_menu` | The real one. Skipped without `apps/built/`, also with `AXIOM_NO_SKIP=1` |
+| `brave_is_fetched_at_the_first_start` | `tests/axiom/get_brave.rs`, like the next five: a server on this computer with keys, lists and a small "Brave" of its own. Installing at the first start, opening from the window and the menu, and an update while the old one is open |
+| `what_goes_wrong_with_brave_leaves_nothing` | A list signed by somebody else, changed files, a cut connection, too much sent, `Cancel`, a closed window, and turning off in the middle |
+| `not_now_is_remembered` | The window stays away and the menu keeps its line; half-installed versions go, and what `App` starts stays |
+| `brave_isnt_offered_where_it_has_no_room` | A small save disk, 1 GB of memory, no save disk, a safe start |
+| `too_little_memory_loses_nothing` | 300 MB of files and 256 MB of memory: AXIOM says so, and the save disk isn't touched |
+| `the_real_brave` | By hand: see "Brave, as a person gets it" |
 | `a_full_image_shows_the_launcher` | By hand, see "The launcher, and the full image" |
 | `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
 | `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |

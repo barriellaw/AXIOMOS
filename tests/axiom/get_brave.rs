@@ -223,6 +223,15 @@ fn not_now_is_remembered() {
     d.menu(0);
     d.off("turning off with Brave installed");
     assert_eq!(kept("notnow5", &data), "/apps\n/apps/brave/1.2.3\n/apps/brave/App\n/apps/brave/Icon\n/apps/brave/mine\n/var/lib/axiom/get-brave\nheard\nleft\n");
+    // What is left of an update goes. An `App` that says one version and starts another counts as little as nonsense: then nobody knows which version is wanted, and all stay.
+    for (n, change, left) in [(6, "", ""), (7, "busybox sed -i 's/^version .*/version 9.9.9/' /apps/brave/App\n", "/apps/brave/8.8.8\n"), (8, "echo nonsense > /apps/brave/App\n", "/apps/brave/8.8.8\n")] {
+        inside_with(&format!("notnow{n}"), &format!("{change}busybox mkdir -p /apps/brave/8.8.8\n"), &[], Some(&data));
+        let mut d = shop.desk(&format!("notnow{n}b"), Some(&data));
+        d.r.pass(3000, "nothing tells that it has looked and has nothing to ask");
+        d.menu(0);
+        d.off("turning off after a look at the folder");
+        assert_eq!(kept(&format!("notnow{n}c"), &data), format!("/apps\n/apps/brave/1.2.3\n{left}/apps/brave/App\n/apps/brave/Icon\n/apps/brave/mine\n/var/lib/axiom/get-brave\nheard\nleft\n"));
+    }
     let _ = fs::remove_file(data);
 }
 /// Where Brave has no room, or wouldn't stay, nobody is asked at the start. Whoever asks from the menu reads why, before anything is fetched.
@@ -297,7 +306,7 @@ fn the_real_brave() {
     if let Some(saved) = &saved {
         let text = fs::read_to_string(saved).unwrap();
         let line = |begins: &str| text.lines().find_map(|l| l.strip_prefix("    ").filter(|l| l.starts_with(begins))).unwrap_or_else(|| panic!("no {begins} in\n{text}")).replace("axiom-files.img", data.to_str().unwrap());
-        for l in [line("cp "), line("truncate ")] { assert!(Command::new("sh").arg("-c").arg(&l).current_dir(saved.parent().unwrap().join("latest")).status().unwrap().success(), "{l}"); }
+        for l in [line("install "), line("truncate ")] { assert!(Command::new("sh").arg("-c").arg(&l).current_dir(saved.parent().unwrap().join("latest")).status().unwrap().success(), "{l}"); }
         way = line("qemu-system-x86_64 ").split(' ').skip(1).map(String::from).collect();
     } else {
         axiom_host::new_save(&data, 2560 << 20).unwrap();

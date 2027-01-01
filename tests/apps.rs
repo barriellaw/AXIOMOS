@@ -345,7 +345,7 @@ fn lies_in_an_app_file_are_refused() {
 fn our_own_recipes_can_be_read() {
     let dir = Path::new(axiom_host::ROOT).join("apps");
     let all = apps::names(&dir).unwrap();
-    assert_eq!(all, ["artcraft-launcher", "brave"]);
+    assert_eq!(all, ["artcraft-launcher"]);
     for id in all {
         let r = apps::recipe(&id, &fs::read_to_string(dir.join(&id).join("recipe.toml")).unwrap()).unwrap_or_else(|e| panic!("{id}: {e}"));
         // A year mistyped would silence the sentence about old versions for good.
@@ -371,17 +371,17 @@ fn the_flag_says_what_it_cannot_do() {
     assert!(code == Some(0) && said.contains("days old and may have known problems.") == (apps::today() - apps::day("2026-12-22").unwrap() > 14) && said.contains("Some App 1.2.3 is on the disk"), "{said}");
     assert!(fs::read(&to).unwrap().windows(7).any(|w| w == b"program"));
     fs::remove_file(&to).unwrap();
-    // As a disc it says what is on it, and that it isn't for others. `save-build.sh`'s folder is public, by whatever way one gets there.
+    // As a disc it says what is on it. `save-build.sh`'s folder is public, by whatever way one gets there.
     let iso = temp("apps-flag.iso");
     let disc = |flag: &str, to: &Path| { let o = std::process::Command::new(std::env::var("CARGO_BIN_EXE_axiom-os").unwrap()).args(["--apps", flag]).arg(to).env("AXIOM_APPS_FROM", &dir).output().unwrap(); (o.status.code(), String::from_utf8(o.stdout).unwrap() + &String::from_utf8(o.stderr).unwrap()) };
     let (code, said) = disc("--iso", &iso);
-    assert!(code == Some(0) && said.contains("Some App 1.2.3") && said.contains(" MB") && said.contains("Don't pass this file on: Brave Software hasn't said yes yet."), "{said}");
+    assert!(code == Some(0) && said.contains("Some App 1.2.3") && said.contains(" MB"), "{said}");
     let b = fs::read(&iso).unwrap();
     for what in ["With it: Some App 1.2.3\n", "2 GB of memory"] { assert!(b.windows(what.len()).filter(|w| *w == what.as_bytes()).count() == 2, "{what}"); }
     fs::remove_file(&iso).unwrap();
     let disk = temp("apps-flag-full.img");
     let (code, said) = disc("--disk", &disk);
-    assert!(code == Some(0) && said.contains("Don't pass this file on: Brave Software hasn't said yes yet."), "{said}");
+    assert!(code == Some(0) && said.contains("Some App 1.2.3 is on the disk"), "{said}");
     fs::remove_file(&disk).unwrap();
     // Nor does either get into git by accident, where one would write it without thinking.
     for f in ["axiom.iso", "axiom.img"] { assert!(std::process::Command::new("git").args(["check-ignore", "-q", f]).current_dir(env!("CARGO_MANIFEST_DIR")).status().unwrap().success(), "{f}"); }
@@ -393,7 +393,7 @@ fn the_flag_says_what_it_cannot_do() {
     for to in [public.join("a.iso"), public.join("deeper/a.iso"), dir.join("way/a.iso"), dir.join("repo/builds/deeper/../a.iso"), dir.join("one.iso")] {
         for flag in ["--iso", "--disk"] {
             let (code, said) = disc(flag, &to);
-            assert!(code == Some(1) && said.contains("The full image can't go into builds/: that folder is public, and Brave Software hasn't allowed passing Brave on yet."), "{flag} {}: {said}", to.display());
+            assert!(code == Some(1) && said.contains("The full image can't go into builds/: that folder is public, and the apps on it are other people's. Whether each may be passed on has to be settled first."), "{flag} {}: {said}", to.display());
         }
     }
     assert!(fs::read_dir(&public).unwrap().count() == 1 && fs::read_dir(public.join("deeper")).unwrap().count() == 0);
@@ -422,113 +422,6 @@ fn the_flag_says_what_it_cannot_do() {
     nothing("There is no recipe in");
     let (code, said) = with(&dir.join("nowhere"));
     assert!(code == Some(1) && said.contains("nowhere"), "{said}");
-    fs::remove_dir_all(dir).unwrap();
-}
-
-/// `apps/brave/build.sh` with a stand-in for Docker, which runs the script's own lines on small made-up folders. It deletes and overwrites, so what it may touch counts most.
-#[test]
-fn the_build_script_keeps_to_its_own() {
-    let dir = temp("apps-build");
-    let _ = fs::remove_dir_all(&dir);
-    let (repo, bin) = (dir.join("repo/apps/brave"), dir.join("bin"));
-    for d in [&repo, &bin] { fs::create_dir_all(d).unwrap(); }
-    let ours = Path::new(axiom_host::ROOT).join("apps/brave");
-    // What is run is written by another program. Were it ever open for writing in here, a program that another test starts at that moment would hold it open too, and Linux runs no file that somebody may write to.
-    let place = |from: &Path, to: &Path| assert!(std::process::Command::new("install").args(["-m", "755"]).args([from, to]).status().unwrap().success());
-    for f in ["recipe.toml", "unofficial.patch"] { fs::copy(ours.join(f), repo.join(f)).unwrap(); }
-    place(&ours.join("build.sh"), &repo.join("build.sh"));
-    let write = |at: std::path::PathBuf, text: &str| { fs::create_dir_all(at.parent().unwrap()).unwrap(); fs::write(&at, text).unwrap(); at };
-    let tool = |name: &str, text: &str| place(&write(dir.join("text of a tool"), text), &bin.join(name));
-    // Takes what is given with -e and -v, and runs the last word with the folders' own names in it. Without a network it says so.
-    tool("docker", r##"#!/usr/bin/env bash
-echo "$*" | head -1 >> "$SEEN"
-while [ $# -gt 1 ]; do case $1 in -e) export "$2"; shift ;; -v) case $2 in *:/build) work=${2%:/build} ;; *:/recipe:ro) recipe=${2%:/recipe:ro} ;; esac; shift ;; esac; shift; done
-ln -sfn "$work" "$SEEN.build"; cd "$SEEN.build"; HOME=$SEEN.build/home; script=${1//\/build/$SEEN.build}; exec bash -euo pipefail -c "${script//\/recipe/$recipe}"
-"##);
-    // Stand-ins for what the source would need: a clone that has the recipe's commit, and a compiler that writes a program.
-    tool("git", r##"#!/usr/bin/env bash
-case "$*" in clone*) [ ! -e "$BREAK" ] || { mkdir -p "${@: -1}/.git"; exit 1; }; mkdir -p "${@: -1}/.git" ; echo licence > "${@: -1}/LICENSE"; mkdir -p "${@: -1}/app/theme/brave"; echo logo > "${@: -1}/app/theme/brave/product_logo_64.png" ;; "rev-parse HEAD") echo "${HEAD:-$COMMIT}" ;; *depot_tools*rev-parse*) echo "$TOOLS" ;; *describe*) echo "$CHROMIUM" ;; esac
-"##);
-    tool("pnpm", r##"#!/usr/bin/env bash
-[ "$1 $2" = "run build" ] || exit 0
-[ ! -e "$BREAK" ] || exit 1
-o=../out/Static; mkdir -p $o/locales $o/resources; for f in brave a.pak locales/en.pak resources/r icudtl.dat v8_context_snapshot.bin chrome_crashpad_handler libvk_swiftshader.so vk_swiftshader_icd.json libvulkan.so.1; do echo "${INSIDE:-$f}" > $o/$f; done
-"##);
-    tool("strip", "#!/bin/sh\n");
-    let (seen, broken, home) = (dir.join("seen"), dir.join("broken"), dir.join("home-of-somebody"));
-    fs::create_dir_all(&home).unwrap();
-    let run = |work: &Path, step: &str, more: &[(&str, &str)]| {
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        let o = std::process::Command::new(repo.join("build.sh")).arg(work).arg(step).env("PATH", path).env("SEEN", &seen).env("BREAK", &broken).env("HOME", &home).envs(more.iter().copied()).current_dir(&dir).output().unwrap();
-        (o.status.code() == Some(0), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
-    };
-    let not = |work: &Path, step: &str, more: &[(&str, &str)], why: &str| { let (done, said) = run(work, step, more); assert!(!done && said.contains(why), "{step} in {}: {said}", work.display()); };
-    // A person's own folder: no step takes it, and nothing in it is touched. Nor is a folder made because its name was mistyped.
-    let theirs = dir.join("my folder");
-    let thesis = write(theirs.join("packed/thesis"), "years of work");
-    for step in ["fetch", "compile", "pack"] {
-        for at in [theirs.as_path(), Path::new("my folder"), Path::new("/")] { not(at, step, &[], if step == "fetch" { "has something in it already" } else { "isn't a folder that the step fetch has made" }); }
-        not(&repo.join("work"), step, &[], "outside this repository");
-        not(&dir.join("a:b"), step, &[], "colon");
-    }
-    for step in ["compile", "pack"] { not(&dir.join("mistyped"), step, &[], "isn't a folder"); }
-    assert!(!dir.join("mistyped").exists() && !seen.exists() && fs::read_to_string(&thesis).unwrap() == "years of work");
-    // A clone that broke off is begun again.
-    let work = dir.join("brave work");
-    fs::write(&broken, "").unwrap();
-    assert!(!run(&work, "fetch", &[]).0);
-    fs::remove_file(&broken).unwrap();
-    let all = |step: &str, more: &[(&str, &str)]| { let (done, said) = run(&work, step, more); assert!(done, "{step}: {said}"); said };
-    all("fetch", &[]);
-    all("fetch", &[]);
-    not(&work, "fetch", &[("HEAD", "0")], "is not the commit");
-    // Only a compile that came to its end is packed, and only while the recipe and the patch are the same.
-    not(&work, "pack", &[], "Start the step compile first");
-    not(&work, "compile", &[("HEAD", "0")], "is not the commit");
-    all("compile", &[]);
-    let said = all("pack", &[]);
-    let recipe = fs::read_to_string(repo.join("recipe.toml")).unwrap();
-    let file = dir.join("repo/apps/built").join(recipe.lines().find_map(|l| l.strip_prefix("file = \"")?.strip_suffix('"')).unwrap());
-    let first = fs::read(&file).unwrap();
-    let inside = std::process::Command::new("sh").arg("-c").arg("zstd -dc \"$0\" | tar -xOf - icon.png").arg(&file).output().unwrap();
-    assert_eq!(inside.stdout, b"logo\n");
-    assert!(said.contains(&format!("sum = \"{}\"", hex(&common::sha256(&first)))) && said.contains(" MB"), "{said}");
-    all("pack", &[]);
-    fs::write(&broken, "").unwrap();
-    not(&work, "compile", &[], "");
-    not(&work, "pack", &[], "Start the step compile first");
-    fs::remove_file(&broken).unwrap();
-    all("compile", &[]);
-    fs::write(repo.join("recipe.toml"), recipe.replace("commit = \"7", "commit = \"8")).unwrap();
-    not(&work, "pack", &[], "Start the step compile first");
-    fs::write(repo.join("recipe.toml"), &recipe).unwrap();
-    let patch = fs::read_to_string(repo.join("unofficial.patch")).unwrap();
-    fs::write(repo.join("unofficial.patch"), format!("More. {patch}")).unwrap();
-    not(&work, "pack", &[], "Start the step compile first");
-    // Another build doesn't take the place of the one that was tested.
-    all("compile", &[]);
-    not(&work, "pack", &[], "is there already and is another one");
-    assert!(fs::read(&file).unwrap() == first);
-    fs::write(repo.join("unofficial.patch"), patch).unwrap();
-    // What is run in there is other people's. It can't make this script write or read anywhere else, by a link where the script's own files would be, or in the place of the packed one.
-    let mine = write(home.join("letter"), "private");
-    tool("pnpm", &format!("{}[ -z \"$LINK\" ] || for f in .made .axiom-brave; do ln -sfn \"$LINK\" \"$SEEN.build/$f\"; done\n", fs::read_to_string(bin.join("pnpm")).unwrap()));
-    tool("zstd", "#!/usr/bin/env bash\n[ -z \"$LINK\" ] || { cat > /dev/null; ln -sfn \"$LINK\" \"${@: -1}\"; exit 0; }\nPATH=${PATH#*:} exec zstd \"$@\"\n");
-    all("compile", &[("LINK", mine.to_str().unwrap())]);
-    assert_eq!(fs::read_to_string(&mine).unwrap(), "private");
-    fs::remove_file(&file).unwrap();
-    not(&work, "pack", &[("LINK", mine.to_str().unwrap())], "isn't an ordinary file");
-    assert!(!file.exists() && fs::read_to_string(&mine).unwrap() == "private");
-    all("pack", &[]);
-    // Who built it is found in a file, also in letters of two bytes, and in a file's name.
-    for wide in [false, true] {
-        if wide { tool("pnpm", &fs::read_to_string(bin.join("pnpm")).unwrap().replace("echo \"${INSIDE:-$f}\"", &format!("printf '{}'", home.to_str().unwrap().chars().map(|c| format!("{c}\\000")).collect::<String>()))); }
-        all("compile", &[("INSIDE", home.to_str().unwrap())]);
-        not(&work, "pack", &[], "is in what was built");
-    }
-    // What is run has no network where it says so, and no rights.
-    let seen = fs::read_to_string(&seen).unwrap();
-    assert!(seen.lines().filter(|l| l.starts_with("run ")).all(|l| l.contains("--cap-drop ALL --security-opt no-new-privileges") && l.contains("--memory ") && l.contains(if l.contains("axiom-brave-fetch") { "--network bridge" } else { "--network none" })), "{seen}");
     fs::remove_dir_all(dir).unwrap();
 }
 

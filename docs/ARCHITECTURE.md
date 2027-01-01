@@ -249,8 +249,8 @@ programs/clicker.exe
 programs/hello-dos.com
 programs/colours.com
 lib/x86_64-linux-gnu/...  shared libraries, found by image::add_libraries
-apps/brave/1.101.68/...   only with --apps: what apps/built/ has, checked and unpacked by src/apps.rs
-apps/brave/App, Icon      what the menu, Files and /axiom/open know about it, written by src/apps.rs
+apps/<name>/<version>/... only with --apps: what apps/built/ has, checked and unpacked by src/apps.rs
+apps/<name>/App, Icon     what the menu, Files and /axiom/open know about it, written by src/apps.rs
 ```
 
 `image::add_libraries` reads each ELF file's needed-library list and copies those libraries
@@ -262,7 +262,7 @@ settings, the reader for SVG) from what belongs to every system. This computer's
 Large programs by others come as recipes (46): `apps/<name>/recipe.toml` names a packed file in `apps/built/`, its SHA-256 and what starts it. `src/apps.rs` checks the sum, unpacks the file with the
 readers that `unpack` uses inside AXIOM, and gives the disk either all of it, under `/apps/<name>/<version>/`, or nothing. The libraries its programs need come from this computer, by `add_libraries`. Such a file is built by hand, by `build.sh` beside the recipe, or got from its makers and checked, by `get.sh`, and is never in git.
 
-Beside the version's folder the workshop writes `App`, lines such as `name Brave`, `start /apps/brave/1.101.68/brave` and `opens http https html pdf`, and `Icon`, 24 by 24 dots that are already decoded, because no reader of pictures gets into the kernel. `system/apps.rs` reads the first, in the workshop, the kernel and `open`.
+Beside the version's folder the workshop writes `App`, lines such as `name Some App`, `start /apps/some/1.2.3/bin/some` and `opens http https html pdf`, and `Icon`, 24 by 24 dots that are already decoded, because no reader of pictures gets into the kernel. `system/apps.rs` reads the first, in the workshop, the kernel and `open`.
 Every program can write there until 50, so each of them leaves out what isn't exactly so: links, pipes, other sizes, a program that isn't there. `menu_items` in `desktop.rs` puts the apps above Terminal. `Desk::run` gives an `.html` or `.pdf` file to `/axiom/open` when an app opens that kind.
 `/axiom/open`, which Linux programs know as `xdg-open` and `x-www-browser`, decides what may be opened (`what.rs`, without system calls) and starts the app in a session of its own, with the desktop's variables and not with those of whoever asked.
 

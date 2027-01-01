@@ -58,7 +58,7 @@ Deeper reference, read when the task needs it:
 | `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
 | `system/userland/src/typefaces.rs` | Finds font files, keeps them within limits, and says which goes with a name. `text.rs` beside it draws text with them or with AXIOM's strokes |
 | `programs/` | Anything copied here lands in `/programs` on AXIOM's disk |
-| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, `apps/brave/` and `apps/artcraft-launcher/` so far, with what builds or gets it. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
+| `apps/` | Recipes for large programs by others that come with AXIOM (46): one folder for each, so far only `apps/artcraft-launcher/`, with what builds or gets it. Brave's was taken out on 2027-01-01 until Brave Software has said yes: "Putting Brave back" in 46 says how it returns. The built files go to `apps/built/`, which git ignores. **Never commit, upload or pass on a built Brave:** Brave Software hasn't said yes |
 | `src/apps.rs` | Reads the recipes, checks the packed files and lays them out for the disk |
 | `src/iso.rs` | Writes AXIOM as an ISO file that starts from a CD or a USB stick |
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
@@ -118,7 +118,7 @@ cargo run -- --add PATH           # also put a file or folder in /programs
 cargo run -- --apps               # also bring the programs of apps/ along; ends with a sentence when one hasn't been built
 cargo run -- --where ADDRESS      # name the kernel function at an address
 cargo run -- --disk axiom.img     # only write the disk image
-cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now; with --apps the full one, which nobody else may have yet
+cargo run -- --iso axiom.iso      # only write an ISO file, from the code as it is now; with --apps the full one, which can't go into builds/
 cargo run -- --cd FILE.iso        # start AXIOM from an ISO file
 ./again.sh NAME 200 16 busy       # one test 200 times, 16 at once, with every processor kept busy beside it
 ./save-build.sh                   # save a checked ISO of the last commit in builds/
@@ -160,7 +160,7 @@ Needs: Rust 1.98.1 with `rust-src` (pinned in `rust-toolchain.toml`), `qemu-syst
 OVMF firmware, a C compiler, `openssl` 3 for the tests of secure connections. BusyBox, bash, perl and `sfdisk` are used when this computer has them.
 
 The end-to-end tests print `SKIPPED` and pass when QEMU or OVMF is missing. A green run on a
-machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail. Large programs by others (Brave, LibreOffice, the ArtCraft launcher and its app) are still skipped then.
+machine without them proves nothing. Set `AXIOM_NO_SKIP=1` to make a skip fail. Large programs by others (LibreOffice, the ArtCraft launcher and its app) are still skipped then.
 
 There is no separate lint or typecheck step. `cargo build` is the check.
 
@@ -434,7 +434,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 ## State on 2027-01-01
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
-Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave shows pages and PDFs with its sandbox on), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has Brave and the launcher in its menu, and links and pages open in Brave. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
+Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave showed pages and PDFs with its sandbox on, and is out until Brave Software has said yes), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has the launcher in its menu. Links and pages open in an app that says it opens them, and none that comes along does. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
 Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.

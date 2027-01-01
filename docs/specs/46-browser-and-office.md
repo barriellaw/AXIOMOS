@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. Stage 9 is not built.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. **Brave was taken out again on 2027-01-01 (`b604829`), until Brave Software has said yes:** see "Putting Brave back". What stages 7 and 8 say of Brave below is how it was built and how it returns. Stage 9 is not built.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -602,6 +602,15 @@ what a person who installs AXIOM should get; the small one is for work on AXIOM.
 
 In the full image the apps lie **unpacked** under `/apps/`, as on a disk made with `--apps`, and run from there when AXIOM is only being tried: a packed file can't run. `/axiom/build.txt` names each with its version.
 Installing (55) copies them to `/apps` on the Files partition, where they are apps like any other: 56 updates and removes them. Whether the image that installs also brings them packed, to save room, is for 55 to say.
+
+### Putting Brave back
+
+Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`tests/axiom/brave.rs`, and the one of `build.sh` in `tests/apps.rs`), its part of `docs/BUILD_AND_TEST.md`, and the sentences that named it. What any app uses stayed.
+
+1. `git revert b604829`: that commit, not the merge that brought it in. Tried on 2027-01-01: everything was as before, to the last byte. Then mend the papers that say that Brave is out: look for `taken out`.
+2. `apps/built/brave-1.101.68.tar.zst` is the file that the recipe names. It lies only on the owner's computer, and nobody knows whether building it again gives the same bytes, so **don't delete it**. With it there, Brave's tests run at once.
+3. That version will be old by then. Enter the newest in the recipe and build it, which takes about 21 minutes to fetch and 2 hours and 16 minutes to compile.
+4. Before anybody else gets it: Brave Software's yes in writing, for the name and the logo; a `Release` build, which needs `brave_services_key`; and an answer about licences for H.264 and AAC. All of it is under "Open questions".
 
 ## Stages
 

@@ -16,7 +16,7 @@ cargo run -- FLAGS
                    Internet, your home network, and services on this computer itself
   --add PATH       also put this file or folder in AXIOM's /programs; may repeat
   --apps           also put the apps on the disk, or the disc, that apps/ has recipes for,
-                   such as Brave. Nobody else may have one with Brave on it yet
+                   such as the ArtCraft launcher
   --where ADDRESS  name the kernel function at an address, and start nothing
   --disk FILE      only write the disk image
   --iso FILE       only write AXIOM as a disc (an ISO file)
@@ -82,7 +82,6 @@ fn run(w: Want) -> io::Result<i32> {
         axiom_host::make_iso_with(to, &add.iter().map(|(at, p)| (at.as_str(), p.as_path())).collect::<Vec<_>>(), &about, apps.files)?;
         print!("{}", apps.said);
         println!("Wrote {}, {} MB", to.display(), std::fs::metadata(to)?.len() / 1_000_000);
-        if w.apps { println!("{NOT_FOR_OTHERS}"); }
         return Ok(0);
     }
     if let Some(cd) = &w.cd {
@@ -105,12 +104,10 @@ fn open(w: &Want, disk: &Path, add: &[(String, PathBuf)]) -> io::Result<i32> {
     print!("{}", apps.said);
     if w.disk.is_some() {
         println!("Wrote {}", disk.display());
-        if w.apps { println!("{NOT_FOR_OTHERS}"); }
         return Ok(0);
     }
     start(w, disk, data)
 }
-const NOT_FOR_OTHERS: &str = "Don't pass this file on: Brave Software hasn't said yes yet.";
 /// Whatever lies in the folder `builds` beside `save-build.sh` is published with the next push. Goes by where a file would really be, after links and `..`.
 fn not_public(to: &Path) -> io::Result<()> {
     let mut at = to.to_path_buf();
@@ -119,7 +116,7 @@ fn not_public(to: &Path) -> io::Result<()> {
     let folder = match at.parent() { Some(p) if !p.as_os_str().is_empty() => p, _ => Path::new(".") };
     let folder = folder.canonicalize().map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", folder.display())))?;
     if folder.ancestors().any(|d| d.file_name().is_some_and(|n| n == "builds") && d.with_file_name("save-build.sh").exists()) {
-        return Err(io::Error::other("The full image can't go into builds/: that folder is public, and Brave Software hasn't allowed passing Brave on yet."));
+        return Err(io::Error::other("The full image can't go into builds/: that folder is public, and the apps on it are other people's. Whether each may be passed on has to be settled first."));
     }
     Ok(())
 }

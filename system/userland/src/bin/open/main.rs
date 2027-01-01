@@ -101,6 +101,6 @@ fn main() {
             (whole.into_os_string().into_vec(), kind)
         }
     };
-    let Some((name, begin, person)) = app_for(kind) else { end(3, match kind { "pdf" => "Nothing here opens PDF files yet.", _ => "Nothing here opens web pages. Brave comes with AXIOM's full image." }) };
+    let Some((name, begin, person)) = app_for(kind) else { end(3, match kind { "pdf" => "Nothing here opens PDF files yet.", _ => "Nothing here opens web pages yet." }) };
     if let Err(e) = start(&[begin.clone().into_bytes(), word], person) { end(4, &format!("{name} couldn't be started: {}", userland::explain(&begin).unwrap_or_else(|| std::io::Error::from_raw_os_error(e).to_string()))); }
 }

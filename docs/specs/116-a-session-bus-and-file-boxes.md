@@ -35,9 +35,9 @@ The bus itself works: `dbus_runs_as_a_service` in `tests/axiom.rs` runs this com
 
 **The box belongs to who asked.** The portal asks the bus which process sent the question, never the program itself, and the kernel puts the box over that program's window with that program's name. The kernel takes that from nobody else: it knows the portal because it started it.
 
-**What this doesn't protect before 50.** Every program is user 0. One that means harm can put its own socket in the bus' place, or take the portal's name before the portal has it, and then ask in another's name. It could draw such a box itself as well. 51 asks this again.
+**What this doesn't protect before 50.** Every program is user 0. One that means harm can put its own socket in the bus' place, or take the portal's name before the portal has it, and then ask in another's name. There is a third way, tried on 2027-01-01: the bus remembers the number of the process that *connected*. One that connects, leaves the line to a child and becomes Brave by `execve` has the child's questions shown in Brave's name. Such a program could draw a box itself as well, so until 50 nothing is lost by it. **But 51 and 92 may not take the number alone as proof** of who asks.
 
-**One process for each box.** `PICK_FILE` waits, and the kernel lets a program have one box. So the portal makes a copy of itself (`fork`, no `exec`) for each question: the question is in its memory, the answer comes back through a pipe. When the asking program takes its question back or ends, that process is ended, and the kernel takes the box away as it does today.
+**One process for each box.** `PICK_FILE` waits, and the kernel lets a program have one box. So the portal makes a copy of itself (`fork`, no `exec`) for each question: the question is in its memory, the answer comes back through a pipe. **First of all the copy closes the bus and every other copy's pipe, calls `prctl(1, 9)`, and ends if its parent isn't the portal any more.** Otherwise it outlives a portal that ends, and holds its line: the bus then keeps the name for it, and no new portal gets it (tried). Its box would stay, too: `program_gone` goes by the copy and by who asked. When the asking program takes its question back or ends, that process is ended, and the kernel takes the box away as it does today.
 
 ## Where it goes
 
@@ -70,6 +70,7 @@ The bus itself works: `dbus_runs_as_a_service` in `tests/axiom.rs` runs this com
 name = "bus"
 says = "Lets programs talk to each other"
 if-off = "Programs can't ask for files or talk to each other."
+stays-on = "Programs with windows would end."
 run = ["/usr/bin/dbus-daemon", "--config-file=/axiom/bus.conf", "--address=systemd:", "--nofork", "--nopidfile"]
 socket = "/run/session-bus"
 ```
@@ -95,11 +96,11 @@ It lies at `/axiom/services.d/bus.service`. Until 50 there is one bus, for the o
 - **`listen` has to be there,** or it doesn't start, although `--address` overrides it. No folder for services that the bus would start is named.
 - **`ANONYMOUS` is for programs that `/axiom/as-person` started,** such as Brave. They say that they are user 1000, the kernel tells the bus 0, and `EXTERNAL` refuses a claim that isn't so. Then `gdbus`, `dbus-send` and whatever uses the C library of D-Bus take `ANONYMOUS` by themselves. The bus still knows their process (tried with a client in a user room, and with one that claimed a wrong number). It lets in nobody who couldn't come in anyway. With 50 both lines go.
 - `BUS`: `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/session-bus`, **only when that socket is there** when a program is started. A program told of a bus that isn't there waits for it.
-- `PORTAL`: `GTK_USE_PORTAL=1`, only when `/run/session-portal` is there. The portal makes that empty file once it has its name, and the kernel deletes it when the portal ends. **Never without the portal:** GTK 3 shows nothing at all then, where today it draws its own box. Qt takes the portal when its plugin `xdgdesktopportal` is on the disk and `QT_QPA_PLATFORMTHEME` names it; stage 3 tries that, and sets nothing otherwise.
+- `PORTAL`: `GTK_USE_PORTAL=1`, only when `/run/session-portal` is there. The portal makes that empty file once it has its name, and deletes it as soon as it loses the bus or the name. When somebody else has the name it makes none, and asks again every second. The kernel deletes the file when the portal ends. **Never without the portal:** GTK 3 shows nothing at all then, where today it draws its own box. Qt takes the portal when its plugin `xdgdesktopportal` is on the disk and `QT_QPA_PLATFORMTHEME` names it; stage 3 tries that, and sets nothing otherwise.
 - **Printing:** with that variable GTK asks `org.freedesktop.portal.Print`, which isn't there, and says that it can't print. Nothing can be printed in AXIOM today. 60 adds that interface, or takes the variable back.
 - **The portal's life:** `task::spawn`, without a terminal, when the desktop is there, the socket is there, and it is neither a safe start nor a script. After an end it is started again 5 seconds later, and given up after six ends in a minute, as the watcher is. It connects to `/run/session-bus`, never to what a variable says. When the bus goes it ends the boxes and tries again every second.
 - In a safe start AXIOM's own services run (`--own`), so the bus does too. The portal doesn't, and GTK draws its own boxes.
-- **`services again bus` can end programs:** GLib ends a program whose session bus is gone, unless it says otherwise (by its documentation, **not tried**). So `says` in `services` isn't enough: if stage 1 finds it so, the service file gets `stays-on = "Programs with windows would end."`
+- **When the bus ends, programs with GLib end too,** by signal 15 (tried), unless they say otherwise. That is why the file has `stays-on`: `services stop bus` and `services off bus` are refused with that sentence. `services again bus` isn't, and ends them: it is for whoever repairs something.
 
 ### What goes over the line
 
@@ -138,7 +139,7 @@ Answers: `uris` (`as`), each `file://` with every byte but letters, digits and `
 
 ### `PICK_FILE` (`0xA00D`), more than today
 
-The first argument: 0 open, 1 save, **2 a folder.** Its upper 32 bits: for which program, or 0. **Only a process that the portal made may name one** (else error 1): its `Proc::starter` is the portal that the kernel started and holds, and its `Proc::exe` is still `/axiom/portal`. Somebody who starts that file by himself has another starter. Then the box is that program's (`belongs`), its name is in the box, `alone` is asked about *it*, and `Pick::starter` is that program, so that the box goes when it ends. One that nobody has: 3.
+The first argument: 0 open, 1 save, **2 a folder.** Its upper 32 bits: for which program, or 0. **Only a process that the portal made may name one** (else error 1): its `Proc::starter` is the portal that the kernel started and holds, and its `Proc::exe` is still `/axiom/portal`. Somebody who starts that file by himself has another starter. Then the box is that program's (`belongs`), its name is in the box, `alone` is asked about *it*, its terminal decides whether the box comes in front (`ours` in `pick` compares `p.tty`, and the copy has none), and `Pick::starter` is that program, so that the box goes when it ends. One that nobody has: 3.
 
 The request of six numbers: the flags get 2, **several files,** allowed with mode 0 only. The sixth is the address of a text of kinds, or 0. One line for each kind, a name, a tab, and patterns with a space between two: `Pictures<tab>*.png *.jpg`.
 
@@ -170,8 +171,8 @@ A kind by its MIME name (type 1) becomes patterns by a table of 40 in `ask.rs`; 
 ## Tests
 
 - `tests/portal.rs`: messages that `gdbus` and `dbus-daemon` of this computer wrote, read and written again to the same bytes; 200,000 damaged ones; each rule above broken once; every option with a wrong type; paths with every byte from 1 to 255.
-- `the_desktop_has_a_bus`: `gdbus call --session` from the Terminal, from a program started in the menu, from one that `/axiom/as-person` started, and after `services again bus`, with a GTK window open. The service file is the one in `/axiom/services.d`. A disk without D-Bus has no variable, nor has a safe start the portal's.
-- `a_program_asks_by_the_portal`: a small program with GIO from this computer, or `gdbus` and `gdbus monitor`: open, save, several, a folder, taken back by `Close`, the asking program ended, the second and the fifth question at once, one from a service, nonsense from one program while another's box is open, the portal ended by hand. The title names the asking program, and the box lies over its window. A page opened by `OpenURI`: the app has no mark of a service and no limit of 512 MB.
+- `the_desktop_has_a_bus`: `gdbus call --session` from the Terminal, from a program started in the menu, from one that `/axiom/as-person` started, and after `services again bus`. A GTK window that was open then has ended, and one started afterwards reaches the bus. `services off bus` is refused. The service file is the one in `/axiom/services.d`. A disk without D-Bus has no variable, nor has a safe start the portal's.
+- `a_program_asks_by_the_portal`: a small program that keeps one connection open until `Response` came (`gdbus call` leaves the bus with its first answer, and the box would rightly go at once; it is good for `Settings`, `version` and wrong arguments): open, save, several, a folder, taken back by `Close`, the asking program ended, the second and the fifth question at once, one from a service, nonsense from one program while another's box is open, the portal ended by hand with a box open: the box goes, and a new portal answers. The title names the asking program, and the box lies over its window. A page opened by `OpenURI`: the app has no mark of a service and no limit of 512 MB.
 - `a_program_asks_for_a_file` and its neighbours go on as they are. `attack` expects 22 today for mode 2 and for flag 2: those two lines change. New there: kinds by Tab, 257 files marked, a folder whose name isn't text.
 - `attack`: `PICK_FILE` with each address of the request in the kernel, 17 kinds, a line without a tab, 65,535 bytes of room for several, mode 3, "several" with "save", another program's number from a program that isn't the portal, from `/axiom/portal` started by `attack` itself, and a number that nobody has.
 

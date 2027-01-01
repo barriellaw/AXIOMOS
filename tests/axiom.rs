@@ -3057,13 +3057,8 @@ fn apps_are_in_the_menu() {
     d.off("its menu turns it off");
     let _ = fs::remove_file(data);
 }
-/// Every program can write under `/apps` until 50. Nothing there may cost a person the menu: it has the lines to turn AXIOM off.
-#[test]
-fn lies_under_apps_do_no_harm() {
-    if !ready() { return; }
-    let data = save_disk("applies", 256 << 10);
-    let hello = fs::read(axiom_host::HELLO_X).unwrap();
-    const LIES: &str = r#"
+/// What a program may write under `/apps` beside the app `first`: no line of it may be believed.
+const LIES: &str = r#"
 cd /apps
 good=$(busybox cat first/App)
 lie() { busybox mkdir -p $1/1; echo > $1/1/it; printf "$2" > $1/App; }
@@ -3093,8 +3088,29 @@ lie L15 'name A lie\nversion 1\nstart /apps/L15/1/it\n'
 rm first/Icon
 busybox dd if=/dev/zero bs=2305 count=1 | busybox tr '\000' '\377' > first/Icon
 "#;
+const MANY: &str = "cd /apps\nfor i in $(busybox seq 3000); do busybox mkdir n$i; done\n";
+/// The same lies, when a link is opened: each of them says it is for web pages.
+#[test]
+fn lies_under_apps_open_nothing() {
+    if !ready() { return; }
+    let data = save_disk("openlies", 256 << 10);
+    let lies = LIES.replace("name A lie", "opens https\\nname A lie");
+    let all = [stand_in("first", "With an icon", "", None, b"no program"), vec![("/axiom/lies".into(), lies.into_bytes()), ("/axiom/many".into(), MANY.into()),
+        // The same words are believed where they are true. Then starting is tried, and there is no program in the file.
+        ("/axiom/true".into(), b"busybox mkdir -p /apps/zz/1; echo > /apps/zz/1/it; printf 'opens https\\nname A lie\\nversion 1\\nstart /apps/zz/1/it\\n' > /apps/zz/App\n".to_vec())]].concat();
+    let script = "busybox sh /axiom/lies 2> /dev/null\nxdg-open https://a.example 2> /dev/null\necho lies gave $?\nbusybox sh /axiom/true\nxdg-open https://a.example 2> /dev/null\necho truth gave $?\nbusybox sh /axiom/many\nxdg-open https://a.example 2> /dev/null\necho many gave $?\n";
+    let files: Vec<_> = all.iter().enumerate().map(|(i, (_, b))| { let at = temp(&format!("openlies-{i}")); fs::write(&at, b).unwrap(); at }).collect();
+    let t = inside_with("openlies", script, &all.iter().zip(&files).map(|((n, _), at)| (&n[..], at.as_path())).collect::<Vec<_>>(), Some(&data));
+    has(&t, &["lies gave 3\n", "truth gave 4\n", "many gave 3\n"]);
+    for f in files.into_iter().chain([data]) { let _ = fs::remove_file(f); }
+}
+/// Every program can write under `/apps` until 50. Nothing there may cost a person the menu: it has the lines to turn AXIOM off.
+#[test]
+fn lies_under_apps_do_no_harm() {
+    if !ready() { return; }
+    let data = save_disk("applies", 256 << 10);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
     const MORE: &str = "cd /apps\nfor i in $(busybox seq 30); do busybox mkdir -p m$i/1; echo > m$i/1/it; printf \"name M$i\\nversion 1\\nstart /apps/m$i/1/it\\n\" > m$i/App; done\n";
-    const MANY: &str = "cd /apps\nfor i in $(busybox seq 3000); do busybox mkdir n$i; done\n";
     let all = [stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello), [("lies", LIES), ("more", MORE), ("many", MANY)].map(|(n, t)| (format!("/axiom/{n}"), t.as_bytes().to_vec())).to_vec()].concat();
     let mut d = desk_with("applies", &data, &lent(&all));
     let does = |d: &mut Desk, what: &str| { d.keys(&format!("b u s y b o x spc s h spc slash a x i o m slash {what} ret")); d.r.until_waits(); };

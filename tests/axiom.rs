@@ -2907,21 +2907,27 @@ fn desk_starting(name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more:
 fn desk_on(net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk { desk_driven(Some("yes"), net, name, data, extra, more) }
 /// The same with another word in the setting that lets AXIOM be asked, or without that setting. `lose 3`: the kernel loses the third press.
 fn desk_driven(how: Option<&str>, net: axiom_host::Net, name: &str, data: Option<&Path>, extra: &[(&str, &[u8])], more: &[&str]) -> Desk {
-    let (disk, sock, shot, out) = (temp(&format!("{name}.img")), temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
+    let disk = temp(&format!("{name}.img"));
     let mut files = axiom_host::image::Files::new();
     axiom_host::image::add_tree(&mut files, Path::new(axiom_host::SYSTEM), "").unwrap();
     for (at, b) in extra { files.insert(at.to_string(), b.to_vec()); }
     axiom_host::image::add_zones(&mut files).unwrap();
     axiom_host::image::add_libraries(&mut files);
     fs::write(&disk, axiom_host::image::build(&files).unwrap()).unwrap();
-    let mut c = axiom_host::computer_on(net, &disk, data).unwrap();
+    let mut d = desk_of(axiom_host::computer_on(net, &disk, data).unwrap(), how, name, more);
+    d.files.push(disk);
+    d
+}
+/// The desktop of any computer with AXIOM in it.
+fn desk_of(mut c: Command, how: Option<&str>, name: &str, more: &[&str]) -> Desk {
+    let (sock, shot, out) = (temp(&format!("{name}.sock")), temp(&format!("{name}.ppm")), temp(&format!("{name}.txt")));
     c.args(["-display", "none", "-monitor", "none"]).args(more).arg("-serial").arg(format!("file:{}", out.display())).arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display())).stdin(Stdio::null());
     let line = axiom_host::line::give(&mut c, &temp(&format!("{name}.line")), how).unwrap();
     let c = c.spawn().unwrap();
     let end = Instant::now() + limit();
     let to = loop { if let Ok(s) = UnixStream::connect(&sock) { break s; } assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(30)); };
     let r = Remote::new(to, shot.clone(), end, Some(line.line(limit()).expect("QEMU doesn't open the second line")));
-    Desk { c, r, out: out.clone(), files: vec![disk, sock, shot, out] }
+    Desk { c, r, out: out.clone(), files: vec![sock, shot, out] }
 }
 impl Desk {
     /// Waits for the desktop of this start, counted from 1.
@@ -9212,6 +9218,55 @@ fn brave_shows_a_pdf() {
     keep_picture(&mut d, "brave-pdf");
     d.menu(0);
     d.off("turning off after the PDF");
+    let _ = fs::remove_file(data);
+}
+/// A disc with apps, as `--iso` with `--apps` makes it, as a CD and as a stick.
+#[test]
+fn a_full_disc_has_its_apps() {
+    if !ready() { return; }
+    let iso = temp("fulldisc.iso");
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    axiom_host::make_iso_with(&iso, &[], "With it: With an icon 1\n", stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello).into_iter().collect()).unwrap();
+    for how in ["cd", "stick"] {
+        let data = save_disk(&format!("fulldisc{how}"), 1024);
+        let c = axiom_host::computer_on(axiom_host::Net::Closed, &iso, Some(&data)).unwrap();
+        let mut d = desk_of(if how == "cd" { c } else { as_stick(&c) }, Some("yes"), &format!("fulldisc{how}"), &["-no-reboot"]);
+        d.appears(1);
+        d.r.click(58, 776, 1);
+        // `programs/` is on a disc too, so how many lines there are depends on this computer. The apps are at the top.
+        let (x, y) = d.r.find([0xFF, 0x80, 0]);
+        d.r.click(x as u32 + 60, y as u32 + 10, 1);
+        d.r.until_window("Hello");
+        d.menu(0);
+        d.off("its menu turns it off");
+        let _ = fs::remove_file(data);
+    }
+    let _ = fs::remove_file(iso);
+}
+/// The real one: `cargo run -- --iso FILE --apps` first. On a fresh save disk and without a network both apps open, and show what they should.
+#[test]
+#[ignore = "by hand: AXIOM_FULL=the full image, and AXIOM_PICTURES=folder; AXIOM_HOW=stick for a stick"]
+fn a_full_image_shows_brave_and_the_launcher() {
+    let iso = PathBuf::from(std::env::var_os("AXIOM_FULL").expect("say where the image is, with AXIOM_FULL"));
+    let data = save_disk("fullimage", 256 << 10);
+    let c = axiom_host::computer_on(axiom_host::Net::None, &iso, Some(&data)).unwrap();
+    let begun = Instant::now();
+    let mut d = desk_of(if std::env::var_os("AXIOM_HOW").is_some_and(|h| h == "stick") { as_stick(&c) } else { c }, Some("yes"), "fullimage", &["-no-reboot"]);
+    d.appears(1);
+    println!("the desktop is there after {:?}", begun.elapsed());
+    let top = 720 - 32 * (d.lines() - 1);
+    keep_picture(&mut d, "full-menu");
+    d.r.click(75, top, 1);
+    while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
+    d.r.click(58, 776, 1);
+    d.r.click(75, top + 32, 1);
+    while !d.r.windows().unwrap().iter().any(|w| w.contains("Brave\"")) { d.r.wait("Brave's window"); }
+    d.r.pass(6000, "the picture is for a person, and should show the whole page");
+    keep_picture(&mut d, "full-brave");
+    println!("{:?}", d.r.windows());
+    d.menu(0);
+    d.off("its menu turns it off");
+    println!("{}", inside_with("fullimage2", "busybox du -sk /home /home/.config /var/tmp/cache\nbusybox df /home\n", &[], Some(&data)));
     let _ = fs::remove_file(data);
 }
 /// What Brave keeps says that it is open. After AXIOM lost its power that is no longer so.

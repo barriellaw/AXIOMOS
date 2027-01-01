@@ -358,7 +358,7 @@ fn the_flag_says_what_it_cannot_do() {
     let run = |args: &[&str]| { let o = std::process::Command::new(std::env::var("CARGO_BIN_EXE_axiom-os").unwrap()).args(args).output().unwrap(); (o.status.code(), String::from_utf8(o.stderr).unwrap()) };
     let to = temp("apps-flag.img");
     let at = to.to_str().unwrap();
-    for (args, why) in [(&["--apps", "--iso", at][..], "--apps can't be used with --iso yet."), (&["--apps", "--cd", "a.iso"], "--cd starts a finished disc; --disk, --add and --apps can't be used with it.")] {
+    for (args, why) in [(&["--apps", "--cd", "a.iso"][..], "--cd starts a finished disc; --disk, --add and --apps can't be used with it."), (&["--apps", "--iso", at, "--data", at], "--iso only writes a disc; of the other flags, only --about, --add and --apps go with it.")] {
         let (code, said) = run(args);
         assert!(code == Some(2) && said.starts_with(why), "{args:?}: {said}");
     }
@@ -368,6 +368,26 @@ fn the_flag_says_what_it_cannot_do() {
     assert!(code == Some(0) && said.contains("days old and may have known problems.") == (apps::today() - apps::day("2026-12-22").unwrap() > 14) && said.contains("Some App 1.2.3 is on the disk"), "{said}");
     assert!(fs::read(&to).unwrap().windows(7).any(|w| w == b"program"));
     fs::remove_file(&to).unwrap();
+    // As a disc it says what is on it, and that it isn't for others. `save-build.sh`'s folder is public, by whatever way one gets there.
+    let iso = temp("apps-flag.iso");
+    let disc = |flag: &str, to: &Path| { let o = std::process::Command::new(std::env::var("CARGO_BIN_EXE_axiom-os").unwrap()).args(["--apps", flag]).arg(to).env("AXIOM_APPS_FROM", &dir).output().unwrap(); (o.status.code(), String::from_utf8(o.stdout).unwrap() + &String::from_utf8(o.stderr).unwrap()) };
+    let (code, said) = disc("--iso", &iso);
+    assert!(code == Some(0) && said.contains("Some App 1.2.3") && said.contains(" MB") && said.contains("Don't pass this file on: Brave Software hasn't said yes yet."), "{said}");
+    let b = fs::read(&iso).unwrap();
+    for what in ["With it: Some App 1.2.3\n", "2 GB of memory"] { assert!(b.windows(what.len()).filter(|w| *w == what.as_bytes()).count() == 2, "{what}"); }
+    fs::remove_file(&iso).unwrap();
+    let public = dir.join("repo/builds");
+    fs::create_dir_all(public.join("deeper")).unwrap();
+    fs::write(dir.join("repo/save-build.sh"), "").unwrap();
+    std::os::unix::fs::symlink(&public, dir.join("way")).unwrap();
+    std::os::unix::fs::symlink(public.join("new.iso"), dir.join("one.iso")).unwrap();
+    for to in [public.join("a.iso"), public.join("deeper/a.iso"), dir.join("way/a.iso"), dir.join("repo/builds/deeper/../a.iso"), dir.join("one.iso")] {
+        for flag in ["--iso", "--disk"] {
+            let (code, said) = disc(flag, &to);
+            assert!(code == Some(1) && said.contains("The full image can't go into builds/: that folder is public, and Brave Software hasn't allowed passing Brave on yet."), "{flag} {}: {said}", to.display());
+        }
+    }
+    assert!(fs::read_dir(&public).unwrap().count() == 1 && fs::read_dir(public.join("deeper")).unwrap().count() == 0);
     // Every app or none, also when the first one is right, and nobody is told that something is on a disk that was never made.
     let nothing = |why: &str| { let (code, said) = with(&dir); assert!(code == Some(1) && said.contains(why) && !said.contains("is on the disk") && !to.exists(), "{why}: {said}"); };
     let recipe = fs::read_to_string(dir.join("some/recipe.toml")).unwrap();
@@ -404,9 +424,12 @@ fn the_build_script_keeps_to_its_own() {
     let (repo, bin) = (dir.join("repo/apps/brave"), dir.join("bin"));
     for d in [&repo, &bin] { fs::create_dir_all(d).unwrap(); }
     let ours = Path::new(axiom_host::ROOT).join("apps/brave");
-    for f in ["build.sh", "recipe.toml", "unofficial.patch"] { fs::copy(ours.join(f), repo.join(f)).unwrap(); }
+    // What is run is written by another program. Were it ever open for writing in here, a program that another test starts at that moment would hold it open too, and Linux runs no file that somebody may write to.
+    let place = |from: &Path, to: &Path| assert!(std::process::Command::new("install").args(["-m", "755"]).args([from, to]).status().unwrap().success());
+    for f in ["recipe.toml", "unofficial.patch"] { fs::copy(ours.join(f), repo.join(f)).unwrap(); }
+    place(&ours.join("build.sh"), &repo.join("build.sh"));
     let write = |at: std::path::PathBuf, text: &str| { fs::create_dir_all(at.parent().unwrap()).unwrap(); fs::write(&at, text).unwrap(); at };
-    let tool = |name: &str, text: &str| { let at = write(bin.join(name), text); fs::set_permissions(at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap(); };
+    let tool = |name: &str, text: &str| place(&write(dir.join("text of a tool"), text), &bin.join(name));
     // Takes what is given with -e and -v, and runs the last word with the folders' own names in it. Without a network it says so.
     tool("docker", r##"#!/usr/bin/env bash
 echo "$*" | head -1 >> "$SEEN"

@@ -32,13 +32,7 @@ fn from_stick(iso: &Path, script: &str, data: &Path) -> String {
     let (sc, out) = (temp("stick.sh"), temp("stick.txt"));
     fs::write(&sc, script).unwrap();
     let made = axiom_host::scripted(iso, &sc, Some(data)).unwrap();
-    let args: Vec<String> = made.get_args().flat_map(|a| {
-        let a = a.to_str().unwrap();
-        if !a.starts_with("media=cdrom") { return vec![a.to_string()]; }
-        [&a.replace("media=cdrom", "if=none,id=stick")[..], "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,removable=on"].map(String::from).to_vec()
-    }).collect();
-    assert!(args.iter().any(|a| a.starts_with("usb-storage")), "{args:?}");
-    let c = Command::new(made.get_program()).args(args).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
+    let c = as_stick(&made).arg("-serial").arg(format!("file:{}", out.display())).stdin(Stdio::null()).spawn().unwrap();
     finish(c, "a script from a stick", limit(), &out);
     let t = String::from_utf8_lossy(&fs::read(&out).unwrap()).replace('\r', "");
     for f in [sc, out] { let _ = fs::remove_file(f); }
@@ -64,6 +58,20 @@ fn a_stick_starts() {
     let t = from_stick(&bare, "cat /note\n", &data);
     has(&t, &["kept by the stick", "script finished with 0"]);
     for f in [iso, bare, data] { fs::remove_file(f).unwrap(); }
+}
+
+/// A disc is read whole at the start. With Brave on it, 1 GB isn't enough for a page then.
+#[test]
+fn a_large_disc_gets_more_memory() {
+    if !ready() { return; }
+    for (name, size, memory) in [("large.iso", (200 << 20) + 1, "2048"), ("small.iso", 200 << 20, "1024"), ("large.img", 900 << 20, "1024")] {
+        let at = temp(name);
+        fs::File::create(&at).unwrap().set_len(size).unwrap();
+        let c = axiom_host::computer(&at).unwrap();
+        let args: Vec<_> = c.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args[args.iter().position(|a| *a == "-m").unwrap() + 1], memory, "{name}");
+        fs::remove_file(at).unwrap();
+    }
 }
 
 /// Another program's opinion of the partition table.

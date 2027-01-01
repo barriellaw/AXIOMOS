@@ -25,6 +25,18 @@ pub fn limit() -> Duration {
     // `again.sh` keeps all processors busy when it is asked to, and says so.
     Duration::from_secs(if fast() { 50 } else { 400 }) * if std::env::var_os("AXIOM_BUSY").is_some() { 4 } else { 1 }
 }
+/// The same computer with its CD plugged in as a USB stick.
+pub fn as_stick(made: &Command) -> Command {
+    let args: Vec<String> = made.get_args().flat_map(|a| {
+        let a = a.to_str().unwrap();
+        if !a.starts_with("media=cdrom") { return vec![a.to_string()]; }
+        [&a.replace("media=cdrom", "if=none,id=stick")[..], "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,removable=on"].map(String::from).to_vec()
+    }).collect();
+    assert!(args.iter().any(|a| a.starts_with("usb-storage")), "{args:?}");
+    let mut c = Command::new(made.get_program());
+    c.args(args);
+    c
+}
 /// Waits for the virtual computer to turn itself off. False: it was still going and was stopped.
 pub fn ended(c: &mut Child, time: Duration) -> bool {
     let end = Instant::now() + time;

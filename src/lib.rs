@@ -65,8 +65,10 @@ pub fn make_disk(to: &Path, extra: &[(&str, &Path)]) -> io::Result<()> { make_di
 /// The same with files that are in memory already, such as those of `apps`.
 pub fn make_disk_with(to: &Path, extra: &[(&str, &Path)], more: image::Files) -> io::Result<()> { std::fs::write(to, image::build(&gather(extra, more)?)?) }
 /// The same as a disc. `about` says what is on it: on the disc, and in AXIOM's `/axiom/build.txt`.
-pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> {
-    let mut files = gather(extra, image::Files::new())?;
+pub fn make_iso(to: &Path, extra: &[(&str, &Path)], about: &str) -> io::Result<()> { make_iso_with(to, extra, about, image::Files::new()) }
+/// The same with files that are in memory already.
+pub fn make_iso_with(to: &Path, extra: &[(&str, &Path)], about: &str, more: image::Files) -> io::Result<()> {
+    let mut files = gather(extra, more)?;
     files.insert("/axiom/build.txt".into(), about.into());
     std::fs::write(to, iso::build(&files, about)?)
 }
@@ -139,7 +141,10 @@ pub fn computer(disk: &Path) -> io::Result<Command> { computer_with(disk, None) 
 pub fn computer_with(disk: &Path, data: Option<&Path>) -> io::Result<Command> { computer_on(Net::Closed, disk, data) }
 pub fn computer_on(net: Net, disk: &Path, data: Option<&Path>) -> io::Result<Command> {
     let mut c = Command::new("qemu-system-x86_64");
-    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", "1024", "-vga", "std", "-bios"]).arg(firmware()?);
+    let disc = disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
+    // A disc is read whole at the start, whether it is a CD or a stick. Brave takes half a gigabyte of that, and its pages need more than is left of 1 GB (46 has the numbers).
+    let memory = if disc && std::fs::metadata(disk)?.len() > 200 << 20 { "2048" } else { "1024" };
+    c.args(["-name", "AXIOM OS", "-machine", "q35", "-m", memory, "-vga", "std", "-bios"]).arg(firmware()?);
     // No start-up program for the card: AXIOM never starts from the network.
     if net == Net::None || !has_network() { c.args(["-net", "none"]); }
     else { c.args(["-netdev", if net == Net::Open { "user,id=n0" } else { "user,id=n0,restrict=on" }, "-device", "virtio-net-pci,netdev=n0,romfile="]); }
@@ -147,7 +152,7 @@ pub fn computer_on(net: Net, disk: &Path, data: Option<&Path>) -> io::Result<Com
     if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() { c.args(["-accel", "kvm", "-cpu", "host"]); } else { c.args(["-accel", "tcg", "-cpu", "max"]); }
     // Random numbers from this computer. AXIOM has others, but would take seconds to have enough of them.
     c.args(["-device", DEVICE]);
-    let how = if disk.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
+    let how = if disc { "media=cdrom,readonly=on" } else { "if=virtio,snapshot=on" };
     c.arg("-drive").arg(format!("{how},format=raw,file={}", plain(disk)));
     if std::env::var_os("AXIOM_READ_ALL").is_some() { c.args(["-fw_cfg", "name=opt/axiom/readall,string=1"]); }
     // Without `werror` a full disk on this computer would freeze AXIOM instead of telling it.

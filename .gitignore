@@ -12,7 +12,7 @@
 # Other people's apps, built from the recipes beside it. Large, and some may not be passed on
 /apps/built/
 
-# Disks and discs made here. With --apps they have Brave on them
+# Disks and discs made here. With --apps they have other people's apps on them
 /*.img
 /*.iso
 

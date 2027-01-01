@@ -4,8 +4,6 @@ use std::{fs, io::Write, os::unix::net::UnixStream, path::{Path, PathBuf}, proce
 mod common;
 #[path = "common/made_font.rs"]
 mod made_font;
-#[path = "axiom/brave.rs"]
-mod brave;
 use common::*;
 
 #[test]
@@ -8900,10 +8898,10 @@ fn the_launcher_opens() {
     let _ = fs::remove_file(data);
 }
 
-/// The two apps that come with AXIOM's full image, from their recipes, as `--apps` puts them on a disk. None: one of the packed files isn't here.
+/// The app that comes with AXIOM's full image, from its recipe, as `--apps` puts it on a disk. None: its packed file isn't here.
 fn our_apps(more: &[(&str, &str)]) -> Option<Vec<(String, Vec<u8>)>> {
     let mut all: Vec<(String, Vec<u8>)> = more.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect();
-    for id in ["artcraft-launcher", "brave"] {
+    for id in ["artcraft-launcher"] {
         match axiom_host::apps::find(&Path::new(axiom_host::ROOT).join("apps"), id) {
             Ok((_, files)) => all.extend(files),
             Err(axiom_host::apps::Lack::Missing(why)) => { println!("SKIPPED: {why}"); return None; }
@@ -8912,8 +8910,8 @@ fn our_apps(more: &[(&str, &str)]) -> Option<Vec<(String, Vec<u8>)>> {
     }
     Some(all)
 }
-const LAUNCHER: u32 = TERMINAL + 2;
-/// The desktop with both, on a network that leads nowhere.
+const LAUNCHER: u32 = TERMINAL + 1;
+/// The desktop with it, on a network that leads nowhere.
 fn desk_with_apps(name: &str, data: &Path, more: &[(&str, &str)]) -> Option<Desk> {
     if !ready() { return None; }
     let all = our_apps(more)?;
@@ -8982,7 +8980,7 @@ fn without_an_app_notes_opens_pages() {
     let data = save_disk("nolinks", 1024);
     let mut d = desk_with("nolinks", &data, &[("/home/b.html", b"<p>words"), ("/axiom/b", b"xdg-open https://example.com/\necho gave $?\n")]);
     d.terminal("b u s y b o x spc s h spc slash a x i o m slash b");
-    shows(&mut d, "Terminal", &["Nothing here opens web pages. Brave comes with AXIOM's full image.", "gave 3"], &draw::MONO);
+    shows(&mut d, "Terminal", &["Nothing here opens web pages yet.", "gave 3"], &draw::MONO);
     d.keys("alt+f4");
     d.menu(FILES);
     shows(&mut d, "Files", &["b.html"], &draw::UI);
@@ -9044,10 +9042,10 @@ fn a_full_disc_has_its_apps() {
     }
     let _ = fs::remove_file(iso);
 }
-/// The real one: `cargo run -- --iso FILE --apps` first. On a fresh save disk and without a network both apps open, and show what they should.
+/// The real one: `cargo run -- --iso FILE --apps` first. On a fresh save disk and without a network its app opens, and shows what it should.
 #[test]
 #[ignore = "by hand: AXIOM_FULL=the full image, and AXIOM_PICTURES=folder; AXIOM_HOW=stick for a stick"]
-fn a_full_image_shows_brave_and_the_launcher() {
+fn a_full_image_shows_the_launcher() {
     let iso = PathBuf::from(std::env::var_os("AXIOM_FULL").expect("say where the image is, with AXIOM_FULL"));
     let data = save_disk("fullimage", 256 << 10);
     let c = axiom_host::computer_on(axiom_host::Net::None, &iso, Some(&data)).unwrap();
@@ -9059,11 +9057,7 @@ fn a_full_image_shows_brave_and_the_launcher() {
     keep_picture(&mut d, "full-menu");
     d.r.click(75, top, 1);
     while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
-    d.r.click(58, 776, 1);
-    d.r.click(75, top + 32, 1);
-    while !d.r.windows().unwrap().iter().any(|w| w.contains("Brave\"")) { d.r.wait("Brave's window"); }
-    d.r.pass(6000, "the picture is for a person, and should show the whole page");
-    keep_picture(&mut d, "full-brave");
+    keep_picture(&mut d, "full-launcher");
     println!("{:?}", d.r.windows());
     d.menu(0);
     d.off("its menu turns it off");

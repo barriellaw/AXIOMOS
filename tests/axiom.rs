@@ -9036,6 +9036,21 @@ fn the_launcher_opens() {
     let _ = fs::remove_file(data);
 }
 
+/// Types the address of `/axiom/page.html`, which is green, into Brave. Brave asks the page before it obeys Ctrl+L, and until a busy page has answered, the page gets what is typed: on Linux too, where a page that takes 0.7 seconds loses the same letters. Without its first letters an address is something to search for, so it is typed again then.
+fn to_the_page(d: &mut Desk) {
+    for _ in 0..4 {
+        d.keys("ctrl+l");
+        d.r.pass(500, "Brave never says when its address bar is ready");
+        d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
+        let typed = Instant::now();
+        while typed.elapsed() < Duration::from_secs(15) {
+            if mostly(d, [0x14, 0xA0, 0x3C]) { return; }
+            d.r.wait("the page");
+        }
+        println!("typed, and no page: {:?}", d.r.windows());
+    }
+    panic!("Brave never showed the page: {:?}", d.r.windows());
+}
 /// The two apps that come with AXIOM's full image, from their recipes, as `--apps` puts them on a disk. None: one of the packed files isn't here.
 fn our_apps(more: &[(&str, &str)]) -> Option<Vec<(String, Vec<u8>)>> {
     let mut all: Vec<(String, Vec<u8>)> = more.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect();
@@ -9074,10 +9089,7 @@ fn brave_opens_from_the_menu() {
     d.r.pass(3000, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
     keep_picture(&mut d, "brave-first");
     println!("{:?}", d.r.windows());
-    d.keys("ctrl+l");
-    d.r.pass(500, "the same");
-    d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
-    while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the page"); }
+    to_the_page(&mut d);
     keep_picture(&mut d, "brave-menu");
     assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" term ") || w.contains(" message ")));
     // Once more while it is open: another window of the same program, and nobody says that Brave stopped.
@@ -9320,10 +9332,7 @@ fn brave_opens_after_a_hard_end() {
         while !d.r.windows().unwrap().iter().any(|w| w.contains(" program ")) { d.r.wait("Brave's window"); }
         d.r.pass(3000, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
         keep_picture(&mut d, &format!("hard-{start}"));
-        d.keys("ctrl+l");
-        d.r.pass(500, "the same");
-        d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
-        while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait(&format!("the page at the {start} start")); }
+        to_the_page(&mut d);
         if start == "first" { d.r.pass(6000, "AXIOM saves every few seconds, and says nothing when it has"); }
         let _ = d.c.kill();
         let _ = d.c.wait();

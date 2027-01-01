@@ -372,8 +372,8 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 110 | All stages | none | Hardly meets anybody |
 | 111 | Stages 1 to 3 | `gui.rs` | Stage 4 waits for 09 |
 | 112 | Stages 1 and 2 | `desktop.rs`, `gui.rs`, `sys.rs` | Stage 1 is one function in `xserver`. 3 and 4 after 29 |
-| 113 | All stages | none | Only `winrun`. Agree with whoever builds 32: both change how work that goes on ends |
-| 114 | Stages 1 to 3 | none | Stages 1 and 2 need no QEMU |
+| 113 | All stages | none | Most of it in `winrun`; stage 3 also in `system/crypto/src/web.rs`, stage 4 in `fetch/http.rs`. Agree with whoever builds 32: both change how work that goes on ends |
+| 114 | Stages 1 to 3 | none | Stages 1 and 2 need no QEMU. Stage 3 changes one function of `winrun/kernel.rs`, which 113 changes too |
 | 115 | All stages | none | Host only. Before stage 2 of 62 |
 | 116 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
 | 117 | All stages | none | **First.** Touches the tests' shared file, so tell the others when it goes in |
@@ -387,7 +387,7 @@ widen who can use it.
 
 **Of 106 to 111,** 106 comes first: it makes every script, every build and every test of AXIOM's own quicker, and its first stage only measures. Then row 5 of 108, which stops handing out the kernel's addresses, and stages 1 and 2 of 107. 109, 110 and 111 meet hardly anybody, so they can go on beside anything.
 
-**Of 112 to 117,** 117 comes first: after it, a failure that happens once can be looked into. Then 115, which 62 needs and which says what is on a disc. 112's first two stages are small. 113, 114 and 116 each open AXIOM to programs that can't be used at all today, and none of them meets another.
+**Of 112 to 117,** 117 comes first: after it, a failure that happens once can be looked into. Then 115, which 62 needs and which says what is on a disc. 112's first two stages are small. 113, 114 and 116 each open AXIOM to programs that can't be used at all today, and they hardly meet: 113 and 114 both change `winrun/kernel.rs`, in different functions, and 115 and 116 both change `src/image.rs`. Whoever comes second there takes the first one's work in before beginning.
 
 With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.

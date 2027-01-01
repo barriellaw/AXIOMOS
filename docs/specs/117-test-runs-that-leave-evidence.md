@@ -14,7 +14,7 @@ Several agents build AXIOM at once, each with a whole `cargo test` beside the ot
 
 ## In scope
 
-- A name of its own for every file of a test. What a failed run said, whole, in one folder, with the command that repeats it. Random numbers that can be new each night. A test that checks the rules which can be read off the source.
+- A name of its own for every file of a test. What a failed run said, in one folder, with the command that repeats it. Random numbers that can be new each night. A test that checks the rules which can be read off the source.
 
 ## Out of scope
 
@@ -84,7 +84,7 @@ For a test, `tests/run.sh`:
 3. Waits for the test, then for the two copies, **for at most 5 seconds:** a virtual computer that a test left behind still has the output open, and would hold them for ever. Then it ends the two copies, or `| tail -3` would still wait for them.
 4. Ends with the test's own exit code. When a signal ended the test, the runner ends itself by the same one, so that cargo names it as it does today and ends with 101.
 
-**Control+C ends the test as it does today.** In bash both simple ways are wrong (tried): a test started with `&` doesn't hear it, and for one in front the runner ends too, before it has written anything. So the runner starts the test in front, with a `trap` of its own for 2, 15 and 1 that only notes them, and `about.txt` is there from the start with `when`, `commit`, `with` and `arguments`; the rest comes at the end. One without `ended with:` was killed together with its runner, and its folder stays. The two copies have to live through those signals too, or the test's last words are lost and it ends by signal 13. These lines do all that:
+**Control+C ends the test as it does today.** In bash both simple ways are wrong (tried): a test started with `&` doesn't hear it, and for one in front the runner ends too, before it has written anything. So the runner starts the test in front, with a `trap` of its own for 2, 15 and 1 that only notes them, and `about.txt` is there from the start with `when`, `commit`, `with` and `arguments`; the rest comes at the end. One without `ended with:` was killed together with its runner, and its folder stays. The two copies have to live through those signals too, or what the test still prints is lost and it ends by signal 13. These lines do all that:
 
 ```bash
 got=; trap 'got=2' 2; trap 'got=15' 15; trap 'got=1' 1
@@ -98,6 +98,8 @@ kill -9 $a $b 2>/dev/null
 ```
 
 Tried on 2027-01-01 with the pinned cargo, bash 5.2 and a small crate: passed, failed with 101, `abort`, 20 MB, `| tail -3` and `| head -1` (without `-p` a copy stops with its reader), a child left behind (5.1 seconds), signals 2 and 15 to the whole group, `cargo run`, and a place where no folder can be made. Before the runner ends itself by a signal it takes its traps off and sets `ulimit -c 0`. What the two outputs said at nearly the same moment can stand in `output.txt` in another order.
+
+**What can't be kept:** the harness holds back what a test prints until that test has ended. When the whole program ends first, by `abort`, a signal or a time limit, `output.txt` has the lines of the harness so far and nothing of the tests that were running (tried: 16 bytes; with `--nocapture` the words are there). The files of `kept_at` are there all the same, and they hold what AXIOM said. A test with a folder and without a line of its own in `output.txt` was probably still running: `about.txt` names these after `was running:`. No option is turned on to change this: with `--nocapture` always on, whole runs would be unreadable.
 
 A test that passed leaves only a line in `target/axiom-runs/all.tsv`, and its folder is deleted. Otherwise the folder stays, `about.txt` is written into it, and the last line on the error output is, with the whole path, because `save-build.sh` runs the tests in a folder of its own:
 
@@ -115,6 +117,7 @@ commit: 4197172, and 3 files changed
 with: AXIOM_READ_ALL=1
 arguments: --nocapture
 ended with: 101
+was running: (only when it ended by itself or by a signal before the end)
 failed: a_hostile_program_cannot_reach_the_kernel
 busy: 23.10 of 16 processors when it began, 31.52 when it ended; 1204 MB of memory free, 7011 MB swapped out
 again: AXIOM_READ_ALL=1 ./again.sh axiom:a_hostile_program_cannot_reach_the_kernel 20 8
@@ -192,7 +195,7 @@ Each is of use alone. An agent looks into `target/axiom-runs` of its worktree be
 
 - In `tests/rules.rs`, tests of the tools themselves, on texts in the test: words in comments (also nested ones), in strings with `\"`, in `r#"…"#`, beside `'"'` and beside a lifetime; `use std::{collections::HashMap, fs}`; `unsafely`. Each rule finds a made-up file that breaks it.
 - `temp`: two threads with different names get different paths, one gets the same twice, and a path with the longest word in use and the folder of `again.sh` has at most 107 bytes.
-- `a_failed_run_is_kept`: copies `tests/run.sh` and `build.rs` into a folder of its own and starts that copy (with the real one, its tidying would delete real evidence), with a small script in a folder named `deps`. It passes, fails with 101, ends by signal 6, prints 20 MB, prints on both outputs, leaves a child behind that holds the output for 30 seconds, gets Control+C (2 to its whole group) in the middle, started by `env --default-signal=INT` (whoever runs `cargo test &` from a script has that signal turned off, and all below it), and has a place where no folder can be made. Each time: the exit code, what came through, what was kept, and how long it took. With 25 old folders, one of them a link to a folder outside and one named otherwise: 20 stay, and those two aren't touched. An `AXIOM_` variable is written down, one with the value `a b;echo HARM` so that pasting does no harm, one named `SECRET` isn't, nor is `AXIOM_SYSTEM`.
+- `a_failed_run_is_kept`: copies `tests/run.sh` and `build.rs` into a folder of its own and starts that copy (with the real one, its tidying would delete real evidence), with a small script in a folder named `deps`. It passes, fails with 101, ends by signal 6, prints 20 MB, prints on both outputs, leaves a child behind that holds the output for 30 seconds, gets Control+C (2 to its whole group) in the middle, started by `env --default-signal=INT` (whoever runs `cargo test &` from a script has that signal turned off, and all below it), and has a place where no folder can be made. Each time: the exit code, what came through, what was kept, and how long it took. With 25 old folders, one of them a link to a folder outside and one named otherwise: 20 stay, and those two aren't touched. Then the same with a real harness: a test in `tests/run.rs` marked `ignored` prints a word, makes a file by `kept_at` and calls `abort`. The file is kept, the word isn't, and `about.txt` names the test after `was running:`. An `AXIOM_` variable is written down, one with the value `a b;echo HARM` so that pasting does no harm, one named `SECRET` isn't, nor is `AXIOM_SYSTEM`.
 - `from`: with 0 it is `n`; never 0 over a million seeds, `n` itself among them.
 - No `attack` step: nothing in the kernel changes.
 

@@ -18,7 +18,7 @@ name into a search and takes the first answer. And nothing updates what was inst
 ## Out of scope
 
 - Selling. Programs people download themselves: they still run, with 51's questions.
-- Windows installers with a window; `.msi`. `Try it` on an app's page: 73. Which everyday app is
+- Windows installers with a window; `.msi` (114). `Try it` on an app's page: 73. Which everyday app is
   offered first: 66.
 
 ## Design

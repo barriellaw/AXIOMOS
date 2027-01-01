@@ -3935,10 +3935,10 @@ fn a_linux_program_asks_for_a_file() {
 #[test]
 fn a_box_opens_over_the_app_that_asked() {
     if !ready() || !tools() { return; }
-    let data = save_disk("whose", 1024);
+    let data = save_disk("overapp", 1024);
     let hello = fs::read(axiom_host::HELLO_X).unwrap();
     let go = [PLACES, "/t/first --asks one &\nsleep 1\n/t/second --asks two\n"].concat();
-    let mut d = desk_with("whose", &data, &[("/t/first", &hello), ("/t/second", &hello), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
+    let mut d = desk_with("overapp", &data, &[("/t/first", &hello), ("/t/second", &hello), ("/t/waits", &fs::read(axiom_host::WAITS).unwrap()), ("/t/go", go.as_bytes())]);
     d.terminal("slash a x i o m slash s h e l l spc slash t slash g o");
     d.r.until_window("one");
     d.r.until_window("two");
@@ -4051,7 +4051,7 @@ fn a_box_opens_over_the_app_that_asked() {
     while d.r.windows().unwrap().iter().any(|w| w.contains("\"Open\"") || w.ends_with("\"one\"")) { d.r.wait("the box to go with its app"); }
     d.menu(0);
     d.off("turning off after boxes of an X11 program");
-    let t = inside_with("whose2", "echo first:\ncat /home/one\necho second:\ncat /home/two\necho .\n", &[], Some(&data));
+    let t = inside_with("overapp2", "echo first:\ncat /home/one\necho second:\ncat /home/two\necho .\n", &[], Some(&data));
     has(&t, &["first:\n/home/d/letter.txt\nkey 53\nand its shell\nkey 53\nleft alone\nkey 53\nthe second: -16\npicked nothing: 0\n/home/d/letter.txt\nThe program that asked for a file has ended.\nThis program asks for a file already. Answer that first.\n/home/d/letter.txt\ntwo boxes: [0, 255]\nsecond:\nkey 53\n.\n"]);
     let _ = fs::remove_file(data);
 }

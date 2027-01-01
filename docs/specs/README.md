@@ -43,6 +43,9 @@ So that several agents, who can't see each other, build without undoing each oth
    The second readers found serious faults in eight of the nine: only 97 and 48's stage had none. All were
    mended. **Nobody new has read them since either:** begin with a reader of your own.
    The same goes for 106 to 111, read twice on 2026-12-31: the second readers found serious faults in all six.
+   112 to 117 were read twice on 2027-01-01, and there too the second readers found serious faults in all six: a check of
+   signatures that took forged sums, a package that could start programs by itself, a certificate that passed because the
+   program said what time it was. Nobody new has read them since.
 4. **Work in this order:** a test that fails for the reason the spec gives; the code; the step in
    `attack`, seen failing without the check; `cargo test` whole; the papers last. Two agents' `cargo test`
    at once can make each other's time limits run out: before you call a test broken, run it alone.

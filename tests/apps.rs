@@ -45,7 +45,7 @@ fn a_recipe_with_a_mistake_names_its_line() {
     }
     for (from, to) in [("some-1.2.3.tar.zst", "../some.tar.zst"), ("some-1.2.3.tar.zst", "a/b.tar.zst"), ("some-1.2.3.tar.zst", ".."), ("some-1.2.3.tar.zst", "some.zip"), ("\"bin/some\"", "\"/apps/some/bin/some\""), ("\"bin/some\"", "\"../../../axiom/shell\""), ("\"bin/some\"", "\"bin/\""), ("\"bin/some\"", "\"bin//some\""),
         ("\"1.2.3\"", "\"1/2\""), ("\"1.2.3\"", "\"..\""), ("\"1.2.3\"", "\"1.2 b\""), ("\"1.2.3\"", "\"123456789012345678901234567890123\""), ("Some App", "Some\u{202e}App"), ("Some App", "Some\u{200b}App"), ("Some App", "\u{3164}"), ("Some App", "a\u{115f}"), ("Some App", "a\u{1160}"), ("Some App", "a\u{ffa0}"),
-        ("2026-12-22", "2026-13-22"), ("2026-12-22", "2026-02-29"), ("2026-12-22", "22.12.2026"), ("2026-12-22", "2026-12-2"), ("0a0a", "0A0A"), ("0a0a", "0a0"), ("0a0a", "zz0a")] {
+        ("\"1.2.3\"", "\"app\""), ("\"1.2.3\"", "\"icon\""), ("Some App", "An app whose name has one letter too many"), ("sum = ", "signed-by = \"2b\"\nsum = "), ("assistant", "icon = \"../icon\"\nassistant"), ("\"http\"", "\"h ttp\""), ("\"http\"", "\"\""), ("2026-12-22", "2026-13-22"), ("2026-12-22", "2026-02-29"), ("2026-12-22", "22.12.2026"), ("2026-12-22", "2026-12-2"), ("0a0a", "0A0A"), ("0a0a", "0a0"), ("0a0a", "zz0a")] {
         no(&g.replacen(from, to, 1));
     }
     for id in ["", "Some", "a b", "..", "a/b", "ä", "built", "abcdefghijklmnopqrstuvwxyz0123456"] { assert!(apps::recipe(id, &g).is_err(), "{id}"); }
@@ -89,6 +89,29 @@ fn packed(b: &[u8]) -> Vec<u8> {
     z
 }
 fn tar(all: &[Vec<u8>]) -> Vec<u8> { packed(&[all.concat(), vec![0; 1024]].concat()) }
+fn crc(b: &[u8]) -> u32 { !b.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 })) }
+/// A PNG with see-through dots, `0xAARRGGBB`, without packing it.
+fn png(w: usize, h: usize, dot: impl Fn(usize, usize) -> u32) -> Vec<u8> {
+    let raw: Vec<u8> = (0..h).flat_map(|y| std::iter::once(0).chain((0..w).flat_map(|x| dot(x, y).rotate_left(8).to_be_bytes()).collect::<Vec<_>>())).collect();
+    let mut z = vec![0x78, 1];
+    let all: Vec<&[u8]> = raw.chunks(0xFFFF).collect();
+    for (i, c) in all.iter().enumerate() { z.push((i + 1 == all.len()) as u8); z.extend((c.len() as u16).to_le_bytes()); z.extend((!(c.len() as u16)).to_le_bytes()); z.extend(*c); }
+    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), c| { let a = (a + *c as u32) % 65521; (a, (a + b) % 65521) });
+    z.extend((b << 16 | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1A\n".to_vec();
+    let head = [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    for (kind, data) in [(b"IHDR", &head), (b"IDAT", &z), (b"IEND", &vec![])] { let all = [&kind[..], data].concat(); out.extend((data.len() as u32).to_be_bytes()); out.extend(&all); out.extend(crc(&all).to_be_bytes()); }
+    out
+}
+/// The same for gzip: stored blocks, and the sum and the length that it ends with.
+fn gzipped(b: &[u8]) -> Vec<u8> {
+    let mut z = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3];
+    let all: Vec<&[u8]> = b.chunks(0xFFFF).collect();
+    for (i, c) in all.iter().enumerate() { z.push((i + 1 == all.len()) as u8); z.extend((c.len() as u16).to_le_bytes()); z.extend((!(c.len() as u16)).to_le_bytes()); z.extend(*c); }
+    z.extend(crc(b).to_le_bytes());
+    z.extend((b.len() as u32).to_le_bytes());
+    z
+}
 /// A folder like `apps/`, with one recipe and its packed file.
 fn folder(name: &str, z: &[u8]) -> std::path::PathBuf {
     let dir = temp(name);
@@ -105,7 +128,7 @@ fn an_app_gets_on_the_disk_whole_or_not_at_all() {
     let dir = folder("apps-good", &z);
     let (r, files) = apps::find(&dir, "some").unwrap();
     assert_eq!(r.name, "Some App");
-    assert_eq!(files.into_iter().collect::<Vec<_>>(), [("/apps/some/1.2.3/bin/some".to_string(), b"program".to_vec()), ("/apps/some/1.2.3/text".into(), b"words".to_vec())]);
+    assert_eq!(files.into_iter().collect::<Vec<_>>(), [("/apps/some/1.2.3/bin/some".to_string(), b"program".to_vec()), ("/apps/some/1.2.3/text".into(), b"words".to_vec()), ("/apps/some/App".into(), b"name Some App\nversion 1.2.3\nstart /apps/some/1.2.3/bin/some\nopens http html\n".to_vec())]);
     assert_eq!(apps::names(&dir).unwrap(), ["some"]);
     // One byte is another one.
     let at = dir.join("built/some-1.2.3.tar.zst");
@@ -120,9 +143,27 @@ fn an_app_gets_on_the_disk_whole_or_not_at_all() {
     assert!(matches!(apps::find(&dir, "some"), Err(Lack::Missing(e)) if e == "Some App isn't here yet: apps/built/some-1.2.3.tar.zst is missing."));
     fs::write(dir.join("some/build.sh"), "").unwrap();
     assert!(matches!(apps::find(&dir, "some"), Err(Lack::Missing(e)) if e == "Some App isn't here yet: apps/built/some-1.2.3.tar.zst is missing. apps/some/build.sh makes it, which takes hours."));
+    // One that is only fetched doesn't take hours.
+    fs::rename(dir.join("some/build.sh"), dir.join("some/get.sh")).unwrap();
+    assert!(matches!(apps::find(&dir, "some"), Err(Lack::Missing(e)) if e == "Some App isn't here yet: apps/built/some-1.2.3.tar.zst is missing. apps/some/get.sh gets it."));
     fs::write(dir.join("some/recipe.toml"), "smu = \"x\"\n").unwrap();
     assert!(matches!(apps::find(&dir, "some"), Err(Lack::Wrong(e)) if e.contains("apps/some/recipe.toml") && e.contains("line 1")));
     fs::remove_dir_all(dir).unwrap();
+}
+/// Some makers publish that. Only the packing is another: what may be in it is the same.
+#[test]
+fn a_gzipped_app_is_read_like_a_zst() {
+    let (gz, zst) = (apps::recipe("some", &good().replace(".tar.zst", ".tar.gz")).unwrap(), apps::recipe("some", &good()).unwrap());
+    let whole = [entry("bin/", b'5', 0, b""), file("bin/some", b"program"), file("text", &[7; 200_000]), vec![0; 1024]].concat();
+    let z = gzipped(&whole);
+    assert_eq!(apps::unpack(&gz, &z).unwrap(), apps::unpack(&zst, &packed(&whole)).unwrap());
+    // The name says what it is, not the first bytes.
+    assert!(apps::unpack(&zst, &z).is_err() && apps::unpack(&gz, &packed(&whole)).is_err());
+    for n in [0, 1, 9, 10, 100, z.len() / 2, z.len() - 8, z.len() - 1] { assert!(apps::unpack(&gz, &z[..n]).is_err(), "cut after {n}"); }
+    let mut bad = z.clone();
+    bad[300] ^= 1;
+    assert!(apps::unpack(&gz, &bad).is_err());
+    assert!(apps::unpack(&gz, &gzipped(&[file("bin/some", b"program"), entry("evil", b'2', 0, b""), vec![0; 1024]].concat())).unwrap_err().contains("link"));
 }
 /// The sum of each of these is right: whoever wrote the recipe meant harm, or packed the wrong folder.
 #[test]
@@ -163,7 +204,8 @@ fn a_packed_file_cannot_take_all_memory() {
     let name = |i: usize| { let mut e = format!("{:0>11} path={deep}{i:07}\n", 0).into_bytes(); let n = e.len(); e[..11].copy_from_slice(format!("{n:0>11}").as_bytes()); [entry("x", b'x', n, &e), file("y", b"")].concat() };
     let z = tar(&[vec![file("bin/some", b"program")], (0..9000).map(name).collect()].concat());
     let before = most();
-    assert_eq!(apps::unpack(&r, &z).unwrap().len(), 9001);
+    // The last one is what the desktop is told.
+    assert_eq!(apps::unpack(&r, &z).unwrap().len(), 9002);
     assert!(most() - before < 400 << 10, "it took {} MB", (most() - before) >> 10);
     // More things in one folder than a disk's folder can hold.
     let e = apps::unpack(&r, &tar(&[vec![file("bin/some", b"program")], (0..10_001).map(|i| file(&format!("d/{i}"), b"")).collect()].concat())).err().unwrap();
@@ -230,7 +272,69 @@ fn damage_at_random_does_no_harm() {
         for _ in 0..1 + next() % 4 { let (i, j) = (next() % a.len(), next() % b.len()); a[i] = next() as u8; b[j] = next() as u8; }
         if next() % 4 == 0 { a.truncate(next() % a.len()); b.truncate(next() % b.len()); }
         let _ = apps::recipe("some", &String::from_utf8_lossy(&a));
-        if let Ok(f) = apps::unpack(&r, &b) { assert!(f.keys().all(|k| k.starts_with("/apps/some/1.2.3/") && !k.contains("..")), "{:?}", f.keys()); }
+        if let Ok(f) = apps::unpack(&r, &b) { assert!(f.keys().all(|k| (k.starts_with("/apps/some/1.2.3/") || k == "/apps/some/App") && !k.contains("..")), "{:?}", f.keys()); }
+    }
+}
+/// What the desktop is told: these very bytes, because the kernel believes no others.
+#[test]
+fn an_app_says_what_it_is() {
+    let text = good().replace("opens = [\"http\", \"html\"]", "opens = [\"http\", \"https\", \"html\"]\nicon = \"pics/i.png\"\nperson = true");
+    let r = apps::recipe("some", &text).unwrap();
+    // A red square with see-through corners, and a blue dot in its middle.
+    let pic = png(48, 48, |x, y| if (x < 8 || x >= 40) && (y < 8 || y >= 40) { 0x00FF_FFFF } else if (22..26).contains(&x) && (22..26).contains(&y) { 0xFF00_00FF } else { 0xFFFF_0000 });
+    let of = |r: &apps::Recipe, pic: &[u8]| apps::unpack(r, &tar(&[file("bin/some", b"program"), file("pics/i.png", pic)]));
+    let files = of(&r, &pic).unwrap();
+    assert_eq!(String::from_utf8_lossy(&files["/apps/some/App"]), "name Some App\nversion 1.2.3\nstart /apps/some/1.2.3/bin/some\nperson yes\nopens http https html\n");
+    let icon: Vec<u32> = files["/apps/some/Icon"].chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let at = |x: usize, y: usize| icon[y * 24 + x];
+    assert_eq!((icon.len(), at(0, 0) >> 24, at(23, 23) >> 24, at(4, 0), at(0, 4), at(11, 11), at(12, 12), at(10, 10)), (576, 0, 0, 0xFFFF_0000, 0xFFFF_0000, 0xFF00_00FF, 0xFF00_00FF, 0xFFFF_0000));
+    // What can't be seen gives none of its colour to what is beside it.
+    let half = of(&r, &png(64, 64, |x, _| if x % 2 == 0 { 0x0000_FF00 } else { 0xFFFF_0000 })).unwrap();
+    assert!(half["/apps/some/Icon"].chunks(4).all(|b| b[..3] == [0, 0, 0xFF] && (80..180).contains(&b[3])), "{:x?}", &half["/apps/some/Icon"][..16]);
+    // One that isn't square keeps its shape, and a small one grows.
+    let wide = of(&r, &png(20, 10, |_, _| 0xFF12_3456)).unwrap();
+    let wide = &wide["/apps/some/Icon"];
+    assert_eq!((&wide[..4], &wide[12 * 24 * 4..][..4], &wide[wide.len() - 1..]), (&[0u8; 4][..], &[0x56, 0x34, 0x12, 0xFF][..], &[0u8][..]));
+    // Without one the desktop draws its own dot.
+    let files = of(&apps::recipe("some", &good()).unwrap(), &pic).unwrap();
+    assert!(!files.contains_key("/apps/some/Icon") && !String::from_utf8_lossy(&files["/apps/some/App"]).contains("person"));
+}
+#[test]
+fn a_wrong_icon_is_refused() {
+    let r = apps::recipe("some", &good().replace("needs", "icon = \"i.png\"\nneeds")).unwrap();
+    let whole = png(48, 48, |_, _| 0xFF00_0000);
+    let with = |pic: &[u8]| apps::unpack(&r, &tar(&[file("bin/some", b"program"), file("i.png", pic)]));
+    assert!(with(&whole).is_ok() && with(&png(1024, 4, |_, _| 0)).is_ok());
+    for pic in [&b"no picture"[..], b"", &whole[..whole.len() / 2], &png(1025, 4, |_, _| 0), &png(4, 1025, |_, _| 0)] { assert!(with(pic).unwrap_err().contains("icon"), "{} bytes", pic.len()); }
+    assert!(apps::unpack(&r, &tar(&[file("bin/some", b"program")])).unwrap_err().contains("icon"));
+}
+/// Every program can write these files until 50.
+#[test]
+fn lies_in_an_app_file_are_refused() {
+    use apps::told::{parse, App, MOST};
+    const TRUE: &str = "name Some App\nversion 1.2.3\nstart /apps/some/1.2.3/bin/some\nperson yes\nopens http html\n";
+    let app = App { name: "Some App", version: "1.2.3", start: "/apps/some/1.2.3/bin/some", person: true, opens: "http html" };
+    assert_eq!(parse("some", TRUE.as_bytes()), Some(app));
+    assert!(app.opens("http") && app.opens("html") && !app.opens("https") && !app.opens("htm") && !app.opens("") && !app.opens("http html"));
+    let long = "x".repeat(41);
+    for (from, to) in [("/apps/some/1.2.3/bin/some", "/axiom/shell"), ("/apps/some/", "/apps/other/"), ("3/bin", "4/bin"), ("bin/some", "../../../axiom/shell"), ("bin/some", "./some"), ("bin/some", "bin//some"), ("bin/some", "bin/"), ("bin/some", ""), ("start /", "start "), ("start ", "start  "),
+        ("name Some App", "name "), ("name Some App", "name"), ("name Some App", "name  Some"), ("name Some App", "name Some "), ("Some App", &long), ("Some App", "So\tme"), ("Some App", "So\u{202e}me"), ("Some App", "So\u{200b}me"), ("Some App", "\u{3164}"), ("Some App", "So\rme"), ("name Some App\n", ""), ("version 1.2.3\n", ""), ("start /apps/some/1.2.3/bin/some\n", ""),
+        ("version 1.2.3", "version 1.2.3/bin"), ("version 1.2.3", "version .."), ("person yes", "person no"), ("person yes", "person"), ("person yes", "person yes\nperson yes"), ("opens http html", "opens http  html"), ("opens http html", "opens "), ("opens http html", "opens HTTP"), ("person yes", "admin yes"), ("person yes", ""), ("http html\n", "http html"), ("bin/some", "bin/so\0me")] {
+        let lie = TRUE.replacen(from, to, 1);
+        assert_ne!(lie, TRUE);
+        assert_eq!(parse("some", lie.as_bytes()), None, "{lie}");
+    }
+    for id in ["", "other", "Some", "..", "some/1.2.3", "so me"] { assert_eq!(parse(id, TRUE.as_bytes()), None, "{id}"); }
+    let filled = |n: usize| { let more = n - TRUE.len() - 7; format!("{TRUE}").replace("opens ", &format!("opens {} ", "h".repeat(more + 6))) };
+    assert!(parse("some", filled(MOST).as_bytes()).is_some() && filled(MOST).len() == MOST && parse("some", filled(MOST + 1).as_bytes()).is_none());
+    assert_eq!(parse("some", &[TRUE.as_bytes(), b"\xFF\n"].concat()), None);
+    // Cut anywhere, it is either no app or the same one with less to say: `start` is never half of itself.
+    for n in 0..TRUE.len() { if let Some(a) = parse("some", &TRUE.as_bytes()[..n]) { assert_eq!((a.name, a.start), (app.name, app.start)); } }
+    let mut seed = 1u32;
+    for _ in 0..200_000 {
+        let mut b = TRUE.as_bytes().to_vec();
+        for _ in 0..3 { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); let n = b.len(); b[seed as usize / 7 % n] = (seed >> 24) as u8; }
+        if let Some(a) = parse("some", &b) { assert!(a.start.starts_with("/apps/some/") && !a.start.contains("/../") && a.name.chars().count() <= 40); }
     }
 }
 /// What lies in this repository.
@@ -238,12 +342,15 @@ fn damage_at_random_does_no_harm() {
 fn our_own_recipes_can_be_read() {
     let dir = Path::new(axiom_host::ROOT).join("apps");
     let all = apps::names(&dir).unwrap();
-    assert!(all.contains(&"brave".to_string()));
+    assert_eq!(all, ["artcraft-launcher", "brave"]);
     for id in all {
         let r = apps::recipe(&id, &fs::read_to_string(dir.join(&id).join("recipe.toml")).unwrap()).unwrap_or_else(|e| panic!("{id}: {e}"));
         // A year mistyped would silence the sentence about old versions for good.
         assert!(r.released <= apps::today() + 1, "{id} says that it comes out in the future");
+        match apps::find(&dir, &id) { Ok((_, files)) => println!("{id}: {} files", files.len()), Err(Lack::Missing(why)) => println!("SKIPPED: {why}"), Err(Lack::Wrong(why)) => panic!("{why}") }
     }
+    let r = apps::recipe("artcraft-launcher", &fs::read_to_string(dir.join("artcraft-launcher/recipe.toml")).unwrap()).unwrap();
+    assert_eq!((r.version.as_str(), r.sum.as_str()), ("0.21.3", "dba2dc439b95410501832dac1277a22f1694c333d80a975289e5750be225dec9"));
 }
 /// The workshop's own words, and that nothing is written when an app is missing or wrong.
 #[test]
@@ -308,7 +415,7 @@ ln -sfn "$work" "$SEEN.build"; cd "$SEEN.build"; HOME=$SEEN.build/home; script=$
 "##);
     // Stand-ins for what the source would need: a clone that has the recipe's commit, and a compiler that writes a program.
     tool("git", r##"#!/usr/bin/env bash
-case "$*" in clone*) [ ! -e "$BREAK" ] || { mkdir -p "${@: -1}/.git"; exit 1; }; mkdir -p "${@: -1}/.git" ; echo licence > "${@: -1}/LICENSE" ;; "rev-parse HEAD") echo "${HEAD:-$COMMIT}" ;; *depot_tools*rev-parse*) echo "$TOOLS" ;; *describe*) echo "$CHROMIUM" ;; esac
+case "$*" in clone*) [ ! -e "$BREAK" ] || { mkdir -p "${@: -1}/.git"; exit 1; }; mkdir -p "${@: -1}/.git" ; echo licence > "${@: -1}/LICENSE"; mkdir -p "${@: -1}/app/theme/brave"; echo logo > "${@: -1}/app/theme/brave/product_logo_64.png" ;; "rev-parse HEAD") echo "${HEAD:-$COMMIT}" ;; *depot_tools*rev-parse*) echo "$TOOLS" ;; *describe*) echo "$CHROMIUM" ;; esac
 "##);
     tool("pnpm", r##"#!/usr/bin/env bash
 [ "$1 $2" = "run build" ] || exit 0
@@ -351,6 +458,8 @@ o=../out/Static; mkdir -p $o/locales $o/resources; for f in brave a.pak locales/
     let recipe = fs::read_to_string(repo.join("recipe.toml")).unwrap();
     let file = dir.join("repo/apps/built").join(recipe.lines().find_map(|l| l.strip_prefix("file = \"")?.strip_suffix('"')).unwrap());
     let first = fs::read(&file).unwrap();
+    let inside = std::process::Command::new("sh").arg("-c").arg("zstd -dc \"$0\" | tar -xOf - icon.png").arg(&file).output().unwrap();
+    assert_eq!(inside.stdout, b"logo\n");
     assert!(said.contains(&format!("sum = \"{}\"", hex(&common::sha256(&first)))) && said.contains(" MB"), "{said}");
     all("pack", &[]);
     fs::write(&broken, "").unwrap();
@@ -388,5 +497,93 @@ o=../out/Static; mkdir -p $o/locales $o/resources; for f in brave a.pak locales/
     // What is run has no network where it says so, and no rights.
     let seen = fs::read_to_string(&seen).unwrap();
     assert!(seen.lines().filter(|l| l.starts_with("run ")).all(|l| l.contains("--cap-drop ALL --security-opt no-new-privileges") && l.contains("--memory ") && l.contains(if l.contains("axiom-brave-fetch") { "--network bridge" } else { "--network none" })), "{seen}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// `apps/artcraft-launcher/get.sh`, with a folder in the place of the release and keys made for this. What it takes is run by people who trust it, and it writes where the tested files lie.
+#[test]
+fn get_sh_believes_only_the_right_key() {
+    if std::process::Command::new("gpg").arg("--version").output().is_err() { return common::skip("gpg is missing"); }
+    let dir = temp("apps-get");
+    let _ = fs::remove_dir_all(&dir);
+    let (app, from, built) = (dir.join("repo/apps/some"), dir.join("from"), dir.join("repo/apps/built"));
+    for d in [&app, &from] { fs::create_dir_all(d).unwrap(); }
+    fs::copy(Path::new(axiom_host::ROOT).join("apps/artcraft-launcher/get.sh"), app.join("get.sh")).unwrap();
+    // Main key and a second one that signs, as in the real one. gpg's helper can't be reached by a long path.
+    let gpg = |home: &Path, args: &[&str]| { let o = std::process::Command::new("gpg").arg("--homedir").arg(home).args(["--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]).args(args).output().unwrap(); assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr)); String::from_utf8(o.stdout).unwrap() };
+    let homes = [0, 1].map(|i| std::path::PathBuf::from(format!("/tmp/ax-gpg-{}-{i}", std::process::id())));
+    let prints = homes.each_ref().map(|h| {
+        fs::create_dir_all(h).unwrap();
+        fs::set_permissions(h, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        gpg(h, &["--quick-gen-key", "Some Maker", "ed25519", "cert", "never"]);
+        let main = gpg(h, &["--with-colons", "--list-keys"]).lines().find_map(|l| l.strip_prefix("fpr:").map(|l| l.trim_matches(':').to_string())).unwrap();
+        gpg(h, &["--quick-add-key", &main, "ed25519", "sign", "never"]);
+        main
+    });
+    let text = |at: &Path| at.to_str().unwrap().to_string();
+    let key = app.join("release-signing-key.asc");
+    gpg(&homes[0], &["--armor", "--output", &text(&key), "--export"]);
+    let (name, b) = ("some-1.2.3.tar.gz", gzipped(b"an archive"));
+    let sign = |who: usize, list: &str| { fs::write(from.join("SHA256SUMS.txt"), list).unwrap(); gpg(&homes[who], &["--armor", "--output", &text(&from.join("SHA256SUMS.txt.asc")), "--detach-sign", &text(&from.join("SHA256SUMS.txt"))]); };
+    let list = |sum: &str| format!("{}  other.tar.gz\n{sum}  {name}\n{}  {name}.asc\n", "1".repeat(64), "2".repeat(64));
+    let sum = hex(&common::sha256(&b));
+    let recipe = |sum: &str, by: &str| fs::write(app.join("recipe.toml"), format!("name = \"Some App\"\nversion = \"1.2.3\"\nsource = \"https://example.com/some\"\nfile = \"{name}\"\nsum = \"{sum}\"\nsigned-by = \"{by}\"\n")).unwrap();
+    let run = || { let o = std::process::Command::new("bash").arg(app.join("get.sh")).arg(&from).env("HOME", &dir).output().unwrap(); (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)) };
+    let nothing = |why: &str| {
+        let (done, said) = run();
+        assert!(!done && said.contains(why), "{why}: {said}");
+        assert!(fs::read_dir(&built).map_or(true, |mut d| d.next().is_none()), "{why}: something was left behind");
+    };
+    let good = || { fs::write(from.join(name), &b).unwrap(); sign(0, &list(&sum)); recipe(&sum, &prints[0]); };
+    good();
+    sign(1, &list(&sum));
+    nothing("isn't signed with the key");
+    // The right list, and the signature of another one.
+    good();
+    fs::write(from.join("SHA256SUMS.txt"), list(&"3".repeat(64))).unwrap();
+    nothing("isn't signed with the key");
+    // Signed by whoever put another key beside the recipe: its fingerprint is in the recipe.
+    good();
+    recipe(&sum, &prints[1]);
+    nothing("isn't signed with the key");
+    // Two keys in the file, of which the other one signed.
+    good();
+    let one = fs::read(&key).unwrap();
+    let two = gpg(&homes[1], &["--armor", "--export"]);
+    fs::write(&key, [&one[..], two.as_bytes()].concat()).unwrap();
+    sign(1, &list(&sum));
+    nothing("isn't signed with the key");
+    fs::write(&key, &one).unwrap();
+    // Everything is signed, but the archive is another one than the list or the recipe says.
+    good();
+    fs::write(from.join(name), gzipped(b"another archive")).unwrap();
+    nothing("isn't the file");
+    good();
+    sign(0, &list(&"3".repeat(64)));
+    nothing("isn't the one in the recipe");
+    for wrong in [format!("{sum}  other.tar.gz\n"), format!("{}{}", list(&sum), list(&sum))] { good(); sign(0, &wrong); nothing("names it"); }
+    good();
+    fs::remove_file(from.join("SHA256SUMS.txt.asc")).unwrap();
+    nothing("SHA256SUMS.txt.asc");
+    // What lies in its place already stays, whatever it is.
+    good();
+    let at = built.join(name);
+    fs::create_dir_all(&built).unwrap();
+    fs::write(&at, "tested").unwrap();
+    let (done, said) = run();
+    assert!(!done && said.contains("is there already and is another one") && fs::read(&at).unwrap() == b"tested", "{said}");
+    fs::remove_file(&at).unwrap();
+    let letter = dir.join("letter");
+    fs::write(&letter, "private").unwrap();
+    std::os::unix::fs::symlink(&letter, &at).unwrap();
+    let (done, said) = run();
+    assert!(!done && said.contains("isn't an ordinary file") && fs::read(&letter).unwrap() == b"private", "{said}");
+    fs::remove_file(&at).unwrap();
+    for _ in 0..2 {
+        let (done, said) = run();
+        assert!(done && said.contains(name), "{said}");
+        assert!(fs::read(&at).unwrap() == b && fs::read_dir(&built).unwrap().count() == 1);
+    }
+    for h in &homes { let _ = std::process::Command::new("gpgconf").arg("--homedir").arg(h).args(["--kill", "all"]).output(); fs::remove_dir_all(h).unwrap(); }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -81,6 +81,7 @@ pack)
         find . -name "*.info" -delete
         strip brave chrome_crashpad_handler ./*.so ./*.so.1
         cp ../src/brave/LICENSE LICENSE
+        cp ../src/brave/app/theme/brave/product_logo_64.png icon.png
         { printf "%s\n" "Brave $VERSION, unofficial build for AXIOM. Brave Software has nothing to do with it." "Its source: $SOURCE, commit $COMMIT, under the Mozilla Public License 2.0, which is in LICENSE." "Others whose work is in it: its page brave://credits." ""; cat /recipe/unofficial.patch; } > SOURCE.txt
         [ -z "$(find . ! -type f ! -type d)" ] || { echo "There is something in it that is neither a file nor a folder."; exit 1; }
         [ -z "$(find . -perm /6000)" ] || { echo "There is a program in it that takes the rights of its owner."; exit 1; }

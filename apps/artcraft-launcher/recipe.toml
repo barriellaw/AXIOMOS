@@ -1,0 +1,14 @@
+# Published by its makers; ./get.sh gets and checks it. docs/specs/46-browser-and-office.md says what each line is for.
+name = "ArtCraft Launcher"
+version = "0.21.3"
+released = "2026-12-25"
+licence = "MIT OR Apache-2.0"
+source = "https://github.com/storytold/craft-launcher"
+tag = "v0.21.3"
+signed-by = "2B76741B414AAD6CD33E631213A005C0B9D7C3ED"
+file = "artcraft-launcher-0.21.3-linux-x86_64.tar.gz"
+sum = "dba2dc439b95410501832dac1277a22f1694c333d80a975289e5750be225dec9"
+start = "artcraft-launcher-0.21.3-linux-x86_64/bin/artcraft-launcher"
+icon = "artcraft-launcher-0.21.3-linux-x86_64/share/icons/hicolor/64x64/apps/ai.storyteller.artcraft-launcher.png"
+needs = ["network"]
+comes = true

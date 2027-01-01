@@ -1,7 +1,7 @@
 //! The AXIOM desktop: windows, taskbar, launcher and the built-in apps.
 use alloc::{collections::VecDeque, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::RefCell;
-use crate::{log_passing, arch::{self, Global}, driven::quoted, exec::{self, Family}, fs, gfx::*, mem, keys, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, settings, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
+use crate::{apps, log, log_passing, arch::{self, Global}, driven::quoted, exec::{self, Family}, fs, gfx::*, mem, keys, notes::{self, Edit, Text, breaks}, ps2::{self, Event, Key}, settings, signal::Told, task::{self, Proc}, term::{Term, pasted}, tty::{Screen, Tty}};
 
 const TITLE: i32 = 34;
 const BAR: i32 = 46;
@@ -98,12 +98,14 @@ enum Then { Close(u64), Over(u64, After), Stop(bool), Stuck(u64), Paste(u64, u64
 enum After { Nothing, Close, Stop(bool) }
 struct Win { id: u64, title: String, x: i32, y: i32, w: i32, h: i32, body: Body, hidden: bool, face: Canvas, stale: bool, /** A menu: no frame. The window it belongs to is `owner`. */ bare: bool, owner: u64 }
 #[derive(Clone, PartialEq)]
-enum Do { Terminal, Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
+enum Do { Terminal, /** One under `/apps`: its name, what starts it, and whether `/axiom/as-person` does that. */ App(String, String, bool), Files(String), Notes(String), Monitor, Settings, About, Run(String), Restart, Off, /** In the settings file, a line's key and its new value. */ Choose(&'static str, String) }
 enum Drag { No, Move(u64, i32, i32), Size(u64, i32, i32), Inside(u64) }
+/// A line of the menu. An app has its picture there, others a dot.
+struct Line { name: String, does: Do, icon: Option<Vec<u8>> }
 struct Desk {
     fb: *mut u32, stride: usize, bgr: bool, w: i32, h: i32, wall: Canvas, back: Canvas,
-    wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<(String, Do)>>, dirty: bool, frame: u64, /** How often the screen was drawn. */ drawn: u64,
-    minute: u64, keeps: bool, click: (u64, i32, i32), quiet: Vec<(Rc<Proc>, Rc<Tty>)>, queue: Vec<Do>, stopping: Option<bool>,
+    wins: Vec<Win>, next: u64, mx: i32, my: i32, buttons: u8, drag: Drag, menu: Option<Vec<Line>>, dirty: bool, frame: u64, /** How often the screen was drawn. */ drawn: u64,
+    minute: u64, keeps: bool, click: (u64, i32, i32), /** And the name by which a person knows it, where that is another one than its file has. */ quiet: Vec<(Rc<Proc>, Rc<Tty>, Option<String>)>, queue: Vec<Do>, stopping: Option<bool>,
     /// Which window each key that is down was pressed in.
     held: Vec<(u8, u64)>,
     /// When a selection that is pulled over the edge of its window goes on.
@@ -145,7 +147,7 @@ pub fn letter() {
 pub fn welcome() {
     // Linux programs open their windows through this one. It has no window, and says so if it stops.
     let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-    match task::spawn("/axiom/xserver", &[], "/", Some(&tty)) { Ok(p) => desk().quiet.push((p, tty)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
+    match task::spawn("/axiom/xserver", &[], "/", Some(&tty)) { Ok(p) => desk().quiet.push((p, tty, None)), Err(e) => log_passing!("[axiom] Linux programs can't open windows: {e}") }
     desk().queue.push(Do::Files("/programs".into()));
 }
 pub fn screen_size() -> u64 { let d = desk(); (d.w as u64) << 32 | d.h as u64 }
@@ -353,6 +355,34 @@ fn list(path: &str, all: bool) -> Vec<Item> {
     v.sort_by_key(|i| (!i.dir, i.name.to_ascii_lowercase()));
     if path != "/" { v.insert(0, Item { name: "..".into(), dir: true, size: 0, about: None }); }
     v
+}
+/// A small file of an app, if it is an ordinary one of a length that it can have. Through the folder itself: a path would follow links.
+fn small(dir: &fs::Node, name: &str, least: usize, most: usize) -> Option<Vec<u8>> {
+    let n = dir.get(name).filter(|n| n.is_file())?;
+    let len = n.len() as usize;
+    if len < least || len > most { return None; }
+    let mut b = vec![0; len];
+    (n.read_at(0, &mut b) == Ok(len)).then_some(b)
+}
+/// The first so many apps under `/apps` (46), in the order of their names. Every program can write there until 50: whatever isn't what the workshop writes doesn't count, and nothing there may take long or much memory.
+fn our_apps(most: usize) -> Vec<Line> {
+    const THINGS: usize = 1000;
+    let Ok((dir, _)) = fs::resolve("/apps", false) else { return Vec::new() };
+    if most == 0 || mem::tight(1 << 20) { return Vec::new(); }
+    if dir.count() > THINGS { log!("[axiom] there are more than {THINGS} things in /apps, so the menu shows no apps"); return Vec::new(); }
+    let (mut all, mut wrong) = (Vec::new(), 0);
+    for (id, n) in dir.list() {
+        if !n.is_dir() { continue; }
+        match small(&n, "App", 1, apps::MOST).as_deref().and_then(|b| apps::parse(&id, b)) {
+            Some(a) if fs::lookup(a.start).is_ok_and(|p| p.is_file()) => all.push((a.name.to_lowercase(), id, Line { name: a.name.into(), does: Do::App(a.name.into(), a.start.into(), a.person), icon: None }, n)),
+            _ => wrong += 1,
+        }
+    }
+    if wrong > 0 { log!("[axiom] {wrong} of the folders in /apps say nothing about an app that the menu could show"); }
+    all.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    all.truncate(most);
+    const DOTS: usize = apps::SIDE * apps::SIDE * 4;
+    all.into_iter().map(|(_, _, mut l, n)| { l.icon = small(&n, "Icon", DOTS, DOTS); l }).collect()
 }
 fn size(n: u64) -> String { if n < 1024 { format!("{n} bytes") } else if n < 1 << 20 { format!("{} KB", n >> 10) } else { format!("{}.{} MB", n >> 20, (n >> 10 & 1023) * 10 / 1024) } }
 /// Not a program, and nothing is wrong with that.
@@ -766,7 +796,7 @@ impl Desk {
     /// Starts a program that has a window of its own. What it says is shown if it fails.
     fn hidden(&mut self, path: &str, args: &[String], dir: &str, name: &str) {
         let tty = Tty::new(Screen::Window(RefCell::new(Term::new(400, 40))), 400, 40);
-        match task::spawn(path, args, dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty)), Err(e) => message(name, &e) }
+        match task::spawn(path, args, dir, Some(&tty)) { Ok(p) => self.quiet.push((p, tty, None)), Err(e) => message(name, &e) }
     }
     fn notes(&mut self, path: &str) {
         let cant = |why: &str| { log_passing!("[axiom] Notes can't open {}: {why}", short(path)); message("Notes can't open this file", why) };
@@ -810,16 +840,25 @@ impl Desk {
             Do::Choose(..) => {}
             Do::About => { self.open("About AXIOM", 480, 350, Body::About); }
             Do::Run(p) => self.run(&p),
+            // It has a window of its own, which comes by itself: a Terminal beside it would only be in the way.
+            Do::App(name, start, person) => {
+                let before = self.quiet.len();
+                if person { self.hidden("/axiom/as-person", &[start], "/home", &name) } else { self.hidden(&start, &[], "/home", &name) }
+                if let Some(q) = self.quiet.get_mut(before) { q.2 = Some(name); }
+            }
             Do::Restart | Do::Off => self.ask_stop(matches!(d, Do::Restart)),
         }
     }
-    fn menu_items(&self) -> Vec<(String, Do)> {
-        let mut v: Vec<(String, Do)> = vec![("Terminal".into(), Do::Terminal), ("Programs".into(), Do::Files("/programs".into())), ("Files".into(), Do::Files("/home".into())), ("Notes".into(), Do::Notes(String::new())), ("Monitor".into(), Do::Monitor), ("Settings".into(), Do::Settings), ("About AXIOM".into(), Do::About)];
-        // As many programs as the screen has room for: AXIOM's own lines and the two below always have to be in sight.
+    fn menu_items(&self) -> Vec<Line> {
+        let line = |name: &str, does| Line { name: name.into(), does, icon: None };
+        let own = [line("Terminal", Do::Terminal), line("Programs", Do::Files("/programs".into())), line("Files", Do::Files("/home".into())), line("Notes", Do::Notes(String::new())), line("Monitor", Do::Monitor), line("Settings", Do::Settings), line("About AXIOM", Do::About)];
+        // As many apps and programs as the screen has room for: AXIOM's own lines and the two below always have to be in sight.
         let most = ((self.h - BAR - 28) / 32).min(18) as usize - 2;
-        for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < most { v.push((i.name.clone(), Do::Run(format!("/programs/{}", i.name)))); } }
-        v.push(("Restart".into(), Do::Restart));
-        v.push(("Turn off".into(), Do::Off));
+        let mut v = our_apps(most.saturating_sub(own.len()).min(6));
+        v.extend(own);
+        for i in list("/programs", false) { if i.about.as_ref().is_some_and(|a| a.problem.is_none()) && v.len() < most { v.push(line(&i.name, Do::Run(format!("/programs/{}", i.name)))); } }
+        v.push(line("Restart", Do::Restart));
+        v.push(line("Turn off", Do::Off));
         v
     }
     fn menu_box(&self) -> (i32, i32, i32, i32) { let n = self.menu.as_ref().map_or(0, |m| m.len()) as i32; let h = n * 32 + 20; (8, self.h - BAR - h - 8, 250, h) }
@@ -837,7 +876,7 @@ impl Desk {
             self.menu = Some(m);
             let (bx, by, bw, bh) = self.menu_box();
             let m = self.menu.take().unwrap();
-            if x >= bx && x < bx + bw && y >= by + 10 && y < by + bh - 10 { if let Some((_, d)) = m.into_iter().nth(((y - by - 10) / 32) as usize) { self.queue.push(d); } return; }
+            if x >= bx && x < bx + bw && y >= by + 10 && y < by + bh - 10 { if let Some(l) = m.into_iter().nth(((y - by - 10) / 32) as usize) { self.queue.push(l.does); } return; }
             if y >= self.h - BAR && x < 110 { return; }
         }
         if y >= self.h - BAR {
@@ -1352,11 +1391,14 @@ impl Desk {
             for i in 0..6 { g.round(x - 6 + i, y - 4 + i, w + 12 - 2 * i, h + 12 - 2 * i, 16 - i, 0, 24); }
             g.round(x, y, w, h, 12, 0x18203A, 255);
             g.outline(x, y, w, h, 12, EDGE, 255);
-            for (i, (l, d)) in self.menu.as_ref().unwrap().iter().enumerate() {
+            for (i, l) in self.menu.as_ref().unwrap().iter().enumerate() {
                 let iy = y + 10 + i as i32 * 32;
                 if self.mx >= x && self.mx < x + w && self.my >= iy && self.my < iy + 32 { g.round(x + 6, iy, w - 12, 32, 8, ACCENT, 90); }
-                g.round(x + 18, iy + 12, 8, 8, 4, match d { Do::Run(_) => TEAL, Do::Off | Do::Restart => RED, _ => ACCENT }, 255);
-                g.text_clip(&UI, x + 38, iy + 6, w - 50, l, TEXT);
+                match &l.icon {
+                    Some(b) => for (i, p) in b.chunks_exact(4).enumerate() { let c = u32::from_le_bytes(p.try_into().unwrap()); g.dot(x + 10 + (i % apps::SIDE) as i32, iy + 4 + (i / apps::SIDE) as i32, c & 0xFF_FFFF, c >> 24); },
+                    None => g.round(x + 18, iy + 12, 8, 8, 4, match l.does { Do::Run(_) | Do::App(..) => TEAL, Do::Off | Do::Restart => RED, _ => ACCENT }, 255),
+                }
+                g.text_clip(&UI, x + 42, iy + 6, w - 54, &l.name, TEXT);
             }
         }
         let g = &mut self.back;
@@ -1439,7 +1481,7 @@ pub fn tick() {
     let mut i = 0;
     while i < d.quiet.len() {
         let Some(code) = d.quiet[i].0.exited.get() else { i += 1; continue };
-        let (p, tty) = d.quiet.remove(i);
+        let (p, tty, known) = d.quiet.remove(i);
         // An app without a console that fails says so instead of vanishing. Ending it from
         // the Monitor is no failure.
         let ended = code & 127 == 9 && p.story.borrow().is_empty();
@@ -1447,7 +1489,7 @@ pub fn tick() {
             let t = t.borrow();
             let said: Vec<String> = t.cells.chunks(t.cols).map(|r| r.iter().filter(|c| !c.half).map(|c| c.c).collect::<String>().trim_end().to_string()).filter(|l| !l.is_empty()).collect();
             let story = p.story.borrow();
-            message(&format!("{} stopped", p.name()), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
+            message(&format!("{} stopped", known.as_deref().unwrap_or(&p.name())), if !said.is_empty() { said.join("\n") } else if story.is_empty() { "The program ended with an error and didn't say why.".into() } else { story.clone() }.as_str());
         }
     }
     if d.dirty { d.dirty = false; d.paint(); d.drawn += 1; d.frame = arch::now_ns() + 12_000_000; crate::tty::state(crate::kept::DESKTOP); }

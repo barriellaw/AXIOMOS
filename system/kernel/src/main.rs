@@ -3,6 +3,8 @@
 #![no_main]
 extern crate alloc;
 mod acpi;
+#[path = "../../apps.rs"]
+mod apps;
 mod clock;
 mod arch;
 mod blk;

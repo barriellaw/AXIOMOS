@@ -283,6 +283,8 @@ impl Node {
     }
     fn named(&self) { self.links.set(self.links.get() + 1); self.touched(); }
     fn unnamed(&self) { self.links.set(self.links.get() - 1); self.touched(); }
+    /// How many things are in a folder, without making a list of them.
+    pub fn count(&self) -> usize { match &*self.kind.borrow() { Kind::Dir(m) => m.len(), _ => 0 } }
     pub fn list(&self) -> Vec<(String, NodeRef)> {
         match &*self.kind.borrow() { Kind::Dir(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => Vec::new() }
     }

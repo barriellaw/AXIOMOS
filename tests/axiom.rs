@@ -3000,6 +3000,119 @@ const FILES: u32 = 11;
 const NOTES: u32 = 10;
 const MONITOR: u32 = 9;
 const SETTINGS: u32 = 8;
+/// An app under `/apps` as the workshop lays it out, made of a program of ours, so that these tests need nobody else's. Its icon has one colour.
+fn stand_in(id: &str, name: &str, more: &str, icon: Option<u32>, program: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut all = vec![(format!("/apps/{id}/App"), format!("name {name}\nversion 1\nstart /apps/{id}/1/it\n{more}").into_bytes()), (format!("/apps/{id}/1/it"), program.to_vec())];
+    if let Some(c) = icon { all.push((format!("/apps/{id}/Icon"), c.to_le_bytes().repeat(24 * 24))); }
+    all
+}
+fn lent(all: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> { all.iter().map(|(n, b)| (&n[..], &b[..])).collect() }
+impl Desk {
+    /// Opens the menu, says how many lines it has, and leaves it open.
+    fn lines(&mut self) -> u32 {
+        self.r.click(58, 776, 1);
+        let all = self.r.windows().expect("AXIOM can't be asked");
+        let menu: Vec<u32> = all.iter().find_map(|w| w.strip_prefix("menu ")).unwrap_or_else(|| panic!("the menu didn't open\n{all:?}")).split(' ').map(|n| n.parse().unwrap()).collect();
+        (menu[3] - 20) / 32
+    }
+}
+/// What is on the left of a line of the menu, counted as in `Desk::menu`.
+const fn beside(line: u32) -> (usize, usize) { (24, 718 - 32 * line as usize) }
+/// Apps are above Terminal, in the order of their names, with their icons, and a click opens them without a Terminal.
+#[test]
+fn apps_are_in_the_menu() {
+    if !ready() { return; }
+    let data = save_disk("appmenu", 32 << 10);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    let all = [stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello), stand_in("second", "another", "person yes\n", None, &hello), stand_in("third", "Zero", "", Some(0xFFFF_8000), b"#!/axiom/shell\necho It has lost its file.\nexit 3\n")].concat();
+    let mut d = desk_with("appmenu", &data, &lent(&all));
+    assert_eq!(d.lines(), TERMINAL + 1 + 3);
+    let at = |d: &mut Desk, line: u32| { let (x, y) = beside(line); d.r.colour(x, y) };
+    let seen = [at(&mut d, TERMINAL + 1), at(&mut d, TERMINAL + 2), at(&mut d, TERMINAL + 3)];
+    assert!(seen[0] == [0xFF, 0x80, 0] && seen[1] == [0xFF, 0x80, 0] && seen[2] != [0xFF, 0x80, 0], "{seen:x?}");
+    keep_picture(&mut d, "appmenu");
+    // A click beside the menu closes it.
+    d.r.click(900, 300, 1);
+    for line in [TERMINAL + 2, TERMINAL + 3] {
+        d.menu(line);
+        d.r.until_window("Hello");
+        let all = d.r.windows().unwrap();
+        assert!(!all.iter().any(|w| w.contains(" term ")), "a Terminal came too: {all:?}");
+        d.keys("alt+f4");
+        while d.r.windows().unwrap().iter().any(|w| w.contains("\"Hello\"")) { d.r.wait("the window to go"); }
+    }
+    // One that can't go on says so, as other programs with windows do.
+    d.menu(TERMINAL + 1);
+    d.r.until_window("Zero stopped");
+    d.keys("ret");
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    d.menu(0);
+    d.off("its menu turns it off");
+    let _ = fs::remove_file(data);
+}
+/// Every program can write under `/apps` until 50. Nothing there may cost a person the menu: it has the lines to turn AXIOM off.
+#[test]
+fn lies_under_apps_do_no_harm() {
+    if !ready() { return; }
+    let data = save_disk("applies", 256 << 10);
+    let hello = fs::read(axiom_host::HELLO_X).unwrap();
+    const LIES: &str = r#"
+cd /apps
+good=$(busybox cat first/App)
+lie() { busybox mkdir -p $1/1; echo > $1/1/it; printf "$2" > $1/App; }
+lie l1 'name A lie\nversion 1\nstart /axiom/shell\n'
+lie l2 'name A lie\nversion 1\nstart /apps/l2/1/../../../axiom/shell\n'
+lie l3 "$good\n"
+lie l4 'name A \033[31mlie\nversion 1\nstart /apps/l4/1/it\n'
+lie l5 ''
+busybox mkdir -p l6/App l7 l8 l9 l10 l11
+busybox mkfifo l7/App
+printf 'name A lie\nversion 1\nstart /apps/l8/1/it\n' > /tmp/real
+busybox ln -s /tmp/real l8/App
+busybox dd if=/dev/zero of=l9/App bs=1M count=40
+busybox ln -s /dev/zero l10/App
+busybox ln -s l11/App l11/App
+busybox ln -s first l12
+busybox mkdir /tmp/l13
+printf 'name A lie\nversion 1\nstart /apps/l13/1/it\n' > /tmp/l13/App
+busybox ln -s /tmp/l13 l13
+echo words > l14
+for i in 7 8 9 10 11; do busybox mkdir l$i/1; echo > l$i/1/it; done
+busybox mkdir -p /tmp/l13/1 l16; echo > /tmp/l13/1/it
+printf 'name A lie\nversion 1\nstart /apps/l16/1/it\n' > l16/App
+busybox mkdir -p l17/1/it
+printf 'name A lie\nversion 1\nstart /apps/l17/1/it\n' > l17/App
+lie L15 'name A lie\nversion 1\nstart /apps/L15/1/it\n'
+rm first/Icon
+busybox dd if=/dev/zero bs=2305 count=1 | busybox tr '\000' '\377' > first/Icon
+"#;
+    const MORE: &str = "cd /apps\nfor i in $(busybox seq 30); do busybox mkdir -p m$i/1; echo > m$i/1/it; printf \"name M$i\\nversion 1\\nstart /apps/m$i/1/it\\n\" > m$i/App; done\n";
+    const MANY: &str = "cd /apps\nfor i in $(busybox seq 3000); do busybox mkdir n$i; done\n";
+    let all = [stand_in("first", "With an icon", "", Some(0xFFFF_8000), &hello), [("lies", LIES), ("more", MORE), ("many", MANY)].map(|(n, t)| (format!("/axiom/{n}"), t.as_bytes().to_vec())).to_vec()].concat();
+    let mut d = desk_with("applies", &data, &lent(&all));
+    let does = |d: &mut Desk, what: &str| { d.keys(&format!("b u s y b o x spc s h spc slash a x i o m slash {what} ret")); d.r.until_waits(); };
+    // The one true app is there in the end, without its icon, and none of the lies.
+    d.menu(TERMINAL);
+    d.r.until_waits();
+    does(&mut d, "l i e s");
+    let lines = |d: &mut Desk| { let begun = Instant::now(); let n = d.lines(); let (x, y) = beside(TERMINAL + 1); let c = d.r.colour(x, y); d.r.click(1200, 300, 1); assert!(!fast() || begun.elapsed() < Duration::from_secs(5), "the menu took {:?}", begun.elapsed()); (n, c) };
+    let (n, c) = lines(&mut d);
+    keep_picture(&mut d, "applies");
+    assert!(n == TERMINAL + 1 + 1 && c == [0x18, 0x20, 0x3A], "{n} lines, {c:x?}\n{}", d.log());
+    // More than there is room for: six at most, and AXIOM's own lines stay.
+    d.r.click(600, 400, 1);
+    does(&mut d, "m o r e");
+    assert_eq!(lines(&mut d).0, 18);
+    d.menu(11);
+    d.r.until_waits();
+    does(&mut d, "m a n y");
+    assert_eq!(lines(&mut d).0, TERMINAL + 1);
+    d.said("more than 1000 things in /apps", 1);
+    d.menu(0);
+    d.off("its menu turns it off");
+    let _ = fs::remove_file(data);
+}
 /// `AXIOM_PICTURES=FOLDER` keeps what the screen shows.
 fn keep_picture(d: &mut Desk, name: &str) { if let Ok(to) = std::env::var("AXIOM_PICTURES") { d.r.picture(); fs::copy(&d.r.shot, format!("{to}/{name}.ppm")).unwrap(); } }
 /// Also after a check has failed. A virtual computer left behind would keep `cargo test` from ending.
@@ -8889,6 +9002,71 @@ fn the_launcher_opens() {
     d.menu(0);
     d.off("turning off after the launcher");
     has(&inside_with("launcher2", "cat /home/said\n", &[], Some(&data)), &["gave 0\n"]);
+    let _ = fs::remove_file(data);
+}
+
+/// The two apps that come with AXIOM's full image, from their recipes, as `--apps` puts them on a disk. None: one of the packed files isn't here.
+fn our_apps(more: &[(&str, &str)]) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut all: Vec<(String, Vec<u8>)> = more.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect();
+    for id in ["artcraft-launcher", "brave"] {
+        match axiom_host::apps::find(&Path::new(axiom_host::ROOT).join("apps"), id) {
+            Ok((_, files)) => all.extend(files),
+            Err(axiom_host::apps::Lack::Missing(why)) => { println!("SKIPPED: {why}"); return None; }
+            Err(axiom_host::apps::Lack::Wrong(why)) => panic!("{why}"),
+        }
+    }
+    Some(all)
+}
+const LAUNCHER: u32 = TERMINAL + 2;
+const BRAVE: u32 = TERMINAL + 1;
+/// The desktop with both, on a network that leads nowhere.
+fn desk_with_apps(name: &str, data: &Path, more: &[(&str, &str)]) -> Option<Desk> {
+    if !ready() { return None; }
+    let all = our_apps(more)?;
+    let mut d = desk_on(axiom_host::Net::Closed, name, Some(data), &lent(&all), if std::env::var_os("AXIOM_READ_ALL").is_some() { &["-no-reboot", "-m", "2048"] } else { &["-no-reboot"] });
+    d.appears(1);
+    Some(d)
+}
+fn mostly(d: &mut Desk, c: [u8; 3]) -> bool { d.r.picture().chunks_exact(3).filter(|p| (0..3).all(|i| p[i].abs_diff(c[i]) < 3)).count() > 10_000 }
+/// As a person opens it for the first time: with nothing typed, and in the folder in which it keeps what it knows by itself.
+#[test]
+fn brave_opens_from_the_menu() {
+    let data = save_disk("bravemenu", 4096 * 128);
+    let Some(mut d) = desk_with_apps("bravemenu", &data, &[("/axiom/page.html", "<!doctype html><title>A page</title><body style='background: #14a03c'>")]) else { return };
+    assert_eq!(d.lines(), TERMINAL + 1 + 2);
+    keep_picture(&mut d, "apps-menu");
+    d.r.click(1200, 300, 1);
+    let begun = Instant::now();
+    d.menu(BRAVE);
+    while !d.r.windows().unwrap().iter().any(|w| w.contains(" program ")) { d.r.wait("Brave's window"); }
+    println!("its window is there after {:?}", begun.elapsed());
+    d.r.pass(3000, "Brave drops what is typed while its address bar isn't ready, and never says when it is");
+    keep_picture(&mut d, "brave-first");
+    println!("{:?}", d.r.windows());
+    d.keys("ctrl+l");
+    d.r.pass(500, "the same");
+    d.keys("f i l e shift+semicolon slash slash slash a x i o m slash p a g e dot h t m l ret");
+    while !mostly(&mut d, [0x14, 0xA0, 0x3C]) { d.r.wait("the page"); }
+    keep_picture(&mut d, "brave-menu");
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" term ") || w.contains(" message ")));
+    d.keys("alt+f4");
+    while d.r.windows().unwrap().iter().any(|w| w.contains(" program ")) { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after Brave");
+    let _ = fs::remove_file(data);
+}
+#[test]
+fn the_launcher_opens_from_the_menu() {
+    let data = save_disk("launchmenu", 4096 * 4);
+    let Some(mut d) = desk_with_apps("launchmenu", &data, &[]) else { return };
+    d.menu(LAUNCHER);
+    while cards(&mut d) != [0, 1, 2, 3, 4, 5] { d.r.wait("the launcher's list of apps"); }
+    keep_picture(&mut d, "launcher-menu");
+    assert!(!d.r.windows().unwrap().iter().any(|w| w.contains(" term ") || w.contains(" message ")));
+    d.keys("alt+f4");
+    while !cards(&mut d).is_empty() { d.r.wait("the window to go"); }
+    d.menu(0);
+    d.off("turning off after the launcher");
     let _ = fs::remove_file(data);
 }
 

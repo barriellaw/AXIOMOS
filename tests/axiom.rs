@@ -8191,12 +8191,15 @@ fn the_sound_device() {
     let whole = ask!(1, fd, b.as_ptr(), b.len());
     // Half a second, and what was played meanwhile.
     assert!((88200..120_000).contains(&whole), "{whole}");
-    assert_eq!(ask!(1, fd, b.as_ptr(), 4096), -11);
+    // Full, it takes nothing. On a busy computer some was played before the next write, so that fits: then the one after it, or a later one, doesn't.
+    assert_eq!((0..1000).map(|_| ask!(1, fd, b.as_ptr(), 4096)).find(|n| *n <= 0), Some(-11));
     let left = set(fd, 0x80045017, 0);
-    assert!((70_000..=100_000).contains(&left), "{left} not heard yet");
+    // At most the half second, and seven pieces of 10 ms that the clock has taken already: a card has six.
+    assert!((70_000..=88200 + 7 * 1764).contains(&left), "{left} not heard yet");
     // poll: nothing now, and soon room.
     let mut p = [fd as u64 & 0xFFFF_FFFF | 5 << 32];
-    assert_eq!((ask!(7, p.as_mut_ptr(), 1, 0), ask!(7, p.as_mut_ptr(), 1, 2000), p[0] >> 48), (0, 1, 4));
+    assert!((0..1000).any(|_| { while ask!(1, fd, b.as_ptr(), 4096) > 0 {} ask!(7, p.as_mut_ptr(), 1, 0) == 0 }), "room, though it is full");
+    assert_eq!((ask!(7, p.as_mut_ptr(), 1, 2000), p[0] >> 48), (1, 4));
     // epoll by edges: each time there is room again it says so once.
     let (e, ev) = (ask!(291, 0), [0x8000_0004u32, 7, 0]);
     assert_eq!(ask!(233, e, 1, fd, ev.as_ptr()), 0);

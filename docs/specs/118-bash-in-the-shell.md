@@ -41,7 +41,7 @@ Turned down:
 - **Bash in the terminal in place of AXIOM's shell.** Then a person has changed shells: the finder, the explanations and later Nova are gone.
 - **Lines split between the two,** simple ones here and the rest in bash. `X=1` would be in one and `echo $X` in the other.
 
-**Tried on 2027-01-01,** with bash 5.2.21 and the very text of `start.bash` below, by a small program in the shell's place, on Linux and inside AXIOM, with the same answers: some 35 kinds of line, among them here-documents, `read`, arrays, traps, a text of 300 KB (0.5 s in AXIOM), Control+Z and `fg`, a changed prompt. Control+C at moments chosen at random: over 3,000 times in AXIOM and over 5,000 times on Linux, no line lost and no answer wrong. What was typed while a program ran came back whole. **Not tried:** full-screen programs through both terminals, and how fast much output passes.
+**Tried on 2027-01-01,** with bash 5.2.21 and the very text of `start.bash` below, by a small program in the shell's place, on Linux and inside AXIOM: some 40 kinds of line, among them here-documents, `read`, arrays, traps, a text of 300 KB (0.5 s in AXIOM), Control+Z and `fg`, a prompt that was taken away. Control+C at moments chosen at random: 3,560 times in AXIOM and 8,931 times on Linux, no line lost and no answer wrong. Control+C in Python's prompt and in `vim`, which go on after it: no key of ours got into them. What was typed while a program ran came back whole. **Not tried:** how `vim`, `less` and `tmux` look through both terminals, how fast much output passes, and all of it in a window on the desktop.
 
 ## Where it goes
 
@@ -52,6 +52,7 @@ Turned down:
 | `system/userland/src/bin/shell/answer.rs` | **new**. Finds the marks in what comes, and says whether a text is complete. No system calls; never panics |
 | `system/userland/src/bin/shell/start.bash` | **new**. What the kept bash reads first |
 | `system/kernel/src/exec.rs` | Another number for refused files, see below |
+| `system/kernel/src/sys.rs`, `system/kernel/src/desktop.rs` | When a Terminal counts as waiting, see "What the tests see" |
 | `build.rs` | `put` for `axiom/start.bash` and this computer's `/bin/bash`; links `/usr/bin/bash`, and `/usr/bin/env` to BusyBox |
 | `save-build.sh` | The source of bash beside that of BusyBox. The website, a repository of its own, publishes both |
 | `tests/bash.rs` | **new**. `answer.rs` and `start.bash` with this computer's bash, without QEMU |
@@ -74,34 +75,37 @@ Turned down:
 
 - Started with the first line that needs it, not with the terminal: `/bin/bash --noprofile --rcfile /axiom/start.bash -i`, in a session of its own, with the inner terminal as its own, as large as the window's. A new size goes on at once.
 - The inner terminal has `NOFLSH` set, or Control+C throws away marks that are on their way.
-- `AXIOM_LINE` is a folder in `/tmp` for this bash alone, mode 700: `in` (a request), `out` (a long answer), `go` (a named pipe, which the shell holds open). `AXIOM_KEY` is a number of 64 bits from `/dev/urandom`. `start.bash` takes both out of the environment, so that no program gets the key and can print a mark.
+- `AXIOM_LINE` is a folder in `/tmp` for this bash alone, mode 700: `key` (64 bits from `/dev/urandom` in hexadecimal digits, deleted by the shell after the first mark), `in` (a request), `out` (a long answer), `go` (a named pipe, which the shell holds open). `start.bash` takes the name out of the environment. The key is there so that no output looks like a mark by accident or because a file says so. It doesn't stop a program of the same person that means harm: that one can do anything here as it is.
 - None of its marks within 10 seconds: it is ended, the prompt works as without bash, and says so: `Bash didn't start, so only simple commands work here.`
 
 `start.bash`:
 
 ```bash
-export -n AXIOM_KEY AXIOM_LINE
-PS1='$ ' __ax_n=0 __ax_e=0
+PS1='$ ' __ax_n=0 __ax_e=0 __ax_at=$AXIOM_LINE; unset AXIOM_LINE
+IFS= read -r __ax_key < "$__ax_at/key"
 [ -f ~/.bashrc ] && . ~/.bashrc
-unset HISTFILE; set +o history; bind 'set enable-bracketed-paste off'
-__ax_say() { printf '\e]77;%s;%s;%s;%s;%s\a' "$AXIOM_KEY" "$1" "$__ax_n" "$2" "${PWD@Q}" > /dev/tty; }
-__ax_prompt() { PS1='\e]77;'"$AXIOM_KEY"';ready;${__ax_n};$?;${PWD@Q}\a' PS0='\e]77;'"$AXIOM_KEY"';begun;${__ax_n};0;\a' PS2=; }
+unset HISTFILE; set +o history +H; bind 'set enable-bracketed-paste off'
+__ax_say() { printf '\e]77;%s;%s;%s;%s;%s\a' "$__ax_key" "$1" "${__ax_n:-0}" "${2:-130}" "${PWD@Q}" > /dev/tty; }
+__ax_prompt() { PS1='\e]77;'"$__ax_key"';ready;${__ax_n:-0};$?;${PWD@Q}\a' PS0='\e]77;'"$__ax_key"';begun;${__ax_n:-0};0;\a' PS2=; }
 __ax_end() {
-  local c=$? g=; __ax_prompt; __ax_e=$((__ax_e + 1)); __ax_say "ended;$__ax_e" $c
-  while [ "$g" != $__ax_e ] && IFS= read -r -t 5 g < "$AXIOM_LINE/go"; do :; done
+  local __ax_c=$? __ax_g=; __ax_prompt; __ax_e=$((__ax_e + 1)); __ax_say "ended;$__ax_e" $__ax_c
+  while [ "$__ax_g" != $__ax_e ] && IFS= read -r -t 5 __ax_g < "$__ax_at/go"; do :; done
 }
-__ax_ask() { local n; { type -t -- "$1" || :; printf '\0'; for n in $(compgen -e); do printf '%s=%s\0' "$n" "${!n}"; done; } > "$AXIOM_LINE/out"; }
+__ax_ask() {
+  local __ax_v IFS=$' \t\n'
+  { type -t -- "$1" || :; printf '\0'; for __ax_v in $(compgen -e); do printf '%s=%s\0' "$__ax_v" "${!__ax_v}"; done; } > "$__ax_at/out"
+}
 __ax_do() {
-  local c=$? k n t=
-  { read -r k && read -r n && IFS= read -r -d '' t || :; } < "$AXIOM_LINE/in"
-  case $k in
-    run) __ax_n=$n READLINE_LINE=$t READLINE_POINT=${#t}; return;;
-    ask) __ax_ask "$t";;
-    go) builtin cd -- "$t" 2> /dev/null || :;;
-    set) declare -gx "$t" || :;;
+  local __ax_c=$? __ax_k __ax_i __ax_t=
+  { read -r __ax_k && read -r __ax_i && IFS= read -r -d '' __ax_t || :; } < "$__ax_at/in"
+  case $__ax_k in
+    run) __ax_n=$__ax_i READLINE_LINE=$__ax_t READLINE_POINT=${#__ax_t}; return;;
+    ask) __ax_ask "$__ax_t";;
+    go) builtin cd -- "$__ax_t" 2> /dev/null || :;;
+    set) declare -gx "$__ax_t" || :;;
     back) PROMPT_COMMAND=(__ax_end);;
   esac
-  __ax_say here $c
+  __ax_say here $__ax_c
 }
 bind -x '"\C-x\C-g": __ax_do "$_"'
 PROMPT_COMMAND+=(__ax_end); __ax_prompt
@@ -118,7 +122,7 @@ PROMPT_COMMAND+=(__ax_end); __ax_prompt
 
 **To run a text:** write `run`, the number and the text into `in`, three lines or more, and send Control+X, Control+G, Enter. With a zero byte in it a text is refused as today.
 
-**To ask without running anything:** the same file and the first two keys, without Enter. Only after `ready`. None of them changes `$?` or `$_`.
+**To ask without running anything:** the same file and the first two keys, without Enter. Only after `ready`. None of them changes `$?` or `$_`. Names in `start.bash` all begin with `__ax`, or a person's `readonly c` would stop it.
 
 | Word | Text | |
 |---|---|---|
@@ -128,10 +132,12 @@ PROMPT_COMMAND+=(__ax_end); __ax_prompt
 | `sync` | | Only the mark |
 | `back` | | Puts the hook back, when a person's line took it away. Then an empty text, which puts the prompt back |
 
-- **Keys:** between `begun` and `ended` everything typed goes on as it is, with the window's terminal set to pass all. Before `begun`, Control+C, Control+Z and Control+\ wait.
-- **After one of these three was passed on,** ask `sync` before the next text, every 300 ms until it answers, and take its code. That is how an answer is found that got lost.
+- **Our two keys go out only when bash waits at its prompt,** or they end up in somebody's `vim`. That is so when bash's own group is in front of the inner terminal and `ICANON`, `ECHO` and `ICRNL` are all off there. Tried against `read` with `-p`, `-s`, `-n1` and `-sn1`, `wait`, Python and `vim`: none looks like that. `read -e` does: it is the same editor. So between `begun` and `ended` they go out only after a Control+C, which ends a `read -e`.
+- **Keys of the person:** between `begun` and `ended` everything typed goes on as it is, with the window's terminal set to pass all. Before `begun`, Control+C, Control+Z and Control+\ wait. Before one of the three is passed on, what the inner terminal still holds is thrown away (`TCIFLUSH`), as a terminal does: a `y` typed at a program that hung must not become a command.
+- **After one of the three was passed on,** the shell asks `sync` as soon as bash waits, whether `ended` came or not, and sends no text before the answer, whose code is the one that counts. Without this the late Control+C hits the next line (seen).
+- **`ready` or an answer to `sync` without `ended`** means that a person's line took the hook away: `back`, then an empty text. Without a Control+C and with both prompts changed, the person sees the prompt they made, and Control+C brings AXIOM's back.
+- **Each `ended` is answered,** also a second one for the same line, which a late Control+C can cause. A mark whose numbers aren't numbers is no mark.
 - **What was typed ahead** is read from the inner terminal between `ended` and `go`, while bash looks away, and becomes the beginning of the next line in the editor. A line end in it counts as Enter. So nothing runs that no one saw.
-- No `ended`, but the inner terminal belongs to bash's own group, nothing has come for 2 seconds and the processor isn't used by it: `back`, once. Else the shell goes on waiting, as any shell does for a program.
 - The folder in a mark: the shell changes to it, so that its completion and prompt agree. If it can't, it shows the name all the same.
 - **`PS0` is never changed in what the keys start,** only in `PROMPT_COMMAND`: bash 5.2 keeps an old pointer to it and prints what lies there by then (seen).
 - Passing on output has a limit of 64 KB held; then the program that prints waits. What looks like the beginning of a mark is held until it is clear, for 100 ms at most, and a mark longer than 64 KB isn't one.
@@ -140,9 +146,16 @@ PROMPT_COMMAND+=(__ax_end); __ax_prompt
 
 - `command_not_found_handle` is `exec /axiom/shell --run "$@"`. So names without `.exe` or in other capitals are found as today, and what isn't there gets today's sentence.
 - Bash doesn't ask it for a name with `/`. When a text is one plain command whose first word has a `/`, isn't there, and is found by `find`, the shell puts the true name in its place.
-- **Refused files.** Today `exec` gives 8 for everything that `identify` refuses, and after an 8 bash reads the file as a script: the lines of a PDF were run as commands (tried). From now on: 13 for a file that `identify` refuses by name or contents, 2 when the program behind `#!` is missing, as on Linux, and 8 only for what could be a script without `#!` or is a broken program. Bash then ends with 126, and the shell adds what `explain` says when the text is one plain command.
+- **Refused files.** Today `exec` gives 8 for everything that `identify` refuses, and after an 8 bash reads the file as a script: the lines of a PDF were run as commands (tried). From now on: 13 for a file that `identify` refuses by name or contents, 2 when the program behind `#!` is missing, as on Linux, and 8 only for what could be a script without `#!` or is a broken program. Bash then ends with 126, or with 127 for the missing one (tried on Linux; in AXIOM the script's lines ran). The shell adds what `explain` says when the text is one plain command whose file is there.
+  The 13 is not Linux's answer, which is 8 for these files too. It is meant, stands in `docs/STATUS.md`, and is a known difference for 100 and 108.
 - Functions for the shell's own commands: `programs`, `poweroff`, `restart`, and `help`, which shows AXIOM's list and hands words behind it to bash's own `help`.
 - Everything else is said in bash's words: jobs, `fg`, mistakes in the language. Today's sentences for those stay on a disk without bash.
+
+### What the tests see
+
+- `driven.rs` says that a Terminal waits when somebody waits for its keys (`waited_for`). A shell that passes keys on always does, so `until_waits` would end while a command still runs. Therefore: a `poll` that asks for `PRI` beside `IN` doesn't count in `sys.rs`, and the shell asks so while a text runs. In return a Terminal counts as waiting when a pseudo-terminal that its front program holds is waited for.
+- Who has the window's terminal (`task::holder`) is the shell, as today, and closing a window goes the same way. In front there is now always the shell too, never the program.
+- Whether a paste is marked goes by who is in front and asked for it (`Tty::marks`). That is always the shell now. So it turns marks off before it passes a text on and on again for its own editor; what a program asks for in between reaches the window through it and counts as the shell's. After each text it puts right what a program left: marks, mouse, pointer, the second screen.
 
 ### Lines that go on
 
@@ -196,6 +209,7 @@ Before a text goes to the kept bash, a second one is asked whether it is whole, 
 ## Tests
 
 - `tests/bash.rs`, without QEMU: `start.bash` under this computer's bash, with the kinds of line that were tried on 2027-01-01; 2,000 times Control+C at random moments, then a line whose answer must be right; typing ahead; a program that prints marks without the key, and looks for the key in its environment. Marks that are cut short, too long, or have nonsense for a number, a byte at a time.
+- In the same file, `read v` left alone for 5 seconds; Control+C in Python's prompt and in `vim` on a number, which stays; `y`, Enter, Control+C at a `sleep`; `readonly c`, `export n=5`, `IFS=e` before the next request.
 - `the_prompt_speaks_bash` in `tests/axiom.rs`, in a Terminal: a variable, an array, a loop over three lines, `$( )`, a function, `cd`; Control+C in `while :; do :; done`, then the variable again; Control+Z, `jobs`, `fg`; `vim`, where this computer has it.
 - `bash_finds_what_the_shell_found`: `HELLO-WINDOWS`, a name that isn't there, a program that can't run: word for word as before. With a PNG, a PDF and a `#!` line that names nothing: none of their lines runs.
 - `bash_that_ends_is_replaced`: `set -e; false`, `exec true`, `kill -9 $$`; then the message, the folder, and a line that works.

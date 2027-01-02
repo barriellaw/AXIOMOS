@@ -381,7 +381,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 115 | All stages | none | Host only. Before stage 2 of 62 |
 | 116 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
 | 117 | All stages | none | **First.** Touches the tests' shared file, so tell the others when it goes in |
-| 118 | All stages | none | Moves `shell.rs`. Changes what `exec` answers for refused files in `exec.rs` |
+| 118 | All stages | `desktop.rs`, `sys.rs` | Moves `shell.rs`. Changes what `exec` answers for refused files in `exec.rs` |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82

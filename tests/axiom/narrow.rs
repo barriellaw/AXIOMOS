@@ -116,8 +116,8 @@ fn other_processors_have_no_other_door() {
     if !ready() { return; }
     let files = [("/programs/doors", &*std::env::current_exe().unwrap()), ("/programs/hello-linux32", Path::new(axiom_host::HELLO32)), ("/programs/attack32", Path::new(axiom_host::ATTACK32))];
     for (name, change) in [("doors-max", [("kvm", "tcg"), ("max", "max"), ("host", "max")]), ("doors-amd", [("kvm", "tcg"), ("max", "qemu64,+smep"), ("host", "qemu64,+smep")])] {
-        let (t, _) = changed_run(name, "echo start\n/programs/hello-linux32 one 'two words'\necho gave $?\n/programs/attack32 syscall\necho syscall gave $?\n/programs/doors --ignored --exact narrow::other_doors --nocapture\n/programs/hello-linux\n", &files, &change, &[], false, ("script finished", 1));
-        has(&t, &[&format!("start\n{}", here(axiom_host::HELLO32, &["one", "two words"])), "\nsyscall gave 132\n", "every door held", "Hello from a Linux program!"]);
+        let (t, _) = changed_run(name, "echo start\n/programs/hello-linux32 one 'two words'\necho gave $?\n/programs/attack32 syscall\necho syscall gave $?\n/programs/attack32 sysenter\necho sysenter gave $?\n/programs/doors --ignored --exact narrow::other_doors --nocapture\n/programs/hello-linux\n", &files, &change, &[], false, ("script finished", 1));
+        has(&t, &[&format!("start\n{}", here(axiom_host::HELLO32, &["one", "two words"])), "\nsyscall gave 132\n", "sysenter gave 132\n", "every door held", "Hello from a Linux program!"]);
     }
 }
 /// What a hostile 32-bit program gets. Its addresses and sizes are answered as on Linux.
@@ -129,7 +129,9 @@ fn a_hostile_32_bit_program_gets_nowhere() {
     let run = "/programs/attack32";
     let ending: String = ["syscall", "wide-syscall", "sysenter", "nowhere", "door", "tables", "selector", "gate"].iter().map(|w| format!("{run} {w}\necho {w} gave $?\n")).collect();
     let t = inside("attack32", &format!("echo start\n{run} places wide\necho gave $?\n{run} stack\n{run} numbers\n{run} numbers\n{ending}/programs/hello-linux\n"), &[("/programs/attack32", Path::new(axiom_host::ATTACK32))]);
-    has(&t, &[&format!("start\n{same}"), "ff7fe000-ffffe000 rw-p 00000000 00:00 0 [stack]\n", "all refused: true\n", "\nsyscall gave 132\n", "wide-syscall gave 132\n", "sysenter gave 139\n", "nowhere gave 139\n", "door gave 139\n", "tables gave 139\n", "selector gave 139\n", "gate gave 139\n", "Hello from a Linux program!", "attack32 asked for unknown 32-bit system call 0\n"]);
+    has(&t, &[&format!("start\n{same}"), "ff7fe000-ffffe000 rw-p 00000000 00:00 0 [stack]\n", "all refused: true\n", "\nsyscall gave 132\n", "wide-syscall gave 132\n", "nowhere gave 139\n", "door gave 139\n", "tables gave 139\n", "selector gave 139\n", "gate gave 139\n", "Hello from a Linux program!", "attack32 asked for unknown 32-bit system call 0\n"]);
+    // An AMD doesn't know `sysenter` here; an Intel knows it and refuses.
+    assert!(t.contains("sysenter gave 132\n") || t.contains("sysenter gave 139\n"), "sysenter wasn't refused:\n{t}");
     let said = t.matches("asked for unknown 32-bit system call").count();
     assert!((10..300).contains(&said), "a program can fill the log: {said}");
 }

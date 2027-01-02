@@ -24,3 +24,6 @@
 
 # The website, getaxiomos.org. Kept on this computer only
 /site/
+
+# Nova, AXIOM's language, and its website, getnovalang.org. A git repository of its own
+/nova/

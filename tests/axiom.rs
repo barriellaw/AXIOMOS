@@ -1404,6 +1404,10 @@ fn attack() {
     assert_eq!((call!(61, kid, 0, 1, 0), call!(39i64 | 1 << 40)), (0, call!(39)));
     call!(62, kid, 9);
     assert_eq!(ended(kid) & 127, 9);
+    // A flag from the time of 16-bit computers, with which the processor refuses the kernel's way back. Every call stopped AXIOM then.
+    let r: i64;
+    unsafe { std::arch::asm!("pushfq", "or qword ptr [rsp], 0x4000", "popfq", "syscall", "pushfq", "and qword ptr [rsp], -0x4001", "popfq", inout("rax") 39i64 => r, out("rcx") _, out("r11") _) };
+    assert_eq!(r, call!(39));
     // The other ways into a kernel that there are on Linux.
     for way in 0..3 {
         let s = ended(child(&|| { call!(157, 4, 0, 0, 0, 0); unsafe { match way { 0 => std::arch::asm!("int 0x80", inout("rax") 20u64 => _), 1 => std::arch::asm!("sysenter", inout("rax") 39u64 => _, out("rcx") _, out("rdx") _), _ => { std::mem::transmute::<u64, extern "C" fn()>(0xFFFF_FFFF_FF60_0000)() } } } }));

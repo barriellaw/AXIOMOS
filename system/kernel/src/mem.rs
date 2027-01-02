@@ -7,6 +7,8 @@ pub const PAGE: u64 = 4096;
 const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
 const NX: u64 = 1 << 63;
 pub const USER_TOP: u64 = 0x7FFF_FFFF_F000;
+/// The same for a 32-bit program, as on Linux.
+pub const NARROW_TOP: u64 = 0xFFFF_E000;
 const HEAP: u64 = 0xFFFF_C000_0000_0000;
 const SCREEN: u64 = 0xFFFF_A000_0000_0000;
 /// Shares the screen's top-level entry, which exists before any program copies those entries.
@@ -362,15 +364,17 @@ pub enum Fault { Ready, /** Nothing of the program's is there. */ Nothing, /** S
 pub const CLOCK: u64 = 0x7FFE_0000;
 #[derive(Clone)]
 pub struct Region { pub start: u64, pub end: u64, pub prot: u8, pub back: Back, /** Making it writable asks for nothing new: it was so before, or the program said that it won't use all of it. */ pub asked: bool }
-pub struct Space { pub cr3: u64, pub regions: Vec<Region>, pub brk0: u64, pub brk: u64, pub clock: bool, /** Pages in use, and the most there ever were. */ pub pages: (u64, u64), /** What the program said about being looked into. Nobody can do that here. */ pub shy: bool }
+pub struct Space { pub cr3: u64, /** Where the program's addresses end. */ pub top: u64, pub regions: Vec<Region>, pub brk0: u64, pub brk: u64, pub clock: bool, /** Pages in use, and the most there ever were. */ pub pages: (u64, u64), /** What the program said about being looked into. Nobody can do that here. */ pub shy: bool }
 
 impl Space {
     pub fn new() -> Option<Space> {
         let cr3 = alloc_user()?;
         let (new, k) = (p2v(cr3) as *mut u64, p2v(kernel_cr3()) as *const u64);
         unsafe { for i in 256..512 { *new.add(i) = *k.add(i); } }
-        Some(Space { cr3, regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })
+        Some(Space { cr3, top: USER_TOP, regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })
     }
+    /// Whether a 32-bit program is in here. Nothing else says so.
+    pub fn narrow(&self) -> bool { self.top != USER_TOP }
     /// Whether the program could write to this file through its memory, now or after asking for it.
     pub fn writes(&self, n: &NodeRef) -> bool { self.regions.iter().any(|r| matches!(&r.back, Back::Shared { node, ro: false, .. } if Rc::ptr_eq(node, n))) }
     pub fn find(&self, a: u64) -> Option<&Region> {
@@ -522,7 +526,7 @@ impl Space {
     pub fn fork(&mut self) -> Option<Space> {
         let mut s = Space::new()?;
         s.regions = self.regions.clone();
-        (s.brk0, s.brk, s.clock, s.shy) = (self.brk0, self.brk, self.clock, self.shy);
+        (s.top, s.brk0, s.brk, s.clock, s.shy) = (self.top, self.brk0, self.brk, self.clock, self.shy);
         let mut ok = true;
         // The new space finds the pages of shared files by itself when it needs them. Only those: a private one may have changed on the disk since.
         for r in self.regions.iter().filter(|r| !matches!(r.back, Back::Shared { .. })) {

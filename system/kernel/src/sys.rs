@@ -2,7 +2,7 @@
 //! AXIOM's own (0xA000 and up) for windows on the desktop.
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use crate::{arch::{self, Frame, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Numbers, Rights, Users, Wires}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
+use crate::{arch::{self, Frame, UCS, UCS32, UDS}, desktop, exec, filter::{self, Say}, fs::{self, Data, Dev, Event, Kind, Node, NodeRef, Open, OpenRef, Pages, What, Way}, rooms::{self, Numbers, Rights, Users, Wires}, lock::{self, Owner, Range}, log_passing, name, mem::{self, Back, R, W, X, get, put, user, user_mut}, random, signal::{self, Ring, To, Told}, sock, task::{self, Action, Fd, cur}, wait::{self, Epoll, Timer}};
 
 pub type Res = Result<u64, i32>;
 /// The call begins again, unless a handler of the program's runs first and doesn't want that.
@@ -18,12 +18,25 @@ pub fn explain(n: i32) -> &'static str {
 
 /// A new thread begins. It may have been ended already, or been sent a signal: it would do one call before anybody looked.
 pub extern "C" fn first(f: &mut Frame) { leave(f) }
+/// The 64-bit way in: the instruction `syscall`. The other one is `sys32::syscall`.
 pub extern "C" fn syscall(f: &mut Frame) {
+    // A 32-bit program reaches this by jumping into 64-bit code. It would get addresses that it can't use.
+    if cur().narrow() {
+        task::fault(f, 4, arch::NOT_HERE, Told { code: 2, error: 0, at: f.rip - 2, more: 0, by: 0 });
+        return leave(f);
+    }
     // 32 bits, for everybody alike: a filter that saw another number than the one that is carried out would hold nobody.
     let n = f.rax as u32 as u64;
-    let a = [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9];
-    if filtered(n, &a, f) { leave(f); return; }
-    let asked = if cur().proc.trace.get() { asks(n, &a) } else { None };
+    made(f, Said { n, processor: filter::PROCESSOR }, Some(n), [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9]);
+}
+/// A call as the program said it: its own number for it, and whose numbers those are.
+#[derive(Clone, Copy)]
+pub struct Said { pub n: u64, pub processor: u32 }
+/// Carries a call out, whichever way it came in: the program's filters first, and every way back through `leave`. `n` is AXIOM's number for it, which is Linux's 64-bit one.
+pub fn made(f: &mut Frame, said: Said, n: Option<u64>, a: [u64; 6]) {
+    if filtered(said, n, &a, f) { leave(f); return; }
+    let asked = if cur().proc.trace.get() { asks(said, n, &a) } else { None };
+    let Some(n) = n else { unknown(&cur().proc, said.n); f.rax = -38i64 as u64; answered(asked, Some(-38)); return leave(f); };
     let r = call(n, a, f);
     let gone = r.is_ok() && matches!(n, 15 | 59 | 60 | 231 | 322); // nobody is left to get the answer
     if n == 15 && r.is_ok() { answered(asked, None); leave(f); return; } // return from a signal: registers are already in place
@@ -35,7 +48,7 @@ pub extern "C" fn syscall(f: &mut Frame) {
             let d = t.deliverable();
             let a = t.proc.actions.borrow()[t.first(d).unwrap_or(64) as usize];
             let restartable = matches!(n, 0..=2 | 16 | 19 | 20 | 40 | 42..=47 | 61 | 72 | 73 | 202 | 247 | 257 | 288 | 318);
-            if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.rip -= 2; f.rax = n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
+            if restartable && (d == 0 || a.handler <= 1 || a.flags & 0x1000_0000 != 0) { f.back(2); f.rax = said.n; drop(asked); leave(f); return; } else { f.rax = -4i64 as u64; }
         }
         Err(TOO_LONG) => { cur().raise_own(25); f.rax = -27i64 as u64; }
         Err(e) => f.rax = -(e as i64) as u64,
@@ -47,16 +60,16 @@ pub extern "C" fn syscall(f: &mut Frame) {
 /// How many lines about calls one start of AXIOM may write while a script runs.
 const TRACE_MAX: u32 = 20_000;
 static TRACED: arch::Global<u32> = arch::Global::new(0);
-/// The first part of a traced call's line. Made before the call, which can change the program's name and
+/// The first part of a traced call's line, with the number that the program said. Made before the call, which can change the program's name and
 /// the memory its path is in.
-fn asks(n: u64, a: &[u64; 6]) -> Option<String> {
+fn asks(said: Said, n: Option<u64>, a: &[u64; 6]) -> Option<String> {
     if *crate::SCRIPTED.get() && *TRACED.get() > TRACE_MAX { return None; }
-    let path = match n {
+    let path = match n.unwrap_or(u64::MAX) {
         2 | 4 | 6 | 21 | 59 | 76 | 80 | 82..=90 | 92 | 94 | 132 | 133 | 137 | 235 | 266 => 0,
         257..=265 | 267..=269 | 280 | 316 | 322 | 332 | 439 => 1,
         _ => 4,
     };
-    let mut s = format!("[trace] {}({}) {n}(", cur().proc.plain_name(), cur().tid);
+    let mut s = format!("[trace] {}({}) {}{}(", cur().proc.plain_name(), cur().tid, if said.processor == filter::PROCESSOR { "" } else { "i386 " }, said.n);
     for (i, v) in a[..4].iter().enumerate() {
         if i > 0 { s += ", "; }
         match if i == path && *v != 0 { text(*v).ok() } else { None } {
@@ -95,20 +108,20 @@ fn gave_up(sig: i32) {
     if matches!(sig, 4..=8 | 11 | 31) { log_passing!("[axiom] {} (pid {}) ended by signal {sig}", cur().proc.plain_name(), cur().proc.pid); }
 }
 /// The program's own filters, before anything else is done or looked at (46). Yes: the call isn't made, and its answer is there.
-fn filtered(n: u64, a: &[u64; 6], f: &mut Frame) -> bool {
+fn filtered(said: Said, n: Option<u64>, a: &[u64; 6], f: &mut Frame) -> bool {
     let t = cur();
     let Some(l) = t.filters.borrow().clone() else { return false };
-    let mut about: filter::About = [n as u32, filter::PROCESSOR, f.rip as u32, (f.rip >> 32) as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut about: filter::About = [said.n as u32, said.processor, f.rip as u32, (f.rip >> 32) as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (to, a) in about[4..].chunks_exact_mut(2).zip(a) { (to[0], to[1]) = (*a as u32, (*a >> 32) as u32); }
     let say = filter::says(l.answer(&about));
-    if t.proc.trace.get() && matches!(say, Say::Signal(_) | Say::EndThread | Say::EndProgram) { answered(asks(n, a), None); }
+    if t.proc.trace.get() && matches!(say, Say::Signal(_) | Say::EndThread | Say::EndProgram) { answered(asks(said, n, a), None); }
     match say {
         Say::Go => return false,
-        Say::Error(e) => { f.rax = -(e as i64) as u64; if t.proc.trace.get() { answered(asks(n, a), Some(-(e as i64))); } }
+        Say::Error(e) => { f.rax = -(e as i64) as u64; if t.proc.trace.get() { answered(asks(said, n, a), Some(-(e as i64))); } }
         // The handler finds the number where it was, and leaves the answer there.
-        Say::Signal(w) => task::forbidden(n, Some(Told { code: 1, error: w as i32, at: f.rip, more: n | (filter::PROCESSOR as u64) << 32, by: 0 })),
+        Say::Signal(w) => task::forbidden(said.n, Some(Told { code: 1, error: w as i32, at: f.rip, more: said.n | (said.processor as u64) << 32, by: 0 })),
         Say::EndThread if task::others(&t.proc) => t.killed.set(Some(31)),
-        Say::EndThread | Say::EndProgram => task::forbidden(n, None),
+        Say::EndThread | Say::EndProgram => task::forbidden(said.n, None),
     }
     true
 }
@@ -170,19 +183,24 @@ fn deliver(f: &mut Frame, sig: i32, told: Told, a: Action) -> Result<(), i32> {
     t.mask.set(t.mask.get() | a.mask);
     if a.flags & 0x8000_0000 != 0 { t.proc.actions.borrow_mut()[sig as usize] = Action::default(); }
     (f.rdi, f.rsi, f.rdx, f.rax, f.rip, f.rsp) = (sig as u64, info, uc, 0, a.handler, sp);
+    // The program may be in 32-bit code of its own. Its handler is 64-bit code, and the processor refuses in the kernel to go to an address above 4 GB otherwise.
+    (f.cs, f.ss) = (UCS, UDS);
     f.rflags &= !0x400;
     Ok(())
 }
 fn sigreturn(f: &mut Frame) -> Res {
     let t = cur();
     let w: [u64; 38] = get(f.rsp)?;
-    if w[21] >= mem::USER_TOP { return Err(14); }
+    // Back to where it was, also into 32-bit code. Anything else in there would be refused in the kernel.
+    let cs = w[23] & 0xFFFF;
+    if w[21] >= mem::USER_TOP || cs != UCS && (cs != UCS32 || w[21] >> 32 != 0) { return Err(14); }
     if w[28] != 0 {
         t.fx().copy_from_slice(user(w[28], 512)?);
         t.fx()[26..28].fill(0); // reserved control bits must stay clear
         t.load_fx();
     }
     [f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14, f.r15, f.rdi, f.rsi, f.rbp, f.rbx, f.rdx, f.rax, f.rcx, f.rsp, f.rip] = w[5..22].try_into().unwrap();
+    (f.cs, f.ss) = (cs, UDS);
     f.rflags = w[22] & 0xCD5 | 0x202;
     t.mask.set(w[37]);
     Ok(0)
@@ -1806,15 +1824,18 @@ fn ask(t: &task::Task, a: &[u64; 6]) -> Res {
 }
 /// Which program was politely declined what, and which was told yes when nothing was done, each once.
 /// Printed when a script ends and not as it happens: the log would land in the middle of what the
-/// program prints. Two lists, so that neither can crowd out the other.
+/// program prints. Lists of their own, so that none can crowd out the others.
 static DECLINED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
 static PRETENDED: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
+/// Numbers from `int 0x80` that `sys32` doesn't have. They are others than those of the two lists above.
+static UNKNOWN: arch::Global<Vec<(String, u64)>> = arch::Global::new(Vec::new());
 fn note(list: &arch::Global<Vec<(String, u64)>>, p: &task::Proc, n: u64) {
     if !*crate::SCRIPTED.get() || list.get().len() >= 256 { return; }
     let name = p.plain_name();
     if !list.get().iter().any(|(a, b)| *a == name && *b == n) { list.get().push((name, n)); }
 }
 fn decline(p: &task::Proc, n: u64) { note(&DECLINED, p, n); }
+fn unknown(p: &task::Proc, n: u64) { note(&UNKNOWN, p, n); }
 /// Sets what a program may have. Nobody gets back what was taken: everybody is the administrator here, so an exception for that one would be none.
 fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
     let mut all = p.limits.get();
@@ -1831,6 +1852,7 @@ fn limit(p: &task::Proc, which: usize, new: [u64; 2]) -> Result<(), i32> {
 fn pretend(p: &task::Proc, n: u64) { note(&PRETENDED, p, n); }
 pub fn log_declined() {
     for (name, n) in DECLINED.get().iter() { log_passing!("[axiom] {name} was refused system call {n}"); }
+    for (name, n) in UNKNOWN.get().iter() { log_passing!("[axiom] {name} asked for unknown 32-bit system call {n}"); }
     for (name, n) in PRETENDED.get().iter() { log_passing!("[axiom] {name} was told yes to system call {n}, which does nothing"); }
 }
 impl mem::Space {

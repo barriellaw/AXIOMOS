@@ -13,6 +13,8 @@ const TOGETHER: usize = 32768;
 /// What a list is told about a call: its number, the kind of processor, the address behind it and its six arguments, low halves first.
 pub type About = [u32; 16];
 pub const PROCESSOR: u32 = 0xC000_003E;
+/// The same for `int 0x80`, whoever uses it: its numbers mean other calls.
+pub const OLDER: u32 = 0x4000_0003;
 
 const PROGRAM: u32 = 0x8000_0000;
 const LOG: u32 = 0x7FFC_0000;

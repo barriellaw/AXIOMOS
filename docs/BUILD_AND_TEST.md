@@ -113,6 +113,16 @@ starts the file as a CD and as a USB stick.
 `AXIOM_PICTURES=FOLDER cargo test --test axiom the_real_brave -- --ignored --nocapture` installs the real one over the Internet, 160 MB, opens a page, saves it, looks at `brave://sandbox` and
 starts AXIOM again. With `AXIOM_FULL=FOLDER/README.md`, where `save-build.sh --to FOLDER` saved a disc, it starts that disc with the commands that stand there. Everything else about it is tested with a made-up package (`tests/axiom/get_brave.rs`).
 
+**A day in Brave** (46, stage 9), with `ffmpeg` and `pdftotext` on this computer:
+
+```
+AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_ -- --ignored --nocapture --test-threads=1 --skip day_long
+AXIOM_DAY=FOLDER AXIOM_PICTURES=FOLDER cargo test --test axiom day_long -- --ignored --nocapture      # 8 hours
+```
+
+`AXIOM_DAY` takes 3 GB: the save disk with Brave, installed once. Delete `brave.version` there to install anew. Each test prints `DAY item | passed or failed | numbers` and leaves AXIOM's log as `log.txt` beside the pictures, and whether the pages look right only somebody who looks at the pictures can say.
+`day_long` writes `long.tsv` beside the pictures, a line a minute. `AXIOM_DAY_HOURS=1 AXIOM_DAY_ROUND=3` tries it in 20 minutes; it then says `tried` and not `passed`, because that is too short to see whether something grows. A processor with fast and slow cores: the tests stay on the fast ones by themselves (`taskset`), because the film fails on a slow one. `AXIOM_DAY_ANY_CORE=1` leaves that out.
+
 ## The launcher, and the full image
 
 `apps/artcraft-launcher/get.sh` gets the ArtCraft launcher from its makers, checks it with `gpg` and puts it into `apps/built/`. With that file there, `cargo run -- --iso FILE --apps` makes the full image. It can't be written into `builds/`.
@@ -403,6 +413,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `much_from_many_services_is_written_down_early` | What services print is written down when all of it together is 1 MB, not only after 30 seconds |
 | `a_program_without_end_is_closed_with_the_reason`, `services_outlast_a_program_that_takes_all_memory` | The message when memory runs out, and that services and turning off go on while a program takes all of it |
 | `timers_ring_as_they_do_on_linux`, `who_sent_a_signal` | `rings` (timers that send a signal; who sent one, to a handler, a signal file and call 128; faults) prints the same on this computer and inside AXIOM. Its part `chip` needs KVM: QEMU's own processor raises neither of the two faults in it as a real one does |
+| `the_log_says_who_gave_up` | A program that ends by signal 4 to 8, 11 or 31 is named in the log, and one that somebody ended with 1, 2, 9, 13 or 15 isn't |
 | `some_timers_there_are_not` | Clocks AXIOM has no timers for, and the 33rd timer. Also a timer without a signal that is off, where Linux before October 2026 answers wrongly |
 | `programs_and_threads_have_a_limit` | The rest of `limits`, only inside AXIOM: threads and programs, what the shell says, and what is kept back for programs that the kernel started |
 | `a_program_larger_than_its_limit_doesnt_start` | `limits` with 100 MB more in its header starts without a limit and with 128 MB, and is refused with 64 MB |
@@ -522,6 +533,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `brave_isnt_offered_where_it_has_no_room` | A small save disk, 1 GB of memory, no save disk, a safe start |
 | `too_little_memory_loses_nothing` | 300 MB of files and 256 MB of memory: AXIOM says so, and the save disk isn't touched |
 | `the_real_brave` | By hand: see "Brave, as a person gets it" |
+| `day_pages`, `day_video`, `day_download`, `day_tabs`, `day_pdf`, `day_clipboard`, `day_long` | `tests/axiom/day.rs`, by hand: a day in Brave, see there |
 | `a_full_image_shows_the_launcher` | By hand, see "The launcher, and the full image" |
 | `folders_are_shared`, `user_rooms`, `an_empty_root_is_empty`, `process_rooms`, `network_rooms` | `rooms PART`, each against a list taken from the manual pages: `folders` (which prints the same here), `users`, `values`, `root`, `numbers`, `counts`, `nets`. Not to be compared with a Linux whose AppArmor gives new user rooms no rights, such as Ubuntu's |
 | `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |

@@ -391,7 +391,7 @@ impl<D: Desktop> Server<D> {
         // The nearest one around it that is still shown.
         let next = |s: &Self, w: u32| { let mut line = vec![]; let mut w = w; while w > ROOT && let Some(v) = s.window(w) { line.push((w, v.mapped)); w = v.parent; } line.iter().rev().take_while(|l| l.1).last().map_or(0, |l| l.0) };
         if self.within(self.input.over, id) { let to = next(self, id); self.cross(to, 0); }
-        if self.within(self.input.focus, id) { let to = match self.input.back { 2 => next(self, id), 1 => self.input.active, _ => 0 }; self.focus_to(to, self.input.back); }
+        if self.within(self.input.focus, id) { let to = match self.input.back { 2 => match next(self, id) { 0 => self.input.active, w => w }, 1 => self.input.active, _ => 0 }; self.focus_to(to, self.input.back); }
     }
     /// A window is about to be gone for good.
     pub fn lost(&mut self, id: u32) {

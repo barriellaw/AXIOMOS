@@ -1,6 +1,6 @@
 # 46. Brave, the ArtCraft launcher and LibreOffice
 
-**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. **Brave was taken out again on 2027-01-01 (`b604829`), until Brave Software has said yes:** see "Putting Brave back". Since the same day AXIOM offers at its first start to fetch Brave's own build from its makers (`58bd413` and the commits after it): see "Get Brave". What stages 7 and 8 say of Brave below is how it was built and how it returns. Stage 9 is not built.
+**Status:** Stage 1 built 2026-12-30 (`eae3b97`, `f6dcf40`): `prctl` does what it says or is refused. Stage 2 built 2026-12-30 (`cd8f6c3`, `cca8744` and the commit after it): the ArtCraft launcher's window opens, and typing finds an app. Stage 3 built 2026-12-30 (`98f06e7` and the commits after it): Brave shows pages from the disk and the web, with its sandbox off. Stage 4a built 2026-12-30 (`8196560` and the commits after it): a program can put filters over its own calls. Stage 4b built 2026-12-30 (`9ec1754` and the commits after it): rooms, and Brave with its sandbox on. Stage 5 built 2026-12-30 (`5d2c449` and the commits after it): the launcher installs AniCraft, which opens and saves a picture. Stage 6 built 2026-12-31 (`73ba195` and the commits after it): LibreOffice opens, changes and saves a text and a table. Stage 7 built 2026-12-31 (`dd8226a` and the commits after it): Brave from its source, brought along with `--apps`. Stage 8 built 2027-01-01 (`16e0b35` and the commits after it): both apps in the menu, links and pages open in Brave, and an image with all of it. **Brave was taken out again on 2027-01-01 (`b604829`), until Brave Software has said yes:** see "Putting Brave back". Since the same day AXIOM offers at its first start to fetch Brave's own build from its makers (`58bd413` and the commits after it): see "Get Brave". What stages 7 and 8 say of Brave below is how it was built and how it returns. Stage 9 works in QEMU, measured there on 2027-01-01 and 2027-01-02, except that in eight hours too much memory goes, which waits for 40, and that the film passes on a fast core only. On the reference PC: not run, waits for 40 and for drivers.
 **Needs first:** 06, 07, 10, 19, 26, 27, 30; 40 on a real PC. Stage 1 needs none of them.
 **Needed by:** 51, 55, 56, 89, 93, 95, and 47 for editors.
 
@@ -46,7 +46,7 @@ allowed it. A browser that asked that way had no sandbox and didn't know. Now it
 - What these three need from the kernel, the window server and the disk.
 - The filter and the separate rooms that Brave's sandbox is made of.
 - The recipe that builds Brave from source, and the one for the launcher.
-- Both present and ready on a fresh AXIOM; Brave as what opens links.
+- The launcher present and ready on a full AXIOM, Brave offered at the first start; Brave as what opens links.
 
 ## Out of scope
 
@@ -578,7 +578,7 @@ With `--script`, `--disk`, `--add`, `--data` and, since stage 8, `--iso` it goes
 - **What is asked for is hostile.** An address is UTF-8, has at most 8,192 bytes, something after `://`, and no space, no control character and no letter that can't be seen. An app gets one argument that begins with `http://`, `https://` or `/`, never one that it could take for an option: the part before `://` is handed on in small letters. No shell is involved.
 - It starts the app apart from whoever asked: a session of its own, `/dev/null` for input and output, no other open file, `/home` as its folder, signals and the rights of new files as at any start, and the same variables that the desktop gives a program, **not those of the program that asked**: an AppImage has paths of its own libraries in them, and Brave would load those. The list of them is in `system/apps.rs`, which the kernel reads too. Control+C, the end of the program that had the link, or its closed terminal don't touch the app.
 - It doesn't wait for the app, because many programs wait for it. For an app with `person yes` it makes the room itself, with the function that `as-person` uses, so that it knows whether the app's own program began. It ends with 0 when that is so, 1 for a wrong use, 2 when the file isn't there, 3 when nothing opens that, 4 when it couldn't be started. So does `xdg-open` elsewhere. Many programs read neither that nor what it says: where its errors don't go to a terminal, it also shows its sentence in a message.
-- Without an app for it: `Nothing here opens web pages. Brave comes with AXIOM's full image.`
+- Without an app for it: `Nothing here opens web pages yet.`, and where `Get Brave` is, that it can be had there.
 - Whether a browser is open already is the browser's business: Brave finds its first window through its profile and gives it the address. Then it asks to lie above all others (`ConfigureWindow`), and its window comes in front of what covers it, also after it was put away: otherwise a person who clicked would see nothing.
   For that there is `WIN_RAISE` (`0xA02A`: window; 0 when done, 9 for a window that isn't the caller's), which the X server calls for a shown window of a program that asks to be on top of all, not for menus and not above one certain other. A box for a file or a question comes along in front of its window. It gives no more than opening a new window does: whoever asks all the time can take the front, and with it the next keys, while a person types elsewhere. Once for each key or click, or two programs that both want to be in front would fight without end.
 - **In Files,** a double-click on an `.html` or `.htm` file goes to `/axiom/open` when an app says that it opens `html`. That goes by the name alone, before anything looks into the file. Without such an app everything is as before, and Notes opens a page. `.pdf` the same, else what was said before. Brave says `pdf`, because one was seen in it on 2027-01-01.
@@ -596,7 +596,7 @@ The key was published in the same release as the files and nowhere else that we 
 ### Two images
 
 `axiom.iso` stays small and is what `save-build.sh` makes. `cargo run -- --iso FILE --apps` makes
-the full one, with Brave and the launcher in it. **The full
+the full one, with the launcher in it (and Brave, once it is back). **The full
 image never goes in `builds/`**, and isn't given to anyone before Brave's answer: making one says so, and a place in `builds/` is refused, also by way of a link, and also for a disk with `--apps`. The full one is
 what a person who installs AXIOM should get; the small one is for work on AXIOM.
 
@@ -639,6 +639,81 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 3. That version will be old by then. Enter the newest in the recipe and build it, which takes about 21 minutes to fetch and 2 hours and 16 minutes to compile.
 4. Before anybody else gets it: Brave Software's yes in writing, for the name and the logo; a `Release` build, which needs `brave_services_key`; and an answer about licences for H.264 and AAC. All of it is under "Open questions".
 
+### A day in it (stage 9)
+
+Written on 2027-01-01, before anything was measured. Each item is a test of its own in `tests/axiom/day.rs`, by hand, because they need the Internet, the real Brave, `ffmpeg` and `pdftotext`. Each is run three times, and all three have to pass.
+
+**The same for all:** Brave is the makers' own package, installed by `Get Brave` and started from the menu with no options of ours. 2,560 MB of memory, KVM, a fast core where the processor has slow ones too (added after measuring, see below), a save disk of 2,560 MB, the network open. At the beginning of every run `brave://sandbox` says `You are adequately sandboxed.`, and `/proc` says of every page's process that it has no rights, a filter, and a room for numbers that nobody else is in: the first is only what Brave believes. A page's process is a copy of Brave's zygote and can't be told from it by its line, so every process with that line is looked at, and only the zygote and its one helper may be otherwise.
+**No program may end in a way that it didn't choose.** AXIOM shows a message only for a program that owned a window, and a page's process owns none, so AXIOM's log is searched for `no memory left`, `fault vec`, `ended by its own filter` and `ended by signal`. The last is there since this stage: a program that finds a fault in itself calls `abort`, and nothing told of that (`the_log_says_who_gave_up`). One exception, because it is known and does no harm: Brave's graphics process ends twice at the start, for want of `libGL.so.1`.
+
+| Item | Passes when |
+|---|---|
+| Ten pages, without signing in | The title is there within 60 seconds, the wheel moves the page, and somebody who looks at the pictures finds its text and pictures right |
+| A film | 60 seconds of VP9, 1280 by 720, 30 pictures a second, with a tone of 440 Hz in Opus, from the disk and as wide as the page. It plays to its end within 66 seconds, loses at most a tenth of its pictures, and at least 55 seconds of sound with 440 Hz, 9 more or fewer, reach the sound card |
+| A download | 50 MB from a server inside AXIOM are in `/home/Downloads`, and after a restart their SHA-256 is right |
+| 30 tabs | 30 different pages from the disk, each with 200 paragraphs and a script that holds 5 MB. Ctrl+Tab through all of them shows each one's title and colour within 20 seconds. Brave may load one again; one that crashed has no colour |
+| A PDF | Ctrl+P, `Save as PDF`, the box for the file. After a restart `pdftotext` on this computer finds the words of the page |
+| Copy and paste | Two lines with `ü` and `€` go from a page to Notes, and with one letter more from there into a page's field, unchanged to the byte |
+| Eight hours | As below |
+
+**The pages:** `en.wikipedia.org/wiki/Operating_system`, `github.com/rust-lang/rust`, `bbc.com/news`, `developer.mozilla.org`, `doc.rust-lang.org/book`, `openstreetmap.org`, `archive.org`, `news.ycombinator.com`, `duckduckgo.com/?q=weather` and the film "Big Buck Bunny" on `youtube.com`.
+To spare: `rust-lang.org`, `gutenberg.org`, `kernel.org`. One of them takes the place of a page that wants to know first whether a person is there, or shows nothing but a question about cookies.
+
+**Eight hours:** ten tabs stay open: Brave's own first one, eight pages from the disk and the page that is clicked. Pages from the Internet are opened and closed again, so that a site that grows by itself isn't taken for AXIOM. Every ten minutes one of the pages above, a page from the disk, the film, and a line to Notes and back. Every hour a download, a PDF, a picture of the screen, and a look at each of the eight pages from the disk, which have to be there with their title and colour; the download and the PDF before them are deleted first. Without a file for the sound: eight hours are more than a WAV holds.
+Every minute, but not in the middle of the film, a line says how much memory is free, how large `/home` and `/var/tmp` are (both lie in memory), how many programs there are, and how long it took from a click on a page until its title had changed. It passes when
+
+- no item failed twice in a row, and nothing ended as above;
+- the median of free memory in the last hour is at most a tenth below that of the second hour, whatever holds it. Files that grow without end are a failure too: in the last three hours they grow by at most a tenth of what was free in the second;
+- the median click takes at most twice as long in the last hour as in the first, and none took more than 10 seconds. About 200 ms of each are Brave's own (*guessed*: Chromium collects changes of a title for that long);
+- AXIOM then turns off, and after a restart the last download and the last PDF are there.
+
+**What was measured on 2027-01-01,** with Brave 1.101.68 from its makers, on a computer with 28 processors and KVM, up to nine AXIOMs side by side:
+
+| Item | Before anything was mended | After, three runs or more |
+|---|---|---|
+| Ten pages | One run: all ten came, and the three to spare | Passed six times. Titles after 0.4 to 1.1 s; all thirteen looked at, and right |
+| A film | Five runs: 307 and 308 of 1,800 pictures lost, and on fast cores 409 to 446, **failed** | On fast cores passed 53 times out of 53: 3 to 113 lost, and 440 Hz for a minute. On slow cores **failed** every time, see below |
+| A download | Two runs: 50 MB in 5.3 and 5.5 s. Whether they were right wasn't looked at | Passed: 5.0 to 5.5 s, the SHA-256 right after a restart |
+| 30 tabs | Five runs, one of them with 4 GB: nothing could be typed after the ninth tab, **failed** | Passed. The slowest was there after 0.2 s. 188 to 225 MB free with all 30, 101 at the least |
+| A PDF | Two runs: the file was made. Its text wasn't looked at | Passed: 52 KB, `pdftotext` finds the words |
+| Copy and paste | Two runs: the text arrived unchanged | Passed, unchanged to the byte |
+| Eight hours | Not run | Once, in the night to 2027-01-02: all passed but memory. 19% less was free at the end, **failed**, waits for 40, see below |
+
+"Before" has fewer than three runs: nothing behind the ninth tab could be measured until the first fault was mended.
+After the two mends one PDF and one copy were still counted as failed, by the test and not by AXIOM: it didn't allow for a line that `pdftotext` breaks, and it didn't answer Notes, which asks about text that isn't saved.
+The last three runs of each are with a stricter look at the processes and the log, after a review. In one of them a page stayed open because Ctrl+W did nothing (*guessed*: the page was still busy).
+**The film passes on a fast core, and fails on a slow one.** AXIOM has one processor, and this computer, an i7-14700, has fast cores and slow ones. Where Linux puts AXIOM makes a difference, so it was measured on each kind, pinned, three to six films at a time beside each other:
+
+| Pictures lost of 1,800, 180 may be | At first | Shadows mended | The sound's place mended too |
+|---|---|---|---|
+| On fast cores | 409, 409, 446 | 66 films: 8 of them lost 191 to 281, the others 2 to 147 | 53 films: 3 to 113 |
+| On slow cores | 797, 829, 832 | 343 to 407 in six films, 238 to 370 in six later ones | 252, 278, 279, 283, 290, 301 |
+
+The last two columns on slow cores can be compared only by the six later films, which took turns with the mended ones on the same cores: there no clear difference was seen. The films of the runs of `day_long` aren't among these.
+
+The rule was written without thinking of this. On 2027-01-01 the owner decided that the film counts on a fast core; `day.rs` stays on those by itself. They were told then that slow cores were the only cause. They aren't: the first run of eight hours stayed on fast cores and failed after two, because two films in a row lost 285 and 181. That was the third fault below. **On a slow core the film doesn't pass,** with or without it. What would help there wasn't looked into.
+Cores that share their work, or the computer's power, with others are slower too: beside up to nine more AXIOMs a film lost 186 on a fast core, with a first version of the third mend, and 455 to 707 on slow ones.
+
+**The eight hours,** with `f9f2781`, from 21:38 to 05:39. Afterwards only the sound of programs with little waiting was changed; for blocks like Brave's the old and the new reckoning gave the same answers, in 12 million tries. With the last version the five other items passed once more, and the film was played six times on fast cores: 24, 26, 33, 60, 63 and 83 of 1,800 pictures were lost, and one had a hole of 16 ms in its sound. Every ten minutes' page, leaf and line to Notes came, 48 of each, and all eight downloads and PDFs; the last ones were there after a restart. Nothing ended by itself. 45 of 48 films passed.
+
+| Hour | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Free, MB (median) | 913 | 800 | 712 | 693 | 690 | 662 | 659 | 651 |
+| `/home` and `/var/tmp`, MB | 147 | 210 | 267 | 275 | 276 | 293 | 293 | 294 |
+| A click, ms | 213 | 212 | 214 | 214 | 214 | 214 | 214 | 214 |
+
+- *Memory.* From the second hour to the last, 149 MB less were free, and the files had grown by 84. That is 19% less, where a tenth may be. **So this doesn't pass.** When the run was made, this spec and `day_long` allowed for what the files grew by, and then it is 8% and `day_long` said `passed`; the plan that the owner had approved didn't allow for it. On 2027-01-02 the owner decided that the plan's rule stays, and that this waits for 40, which takes files out of memory. What holds the other 65 MB wasn't looked for in this run. Most of it went in the second and third hour; in the last three the files grew by 1 MB and 11 MB went. In tries of ten minutes only pages from the Internet made anything grow: Brave's store, which has up to twice its bytes in memory. 140 MB were free at the least.
+- *The films that failed* lost 370, 359 and 652, never two in a row. They fell into times when other programs kept this computer 61, 62 and 93% busy; during the 45 others it was 31% at the most, and they lost 2 to 89. That the one comes from the other is *guessed*.
+- The slowest click took 0.3 s.
+
+**Three faults, all in what was built already:**
+
+- *The keyboard went to nobody.* Brave gives it to a bubble without a frame, which it opens at the tenth tab, to go back to the window around it. Around a bubble is only the screen, and the X server then gave the keyboard to nobody, for good. Now that means the window in front, as it does everywhere else (`a_bubble_that_goes_gives_the_keyboard_back`).
+- *The shadows of windows took half of the time.* For every new picture the desktop mixed eight layers of shadow over the whole area of each window, which then covered them. With four windows that took 15 ms of the 33 that a film has for a picture. Now a shadow is only drawn where it is seen, and looks the same to the dot (`a_shadow_is_only_drawn_where_it_is_seen`).
+- *The sound's place jumped.* Brave takes a film's time from how far the sound card has got, and `/dev/dsp` told that in whole pieces of 10 ms, sometimes two at once. How these jumps lay against the screen's pictures stayed the same for a whole film, so most films lost few pictures and some lost hundreds. Now the place moves evenly ("The place moves evenly" in [10](10-sound.md); `the_place_moves_evenly`).
+
+Not AXIOM's: the bubble takes what is typed at that moment, once, and Brave leaves out a click on a page that it hasn't drawn yet (*guessed* for the second). No item fails because of an emoji that is an empty box, or of the button in the bar, which loses its light while a hint is up; both are in `docs/STATUS.md`.
+
 ## Stages
 
 1. **`prctl` answers truthfully.** No other stage or spec needed. Built.
@@ -651,17 +726,19 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 7. **The Brave recipe**: built from source, its sum recorded, that build used in all tests. Built.
 8. **On from the start:** the full image, icons in the menu, links open in Brave, the launcher's recipe ("On from the start" above). Built. Before anybody gets that image: Brave's answer, and a `Release` build.
 9. **A day in it:** ten named web pages, a video, a download, 30 tabs, printing to PDF, copy and
-   paste with Notes.
+   paste with Notes ("A day in it" above). In QEMU: done but for memory in eight hours, which waits for 40. On the reference PC: open, waits for 40 and for drivers.
 
 ## Done when
 
 - Everything in stage 9 works with the sandbox on, for 8 hours, on the reference PC.
-- A fresh full image shows Brave and the ArtCraft launcher in the menu, and both open without a
-  download.
+- A fresh full image shows the ArtCraft launcher in the menu, which opens without a download, and
+  `Get Brave`, which installs Brave. With Brave back on the image ("Putting Brave back"), both open without a download.
 - PhotoCraft or another Craft app, installed by the launcher inside AXIOM, opens and saves a
   picture.
 
 ## Tests
+
+Tests named here that need a Brave on the disk went with `b604829` and come back with it ("Putting Brave back"). Stage 9 uses the makers' own package.
 
 - `others_go_on_when_many_end`: how long nobody else has a turn when hundreds of threads or programs end that are taken over and asked for signals.
 - `prctl_tells_the_truth`: names, signals, children and flags compared with this computer's Linux through a small
@@ -703,6 +780,7 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 - `a_window_fits_the_screen`: a program with a window larger than the screen, one that grows, and one that must be larger; what it is told, and that its last row can be clicked.
 - `tests/xserver.rs`: sizes with and without hints, hints with every kind of nonsense, a request that is cut to what is there already, menus and windows not yet shown, which nothing cuts; without a limit everything as in Xvfb.
 - `src/image.rs`: a disk with GTK has the three files, none of them names anything but the base packages, and a disk without GTK has none; what `fc-match` makes of `fonts.conf`.
+- Stage 9, by hand: `day_pages`, `day_video`, `day_download`, `day_tabs`, `day_pdf`, `day_clipboard` and `day_long`, as in "A day in it". On every test run, for what they found: `a_bubble_that_goes_gives_the_keyboard_back` (`tests/xserver.rs`) and `a_shadow_is_only_drawn_where_it_is_seen` (`tests/font.rs`).
 - Stage 8. `tests/apps.rs`: what the workshop writes, icons, lies in an `App` file, `.tar.gz`, and `get.sh` with changed files and another key. `tests/open.rs`: every row of the table, and arguments made at random. `programs_come_forward`, `a_box_comes_forward_with_its_program`, `apps_are_in_the_menu`, `a_link_opens_in_an_app`, `what_a_link_opened_stays` with a small app made for the test, so that they run everywhere; `lies_under_apps_do_no_harm` for the menu, `lies_under_apps_open_nothing` for `open`, and `a_full_disc_has_its_apps`, as a CD and as a stick.
   With the real ones, `SKIPPED` without their files: `brave_opens_from_the_menu`, `the_launcher_opens_from_the_menu`, `a_link_opens_in_brave`, `a_link_in_the_launcher_opens_in_brave`, `brave_shows_a_pdf`, `brave_opens_after_a_hard_end`. By hand `a_full_image_shows_brave_and_the_launcher`.
 - `attack`: `SCREEN` with any number (stage 6); `WIN_FOR` for another program's window, for nobody and with any number, messages of a megabyte (5); seals while another program has the memory, and thousands of threads listed (stage 3); filters with jumps outside, loads outside, 4097 instructions, a list at a kernel's address, thousands of lists let go at once, another program's thread through `tgkill`, a number with more than 32 bits, `int 0x80` and `sysenter` (4a);
@@ -720,8 +798,7 @@ Commit `b604829` took out only what is Brave's own: `apps/brave/`, its tests (`t
 - The launcher's paid parts? The apps it installs are free; making pictures with AI in ArtCraft
   uses services that cost money. Default: AXIOM says nothing and pays nothing; the launcher tells
   people itself.
-- MIT-SHM makes drawing faster. Default: no at first, since Brave opened without it; look at it
-  when measuring stage 9.
+- MIT-SHM makes drawing faster. Default: no. Measured in stage 9: while a film of 1280 by 720 runs, the X server takes 12 of 100 parts of the processor, and the film stays within its limit without it on a fast core. On a slow one it doesn't, and whether this would be enough there isn't known.
 
 ## Documents to write from
 

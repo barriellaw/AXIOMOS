@@ -113,7 +113,7 @@ fn lines_with_names_have_their_own_macro() {
     while let Some(f) = folders.pop() {
         for e in std::fs::read_dir(f).unwrap() { let p = e.unwrap().path(); if p.is_dir() { folders.push(p); } else { all += &std::fs::read_to_string(p).unwrap(); } }
     }
-    for what in ["{name} was refused system call", "{name} was told yes to", "{} asked for unknown system call", "{} (pid {}) fault vec", "Linux programs can't open windows: {e}", "script: {e}", "Notes can't open {}",
+    for what in ["{name} was refused system call", "{name} was told yes to", "{} asked for unknown system call", "{} (pid {}) fault vec", "{} (pid {}) ended by signal", "Linux programs can't open windows: {e}", "script: {e}", "Notes can't open {}",
         "question: {}", "{says}", "network: {}{guess}, no gateway", "network: {}{guess}, gateway"] {
         let said: Vec<&str> = all.match_indices(&format!("[axiom] {what}")).map(|(i, _)| &all[..i]).collect();
         assert!(!said.is_empty() && said.iter().all(|before| before.ends_with("log_passing!(\"")), "{what}");

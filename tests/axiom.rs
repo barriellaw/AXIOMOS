@@ -6,6 +6,8 @@ mod common;
 mod made_font;
 #[path = "axiom/get_brave.rs"]
 mod get_brave;
+#[path = "axiom/day.rs"]
+mod day;
 use common::*;
 
 #[test]
@@ -393,6 +395,18 @@ fn some_timers_there_are_not() {
     if !ready() { return; }
     let t = inside("rings-own", "/programs/facts own\n", &[("/programs/facts", Path::new(axiom_host::RINGS))]);
     has(&t, &["clocks: [-95, -95, -95, -95, -95, -95], [-1, -1]\nsilent and off: 0, (0, 0)\nthe most: 0 31 -11, one place free again: 0 5\nended with 0\n"]);
+}
+/// A program that finds a fault in itself calls `abort`, and one that caught its own fault sends the signal once more: nothing else would tell that it ended so. Signals that somebody sends to end one aren't told.
+#[test]
+fn the_log_says_who_gave_up() {
+    if !ready() { return; }
+    let t = inside("gaveup", "busybox sh -c 'for s in 4 5 6 7 8 11 31 1 2 9 13 15; do busybox sh -c \"echo pid \\$\\$ had $s; kill -$s \\$\\$\"; done; trap \"\" 6; kill -6 $$; echo went on'\n", &[]);
+    for l in t.replace('\r', "").lines().filter_map(|l| l.strip_prefix("pid ")) {
+        let (pid, s) = l.split_once(" had ").unwrap();
+        assert_eq!(t.contains(&format!("(pid {pid}) ended by signal {s}")), ["4", "5", "6", "7", "8", "11", "31"].contains(&s), "{s}\n{t}");
+    }
+    assert_eq!((t.matches(") ended by signal ").count(), t.matches(" had ").count()), (7, 12), "{t}");
+    has(&t, &["went on"]);
 }
 #[test]
 fn who_sent_a_signal() {

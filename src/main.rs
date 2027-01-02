@@ -161,7 +161,7 @@ fn start(w: &Want, disk: &Path, data: Option<(PathBuf, std::fs::File)>) -> io::R
 }
 /// Brave takes half a gigabyte, twice that while it is updated, and each half of the file has to hold everything. The file takes up only what is used.
 const ROOM: u64 = 2560 << 20;
-/// For a start with a window or with kept files, which are all in memory: installing Brave needs this much. With more than 2,816, this kind of computer puts some of it where AXIOM doesn't look.
+/// For a start with a window or with kept files, which are all in memory: installing Brave needs this much. More works too: with 4,096, files filled 3.8 GB.
 const MEMORY: [&str; 2] = ["-m", "2560"];
 /// The file AXIOM keeps its files in, made first when it isn't there. Holding on to it tells
 /// another start of AXIOM that it is in use.

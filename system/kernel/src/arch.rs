@@ -217,6 +217,7 @@ pub fn init(tsc_hz: u64) {
         let dpl = if matches!(v, 3 | 4 | 0x80) { 3 } else { 0 };
         *e = [h & 0xFFFF | 0x08 << 16 | ist << 32 | (0x8E | dpl << 5) << 40 | (h >> 16 & 0xFFFF) << 48, h >> 32];
     }
+    // `lldt 0`: there is no table of a program's own. After the processor is turned on there is one, at address 0, where a program could put a gate into the kernel.
     unsafe {
         let gp: [u16; 5] = dtr(119, g.as_ptr() as u64);
         let ip: [u16; 5] = dtr(4095, idt.as_ptr() as u64);

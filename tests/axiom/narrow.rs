@@ -20,8 +20,7 @@ fn a_32_bit_linux_program_says_the_same_as_on_linux() {
 unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn sigaction(n: i32, new: *const Act, old: *mut Act) -> i32; }
 #[repr(C)]
 struct Act { who: usize, mask: [u64; 16], flags: i32, own: usize }
-#[allow(unused_unsafe)]
-macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n as i64 $(, $a as u64)*) } } }
+macro_rules! call { ($n:expr $(, $a:expr)*) => {{ #[allow(unused_unsafe)] let r = unsafe { syscall($n as i64 $(, $a as u64)*) }; r }} }
 fn hears(sig: i32, who: usize, flags: i32) { assert_eq!(unsafe { sigaction(sig, &Act { who, mask: [0; 16], flags: 4 | flags, own: 0 }, std::ptr::null_mut()) }, 0); }
 /// Memory that 32-bit code can reach: the way back at 0x80, the code at 0x100, words at 0x800, and a stack that ends at 0xF000.
 const LOW: u64 = 0x2000_0000;
@@ -116,7 +115,7 @@ fn other_doors() { doors(); println!("every door held"); }
 fn other_processors_have_no_other_door() {
     if !ready() { return; }
     let files = [("/programs/doors", &*std::env::current_exe().unwrap()), ("/programs/hello-linux32", Path::new(axiom_host::HELLO32)), ("/programs/attack32", Path::new(axiom_host::ATTACK32))];
-    for (name, change) in [("doors-max", [("kvm", "tcg"), ("host", "max")]), ("doors-amd", [("max", "qemu64,+smep"), ("host", "qemu64,+smep")])] {
+    for (name, change) in [("doors-max", [("kvm", "tcg"), ("max", "max"), ("host", "max")]), ("doors-amd", [("kvm", "tcg"), ("max", "qemu64,+smep"), ("host", "qemu64,+smep")])] {
         let (t, _) = changed_run(name, "echo start\n/programs/hello-linux32 one 'two words'\necho gave $?\n/programs/attack32 syscall\necho syscall gave $?\n/programs/doors --ignored --exact narrow::other_doors --nocapture\n/programs/hello-linux\n", &files, &change, &[], false, ("script finished", 1));
         has(&t, &[&format!("start\n{}", here(axiom_host::HELLO32, &["one", "two words"])), "\nsyscall gave 132\n", "every door held", "Hello from a Linux program!"]);
     }
@@ -149,6 +148,32 @@ fn file(kind: u8, processor: u8, entry: u32, parts: &[[u32; 5]], change: impl Fn
     change(&mut b);
     b
 }
+/// A 64-bit one, that begins at 0x40_0800, with one more part and these bytes in it.
+fn file64(part: [u64; 7], bytes: &[(usize, &[u8])]) -> Vec<u8> {
+    let mut b = vec![0u8; 4096];
+    b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    (b[16], b[18], b[20], b[32], b[52], b[54], b[56]) = (2, 62, 1, 64, 64, 56, 2);
+    b[24..32].copy_from_slice(&0x40_0800u64.to_le_bytes());
+    for (i, w) in [[1u64 | 7 << 32, 0, 0x40_0000, 0x40_0000, 4096, 4096, 4096], part].concat().iter().enumerate() { b[64 + i * 8..72 + i * 8].copy_from_slice(&w.to_le_bytes()); }
+    for (at, with) in bytes { b[*at..at + with.len()].copy_from_slice(with); }
+    b
+}
+/// The processor has a second table for descriptors, the program's own. After it is turned on that lies at address 0 and counts as there, until the kernel
+/// says that there is none. A program may put a part of itself at 0x1000: whatever it writes there would be descriptors, also one that leads into the kernel.
+#[test]
+fn a_program_has_no_table_of_its_own() {
+    if !ready() { return; }
+    // At 0x1C00 data for programs, and at 0x1C10 a gate: whoever calls it goes on as the kernel, at 0x40_0900.
+    let table = [0x00CF_F300_0000_FFFFu64, 0, 0x0040_EC00_0008_0900, 0].map(u64::to_le_bytes).concat();
+    let with = |code: &[u8]| file64([1 | 7 << 32, 0xC00, 0x1C00, 0x1C00, 32, 32, 4096], &[(0xC00, &table), (0x800, code), (0xA00, &[0, 0, 0, 0, 0x17, 0x1C])]);
+    // mov eax, 0x1C07; mov ds, eax; or: call far [0x40_0A00]. Then: xor edi, edi; mov eax, 231; syscall.
+    let end: &[u8] = &[0x31, 0xFF, 0xB8, 231, 0, 0, 0, 0x0F, 0x05];
+    let files = [("data", with(&[&[0xB8, 0x07, 0x1C, 0, 0, 0x8E, 0xD8], end].concat())), ("gate", with(&[&[0xFF, 0x1C, 0x25, 0, 0x0A, 0x40, 0], end].concat()))].map(|(n, b)| { let p = temp(&format!("own-table-{n}")); fs::write(&p, b).unwrap(); (format!("/programs/{n}"), p) });
+    let extra: Vec<(&str, &Path)> = files.iter().map(|(n, p)| (&n[..], p.as_path())).collect();
+    let t = inside("own-table", "/programs/data\necho data gave $?\n/programs/gate\necho gate gave $?\n/programs/hello-linux\n", &extra);
+    for (_, p) in &files { let _ = fs::remove_file(p); }
+    has(&t, &["data gave 139\n", "gate gave 139\n", "Hello from a Linux program!"]);
+}
 #[test]
 fn odd_32_bit_files_are_explained() {
     if !ready() { return; }
@@ -160,7 +185,7 @@ fn odd_32_bit_files_are_explained() {
     let all: Vec<(&str, &str, Vec<u8>)> = vec![
         ("good", "0", file(2, 3, start, &[one], plain)),
         ("moves", "85", file(3, 3, 0x800, &[[1, 0, 0, 4096, 4096]], plain)),
-        ("dynamic", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet. 32-bit programs that bring everything along can start.", file(2, 3, start, &[one, [3, 0xF00, 0x40_0F00, 19, 19]], plain)),
+        ("dynamic", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet.\ngave 126", file(2, 3, start, &[one, [3, 0xF00, 0x40_0F00, 19, 19]], plain)),
         ("image", "It was made for 32-bit computers. AXIOM opens 64-bit AppImages so far.", file(2, 3, start, &[one], |b| b[8..11].copy_from_slice(b"AI\x02"))),
         ("arm", FOREIGN, file(2, 40, start, &[one], plain)),
         ("x32", FOREIGN, file(2, 62, start, &[one], plain)),
@@ -181,15 +206,7 @@ fn odd_32_bit_files_are_explained() {
         ("lost", "126", file(2, 3, 0xFFFF_F000, &[one], plain)),
         ("nowhere", "139", file(2, 3, 0x1000, &[one], plain)),
         ("stack", "139", file(2, 3, 0xFFFF_0000, &[one], plain)),
-        ("mixed", "126", { // A 64-bit program that names a 32-bit one as its loader.
-            let mut b = vec![0u8; 4096];
-            b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-            (b[16], b[18], b[20], b[24], b[32], b[52], b[54], b[56]) = (2, 62, 1, 0, 64, 64, 56, 2);
-            b[24..32].copy_from_slice(&0x40_0800u64.to_le_bytes());
-            for (i, w) in [[1u64 | 7 << 32, 0, 0x40_0000, 0x40_0000, 4096, 4096, 4096], [3, 0xF00, 0x40_0F00, 0x40_0F00, 15, 15, 1]].concat().iter().enumerate() { b[64 + i * 8..72 + i * 8].copy_from_slice(&w.to_le_bytes()); }
-            b[0xF00..0xF0E].copy_from_slice(b"/programs/good");
-            b
-        }),
+        ("mixed", "126", file64([3, 0xF00, 0x40_0F00, 0x40_0F00, 15, 15, 1], &[(0xF00, b"/programs/good")])), // A 64-bit program that names a 32-bit one as its loader.
         ("large", "0", file(2, 3, start, &[one, [1, 0, 0x50_0000, 0, 0xE000_0000]], plain)),
     ];
     let files: Vec<_> = all.iter().map(|(n, _, b)| { let p = temp(&format!("odd32-{n}")); fs::write(&p, b).unwrap(); (format!("/programs/{n}"), p) }).collect();

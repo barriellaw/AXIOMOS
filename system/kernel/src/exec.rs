@@ -63,7 +63,7 @@ fn recognise(name: &str, b: &Peek, there: &dyn Fn(&str) -> bool) -> About {
         let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }
-            if narrow { return no(Family::Linux, "32-bit Linux program", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet. 32-bit programs that bring everything along can start."); }
+            if narrow { return no(Family::Linux, "32-bit Linux program", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet."); }
             if !there(i) { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.", name::shown(i))); }
         } else if elf.kind == 3 && elf.entry == 0 { return no(Family::Linux, "Linux library", "This is a library that other programs use, not a program."); }
         return ok(Family::Linux, if narrow { "32-bit Linux program" } else { "Linux program" });

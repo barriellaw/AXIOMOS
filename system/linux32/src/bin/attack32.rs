@@ -59,7 +59,7 @@ fn sysenter() { unsafe { asm!("mov eax, 20", "sysenter", out("eax") _, out("ecx"
 fn wide() {
     let r: i32;
     unsafe { asm!("push 0x33", ".byte 0x68", ".long 9f", "retf",
-        // 64-bit code: shl rbx, 32; or rbx, 1; bts rcx, 63; bts rdx, 40; bts rax, 50; int 0x80. Then back: push 0x23; push 5f; retfq.
+        // 64-bit code: bts rbx, 32; bts rcx, 63; bts rdx, 40; bts rax, 50; int 0x80. Then back: push 0x23; push 5f; retfq.
         "9:", ".byte 0x48,0x0F,0xBA,0xEB,0x20", ".byte 0x48,0x0F,0xBA,0xE9,0x3F", ".byte 0x48,0x0F,0xBA,0xEA,0x28", ".byte 0x48,0x0F,0xBA,0xE8,0x32", "int 0x80",
         ".byte 0x6A,0x23,0x68", ".long 5f", ".byte 0x48,0xCB", "5:",
         inout("eax") 4 => r, in("ebx") 1, in("ecx") b"with upper halves\n".as_ptr(), in("edx") 18) }

@@ -128,6 +128,7 @@ impl Voice {
     fn waiting(&self) -> usize { self.v.borrow().waiting() }
     pub fn room(&self) -> usize { self.v.borrow().room() }
     pub fn block(&self) -> usize { self.v.borrow().block() }
+    pub fn ready(&self) -> bool { self.v.borrow().ready(arch::now_ns()) }
     pub fn write(&self, b: &[u8]) -> usize { self.v.borrow_mut().write(b) }
     /// Whether everything that was written has been heard.
     fn silent(&self) -> bool { self.waiting() == 0 && SOUND.get().heard() >= self.last.get() }
@@ -155,7 +156,7 @@ impl Voice {
             0xC0045005 => { if n != 0 { v.set_wide(n != 8); } one(if v.wide() { 16 } else { 8 }) }
             0xC0045004 => one(v.block()),
             0xC004500A => { v.set_shape(n as u32); [n, 0, 0, 0] }
-            0x800C5012 => { let [all, blocks, at] = v.place(); [all, blocks, at, 0].map(|n| n as i32) }
+            0x800C5012 => { let [all, blocks, at] = v.place(arch::now_ns()); [all, blocks, at, 0].map(|n| n as i32) }
             // It plays as soon as something was written, and can't be held. Without the bit for playing, ALSA wants it to stop at once.
             0x40045010 => { if n & 2 == 0 { v.reset(); } one(0) }
             0x80045010 => one(2),

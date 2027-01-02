@@ -672,7 +672,7 @@ Every minute, but not in the middle of the film, a line says how much memory is 
 | Item | Before anything was mended | After, three runs or more |
 |---|---|---|
 | Ten pages | One run: all ten came, and the three to spare | Passed six times. Titles after 0.4 to 1.1 s; all thirteen looked at, and right |
-| A film | Five runs: 307 and 308 of 1,800 pictures lost, and on fast cores 409 to 446, **failed** | On fast cores passed seven times: 1 to 51 lost, 60.0 s of 440 Hz. On slow cores **failed** six times, see below |
+| A film | Five runs: 307 and 308 of 1,800 pictures lost, and on fast cores 409 to 446, **failed** | On fast cores passed 53 times out of 53: 3 to 113 lost, and 440 Hz for a minute. On slow cores **failed** every time, see below |
 | A download | Two runs: 50 MB in 5.3 and 5.5 s. Whether they were right wasn't looked at | Passed: 5.0 to 5.5 s, the SHA-256 right after a restart |
 | 30 tabs | Five runs, one of them with 4 GB: nothing could be typed after the ninth tab, **failed** | Passed. The slowest was there after 0.2 s. 188 to 225 MB free with all 30, 101 at the least |
 | A PDF | Two runs: the file was made. Its text wasn't looked at | Passed: 52 KB, `pdftotext` finds the words |
@@ -682,19 +682,23 @@ Every minute, but not in the middle of the film, a line says how much memory is 
 "Before" has fewer than three runs: nothing behind the ninth tab could be measured until the first fault was mended.
 After the two mends one PDF and one copy were still counted as failed, by the test and not by AXIOM: it didn't allow for a line that `pdftotext` breaks, and it didn't answer Notes, which asks about text that isn't saved.
 The last three runs of each are with a stricter look at the processes and the log, after a review. In one of them a page stayed open because Ctrl+W did nothing (*guessed*: the page was still busy).
-**The film passes on a fast core, and fails on a slow one.** AXIOM has one processor, and this computer, an i7-14700, has fast cores and slow ones. Where Linux put AXIOM decided it: of 33 films on any core, five lost 187 to 288. So it was measured on each kind, pinned, three films at a time beside each other:
+**The film passes on a fast core, and fails on a slow one.** AXIOM has one processor, and this computer, an i7-14700, has fast cores and slow ones. Where Linux puts AXIOM makes a difference, so it was measured on each kind, pinned, three to six films at a time beside each other:
 
-| Pictures lost of 1,800, 180 may be | Before the second mend | After |
-|---|---|---|
-| On fast cores | 409, 409, 446 | 1, 16, 28, 34, 35, 35, 51 |
-| On slow cores | 797, 829, 832 | 343, 352, 367, 376, 403, 407 |
+| Pictures lost of 1,800, 180 may be | At first | Shadows mended | The sound's place mended too |
+|---|---|---|---|
+| On fast cores | 409, 409, 446 | 66 films: 8 of them lost 191 to 281, the others 2 to 147 | 53 films: 3 to 113 |
+| On slow cores | 797, 829, 832 | 343 to 407 in six films, 238 to 370 in six later ones | 252, 278, 279, 283, 290, 301 |
 
-The rule was written without thinking of this. On 2027-01-01, after these numbers were known, the owner decided that the film counts on a fast core; `day.rs` stays on those by itself. **On a slow core the film doesn't pass.** What would help there wasn't looked into. Fast cores that other work shares are slower too: in a trial of `day_long` beside up to seven more AXIOMs the first two films lost 177 and 98.
+The last two columns on slow cores can be compared only by the six later films, which took turns with the mended ones on the same cores: there the third mend changes nothing.
 
-**Two faults, both in what was built already:**
+The rule was written without thinking of this. On 2027-01-01 the owner decided that the film counts on a fast core; `day.rs` stays on those by itself. They were told then that slow cores were the only cause. They aren't: the first run of eight hours stayed on fast cores and failed after two, because two films in a row lost 285 and 181. That was the third fault below. **On a slow core the film doesn't pass,** with or without it. What would help there wasn't looked into.
+Cores that share their work, or the computer's power, with others are slower too: beside up to nine more AXIOMs a film lost 186 on a fast core, and 455 to 707 on slow ones.
+
+**Three faults, all in what was built already:**
 
 - *The keyboard went to nobody.* Brave gives it to a bubble without a frame, which it opens at the tenth tab, to go back to the window around it. Around a bubble is only the screen, and the X server then gave the keyboard to nobody, for good. Now that means the window in front, as it does everywhere else (`a_bubble_that_goes_gives_the_keyboard_back`).
 - *The shadows of windows took half of the time.* For every new picture the desktop mixed eight layers of shadow over the whole area of each window, which then covered them. With four windows that took 15 ms of the 33 that a film has for a picture. Now a shadow is only drawn where it is seen, and looks the same to the dot (`a_shadow_is_only_drawn_where_it_is_seen`).
+- *The sound's place jumped.* Brave takes a film's time from how far the sound card has got, and `/dev/dsp` told that in whole pieces of 10 ms, sometimes two at once. How these jumps lay against the screen's pictures stayed the same for a whole film, so most films lost few pictures and some lost hundreds. Now the place moves evenly ("The place moves evenly" in [10](10-sound.md); `the_place_moves_evenly`).
 
 Not AXIOM's: the bubble takes what is typed at that moment, once, and Brave leaves out a click on a page that it hasn't drawn yet (*guessed* for the second). No item fails because of an emoji that is an empty box, or of the button in the bar, which loses its light while a hint is up; both are in `docs/STATUS.md`.
 

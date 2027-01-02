@@ -172,13 +172,19 @@ impl Day {
         let took = self.tab(address, title, 60);
         self.d().r.pass(8000, "pictures come after the title");
         if !name.is_empty() { keep_picture(self.d(), name); }
-        let before = self.d().r.picture();
         self.d().r.point(640, 500);
-        for _ in 0..5 { self.d().r.button("wheel-down", true); self.d().r.button("wheel-down", false); }
-        self.d().r.pass(3000, "the page moves, and draws what comes into sight");
-        let after = self.d().r.picture();
+        // A map that the site remembers from the last time may be as small as it gets, and only the other way is left. A page that hangs moves neither way.
+        let mut moved = 0;
+        for way in ["wheel-down", "wheel-up"] {
+            let before = self.d().r.picture();
+            for _ in 0..5 { self.d().r.button(way, true); self.d().r.button(way, false); }
+            self.d().r.pass(3000, "the page moves, and draws what comes into sight");
+            let after = self.d().r.picture();
+            moved = before.chunks_exact(3).zip(after.chunks_exact(3)).filter(|(a, b)| a != b).count();
+            if moved > 20_000 { break; }
+        }
         if !name.is_empty() { keep_picture(self.d(), &format!("{name}-down")); }
-        (took, before.chunks_exact(3).zip(after.chunks_exact(3)).filter(|(a, b)| a != b).count())
+        (took, moved)
     }
     /// Goes through the leaves with Ctrl+Tab, from the tab before the first: how long the slowest took to show its title and its colour, and which never did.
     fn goes_through(&mut self, leaves: usize) -> (Duration, Vec<String>) {
@@ -345,6 +351,10 @@ fn day_video() {
     let s = sounding(&all);
     let (long, tone) = (s.len() as f64 / 48000.0, hertz(s));
     day.note(format!("{long:.1} s of sound, {tone:.0} Hz"));
+    // Where it was quiet for 2 ms or more, and how long: a tone of 440 Hz never is.
+    let (mut holes, mut quiet) = (vec![], 0);
+    for (i, f) in s.iter().enumerate() { if f[0].unsigned_abs() <= 50 { quiet += 1; } else { if quiet >= 96 { holes.push(format!("{:.1} s: {} ms", i as f64 / 48000.0, quiet / 48)); } quiet = 0; } }
+    day.note(format!("{} holes {holes:?}", holes.len()));
     assert!(long >= 55.0 && (tone - 440.0).abs() < 9.0, "{long} s, {tone} Hz");
     day.said.how = "passed";
 }

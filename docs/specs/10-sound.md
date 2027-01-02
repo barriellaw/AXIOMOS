@@ -218,10 +218,14 @@ Tried on 2026-12-29 with a prototype: `aplay`, `speaker-test` and `ffplay` (as `
 | Request | Name | Argument |
 |---|---|---|
 | `0xC004500A` | fragments | how many blocks in the upper 16 bits, their size as a power of two (4 to 16) in the lower. At most so much waits in the voice; at least 20 ms and at most half a second do. `0x7FFF` blocks: as many as there is room for |
-| `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. Never all blocks at once, but the last one the next time: exactly once round looks as if nothing had moved, and `aplay` waited for ever. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free |
+| `0x800C5012` | place | writes `{ bytes the card took i32, whole blocks since the last time i32, the first modulo all blocks i32 }`, since the last reset. Never all blocks at once, but the last one the next time: exactly once round looks as if nothing had moved, and `aplay` waited for ever. **All blocks as asked,** also when fewer fit: ALSA counts with that. Taken by the card, not heard: with blocks shorter than 60 ms nothing would ever be free. It moves evenly, as below |
 | `0x8004500F` | abilities | `0x1001`: version 1, knows the next two |
 | `0x40045010`, `0x80045010` | trigger | without bit 1: what waits is dropped, which is how ALSA stops; 2. A voice plays as soon as something is written |
 
+- **The place moves evenly.** (2027-01-01, for 46.) The card takes whole pieces of 10 ms, and sometimes two at once. Brave takes a film's time from the place, and when that jumped by 10 to 20 ms, one film in five lost many pictures. So the place
+  goes on with the clock at the voice's own speed, and is drawn to the middle of what it may be over two seconds: never more than the card took, never back, and never further behind than 20 ms or half of what may wait in the voice, whichever is less.
+  Asked for the first time, or after a second in which nobody asked, it is what the card took.
+  A voice that was asked for its place says that it has room (`poll`, `epoll`) only when a block is free by the place too. Else ALSA would be woken, find nothing free, and ask again at once. `space` and `write` go by what there really is.
 - A program that asks for few small blocks is heard sooner, and breaks off sooner beside busy ones: that is its choice.
 - Less than a piece in a voice waits for the rest while the card has two pieces or more. Without that, every sound with small blocks had a hole after 23 ms. Only when its last piece was whole, or one that writes a little at a time would cost all others two thirds of what they have ahead.
 
@@ -257,6 +261,8 @@ sent before the first sound; after it, pauses are as long as they were. Every te
   writing; stopped and killed while waiting.
 - Stage 5: `aplay`, `speaker-test` and `ffplay` of this computer, each found in the file, once with small blocks and beside a second one; skipped with a line when they aren't here, and GitHub installs them. `tests/sound.rs`: the
   blocks and the place with every rate, over more than one round.
+- The place, for 46: beside a card that is late, takes two pieces at once, and runs a little slower or faster than the clock, it is never more than 4 ms off in a fifth of a second (`the_place_moves_evenly`, 20 ms before), and whoever is
+  woken finds a block free by the place, without a hole in the sound (`whoever_is_woken_finds_room`).
 - Stages 3 and 4: a Windows and a DOS sample through the same file, and each once by the clock without a card. And, because these would pass although they are broken:
   the last header of a second is done after 0.9 to 1.3 s, and the position in the middle is between a third and two thirds; the function runs on another thread that has its own variables; reset, pause and close while
   something waits; two `Beep`s take as long as both; a pause between tones is measured by the clock, since the file doesn't show it; the DOS sample waits by int 15h/86h and by `0x46C`; divisor 0; a million writes to `0x42`;

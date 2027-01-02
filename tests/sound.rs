@@ -121,6 +121,9 @@ fn it_says_how_far_the_card_has_got() {
     for rate in [4000, 8000, 11025, 22050, 44100, 48000, 96000, 192000] { for (blocks, power) in [(4u32, 10u32), (2, 12), (30, 9), (0x7FFF, 11)] {
         let mut v = voice(rate, 2, true);
         v.set_shape(blocks << 16 | power);
+        // So long between two questions that the place has come to where the card is.
+        let mut now = 0;
+        let mut later = || { now += 1_000_000_000; now };
         let what = format!("{rate}, {blocks} of {}", 1 << power);
         let round = if blocks == 0x7FFF { v.block() * v.blocks() } else { (blocks << power) as usize };
         let (mut wrote, mut before, mut counted) = (0, 0, 0);
@@ -129,7 +132,7 @@ fn it_says_how_far_the_card_has_got() {
             if d.below(2) == 0 { wrote += v.write(&vec![1; 1 + d.below(5000)]); } else { v.add(&mut [[0; 2]; PIECE]); }
             // The card can take all blocks at once. Once round exactly would look as if nothing had moved, and ALSA would wait for ever.
             loop {
-                let [took, whole, at] = v.place();
+                let [took, whole, at] = v.place(later());
                 assert!(took >= before && took <= wrote && (took == before || (took - before) % round != 0), "{what}: {before}, then {took} of {wrote}");
                 counted += whole;
                 assert_eq!((counted, at), (took / v.block(), took % round), "{what}");
@@ -139,15 +142,82 @@ fn it_says_how_far_the_card_has_got() {
             assert!(wrote - before <= v.whole() + 8, "{what}: {before} of {wrote}");
         }
         while v.waiting() > 0 { v.add(&mut [[0; 2]; PIECE]); }
-        let end = (0..2).map(|_| v.place()[0]).last().unwrap();
+        let end = (0..2).map(|_| v.place(later())[0]).last().unwrap();
         assert!(wrote - end < 4, "{what}: all {wrote} were taken, not {end}");
         v.reset();
-        assert_eq!(v.place(), [0; 3], "{what}");
+        assert_eq!(v.place(later()), [0; 3], "{what}");
         // Whoever asks seldom is told everything all the same.
         let mut all = 0;
         for _ in 0..200 { all += v.write(&vec![1; 1 << 18]); v.add(&mut [[0; 2]; PIECE]); }
-        let said = v.place()[0];
+        let said = v.place(later())[0];
         assert!(all - said <= v.whole() + v.block() + 8, "{what}: {said} of {all}");
+    } }
+}
+/// What a card with its own quartz does to a voice that is kept full, for a minute: when it takes a piece, and how many at once. `off` is how many parts in a million it is too fast.
+fn minute(v: &mut Voice, off: i64, ask: u64, mut look: impl FnMut(&mut Voice, u64, usize)) {
+    let (mut d, mut wrote, mut pieces, mut took, mut now) = (Dice(off.unsigned_abs() + ask), 0, 0u64, 0, 0);
+    let mut next = 0;
+    while now < 60_000_000_000 {
+        wrote += v.write(&vec![1; v.room()]);
+        if now >= next {
+            // One that came late brings the next along.
+            for _ in 0..=(d.below(8) == 0) as u64 { v.add(&mut [[0; 2]; PIECE]); pieces += 1; }
+            took = wrote - v.delay();
+            next = (pieces as i64 * (10_000_000 - 10 * off)) as u64 + d.below(2_000_000) as u64;
+            wrote += v.write(&vec![1; v.room()]);
+        }
+        if now % ask == 0 { look(v, now, took); }
+        now += 50_000;
+    }
+}
+/// A film's time comes from here. When this jumps from piece to piece, pictures are left out. The first of the three is what Brave asks for.
+#[test]
+fn the_place_moves_evenly() {
+    for (rate, blocks, power) in [(48000, 4u32, 11u32), (44100, 16, 11), (48000, 0x7FFF, 12)] { for off in [-300, 0, 300] { for ask in [50_000, 1_000_000, 11_000_000] {
+        let mut v = voice(rate, 2, true);
+        v.set_shape(blocks << 16 | power);
+        let what = format!("{rate}, {blocks} blocks, {off} parts too fast, asked every {ask} ns");
+        let second = rate as f64 * 4.0;
+        let (mut said, mut before, mut worst) = (std::collections::VecDeque::new(), 0, 0f64);
+        minute(&mut v, off, ask, |v, now, took| {
+            let place = v.place(now)[0];
+            assert!(place >= before && place <= took + 4, "{what}: {before}, then {place} of {took}");
+            assert!((took - place) as f64 <= second * 0.0205, "{what}: {place} is far behind {took}");
+            before = place;
+            said.push_back((now, place));
+            if now < 8_000_000_000 { return; }
+            while now - said[0].0 > 200_000_000 { said.pop_front(); }
+            let (then, was) = said[0];
+            worst = worst.max(((place - was) as f64 / second * 1000.0 - (now - then) as f64 / 1e6).abs());
+        });
+        // The two ms that a piece can be late here, on top of two at once, are more than the place may be behind. A quarter of the time between two pictures of a screen is little enough.
+        assert!(worst < 4.0, "{what}: in a fifth of a second it was {worst:.1} ms off");
+    } } }
+}
+/// ALSA goes by the place. Woken while that leaves nothing free, it would ask again and again.
+#[test]
+fn whoever_is_woken_finds_room() {
+    for (rate, blocks, power) in [(48000, 4u32, 10u32), (44100, 4, 10), (48000, 8, 11), (48000, 2, 12), (192_000, 30, 9)] { for ask in [50_000, 1_000_000, 11_000_000] {
+        let mut v = voice(rate, 2, true);
+        v.set_shape(blocks << 16 | power);
+        let (what, all, block) = (format!("{rate}, {blocks} of {}, asked every {ask} ns", 1 << power), (blocks as usize) << power, 1usize << power);
+        let (mut woken, mut empty, mut wrote, mut pieces, mut now, mut next, mut d) = (0, 0, 0, 0u64, 0u64, 10_000_000, Dice(ask + power as u64));
+        wrote += v.write(&vec![1; all]);
+        while now < 10_000_000_000 {
+            if now >= next {
+                // Now and then the card takes the next one along.
+                for _ in 0..=(blocks << power >= 16384 && d.below(4) == 0) as u64 { empty += (v.waiting() == 0) as u32; v.add(&mut [[0; 2]; PIECE]); pieces += 1; }
+                next = pieces * 10_000_000 + d.below(3_000_000) as u64;
+            }
+            if v.ready(now) {
+                woken += 1;
+                let free = all - (wrote - v.place(now)[0]).min(all);
+                assert!(free >= block, "{what}: woken, and {free} of {block} bytes are free");
+                wrote += v.write(&vec![1; free / block * block]);
+            }
+            now += ask;
+        }
+        assert!(woken > 100 && empty == 0, "{what}: woken {woken} times, and empty {empty} times");
     } }
 }
 #[test]
@@ -173,11 +243,11 @@ fn the_loudest_stay_the_loudest() {
 #[test]
 fn nothing_a_program_says_does_harm() {
     let mut d = Dice(4711);
-    let mut v = Voice::new();
+    let (mut v, mut now) = (Voice::new(), 0);
     for _ in 0..200_000 {
         match d.below(11) {
             9 => v.set_shape([0, u32::MAX, 0x7FFF_000A, 0x0002_0004, 0x0004_000A, 0xFFFF_0010, d.below(1 << 32) as u32][d.below(7)]),
-            10 => { let [_, _, at] = v.place(); assert!(at <= i32::MAX as usize); assert!(v.block() >= 16 && v.blocks() >= 2); }
+            10 => { now += d.below(30_000_000) as u64; v.ready(now); let [_, _, at] = v.place(now); assert!(at <= i32::MAX as usize); assert!(v.block() >= 16 && v.blocks() >= 2); }
             0 => { let r = v.set_rate([0, 1, 3999, 4000, 8000, 11025, 44100, 192000, 192001, u32::MAX, 1 << 31][d.below(11)]); assert!((4000..=192000).contains(&r)); }
             1 => { let c = v.set_channels([0, 1, 2, 3, 255][d.below(5)]); assert!(c == 1 || c == 2); }
             2 => v.set_wide(d.below(2) == 0),

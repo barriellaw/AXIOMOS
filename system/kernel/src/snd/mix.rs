@@ -64,10 +64,11 @@ impl Voice {
         let (taken, a_second) = (self.taken(), self.rate as u64 * self.size() as u64);
         // Nobody who asks for the first time, or not for a second, has anything that it could go on from.
         let Some((at, part, then)) = self.even.filter(|e| now.saturating_sub(e.2) < SECOND) else { return (taken, 0) };
-        // In a voice where little may wait it can't stay far behind, or the program would hear too late that there is room.
-        let behind = (a_second / 50).min(self.bytes(self.most()) as u64 / 2);
+        // At most 20 ms, and only with what the program has beyond 20 ms: with less it would hear of room too late.
+        let most = a_second / 50;
+        let behind = most.min(self.round().saturating_sub(most));
         let past = now.saturating_sub(then);
-        // Over two seconds it comes to the middle, so that a single piece hardly moves it.
+        // Half of what is missing in each second, so that a single piece hardly moves it.
         let off = taken as i64 - behind as i64 / 2 - at as i64;
         let most = a_second as i64 / 2;
         let ran = (a_second as i64 + (off / 2).clamp(-most, most)) as u64 * past + part;

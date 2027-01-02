@@ -689,10 +689,10 @@ The last three runs of each are with a stricter look at the processes and the lo
 | On fast cores | 409, 409, 446 | 66 films: 8 of them lost 191 to 281, the others 2 to 147 | 53 films: 3 to 113 |
 | On slow cores | 797, 829, 832 | 343 to 407 in six films, 238 to 370 in six later ones | 252, 278, 279, 283, 290, 301 |
 
-The last two columns on slow cores can be compared only by the six later films, which took turns with the mended ones on the same cores: there the third mend changes nothing.
+The last two columns on slow cores can be compared only by the six later films, which took turns with the mended ones on the same cores: there no clear difference was seen. The films of the runs of `day_long` aren't among these.
 
 The rule was written without thinking of this. On 2027-01-01 the owner decided that the film counts on a fast core; `day.rs` stays on those by itself. They were told then that slow cores were the only cause. They aren't: the first run of eight hours stayed on fast cores and failed after two, because two films in a row lost 285 and 181. That was the third fault below. **On a slow core the film doesn't pass,** with or without it. What would help there wasn't looked into.
-Cores that share their work, or the computer's power, with others are slower too: beside up to nine more AXIOMs a film lost 186 on a fast core, and 455 to 707 on slow ones.
+Cores that share their work, or the computer's power, with others are slower too: beside up to nine more AXIOMs a film lost 186 on a fast core, with a first version of the third mend, and 455 to 707 on slow ones.
 
 **Three faults, all in what was built already:**
 

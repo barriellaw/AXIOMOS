@@ -194,6 +194,19 @@ fn the_place_moves_evenly() {
         assert!(worst < 4.0, "{what}: in a fifth of a second it was {worst:.1} ms off");
     } } }
 }
+/// A program that asks for little wants to be heard at once, and each ms that it hears later of room is one less that it may be held up.
+#[test]
+fn with_little_waiting_the_place_is_hardly_behind() {
+    for (rate, blocks, power) in [(48000, 8u32, 8u32), (48000, 4, 10), (48000, 2, 11), (44100, 4, 10), (192_000, 8, 10), (48000, 6, 10)] {
+        let mut v = voice(rate, 2, true);
+        v.set_shape(blocks << 16 | power);
+        let (fits, piece) = ((blocks as usize) << power, rate as usize * 4 / 100);
+        minute(&mut v, 0, 1_000_000, |v, now, took| {
+            let place = v.place(now)[0];
+            assert!(took - place.min(took) <= fits.saturating_sub(2 * piece) + 4, "{rate}, {blocks} of {}: {place}, and the card took {took}", 1 << power);
+        });
+    }
+}
 /// ALSA goes by the place. Woken while that leaves nothing free, it would ask again and again.
 #[test]
 fn whoever_is_woken_finds_room() {

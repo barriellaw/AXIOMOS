@@ -7,7 +7,7 @@
 
 The owner wants AXIOM to have a programming language of its own in plain words, which its shell understands beside bash. What a person can't do today: write a script for AXIOM without learning bash, whose mistakes are silent. A name with a space in it becomes two, a variable that isn't set is nothing, and after a command that failed the next one runs.
 
-**Since 2027-01-01 the language has a repository and a website of its own** (getnovalang.org), because it is to run on Linux, macOS and Windows too. In this folder it lies in `nova/`, which git ignores here, as it does `site/`. Its papers are there, in `nova/docs/`: the language, its kinds, commands and the prompt, how it is built, v0.1 to v1.0, and why each thing was decided. **This spec has only what ties Nova into AXIOM.** What it said about the language itself before is in this file's history, at `1b9a9b4`; where it differs, Nova's papers are right.
+**On 2027-01-01 the owner gave the language a repository and a website of its own,** because it is to run on Linux, macOS and Windows too. In this folder it lies in `nova/`, which git ignores here, as it does `site/`. Its papers are there, in `nova/docs/`: the language, its kinds, commands and the prompt, how it is built, v0.1 to v1.0, and why each thing was decided. **This spec has only what ties Nova into AXIOM.** What it said about the language itself before is in this file's history, at `1b9a9b4`; where it differs, Nova's papers are right.
 
 ## In scope
 
@@ -63,7 +63,7 @@ The owner wants AXIOM to have a programming language of its own in plain words, 
 
 `cargo build` takes `nova/` as it is, so that both can be worked on at once, and says when it isn't the one in `system/nova.txt`. `save-build.sh` refuses to go on if that commit can't be got. Raising the commit is a commit of its own here, after all of AXIOM's tests have run with it.
 
-Without Nova: `This AXIOM was built without Nova.` Its tests print `SKIPPED`, and fail with `AXIOM_NO_SKIP=1`.
+Without Nova: `This AXIOM was built without Nova.` Its tests print `SKIPPED`, also with `AXIOM_NO_SKIP=1`, as those of large programs by others do. `save-build.sh` sets `AXIOM_NEEDS_NOVA=1`, and then they fail.
 
 ### A `.nova` file
 
@@ -71,11 +71,11 @@ Started by its name, by a double-click (a Terminal that stays open, as for other
 
 ### Between the shell and Nova
 
-`/axiom/nova --keep 1` is started with the first line that isn't an ordinary command, and stays. `1` is the version of what follows; a Nova that doesn't know it ends with 2, and the shell goes on without it. Requests come on file 9, answers go out on 8. Both are closed in every program that Nova starts. Each is a word, a space, the number of bytes that follow, a line end, and the bytes.
+`/axiom/nova --keep 1` is started when the shell shows its first prompt, beside it, so that nobody waits; a line typed before it is ready waits for it at most 2 seconds and is bash's after that. It stays. `1` is the version of what follows; a Nova that doesn't know it ends with 2, and the shell goes on without it. Requests come on file 9, answers go out on 8. Both are closed in every program that Nova starts. Each is a word, a space, the number of bytes that follow, a line end, and the bytes.
 
 | Request | Bytes | Answer |
 |---|---|---|
-| `how` | What `bash -n` made of the text (`whole`, `open`, `no`), then what bash would start for its first and second word (`type -t`, or `none`), each with a zero byte; then the text | `nova`, `bash`, `open`, or `ask` with the two sentences for the person |
+| `how` | What `bash -n` made of the text (`whole`, `open`, `no`), then what would start for its first and second word, each with a zero byte: what bash says (`type -t`), or `found` when only AXIOM's finder knows a program of that name, for Windows or DOS too, or `none`; then the text | `nova`, `bash`, `open`, or `ask` with the two sentences for the person |
 | `run` | The text | `done`, with the code and the folder |
 | `folder` | A path, any bytes | `done` |
 | `set` | `NAME=value`, any bytes | `done` |
@@ -86,7 +86,7 @@ Started by its name, by a double-click (a Terminal that stays open, as for other
 - **Control+C** ends the line; names stay. Nova looks for it at the end of each turn of a loop and at each call. `stop` ends the line too, not the terminal.
 - **Control+Z does nothing while a Nova line runs.** Nova doesn't hear it, and wakes a program of its own that was stopped. Jobs are bash's.
 - **Folder and environment.** The shell tells each of them where the other went, before its next line. Before a Nova line that follows a bash line it asks bash for what it exports (`ask` of 118), and hands over what is new.
-- **`share X`** in Nova gives bash a variable, by `set` of 118: texts, numbers, truths, sizes and files. Where bash keeps the name `readonly`, that is a problem of the kind `refused`. None of this changes `$?`.
+- **`share X`** in Nova gives bash a variable, by `set` of 118: texts, numbers, truths, sizes and files. Where bash keeps the name `readonly`, that is a problem of the kind `Refused`. None of this changes `$?`.
 - **Nobody is asked** in a script, after `-c`, in a service or from a pipe. There a file's `#!` or its ending says it, and without either it is for `/axiom/shell`, as today.
 
 ### What only AXIOM has
@@ -108,7 +108,7 @@ Functions of Nova's module `axiom`. Elsewhere each is a problem: `This needs AXI
 
 ## Stages
 
-1. **On the disk:** `system/nova.txt`, `get-nova.sh`, the build, `.nova` files. Needs Nova's v0.1, and nothing of 118.
+1. **On the disk:** `system/nova.txt`, `get-nova.sh`, the build, `.nova` files. Needs Nova's v0.1. It uses nothing of 118; that 118 comes first is the owner's choice of order.
 2. **At the prompt:** `--keep`, both languages, the question. Needs 118 and Nova's v0.2. **From here on it is what the owner asked for first.**
 3. **What only AXIOM has:** settings and timed jobs.
 4. **Machine code:** Nova's v0.5 inside AXIOM, with all its tests in both engines there.
@@ -120,7 +120,7 @@ Functions of Nova's module `axiom`. Elsewhere each is a problem: `This needs AXI
 - The program on the first page of Nova's language paper does what it says inside AXIOM, with photos whose names have spaces, quotes and line ends.
 - Three scripts that the owner picks when stage 2 begins, bash before, are in Nova and in use in AXIOM, one of them as a timed job (63).
 - Of 200 lines at the prompt, collected from people and half of them bash, none goes to the wrong language, and at most 10 lead to a question.
-- From Enter to what a one-line program prints: at most 30 ms, with Nova already kept.
+- From Enter to what a one-line program prints: at most 30 ms, with Nova already kept. The first prompt comes no later than without Nova.
 
 ## Tests
 

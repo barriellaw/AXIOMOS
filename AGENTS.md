@@ -66,7 +66,7 @@ Deeper reference, read when the task needs it:
 | `again.sh` | Runs one test many times, also on a busy computer, and counts how often it fails |
 | `save-build.sh`, `builds/` | Makes a checked ISO of the last commit and keeps every one. Never edit or delete anything in `builds/` by hand |
 | `site/` | The website, getaxiomos.org: pages made from `builds/`, and the Cloudflare Worker for downloads. Uses Bun, not cargo. Ignored here, because it is its own git repository, `barriellaw/axiomossite` on GitHub: commit its changes there, and **never delete it**. `site/README.md` says how to test and publish it. Publish only when the owner asks |
-| `nova/` | AXIOM's own language, Nova (119): its papers, and later its compiler. Ignored here, because it is its own git repository: commit its changes there, and **never delete it**. Its website will be getnovalang.org. **Nothing of it may be built before the owner says so** |
+| `nova/` | AXIOM's own language, Nova (119): its papers, and later its compiler. Ignored here, because it is its own git repository: commit its changes there, and **never delete it**. Its website will be thenovalang.org. **Nothing of it may be built before the owner says so** |
 | `src/line.rs` | Asks a running AXIOM what is on its screen, on the second serial port (101). `system/kernel/src/driven.rs` answers |
 | `src/symbol.rs` | Names the kernel function at an address, for crash reports |
 | `tests/axiom.rs` | Boots AXIOM headless and uses it |

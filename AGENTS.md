@@ -39,7 +39,7 @@ Deeper reference, read when the task needs it:
 | `system/certs/` | Whom to trust on the Internet: Mozilla's list, and `renew.py`, which gets a new one. Never edit the certificates by hand. `brave/` has the keys whose signature counts for Brave (46), and how to renew them |
 | `system/services/` | One file for each service of AXIOM's own. `build.rs` puts them at `/axiom/services.d`. None yet |
 | `system/loader/` | UEFI boot loader (`x86_64-unknown-uefi`) |
-| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter`, `rooms` |
+| `system/kernel/` | The kernel (`x86_64-unknown-none`): `arch`, `mem`, `task`, `exec`, `fs`, `lazy`, `lock`, `name`, `signal`, `sys`, `sys32`, `tty`, `term`, `ps2`, `gfx`, `desktop`, `notes`, `dev`, `pci`, `virtio`, `blk`, `save`, `wait`, `sock`, `net`, `acpi`, `clock`, `settings`, `random`, `snd`, `driven`, `filter`, `rooms` |
 | `system/userland/` | Programs that run inside AXIOM, built as static Linux programs: `shell`, `winrun`, `dosrun`, `unpack`, `xserver`, `services`, `fetch`, `beep`, `clip`, `viewer`, `as-person`, `file-box`, `open`, `hello-linux`, and `hello-x`, `waits`, `files`, `locals`, `terms`, `jobs`, `asks`, `limits`, `rings`, `nets`, `serves`, `knows`, `pages`, `stuck`, `seals`, `filters`, `rooms` and `to-do` (the app in `docs/EXTENDING.md`), which only tests use |
 | `system/userland/src/bin/winrun/` | Windows translator: PE loader plus AXIOM's own Win32 (`kernel`, `crt`, `time`, `gui`, `fonts`, `outlines`, `clip`, `res`, `seh`, `net`, `sound`, `extra`, `fmt`, `base`) |
 | `system/userland/src/bin/xserver/` | X11 display server for Linux programs with windows: `main` (sockets, AXIOM's windows) and a core without system calls (`proto`, `tree`, `draw`, `input`, `xi` for XInput 2, `xkb` for XKEYBOARD, `randr`, `present`, `clip` for the clipboard and XFIXES) |
@@ -55,6 +55,7 @@ Deeper reference, read when the task needs it:
 | `system/userland/src/bin/services/` | Services (63): `main` (the watcher the kernel starts, and the command `services`) and three files without system calls, `read` (the files, their order, when a job is due), `watch` (what to do when) and `add` (what is typed after `services add`) |
 | `system/userland/src/bin/fetch/` | Gets a file from a website it is sure of: `main` (the connection, the file) and `http` (addresses and answers), which makes no system calls |
 | `system/samples/`, `system/dos/` | Small Windows and DOS programs used by the tests |
+| `system/linux32/` | Two small 32-bit Linux programs, only for the tests and not on the disk |
 | `system/font/font.rs` | AXIOM's lettering as pen strokes; `build.rs` makes bitmaps of ASCII and one file of all strokes |
 | `system/font/draw.rs` | Draws letters from that file, and says how many cells one takes. In the kernel and in programs; whole numbers only |
 | `system/font/truetype.rs` | Reads font files (TrueType) and draws their letters. In programs only, never in the kernel |
@@ -224,9 +225,12 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - Whose terminal it is, is asked with `task::holder` and nowhere noted. A terminal is given and taken only by `take_terminal`, `lose_terminal` and `leave_terminal`.
 - What a program calls itself (`comm`) is shown by `/proc` and nowhere else; everything AXIOM says goes by `Proc::name`. It can be any bytes: who reads `/proc/N/comm`, `stat` or `status` reads bytes.
 - An arm of `prctl` (`ask` in `sys.rs`) does what it says or is refused.
-- A program's filters (`filter.rs`) are asked first in `syscall`, before anything looks at the call, with the 32-bit number that is then carried out. A new way into the kernel, or a second look at a register, goes round them.
+- A program's filters (`filter.rs`) are asked first, in `made` in `sys.rs`, before anything looks at the call, with the 32-bit number that the program said and whose number it is. Both ways in, `syscall` and `int 0x80` (`sys32.rs`), lead there. Another way in, or a second look at a register, goes round them.
   What a filter lets through must be safe by itself: a call that takes a program's number and a thread's (`tgkill`) checks that they belong together. `clone` and `unshare` refuse rooms and what else they don't do: a yes would be believed.
   A bit that nobody knows, or that would be left undone, is 22: `strange` in `sys.rs` has the calls whose bits are a plain list, and `odd` in `filters.rs` compares them with Linux. A new call with flags goes into both.
+- Nothing catches an `iretq` that the processor refuses: it faults in the kernel and AXIOM stops. Whoever writes a `Frame` answers for `rip`, `cs` and `ss` together: with `cs` `0x23` (`UCS32`) `rip` is below 4 GB, and any 64-bit program can be there.
+  Every thread gets `ds`, `es`, `fs` and `gs` anew at each turn (`set_selectors`): the last program may have left anything in them. Instructions of AMD and Intel differ in 32-bit code, so whatever changes there runs in `other_processors_have_no_other_door` too.
+- Where a program's memory ends is `Space::top`, and where its stack begins `Space::stack`. `USER_TOP` is only for what holds for every program. A call in `sys32.rs` has no word that can be below 0 unless the 64-bit call reads it as 32 bits, and no address inside a structure, or it needs more than its number.
 - In the kernel the number of a program, thread, group or session is always the outermost one. Whatever a program reads or names goes through `Task::shown` or `Task::meant` (`named` in `sys.rs` finds the program), at the moment when it reads: what waits keeps the outermost number.
   A new call that takes or gives such a number, a path, a user number, a port or a name without a file needs that, and a try in `rooms holds`, or it is a way out of a browser's sandbox.
 - Whoever is told no about a program outside its room is told the same as about one that nobody has, by every call and in every number that counts: `Way::place` and `getdents` leave it out before anything is looked at.
@@ -245,7 +249,7 @@ There is no separate lint or typecheck step. `cargo build` is the check.
 - A waiting signal is taken with `Task::take` and dropped with `Proc::forget`, never in `Waits` alone, or a timer that rang never rings again. Whatever changes a timer calls `Proc::plan`.
 - `clone` asks for everything before it makes anything: `may_add`, then memory. Whatever it copies from now on is added to `need` there.
 - Whatever gives a program a new file number asks `sys::room_for` before it makes, empties or takes anything. `add_fd` alone comes too late: the file would be empty, or the connection lost.
-- `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `syscall` makes 27 and signal 25 of it, because `writev` may still answer with a part.
+- `sys::TOO_LONG` is how a write past the program's own limit is told inside the kernel. Only the end of `made` makes 27 and signal 25 of it, because `writev` may still answer with a part.
 - Memory a program gets in a new way asks `more` in `sys.rs`, with only what is new: once for all of it, and once for what is private and can be written, also when memory that was there becomes writable.
 - In `winrun` a lock that is taken in the head of an `if let` or a `match` is held to the end of its body: `st()` there, and a call in the body that takes it too, and the program hangs for ever.
   Text is drawn and measured only with the font that the drawing area or the control has (`Dc::font`, `Win::font`), never with one looked up by its number: the program may have deleted it.
@@ -438,7 +442,7 @@ One line each. `docs/EXTENDING.md` has the steps.
 - `export AXIOM_TRACE=1` in AXIOM's terminal adds two more kinds of line from `winrun`:
   functions a program asked for by name while running and did not get, and exceptions raised.
 
-## State on 2027-01-01
+## State on 2027-01-02
 
 Boots to a desktop in QEMU. Runs 64-bit Linux terminal programs (static and dynamic), 64-bit
 Windows console programs and small windowed ones, X11 programs (`kcalc`, `kdialog`, `zenity` and `yad` of those made with Qt and GTK, and the ArtCraft launcher, which installs AniCraft and starts it; LibreOffice, when a disk brings it along; Brave showed pages and PDFs with its sandbox on, and doesn't come along until Brave Software has said yes: the first start offers to fetch it from its makers, `get-brave`, and it has run for eight hours in QEMU), and 16-bit DOS `.com` and `.exe` programs. A disk or an ISO file made with `--apps` has the launcher in its menu. Links and pages open in an app that says it opens them, and none that comes along does: Brave does once it is installed. Opens `.deb` and `.rpm` packages and starts AppImages. Starts programs without a window from files in `/etc/axiom/services` and a person's own folder, also at a time (`services add`). Gets files from websites it is sure of (`fetch`). A double-click opens a PNG, JPEG, GIF or BMP.
@@ -446,6 +450,6 @@ Opens pictures (PNG, JPEG, GIF, BMP) with a double-click.
 Shows the time of the zone in `/etc/axiom/settings` or `/etc/localtime`, for all programs; the Settings window chooses zone, clock and keyboard. Ten keyboards: US, UK, German, French, Spanish, Portuguese, Italian, Swedish and Finnish, Danish, Norwegian. Letters that take two keys can't be typed yet.
 Windows programs use TrueType files from `/home/fonts`, a path or their memory; nothing else does yet.
 One clipboard for text, used by Terminal, Notes, Windows programs, X11 programs and `clip`; a box to choose a file, which Windows programs use to open and save.
-The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. No 32-bit programs, or
+The start-up disk is read as needed; new and changed files are held in memory and kept between starts on a second disk, `axiom-data.img`. IPv4 networking through QEMU. Sound for Windows and DOS programs and Linux programs that use ALSA or `/dev/dsp`, not for those that know only PulseAudio. Of 32-bit programs only small static Linux ones of its own, and no
 large GTK and Qt programs. One processor. `docs/STATUS.md` has the full list and the order
 of what to build next.

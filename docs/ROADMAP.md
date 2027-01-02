@@ -30,7 +30,7 @@ from one.
 | No IPv6, and no network but QEMU's | `sock.rs` answers error 97 for family 10. `net/card.rs` knows one card. Spec 44 |
 | A program cannot watch a folder for changes | `sys::call` declines 253, 254, 294 (inotify). Stage 4 of spec 02 |
 | Of Linux programs made with Qt or GTK, four small ones run | `tests/axiom.rs` uses `kcalc`, `kdialog`, `zenity` and `yad`, and the ArtCraft launcher, which is made with neither. Large ones want more: OpenGL, RENDER, D-Bus, sound |
-| 32-bit programs are refused | `exec::identify` lines for ELF class 1 and PE machine `0x14C`. The descriptor table in `arch.rs` has no 32-bit code entry |
+| No 32-bit program from elsewhere runs | Linux ones that bring everything along can start since 2027-01-02, but `sys32.rs` has fourteen calls. Those that need shared libraries, and all Windows ones, are refused in `exec::identify`. 08, stages 2 to 5 |
 | C++ exceptions through the runtime DLLs fail | `__CxxFrameHandler3` and `__CxxFrameHandler4` at `winrun/crt.rs` lines 420 and 421 |
 | A program's support files do not reach the disk | `image::add_libraries` copies shared libraries only. python3 starts and fails |
 | A program can only be added before the disk is built | The message in `exec::identify` says so. No shared folder. `wget` can fetch one |
@@ -166,7 +166,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 05 | [Files that survive power-off](specs/05-persistent-files.md) | 01 | medium | **Built 2026-12-26**, except stage 4 |
 | 06 | [Networking](specs/06-networking.md) | 01, 02, 03 | large | **Built 2026-12-26** |
 | 07 | [Linux programs with windows](specs/07-linux-windows.md) | 02, 03 | large | Owner's item 3. **Built 2026-12-29**: windows, keys and mouse, XInput 2, one clipboard with everybody else |
-| 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4 |
+| 08 | [32-bit programs](specs/08-32-bit.md) | none | very large | Owner's item 4. Stage 1 is built (2027-01-02): a small Linux program of AXIOM's own runs. BusyBox is stage 2, Windows programs stage 4 |
 | 09 | [Visual C++ runtime DLLs](specs/09-vc-runtime.md) | none | medium | Owner's item 5 |
 | 10 | [Sound](specs/10-sound.md) | 01 | medium | Owner's item 6. **Built 2026-12-29** through QEMU's card: `/dev/dsp`, ALSA, Windows programs, the DOS speaker |
 | 11 | [Support files and a shared folder](specs/11-support-files.md) | none; 01 for the folder | small, then medium | python3; adding a program without rebuilding |
@@ -308,7 +308,7 @@ Beside the other gates, by the owner's decision of 2026-12-26: nothing above wai
 In order of worth: 90 and 88 first, being small, needed by all, and useful outside games; then 83 and stage 1 of 94, which can be shown to people;
 then stage 1 of 84. 85 is the large one, and waits for 37 and 42 as everything on a real PC does.
 
-Suggested order, if one agent works alone: 08 (32-bit programs) is next, the first of "What to build next" in `docs/STATUS.md`. What is left of 46 (a browser) waits for 40, and for drivers on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, 35, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
+Suggested order, if one agent works alone: stage 2 of 08 (32-bit programs) is next, the first of "What to build next" in `docs/STATUS.md`. What is left of 46 (a browser) waits for 40, and for drivers on a real PC. The keeper of secrets, stage 5 of 49, comes after 50: without accounts every program could ask it for everything (decided 2026-12-28). 04, 07, 10, 13, 14, 19, 24, 26, 35, stages 1, 2 and 4 of 49, stages 1 to 3 of 63 and the limits of its stage 4, 23, 27, stages 1 to 3
 of 37, stages 1 and 2 of 64, stage 1 of 28 and of 30, and stages 1 to 8 of 46, with most of 9, are built. Whoever changes `mem.rs` reads 03, stage 3, and 26 first. 37 needs a real PC to finish; 49 and most of 46 don't, so they can go on beside it.
 
 ## What can be started now
@@ -330,7 +330,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 |---|---|---|---|
 | 02 | Stage 4, watching folders | `fs.rs`, `sys.rs`, `task.rs` | 47 and 71 need it |
 | 05 | Stage 4, reading files when opened | `desktop.rs`, `fs.rs`, `sys.rs` | Read 40 first: it replaces the save disk on real PCs |
-| 08 | Stage 1 | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Very large |
+| 08 | Stage 2, static programs for real | `arch.rs`, `mem.rs`, `sys.rs`, `task.rs` | Stage 1 is built. Read the spec again with fresh eyes first: only stage 1 was mended |
 | 09 | Stages 1 to 4 | none |  |
 | 11 | Part A, then B | `fs.rs` |  |
 | 12 | Both stages | `arch.rs`, `sys.rs`, `task.rs` |  |

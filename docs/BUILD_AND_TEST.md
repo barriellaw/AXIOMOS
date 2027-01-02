@@ -28,7 +28,7 @@ No cross-compilers and no linker scripts beyond the two in the tree.
 
 1. Renders the fonts from `system/font/font.rs` into `$OUT_DIR/fonts` (`mono.bin`, `ui.bin`,
    `bold.bin`, `big.bin`, and `strokes.bin` with every letter) and passes that folder to the nested builds as `AXIOM_FONTS`.
-2. Starts five nested `cargo build --release` runs side by side, one per part:
+2. Starts six nested `cargo build --release` runs side by side, one per part:
 
    | Part | Target | Extra flags | `-Zbuild-std` |
    |---|---|---|---|
@@ -37,6 +37,7 @@ No cross-compilers and no linker scripts beyond the two in the tree.
    | `system/userland` | `x86_64-unknown-linux-gnu` | `+crt-static` | not used |
    | `system/samples` | `x86_64-pc-windows-msvc` | linker is `rust-lld` | `core,compiler_builtins` |
    | `system/dos` | `x86_64-unknown-none` | static relocation, `-T system/dos/com.ld` | `core,compiler_builtins` |
+   | `system/linux32` | `i686-unknown-linux-gnu` | `+crt-static`, static relocation, linker is `rust-lld` with `ld.lld` | `core,compiler_builtins` |
 
 3. Copies the results into `$OUT_DIR/system`, laid out as on the disk, and writes
    `axiom/links`.
@@ -427,6 +428,12 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `calls_can_be_traced` | `AXIOM_TRACE=calls` writes a program's calls to the log, wrong paths included, and nothing without it. It runs `traced` inside AXIOM, the way `attack` is run |
 | `a_kernel_fault_names_its_function` | A kernel crash, asked for with the `fw_cfg` entry `opt/axiom/crash`, is reported with function names |
 | `the_kernel_limits_itself` | With the `fw_cfg` entry `opt/axiom/hurt` the kernel does one wrong thing on purpose: writes to its own code, constants and table of functions, damages its heap, gives something back twice. Each stops it with the right message |
+| `a_32_bit_linux_program_says_the_same_as_on_linux` | `hello-linux32`, here and inside AXIOM. This and the next five are in `tests/axiom/narrow.rs`, and need a Linux that runs 32-bit programs |
+| `a_hostile_32_bit_program_gets_nowhere` | `attack32`: addresses and sizes that aren't its own (as on Linux), numbers that nobody knows, and seven instructions that end it |
+| `odd_32_bit_files_are_explained` | Two dozen program files with headers that lie, for another processor, or that need what isn't there |
+| `a_program_has_no_table_of_its_own` | A 64-bit program with its own descriptors at 0x1000, where the processor looks for a program's table after it is turned on: neither data nor a gate into the kernel |
+| `programs_of_both_widths_take_turns` | A thousand turns between a program of each kind, where one throws away what the other needs in `ds` and `es` |
+| `other_processors_have_no_other_door` | The steps of `attack` about 32-bit code (`doors`) and both small programs, on QEMU's `max` and on `qemu64`, an AMD, both emulated: with KVM the processor is of this computer's make, and an Intel's `syscall` in 32-bit code never reaches the kernel |
 | `any_processor_will_do` | AXIOM starts on a processor without UMIP, and uses it on QEMU's best one |
 | `a_crash_leaves_its_reason` | AXIOM crashes, restarts by itself, and the reason is in `/var/log/last-start.txt`, with addresses that can be named. Also after the desktop, and when it crashes again on the way |
 | `a_crash_waits_for_a_key` | With no memory left the crash's screen still says why, and stays until a new key, not one pressed at once or held. The desktop then says what happened, and names no file that isn't there. After a restart from the menu it says nothing |
@@ -539,7 +546,7 @@ Each test builds a disk, boots AXIOM in QEMU with no window, and checks what hap
 | `a_room_holds` | `rooms holds`: a program shuts itself in as Chromium's zygote does and tries to get out, with rooms alone and with a filter, and once without either, where the same tries have to work |
 | `a_hostile_program_cannot_leave_its_rooms` | `attack_rooms`: the part of `attack` about rooms, in an AXIOM of its own. Rooms that end while everything in them starts programs, each number there is, rights that were given up |
 | `as_person_starts_a_program` | `/axiom/as-person`: who the program is then, and what is said when it can't be started |
-| `filters_hold` | `filters` (which lists are taken, what each answer does, the signal and its registers, children, `exec`, all threads at once, another program's threads, how programs with several threads end, and bits that nobody knows) prints the same here and inside AXIOM. `filters PART` runs one part: `arguments`, `lists`, `answers`, `signal`, `heirs`, `together`, `threads`, `ends`, `odd`; `own` and `end` are for AXIOM alone |
+| `filters_hold` | `filters` (which lists are taken, what each answer does, the signal and its registers, children, `exec`, all threads at once, another program's threads, how programs with several threads end, and bits that nobody knows) prints the same here and inside AXIOM, and so it does about `int 0x80`. `filters PART` runs one part: `arguments`, `lists`, `answers`, `signal`, `older`, `heirs`, `together`, `threads`, `ends`, `odd`; `own` and `end` are for AXIOM alone |
 | `seals_hold`, `a_number_is_opened_again`, `a_program_lists_its_threads` | `seals` prints the same here and inside AXIOM: every seal against every way to change memory, names of numbers, the list of threads. `seals PART` runs one part: `seals`, `busy`, `opened`, `threads` |
 | `a_programs_own_helper_draws_in_its_window` | `hello-x --family`, the helper it starts, and two strangers, one of which has a name that looks like the family's |
 | `the_wheel_scrolls_in_a_qt_program` and two more | `kdialog`, `zenity` and `yad` with a long text |

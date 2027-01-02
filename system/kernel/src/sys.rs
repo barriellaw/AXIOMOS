@@ -685,7 +685,7 @@ fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> Res {
     };
     let sp = cur().space();
     let mut s = sp.borrow_mut();
-    let fits = |at: u64| at % 4096 == 0 && at >= 0x10000 && at.checked_add(len).is_some_and(|e| e <= mem::USER_TOP);
+    let fits = |at: u64| at % 4096 == 0 && at >= 0x10000 && at.checked_add(len).is_some_and(|e| e <= s.top);
     let at = if flags & 0x10 != 0 { if !fits(a) { return Err(22); } a }
         else if flags & 0x100000 != 0 { if !fits(a) { return Err(22); } if !s.is_free(a, a + len) { return Err(17); } a }
         else if a != 0 && fits(mem::down(a)) && s.is_free(mem::down(a), mem::down(a) + len) { mem::down(a) }
@@ -706,7 +706,7 @@ fn more(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> { possible(writ
 /// The program's own limits. The stack that `exec` set aside isn't counted.
 fn within(s: &mem::Space, n: u64, written: u64) -> Result<(), i32> {
     let over = |n: u64, which: usize, there: &dyn Fn() -> u64| { let most = cur().proc.limit(which); n > 0 && most != u64::MAX && there().saturating_add(n) > most };
-    if over(n, 9, &|| s.within(0, exec::STACK)) || over(written, 2, &|| s.private(0, exec::STACK, true)) { Err(12) } else { Ok(()) }
+    if over(n, 9, &|| s.within(0, s.stack())) || over(written, 2, &|| s.private(0, s.stack(), true)) { Err(12) } else { Ok(()) }
 }
 fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     if olen > mem::USER_TOP || nlen > mem::USER_TOP || old >= mem::USER_TOP { return Err(22); }
@@ -721,7 +721,7 @@ fn mremap(old: u64, olen: u64, nlen: u64, flags: u64) -> Res {
     let back = |skip: u64| Ok(match &r.back { Back::Anon => Back::Anon, Back::Shared { node, off, ro } => Back::Shared { node: node.clone(), off: off + old - r.start + skip, ro: *ro }, Back::File { .. } => return Err(22) });
     let rest = back(olen)?;
     more(&s, nlen - olen, if r.prot & W != 0 && !matches!(r.back, Back::Shared { .. }) { nlen - olen } else { 0 })?;
-    if s.is_free(old + olen, old + nlen) && old + nlen < mem::USER_TOP { s.add(old + olen, old + nlen, r.prot, rest); return Ok(old); }
+    if s.is_free(old + olen, old + nlen) && old + nlen < s.top { s.add(old + olen, old + nlen, r.prot, rest); return Ok(old); }
     if flags & 1 == 0 { return Err(12); }
     let at = s.gap(nlen).ok_or(12)?;
     s.add(at, at + nlen, r.prot, back(0)?);
@@ -1127,18 +1127,18 @@ fn call(n: u64, a: [u64; 6], f: &mut Frame) -> Res {
             let (sp, end, prot) = (t.space(), a[0].saturating_add(mem::up(a[1])).min(mem::USER_TOP), a[2] as u8 & 7);
             let mut s = sp.borrow_mut();
             // Down to where the stack begins (1 << 24). Nothing else grows that way here.
-            let from = if a[2] & 1 << 24 == 0 { a[0] } else { s.find(a[0]).filter(|r| r.end == mem::USER_TOP).ok_or(22)?.start };
+            let from = if a[2] & 1 << 24 == 0 { a[0] } else { s.find(a[0]).filter(|r| r.end == s.top).ok_or(22)?.start };
             // What was only reserved, or only read, counts from now on. The stack never does.
-            if prot & W != 0 { let end = end.min(exec::STACK); possible(s.unasked(from, end))?; within(&s, 0, s.private(from, end, false))?; }
+            if prot & W != 0 { let end = end.min(s.stack()); possible(s.unasked(from, end))?; within(&s, 0, s.private(from, end, false))?; }
             s.protect(from, end, prot)?;
             0
         }
-        11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])).filter(|e| *e <= mem::USER_TOP).ok_or(22)?; t.space().borrow_mut().remove(a[0], e); 0 }
+        11 => { if a[0] % 4096 != 0 || a[1] == 0 { return Err(22); } let e = a[0].checked_add(mem::up(a[1])); let sp = t.space(); let mut s = sp.borrow_mut(); let e = e.filter(|e| *e <= s.top).ok_or(22)?; s.remove(a[0], e); 0 }
         12 => {
             let sp = t.space();
             let mut s = sp.borrow_mut();
             let (cur, want) = (s.brk, a[0]);
-            if want >= s.brk0 && want < s.brk0 + (16 << 30) && want <= exec::STACK {
+            if want >= s.brk0 && want < s.brk0 + (16 << 30) && want <= s.stack() {
                 let (o, n) = (mem::up(cur), mem::up(want));
                 if n > o { if !s.is_free(o, n) || more(&s, n - o, n - o).is_err() { return Ok(cur); } s.add(o, n, R | W, Back::Anon); } else if n < o { s.remove(n, o); }
                 s.brk = want;

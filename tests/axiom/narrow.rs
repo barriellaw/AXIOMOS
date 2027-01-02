@@ -1,10 +1,26 @@
-//! 32-bit programs and 32-bit code (spec 08).
+//! 32-bit programs (spec 08). This computer's Linux runs them too, and both have to say the same.
 use super::*;
+use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+/// What a program says here, and how it ends.
+fn here(program: &str, words: &[&str]) -> String {
+    let o = Command::new(program).args(words).output().unwrap_or_else(|e| panic!("this computer's Linux doesn't run 32-bit programs: {e}"));
+    format!("{}gave {}\n", String::from_utf8(o.stdout).unwrap(), o.status.code().unwrap())
+}
+#[test]
+fn a_32_bit_linux_program_says_the_same_as_on_linux() {
+    if !ready() { return; }
+    let here = here(axiom_host::HELLO32, &["one", "two words"]);
+    has(&here, &["read through ds, written with es\n", "gave 7\n"]);
+    let t = inside("hello32", "echo start\n/programs/hello-linux32 one 'two words'\necho gave $?\n/programs/hello-linux\n", &[("/programs/hello-linux32", Path::new(axiom_host::HELLO32))]);
+    has(&t, &[&format!("start\n{here}"), "Hello from a Linux program!"]);
+}
 
 unsafe extern "C" { fn syscall(n: i64, ...) -> i64; fn sigaction(n: i32, new: *const Act, old: *mut Act) -> i32; }
 #[repr(C)]
 struct Act { who: usize, mask: [u64; 16], flags: i32, own: usize }
+#[allow(unused_unsafe)]
 macro_rules! call { ($n:expr $(, $a:expr)*) => { unsafe { syscall($n as i64 $(, $a as u64)*) } } }
 fn hears(sig: i32, who: usize, flags: i32) { assert_eq!(unsafe { sigaction(sig, &Act { who, mask: [0; 16], flags: 4 | flags, own: 0 }, std::ptr::null_mut()) }, 0); }
 /// Memory that 32-bit code can reach: the way back at 0x80, the code at 0x100, words at 0x800, and a stack that ends at 0xF000.
@@ -99,9 +115,116 @@ fn other_doors() { doors(); println!("every door held"); }
 #[test]
 fn other_processors_have_no_other_door() {
     if !ready() { return; }
-    let files = [("/programs/doors", &*std::env::current_exe().unwrap())];
+    let files = [("/programs/doors", &*std::env::current_exe().unwrap()), ("/programs/hello-linux32", Path::new(axiom_host::HELLO32)), ("/programs/attack32", Path::new(axiom_host::ATTACK32))];
     for (name, change) in [("doors-max", [("kvm", "tcg"), ("host", "max")]), ("doors-amd", [("max", "qemu64,+smep"), ("host", "qemu64,+smep")])] {
-        let (t, _) = changed_run(name, "/programs/doors --ignored --exact narrow::other_doors --nocapture\n/programs/hello-linux\n", &files, &change, &[], false, ("script finished", 1));
-        has(&t, &["every door held", "Hello from a Linux program!"]);
+        let (t, _) = changed_run(name, "echo start\n/programs/hello-linux32 one 'two words'\necho gave $?\n/programs/attack32 syscall\necho syscall gave $?\n/programs/doors --ignored --exact narrow::other_doors --nocapture\n/programs/hello-linux\n", &files, &change, &[], false, ("script finished", 1));
+        has(&t, &[&format!("start\n{}", here(axiom_host::HELLO32, &["one", "two words"])), "\nsyscall gave 132\n", "every door held", "Hello from a Linux program!"]);
     }
+}
+/// What a hostile 32-bit program gets. Its addresses and sizes are answered as on Linux.
+#[test]
+fn a_hostile_32_bit_program_gets_nowhere() {
+    if !ready() { return; }
+    let same = here(axiom_host::ATTACK32, &["places", "wide"]);
+    has(&same, &["0xffffe000: write -14, read -14, open -14, folder -14, chance -14\n", "with upper halves\nwith upper halves: 18\n", "gave 0\n"]);
+    let run = "/programs/attack32";
+    let ending: String = ["syscall", "wide-syscall", "sysenter", "nowhere", "door", "tables", "selector", "gate"].iter().map(|w| format!("{run} {w}\necho {w} gave $?\n")).collect();
+    let t = inside("attack32", &format!("echo start\n{run} places wide\necho gave $?\n{run} stack\n{run} numbers\n{run} numbers\n{ending}/programs/hello-linux\n"), &[("/programs/attack32", Path::new(axiom_host::ATTACK32))]);
+    has(&t, &[&format!("start\n{same}"), "ff7fe000-ffffe000 rw-p 00000000 00:00 0 [stack]\n", "all refused: true\n", "\nsyscall gave 132\n", "wide-syscall gave 132\n", "sysenter gave 139\n", "nowhere gave 139\n", "door gave 139\n", "tables gave 139\n", "selector gave 139\n", "gate gave 139\n", "Hello from a Linux program!", "attack32 asked for unknown 32-bit system call 0\n"]);
+    let said = t.matches("asked for unknown 32-bit system call").count();
+    assert!((10..300).contains(&said), "a program can fill the log: {said}");
+}
+/// A 32-bit program file with these headers: what it is, its processor, where it begins, and for each part its kind, its place in the file, its address, and its size there and in memory.
+fn file(kind: u8, processor: u8, entry: u32, parts: &[[u32; 5]], change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut b = vec![0u8; 4096];
+    b[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    (b[16], b[18], b[20], b[28], b[40], b[42], b[44]) = (kind, processor, 1, 52, 52, 32, parts.len() as u8);
+    b[24..28].copy_from_slice(&entry.to_le_bytes());
+    for (i, [ty, off, at, size, memory]) in parts.iter().enumerate() {
+        for (j, w) in [*ty, *off, *at, *at, *size, *memory, 7, 4096].iter().enumerate() { let p = 52 + i * 32 + j * 4; b[p..p + 4].copy_from_slice(&w.to_le_bytes()); }
+    }
+    // Ends with the page that it runs in: call 0; pop ebx; shr ebx, 12; mov eax, 252; int 0x80.
+    b[0x800..0x810].copy_from_slice(&[0xE8, 0, 0, 0, 0, 0x5B, 0xC1, 0xEB, 12, 0xB8, 252, 0, 0, 0, 0xCD, 0x80]);
+    b[0xF00..0xF12].copy_from_slice(b"/lib/ld-linux.so.2");
+    change(&mut b);
+    b
+}
+#[test]
+fn odd_32_bit_files_are_explained() {
+    if !ready() { return; }
+    let one = [1, 0, 0x40_0000, 4096, 4096];
+    let (start, plain) = (0x40_0800, |_: &mut Vec<u8>| ());
+    const DAMAGED: &str = "The file is incomplete or damaged.";
+    const FOREIGN: &str = "It was made for a different kind of processor (such as ARM). Look for a version marked x86-64 or amd64.";
+    // What they say or what they give, and the file.
+    let all: Vec<(&str, &str, Vec<u8>)> = vec![
+        ("good", "0", file(2, 3, start, &[one], plain)),
+        ("moves", "85", file(3, 3, 0x800, &[[1, 0, 0, 4096, 4096]], plain)),
+        ("dynamic", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet. 32-bit programs that bring everything along can start.", file(2, 3, start, &[one, [3, 0xF00, 0x40_0F00, 19, 19]], plain)),
+        ("image", "It was made for 32-bit computers. AXIOM opens 64-bit AppImages so far.", file(2, 3, start, &[one], |b| b[8..11].copy_from_slice(b"AI\x02"))),
+        ("arm", FOREIGN, file(2, 40, start, &[one], plain)),
+        ("x32", FOREIGN, file(2, 62, start, &[one], plain)),
+        ("library", "This is a library that other programs use, not a program.", file(3, 3, 0, &[[1, 0, 0, 4096, 4096]], plain)),
+        ("short", DAMAGED, file(2, 3, start, &[one], |b| b.truncate(60))),
+        ("many", DAMAGED, file(2, 3, start, &[one], |b| b[44] = 200)),
+        ("none", "126", file(2, 3, start, &[], plain)),
+        ("width", DAMAGED, file(2, 3, start, &[one], |b| b[42] = 56)),
+        ("headers", DAMAGED, file(2, 3, start, &[one], |b| b[28..32].fill(0xFF))),
+        ("outside", DAMAGED, file(2, 3, start, &[[1, 0, 0x40_0000, 8192, 8192]], plain)),
+        ("round", DAMAGED, file(2, 3, start, &[[1, 0xFFFF_F000, 0x40_0000, 4096, 4096]], plain)),
+        ("shrinks", DAMAGED, file(2, 3, start, &[[1, 0, 0x40_0000, 4096, 100]], plain)),
+        ("skewed", DAMAGED, file(2, 3, start, &[[1, 0, 0x40_0010, 100, 100]], plain)),
+        ("top", DAMAGED, file(2, 3, start, &[one, [1, 0, 0xFFFF_D000, 0, 0x1000]], plain)),
+        ("over", DAMAGED, file(2, 3, start, &[one, [1, 0, 0xFFFF_F000, 0, 0xFFFF_F000]], plain)),
+        ("on-stack", "126", file(2, 3, start, &[one, [1, 0, 0xFFA0_0000, 0, 0x1000]], plain)),
+        ("zero", "126", file(2, 3, 0x800, &[[1, 0, 0, 4096, 4096]], plain)),
+        ("lost", "126", file(2, 3, 0xFFFF_F000, &[one], plain)),
+        ("nowhere", "139", file(2, 3, 0x1000, &[one], plain)),
+        ("stack", "139", file(2, 3, 0xFFFF_0000, &[one], plain)),
+        ("mixed", "126", { // A 64-bit program that names a 32-bit one as its loader.
+            let mut b = vec![0u8; 4096];
+            b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+            (b[16], b[18], b[20], b[24], b[32], b[52], b[54], b[56]) = (2, 62, 1, 0, 64, 64, 56, 2);
+            b[24..32].copy_from_slice(&0x40_0800u64.to_le_bytes());
+            for (i, w) in [[1u64 | 7 << 32, 0, 0x40_0000, 0x40_0000, 4096, 4096, 4096], [3, 0xF00, 0x40_0F00, 0x40_0F00, 15, 15, 1]].concat().iter().enumerate() { b[64 + i * 8..72 + i * 8].copy_from_slice(&w.to_le_bytes()); }
+            b[0xF00..0xF0E].copy_from_slice(b"/programs/good");
+            b
+        }),
+        ("large", "0", file(2, 3, start, &[one, [1, 0, 0x50_0000, 0, 0xE000_0000]], plain)),
+    ];
+    let files: Vec<_> = all.iter().map(|(n, _, b)| { let p = temp(&format!("odd32-{n}")); fs::write(&p, b).unwrap(); (format!("/programs/{n}"), p) }).collect();
+    let extra: Vec<(&str, &Path)> = files.iter().map(|(n, p)| (&n[..], p.as_path())).collect();
+    let t = inside("odd32", &(all.iter().map(|(n, ..)| format!("echo = {n}\n/programs/{n}\necho gave $?\n")).collect::<String>() + "/programs/hello-linux\n"), &extra);
+    for (_, p) in &files { let _ = fs::remove_file(p); }
+    for (n, want, _) in &all {
+        let said = t.split_once(&format!("= {n}\n")).unwrap_or_else(|| panic!("no {n}\n{t}")).1.split("\n= ").next().unwrap();
+        if want.parse::<i32>().is_ok() { has(said, &[&format!("gave {want}")]); } else { has(said, &[want, "gave 126"]); }
+    }
+    has(&t, &["Hello from a Linux program!"]);
+}
+
+/// Not a test of its own: the next one runs it inside AXIOM. Each turn it throws away what is in `ds` and `es`, and looks for its own thread's memory.
+#[test]
+#[ignore = "runs inside AXIOM, started by programs_of_both_widths_take_turns"]
+fn takes_turns() {
+    thread_local! { static OWN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+    let mut other = Command::new("/programs/attack32").arg("turns").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, mut from) = (other.stdin.take().unwrap(), other.stdout.take().unwrap());
+    for i in 0..1000u64 {
+        OWN.set(i);
+        unsafe { std::arch::asm!("mov ds, {n:x}", "mov es, {n:x}", n = in(reg) 0u64) };
+        let mut b = [i as u8];
+        to.write_all(&b).unwrap();
+        from.read_exact(&mut b).unwrap();
+        assert_eq!((b[0], OWN.get()), ((i as u8).wrapping_add(1), i));
+    }
+    drop(to);
+    assert!(other.wait().unwrap().success());
+    println!("a thousand turns");
+}
+#[test]
+fn programs_of_both_widths_take_turns() {
+    if !ready() { return; }
+    let t = inside("turns", "/programs/turns --ignored --exact narrow::takes_turns --nocapture\n", &[("/programs/turns", &std::env::current_exe().unwrap()), ("/programs/attack32", Path::new(axiom_host::ATTACK32))]);
+    has(&t, &["a thousand turns", "script finished with 0"]);
 }

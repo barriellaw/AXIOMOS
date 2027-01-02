@@ -428,7 +428,7 @@ fn program(p: &Path) -> Option<fs::File> {
 fn image<'a>(file: &str, read: &'a squash::Read<'a>, len: u64, most: u64) -> Result<squash::Image<'a>, String> {
     let bad = |b| wrong(file, b);
     let (mut mark, mut there) = ([0; 10], [0; 4]);
-    if read(0, &mut mark) && mark[4] == 1 { return Err(format!("{file}: It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far.")); }
+    if read(0, &mut mark) && mark[4] == 1 { return Err(format!("{file}: It was made for 32-bit computers. AXIOM opens 64-bit AppImages so far.")); }
     // Some tools blank the mark out, but whoever has it is an AppImage.
     let (at, marked) = (squash::behind(read, len), mark[8..] == *b"AI");
     if !marked && !at.as_ref().is_ok_and(|at| read(*at, &mut there) && there == *b"hsqs") { return Err(format!("There's nothing to unpack in {file}: it's a program, not an AppImage.")); }

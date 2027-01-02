@@ -529,7 +529,7 @@ fn a_line_that_fails_leaves_the_shell_in_front() {
     let t = typed("line-fails", &[("/programs/old32", &files[0]), ("/programs/loop", &files[1]), ("/programs/lost", &files[2])], &["busybox yes | busybox cat > /nowhere/x\\r", "busybox yes | busybox cat < /nowhere/y\\r", "busybox yes 2> /nowhere/z\\r", "busybox sleep 100 |\\r",
         "old32\\r", "loop\\r", "lost\\r", "loop | busybox echo after\\r", "busybox echo before | loop\\r", "busybox sleep 100 | nosuch\\r", "^C", "jobs\\r", "ls /home\\r", "echo still here\\r", "exit\\r"]);
     for f in files { let _ = fs::remove_file(f); }
-    has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for 32-bit computers.", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
+    has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for a different kind of processor", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
     assert!(!t.contains("oops") && !t.contains("not found"), "{t}");
     // One that ends while a command of the shell's own, later in the line, waits for something else. Nobody may wait for it again.
     let t = typed("line-early", &[], &["busybox sleep 100 &\\r", "busybox cat &\\r", "busybox true | fg\\r", "seen\\r", "^D", "echo still here\\r", "exit\\r"]);

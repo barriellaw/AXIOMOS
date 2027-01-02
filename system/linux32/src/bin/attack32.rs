@@ -11,7 +11,7 @@ const TOP: u32 = 0xFFFF_E000;
 
 #[unsafe(no_mangle)]
 fn program(from: &Start) -> i32 {
-    for i in 1..from.count() { match from.word(i) { "places" => places(), "numbers" => numbers(), "syscall" => syscall(), "sysenter" => sysenter(), "wide" => wide(), "wide-syscall" => wide_syscall(),
+    for i in 1..from.count() { match from.word(i) { "places" => places(), "stack" => stack(), "turns" => turns(), "numbers" => numbers(), "syscall" => syscall(), "sysenter" => sysenter(), "wide" => wide(), "wide-syscall" => wide_syscall(),
         "nowhere" => unsafe { (TOP as *mut u32).write_volatile(1) }, "door" => unsafe { asm!("out dx, al", in("dx") 0x64u16, in("al") 0xFEu8) }, "tables" => unsafe { asm!("lgdt [{}]", in(reg) &0u64) },
         "selector" => unsafe { asm!("mov ds, {:x}", in(reg) 0x10u32) }, "gate" => unsafe { asm!("int 0x20") }, w => panic!("{w}?") } }
     0
@@ -30,6 +30,22 @@ fn places() {
     for (at, len) in [(TOP, 4096u32), (TOP + 4096, 4096), (0xFFFF_F000, 8192), (TOP - 4096, 8192), (1, 4096)] { say!("{at:#x} and {len:#x}: let go {}", call!(91, at, len)); }
     for (at, len) in [(TOP, 4096u32), (TOP + 4096, 4096), (0x1000, 0xFFFF_F000), (1, 4096)] { say!("{at:#x} and {len:#x}: changed {}", call!(125, at, len, 7)); }
     say!("files: {} {}", call!(6, u32::MAX), call!(3, 1u32 << 31, own, 4));
+}
+/// Whether its stack is called that, and how much of everything there is.
+fn stack() {
+    let (f, mut b) = (call!(5, c"/proc/self/maps".as_ptr(), 0, 0), [0u8; 4096]);
+    let n = call!(3, f, b.as_mut_ptr(), b.len()).max(0) as usize;
+    for l in core::str::from_utf8(&b[..n]).unwrap_or("?").lines().filter(|l| l.ends_with("[stack]")) { say!("{l}"); }
+}
+/// Answers each byte with one of its own, and between the two it needs what every 32-bit program finds in `ds` and `es`.
+fn turns() {
+    let (from, mut to, mut b) = (*b"what ds and es are for", [0u8; 22], 0u8);
+    while call!(3, 0, &raw mut b, 1) == 1 {
+        to.fill(0);
+        unsafe { asm!("push esi", "mov esi, eax", "rep movsb", "pop esi", in("eax") from.as_ptr(), inout("ecx") 22 => _, inout("edi") to.as_mut_ptr() => _) }
+        b = if core::hint::black_box(to) == from { b.wrapping_add(1) } else { 0 };
+        call!(4, 1, &raw const b, 1);
+    }
 }
 /// Every number but those, among them AXIOM's own, and the 64-bit ones.
 fn numbers() {

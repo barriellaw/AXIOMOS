@@ -49,7 +49,7 @@ What a person can't do today: write a script for AXIOM without learning bash, wh
 
 **Values, not references.** A list, map or record given to somebody else behaves as a copy; inside, it is copied only when one side changes it. So two names never change the same thing, nothing can point back to itself, and counting who still uses a piece of memory is enough to give it back. No collector, no ownership rules. Turned down: a garbage collector (pauses, and much more to get right).
 
-**Nova is a program of its own, `/axiom/nova`, also at the prompt.** The shell keeps one running behind it as it keeps bash (118), with the same two pipes and the same answers. Machine code that goes wrong, or never ends, then can't take the terminal with it. Turned down: the compiler inside the shell's own process.
+**Nova is a program of its own, `/axiom/nova`, also at the prompt.** The shell keeps one running behind it, as it keeps bash (118). Nova is ours, so it needs no inner terminal: it has the window's own, and a pipe each way for lines and answers. Machine code that goes wrong, or never ends, then can't take the terminal with it. Turned down: the compiler inside the shell's own process.
 
 **One way through the compiler.** Text, tree, checked tree, simple steps, machine code in memory, run. `nova build` writes the same machine code into a file. There is no second engine that could answer otherwise, but the tests have one: a slow reader of the simple steps, to compare with.
 
@@ -96,14 +96,15 @@ define move_large with place: text, limit: size gives whole
 end
 
 let count = move_large("/home/photos", 5 MB)
-let newest = output of ls -t /home/big | head -1
-print "Moved {count}. Newest: {newest}"
+let room = output of df -h /home | tail -1
+print "Moved {count}. {room}"
 ```
 
 ### Text of a program
 
 - UTF-8. `#` begins a comment. A statement ends with its line, unless the line ends in `,`, an operator or inside open brackets. Indentation means nothing; `nova check` mentions when it misleads.
-- Names: a letter, then letters, digits and `_`. Small and large letters differ. The words of the language can't be names.
+- Names: a letter, then letters, digits and `_`. Small and large letters differ. These words can't be names, and no others: `and or not is if else for each in where while repeat times leave skip match when define with gives give let var stop use private record choice test check true false nothing maybe list map of do together instead end`.
+- The words of phrases, kinds and units can be names: `file`, `size`, `text`, `output`, `move`. A phrase begins a statement or stands where a value does, and isn't followed by `=`, `(` or `.`; a unit stands right behind a number.
 - Blocks end with `end`.
 
 ### Kinds of value
@@ -113,6 +114,7 @@ print "Moved {count}. Newest: {newest}"
 | `whole` | `42`, `1_000` | 64 bits with a sign. Too large is a problem, never another number |
 | `decimal` | `2.5` | 64-bit floating point. `whole` becomes `decimal` only by `decimal(x)` |
 | `truth` | `true`, `false` | Nothing else counts as true or false |
+| `bytes` | `bytes of F` | Any bytes. `text_from(b)` makes text of them, or is a problem |
 | `text` | `"Hi {name}"` | UTF-8. In it `{...}` holds a value; `\{`, `\"`, `\\`, `\n`, `\t` |
 | `size` | `5 MB`, `3 KB`, `2 GiB` | Bytes. `MB` is 1,000,000 and `MiB` 1,048,576 |
 | `duration` | `3 seconds`, `200 ms`, `2 hours` | |
@@ -123,6 +125,8 @@ print "Moved {count}. Newest: {newest}"
 | `maybe T` | `nothing`, or a value | The only way not to have a value. It must be looked at before use |
 | Records | `record Photo` with lines `name: text`, `end` | Made by `Photo(name: "a")` |
 | Choices | `choice Shape` with lines `Circle(radius: decimal)`, `Empty`, `end` | Looked at with `match` |
+
+**Text, files and bytes.** Where a `file` is wanted a `text` will do, and is a path, seen from the folder of the program. Never the other way round by itself: `.name` and `.path` give text, in which bytes that aren't UTF-8 show as `�`. So a file is moved, opened and handed to a program by its `file`, whose bytes are true, and `nova check` mentions a path that was put together from `.name`. `arguments()` gives `list of text`; an argument that isn't UTF-8 is a problem there, and `file_arguments()` takes any.
 
 **Numbers.** `+`, `-`, `*` keep the kind. `/` between two `whole` gives a `decimal`: `7 / 2` is 3.5. `quotient(7, 2)` is 3, `remainder(7, 2)` is 1. A `size` or `duration` times or divided by a number stays one; divided by its own kind it gives a `decimal`.
 
@@ -136,41 +140,46 @@ Kinds are written for what goes into and comes out of a `define` and in records 
 |---|---|
 | `let x = 1` | A name for good |
 | `var x = 1`, then `x = 2` | One that changes. `x.part = 2` and `x[0] = 2` too |
+| A name once in a block | Nor the name of something around it: that is a mistake. At the prompt see below |
 | `if C`, `else if C`, `else`, `end` | `and`, `or`, `not`; `is`, `is not`, `<`, `<=`, `>`, `>=`, `contains`, `is empty` |
 | `if x is there as y` | For a `maybe`: inside, `y` is the value |
 | `for each x in LIST where C`, `end` | `where` may be left out. Also over `1 to 10`, and `k, v` of a map |
 | `while C`, `repeat N times`, `end` | |
 | `leave`, `skip` | End the loop; go to its next turn |
 | `match V`, `when PATTERN`, `else`, `end` | Every case, or `else`. Otherwise it isn't compiled |
-| `define NAME with A: KIND, B: KIND gives KIND`, `end` | `with` and `gives` may be left out. `give V` ends it |
+| `define NAME with A: KIND, B: KIND gives KIND`, `end` | `with` and `gives` may be left out. `give V` ends it, also out of a block inside. It sees what it was given, other `define`s and the `let` names of the file, never a `var` of the file: whatever it changes, it gives back |
 | `stop`, `stop with "why"` | Ends the program: with 0, or with the text on error output and 1 |
 | `use "other.nova"` | Its `define`, `record` and `choice`, but not those with `private` before them. Nothing else may stand in such a file, and circles are refused |
 | `test "what"`, `check C`, `end` | Run by `nova test` only |
 
 ### Phrases
 
-The whole list. None begins with a word that is a command of bash or BusyBox, or a common program of Debian; `no_phrase_is_a_command` holds that. So it is `save` and not `write`, `create` and not `make`, `pause` and not `wait`.
+The whole list. None begins with a word that is a command of bash or BusyBox, or a common program of Debian; `no_phrase_is_a_command` holds that. The one exception is `print`, which Debian's `mailcap` has too; who wants that types `bash: print`. So it is `save` and not `write`, `create` and not `make`, `pause` and not `wait`.
 
 | Phrase | |
 |---|---|
 | `print V` | And a new line |
 | `ask "Question"` | Gives the line that is typed, as `maybe text`: `nothing` at the end of input |
 | `files in F` | What lies in the folder, by name, without hidden ones. `files in F and below`; `files like "*.jpg" in F` |
-| `move A to B`, `copy A to B` | Into B if that is a folder. **Never over something that is there:** that is a problem, unless `replacing` stands at the end |
+| `move A to B`, `copy A to B` | Into the folder B, which has to be there |
+| `move A as F`, `copy A as F` | To the place and name F. **None of the four goes over something that is there:** that is a problem, unless `replacing` stands at the end |
 | `delete A` | To the bin of 28. Until that is built: for good, files and empty folders only. `delete A and everything in it` for a folder that isn't empty |
 | `create folder F` | With those above it. No problem if it is there |
-| `save T to F`, `add T to F` | The whole file, by a second file and a change of name; or at its end |
+| `save T to F`, `add T to F` | T is text or bytes. The whole file, by a second file and a change of name; or at its end |
 | `text of F` | What is in it. Not UTF-8: a problem. `bytes of F` takes any |
 | `pause D` | |
 | `run COMMAND`, `output of COMMAND`, `outcome of COMMAND` | See below. Not `code of`: `code` starts a well-known editor |
-| `share X` | At the prompt: bash gets it as `$X` |
+| `change setting "clock" to "24"` | One line of `/etc/axiom/settings`, as the Settings window does (14). `setting("clock")` reads it. A name or value that 14 doesn't know is a problem |
+| `schedule F at "03:30"` | A job (63), by `services add`, whose words for a time it takes: `"sun 03:30"`, `"sign-in"`. Also `schedule F every 6 hours`. `unschedule F` takes it out |
+| `share X` | At the prompt: bash gets it as `$X`. Texts, numbers, truths, sizes and files; anything else is a mistake |
 
 Everything else is a function or a part: `split(t, ",")`, `join(l, ", ")`, `replace(t, "a", "b")`, `sorted(l)`, `t.length`, `t.lines`, `t.upper`, `t.trimmed`, `l.first`, `number(t)`, `environment("HOME")`, `arguments()`, `fetch(address)`. `docs/NOVA.md` has the list, and a name gets into it with a test.
 
 ### Problems
 
 - Whatever can fail either gives its value or has a **problem**: a text, a kind (`missing`, `exists`, `refused`, `full`, `ended`, `other`) and the line.
-- `DOES or else VALUE`, or `DOES or else`, a block and `end`: inside, `problem` is there. The block gives a value with `give`, or leaves with `skip`, `leave`, `stop`.
+- `DOES or else VALUE`, or `DOES or else`, a block and `end`: inside, `problem` is there. The block gives its value with `instead V`; `give`, `skip`, `leave` and `stop` mean what they do elsewhere. Where a value is needed and the block can reach its `end` without one, that is a mistake. Otherwise the program goes on behind it.
+- **Control+C is no problem,** and no `or else` hears of it: it ends the program, or the line at the prompt.
 - **Without `or else` the function ends and its caller has the problem.** At the top the program ends with 1. So nothing goes on after a failure by accident.
 - `nova check --problems FILE` lists every line that can have one without an `or else`.
 - Numbers that are too large, a division by zero, a place outside a list and calls that go too deep are problems too, of the kind `other`.
@@ -185,11 +194,25 @@ Mistakes in a program are told in the same form before anything runs, at most 10
 
 ### Commands
 
-- `run`, `output of` and `outcome of` take the rest of the line as a bash command, with its `|`, `>` and patterns. They need bash on the disk (118).
-- **`{name}` in it is one word, whatever is in it:** spaces, quotes, `;` and `$( )` do nothing. A list becomes one word for each thing. It is done by giving bash the values as variables of its own and writing `"${__n1}"`, never by writing the value into the command. Inside double quotes it is `${__n1}`; inside single quotes `{name}` stays as it is. `{` belongs to Nova only when a name that Nova knows and `}` follow, and no `$` stands before it. So `{1..3}` and `${x}` stay bash's.
+- `run`, `output of` and `outcome of` take a bash command, with its `|`, `>` and patterns. They need bash on the disk (118).
+- **The command is the rest of the line,** or, if it begins with a backquote, what stands up to the next one. Then Nova goes on behind it:
+
+```
+run tar -czf /home/old.tgz /home/old
+run `tar -czf /home/old.tgz {folder}` or else
+    print "Not packed: {problem}"
+end
+if outcome of `grep -q "{word}" {note}` is 0
+```
+
+  A command that ends in ` or else` without backquotes is a mistake that says so. Bash's own backquotes aren't there; `$( )` does the same.
+- `run` shows what the command prints. `output of` gives it as text, without the last line ends; not UTF-8 is a problem. `outcome of` gives the code as a `whole` and has no problem for it.
+- **When has it failed?** When a part of its last pipe ended with another code than 0. 141 before the last part doesn't count: that program's reader had enough, as in `ls | head -1`. Taken from `PIPESTATUS` (tried), not by `pipefail`, which would hide that `cat` failed in `cat /nope | yes | head -1`. Programs that end otherwise when their reader goes (Python: 120) count as failed. In `a; b` and `a && b` bash's rules hold, and `nova check` proposes two lines.
+- **`{...}` is one word, whatever is in it:** spaces, quotes, `;`, `*` and `$( )` do nothing. Inside stands a name, its parts or a call, without spaces: `{word}`, `{photo.name}`. A list becomes one word for each thing, outside quotes only. A `file` gives its true bytes.
+- It is done by giving bash the values as variables of its own, never by writing them into the command: `"${__n1}"`, and `${__n1}` where the nearest quotes around it are double. Inside `$( )` counting begins anew, as in bash: in `"$(cat {note})"` it is `"${__n1}"`. Inside single quotes `{word}` stays as it is, for `awk`. In a here-document or `$(( ))` it is a mistake: put it into a `let` or a file before.
+- **A name that Nova doesn't know is a mistake,** never text for bash. Not Nova's are `{}`, whatever has a `,`, a `..` or a space inside, and `${`.
 - A value that begins with `-` can still be an option for the program: `nova check` says so and proposes `--`.
-- Each is a bash of its own, with `pipefail`, and the code 141 counts as 0: a program whose reader had enough, as in `ls | head -1`, hasn't failed. At the prompt too: bash's functions and variables that aren't exported aren't there.
-- `run` shows what the command prints. `output of` gives it without the last line ends, as text. An end with another code than 0 is a problem, `"grep" ended with code 1.` `outcome of` gives the code as a `whole` and has no problem for it.
+- Each is a bash of its own. At the prompt too: bash's functions and variables that aren't exported aren't there.
 
 ### Blocks of other languages
 
@@ -200,7 +223,7 @@ let totals = output of python with prices
 end python
 ```
 
-- `LANGUAGE`, maybe `with` names, lines, `end LANGUAGE` at the start of a line. The lines are taken as they are, without what all of them are indented by.
+- `run LANGUAGE`, `output of LANGUAGE` or `outcome of LANGUAGE`, maybe `with` names, and nothing else on the line; then lines, and `end LANGUAGE` at the start of a line. So ``run `python` `` starts the program, and `bash` alone at the prompt is a command like any other. The lines are taken as they are, without what all of them are indented by.
 - The names become variables of that language: texts, numbers, truths, lists and maps of these; files as texts. They go over as JSON by file number 3, for bash as variables and arrays, never as text of the program.
 - `bash` and `python` (`/usr/bin/python3`, which 11 makes work; without it: `This needs Python, which isn't on this computer.`). Others get in by a row in a table in `others.rs`: how to start it, and its few lines that read file number 3.
 
@@ -218,20 +241,31 @@ end python
 
 ### At the prompt
 
-The shell keeps a second program, `/axiom/nova --keep`, started with the first Nova line, by the rules of "The kept bash" in 118: pipes, answers, who is in front, what happens when it ends. Names made in one line are there in the next. `define` with a name that is there takes its place. Control+C makes a running line have the problem `You stopped it.`; names stay. It is looked for at the end of each turn of a loop and at each call.
+The shell keeps a second program, `/axiom/nova --keep`, started with the first Nova line. It reads a line from file 9 and answers on 8: the code, the folder, whether the text is over. Both are closed in every program it starts. It is in front of the terminal while a line runs, and the shell takes the terminal back afterwards. If it ends: `Nova ended while it ran that line. Its names are gone.`, and the next line starts a new one. Names made in one line are there in the next. Control+C ends the line; names stay. It is looked for at the end of each turn of a loop and at each call. `stop` ends the line too, not the terminal.
 
-**Folder and environment.** Both answer with their folder, and the shell tells the other before its next line. Before a Nova line that follows a bash line, the shell asks bash for what it exports. Names of Nova reach bash by `share` only.
+**A name given again** takes the place of the old one, whatever its kind. A `define` that uses it gets the new one if the kinds are the same. If not, it says so when it is called: `"clean" uses "limit", which was a size and is a text now. Type "clean" again.` Values of a `record` that was written anew keep the old one, and don't go where the new one is wanted.
 
-**Which language.** Nothing is run to find out.
+**Control+Z does nothing while a Nova line runs.** Nova doesn't hear it, and wakes a program of its own that was stopped. Jobs are bash's: `run vim a.txt` can't be put aside, `vim a.txt` can.
 
-1. `nova: LINE` and `bash: LINE` say it.
-2. `tree.rs` reads the line, knowing the names that Nova has by now. A name that isn't known, where it isn't being made, means: not Nova.
-3. Not Nova: bash. But when the line begins as a statement or phrase of Nova, and bash would start nothing by that name, Nova's reason is told and nothing runs: `print cout` is a slip in Nova, not a missing program. With an error in both: `This is neither Nova nor bash.`, then the reason of the one that read further.
-4. Nova, and the first word is nothing that bash would start (`type -t` in the kept bash, which runs nothing; `$?` stays as it was): Nova.
-5. Nova, and bash knows the word: `bash -n` decides. Not whole for bash: Nova. Otherwise the person is asked.
-6. Could go on in Nova, in bash, or in both: `...  `, and again with the next line. `if true` is open, `then` decides it.
+**Folder and environment.** Both answer with their folder, and the shell tells the other before its next line. Before a Nova line that follows a bash line, the shell asks bash for what it exports. Names of Nova reach bash by `share` only. All three are requests of 118 (`go`, `ask`, `set`), and none of them changes `$?`.
 
-`let NAME = VALUE` with spaces around `=` is always Nova, though `let` is a command of bash: there this always fails. `let x=5` is always bash.
+**Which language.** Nothing is run to find out. The shell asks three things: how Nova reads the text so far (whole, open, or not at all; names it doesn't know don't matter for that), how `bash -n` reads it, and whether bash or AXIOM's finder would start its *first word* (`ask` of 118). After `if`, `while`, `not` and `!` that is the word behind them. The first row that fits counts:
+
+| | | |
+|---|---|---|
+| 1 | It begins with `nova: ` or `bash: ` | What it says |
+| 2 | `NAME=...` without a space before the `=`; a lone `true`, `false` or name that Nova doesn't know; it begins with `test` or `use` | Bash |
+| 3 | `let NAME = ` with spaces | Nova: bash's `let` always fails at that |
+| 4 | Nova can't read it | Bash. If bash can't either: `This is neither Nova nor bash.`, then the reason of the one that read further |
+| 5 | A name in it is unknown to Nova, and the first word can be started | Bash: `ls -l`, `sort < a` |
+| 6 | A name in it is unknown, and it begins with a word of the language or a phrase | Nova, which tells the mistake at once; nothing runs: `print cout`, `if cout > 3` |
+| 7 | A name in it is unknown | Bash, whose finder says that there is no such program |
+| 8 | The first word can't be started, or is `print` | Nova |
+| 9 | Bash can't read it, or Nova has it whole and bash not | Nova |
+| 10 | Both have it open | `...  `, and again with the next line: after `if true` a `then` decides, or an `end` |
+| 11 | Anything else | The person is asked |
+
+Nova with an open text reads on in the same way; once a text is Nova's or bash's alone, it stays so to its end.
 
 ```
 This can be read in two ways:
@@ -257,7 +291,7 @@ Each ends with programs in `tests/nova/` that run here and in AXIOM.
 
 1. **The smallest whole way:** `whole`, `truth`, `text`, `let`, `var`, `if`, `while`, `repeat`, `define`, `print`, from text to machine code, with the slow reader beside it. `nova FILE`.
 2. **Values and problems:** lists, maps, records, choices, `maybe`, `match`, `or else`, `for each`; memory given back.
-3. **Scripts:** files, sizes, times, all phrases, `run` and its kin; `.nova` files start by name and by a double-click. **From here on it is what the owner asked for first.**
+3. **Scripts:** files, sizes, times, all phrases with settings and jobs, `run` and its kin; `.nova` files start by name and by a double-click. **From here on it is what the owner asked for first.**
 4. **At the prompt:** `--keep`, `which.rs`, the question.
 5. **Larger programs:** `use`, kinds that stand for any, `nova test`, `nova build`, `docs/NOVA.md` whole.
 6. **Other languages:** blocks of bash and Python.
@@ -268,10 +302,10 @@ Each ends with programs in `tests/nova/` that run here and in AXIOM.
 ## Done when
 
 - The program under "A program" does what it says, with photos whose names have spaces, quotes and line ends.
-- Three real scripts of AXIOM's owner, written in bash before, are in Nova and in use, one of them as a timed job (63).
+- Three scripts that the owner picks when stage 3 begins, bash before, are in Nova and in use in AXIOM, one of them as a timed job (63). `nova` itself runs on Linux too, where its tests run.
 - Five people who have never programmed read the program above and say what it does; at least four are right. They then change the size and the folder without help.
 - Of 100 ordinary bash lines and 100 Nova lines at the prompt, none goes to the wrong language, and at most 5 lead to a question.
-- After stage 1, a loop that adds up a thousand million numbers takes at most 10 times as long as Rust's (`opt-level` 2), after stage 7 at most 3 times.
+- A program that counts the Collatz steps of all numbers up to a million takes at most 10 times as long as the same in Rust (`opt-level` 2) after stage 1, and at most 3 times after stage 7. Not a sum: Rust makes a formula of that.
 - From Enter to what a one-line program prints: at most 30 ms, with Nova already kept.
 
 ## Tests
@@ -282,7 +316,7 @@ Each ends with programs in `tests/nova/` that run here and in AXIOM.
   - nonsense and cut-off programs for each part of the compiler;
   - every mistake in the lists of messages, word for word;
   - `no_phrase_is_a_command`, against `compgen -b`, BusyBox's `--list` and a list of Debian's common programs kept beside it;
-  - `{name}` with `; rm -r x`, `$(x)`, quotes of both kinds, line ends, `*`, and nothing at all;
+  - `{name}`, also inside `"$( )"`, with `; rm -r x`, `$(x)`, quotes of both kinds, line ends, `*`, and nothing at all;
   - memory: after a program that makes and drops a million lists, all is given back.
 - `the_guide_to_nova_is_true`: every sample in `docs/NOVA.md`.
 - `which.rs`: the 200 lines, in `tests/nova/lines.txt`.

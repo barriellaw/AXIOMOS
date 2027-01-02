@@ -22,7 +22,8 @@
 - Nothing in `__ax_do` may use bash's `read`. Names in `start.bash` begin with `__ax`, except `exit`, `programs`, `poweroff`, `restart`, `help`, `command_not_found_handle`.
 - `/axiom/shell FILE`, `-c TEXT` and lines from a pipe stay as they are: every `--script` stands on them.
 - Opening a Terminal takes no longer than before; the first line at most 100 ms more, each later one at most 20 ms.
-- `tests/docs.rs` counts `thread::sleep` in `tests/`: new tests wait for a state, or use `Remote::pass` and say why.
+- `tests/docs.rs` counts `thread::sleep` in `tests/`, also in `tests/bash.rs`: tests in a window wait for a state, or use `Remote::pass` and say why; those in `tests/bash.rs` wait by `poll` on their terminal, with a time limit.
+- A program that only a test in a window needs goes into `/bin` or `/home`, never `/programs`: each one there is a line of the menu, and `TERMINAL` counts lines from below.
 - `save-build.sh` runs only when the owner asks. The website is published only when the owner asks.
 
 **Each stage** is a branch of its own: `git worktree add ../AXIOM_OS-spec-118 -b spec-118-stage-N dev`. Before building, a fresh agent reads the spec for that stage (`docs/specs/README.md`, "From a stage to a commit", step 3). It ends with step 7 there: bring in `dev`, whole `cargo test`, the status lines, the four closing lines in the message. **Ask the owner before each merge into `dev`.** Stage 1 can begin once `docs-118-119`, which holds the spec and this plan, is in `dev`.
@@ -89,7 +90,7 @@ Until Task 11 no disk has bash on it. Tests that need it bring `("/bin/bash", Pa
 fn a_terminal_in_a_terminal_waits_when_its_program_does() {
     if !ready() || !tools() { return; }
     let data = save_disk("passes", 1024);
-    let mut d = desk_with("passes", &data, &[("/programs/facts", &fs::read(axiom_host::JOBS).unwrap())]);
+    let mut d = desk_with("passes", &data, &[("/bin/facts", &fs::read(axiom_host::JOBS).unwrap())]);
     d.menu(TERMINAL);
     d.r.until_waits();
     d.keys("f a c t s spc p a s s e s spc b u s y b o x spc s h ret");
@@ -142,7 +143,7 @@ The spec: no less than half of today's speed, and `vim`, `less` and `tmux` usabl
 fn how_fast_output_passes() {
     let text = "a line of text with a number in it, as programs print them: 1234567890\n".repeat(50_000_000 / 71);
     let data = save_disk("speed", 1024);
-    let mut d = desk_with("speed", &data, &[("/programs/facts", &fs::read(axiom_host::JOBS).unwrap()), ("/programs/long", text.as_bytes())]);
+    let mut d = desk_with("speed", &data, &[("/bin/facts", &fs::read(axiom_host::JOBS).unwrap()), ("/home/long", text.as_bytes())]);
     d.menu(TERMINAL);
     d.r.until_waits();
     let _ = seconds_for(&mut d, ""); // the first one reads it from the disk
@@ -152,10 +153,10 @@ fn how_fast_output_passes() {
 }
 ```
 
-`seconds_for` types `busybox cat /programs/long`, and counts from Enter until `until_waits`.
+`seconds_for` types `busybox cat /home/long`, and counts from Enter until `until_waits`.
 
 - [ ] **Step 2:** Run it three times on a computer that does nothing else. Expected: at least 50 % each time. Write the numbers into the commit.
-- [ ] **Step 3:** Start `facts passes` with `vim.tiny`, `less /programs/long` and `tmux` in a window. `keep_picture` after opening, after a page down, and after leaving, and the same without the relay. Look at all pairs: same picture, apart from the clock in `tmux`.
+- [ ] **Step 3:** Start `vim.tiny`, `less /home/long` and `tmux` in a window first without the relay. `tmux` has never been tried in a window (`docs/STATUS.md`), and needs `TERMINFO` to lead to a copy of `/usr/share/terminfo`. What fails already here is no failure of the gate: write it under "Known gaps", and tell the owner. Then start `facts passes` with each of them. `keep_picture` after opening, after a page down, and after leaving, both times. Look at all pairs: same picture, apart from the clock in `tmux`.
 - [ ] **Step 4:** Commit: `118: two terminals, one inside the other: how fast, and how it looks`. **If Step 2 or 3 fails: stop here, and tell the owner the numbers and what differs.**
 
 ### Task 4: `answer.rs`, which reads what bash says
@@ -261,8 +262,7 @@ Also `nonsense_does_no_harm`: 200,000 random pieces made of ESC, `]77;`, the key
 ```rust
 pub struct Kept { pub left: Left, /* private: the process, both ends, `go`, the folder, the number of the line */ }
 pub enum Ran {
-    /// `typed`: what came while it ran and nobody read.
-    Over { code: u8, place: Vec<u8>, typed: Vec<u8> },
+    Over { code: u8, place: Vec<u8> },
     /// The person left it: the terminal closes.
     Closed(u8),
     /// It ended otherwise. 128 and the signal's number, or its code.
@@ -270,10 +270,11 @@ pub enum Ran {
 }
 pub struct Asked { pub starts: Vec<u8>, pub exported: Vec<(Vec<u8>, Vec<u8>)> }
 impl Kept {
-    /// Err with `TimedOut` after 10 seconds without a mark.
+    /// Err with `TimedOut` after 10 seconds without a mark, and at once with another when bash ends before its first.
     pub fn start(bash: &Path, rc: &Path, window: i32) -> io::Result<Kept>;
-    /// `window`: the terminal that keys come from and output goes to. None: there is a zero byte in the text.
-    pub fn run(&mut self, text: &[u8], window: i32) -> Option<Ran>;
+    /// `window`: the terminal that keys come from and output goes to. `typed`: keys that the editor had already read behind this text;
+    /// the program gets them first, after `begun`, and what nobody reads is in it afterwards. None: there is a zero byte in the text.
+    pub fn run(&mut self, text: &[u8], window: i32, typed: &mut VecDeque<u8>) -> Option<Ran>;
     pub fn ask(&mut self, word: &[u8]) -> Option<Asked>;
     pub fn go(&mut self, place: &[u8]) -> bool;
     pub fn set(&mut self, name: &[u8], value: &[u8]) -> bool;
@@ -302,7 +303,7 @@ const LINES: &[(&str, u8, &str)] = &[
     ("set -e", 0, ""), ("false && true", 1, ""), ("set +e", 0, ""), ("trap 'echo T' ERR", 0, ""), ("false", 1, "T\n"), ("trap - ERR", 0, ""),
     ("# nothing", 0, ""), ("", 0, ""), ("false | true\n(exit 3) | true", 0, ""), ("x=$(echo in; exit 6)", 6, ""), ("(exit 5); (exit)", 5, ""),
     ("set -o vi", 0, ""), ("echo vi", 0, "vi\n"), ("set -o emacs", 0, ""),
-    ("set -x", 0, ""), ("echo tr", 0, "+ echo tr\ntr\n++ :\n"), ("set +x", 0, "+ set +x\n"),
+    ("set -x", 0, "++ :\n"), ("echo tr", 0, "+ echo tr\ntr\n++ :\n"), ("set +x", 0, "+ set +x\n"),
     ("set -a", 0, ""), ("env | grep -c '^PS[012]=\\|^__ax'", 1, "0\n"), ("set +a", 0, ""), ("set -C", 0, ""), ("echo c", 0, "c\n"), ("set +C", 0, ""),
     ("stty sane", 0, ""), ("echo sane", 0, "sane\n"), ("export n=5 t=6 c=7 k=8 g=9; readonly c; IFS=e", 0, ""), ("echo $n$t$c$k$g", 0, "56789\n"), ("unset IFS; echo !! a!b", 0, "!! a!b\n"),
     ("echo ${AXIOM_LINE-gone}", 0, "gone\n"), ("rm -rf \"$__ax_at\"", 0, ""), ("echo after", 0, "after\n"),
@@ -320,7 +321,7 @@ const LINES: &[(&str, u8, &str)] = &[
   - `a_long_text`: 300,000 letters in a variable; `${#x}` is right.
   - `a_wrong_mark_is_only_text`: a program that prints a whole `ended` mark with the key `0000000000000000` changes nothing and is shown.
   - `the_key_is_nowhere`: after `set -a`, neither `env` nor `/proc/$$/environ` has it, the file `key` is gone, and the folder has the rights 700.
-  - `a_bash_that_says_nothing`: with `/bin/cat` in bash's place, `start` gives `TimedOut` after 10 to 12 seconds and no process is left.
+  - `a_bash_that_says_nothing`: with a script in bash's place that only does `exec sleep 60`, `start` gives `TimedOut` after 10 to 12 seconds. With `/bin/cat`, which ends at once because of the options, it gives another error within a second. No process and no folder is left either time.
 
 - [ ] **Step 3:** Run `cargo test --test bash`. Expected: the new ones FAIL.
 - [ ] **Step 4: Implement** `start`, `run` without special keys, and the requests, as the spec says under "The kept bash", "To run a text" and "To ask without running anything".
@@ -334,7 +335,8 @@ const LINES: &[(&str, u8, &str)] = &[
   - `two_thousand_interrupts`: four benches at once, 500 rounds each: `x=N`, Control+C after a random time up to 0.6 ms from a seed that is printed; after every tenth `echo vN` must give 0 and `vN`. No round is lost.
   - `control_z_and_back`: `cat`, Control+Z gives 148; `fg`, `hi`, Control+D gives 0 and shows `hi`.
   - `endless_output_stops`: `yes`, Control+C after the first 100 KB: 130 within 1 second, and the next line is right.
-  - `what_was_typed_comes_back`: `sleep 1` with `echo later\r` typed meanwhile: `typed` is `echo later\r`. The same, then Control+C: `typed` is empty, and nothing ran.
+  - `what_was_typed_comes_back`: `sleep 1` with `echo later`, Enter typed meanwhile: `typed` is `echo later\n`, because a terminal makes a line end of Enter. The same, then Control+C: `typed` is empty, and nothing ran.
+  - `keys_typed_ahead_reach_the_program`: `run("read v; echo \"<$v>\"")` with `hello\r` already in `typed` shows `<hello>`, and `typed` is empty.
   - `nobody_else_gets_our_keys`: Control+C, then a second of waiting, in `read v`, `read -p`, `-s`, `-n1`, `-sn1`; in `python3 -i`, where `print(6*7)` still works after it; in `vim` on a file with `41`, which stays `41`; in a raw Python program inside `$( )` and after `set +m`, which prints every byte it gets: only `Z`, which the test sent.
   - `read_with_bashs_editor`: `trap 'echo caught' INT; read -e x; echo "got [$x]"`, Control+C, `mine`, Enter: `got [mine]`, and the line after it works.
   - `the_first_of_three_lines_stops_all`: `sleep 5`, `echo SECOND`, `echo THIRD`, Control+C: 130, and `SECOND` isn't shown.
@@ -375,6 +377,7 @@ fn the_prompt_speaks_bash() {
   - In `vim.tiny`, where this computer has it: open a file, insert a word, Control+C, `:wq`; the file has the word.
 - [ ] **Step 2:** Run them. Expected: FAIL (`X=3;: there's no program`).
 - [ ] **Step 3: Implement.** With bash there:
+  - `edit` reads the number 0 itself and not through `io::stdin()`, whose buffer would keep what was typed behind Enter from `poll` and from `run`. One `typed` lives in `main`, and `edit` and `run` both take from it and add to it.
   - The first line that isn't empty starts it; a failure prints the sentence of the spec, and this terminal goes on without bash.
   - The loop uses neither `tell`, `keeps` nor `JOBS`: `hear` waits for any child and would take bash's end away.
   - Before `run`, marks of pastes are off; after it, print `left.undo()`, and a line end when `left.open()`.
@@ -444,7 +447,7 @@ help() { if [ $# = 0 ]; then /axiom/shell -c help; else builtin help "$@"; fi; }
 **Files:**
 - Test: `tests/axiom.rs`; Modify: `main.rs`, where the test finds something
 
-- [ ] **Step 1: Write the test** `bash_that_ends_is_replaced`, in a Terminal: in `/home/w`, each of `set -e; false`, `exec true`, `kill -9 $$` gives the sentence with 1, 0 and 137, then `pwd` says `/home/w` and `X=1; echo $X` says 1. `exit 3`, `make && exit` with a `make` that works, and Control+D close the terminal; `exit` with a stopped program says `There are stopped jobs.` and the second one closes it. With `/bin/cat` as `/bin/bash`: the sentence about bash not starting, then `echo hi | busybox cat` works as without bash.
+- [ ] **Step 1: Write the test** `bash_that_ends_is_replaced`, in a Terminal: in `/home/w`, each of `set -e; false`, `exec true`, `kill -9 $$` gives the sentence with 1, 0 and 137, then `pwd` says `/home/w` and `X=1; echo $X` says 1. `exit 3`, `make && exit` with a `make` that works, and Control+D close the terminal; `exit` with a stopped program says `There are stopped jobs.` and the second one closes it. With a program as `/bin/bash` that ends at once, and with one that only sleeps: the sentence about bash not starting, then `echo hi | busybox cat` works as without bash.
 - [ ] **Step 2:** Run it, mend what fails, run again. Expected: PASS. Commit: `118: a bash that ended is replaced, and the person is told`.
 
 ### Task 11: Bash on every disk
@@ -454,7 +457,7 @@ help() { if [ $# = 0 ]; then /axiom/shell -c help; else builtin help "$@"; fi; }
 - Test: `tests/axiom.rs`
 
 **Interfaces:**
-- Produces: `axiom_host::image::add(files: &mut Files, at: &str, b: Vec<u8>)`: a place that begins with `-` is taken away instead. `gather` and `desk_driven` both use it. `axiom_host::NO_BASH: &str = "-/bin/bash"`.
+- Produces: `axiom_host::image::add(files: &mut Files, at: &str, b: Vec<u8>)`: a place that begins with `-` is taken away instead. `gather`, which has to look for the `-` before it reads the file, and `desk_driven` both use it. `axiom_host::NO_BASH: &str = "-/bin/bash"`. Where `typed` adds it by itself, it stands before `extra`, so that a test that brings bash has it.
 
 - [ ] **Step 1: Write the failing test** `the_prompt_works_without_bash`: with `NO_BASH`, a pipe, `> file`, a job with Control+Z and `fg`, `nosuch`, `X=1` and `exit` answer word for word as today; and `/bin/bash` isn't there.
 - [ ] **Step 2:** `build.rs`: `put` this computer's `/usr/bin/bash` or `/bin/bash` at `bin/bash` with a `rerun-if-changed`, and the link `/usr/bin/bash /bin/bash`. No bash here: nothing is put, and all works as without it.
@@ -482,7 +485,7 @@ for (t, w) in [("echo a", "yes"), ("for i in 1 2", "more"), ("if true; then", "m
 ```
 
   A `Wrong` text has neither `bash: line` nor a number of a line in front. In a Terminal: a loop typed over three lines runs once, with `...  ` before the second and third; Control+C in the second drops all. Pasted with marks: five lines stand there and nothing runs before Enter; a paste whose last line is `if` with an open end runs nothing, and Control+C drops it; the up key brings the loop back whole. Without bash on the disk a paste becomes one line, as today.
-- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement, as the spec says under "Lines that go on". Control+C while `check` runs ends it and drops the text. **Step 4:** Run again. Expected: PASS.
+- [ ] **Step 2:** Run. Expected: FAIL. **Step 3:** Implement, as the spec says under "Lines that go on". While `check` runs, the shell is in no `poll` (the spec: nothing waits then). So the text and the answer are files in the folder, the window's terminal has `ISIG` on, `bash -n` stays in the shell's own group, and the shell only waits for that child: Control+C ends it by its signal, and the text is dropped. **Step 4:** Run again. Expected: PASS.
 - [ ] **Step 5:** Commit: `118: texts of several lines, typed and pasted`.
 
 ### Task 13: History that is kept
@@ -525,8 +528,9 @@ for (t, w) in [("echo a", "yes"), ("for i in 1 2", "more"), ("if true; then", "m
 - [ ] **Step 1:** Write the function out of today's block for BusyBox, whose `README.md` stays word for word, and call it for both. Bash's says version 3 or later, and where its licence lies in the source. Without bash's source no build is saved.
 - [ ] **Step 2:** `bash -n save-build.sh`, then `./save-build.sh --sources "$(mktemp -d)"`. Expected: two folders, `busybox-...` and `bash-5.2.21-2ubuntu4`, each with a `.dsc`, an `.orig.tar`, and a `README.md`. `builds/` is unchanged (`git status --short builds`).
 - [ ] **Step 3:** The details get `- Bash: VERSION`, the check in AXIOM gets `/bin/bash -c 'echo Bash runs too'`. The image fails without the two licence files once `bin/bash` is there: a test for that beside those in `src/image.rs`.
-- [ ] **Step 4:** In `site/`: a page for bash's source beside that of BusyBox, and older builds without a `Bash` line still work. `cd site && bun run test`. Expected: PASS. Commit there, don't publish.
-- [ ] **Step 5:** Commit: `118: the source and the licence of bash go with the disc`.
+- [ ] **Step 4:** Bash also brings `libtinfo`, whose package `ncurses` isn't among the sources of today's discs: `--packages` lists only what Brave needs. It has to list what `add_libraries` brings for `bin/bash` too (`src/main.rs:43`, `packages` in `src/image.rs:332`). Test in `src/image.rs`: each library that `bin/bash` needs, and those need, is from a package in that list, and its licence is on the disk.
+- [ ] **Step 5:** In `site/`: a page for bash's source beside that of BusyBox, and older builds without a `Bash` line still work. `cd site && bun run test`. Expected: PASS. Commit there, don't publish.
+- [ ] **Step 6:** Commit: `118: the source and the licence of bash go with the disc`.
 
 ### Task 16: Done when, and the papers
 

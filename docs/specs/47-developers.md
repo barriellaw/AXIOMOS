@@ -20,7 +20,7 @@ can only be built on Linux.
 
 ## Out of scope
 
-- Compilers of AXIOM's own for C, Rust and other languages that exist. AXIOM's own language, Nova, has one: 119. A package manager: apps come from 56; programmers' tools bring their
+- Compilers of AXIOM's own for C, Rust and other languages that exist. AXIOM's own language, Nova, has one, in a repository of its own: 119. A package manager: apps come from 56; programmers' tools bring their
   own (`cargo`, `npm`, `pip`).
 - Running other whole systems fast (hardware virtualization): 68. Kubernetes. Developing for
   Windows.

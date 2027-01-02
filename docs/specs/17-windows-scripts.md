@@ -23,8 +23,9 @@ double-click.
 ## Out of scope
 
 - PowerShell (`.ps1`). It is a full programming language on top of .NET. It stays refused,
-  with its own message.
-- An interactive Windows prompt. AXIOM's shell is the prompt; `batrun` runs files.
+  with its own message. What happened when PowerShell 7 was tried is in 119, "Out of scope".
+- An interactive Windows prompt. AXIOM's shell is the prompt; `batrun` runs files. The owner wants that
+  prompt to understand batch lines one day, as it will bash (118) and Nova (119): in a spec of its own, after this one.
 - Windows Script Host (`.vbs`, `.js`).
 - Every corner of `cmd.exe`'s quoting. Where real behaviour is odd, do what the common case
   needs and say so in a comment.

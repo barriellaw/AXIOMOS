@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Not to be started yet.** The owner said on 2027-01-01 that this is still being designed. When they say that it may begin: subagent-driven, which they chose the same day.
+
 **Goal:** Whatever bash understands works at AXIOM's prompt, by the real bash, and nothing that works there today is lost.
 
 **Architecture:** AXIOM's shell keeps the window's terminal and its line editor. Bash runs behind it on a pseudo-terminal of its own, gets each finished text by a key binding, and prints hidden marks that say when a text begins and ends. All reading of marks is in one file without system calls; all passing on is in another that runs the same on Linux, so most tests need no QEMU.

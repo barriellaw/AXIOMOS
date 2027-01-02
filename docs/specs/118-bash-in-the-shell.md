@@ -1,6 +1,6 @@
 # 118. Bash in AXIOM's shell
 
-**Status:** Not built.
+**Status:** Not built. **Not to be started yet:** the owner said on 2027-01-01 that this is still being designed. Ask the owner first.
 **Needs first:** nothing.
 **Needed by:** 119.
 

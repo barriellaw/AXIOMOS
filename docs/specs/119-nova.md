@@ -207,9 +207,10 @@ if outcome of `grep -q "{word}" {note}` is 0
 
   A command that ends in ` or else` without backquotes is a mistake that says so. Bash's own backquotes aren't there; `$( )` does the same.
 - `run` shows what the command prints. `output of` gives it as text, without the last line ends; not UTF-8 is a problem. `outcome of` gives the code as a `whole` and has no problem for it.
-- **When has it failed?** When a part of its last pipe ended with another code than 0. 141 before the last part doesn't count: that program's reader had enough, as in `ls | head -1`. Taken from `PIPESTATUS` (tried), not by `pipefail`, which would hide that `cat` failed in `cat /nope | yes | head -1`. Programs that end otherwise when their reader goes (Python: 120) count as failed. In `a; b` and `a && b` bash's rules hold, and `nova check` proposes two lines.
+- **When has it failed?** When a part of its last pipe ended with another code than 0. 141 before the last part doesn't count: that program's reader had enough, as in `ls | head -1`. Taken from `PIPESTATUS` (tried), not by `pipefail`, which would hide that `cat` failed in `cat /nope | yes | head -1`. Programs that end otherwise when their reader goes (Python: 120) count as failed. In `a; b` and `a && b` bash's rules hold, and `nova check` proposes two lines. **`PIPESTATUS` is asked only when the whole command is one pipe of plain commands:** no part begins with `!`, `{`, `(`, `[[` or a word such as `if` or `while`. Otherwise `$?` counts: `while read l; do :; done < list` ends well and leaves a 1 in `PIPESTATUS` (tried).
 - **`{...}` is one word, whatever is in it:** spaces, quotes, `;`, `*` and `$( )` do nothing. Inside stands a name, its parts or a call, without spaces: `{word}`, `{photo.name}`. A list becomes one word for each thing, outside quotes only. A `file` gives its true bytes.
 - It is done by giving bash the values as variables of its own, never by writing them into the command: `"${__n1}"`, and `${__n1}` where the nearest quotes around it are double. Inside `$( )` counting begins anew, as in bash: in `"$(cat {note})"` it is `"${__n1}"`. Inside single quotes `{word}` stays as it is, for `awk`. In a here-document or `$(( ))` it is a mistake: put it into a `let` or a file before.
+- **That holds for the bash that Nova starts, not for a second shell inside the command.** ``run `bash -c "echo {word}"` `` hands the value to another bash as part of its program, and `; rm -r x` in it would run (tried). The same goes for `sh -c`, `ssh` and `eval`. `nova check` warns of a value there, and the guide shows the way: `bash -c 'echo "$1"' - {word}`.
 - **A name that Nova doesn't know is a mistake,** never text for bash. Not Nova's are `{}`, whatever has a `,`, a `..` or a space inside, and `${`.
 - A value that begins with `-` can still be an option for the program: `nova check` says so and proposes `--`.
 - Each is a bash of its own. At the prompt too: bash's functions and variables that aren't exported aren't there.
@@ -247,23 +248,26 @@ The shell keeps a second program, `/axiom/nova --keep`, started with the first N
 
 **Control+Z does nothing while a Nova line runs.** Nova doesn't hear it, and wakes a program of its own that was stopped. Jobs are bash's: `run vim a.txt` can't be put aside, `vim a.txt` can.
 
-**Folder and environment.** Both answer with their folder, and the shell tells the other before its next line. Before a Nova line that follows a bash line, the shell asks bash for what it exports. Names of Nova reach bash by `share` only. All three are requests of 118 (`go`, `ask`, `set`), and none of them changes `$?`.
+**Folder and environment.** Both answer with their folder, and the shell tells the other before its next line. Before a Nova line that follows a bash line, the shell asks bash for what it exports. Names of Nova reach bash by `share` only; where bash keeps a name `readonly`, `share` is a problem of the kind `refused`. All three are requests of 118 (`go`, `ask`, `set`), and none of them changes `$?`.
 
 **Which language.** Nothing is run to find out. The shell asks three things: how Nova reads the text so far (whole, open, or not at all; names it doesn't know don't matter for that), how `bash -n` reads it, and whether bash or AXIOM's finder would start its *first word* (`ask` of 118). After `if`, `while`, `not` and `!` that is the word behind them. The first row that fits counts:
 
 | | | |
 |---|---|---|
 | 1 | It begins with `nova: ` or `bash: ` | What it says |
-| 2 | `NAME=...` without a space before the `=`; a lone `true`, `false` or name that Nova doesn't know; it begins with `test` or `use` | Bash |
+| 2 | `NAME=...` without a space before the `=`; a lone `true`, `false` or name that Nova doesn't know; it begins with `test` | Bash |
 | 3 | `let NAME = ` with spaces | Nova: bash's `let` always fails at that |
-| 4 | Nova can't read it | Bash. If bash can't either: `This is neither Nova nor bash.`, then the reason of the one that read further |
-| 5 | A name in it is unknown to Nova, and the first word can be started | Bash: `ls -l`, `sort < a` |
-| 6 | A name in it is unknown, and it begins with a word of the language or a phrase | Nova, which tells the mistake at once; nothing runs: `print cout`, `if cout > 3` |
-| 7 | A name in it is unknown | Bash, whose finder says that there is no such program |
-| 8 | The first word can't be started, or is `print` | Nova |
-| 9 | Bash can't read it, or Nova has it whole and bash not | Nova |
-| 10 | Both have it open | `...  `, and again with the next line: after `if true` a `then` decides, or an `end` |
-| 11 | Anything else | The person is asked |
+| 4 | The first word is `print`; or it is Nova's (a word of the language, a phrase, a function or a name that it knows) and can't be started; or it is Nova's, and Nova can read the line and bash can't | Nova, which also tells a mistake: `count = cuont + 1`, `repeat 3 time`, `split(txet, ",")` |
+| 5 | Nova can't read it | Bash. If bash can't either: `This is neither Nova nor bash.`, then the reason of the one that read further |
+| 6 | A name in it is unknown to Nova, and the first word can be started | Bash: `ls -l`, `sort < a` |
+| 7 | A name in it is unknown, and it begins with a word of the language or a phrase | Nova, which tells the mistake at once; nothing runs: `if cout > 3` |
+| 8 | A name in it is unknown | Bash, whose finder says that there is no such program |
+| 9 | The first word can't be started | Nova |
+| 10 | Bash can't read it, or Nova has it whole and bash not | Nova |
+| 11 | Both have it open | `...  `, and again with the next line: after `if true` a `then` decides, or an `end` |
+| 12 | Anything else | The person is asked |
+
+"Can be started" goes for bash's own words too, such as `for`. Whether `use` works at the prompt is for Nova to say.
 
 Nova with an open text reads on in the same way; once a text is Nova's or bash's alone, it stays so to its end.
 

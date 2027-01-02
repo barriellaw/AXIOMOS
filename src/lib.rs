@@ -55,6 +55,9 @@ pub const GET_BRAVE: &str = env!("AXIOM_GET_BRAVE");
 pub const MONO: &str = env!("AXIOM_MONO");
 /// The Windows program that uses sockets, for the tests.
 pub const SOCKETS: &str = env!("AXIOM_SOCKETS");
+/// The 32-bit Linux programs, for the tests: one that behaves, and one that doesn't.
+pub const HELLO32: &str = env!("AXIOM_HELLO32");
+pub const ATTACK32: &str = env!("AXIOM_ATTACK32");
 /// The Windows program that writes in several alphabets, for the tests.
 pub const LETTERS: &str = env!("AXIOM_LETTERS");
 /// The DOS program that uses the speaker, for the tests.

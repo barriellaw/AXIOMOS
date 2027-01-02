@@ -106,7 +106,7 @@ thread that started COM the other way, trace it and go on.
 `0x800704C7` when the person cancels. `SetOptions`, `SetTitle`, `SetFileName`, `SetFolder`,
 `SetDefaultExtension`, `SetFileTypes`, `GetResult` and `GetFileTypeIndex` matter; the other
 functions of the table must be there, and answer 0 or `0x80004001`. Picking folders and
-several files needs more modes in `PICK_FILE`: add them to spec 13's call when built.
+several files needs more modes in `PICK_FILE`: 116 adds them to spec 13's call.
 `GetResult` gives an `IShellItem`, whose `GetDisplayName` answers the path in `CoTaskMemAlloc`
 memory. Check both identifiers and the order of each table against Microsoft's header.
 

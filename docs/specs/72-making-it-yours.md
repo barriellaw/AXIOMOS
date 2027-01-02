@@ -77,8 +77,8 @@ can read what the result will be.
   everything. Damaged or too large: the usual one, and a notice.
 - After 50, `~/.config/axiom/settings` goes over `/etc/axiom/settings` line by line. The sign-in
   screen uses the computer's.
-- Programs learn `look` and the accent through the portal's `org.freedesktop.appearance` (51, stage
-  4), and Windows programs through `GetSysColor`.
+- Programs learn `look` and the accent through the portal's `org.freedesktop.appearance`
+  (116), and Windows programs through `GetSysColor`.
 
 ### `POINTER(window, shape, buf, len)` (`0xA020`)
 

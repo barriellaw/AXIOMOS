@@ -1,7 +1,7 @@
 # 45. Real sound, camera and Bluetooth
 
 **Status:** Not built.
-**Needs first:** 10, 38; 43, stage 1 for some laptops' microphones.
+**Needs first:** 10 for stages 1 and 2; 38 for stage 3 on; 43, stage 1 for some laptops' microphones.
 **Needed by:** 66, for sound and the camera.
 
 ## Why
@@ -81,7 +81,8 @@ Until spec 51 is built, the indicator still works and the first use by each prog
 ## Stages
 
 1. **Recording and several cards** in QEMU (`intel-hda` with `hda-duplex`).
-2. **`/axiom/sound`**, with `paplay` and `parec` from this computer.
+2. **`/axiom/sound`**, with `paplay` and `parec` from Ubuntu's package `pulseaudio-utils`, and a program that knows only
+   PulseAudio. This stage and the one before need nothing but QEMU, and end the silence that `docs/STATUS.md` names.
 3. **USB headset**, then the reference PC's own sound.
 4. **USB camera**, first with `v4l2-ctl` and `ffmpeg`, then Brave.
 5. **Indicator and switch.**

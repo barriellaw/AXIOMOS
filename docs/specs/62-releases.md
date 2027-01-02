@@ -1,7 +1,7 @@
 # 62. Releases a company can rely on
 
 **Status:** Not built.
-**Needs first:** nothing for stages 1 to 3; 53, 56 for stage 4 and later; 20, 64 for stage 6.
+**Needs first:** nothing for stages 1 and 3; 115 for stage 2; 53, 56 for stage 4 and later; 20, 64 for stage 6.
 **Needed by:** 80, 82.
 
 ## Why
@@ -137,7 +137,8 @@ Support for at least 5 years matches the first of these. That isn't the same as 
 
 1. **`docs/THREATS.md` and `SECURITY.md`,** for today's AXIOM: young, for trusted programs only,
    reports welcome.
-2. **Same bytes** from two folders on one computer, then two computers, then GitHub.
+2. **Same bytes** from two folders on one computer, then two computers, then GitHub. The Linux libraries on a disc are the
+   same by then (115); this stage is about AXIOM's own programs, times and order.
 3. **`parts.json`,** and the daily look at known flaws.
 4. **Regular versions** for a year, with every promise above measured.
 5. **A practice flaw,** planted by someone and reported by someone else.

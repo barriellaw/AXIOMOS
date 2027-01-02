@@ -592,7 +592,7 @@ done ) > /dev/null 2>&1 &
     assert!(slowest <= 10.0 && hour(hours - 1, click) <= 2.0 * hour(0, click), "clicks became slow");
     if hours > 2 {
         let (then, now) = (hour(1, free), hour(hours - 1, free));
-        assert!(now + hour(hours - 1, files) - hour(1, files) >= 0.9 * then, "something holds more and more memory");
+        assert!(now >= 0.9 * then, "less and less memory is free: {then:.0} MB in the second hour, {now:.0} in the last, and the files grew by {:.0}", hour(hours - 1, files) - hour(1, files));
         // Files that were needed once may stay. What they grow by in the last three hours says whether it ends.
         assert!(hour(hours - 1, files) - hour(hours - 3, files) <= 0.1 * then, "the files grow without end");
     }

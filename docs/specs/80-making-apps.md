@@ -191,7 +191,7 @@ that another was read.
 
 ## Open questions
 
-- Kits for other languages? Default: no. GTK, Qt and Electron already are, once 07 and 46 run them. Ask
+- Kits for other languages? Default: no, but for Nova, AXIOM's own (119, stage 9). GTK, Qt and Electron already are, once 07 and 46 run them. Ask
   again if ten people ask for the same one.
 - Where does `axiom-app` come from? Default: a release on GitHub, and `cargo install` from the
   repository. Publishing the kit on crates.io is the owner's decision; until then by address in

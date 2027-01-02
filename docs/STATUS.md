@@ -528,7 +528,9 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 - On 2026-12-27 `attack` failed once on GitHub: after its last part 4 kB less was free than before. It passed 40 of 40 times on the owner's computer,
   and 560 further rounds of that part lost nothing. The kernel never gives back the pages its small objects once needed, so a rare new peak would
   explain it. That isn't proven. Spec 48, stage 7. The test now fails only when memory is lost five times in a row, and it still notices 16 bytes lost with every file closed.
-- AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 25.
+- AXIOM's own shell has no `if`, `for`, `name=value` or `$( )`. BusyBox's shell has them. Spec 118, and 25 for disks without bash.
+- PowerShell 7 for Linux, as Microsoft makes it, doesn't start. Tried by hand on 2027-01-01: `Failed to create CoreCLR, HRESULT: 0x8007FF02`, code 137. It had asked for call 149 (`mlock`), which AXIOM doesn't have,
+  and 324 (`membarrier`), which it refuses. Nobody has looked whether these are the reason. Spec 119 says why it waits.
 - **When memory runs out, the program that asks next is closed,** and that may be one that did nothing wrong: one that only writes to memory it has had all along, because `fork` promised it twice, or the
   server for Linux programs' windows. Closing the largest instead is spec 48. The watcher over services is spared.
 - After memory was short, a program's files can be in memory twice: once with those that had them, once for the next. A `fork` after which both write everything takes about twice as long as before spec 26.
@@ -656,10 +658,10 @@ In the order the last handoff gave, most valuable first. Each has a spec to buil
 
 `docs/specs/23-file-truth.md`, and stage 1 of `docs/specs/28-files-and-notes.md`, which together stop files and text from
 being lost, are built.
-`docs/ROADMAP.md` gives the full list of 117 parts, what each needs first, and what was put
+`docs/ROADMAP.md` gives the full list of 119 parts, what each needs first, and what was put
 off and why. Parts 01 (devices), 02 (waiting), 03 (local sockets), 04 (one program as the terminal of another), 05
 (files that last), 06 (networking), 07 (Linux programs with windows), 10 (sound), 13 (the clipboard, selecting, boxes for files), 14 (settings: time zone, clock, keyboard), 21 (testing and diagnosis), 22 (call tracing), 23 (file calls), 24 (stopping programs, limits, timers), 26 (memory shared until written), 27 (the start-up disk read as needed), 30 (letters, sizes and font files) and 35 (the picture viewer and the kit for apps) are built, and so is 19 (packages and AppImages).
-Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 98 are not. Parts 37 to 117 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
+Of 63 (services) all but users of their own, what else is in stage 4, and stage 5 is built, and of 49 (cryptography) all but the keeper of secrets, registers in the kernel and somebody else's look. The other 100 are not. Parts 37 to 119 are what a main OS needs, in three gates: techies, everyone, companies, and parts 83 to 96 in a gate
 beside them for people who play games. **No game has been played in AXIOM yet.** `docs/MAIN_OS.md` has the checks
 for each gate. None of the gates has passed. Two checks of gate 1 pass in QEMU: the nightly job (`a_job_runs_after_a_night_off`), and that
 secrets can't be guessed (`tests/crypto.rs`, `random_numbers_have_sources`, `waits_for_numbers`), as far as tests can show that.

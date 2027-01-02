@@ -5,6 +5,10 @@
 
 ## Why
 
+**Since 2027-01-01 this is for disks without bash only.** The owner decided that the prompt speaks bash by the real one (118).
+What is left here is a shell language of AXIOM's own for a disk that has neither bash nor BusyBox, and for `--script`.
+History went to 118. Whoever builds both begins with 118, which moves `shell.rs` into its folder.
+
 `/axiom/shell` is what a person gets in a terminal, and it runs every `--script` and most
 tests. It isn't a shell in the sense scripts expect. Run on 2026-12-26:
 
@@ -29,11 +33,11 @@ waited for by name; history is lost when the terminal closes.
 
 - The shell language as POSIX describes it, except what is listed below.
 - The friendly messages, the program finder and the line editor that are there now.
-- History that is kept. `jobs`, `fg` and `bg` come with 24 and must keep working.
+- `jobs`, `fg` and `bg` came with 24 and must keep working.
 
 ## Out of scope
 
-- bash's own additions: arrays, `[[ ]]`, `{1..9}`, `<( )`, `function name`.
+- bash's own additions: arrays, `[[ ]]`, `{1..9}`, `<( )`, `function name`. 118 brings them with bash itself. History that is kept: 118.
 - `trap` for signals other than `EXIT`, `INT` and `TERM`; `getopts`; `fc`.
 - Replacing BusyBox as `/bin/sh` where it exists. It is complete and well tested.
 
@@ -105,18 +109,15 @@ NAME isn't set.
 The last is for `set -u`. Messages from a script start with its name and line:
 `build.sh, line 4: `. The existing texts stay word for word; tests assert on them.
 
-### Prompt and history
+### Prompt
 
-The second prompt is `...  `. History goes to `/home/.history`, one line each, the last 1000,
-added to after each command, so two terminals mix rather than overwrite. A line that starts
-with a space isn't kept. Control+R searches back.
+The second prompt is `...  `, as in 118.
 
 ## Stages
 
 1. **Parser and words, on the host.** Nothing in AXIOM changes.
 2. **The shell runs trees.** All of today's tests pass unchanged.
 3. **Subshells, `$( )`, `<<`, functions, `trap`.**
-4. **History.**
 
 ## Done when
 

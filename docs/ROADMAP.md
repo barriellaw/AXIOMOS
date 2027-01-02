@@ -6,7 +6,7 @@ from looking for things that seem to work and don't. Items 37 to 62 were written
 the goal in `docs/MAIN_OS.md`: AXIOM as a main OS. Items 63 to 74 were written at `09e55e1`, from what
 those left to "a later spec", took for granted, or promised without a way to check it. Items 75 to 82 were written at `02dfb36`, from
 what was left out everywhere or listed as in no spec. Items 83 to 96 were written at `694f24f`, so that AXIOM can be
-what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody; 106 to 111 at `9bfff6f`, from faults in `docs/STATUS.md` that no spec had taken on; 112 to 117 at `4197172`, from what programs asked for and didn't get, and from what builders needed and didn't have. Every item
+what people who play games choose. Items 97 to 105 were written at `93fc600`, from what older specs rely on or leave to nobody; 106 to 111 at `9bfff6f`, from faults in `docs/STATUS.md` that no spec had taken on; 112 to 117 at `4197172`, from what programs asked for and didn't get, and from what builders needed and didn't have; 118 and 119 at `314c224`, from the owner's wish for a shell that understands bash and a language of AXIOM's own. Every item
 here is **not built**, except 01, 02, 03, 05, 06, 21 and 22, which are kept in the table because other
 specs refer to them. `docs/STATUS.md` stays the record of what has run.
 
@@ -91,6 +91,8 @@ from one.
 | The same commit gives different discs on two computers | `add_libraries` in `src/image.rs` copies what the builder's computer has. Spec 115 |
 | Linux programs that ask for a file over D-Bus get no box | No bus is started; `file-box` answers to `zenity` only. Spec 116 |
 | A test that failed once leaves nothing to look at | `docs/STATUS.md`, four times; `temp` in `tests/common/mod.rs`. Spec 117 |
+| The prompt knows no loop, no variable and nothing that a website tells people to paste | `split` and `builtin` in `shell.rs`. Spec 118 |
+| AXIOM has no programming language of its own | Nothing in `system/`. Spec 119 |
 | No help for people who can't see the screen, use a mouse or read English | Nothing draws or speaks for them; every text is in English in the code |
 
 ## Build order
@@ -108,7 +110,7 @@ from one.
 20 security review   (alone)        01 devices, 02 waiting, 03 sockets, 05 files, 06 networking, 07 Linux windows, 13 clipboard, 21 testing, 22 tracing, 23 file calls   (built)
 
 32 Windows sharing ◄── 03, 23
-24 job control ──► 25 shell scripts, stage 4
+24 job control ──► 118 bash in the shell ──► 119 Nova, AXIOM's own language        25 a shell language without bash   (alone)
 26 shared pages ◄── 03 (stage 3)        27 disk on demand ◄── 01
 30 text ──► 14 settings, stage 3
 31 Windows registry ──► 33 Windows components ◄── 13
@@ -181,7 +183,7 @@ Gate G   83 games without a card, stage 1   88 controllers   90 speed   94 which
 | 22 | [Call tracing, and a log that is kept](specs/22-tracing.md) | none | small | **Built 2026-12-26** |
 | 23 | [File calls that tell the truth](specs/23-file-truth.md) | none | medium | **Built 2026-12-26** |
 | 24 | [Job control and process accounting](specs/24-job-control.md) | none | medium | **Built 2026-12-28** |
-| 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none | medium | Without BusyBox no `#!/bin/sh` script with a loop runs |
+| 25 | [A shell that can run scripts](specs/25-shell-scripts.md) | none | medium | Without BusyBox no `#!/bin/sh` script with a loop runs. For disks without bash only, since 118 |
 | 26 | [Memory shared until written](specs/26-shared-pages.md) | 03, stage 3 | medium | **Built 2026-12-29** |
 | 27 | [Start-up disk read on demand](specs/27-disk-on-demand.md) | 01; agree with 26 | medium | **Built 2026-12-27** |
 | 28 | [Files and Notes that are safe to use](specs/28-files-and-notes.md) | none; 13 for "Save as" | medium | Stage 1 built: Notes loses nothing. Next: undo, then renaming, copying and a bin in Files |
@@ -226,6 +228,7 @@ It also needs 04, 07, 10, 19, 23 to 28 and 30 from the table above.
 | 107 | [A terminal that programs can rely on](specs/107-terminal.md) | none | medium | `vim` and `tmux` ask the terminal questions that it never answers; no mouse in any of them |
 | 108 | [The known differences from Linux, mended](specs/108-known-differences.md) | none | medium, in small pieces | Twenty-one differences with nobody to mend them, one of which hands out the kernel's addresses |
 | 117 | [Test runs that leave evidence](specs/117-test-runs-that-leave-evidence.md) | none | small | A test that guards the kernel failed once, and what it said is gone. Every other builder gains by it |
+| 118 | [Bash in AXIOM's shell](specs/118-bash-in-the-shell.md) | none | medium | Nothing copied from a website runs at the prompt. Nova stands on it |
 
 ### Gate 2: everyone can use it, and trust it
 
@@ -267,6 +270,7 @@ It also needs 14, 20 and 35.
 | 113 | [Windows programs on the network](specs/113-windows-programs-on-the-network.md) | none | large | Only curl has run. Tools written in Go and Rust ask for what is refused today |
 | 114 | [Windows installer packages](specs/114-windows-installer-packages.md) | none for stages 1 to 3; 31 for stage 4 | medium | Many programs come as `.msi` and in no other way |
 | 116 | [A session bus, and boxes for files](specs/116-a-session-bus-and-file-boxes.md) | none | medium | Programs that know only the portal can't open a file. 51, 57, 72, 80 and 92 count on a bus |
+| 119 | [Nova, AXIOM's own language](specs/119-nova.md) | 118; 41, 28 | very large | The owner wants a language that beginners can read, beside bash at one prompt |
 
 ### Gate 3: a company can depend on it
 
@@ -335,7 +339,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 17 | All stages | `desktop.rs` | Little contact with others |
 | 18 | All stages | `desktop.rs` | Little contact with others |
 | 20 | Stages 1 to 5 | `desktop.rs`, `fs.rs`, `mem.rs`, `sys.rs`, `task.rs` | Row by row; tell the others which arm you are in |
-| 25 | Stages 1 to 4 | none |  |
+| 25 | Stages 1 to 3 | none | After 118, which moves `shell.rs` and does more for people |
 | 28 | Stages 2 to 4 | `desktop.rs`, `fs.rs` | Stage 1 is built |
 | 29 | All stages | `desktop.rs`, `gui.rs`, `sys.rs` |  |
 | 31 | Stages 1 to 4 | none | Stage 1 touches the host only |
@@ -377,6 +381,7 @@ fewer. Two rows that share none can go on together. Two that share one:
 | 115 | All stages | none | Host only. Before stage 2 of 62 |
 | 116 | All stages | `desktop.rs`, `sys.rs`, `task.rs` | Stage 2, the box, and stage 1, the bus, can go on side by side |
 | 117 | All stages | none | **First.** Touches the tests' shared file, so tell the others when it goes in |
+| 118 | All stages | `desktop.rs`, `sys.rs` | Moves `shell.rs`. Changes what `exec` answers for refused files in `exec.rs` |
 
 **Of 75 to 82,** none goes before the path to gate 1: 37, 49. The one exception, stage 1 of
 75, is built. In order of weight: the rest of 75, stage 1 of 82
@@ -388,6 +393,8 @@ widen who can use it.
 **Of 106 to 111,** 106 comes first: it makes every script, every build and every test of AXIOM's own quicker, and its first stage only measures. Then row 5 of 108, which stops handing out the kernel's addresses, and stages 1 and 2 of 107. 109, 110 and 111 meet hardly anybody, so they can go on beside anything.
 
 **Of 112 to 117,** 117 comes first: after it, a failure that happens once can be looked into. Then 115, which 62 needs and which says what is on a disc. 112's first two stages are small. 113, 114 and 116 each open AXIOM to programs that can't be used at all today, and they hardly meet: 113 and 114 both change `winrun/kernel.rs`, in different functions, and 115 and 116 both change `src/image.rs`. Whoever comes second there takes the first one's work in before beginning.
+
+**Of 118 and 119,** 118 comes first: it is the smaller, people gain by it at once, and Nova's commands and its place at the prompt stand on it. In 119 stages 1 and 2 need nothing of the shell and hardly any QEMU.
 
 With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
@@ -505,7 +512,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
     run as the Linux programs they are. Only Brave's recipe changes anything: whose build it says it is, and that it reports
     nothing unless a person turns that on (46). Their recipes live in `apps/` (spec 46); their source and built
     files are never committed, and never go in `builds/`, which grows for good. An image that holds
-    them is made on request.
+    them is made on request. BusyBox and bash (118) are on the disk itself, unchanged, and their source is published beside it.
 12. **One real PC first**: the one named in spec 37. Every hardware spec has two sets of checks: a test
     in QEMU that runs with `cargo test`, and a list to go through by hand on that PC. Neither stands in
     for the other.
@@ -532,6 +539,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
     ever loaded.
 17. **`/dev/input` has controllers only.** Keyboards and mice aren't there: a file with every key would be a way to read passwords. Only the family of
     programs in front reads a controller, and making up a keyboard or mouse takes 51's `input` (88).
+18. **Nova's compiler is AXIOM's own.** The owner decided this on 2027-01-01, over Cranelift: no library makes its machine code (119).
 
 ## Deferred, with reasons
 

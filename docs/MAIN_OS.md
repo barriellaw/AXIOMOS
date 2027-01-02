@@ -2,7 +2,7 @@
 
 The goal: anyone, from a large company to one person who likes computers, can trust AXIOM and use
 it as their main operating system, and both an expert and a beginner feel at home in it. This page
-says what that takes and how to tell when it is true. Specs 22 to 117 answer to it. **Today AXIOM
+says what that takes and how to tell when it is true. Specs 22 to 119 answer to it. **Today AXIOM
 runs in a virtual computer only and is safe for trusted programs only.**
 
 ## Who it is for
@@ -64,6 +64,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | The terminal is what it says it is | `vim`, `tmux`, `less`, `htop` and `mc`, ten minutes each, with the mouse: no stray letters. A file full of questions, shown with `cat`, types nothing | 107 |
 | What is known to differ from Linux is mended | `differs all` here and in AXIOM: the same lines, but for those that `docs/STATUS.md` explains | 108 |
 | A test that fails leaves what is needed to find out why | Break a test on purpose, run `cargo test 2>&1 \| tail -3`: all it said and what AXIOM said are in one folder, and the command written there fails in the same way | 117 |
+| The prompt takes what people paste into it | The install line of a well-known program, copied from its website, runs in Terminal; a loop over three lines, an array and Control+C do what they do in bash | 118 |
 
 ## Gate 2: everyone can use it, and trust it
 
@@ -104,6 +105,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | Windows programs reach the web, and no further than they should | `rclone` and `xh`, as their makers publish them, fetch a page by `https`; from a server with another name's certificate neither does | 113 |
 | A Windows package can be opened and taken back | The `.msi` of 7-Zip and of PuTTY: the program starts from the menu; after taking it out, a list of all files is as before | 114 |
 | Linux programs ask for files as they do elsewhere | A program that knows only the portal opens three pictures at once and saves one; the box names it and lies over its window | 116 |
+| A beginner can read a script, and change it | Five people who have never programmed read the program in spec 119 and say what it does: at least four are right, and change its size and folder without help | 119 |
 
 ## Gate 3: a company can depend on it
 

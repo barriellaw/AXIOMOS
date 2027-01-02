@@ -105,7 +105,7 @@ These are other people's programs. They run unchanged, get the same questions as
 | Windows programs reach the web, and no further than they should | `rclone` and `xh`, as their makers publish them, fetch a page by `https`; from a server with another name's certificate neither does | 113 |
 | A Windows package can be opened and taken back | The `.msi` of 7-Zip and of PuTTY: the program starts from the menu; after taking it out, a list of all files is as before | 114 |
 | Linux programs ask for files as they do elsewhere | A program that knows only the portal opens three pictures at once and saves one; the box names it and lies over its window | 116 |
-| A beginner can read a script, and change it | Five people who have never programmed read the program in spec 119 and say what it does: at least four are right, and change its size and folder without help | 119 |
+| A beginner can read a script, and change it | Five people who have never programmed read the program on the first page of Nova's language paper (119) and say what it does: at least four are right, and change its size and folder without help | 119 |
 
 ## Gate 3: a company can depend on it
 

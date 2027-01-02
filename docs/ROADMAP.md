@@ -394,7 +394,7 @@ widen who can use it.
 
 **Of 112 to 117,** 117 comes first: after it, a failure that happens once can be looked into. Then 115, which 62 needs and which says what is on a disc. 112's first two stages are small. 113, 114 and 116 each open AXIOM to programs that can't be used at all today, and they hardly meet: 113 and 114 both change `winrun/kernel.rs`, in different functions, and 115 and 116 both change `src/image.rs`. Whoever comes second there takes the first one's work in before beginning.
 
-**Of 118 and 119,** 118 comes first: it is the smaller, people gain by it at once, and Nova's commands and its place at the prompt stand on it. In 119 stages 1 and 2 need nothing of the shell and hardly any QEMU.
+**Of 118 and 119,** 118 comes first: it is the smaller, people gain by it at once, and Nova's place at the prompt stands on it. The language itself is built in a repository of its own, by its own roadmap, and needs hardly any QEMU; 119 only ties it in. **Neither may be started yet:** the owner is still designing both.
 
 With several agents, a first round that meets rarely: 100, 32, 49, 18, 62 (stage 1)
 and 36. Then 28.
@@ -539,7 +539,7 @@ Made here so the specs agree. Each can be changed; change it here and in the spe
     ever loaded.
 17. **`/dev/input` has controllers only.** Keyboards and mice aren't there: a file with every key would be a way to read passwords. Only the family of
     programs in front reads a controller, and making up a keyboard or mouse takes 51's `input` (88).
-18. **Nova's compiler is AXIOM's own.** The owner decided this on 2027-01-01, over Cranelift: no library makes its machine code (119).
+18. **Nova is a project of its own, and its machine code comes from Cranelift at first.** The owner decided both on 2027-01-01. It has its own repository and website, and AXIOM names one exact commit of it (119). Cranelift takes the place of "a generator of our own", decided earlier that day, which may still follow. Decision 1 stands: it is a library for a program, and the kernel has nothing of it.
 
 ## Deferred, with reasons
 

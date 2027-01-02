@@ -1,6 +1,6 @@
 # 119. Nova, AXIOM's own language
 
-**Status:** Not built. **Not to be started yet:** the owner said on 2027-01-01 that this is still being designed. Ask the owner first.
+**Status:** Not built. The language itself, v0.1, is being built in its own repository since 2027-01-01, when the owner said to start. Stage 1 here needs that first.
 **Needs first:** 118; 41 for real work side by side; 28 for `delete` that can be taken back.
 
 ## Why

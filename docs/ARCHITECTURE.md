@@ -103,6 +103,10 @@ compile the same source file through `#[path]`. Change it in one place and both 
 - `task::Proc` is what the threads of one program share. `task::Task` is one thread.
 - Scheduling is cooperative inside the kernel and timed outside it: `task::run_all` gives each
   thread a turn; a timer tick that lands in a program ends its turn (`slice_over`).
+- A program has two ways into the kernel, `syscall` and `int 0x80`. The second has the numbers of 32-bit Linux (`sys32.rs`), and programs of both widths can use it. Both end in
+  `sys::made`, which asks the program's filters, carries the call out once in `sys::call`, and leaves through `sys::leave`. The way back is always `iretq` (`trap_return`).
+- The selectors are those of Linux: `0x33` for 64-bit code, `0x23` for 32-bit code, `0x2B` for data. Any program can jump from one kind of code into the other.
+  Whether a program is a 32-bit one says only its memory, which then ends below 4 GB (`Space::top`).
 - A system call that has to wait calls `task::block()`, which lets others run and fails with
   an interrupt error when a signal arrives. A waiting thread still gets its turns, to look again.
 - A thread that waits only for a time, a signal or a futex calls `task::doze()` instead and gets no
@@ -183,9 +187,9 @@ compile the same source file through `#[path]`. Change it in one place and both 
 3. `Windows`, `Dos` and `Package` files are not loaded by the kernel. The command line is rewritten to
    `/axiom/winrun <file> ...`, `/axiom/dosrun <file> ...` or `/axiom/unpack <file> ...` and the loop runs again.
 4. Scripts are rewritten to their `#!` program, or `/bin/sh`.
-5. A Linux program is parsed (`Elf::parse`), checked (`Elf::fits`), mapped (`Elf::map`), and
+5. A Linux program, of 64 or 32 bits, is parsed (`Elf::parse`), checked (`Elf::fits`), mapped (`Elf::map`), and
    given a stack with arguments, environment and the auxiliary values Linux programs expect.
-   A dynamic program's loader (its `PT_INTERP`) is mapped as well and started first.
+   A dynamic program's loader (its `PT_INTERP`) is mapped as well and started first. For 32 bits only static ones yet, with words of 4 bytes on that stack.
 
 The same `identify` feeds the Programs window's labels and the `EXPLAIN` system call.
 

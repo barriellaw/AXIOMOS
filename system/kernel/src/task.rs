@@ -169,11 +169,12 @@ impl Proc {
     pub fn maps(&self) -> String {
         let mut o = String::new();
         if let Some(s) = &*self.space.borrow() {
-            for r in &s.borrow().regions {
+            let s = s.borrow();
+            for r in &s.regions {
                 let p = |b, c| if r.prot & b != 0 { c } else { '-' };
-                let s = if matches!(r.back, mem::Back::Shared { .. }) { 's' } else { 'p' };
-                let name = if r.end == mem::USER_TOP { "[stack]" } else { "" };
-                o += &format!("{:x}-{:x} {}{}{}{s} 00000000 00:00 0 {name}\n", r.start, r.end, p(1, 'r'), p(2, 'w'), p(4, 'x'));
+                let shared = if matches!(r.back, mem::Back::Shared { .. }) { 's' } else { 'p' };
+                let name = if r.end == s.top { "[stack]" } else { "" };
+                o += &format!("{:x}-{:x} {}{}{}{shared} 00000000 00:00 0 {name}\n", r.start, r.end, p(1, 'r'), p(2, 'w'), p(4, 'x'));
             }
         }
         o
@@ -360,9 +361,10 @@ impl Task {
     pub fn fx(&self) -> &'static mut [u8; 512] { unsafe { &mut (*self.fx.get()).0 } }
     /// Resets floating point to its power-on state (a new program starts clean).
     pub fn fresh_fx(&self) { let f = self.fx(); f.fill(0); f[0] = 0x7F; f[1] = 3; f[24] = 0x80; f[25] = 0x1F; }
+    pub fn narrow(&self) -> bool { self.space.borrow().borrow().narrow() }
     pub fn load_fx(&self) { unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) self.fx().as_ptr()) } }
     pub fn save_fx(&self) { unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) self.fx().as_mut_ptr()) } }
-    pub fn set_bases(&self) { arch::wrmsr(0xC000_0100, self.fs.get()); arch::wrmsr(0xC000_0101, self.gs.get()); }
+    pub fn set_bases(&self) { arch::set_selectors(self.fs.get(), self.gs.get()); }
 }
 
 /// Whether nobody hears this signal with such a handler: it is ignored, or nothing comes of it by itself.
@@ -692,7 +694,7 @@ fn finish(status: i32) {
     p.threads.set(p.threads.get() - 1);
     p.parent_waits.set(false);
     // Let go of memory and files now; a waiting parent only needs the exit status.
-    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })), Files::default()));
+    let empty = PARKED.get().get_or_insert_with(|| (Rc::new(RefCell::new(Space { cr3: mem::kernel_cr3(), top: mem::USER_TOP, regions: Vec::new(), brk0: 0, brk: 0, clock: false, pages: (0, 0), shy: false })), Files::default()));
     arch::load_cr3(mem::kernel_cr3());
     *t.space.borrow_mut() = empty.0.clone();
     // Files are let go only when no table of them is in use: the last end of a pseudo-terminal reaches other programs.

@@ -65,7 +65,7 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let sys = root.join("system");
-    for p in ["system/apps.rs", "system/list.rs", "system/zone.rs", "system/keys.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/nothing", "system/certs", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
+    for p in ["system/apps.rs", "system/list.rs", "system/zone.rs", "system/keys.rs", "system/services", "system/crypto/src", "system/crypto/vendor", "system/crypto/nothing", "system/certs", "system/crypto/Cargo.toml", "system/crypto/Cargo.lock", "system/kernel/Cargo.lock", "system/userland/Cargo.lock", "system/kept.rs", "system/loader/src", "system/loader/Cargo.toml", "system/kernel/src", "system/kernel/Cargo.toml", "system/kernel/link.ld", "system/userland/src", "system/userland/Cargo.toml", "system/samples/src", "system/samples/Cargo.toml", "system/samples/build.rs", "system/font", "system/bootinfo.rs", "system/dos/src", "system/dos/Cargo.toml", "system/dos/com.ld", "system/linux32/src", "system/linux32/Cargo.toml", "system/linux32/Cargo.lock", "build.rs"] { println!("cargo:rerun-if-changed={p}"); }
     let fonts = out.join("fonts");
     font::write_all(&fonts).unwrap();
     let libraries = libraries(&root, &out);
@@ -79,6 +79,8 @@ fn main() {
         ("userland", "x86_64-unknown-linux-gnu", "-Ctarget-feature=+crt-static".into(), ""),
         ("samples", "x86_64-pc-windows-msvc", String::new(), "core,compiler_builtins"),
         ("dos", "x86_64-unknown-none", format!("-Crelocation-model=static -Clink-arg=-T{}", sys.join("dos/com.ld").display()), "core,compiler_builtins"),
+        // The compiler's own linker, because this computer's C compiler may have nothing for 32 bits.
+        ("linux32", "i686-unknown-linux-gnu", "-Ctarget-feature=+crt-static -Crelocation-model=static -Clinker=rust-lld -Clinker-flavor=ld.lld".into(), "core,compiler_builtins"),
     ];
     let built: Vec<Result<PathBuf, String>> = thread::scope(|s| {
         let h: Vec<_> = jobs.iter().map(|(n, t, f, l)| { let (sys, out, fonts, libs) = (&sys, &out, &fonts, &libraries); s.spawn(move || part(&sys.join(n), out, fonts, t, f, l, libs)) }).collect();
@@ -151,5 +153,7 @@ fn main() {
     println!("cargo:rustc-env=AXIOM_FONTS={}", fonts.display());
     println!("cargo:rustc-env=AXIOM_SOCKETS={}", dirs[3].join("sockets.exe").display());
     println!("cargo:rustc-env=AXIOM_TONES={}", dirs[4].join("tones").display());
+    println!("cargo:rustc-env=AXIOM_HELLO32={}", dirs[5].join("hello-linux32").display());
+    println!("cargo:rustc-env=AXIOM_ATTACK32={}", dirs[5].join("attack32").display());
     println!("cargo:rustc-env=AXIOM_LETTERS={}", dirs[3].join("letters.exe").display());
 }

@@ -5,7 +5,7 @@ Last checked 2027-01-01. Update this file when something new runs or stops runni
 
 ## Verified on 2027-01-02
 
-`cargo test` on 2027-01-02, once plain and once with `AXIOM_READ_ALL=1`: 769 passed, 30 ignored each time, seven of them the days in Brave (`day_...`), by hand. Before those, with `AXIOM_NO_SKIP=1`: 762 passed, 23 ignored (sixteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `attack_rooms`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other seven are run by
+The tests on 2027-01-02, with stage 1 of 08, once plain and once with `AXIOM_READ_ALL=1`: 775 passed, 32 ignored each time, seven of them the days in Brave (`day_...`), by hand. `tests/axiom.rs` ran by itself for that: in four whole runs of `cargo test` before, one or two of its tests went past their 50 seconds (Known gaps). Before that stage 769 passed, and with `AXIOM_NO_SKIP=1` earlier: 762 passed, 23 ignored (sixteen run inside AXIOM: `slow_rounds`, `the_sound_device`, `attack`, `attack_memory`, `attack_rooms`, `eats`, `tables`, `many_listings`, `ask`, `traced`, `holds_on`, `falls`, `waiting`, `large`, `registers` and `halves`; the other seven are run by
 hand, among them `the_launcher_installs` and `the_real_brave`), on a host with KVM. That is without Brave on the disk; with it 755 passed the same day, before `get-brave` was there, and `tests/axiom.rs` passed with `AXIOM_READ_ALL=1` too. GitHub's runner passed all tests of `81c58a3`, with stage 8 of 46, on 2027-01-01. GitHub's runner passed all tests of `4472d05` on 2026-12-29. So it did of `c2bd8bc`, with font files, of `0a02708`, with packages, of `0290ba6`, with `prctl`, of `93fc600`, with the kit for apps, of `d827e24`, with the launcher's window, and of `78107d9`, with Brave, on 2026-12-30. Of `eea0ef7`, with 101's stage 2, two failed there: `prctl_tells_the_truth` and `keys_and_clicks_keep_their_order`. Both were faults of the tests on a slow computer and are mended (`4cf8060`), and all tests of `9bfff6f`, with the launcher's app, passed there. Of `90217ad`, with LibreOffice, `keys_and_clicks_keep_their_order` failed there again: it sent its keys and clicks more slowly than AXIOM was kept busy. The busy program now measures itself, and that passed there with `80214c8`. In that run `a_jpeg_of_thousands_of_rounds_ends` took 4.3 seconds where 4 were allowed and about 2 are usual there; it now compares with a picture in few rounds, and all tests of `96614c8` passed there. Of `e158e9d`, with Brave's recipe, `an_older_gtk_program_shares_it_too` failed there: it pressed Enter before the program had what it was pasting. It now waits until that is seen; before, 35 of 96 runs on a busy computer failed here, and since then none of 96. GitHub has no LibreOffice, so its two tests check nothing there. The outside-program tests for `windows`,
 `dos`, `cxx`, `wasm` and `packages` pass without checking anything until someone adds programs.
 
@@ -363,7 +363,14 @@ hand, among them `the_launcher_installs` and `the_real_brave`), on a host with K
 - In a safe start on 640 by 480 the whole menu, the window and what it says are in sight. Without a save disk, or with a full one, it says that the choices last until AXIOM is turned off.
 - Not tried: what it says when memory is short, or when the disk fails while the zone is read.
 
-**Refused with a reason** (by `exec::identify`): 32-bit Linux and Windows, other processors,
+**32-bit programs** (08, stage 1)
+
+- On every test run: `hello-linux32`, a small static Linux program of AXIOM's own, says the same as on this computer's Linux, also on QEMU's emulated processors `max` and `qemu64` (an AMD). It uses fourteen system calls, and AXIOM has no others for it.
+- **No 32-bit program from elsewhere has run.** The first will be BusyBox (stage 2), and Windows programs come in stage 4.
+- `int 0x80` works for 64-bit programs too, and asks the same filters: `filters` says the same about it here and in AXIOM, but for the upper halves of its words, which AXIOM doesn't show a filter.
+- **Two old holes are closed.** Any program could stop AXIOM with one flag (`NT`). Worse, any program could get the kernel's rights: the processor has a second table of descriptors, which the kernel never turned off, and a program could put it into its own memory, with a gate into the kernel. Seen in QEMU on 2027-01-02 with the kernel from before: it went on as the kernel, at the program's address, where SMEP stopped it. An address in the kernel would not have been stopped by that; nobody tried. Everything before this stage has both. A real AMD was never tried.
+
+**Refused with a reason** (by `exec::identify`): 32-bit Windows, 32-bit Linux programs that need shared libraries, 32-bit AppImages, other processors,
 .NET, 16-bit Windows, DOS extenders, macOS, Android, Java, WebAssembly, `.msi`
 packages, AppImages of the old kind (type 1), Windows scripts.
 
@@ -578,7 +585,14 @@ packages, AppImages of the old kind (type 1), Windows scripts.
   It shows a title above the picture while it starts. What is typed before its window is ready is lost, on this computer's Linux too. Two starts at the same moment without a profile: one may say that it can't start.
 - **Windows of X11 programs fit the screen, but only roughly:** steps and proportions that a program names are ignored, so a terminal can get part of a line, and one that says it must be larger than the screen still is. Windows programs aren't made to fit (`winrun` has limits of its own).
   One that is partly off the screen and grows and shrinks in turns comes back a little each time.
-- **`a_hostile_program_cannot_reach_the_kernel` failed once** on 2026-12-31 beside busy runs of LibreOffice, and what it said wasn't kept. The same program passed 11 of 11 times right after, and 60 of 60 later with every processor busy. The cause isn't known.
+- **`a_hostile_program_cannot_reach_the_kernel` failed once** on 2026-12-31 beside busy runs of LibreOffice, and what it said wasn't kept. The same program passed 11 of 11 times right after, and 60 of 60 later with every processor busy. On 2027-01-02 it failed in four of six whole runs, both ways each time, because its 50 seconds were over; `others_go_on_when_many_end` did so in four of the six, twice beside Brave. It takes 32 to 45 seconds even beside little else, with the kernel from before 08, stage 1, as with the one after (`tests/axiom.rs` of both at the same moment passed, in 2,400 and 2,414 seconds for the 275 tests they share). So there is little room, but why some whole runs take 370 to 500 seconds and others 315 isn't known. `prctl_tells_the_truth` failed twice that day too, beside Brave: two of its programs write without waiting for each other, and on this computer's Linux they came in the other order.
+- `windows_programs_show_text_in_the_size_they_ask_for` failed once on 2027-01-02 in a whole run beside Brave ("The window doesn't show Ägypt 1"). It passed every time after. The cause wasn't looked for.
+- **32-bit programs**, left by stage 1 of 08:
+  - A static one from elsewhere used to be refused with a reason. Now it starts and will most likely end at once, without one, because its C library asks for call 243. Stage 2 makes those run.
+  - Unknown 32-bit numbers are only written down while a script runs, and the line about a call that a program's own filter ended doesn't say whose number it is.
+  - `open` of a file over 2 GB without `O_LARGEFILE` is 75 on Linux (from memory). AXIOM opens it.
+  - No test looks at the `i386` mark in traces, at filters kept over `exec` into a 32-bit program, at empty `fs` and `gs`, or at `Space::top` in `fork`, `mmap` and `mremap`, which no 32-bit program reaches yet. Without the comparison of `brk` with the stack no test fails.
+  - `a_hostile_32_bit_program_gets_nowhere` expects 139 for `sysenter`. On a computer with an AMD it should be 132 (from memory).
 - **Not explained:** with `AXIOM_READ_ALL=1`, five of 20 whole runs of `tests/axiom.rs` with `get-brave` had one failure on 2027-01-01, all within 45 minutes, and none of 15 without it. `a_hostile_program_cannot_leave_its_rooms` and `large_app_images_fit_or_say_so` didn't finish, `an_app_made_with_the_kit` was held up for more than 1.5 seconds (twice), and the sound of `dos_programs_can_do_what_they_like_to_the_speaker` ran dry. The last ten whole runs with it passed. Alone they passed too: the first 150 of 150 times, the second 91 of 91, the third 200 of 200; the last wasn't repeated alone. The computer had other work and 7 GB swapped out. Nothing that changed is known to touch them, and a cause wasn't found.
 - **`nobody_waits_long_for_another` has a limit of two seconds that is too short for a busy computer:** with 16 at once and every processor busy beside them, 15 of 48 took 2.0 to 4.4 seconds for one large picture on 2026-12-31, and 14 of 48 with the code of the day before. Alone it takes a fraction of that.
 - **Boxes for files that Linux programs ask for** (`file-box`, 46): they show all files, whatever kinds the program named, and begin in the program's working folder, which for an app from the launcher is `/home/Applications`. No folder and not several files can be chosen, and a question (`--question`) is refused with a sentence. Programs that know only D-Bus' portal get no box at all (116).
@@ -659,7 +673,7 @@ packages, AppImages of the old kind (type 1), Windows scripts.
 
 In the order the last handoff gave, most valuable first. Each has a spec to build from:
 
-1. 32-bit programs. `docs/specs/08-32-bit.md`
+1. 32-bit programs, stage 2: real static Linux ones, such as BusyBox. `docs/specs/08-32-bit.md`
 2. `vcruntime140` and `msvcp140` (C++ exceptions through the runtime DLLs).
    `docs/specs/09-vc-runtime.md`
 3. Sound for Linux programs that know only PulseAudio, and in real PCs: `docs/specs/45-sound-camera-bluetooth.md`

@@ -42,6 +42,7 @@ mod settings;
 mod signal;
 mod snd;
 mod sys;
+mod sys32;
 mod task;
 mod term;
 mod tty;

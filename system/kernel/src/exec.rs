@@ -4,7 +4,7 @@
 //! translator (`/axiom/winrun`, `/axiom/dosrun`, `/axiom/unpack`), itself an ordinary program.
 use core::cell::Cell;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use crate::{arch::{Frame, UCS, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, name, task};
+use crate::{arch::{Frame, UCS, UCS32, UDS}, fs::{self, Node, NodeRef}, mem::{self, Back, R, Space, W, X}, name, task};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Family { Linux, Windows, Dos, Script, Mac, Android, Package, Other, Document, Picture }
@@ -54,17 +54,19 @@ fn recognise(name: &str, b: &Peek, there: &dyn Fn(&str) -> bool) -> About {
     let ok = |family, label: &str| About { family, label: label.into(), gui: false, problem: None };
     let no = |family, label: &str, why: &str| About { family, label: label.into(), gui: false, problem: Some(why.into()) };
     if b.starts_with(b"\x7fELF") {
-        if b.get(4) == Some([1]) { return no(Family::Linux, "32-bit Linux program", "It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far."); }
-        if u16at(b, 18) != 62 { return no(Family::Linux, "Linux program for another processor", "It was made for a different kind of processor (such as ARM). Look for a version marked x86-64 or amd64."); }
+        let narrow = b.get(4) == Some([1]);
+        if u16at(b, 18) != if narrow { 3 } else { 62 } { return no(Family::Linux, "Linux program for another processor", "It was made for a different kind of processor (such as ARM). Look for a version marked x86-64 or amd64."); }
         if b.get(7) == Some([9]) { return no(Family::Other, "FreeBSD program", "AXIOM doesn't have a FreeBSD translator yet."); }
         if b.get(8) == Some([b'A', b'I', 1]) { return no(Family::Linux, "AppImage", "This is an AppImage of the old kind, which AXIOM can't open. Look for a newer version of the program."); }
+        if b.get(8) == Some([b'A', b'I', 2]) && narrow { return no(Family::Linux, "32-bit AppImage", "It was made for 32-bit computers. AXIOM opens 64-bit AppImages so far."); }
         if b.get(8) == Some([b'A', b'I', 2]) { return ok(Family::Package, "AppImage"); }
         let elf = match Elf::take_apart(b) { Ok(e) => e, Err(_) => return no(Family::Linux, "Damaged Linux program", "The file is incomplete or damaged.") };
         if let Some(i) = &elf.interp {
             if i.contains("/system/") { return no(Family::Android, "Android program", "Android programs are planned for a later version of AXIOM."); }
+            if narrow { return no(Family::Linux, "32-bit Linux program", "It needs shared libraries for 32-bit programs, which AXIOM can't use yet."); }
             if !there(i) { return no(Family::Linux, "Linux program", &format!("It needs the shared system library {}, which isn't on this AXIOM disk. Put the program in the programs folder before building AXIOM and its libraries come along automatically.", name::shown(i))); }
         } else if elf.kind == 3 && elf.entry == 0 { return no(Family::Linux, "Linux library", "This is a library that other programs use, not a program."); }
-        return ok(Family::Linux, "Linux program");
+        return ok(Family::Linux, if narrow { "32-bit Linux program" } else { "Linux program" });
     }
     if b.starts_with(b"MZ") {
         let pe = u32at(b, 0x3C) as u64;
@@ -119,22 +121,25 @@ fn recognise(name: &str, b: &Peek, there: &dyn Fn(&str) -> bool) -> About {
     no(Family::Document, "Document", "This file isn't a program.")
 }
 
-/// Where the first thread's stack begins; it ends where the kernel's half of memory starts.
-pub const STACK: u64 = mem::USER_TOP - (8 << 20);
-
 struct Seg { ty: u32, flags: u32, off: u64, va: u64, fsz: u64, msz: u64 }
-struct Elf { kind: u32, entry: u64, phoff: u64, segs: Vec<Seg>, interp: Option<String> }
+struct Elf { /** Made for 32 bits. */ narrow: bool, kind: u32, entry: u64, phoff: u64, segs: Vec<Seg>, interp: Option<String> }
 impl Elf {
     fn parse(node: &Node) -> Result<Elf, i32> { let b = Peek::new(node); let e = Self::take_apart(&b); b.bad.get().map_or(e, Err) }
     fn take_apart(b: &Peek) -> Result<Elf, i32> {
-        if !b.starts_with(b"\x7fELF\x02\x01") || u16at(b, 18) != 62 || u16at(b, 54) != 56 { return Err(8); }
-        let (phoff, n) = (u64at(b, 32), u16at(b, 56) as u64);
-        if n > 128 || phoff > b.len || phoff + n * 56 > b.len { return Err(8); }
-        let mut e = Elf { kind: u16at(b, 16), entry: u64at(b, 24), phoff, segs: Vec::new(), interp: None };
+        let narrow = b.starts_with(b"\x7fELF\x01\x01");
+        // The sizes of the header and of a part are in other places for 32 bits, and the words are half as long.
+        let (processor, part, at_size, top) = if narrow { (3, 32, 42, mem::NARROW_TOP) } else { (62, 56, 54, mem::USER_TOP) };
+        if !narrow && !b.starts_with(b"\x7fELF\x02\x01") || u16at(b, 18) != processor || u16at(b, at_size) as u64 != part { return Err(8); }
+        let word = |o: u64| u32at(b, o) as u64;
+        let (entry, phoff) = if narrow { (word(24), word(28)) } else { (u64at(b, 24), u64at(b, 32)) };
+        let n = u16at(b, at_size + 2) as u64;
+        if n > 128 || phoff > b.len || phoff + n * part > b.len { return Err(8); }
+        let mut e = Elf { narrow, kind: u16at(b, 16), entry, phoff, segs: Vec::new(), interp: None };
         for i in 0..n {
-            let p = phoff + i * 56;
-            let s = Seg { ty: u32at(b, p), flags: u32at(b, p + 4), off: u64at(b, p + 8), va: u64at(b, p + 16), fsz: u64at(b, p + 32), msz: u64at(b, p + 40) };
-            if s.ty == 1 && (s.off.checked_add(s.fsz).is_none_or(|e| e > b.len) || s.fsz > s.msz || s.va.checked_add(s.msz).is_none_or(|e| e >= mem::USER_TOP) || s.va % 4096 != s.off % 4096) { return Err(8); }
+            let p = phoff + i * part;
+            let s = if narrow { Seg { ty: u32at(b, p), flags: u32at(b, p + 24), off: word(p + 4), va: word(p + 8), fsz: word(p + 16), msz: word(p + 20) } }
+                else { Seg { ty: u32at(b, p), flags: u32at(b, p + 4), off: u64at(b, p + 8), va: u64at(b, p + 16), fsz: u64at(b, p + 32), msz: u64at(b, p + 40) } };
+            if s.ty == 1 && (s.off.checked_add(s.fsz).is_none_or(|e| e > b.len) || s.fsz > s.msz || s.va.checked_add(s.msz).is_none_or(|e| e >= top) || s.va % 4096 != s.off % 4096) { return Err(8); }
             if s.ty == 3 {
                 let raw = b.some(s.off, s.fsz as usize);
                 if raw.len() as u64 != s.fsz { return Err(8); }
@@ -148,12 +153,12 @@ impl Elf {
         let l = || self.segs.iter().filter(|s| s.ty == 1);
         (l().map(|s| mem::down(s.va)).min().unwrap_or(0), l().map(|s| mem::up(s.va + s.msz)).max().unwrap_or(0))
     }
-    /// Is every part of the program, and its first instruction, in the room programs have once moved by `bias`?
-    fn fits(&self, bias: u64) -> bool {
+    /// Is every part of the program, and its first instruction, in the room that this one has, once moved by `bias`?
+    fn fits(&self, sp: &Space, bias: u64) -> bool {
         let (lo, hi) = self.span();
         let (start, entry) = (lo.wrapping_add(bias), self.entry.wrapping_add(bias));
         // `hi - lo` can't wrap (parse checked both), so neither can the sum once `start` is in range.
-        hi > lo && start >= 4096 && start < STACK && start + (hi - lo) < STACK - 0x2000 && entry < mem::USER_TOP
+        hi > lo && start >= 4096 && start < sp.stack() && start + (hi - lo) < sp.stack() - 0x2000 && entry < sp.top
     }
     /// Only after `fits`.
     fn map(&self, sp: &mut Space, node: &NodeRef, bias: u64) {
@@ -205,27 +210,29 @@ pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mu
         }
     };
     let ld = match &elf.interp {
-        Some(i) => { let n = fs::Way::from(&"/".into(), i, way.eyes).lookup().map_err(oops)?; let e = Elf::parse(&n).map_err(oops)?; Some((n, e)) }
+        Some(i) => { let n = fs::Way::from(&"/".into(), i, way.eyes).lookup().map_err(oops)?; let e = Elf::parse(&n).map_err(oops)?; if e.narrow != elf.narrow { return Err(oops(8)); } Some((n, e)) }
         None => None,
     };
     if argv.iter().chain(&envp).map(|a| a.len() + 9).sum::<usize>() > 2 << 20 { return Err(oops(7)); }
     let mut sp = Space::new().ok_or_else(|| oops(12))?;
-    let bias = if elf.kind == 3 { 0x5555_5555_4000u64.wrapping_sub(elf.span().0) } else { 0 };
-    if !elf.fits(bias) { return Err(oops(8)); }
+    if elf.narrow { sp.top = mem::NARROW_TOP; }
+    let bias = if elf.kind == 3 { if elf.narrow { 0x5655_5000 } else { 0x5555_5555_4000u64 }.wrapping_sub(elf.span().0) } else { 0 };
+    if !elf.fits(&sp, bias) { return Err(oops(8)); }
     elf.map(&mut sp, &node, bias);
     sp.brk0 = elf.span().1.wrapping_add(bias) + 0x1000;
     sp.brk = sp.brk0;
-    sp.add(STACK, mem::USER_TOP, R | W, Back::Anon);
+    let (stack, top) = (sp.stack(), sp.top);
+    sp.add(stack, top, R | W, Back::Anon);
     let (mut base, mut entry) = (0, elf.entry.wrapping_add(bias));
     if let Some((n, e)) = &ld {
         let (lo, hi) = e.span();
         let at = sp.gap(hi - lo).ok_or_else(|| oops(12))?;
         base = at.wrapping_sub(lo);
-        if !e.fits(base) { return Err(oops(8)); }
+        if !e.fits(&sp, base) { return Err(oops(8)); }
         e.map(&mut sp, n, base);
         entry = e.entry.wrapping_add(base);
     }
-    if sp.within(0, STACK) > t.proc.limit(9) || sp.private(0, STACK, true) > t.proc.limit(2) { return Err(oops(12)); }
+    if sp.within(0, stack) > t.proc.limit(9) || sp.private(0, stack, true) > t.proc.limit(2) { return Err(oops(12)); }
 
     // ---- no way back from here ----
     for o in task::tasks().iter().filter(|o| alloc::rc::Rc::ptr_eq(&o.proc, &t.proc) && o.tid != t.tid) { o.killed.set(Some(0)); }
@@ -253,27 +260,28 @@ pub fn exec(mut way: fs::Way, mut argv: Vec<Vec<u8>>, envp: Vec<Vec<u8>>, f: &mu
         .or_else(|| elf.segs.iter().find(|s| s.ty == 1 && s.off <= elf.phoff && elf.phoff < s.off + s.fsz).map(|s| s.va + elf.phoff - s.off + bias)).unwrap_or(0);
     let (user, group) = { let u = t.proc.users.borrow(); t.rights.set(t.rights.get().started(&u, t.bound.get())); (u.user() as u64, u.group() as u64) };
     let build = || -> Result<u64, i32> {
-        let mut p = mem::USER_TOP - 16;
+        let mut p = top - 16;
         let mut push = |b: &[u8]| { p -= b.len() as u64 + 1; let m = mem::user_mut(p, b.len() + 1)?; m[..b.len()].copy_from_slice(b); m[b.len()] = 0; Ok::<u64, i32>(p) };
         let execfn = push(&name::raw(&way.at.text))?;
-        let platform = push(b"x86_64")?;
+        let platform = push(if elf.narrow { b"i686" } else { b"x86_64" })?;
         let mut seed = [0u8; 16];
         crate::random::fill(&mut seed);
         let random = push(&seed)?;
         let av = argv.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;
         let ev = envp.iter().map(|a| push(a)).collect::<Result<Vec<_>, _>>()?;
-        let aux = [(3, phdr), (4, 56), (5, elf.segs.len() as u64), (6, 4096), (7, base), (8, 0), (9, elf.entry + bias), (11, user), (12, user), (13, group), (14, group),
+        let aux = [(3, phdr), (4, if elf.narrow { 32 } else { 56 }), (5, elf.segs.len() as u64), (6, 4096), (7, base), (8, 0), (9, elf.entry + bias), (11, user), (12, user), (13, group), (14, group),
             (15, platform), (16, 0x078B_FBFF), (17, 100), (23, 0), (25, random), (31, execfn), (0, 0)];
         let mut w = vec![argv.len() as u64];
         w.extend(av); w.push(0); w.extend(ev); w.push(0);
         for (k, v) in aux { w.push(k); w.push(v); }
-        let sp = (p - w.len() as u64 * 8) & !15;
-        let m = mem::user_mut(sp, w.len() * 8)?;
-        for (c, v) in m.chunks_mut(8).zip(&w) { c.copy_from_slice(&v.to_le_bytes()); }
+        let size = if elf.narrow { 4 } else { 8 };
+        let sp = (p - (w.len() * size) as u64) & !15;
+        let m = mem::user_mut(sp, w.len() * size)?;
+        for (c, v) in m.chunks_mut(size).zip(&w) { c.copy_from_slice(&v.to_le_bytes()[..size]); }
         Ok(sp)
     };
     match build() {
-        Ok(sp) => *f = Frame { rip: entry, cs: UCS, rflags: 0x202, rsp: sp, ss: UDS, ..Default::default() },
+        Ok(sp) => *f = Frame { rip: entry, cs: if elf.narrow { UCS32 } else { UCS }, rflags: 0x202, rsp: sp, ss: UDS, ..Default::default() },
         Err(12) => task::no_memory(),
         Err(_) => task::exit_all(9),
     }

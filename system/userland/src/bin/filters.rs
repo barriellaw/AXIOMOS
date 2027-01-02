@@ -134,6 +134,53 @@ fn signal() {
     other("ignored", || { bound(); let a = Act { who: 1, mask: [0; 16], flags: 0, own: 0 }; unsafe { sigaction(31, &a, std::ptr::null_mut()) }; on(ASKED, SIGNAL); ask(); println!("it lived"); });
     other("the way back from a handler", || { bound(); hears(10); on(15, PROGRAM); call!(62, call!(39), 10); println!("it lived"); });
 }
+/// A call through the older door, `int 0x80`, which has other numbers and takes only the lower half of each register. Any program can use it.
+fn old(n: u64, a: [u64; 6]) -> i64 {
+    let r: i64;
+    unsafe { std::arch::asm!("push rbx", "push rbp", "mov rbx, [r8]", "mov rcx, [r8 + 8]", "mov rdx, [r8 + 16]", "mov rsi, [r8 + 24]", "mov rdi, [r8 + 32]", "mov rbp, [r8 + 40]", "int 0x80", "pop rbp", "pop rbx",
+        inout("rax") n => r, inout("r8") a.as_ptr() => _, out("rcx") _, out("rdx") _, out("rsi") _, out("rdi") _, out("r9") _, out("r10") _, out("r11") _) };
+    r
+}
+const NOTHING: [u64; 6] = [0; 6];
+extern "C" fn counted(sig: i32) { RAN.fetch_add(sig, SeqCst); }
+/// Who its parent is, there. In the other list that number is another call.
+const ASKED_OLD: u32 = 64;
+/// Lets the older door's call 20 through with this third word and no other. The rest goes on.
+fn third(w: u32) -> i64 { take(0, &[step(0x20, 0, 0, 0), step(0x15, 0, 5, 20), step(0x20, 0, 0, 36), step(0x15, 0, 2, 0), step(0x20, 0, 0, 32), step(0x15, 1, 0, w), step(6, 0, 0, ERROR | 1), step(6, 0, 0, GO)]) }
+fn older() {
+    // Something at an address that 32 bits can say.
+    let low = call!(9, 0x2000_0000, 4096, 3, 0x32, -1i64, 0) as u64;
+    assert_eq!(low, 0x2000_0000);
+    let put = |b: &[u8]| { unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), low as *mut u8, b.len()) }; b.len() as u64 };
+    let up = 0xFFFF_FFFF_0000_0000u64;
+    println!("its number: {} {}", old(20, NOTHING) == call!(39), old(20 | 1 << 40, NOTHING) == call!(39));
+    flush();
+    let n = put(b"written through the older door\n");
+    println!("written: {} {}", old(4, [1, low, n, 0, 0, 0]), old(4 | up, [up | 1, up | low, 0, 0, 0, 0]));
+    println!("nothing there: {} {}", old(4, [1, 8, 4, 0, 0, 0]), old(4, [1, 0xFFFF_FFFF_8000_0000, 4, 0, 0, 0]));
+    println!("no such calls: {:?}", [9999, 0xA00A, 0xA002, 0x4000_0014, 0xFFFF_FFFF, 222].map(|n| old(n, NOTHING)));
+    // The list sees which door it was, the number that was said there, and lower halves only.
+    other("by the door", || { bound(); take(0, &[step(0x20, 0, 0, 4), step(0x15, 0, 1, 0x4000_0003), step(6, 0, 0, ERROR | 7), step(6, 0, 0, GO)]);
+        println!("by the door: {} {}", old(20, NOTHING), ask() > 0); });
+    other("the older number", || { bound(); on(ASKED_OLD, ERROR | 8); println!("the older number: {}, the same call the other way: {}", old(ASKED_OLD as u64, NOTHING), ask() > 0); });
+    other("the newer number", || { bound(); on(39, ERROR | 9); println!("the newer number: {}, the same call the other way: {}", call!(39), old(20, NOTHING) > 0); });
+    other("words", || { bound(); third(3); println!("words: {} {}", old(20, [0, 0, 3, 0, 0, 0]) > 0, old(20, [0, 0, 4, 0, 0, 0])); });
+    other("ended", || { bound(); on(ASKED_OLD, PROGRAM); old(ASKED_OLD as u64, NOTHING); println!("it lived"); });
+    other("a signal there", || { bound(); hears(31); on(ASKED_OLD, SIGNAL | 0x1234); let r = old(ASKED_OLD as u64, NOTHING);
+        println!("through the older door {r}, ran {}, saw {:x?}", RAN.load(SeqCst), SEEN.each_ref().map(|s| s.load(SeqCst))); });
+    // A call that a signal interrupts is made again with the number of its own door, or says that it was interrupted.
+    for again in [0, 0x1000_0000] {
+        other("interrupted", || { let mut p = [0i32; 2]; call!(22, &raw mut p);
+            let a = Act { who: counted as *const () as usize, mask: [0; 16], flags: again, own: 0 }; assert_eq!(unsafe { sigaction(10, &a, std::ptr::null_mut()) }, 0);
+            let (pid, tid) = (call!(39), call!(186));
+            let t = std::thread::spawn(move || { ms(100); call!(234, pid, tid, 10); ms(100); call!(1, p[1], c"x".as_ptr(), 1) });
+            put(b"-");
+            let n = old(3, [p[0] as u64, low, 1, 0, 0, 0]);
+            let got = unsafe { *(low as *const u8) } as char; t.join().unwrap();
+            println!("interrupted, {again:x}: {n}, got {got}, ran {}", RAN.load(SeqCst)); });
+    }
+    other("the end", || { old(252, [9, 0, 0, 0, 0, 0]); println!("it lived"); });
+}
 /// The lines about it that `/proc` has of a program or a thread.
 fn lines(at: &str) -> Vec<String> { fs::read_to_string(at).unwrap_or_default().lines().filter(|l| l.starts_with("Seccomp") || l.starts_with("NoNew")).map(|l| l.replace('\t', " ")).collect() }
 fn heirs() {
@@ -305,6 +352,8 @@ fn odd() {
 }
 /// What is AXIOM's own, or can't be asked of every Linux.
 fn own() {
+    // Linux shows a list what a 64-bit program left in the upper halves, though the call never uses it. Here the list sees what is carried out.
+    other("upper halves", || { bound(); third(3); let up = 0xFFFF_FFFF_0000_0000u64; println!("upper halves: {} {}", old(20, [0, 0, up | 3, 0, 0, 0]) > 0, old(20, [0, 0, up | 4, 0, 0, 0])); });
     println!("rooms: {:?}", [0x2_0000u64, 0x200_0000, 0x400_0000, 0x800_0000, 0x1000, 0x8000].map(|f| call!(56, f | 17, 0, 0, 0, 0)));
     println!("rooms, by itself: {:?}", [0x2_0000u64, 0x80, 0x200_0000, 0x400_0000, 0x800_0000, 0x2000_0000, 1].map(|f| call!(272, f)));
     println!("by itself: {} {}", call!(272, 0), call!(272, 0x400));
@@ -325,14 +374,14 @@ fn own() {
 fn main() {
     for part in std::env::args().skip(1) {
         match part.as_str() {
-            "arguments" => arguments(), "lists" => lists(), "answers" => answers(), "signal" => signal(), "heirs" => heirs(), "together" => together(), "threads" => threads(), "ends" => ends(), "odd" => odd(), "own" => own(),
+            "arguments" => arguments(), "lists" => lists(), "answers" => answers(), "signal" => signal(), "older" => older(), "heirs" => heirs(), "together" => together(), "threads" => threads(), "ends" => ends(), "odd" => odd(), "own" => own(),
             "after" => println!("another program after it: {} {:?}", ask(), lines("/proc/self/status")),
             "asked" => { ask(); call!(60, 5); }
             "leaves" => { call!(60, 7); }
             "all" => println!("all at once after exec: {}", take(1, &[step(6, 0, 0, GO)])),
             // Ends itself by its own list, as a person sees it.
             "end" => { bound(); on(ASKED, PROGRAM); ask(); println!("it lived"); }
-            _ => panic!("arguments, lists, answers, signal, heirs, together, threads, ends, odd, own, end"),
+            _ => panic!("arguments, lists, answers, signal, older, heirs, together, threads, ends, odd, own, end"),
         }
     }
 }

@@ -509,7 +509,7 @@ fn what_isnt_damaged_isnt_called_that() {
     assert_eq!(said(&with(&[(8, 0), (9, 0), (60, 0)])), none);
     assert_eq!(said(&with(&[(8, 0), (9, 0)])), none);
     assert_eq!(said(&with(&[(60, 0)])), "X is damaged: its program makes no sense.\n");
-    assert_eq!(said(&with(&[(4, 1)])), "X: It was made for 32-bit computers. AXIOM runs 64-bit Linux programs so far.\n");
+    assert_eq!(said(&with(&[(4, 1)])), "X: It was made for 32-bit computers. AXIOM opens 64-bit AppImages so far.\n");
     std::fs::remove_file(file).unwrap();
 }
 /// When an AppImage turns out to be damaged on the way, only what came from it goes.

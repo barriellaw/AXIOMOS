@@ -8,6 +8,8 @@ mod made_font;
 mod get_brave;
 #[path = "axiom/day.rs"]
 mod day;
+#[path = "axiom/narrow.rs"]
+mod narrow;
 use common::*;
 
 #[test]
@@ -95,11 +97,12 @@ fn a_program_lists_its_threads() { agrees("threads", axiom_host::SEALS, "threads
 #[test]
 fn filters_hold() {
     agrees("filters", axiom_host::FILTERS, "arguments lists answers signal", "answer 4711, ran 31, saw [1f, 1234, 1, 1, 6e, c000003e, 6e, 1]\n");
+    agrees("filters-older", axiom_host::FILTERS, "older", "through the older door 4711, ran 31, saw [1f, 1234, 1, 1, 40, 40000003, 40, 0]\n");
     agrees("filters-heirs", axiom_host::FILTERS, "heirs together threads", "another program's thread: [-3, -3, -3]\n");
     agrees("filters-ends", axiom_host::FILTERS, "ends odd", "all at once after exec: 0\n");
     if !ready() { return; }
     let t = inside("filters-own", "/programs/filters own\necho code $?\n/programs/filters end\necho code $?\n", &[("/programs/filters", Path::new(axiom_host::FILTERS))]);
-    has(&unlogged(&t), &["rooms: [-22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
+    has(&unlogged(&t), &["upper halves: true -1\nrooms: [-22, -22, -22, -22, -22, -22]\nrooms, by itself: [-22, -22, -22, -22, -22, -22, -22]\nby itself: 0 0\nno other kinds of numbers: -38\nafter the end: [0, 0, 0]\nnot done: [-22, -22, -22, -22, -22]\n\
         not offered: [-22, -22, -22, -22, -22]\nanswers without anybody: [-95, -95]\nAXIOM's own: [-40, -40, -40, -40]\na file is still there: 0\ncode 0",
         "filters tried something it had forbidden itself and was closed. AXIOM and your other programs are fine.", "code 159"]);
 }
@@ -526,7 +529,7 @@ fn a_line_that_fails_leaves_the_shell_in_front() {
     let t = typed("line-fails", &[("/programs/old32", &files[0]), ("/programs/loop", &files[1]), ("/programs/lost", &files[2])], &["busybox yes | busybox cat > /nowhere/x\\r", "busybox yes | busybox cat < /nowhere/y\\r", "busybox yes 2> /nowhere/z\\r", "busybox sleep 100 |\\r",
         "old32\\r", "loop\\r", "lost\\r", "loop | busybox echo after\\r", "busybox echo before | loop\\r", "busybox sleep 100 | nosuch\\r", "^C", "jobs\\r", "ls /home\\r", "echo still here\\r", "exit\\r"]);
     for f in files { let _ = fs::remove_file(f); }
-    has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for 32-bit computers.", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
+    has(&t, &["\n/nowhere/x: ", "\n/nowhere/y: ", "\n/nowhere/z: ", "There's an empty command in the middle of that line.\n", "old32: It was made for a different kind of processor", "\nafter\n", "nosuch: there's no program", "/home > jobs\n/home > ls /home\n", "/home > echo still here\nstill here\n/home > exit\n"]);
     assert!(!t.contains("oops") && !t.contains("not found"), "{t}");
     // One that ends while a command of the shell's own, later in the line, waits for something else. Nobody may wait for it again.
     let t = typed("line-early", &[], &["busybox sleep 100 &\\r", "busybox cat &\\r", "busybox true | fg\\r", "seen\\r", "^D", "echo still here\\r", "exit\\r"]);
@@ -1404,9 +1407,14 @@ fn attack() {
     assert_eq!((call!(61, kid, 0, 1, 0), call!(39i64 | 1 << 40)), (0, call!(39)));
     call!(62, kid, 9);
     assert_eq!(ended(kid) & 127, 9);
-    // The other ways into a kernel that there are on Linux.
-    for way in 0..3 {
-        let s = ended(child(&|| { call!(157, 4, 0, 0, 0, 0); unsafe { match way { 0 => std::arch::asm!("int 0x80", inout("rax") 20u64 => _), 1 => std::arch::asm!("sysenter", inout("rax") 39u64 => _, out("rcx") _, out("rdx") _), _ => { std::mem::transmute::<u64, extern "C" fn()>(0xFFFF_FFFF_FF60_0000)() } } } }));
+    // A flag from the time of 16-bit computers, with which the processor refuses the kernel's way back. Every call stopped AXIOM then.
+    let r: i64;
+    unsafe { std::arch::asm!("pushfq", "or qword ptr [rsp], 0x4000", "popfq", "syscall", "pushfq", "and qword ptr [rsp], -0x4001", "popfq", inout("rax") 39i64 => r, out("rcx") _, out("r11") _) };
+    assert_eq!(r, call!(39));
+    // The older door, which 32-bit programs use, and the others that there are on Linux.
+    narrow::doors();
+    for way in 0..2 {
+        let s = ended(child(&|| { call!(157, 4, 0, 0, 0, 0); unsafe { match way { 0 => std::arch::asm!("sysenter", inout("rax") 39u64 => _, out("rcx") _, out("rdx") _), _ => { std::mem::transmute::<u64, extern "C" fn()>(0xFFFF_FFFF_FF60_0000)() } } } }));
         assert!(matches!(s & 127, 4 | 11), "{way}: {s}");
     }
     assert_eq!(fs::read("/proc/self/comm").unwrap(), b"attack\n");

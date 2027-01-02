@@ -24,8 +24,19 @@ pub struct Frame {
     pub vec: u64, pub err: u64,
     pub rip: u64, pub cs: u64, pub rflags: u64, pub rsp: u64, pub ss: u64,
 }
-pub const UCS: u64 = 0x23;
-pub const UDS: u64 = 0x1b;
+impl Frame {
+    /// Back by this much, to do an instruction once more. 32-bit addresses go round at 4 GB.
+    pub fn back(&mut self, by: u64) { self.rip = self.rip.wrapping_sub(by); if self.cs == UCS32 { self.rip &= u32::MAX as u64; } }
+}
+/// What a program did that used an instruction which isn't there.
+pub const NOT_HERE: &str = "used an instruction this computer doesn't have";
+// The numbers that Linux has for them: Wine has those written into it. All three end in 3, the program's own rights.
+/// 64-bit program code.
+pub const UCS: u64 = 0x33;
+/// 32-bit program code. Any program can jump into it.
+pub const UCS32: u64 = 0x23;
+/// A program's data, and its stack.
+pub const UDS: u64 = 0x2b;
 
 global_asm!(r#"
 .macro PUSHALL
@@ -47,6 +58,7 @@ isr\n:
   ISR %i
   .set i, i+1
 .endr
+  ISR 128
 isr_ignore: iretq
 trap_common:
   PUSHALL
@@ -59,14 +71,29 @@ trap_return:
   pop r11; pop r10; pop r9; pop r8; pop rax; pop rcx; pop rdx; pop rsi; pop rdi
   add rsp, 16
   iretq
+# `syscall` from 32-bit code, on processors from AMD. Those of Intel don't have it there and say so with trap 6, and so it looks here,
+# down to the place of the instruction.
+.global syscall_narrow
+syscall_narrow:
+  mov [rip + USER_RSP], rsp
+  mov rsp, [rip + KSTACK]
+  sub rcx, 2
+  push 0x2b
+  push qword ptr [rip + USER_RSP]
+  push r11
+  push 0x23
+  push rcx
+  push 0
+  push 6
+  jmp trap_common
 .global syscall_entry
 syscall_entry:
   mov [rip + USER_RSP], rsp
   mov rsp, [rip + KSTACK]
-  push 0x1b
+  push 0x2b
   push qword ptr [rip + USER_RSP]
   push r11
-  push 0x23
+  push 0x33
   push rcx
   push 0
   push 0x80
@@ -100,6 +127,7 @@ isr_table:
   .set i, i+1
 .endr
   .quad isr_ignore
+  .quad isr128
 .text
 "#, trap = sym trap, sys = sym crate::sys::syscall, first = sym crate::sys::first);
 
@@ -108,8 +136,9 @@ unsafe extern "C" {
     /// Where a new thread begins: what was sent to it meanwhile counts before its first step.
     pub fn first_turn();
     fn syscall_entry();
+    fn syscall_narrow();
     pub fn switch_stack(save: *mut u64, to: u64);
-    static isr_table: [u64; 34];
+    static isr_table: [u64; 35];
 }
 #[unsafe(no_mangle)] static mut USER_RSP: u64 = 0;
 #[unsafe(no_mangle)] static mut KSTACK: u64 = 0;
@@ -117,13 +146,23 @@ unsafe extern "C" {
 #[repr(C, packed)]
 struct Tss { _0: u32, rsp: [u64; 3], _1: u64, ist: [u64; 7], _2: u64, _3: u16, iomap: u16 }
 static TSS: Global<Tss> = Global::new(Tss { _0: 0, rsp: [0; 3], _1: 0, ist: [0; 7], _2: 0, _3: 0, iomap: 104 });
-static GDT: Global<[u64; 7]> = Global::new([0, 0x00AF_9A00_0000_FFFF, 0x00CF_9200_0000_FFFF,
-    0x00CF_F200_0000_FFFF, 0x00AF_FA00_0000_FFFF, 0, 0]);
+/// The kernel's code and data, nothing, a program's 32-bit code, its data, its 64-bit code, nothing, the `TSS` in two, nothing twice, and three for 32-bit
+/// programs' own threads (08, stage 2).
+static GDT: Global<[u64; 15]> = Global::new([0, 0x00AF_9A00_0000_FFFF, 0x00CF_9200_0000_FFFF, 0,
+    0x00CF_FA00_0000_FFFF, 0x00CF_F200_0000_FFFF, 0x00AF_FA00_0000_FFFF, 0, 0, 0, 0, 0, 0, 0, 0]);
 static IDT: Global<[[u64; 2]; 256]> = Global::new([[0; 2]; 256]);
 #[repr(align(16))] struct Stack(#[allow(dead_code)] [u8; 16384]);
 static FAULT_STACK: Global<Stack> = Global::new(Stack([0; 16384]));
 
 pub fn set_kernel_stack(top: u64) { unsafe { KSTACK = top; } TSS.get().rsp[0] = top; }
+
+/// What a thread finds in the selectors, and where its own memory is. The last program may have left anything in them: 32-bit code can't do without `ds` and `es`,
+/// and loading `fs` or `gs` takes the place of its base, so that comes after.
+pub fn set_selectors(fs: u64, gs: u64) {
+    unsafe { asm!("mov ds, {d:x}", "mov es, {d:x}", "mov fs, {n:x}", "mov gs, {n:x}", d = in(reg) UDS, n = in(reg) 0u64) }
+    wrmsr(0xC000_0100, fs);
+    wrmsr(0xC000_0101, gs);
+}
 
 /// Top of the current thread's kernel stack; 0 before there is one.
 pub fn kernel_stack() -> u64 { unsafe { KSTACK } }
@@ -169,21 +208,22 @@ pub fn init(tsc_hz: u64) {
     tss.ist[0] = FAULT_STACK.get() as *const _ as u64 + 16384;
     let t = tss as *const _ as u64;
     let g = GDT.get();
-    g[5] = 103 | (t & 0xFF_FFFF) << 16 | 0x89 << 40 | (t >> 24 & 0xFF) << 56;
-    g[6] = t >> 32;
+    g[8] = 103 | (t & 0xFF_FFFF) << 16 | 0x89 << 40 | (t >> 24 & 0xFF) << 56;
+    g[9] = t >> 32;
     let idt = IDT.get();
     for (v, e) in idt.iter_mut().enumerate() {
-        let h = unsafe { isr_table[if v < 33 { v } else { 33 }] };
+        let h = unsafe { isr_table[match v { 0..33 => v, 0x80 => 34, _ => 33 }] };
         let ist = if v == 8 || v == 2 { 1 } else { 0 };
-        let dpl = if v == 3 || v == 4 { 3 } else { 0 };
+        let dpl = if matches!(v, 3 | 4 | 0x80) { 3 } else { 0 };
         *e = [h & 0xFFFF | 0x08 << 16 | ist << 32 | (0x8E | dpl << 5) << 40 | (h >> 16 & 0xFFFF) << 48, h >> 32];
     }
+    // `lldt 0`: there is no table of a program's own. After the processor is turned on there is one, at address 0, where a program could put a gate into the kernel.
     unsafe {
-        let gp: [u16; 5] = dtr(55, g.as_ptr() as u64);
+        let gp: [u16; 5] = dtr(119, g.as_ptr() as u64);
         let ip: [u16; 5] = dtr(4095, idt.as_ptr() as u64);
         asm!("lgdt [{g}]", "lidt [{i}]", "push 0x08", "lea {t}, [rip + 2f]", "push {t}", "retfq", "2:",
             "mov ax, 0x10", "mov ds, ax", "mov es, ax", "mov ss, ax", "xor eax, eax", "mov fs, ax", "mov gs, ax",
-            "mov ax, 0x28", "ltr ax", g = in(reg) &gp, i = in(reg) &ip, t = out(reg) _, out("rax") _);
+            "mov ax, 0x40", "ltr ax", "xor eax, eax", "lldt ax", g = in(reg) &gp, i = in(reg) &ip, t = out(reg) _, out("rax") _);
         // Written whole, not patched over what the firmware left. SSE and FXSAVE on, XSAVE deliberately off, so that programs
         // stick to registers we save; SMEP on, which the loader has seen the processor has. UMIP where there is one: programs can't
         // ask then where the kernel's tables are.
@@ -195,9 +235,11 @@ pub fn init(tsc_hz: u64) {
     unsafe { asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4) }
     log!("[axiom] processor: cr0 {cr0:#x} cr4 {cr4:#x}");
     wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
-    wrmsr(0xC000_0081, 0x08 << 32 | 0x10 << 48);
+    wrmsr(0xC000_0081, 0x08 << 32 | 0x23 << 48);
     wrmsr(0xC000_0082, syscall_entry as *const () as u64);
-    wrmsr(0xC000_0084, 0x40700);
+    wrmsr(0xC000_0083, syscall_narrow as *const () as u64);
+    // What is cleared on the way in. Without `NT` (0x4000) among it a program could set that, and the way back would be refused in the kernel.
+    wrmsr(0xC000_0084, 0x44700);
     // `sysenter`, the older way in, leads nowhere: a program that tries it has done something impossible.
     wrmsr(0x174, 0);
     // The memory-type table as the processor starts with it, except that slot 4 is write-combining, for the screen.
@@ -232,6 +274,11 @@ fn lapic_read(reg: u32) -> u32 {
 
 extern "C" fn trap(f: &mut Frame) {
     let user = f.cs & 3 == 3;
+    // 32-bit code can run to the very end of its 4 GB, and what comes after that is 0. The processors tried here say so themselves (this computer's, and QEMU's two). One that
+    // doesn't would refuse the way back, in the kernel.
+    if f.cs == UCS32 { f.rip &= u32::MAX as u64; }
+    // `syscall_entry` writes the same number, but never comes here.
+    if f.vec == 0x80 && user { return crate::sys32::syscall(f); }
     if f.vec == 32 {
         lapic(0xB0, 0);
         crate::random::moment();
@@ -247,7 +294,7 @@ extern "C" fn trap(f: &mut Frame) {
             _ if why == mem::Fault::Unreadable => (7, "needed a part of its file that couldn't be read from the disk"),
             0 | 16 | 19 => (8, "did an impossible calculation"),
             3 | 1 => (5, "hit a debugging stop"),
-            6 => (4, "used an instruction this computer doesn't have"),
+            6 => (4, NOT_HERE),
             14 => (11, "touched memory that isn't its own"),
             _ => (11, "did something it isn't allowed to"),
         };

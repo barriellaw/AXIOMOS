@@ -309,7 +309,8 @@ unless it says "AXIOM's own".
 **What a filter lets through must be safe by itself,** and three calls weren't: `tgkill` (234) never compared its first argument, so a page allowed to signal its own threads could have ended any thread in AXIOM: 3 when the thread isn't that program's, and 22 for numbers below 1.
 `clone` said yes to rooms (`0x2000000`, `0x4000000`, `0x8000000`, `0x20000`, `0x10000000` to `0x40000000`) and made none, and dropped `CLONE_PIDFD` (0x1000) and `CLONE_PARENT` (0x8000): all of them 22 now, until 4b makes the three it needs. A thread without its program's memory and handlers, and handlers without the memory, are 22 as on Linux. `unshare` (272) is 22 for all rooms too, **never 38:** Chromium ends at that. It does 0 and `0x400` (its own table of files).
 
-There are no other ways into the kernel: `int 0x80`, `sysenter` and the page for old programs aren't there, and `attack` says so from now on.
+There is one other way into the kernel: `int 0x80`, since 08's first stage, for every program. It has other numbers, and it asks the same filters with the processor `0x4000_0003`; both doors lead to `sys::made`, and `filters_hold` compares them with Linux. Chromium's lists ask for the processor first and refuse this one (from memory of its source, not tried).
+`sysenter` and the page for old programs aren't there, and `attack` says so.
 
 **Done when** `filters_hold` says the same here and in AXIOM, except for what is AXIOM's own above; `attack` holds; and Brave without its sandbox still passes its test. Brave can't prove this half: with its sandbox on it asks for a room first and stops.
 Bits that nobody knows are refused as Linux does, because filters are written for that: one that forbids `mprotect` with exactly 5 let 0x105 go by, and AXIOM did it. 39 calls were compared bit by bit on 2026-12-30, and 15 changed. Six things that Linux does and AXIOM doesn't are 22 instead of a yes:
